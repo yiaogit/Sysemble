@@ -1,14 +1,14 @@
 # Sysemble 项目交接（2026-11-30）
 
-> 给接手的模型 / harness：这是一份自包含交接文档。先读 §2 必读清单，再按 §12 的 60 分钟 checklist 开工。**当前没有运行中的子代理；工作区干净；HEAD `19dcc7c`。P2 只写了定位与计划，没有写实现。**
+> 给接手的模型 / harness：这是一份自包含交接文档。先读 §2 必读清单，再按 §12 的 60 分钟 checklist 开工。**当前没有运行中的子代理；工作区干净；HEAD 以 `git log -1` 为准（P2 决策基线 `72a416a`）。P2 只写了定位、计划与决策，没有写实现。**
 
 ## 0. TL;DR
 
 - Sysemble 正在从“构建 Linux 镜像的工具”转型为 **面向 AI 的 Linux 开发环境供给与验证平台**（新定位见 [ADR 0003](design/0003-positioning.md)）。
 - P0/P1 已交付：CLI validate/plan、真实 Debian rootfs、GPT/GRUB/UEFI、QEMU boot-check、live ISO、无头 + TUI 安装器、Tauri 壳、docker/podman 容器引擎、VZ 引擎 VM、engine-in-VM（Rosetta + podman）真实构建 x86_64 qcow2、单 `.app` + 首启安装。
-- 最新提交 `25765a5`（本交接文档）CI **11/11 绿**（TUI 与 macOS helper 均通过）；代码基线 `e028dd4` 也是 11/11 绿。`19dcc7c` 的 docs-only run 曾出现 TUI 超时 + macOS 排队，属已知 flaky（见 §8）。
+- 代码基线 `e028dd4` 的 CI **11/11 绿**；最新文档提交 `72a416a` 的 docs-only run 在排队/可能遇到已知 TUI flake（见 §8）。
 - **没有 Apple Developer ID**：`.app` 是 ad-hoc 签名、未公证；本机可运行，跨机分发会被 Gatekeeper 拦截。
-- P2 下一步是 `env up/exec/status`；开工前有 3 个待确认问题（§11）。
+- P2 决策已确认（§11）；P2-a0（VZ NAT 直连）已完成；下一步 P2-a1/a2，工作分配见 §15 与 [OPUS-START](OPUS-START.md)。
 
 ## 1. 仓库与环境
 
@@ -16,7 +16,7 @@
 |---|---|
 | 仓库 | `https://github.com/yiaogit/Sysemble`（public，main） |
 | 本地 | `/Users/yiao/Documents/linux软件设计框架/sysemble`（路径含中文，代码用 `OsString`；shell 必须加引号） |
-| 当前 HEAD | `19dcc7c`（P2 文档）；代码基线 `e028dd4` |
+| 当前 HEAD | `72a416a`（P2 决策文档）；代码基线 `e028dd4` |
 | 工作区 | 干净（`git status` 无输出） |
 | 主机 | macOS 26.6.2 arm64（Darwin 25.6.0），Apple Silicon |
 | Rust | 1.100，`CARGO_HOME=/Users/yiao/Documents/linux软件设计框架/.tools/cargo`，`RUSTUP_HOME=.../.tools/rustup` |
@@ -40,10 +40,11 @@
 
 1. [ADR 0003 新定位](design/0003-positioning.md)——定义、五层模型、军用/特殊设备边界与措辞规则。
 2. [P2 env workplan](plan/P2-env-workplan.md)——下一步架构、接口、切片、风险。
-3. [ADR 0002 VM 封装](design/0002-vm-packaging.md)——bundle/安装器/签名/兼容。
-4. [P1-e5 验收](acceptance/P1-e5.md)——最近一次独立验收（P1–P8 PASS，1 BLOCKED）与所有已知问题。
-5. `README.md`、`docs/roadmap.md`——**仍是旧定位**，P2 开工后需要更新（见 §10）。
-6. 代码入口：
+3. [OPUS-START](OPUS-START.md)——Opus 主脑的工作分配与 dsh_send 模板。
+4. [ADR 0002 VM 封装](design/0002-vm-packaging.md)——bundle/安装器/签名/兼容。
+5. [P1-e5 验收](acceptance/P1-e5.md)——最近一次独立验收（P1–P8 PASS，1 BLOCKED）与所有已知问题。
+6. `README.md`、`docs/roadmap.md`——**仍是旧定位**，P2 开工后需要更新（见 §10）。
+7. 代码入口：
    - `crates/sysemble-core/src/{model,plan,validate}.rs`
    - `crates/sysemble-cli/src/{main,args,output}.rs`
    - `builders/debian/{build.sh,lib.sh}`（冻结契约，不要改）
@@ -168,7 +169,8 @@ open "$PWD/engine/vm/bundle/dist/Sysemble.app"
 
 | run | 提交 | 状态 | 说明 |
 |---|---|---|---|
-| [46495847251](https://github.com/yiaogit/Sysemble/actions/runs/46495847251) | `25765a5` | **11/11 success** | 本交接文档提交；TUI 与 macOS helper 均通过 |
+| 72a416a | `72a416a` | docs-only，排队/可能 flake | P2 决策文档；代码与 e028dd4 相同 |
+| [46495847251](https://github.com/yiaogit/Sysemble/actions/runs/46495847251) | `25765a5` | **11/11 success** | 交接文档；TUI 与 macOS helper 均通过 |
 | [46476139111](https://github.com/yiaogit/Sysemble/actions/runs/46476139111) | `e028dd4` | **11/11 success** | 代码基线；vm-helper 在 macos-latest |
 | 46479728234 | `19dcc7c` | docs-only，TUI fail + macOS queued（rerun 排队中） | 代码与 e028dd4 相同；TUI 是已知 flake |
 | 46473637736 | `25cc411` | cancelled | macos-15 排队，已切 macos-latest |
@@ -205,7 +207,7 @@ chmod +x /tmp/ghapi.sh
 4. **wall time / power assertion**：VM 构建 207–435 s 波动；未加 `ProcessInfo.beginActivity`/IOPMAssertion；后台运行可能受 App Nap/swap 影响。
 5. **磁盘清理**：旧 env/安装版本不自动 GC；每次 VM 构建的 `vm-disk.img` 留在 out（约 1.4 GiB）；`--keep-disk` 尚未实现；ADR 已改为“未实现”。
 6. **TUI smoke 周期性超时**（见 §8）；macOS runner 容量排队/取消。
-7. **P2 新架构有 3 个待确认问题**（§11），批准前不要写实现。
+7. **P2 决策已确认**（§11）；P2-a0 NAT 直连已完成；P2-a1/a2 尚未实现。
 8. **VZ NAT 直连已实测**（host `192.168.64.1` ↔ guest `192.168.64.5`，ping/nc 通过）；第一版 SSH 直连、无常驻 agent。网络坏/气隙首启/逐命令审计场景不在第一版覆盖，只有硬需求才加 P2-h vsock（范围锁死）。
 9. **virtiofs 无法按路径排除 `.git/target/node_modules`**：P2 计划先整仓挂载 + 工具配置规避；这是与 brief 的偏差。
 10. **无 Intel/Windows 验证**：Intel 不支持 arm64 VZ；Windows/WSL2 未实现。
@@ -234,13 +236,13 @@ chmod +x /tmp/ghapi.sh
 ## 12. 接手 60 分钟 checklist
 
 1. `cd` 仓库；`git pull`；确认 HEAD 与 `git status` 干净。
-2. 读 §2 的 5 份文档（先 0003 + P2 workplan + P1-e5 验收）。
+2. 按 §2 读文档（先 0003 + P2 workplan + OPUS-START + P1-e5 验收）。
 3. `open -a Docker`，等 `docker info`。
 4. 跑 §7 的根测试（61）、桌面测试（93 + 2 ignored）、acceptance（17/17）、clippy。
 5. 打开 `engine/vm/bundle/dist/Sysemble.app`，手动点 Install engine（若未装）、再跑一次 Build；记录 GUI 是否顺滑（这是唯一 BLOCKED 项）。
 6. 跑一次真实 VM E2E（§7 的 `--test real_vm --ignored`）确认 x86_64 产物；跑一次真实 bundle 安装。
 7. 读 P2 workplan §3/§4；§11 的决定已确认，P2-a0 已完成。
-8. 直接派 P2-a1/a2；每个子代理只写自己目录、禁止 git；主线程集成/提交/CI。
+8. 直接派 P2-a1/a2（或让 Opus 通过 dsh-baton 下发）；每个 session 只写自己目录、禁止 git；Opus/主线程集成/提交/CI。
 9. 提交/推送用 §1 的 credential helper 命令；盯 11 个 CI job。
 10. 关键切片完成后派独立验收，写 `docs/acceptance/P2-*.md`。
 
@@ -267,7 +269,22 @@ chmod +x /tmp/ghapi.sh
 - 操作手册、Opus 启动提示、模型/审批/安全说明：[docs/BATON.md](BATON.md)。
 - 端到端自测：通过 MCP 发一个只回复 `BATON-OK` 的任务，返回 `BATON-OK`（session `session-d34b3d19-a36a-435c-bc9b-4d564dff3c78`）。
 
-## 15. 资料索引
+## 15. 工作分配（Opus 主脑，2026-11-30）
+
+- 角色：**Opus 5.5 = 主脑**（架构、任务分解、审阅、最终 commit/push/CI）；**DeepSeek Harness = 执行 session**；用户 = 产品决策/验收。
+- 详细 prompt、边界、dsh_send 模板：[OPUS-START.md](OPUS-START.md)。
+- 第一步：Opus 调 `dsh_list_workspaces` 确认 Sysemble（id `58c8a691-…`），并行下发 A/B。
+
+| Session | 切片 | 只写这些目录 | 交付 | 检查 |
+|---|---|---|---|---|
+| A | P2-a1 dev 镜像 v3 + 一次性 bootstrap | `engine/vm/image/**`、`engine/vm/guest/**` | sshd、bootstrap oneshot、dev 用户/key/ip/ready；无 agent | 镜像构建、image_test 静态/在线 |
+| B | P2-a2 helper serve + EnvManager/CLI + 契约 | `engine/vm/macos/**`、`crates/sysemble-env/**`、`crates/sysemble-cli/**`、`crates/sysemble-core/**`、`spec/**` | `sysemble-vm serve`（无 vsock）、`env up/status/down`、`buildspec.dev`/`env.yaml`、`SshExecBackend` | `cargo test --workspace`、桌面测试、clippy、本机 spec→SSH |
+| C | P2-a3 独立验收 | `docs/acceptance/**` | `P2-a.md` | 重跑 SSH/无 agent/UID-GID/status/down；不信 CI |
+| Opus | 集成 | 最终 commit/push/CI | 审阅 A/B/C、修冲突、提交、盯 11 job | 全绿 + 你的判断 |
+
+规则：session **禁止 git**；Opus 负责 commit/push；A/B 可并行（目录不重叠），B 的 E2E 等 A 的镜像；C 在合并后跑。不要提前做 P2-f/vsock/FUSE/Windows/GUI。
+
+## 16. 资料索引
 
 | 类型 | 文件 |
 |---|---|
@@ -283,7 +300,7 @@ chmod +x /tmp/ghapi.sh
 | CI | `.github/workflows/ci.yml`（11 job） |
 | 本机产物 | `.app`/bundle/image 路径见 §6 |
 
-## 16. 术语
+## 17. 术语
 
 - **local / container / vm**：`engine_info` 的三种后端；VM 为 macOS VZ，container 为 docker/podman amd64 引擎镜像。
 - **engine-in-VM**：arm64 VZ guest 内用 podman + Rosetta 跑现有 amd64 引擎镜像，产出 x86_64 构建物。
