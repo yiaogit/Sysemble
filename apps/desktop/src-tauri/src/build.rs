@@ -33,7 +33,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use sysemble_core::{load_spec, resolve_plan};
 
-use crate::engine::{self, EngineInfo, EngineProbe, VmHandle};
+use crate::engine::{self, EngineInfo, EngineProbe, VmEngineHandle, VmHandle};
 use crate::{repo_root, resolve_path};
 
 /// Log lines returned by [`BuildManager::get_build_log`] when the caller does
@@ -56,6 +56,13 @@ const CONTAINER_ENTRY_SCRIPT: &str = "engine/runtime/container-entry.sh";
 
 /// Guest job timeout passed to the VM helper (P1-e3/P1-e4 workplan §2.3).
 const VM_BUILD_TIMEOUT_SECONDS: &str = "1800";
+
+/// Guest script the engine-in-VM job runs inside the VM (P1-e5 workplan §2.3).
+const VM_ENGINE_BUILD_SCRIPT: &str = "engine/vm/guest/engine-build.sh";
+
+/// Host file the desktop writes for `--job`; the helper shares `--out` at
+/// `/export` and runs `bash /export/vm-job.sh` inside the guest.
+const VM_JOB_FILE: &str = "vm-job.sh";
 
 /// How long a cancelled process group gets to handle SIGTERM (the macOS VM
 /// helper stops the VM and exits 143) before it is killed outright.
@@ -345,10 +352,32 @@ impl BuildManager {
                     ));
                 }
                 // `--image-dir`/`--repo`/`--out` are frozen as absolute paths.
+                let helper_path = fs::canonicalize(&handle.helper).unwrap_or(handle.helper);
+                let image_dir = fs::canonicalize(&handle.image_dir).unwrap_or(handle.image_dir);
+                let engine = match handle.engine {
+                    None => None,
+                    Some(engine) => {
+                        // The probe validated the archive moments ago; re-check
+                        // before any output is written so a concurrent delete
+                        // is readable instead of a guest `podman load` failure.
+                        if !engine.image_tar.is_file() {
+                            return Err(format!(
+                                "cannot run an execute build: the engine image archive `{}` is missing; export it with bash {}",
+                                engine.image_tar.display(),
+                                engine::ENGINE_IMAGE_EXPORT_SCRIPT
+                            ));
+                        }
+                        Some(VmEngineHandle {
+                            image_tar: fs::canonicalize(&engine.image_tar)
+                                .unwrap_or(engine.image_tar),
+                            engine_build: engine.engine_build,
+                        })
+                    }
+                };
                 let handle = VmHandle {
-                    helper: fs::canonicalize(&handle.helper).unwrap_or(handle.helper),
-                    image_dir: fs::canonicalize(&handle.image_dir)
-                        .unwrap_or(handle.image_dir),
+                    helper: helper_path,
+                    image_dir,
+                    engine,
                 };
                 Some(handle)
             }
@@ -366,7 +395,10 @@ impl BuildManager {
                 if backend == ExecutionBackend::Container {
                     container_entry_script(&repo)?;
                 } else {
-                    vm_repo_inputs(&repo)?;
+                    vm_repo_inputs(
+                        &repo,
+                        vm_handle.as_ref().and_then(|handle| handle.engine.as_ref()),
+                    )?;
                 }
                 Some(repo)
             }
@@ -384,6 +416,19 @@ impl BuildManager {
             .map_err(|error| format!("cannot serialise the build plan: {error}"))?;
         fs::write(&plan_path, format!("{plan_json}\n"))
             .map_err(|error| format!("cannot write plan `{}`: {error}", plan_path.display()))?;
+
+        // Engine-in-VM jobs are a desktop artifact, not a helper default: write
+        // the frozen command atomically before any process starts.
+        if let Some(engine) = vm_handle
+            .as_ref()
+            .and_then(|handle| handle.engine.as_ref())
+        {
+            let job_path = out_abs.join(VM_JOB_FILE);
+            let job = vm_engine_job(engine);
+            write_atomic(&job_path, job.as_bytes()).map_err(|error| {
+                format!("cannot write the VM job `{}`: {error}", job_path.display())
+            })?;
+        }
 
         let log = File::create(&log_path).map_err(|error| {
             format!("cannot create build log `{}`: {error}", log_path.display())
@@ -433,7 +478,13 @@ impl BuildManager {
                     .ok_or_else(|| "the vm build has no repository root".to_string())?;
                 // Frozen argv (P1-e4 workplan §2.3): helper stdout/stderr are
                 // the build log, and the helper exits with the guest's code.
-                let invocation = vm_invocation(&vm.helper, &vm.image_dir, repo, &out_abs);
+                let invocation = vm_invocation(
+                    &vm.helper,
+                    &vm.image_dir,
+                    repo,
+                    &out_abs,
+                    vm.engine.as_ref(),
+                );
                 let mut command = Command::new(&invocation.program);
                 command.args(&invocation.args);
                 (command, None)
@@ -723,8 +774,17 @@ const VM_GUEST_SCRIPT: &str = "engine/vm/guest/minimal-build.sh";
 ///
 /// The helper shares the repository read-only at `/work` and its frozen job
 /// runs [`VM_GUEST_SCRIPT`]; failing here keeps the output directory untouched.
-fn vm_repo_inputs(repo: &Path) -> Result<(), String> {
-    for relative in ["builders/debian/build.sh", VM_GUEST_SCRIPT] {
+/// Engine-in-VM builds additionally run `engine-build.sh` (the frozen path and,
+/// defensively, whatever `guest.engine_build` names) from that share.
+fn vm_repo_inputs(repo: &Path, engine: Option<&VmEngineHandle>) -> Result<(), String> {
+    let mut inputs: Vec<&str> = vec!["builders/debian/build.sh", VM_GUEST_SCRIPT];
+    if let Some(engine) = engine {
+        inputs.push(VM_ENGINE_BUILD_SCRIPT);
+        if engine.engine_build != VM_ENGINE_BUILD_SCRIPT {
+            inputs.push(&engine.engine_build);
+        }
+    }
+    for relative in inputs {
         let path = repo.join(relative);
         if !path.is_file() {
             return Err(format!(
@@ -736,6 +796,37 @@ fn vm_repo_inputs(repo: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The frozen engine-in-VM guest command written to `<out>/vm-job.sh`.
+///
+/// The helper publishes `bash /export/vm-job.sh`; this file then runs the
+/// engine guest script with guest paths only (`/work`, `/export`, `/out`, and
+/// the read-only `/engine` share). The archive name is validated by
+/// [`engine::find_engine_image_tar`] to be shell-safe.
+fn vm_engine_job(engine: &VmEngineHandle) -> String {
+    let archive = engine
+        .image_tar
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!(
+        "bash /work/{} --plan /export/plan.json --out /out --export /export --engine-image /engine/{}\n",
+        engine.engine_build, archive
+    )
+}
+
+/// Atomically replace `path` with `contents` (write a sibling temp + rename).
+fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut temporary = path.as_os_str().to_os_string();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
+    fs::write(&temporary, contents)?;
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Build the frozen VM helper argv (P1-e4 workplan §2.3).
 ///
 /// `image_dir`, `repo`, and `out` must be canonical absolute host paths. The
@@ -743,9 +834,19 @@ fn vm_repo_inputs(repo: &Path) -> Result<(), String> {
 /// at `/export`, and only copies the plan when `--plan` names a different file;
 /// pointing it at the `<out>/plan.json` BuildManager wrote is therefore
 /// idempotent (Runner.swift).
-fn vm_invocation(helper: &Path, image_dir: &Path, repo: &Path, out: &Path) -> VmInvocation {
+///
+/// Engine-in-VM (P1-e5) appends the frozen
+/// `--rosetta --engine-image <tar> --job vm-job.sh` group after `--json`;
+/// minimal builds keep the P1-e4 argv byte-for-byte.
+fn vm_invocation(
+    helper: &Path,
+    image_dir: &Path,
+    repo: &Path,
+    out: &Path,
+    engine: Option<&VmEngineHandle>,
+) -> VmInvocation {
     let plan = out.join("plan.json");
-    let args: Vec<OsString> = vec![
+    let mut args: Vec<OsString> = vec![
         OsString::from("run"),
         OsString::from("--image-dir"),
         image_dir.as_os_str().to_os_string(),
@@ -759,6 +860,13 @@ fn vm_invocation(helper: &Path, image_dir: &Path, repo: &Path, out: &Path) -> Vm
         OsString::from(VM_BUILD_TIMEOUT_SECONDS),
         OsString::from("--json"),
     ];
+    if let Some(engine) = engine {
+        args.push(OsString::from("--rosetta"));
+        args.push(OsString::from("--engine-image"));
+        args.push(engine.image_tar.as_os_str().to_os_string());
+        args.push(OsString::from("--job"));
+        args.push(OsString::from(VM_JOB_FILE));
+    }
     VmInvocation {
         program: helper.to_path_buf(),
         args,
@@ -1128,8 +1236,25 @@ mod tests {
             vm: Some(VmHandle {
                 helper: helper.to_path_buf(),
                 image_dir: image_dir.to_path_buf(),
+                engine: None,
             }),
         }
+    }
+
+    /// A fixed `vm` probe that carries the engine-in-VM archive and script.
+    fn vm_engine_probe(helper: &Path, image_dir: &Path, image_tar: &Path) -> EngineProbe {
+        let mut probe = vm_probe(helper, image_dir);
+        probe.info.reason = "vm engine: sysemble-vm 0.2.0 · helper signed · image arm64 · engine-in-vm".to_string();
+        probe.info.image = Some("sysemble-vm:0.2.0".to_string());
+        probe.vm = Some(VmHandle {
+            helper: helper.to_path_buf(),
+            image_dir: image_dir.to_path_buf(),
+            engine: Some(VmEngineHandle {
+                image_tar: image_tar.to_path_buf(),
+                engine_build: VM_ENGINE_BUILD_SCRIPT.to_string(),
+            }),
+        });
+        probe
     }
 
     /// A minimal repository shape with every input a VM build needs.
@@ -1480,7 +1605,7 @@ mod tests {
         let repo_abs = fs::canonicalize(&repo).expect("repository should resolve");
         let out_abs = fs::canonicalize(&out).expect("output directory should resolve");
 
-        let invocation = vm_invocation(&helper_abs, &image_abs, &repo_abs, &out_abs);
+        let invocation = vm_invocation(&helper_abs, &image_abs, &repo_abs, &out_abs, None);
         let args: Vec<String> = invocation
             .args
             .iter()
@@ -1512,6 +1637,236 @@ mod tests {
             "a path with spaces and CJK characters must stay one argv token: {:?}",
             args[2]
         );
+    }
+
+    #[test]
+    fn vm_engine_argv_appends_the_frozen_tokens_after_json() {
+        let helper = PathBuf::from("/helpers/sysemble-vm");
+        let image_dir = PathBuf::from("/images/sysemble-vm/0.2.0");
+        let repo = PathBuf::from("/repo/sysemble");
+        let out = PathBuf::from("/out/sysemble build");
+        let tar = PathBuf::from("/archives/engine-image.tar");
+        let engine = VmEngineHandle {
+            image_tar: tar.clone(),
+            engine_build: VM_ENGINE_BUILD_SCRIPT.to_string(),
+        };
+
+        let invocation = vm_invocation(&helper, &image_dir, &repo, &out, Some(&engine));
+        let args: Vec<String> = invocation
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+
+        assert_eq!(
+            args,
+            vec![
+                "run".to_string(),
+                "--image-dir".to_string(),
+                image_dir.display().to_string(),
+                "--repo".to_string(),
+                repo.display().to_string(),
+                "--out".to_string(),
+                out.display().to_string(),
+                "--plan".to_string(),
+                out.join("plan.json").display().to_string(),
+                "--timeout".to_string(),
+                "1800".to_string(),
+                "--json".to_string(),
+                "--rosetta".to_string(),
+                "--engine-image".to_string(),
+                tar.display().to_string(),
+                "--job".to_string(),
+                "vm-job.sh".to_string(),
+            ],
+            "the engine-in-VM argv is frozen by the P1-e5 workplan §2.3"
+        );
+        assert_eq!(args.len(), 17);
+        assert_eq!(
+            args[11..].to_vec(),
+            vec![
+                "--json".to_string(),
+                "--rosetta".to_string(),
+                "--engine-image".to_string(),
+                tar.display().to_string(),
+                "--job".to_string(),
+                "vm-job.sh".to_string(),
+            ],
+            "the new group must append after --json"
+        );
+    }
+
+    #[test]
+    fn vm_engine_job_matches_the_frozen_command() {
+        let engine = VmEngineHandle {
+            image_tar: PathBuf::from("/builds/engine-image.tar"),
+            engine_build: VM_ENGINE_BUILD_SCRIPT.to_string(),
+        };
+
+        assert_eq!(
+            vm_engine_job(&engine),
+            "bash /work/engine/vm/guest/engine-build.sh --plan /export/plan.json --out /out --export /export --engine-image /engine/engine-image.tar\n"
+        );
+    }
+
+    #[test]
+    fn vm_repo_inputs_require_the_engine_build_script_only_in_engine_mode() {
+        let (_repo, repo_abs) = fake_vm_repo("vm-engine-inputs");
+        let engine = VmEngineHandle {
+            image_tar: PathBuf::from("/archives/engine-image.tar"),
+            engine_build: VM_ENGINE_BUILD_SCRIPT.to_string(),
+        };
+
+        let error = vm_repo_inputs(&repo_abs, Some(&engine))
+            .expect_err("engine-in-vm must require the guest engine-build script");
+        assert!(
+            error.contains(VM_ENGINE_BUILD_SCRIPT),
+            "error should name the missing script: {error}"
+        );
+        assert!(
+            !repo_abs.join("plan.json").exists(),
+            "validation must not write output"
+        );
+
+        vm_repo_inputs(&repo_abs, None).expect("minimal VM builds keep the P1-e4 inputs");
+
+        let script = repo_abs.join(VM_ENGINE_BUILD_SCRIPT);
+        fs::create_dir_all(script.parent().expect("script path should have a parent"))
+            .expect("guest script directory should be creatable");
+        fs::write(&script, "#!/usr/bin/env bash\nexit 0\n")
+            .expect("guest engine build script should be writable");
+        vm_repo_inputs(&repo_abs, Some(&engine))
+            .expect("the engine mode should accept a complete repository");
+    }
+
+    #[test]
+    fn execute_without_the_engine_archive_is_a_readable_error() {
+        let temp = TempDir::new("execute-engine-no-tar");
+        let (_repo, repo_abs) = fake_vm_repo("execute-engine-no-tar-repo");
+        let helper = temp.path.join("sysemble-vm");
+        fs::write(&helper, "#!/bin/sh\nexit 0\n").expect("fake helper should be writable");
+        let image_dir = temp.path.join("image");
+        fs::create_dir_all(&image_dir).expect("image directory should be creatable");
+        let missing_tar = temp.path.join("engine-image.tar");
+
+        let manager = BuildManager::with_engine_probe_and_repo(
+            vm_engine_probe(&helper, &image_dir, &missing_tar),
+            repo_abs,
+        );
+        let out = temp.path.join("out");
+        let error = manager
+            .start_build(
+                &as_str(&example("minimal-debian.yaml")),
+                &as_str(&out),
+                "execute",
+            )
+            .expect_err("a missing engine archive must gate the build");
+
+        assert!(
+            error.contains(engine::ENGINE_IMAGE_EXPORT_SCRIPT),
+            "error should point at the export script: {error}"
+        );
+        assert!(
+            error.contains("engine-image.tar"),
+            "error should name the archive: {error}"
+        );
+        assert!(
+            !out.join("plan.json").exists()
+                && !out.join("build.log").exists()
+                && !out.join(VM_JOB_FILE).exists(),
+            "a gated build must not write output"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn execute_engine_vm_writes_the_job_and_passes_the_archive() {
+        let temp = TempDir::new("execute-engine-vm");
+        let (_repo, repo_abs) = fake_vm_repo("execute-engine-vm-repo");
+        let script = repo_abs.join(VM_ENGINE_BUILD_SCRIPT);
+        fs::create_dir_all(script.parent().expect("script path should have a parent"))
+            .expect("guest script directory should be creatable");
+        fs::write(&script, "#!/usr/bin/env bash\nexit 0\n")
+            .expect("guest engine build script should be writable");
+
+        let argv_log = temp.path.join("argv.txt");
+        let helper = temp.path.join("sysemble-vm");
+        let body = format!(
+            r#"#!/bin/sh
+printf '%s\n' "$@" > '{}'
+exit 0
+"#,
+            argv_log.display()
+        );
+        write_runtime(&helper, &body);
+        let image_dir = temp.path.join("image 中文");
+        fs::create_dir_all(&image_dir).expect("image directory should be creatable");
+        let tar = temp.path.join("engine archive").join("engine-image.tar");
+        fs::create_dir_all(tar.parent().expect("tar path should have a parent"))
+            .expect("tar directory should be creatable");
+        File::create(&tar)
+            .expect("archive should be creatable")
+            .set_len(2 * 1024 * 1024)
+            .expect("sparse archive should be sized");
+        let tar_abs = fs::canonicalize(&tar).expect("archive should resolve");
+
+        let manager = BuildManager::with_engine_probe_and_repo(
+            vm_engine_probe(&helper, &image_dir, &tar_abs),
+            repo_abs.clone(),
+        );
+        let out = temp.path.join("out with space");
+        let started = manager
+            .start_build(
+                &as_str(&example("minimal-debian.yaml")),
+                &as_str(&out),
+                "execute",
+            )
+            .expect("engine-in-vm build should start");
+
+        let status = wait_for_terminal(&manager, &started.id, Duration::from_secs(30));
+        assert_eq!(status.state, BuildState::Exited, "status: {status:?}");
+        assert_eq!(status.exit_code, Some(0));
+
+        let out_abs = fs::canonicalize(&out).expect("output directory should resolve");
+        let job_path = out_abs.join(VM_JOB_FILE);
+        let job = fs::read_to_string(&job_path).expect("vm-job.sh should be written");
+        assert_eq!(
+            job,
+            format!(
+                "bash /work/{VM_ENGINE_BUILD_SCRIPT} --plan /export/plan.json --out /out --export /export --engine-image /engine/engine-image.tar\n"
+            ),
+            "vm-job.sh must match the frozen P1-e5 command"
+        );
+        assert!(
+            !out_abs.join("vm-job.sh.tmp").exists(),
+            "the atomic write must not leave a temporary file"
+        );
+
+        let recorded = fs::read_to_string(&argv_log).expect("the helper argv should be recorded");
+        let args: Vec<String> = recorded.lines().map(str::to_string).collect();
+        assert_eq!(
+            args,
+            vec![
+                "run".to_string(),
+                "--image-dir".to_string(),
+                as_str(&fs::canonicalize(&image_dir).expect("image directory should resolve")),
+                "--repo".to_string(),
+                as_str(&repo_abs),
+                "--out".to_string(),
+                as_str(&out_abs),
+                "--plan".to_string(),
+                out_abs.join("plan.json").display().to_string(),
+                "--timeout".to_string(),
+                "1800".to_string(),
+                "--json".to_string(),
+                "--rosetta".to_string(),
+                "--engine-image".to_string(),
+                as_str(&tar_abs),
+                "--job".to_string(),
+                "vm-job.sh".to_string(),
+            ]
+        );
+        assert!(Path::new(&started.plan_path).is_file());
     }
 
     #[cfg(unix)]
@@ -1583,6 +1938,10 @@ exit 0
         assert!(log.contains("vm helper stdout"), "log:\n{log}");
         assert!(log.contains("vm helper stderr"), "log:\n{log}");
         assert!(Path::new(&started.plan_path).is_file());
+        assert!(
+            !out.join(VM_JOB_FILE).exists(),
+            "minimal P1-e4 builds must not write vm-job.sh"
+        );
     }
 
     #[cfg(unix)]

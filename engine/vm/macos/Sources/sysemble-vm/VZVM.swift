@@ -18,6 +18,7 @@ enum VZVMBuilder {
     static let repoTag = "sysemble-repo"
     static let outTag = "sysemble-out"
     static let rosettaTag = "rosetta"
+    static let engineTag = "sysemble-engine"
 
     /// Validate CPU/memory against the ranges Virtualization.framework reports
     /// for this host. These are usage errors (exit 2), checked before --out is
@@ -55,6 +56,7 @@ enum VZVMBuilder {
         cpus: Int,
         memoryMB: Int,
         rosetta: Bool,
+        engineImage: URL?,
         serialRead: FileHandle,
         serialWrite: FileHandle
     ) throws -> VZVirtualMachineConfiguration {
@@ -97,6 +99,21 @@ enum VZVMBuilder {
         var directorySharingDevices: [VZDirectorySharingDeviceConfiguration] = [
             repoDevice, outDevice
         ]
+        if let engineImage {
+            // P1-e5 engine-in-VM: the engine archive's directory is shared
+            // read-only at /engine; the guest mounts it and uses
+            // /engine/<basename>. Runner has already checked that the archive
+            // exists, is non-empty, and is not in the filesystem root.
+            let engineShare = VZSingleDirectoryShare(
+                directory: VZSharedDirectory(
+                    url: engineImage.deletingLastPathComponent(),
+                    readOnly: true
+                )
+            )
+            let engineDevice = VZVirtioFileSystemDeviceConfiguration(tag: engineTag)
+            engineDevice.share = engineShare
+            directorySharingDevices.append(engineDevice)
+        }
         if rosetta {
             // VZLinuxRosettaDirectoryShare.availability was already checked as
             // installed by Runner; init() can still fail (for example if the

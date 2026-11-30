@@ -18,17 +18,21 @@ enum CLI {
     sysemble-vm - macOS Virtualization.framework helper for Sysemble (P1-e3)
 
     Usage:
-      sysemble-vm probe [--json]
+      sysemble-vm probe [--json] [--image-dir <dir>]
       sysemble-vm run --image-dir <dir> --repo <dir> --out <dir> --plan <plan.json>
                     [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
                     [--timeout 1800] [--no-clone] [--rosetta] [--job <name>]
-                    [--dry-run] [--json]
+                    [--engine-image <tar>] [--dry-run] [--json]
       sysemble-vm --help
 
     probe:
       Report whether this host can run a Virtualization.framework VM and
       whether this executable's signature carries com.apple.security.virtualization.
       Always exits 0 unless the arguments are invalid.
+      --image-dir <dir> also reads <dir>/sysemble-vm.json and reports its
+      guest.build_mode (P1-e5 engine-in-VM). Without the flag, probe honours
+      SYSEMBLE_VM_IMAGE_DIR and then the development-tree path
+      engine/vm/image/build; when no manifest is found build_mode is omitted.
 
     run:
       Boot the Linux image in --image-dir, share --repo read-only at /work and
@@ -41,6 +45,9 @@ enum CLI {
       not installed the helper exits 3 with the softwareupdate hint.
       --job <name> runs bash /export/<name> instead of the frozen minimal build.
       <name> must be a basename of a file already present in --out.
+      --engine-image <tar> shares the tar's directory read-only with the virtiofs
+      tag "sysemble-engine" at guest /engine (the guest sees /engine/<basename>).
+      Use it with --rosetta and --job for the P1-e5 engine-in-VM build.
       --dry-run validates the inputs, prepares --out, publishes job.sh, prints
       its exact contents, and exits before cloning a disk or starting a VM.
 
@@ -91,18 +98,49 @@ enum CLI {
 
     private static func runProbe(_ arguments: [String]) throws -> Int32 {
         var json = false
-        for argument in arguments {
-            switch argument {
+        var imageDir: String?
+
+        var index = 0
+        while index < arguments.count {
+            let raw = arguments[index]
+            let (name, inlineValue) = splitOption(raw)
+
+            switch name {
             case "--json":
+                if inlineValue != nil {
+                    throw HelperError.usage("--json does not take a value")
+                }
                 json = true
+                index += 1
+            case "--image-dir":
+                if let inlineValue {
+                    guard !inlineValue.isEmpty else {
+                        throw HelperError.usage("--image-dir requires a non-empty value")
+                    }
+                    imageDir = inlineValue
+                    index += 1
+                } else {
+                    guard index + 1 < arguments.count else {
+                        throw HelperError.usage("--image-dir requires a value")
+                    }
+                    let value = arguments[index + 1]
+                    guard !value.isEmpty else {
+                        throw HelperError.usage("--image-dir requires a non-empty value")
+                    }
+                    imageDir = value
+                    index += 2
+                }
             case "--help", "-h":
+                if inlineValue != nil {
+                    throw HelperError.usage("\(name) does not take a value")
+                }
                 print(usageText)
                 return 0
             default:
-                throw HelperError.usage("unexpected argument for probe: \(argument)")
+                throw HelperError.usage("unexpected argument for probe: \(raw)")
             }
         }
-        return Probe.run(json: json)
+        return Probe.run(json: json, imageDir: imageDir)
     }
 
     private static func runRun(_ arguments: [String]) throws -> Int32 {
@@ -136,7 +174,8 @@ enum CLI {
                 }
                 index += 1
             case "--image-dir", "--repo", "--out", "--plan",
-                 "--cpus", "--memory-mb", "--ready-timeout", "--timeout", "--job":
+                 "--cpus", "--memory-mb", "--ready-timeout", "--timeout", "--job",
+                 "--engine-image":
                 if let inlineValue {
                     guard !inlineValue.isEmpty else {
                         throw HelperError.usage("\(name) requires a non-empty value")
@@ -192,6 +231,9 @@ enum CLI {
             cloneDisk: !noClone,
             rosetta: rosetta,
             job: values["--job"],
+            engineImage: values["--engine-image"].map {
+                URL(fileURLWithPath: absolutePath($0))
+            },
             dryRun: dryRun,
             json: json
         )

@@ -113,6 +113,10 @@
     if (engineAvailable) {
       // P1-e4: the native macOS engine is `vm`; P1-e2 container engines name
       // the runtime they were probed through, e.g. `Engine: container · docker`.
+      // P1-e5: engine-in-VM keeps the status bar at `vm · arm64` (the guest is
+      // arm64) and names the amd64 store in the tooltip.
+      const engineInVm =
+        kind === "vm" && reason.toLowerCase().includes("engine-in-vm");
       engineSummary =
         kind === "vm"
           ? "vm · arm64"
@@ -130,7 +134,10 @@
       engineReason = "";
       els.engine.textContent = `Engine: ${engineSummary}`;
       els.engine.className = "engine ok";
-      els.engine.title = reason;
+      els.engine.title =
+        engineInVm && !reason.includes("engine-in-VM (x86_64)")
+          ? `${reason} · engine-in-VM (x86_64)`
+          : reason;
     } else {
       engineSummary = "";
       engineLabel = "";

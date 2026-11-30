@@ -57,14 +57,14 @@ Sysemble.app/
 
 | 项 | 压缩/实际 |
 |---|---|
-| `disk.img` | 6,442,450,944 B 逻辑 / 553,435,136 B 实际 → zstd **202,579,256 B（193 MiB）** |
+| `disk.img`（v2） | 12,884,901,888 B 逻辑 / 744,980,480 B 实际；压缩体积待 E5c 实测（v1 6 GiB 时为 193 MiB） |
 | `vmlinuz` | 37,797,824 B（可选 zstd → ~12 MiB） |
 | `initrd.img` | 36,024,136 B（已压缩） |
 | helper + app + 前端 | ~30–40 MiB |
-| **app 包（L1）** | **约 294–304 MiB**（上限按实测修正） |
-| 首启安装后 | **598 MiB**（553,435,136 B 盘 + kernel/initrd + 清单，实测） |
-| 单次构建临时 | 克隆盘实际 **~1.48 GiB** + 产物 tar 235 MiB → 峰值 **~1.71 GiB** |
-| 建议最小空闲 | **10 GiB**（安装 0.6 GiB + 构建 1.7 GiB + 非 APFS 退化的 6.44 GiB + 余量） |
+| **app 包（L2）** | 待 E5c 压缩实测；预算 500–650 MiB（12 GiB 盘压缩 + 70 MiB kernel/initrd + 114 MiB engine tar + app） |
+| 首启安装后 | v2 盘 710 MiB + kernel/initrd 70 MiB + engine-image.tar 114 MiB ≈ **894 MiB** |
+| 单次构建临时 | 克隆盘实际 ~1.5–2.0 GiB + 产物 qcow2 402 MiB + 容器层 → 峰值 ~2.5 GiB |
+| 建议最小空闲 | **12 GiB**（安装 ~0.9 GiB + 构建 ~2.5 GiB + 非 APFS 退化的 12 GiB 逻辑镜像 + 余量） |
 
 结论：L1 包体可接受（约 300 MiB，低于原 450 MiB 预算）。
 
@@ -102,8 +102,8 @@ Sysemble.app/
    - 最后签 `Sysemble.app` 本身（同样 hardened runtime + timestamp）；**不把 `--deep` 当签名手段**（只用于校验），避免漏签嵌套代码。
 2. **校验**：`codesign --verify --deep --strict --verbose=2`、逐个 `codesign -d --entitlements -`（helper 必须有 `com.apple.security.virtualization`）、`spctl -a -vv`。
 3. **公证**：`xcrun notarytool submit --wait` → `xcrun stapler staple`；`stapler validate`。
-4. **开发模式**：无证书时 ad-hoc 签名（`--sign -`），不公证；文档说明“从源码构建/本机运行”可用，分发给他人会被 Gatekeeper 拦截。E3 已验证 ad-hoc entitlement 可用。
-5. **CI 约束**：公证需要 Apple Developer 证书与 App Store Connect API key（GitHub Secrets）；无 secrets 时 CI 只做 ad-hoc 构建 + 静态检查，发布流水线单独跑。
+4. **本机模式（当前默认，无 Developer ID）**：ad-hoc 签名（`--sign -`），不公证；helper 的 virtualization entitlement 在 ad-hoc 下已验证可用。构建出的 `.app` 在本机直接运行；若经 zip/网络传输，首次需右键 Open 或 `xattr -dr com.apple.quarantine`。分发给其他用户仍会被 Gatekeeper 拦截，直到有 Developer ID + notarization。打包脚本把签名身份参数化，默认 `-`（ad-hoc）。
+5. **CI 约束**：当前没有 Apple Developer 证书，CI/本地只做 ad-hoc 构建 + 静态检查；签名身份通过 `SYSEMBLE_CODESIGN_IDENTITY` 参数化，未来有证书时再启用 notarization 流水线。
 6. **完整性**：app 内清单固定镜像 sha256；不默认运行时下载；将来若做在线更新，必须签名清单 + TLS + 版本回滚。
 
 ## 7. 兼容性与稳定性

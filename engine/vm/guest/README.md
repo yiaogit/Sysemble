@@ -1,12 +1,16 @@
-# Sysemble VM guest files (P1-e3a)
+# Sysemble VM guest files (P1-e3a, v2 engine-in-VM for P1-e5a)
 
 These files are baked into the arm64 Debian trixie guest rootfs by
 [`engine/vm/image/in-container-build.sh`](../image/in-container-build.sh). The
-macOS host only interacts through two virtiofs shares and four files in the
-output directory; there is no SSH, no vsock, and no guest network service.
+macOS host interacts through two required virtiofs shares and four files in the
+output directory; there is no SSH, no vsock, and no guest network service. The
+P1-e5a v2 image adds two optional shares: `rosetta` (Rosetta for Linux) and
+`sysemble-engine` (read-only engine archive).
 
 Contract: [`docs/plan/P1-e3-workplan.md`](../../../docs/plan/P1-e3-workplan.md)
-sections 1, 2.2, and 2.4.
+sections 1, 2.2, and 2.4, and
+[`docs/plan/P1-e5-workplan.md`](../../../docs/plan/P1-e5-workplan.md) sections
+2.1 and 2.4.
 
 ## Install locations
 
@@ -16,6 +20,10 @@ sections 1, 2.2, and 2.4.
 | `sysemble-vm-agent.service` | `/etc/systemd/system/sysemble-vm-agent.service` | 0644 |
 | `virtiofs.conf` | `/etc/modules-load.d/virtiofs.conf` | 0644 |
 | `20-wired.network` | `/etc/systemd/network/20-wired.network` | 0644 |
+
+`engine-build.sh` is not installed into the disk: the host job runs it from
+the read-only repository share (`/work/engine/vm/guest/engine-build.sh`), so
+the guest always executes the version of the commit that is mounted.
 
 The image build also runs `systemctl --root` to enable
 `sysemble-vm-agent.service`, `systemd-networkd.service`,
@@ -33,6 +41,8 @@ macOS host                                    guest (systemd, root)
                                               agent: modprobe virtiofs
                                               agent: mount sysemble-repo -> /work (ro)
                                               agent: mount sysemble-out  -> /export (rw)
+                                              agent: optional rosetta share -> /mnt/rosetta
+                                                     + update-binfmts (POCF, warning on failure)
                                               agent: write ready (atomic rename)
 <out>/.sysemble-vm/job.sh    ─────────────▶   agent: poll, then bash job.sh
                                               agent: job output -> log
@@ -111,9 +121,46 @@ Debian rootfs there fails with ELOOP/EEXIST on paths that differ only by case
 [`engine/runtime/container-entry.sh`](../../runtime/container-entry.sh)). Only
 top-level artifacts are written to `/export`.
 
+## Engine-in-VM (`engine-build.sh`, v2)
+
+P1-e5a runs the amd64 engine image inside the arm64 guest through podman and
+Rosetta:
+
+```bash
+bash /work/engine/vm/guest/engine-build.sh \
+  --plan /export/plan.json --out /out --export /export \
+  --engine-image /engine/engine-image.tar
+```
+
+The host helper shares the archive's directory read-only as virtiofs tag
+`sysemble-engine` when it is started with `--engine-image`; `engine-build.sh`
+mounts that tag at `/engine` as its first stage. The agent mounts `/mnt/rosetta`
+and registers the interpreter when it is started with `--rosetta`. The engine
+archive is deliberately not baked into disk.img.
+
+Stages:
+
+1. Assert `/mnt/rosetta`, `/mnt/rosetta/rosetta` and an enabled
+   `/proc/sys/fs/binfmt_misc/rosetta` entry; fail early with the `--rosetta`
+   hint otherwise.
+2. `podman image exists sysemble-engine:0.1.0 || podman load -i <archive>`, then
+   check that the loaded image is `amd64`.
+3. `podman run --rm --name sysemble-engine-build --privileged --network host
+   --platform linux/amd64 -v /work:/work:ro -v /export:/export
+   sysemble-engine:0.1.0 bash /work/engine/runtime/container-entry.sh --plan
+   <plan> --out <out> --export <export> --mode execute`.
+4. Assert `artifact.json.arch == "x86_64"`, `disk.img`/`disk.qcow2` exist, and
+   the guest-recomputed qcow2 sha256 matches artifact.json. Remove the
+   container, kill the leftover `netavark` helper, print
+   `VM-ENGINE-BUILD: complete`.
+
+`--plan` and `--export` must be under `/export` (the only writable host share
+the container mounts), and `--out` is container-local (`/out`) so it stays on
+the case-sensitive filesystem.
+
 ## Guest package list
 
-Frozen in `minimal-build.sh` and in the image build:
+The E3a minimal guest list, frozen in `minimal-build.sh`:
 
 ```
 systemd-sysv systemd udev kmod initramfs-tools linux-image-arm64 systemd-resolved
@@ -121,9 +168,12 @@ ca-certificates mmdebstrap debian-archive-keyring curl jq rsync procps iproute2
 netbase util-linux bash coreutils tar gzip zstd e2fsprogs
 ```
 
-Debian trixie merged the former `systemd-networkd` binary package into
-`systemd`: `systemd-networkd.service` ships in `systemd`, so the list includes
-`systemd` explicitly (it is also a dependency of `systemd-sysv`).
+The v2 image build adds `podman`, `binfmt-support` and `file` for the
+engine-in-VM path; `minimal-build.sh` keeps its smaller rootfs list because the
+minimal arm64 path does not need a container runtime. Debian trixie merged the
+former `systemd-networkd` binary package into `systemd`:
+`systemd-networkd.service` ships in `systemd`, so the list includes `systemd`
+explicitly (it is also a dependency of `systemd-sysv`).
 
 `jq` is what the frozen builder uses for JSON parsing in the guest (there is no
 python3 in the guest package list); `mmdebstrap` + `debian-archive-keyring` are
@@ -132,8 +182,9 @@ what the guest itself uses to build the artifact rootfs.
 ## Limitations
 
 - **arm64 only.** These files target the Debian arm64 guest used by
-  Virtualization.framework on Apple Silicon. The frozen builder's x86_64
-  GPT/GRUB/OVMF pipeline is not exercised here.
+  Virtualization.framework on Apple Silicon. The guest can *produce* x86_64
+  artifacts through the amd64 engine image + Rosetta (engine-in-VM), but the
+  guest itself cannot be anything but arm64.
 - **No sshd, no vsock, no guest agent RPC.** The only control channel is the
   four files above; anything else needs a new frozen protocol.
 - **Network is required** for both mmdebstrap stages. NAT + DHCP + resolved must

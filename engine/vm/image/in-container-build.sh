@@ -6,7 +6,7 @@
 # directly on an arm64 Linux host as root (CI: sudo). It produces the frozen
 # image directory of docs/plan/P1-e3-workplan.md section 2.1:
 #
-#   <out>/disk.img           raw ext4, 6 GiB sparse, label sysemble-engine
+#   <out>/disk.img           raw ext4, 12 GiB sparse, label sysemble-engine
 #   <out>/vmlinuz            guest kernel (arm64 Image)
 #   <out>/initrd.img         guest initramfs
 #   <out>/sysemble-vm.json   manifest (schema 1)
@@ -38,9 +38,13 @@ REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd -P)
 VERSION_FILE="$SCRIPT_DIR/version"
 GUEST_DIR="$REPO_ROOT/engine/vm/guest"
 MANIFEST_NAME="sysemble-vm.json"
-DISK_SIZE="6G"
+DISK_SIZE="12G"
 DISK_LABEL="sysemble-engine"
-GUEST_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs"
+# P1-e5a v2: podman + binfmt-support + file are baked in so the engine-in-VM
+# guest script can load and run the amd64 engine image through Rosetta without
+# an apt install at build time. The engine image itself is NOT in the disk (the
+# helper shares engine-image.tar read-only at /engine).
+GUEST_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs,podman,binfmt-support,file"
 AGENT_UNIT="sysemble-vm-agent.service"
 
 OUT=""
@@ -325,6 +329,26 @@ verify_disk() {
     *) die "diskcheck failed: $AGENT_UNIT is not enabled in $OUT/disk.img" ;;
   esac
 
+  # v2 guest tools: the engine-in-VM path needs podman, update-binfmts and
+  # file before it can load/run the amd64 engine image.
+  value=$(disk_stat /usr/bin/podman) || true
+  case "$value" in
+    *"Type: regular"*) log "diskcheck: OK /usr/bin/podman (podman is preinstalled)" ;;
+    *) die "diskcheck failed: podman is missing from $OUT/disk.img" ;;
+  esac
+
+  value=$(disk_stat /usr/sbin/update-binfmts) || true
+  case "$value" in
+    *"Type: regular"*) log "diskcheck: OK /usr/sbin/update-binfmts (binfmt-support is preinstalled)" ;;
+    *) die "diskcheck failed: binfmt-support (update-binfmts) is missing from $OUT/disk.img" ;;
+  esac
+
+  value=$(disk_stat /usr/bin/file) || true
+  case "$value" in
+    *"Type: regular"*) log "diskcheck: OK /usr/bin/file (file is preinstalled)" ;;
+    *) die "diskcheck failed: file is missing from $OUT/disk.img" ;;
+  esac
+
   value=$(disk_cat /etc/systemd/network/20-wired.network) || true
   case "$value" in
     *"DHCP=yes"*) log "diskcheck: OK /etc/systemd/network/20-wired.network" ;;
@@ -490,6 +514,12 @@ manifest = {
     "guest": {
         "agent_unit": "sysemble-vm-agent.service",
         "minimal_build": "engine/vm/guest/minimal-build.sh",
+        "engine_build": "engine/vm/guest/engine-build.sh",
+        "build_mode": "engine-in-vm",
+    },
+    "engine": {
+        "image": "sysemble-engine:0.1.0",
+        "archive": "engine-image.tar",
     },
     "packages": int(packages),
     "mmdebstrap": mmdebstrap_version,
@@ -518,6 +548,7 @@ print("vm-image:   kernel=%s (%s)" % (kernel_release, kernel_sha[:12]))
 print("vm-image:   initrd=%s" % initrd_sha[:12])
 print("vm-image:   disk=%s bytes, sha256=%s" % (disk_size, disk_sha[:12]))
 print("vm-image:   packages=%s mmdebstrap=%s" % (packages, mmdebstrap_version))
+print("vm-image:   guest.build_mode=engine-in-vm engine.image=sysemble-engine:0.1.0")
 PY
   log "manifest written: $OUT/$MANIFEST_NAME"
 }

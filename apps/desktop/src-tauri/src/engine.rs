@@ -52,6 +52,15 @@ pub const VM_HELPER_ENV: &str = "SYSEMBLE_VM_HELPER";
 /// only this directory is validated.
 pub const VM_IMAGE_DIR_ENV: &str = "SYSEMBLE_VM_IMAGE_DIR";
 
+/// Environment override for the OCI engine archive used by an engine-in-VM
+/// build (P1-e5).
+///
+/// Unlike the helper/image overrides this candidate is not exclusive: it is
+/// tried first, and an invalid path falls through to the repository and
+/// Application Support candidates (the archive is a build product, so a stale
+/// override must not hide a freshly exported one).
+pub const ENGINE_IMAGE_TAR_ENV: &str = "SYSEMBLE_ENGINE_IMAGE_TAR";
+
 /// Image name used in the frozen `sysemble-vm:<version>` engine reference.
 pub const VM_IMAGE_NAME: &str = "sysemble-vm";
 
@@ -69,6 +78,28 @@ pub(crate) const VM_HELPER_SCRIPT: &str = "engine/vm/macos/build.sh";
 
 /// Script that builds the missing VM image; quoted in reason texts.
 pub(crate) const VM_IMAGE_SCRIPT: &str = "engine/vm/image/build-image.sh";
+
+/// Script that exports the OCI engine archive; quoted in reason texts.
+pub(crate) const ENGINE_IMAGE_EXPORT_SCRIPT: &str = "engine/image/export-image.sh";
+
+/// Development-tree engine archive, relative to the repository root.
+const VM_ENGINE_IMAGE_REPO_PATH: &str = "engine/image/build/engine-image.tar";
+
+/// Frozen engine archive file name (`bundle/engine-image.tar`).
+const VM_ENGINE_IMAGE_TAR_NAME: &str = "engine-image.tar";
+
+/// Smallest archive we accept. The real OCI archive is ~114 MiB; anything
+/// smaller is an empty placeholder or a truncated copy. The contents are never
+/// parsed (the guest's `podman load` is the authority), only the file name and
+/// size are sanity-checked.
+const VM_ENGINE_IMAGE_TAR_MIN_BYTES: u64 = 1024 * 1024;
+
+/// Guest build mode when the manifest does not declare one (v1 images run the
+/// P1-e4 minimal build).
+const VM_BUILD_MODE_MINIMAL: &str = "minimal";
+
+/// Guest build mode that loads and runs the amd64 engine image inside the VM.
+pub(crate) const VM_BUILD_MODE_ENGINE_IN_VM: &str = "engine-in-vm";
 
 /// Development-tree helper candidate, relative to the repository root.
 const VM_HELPER_REPO_PATH: &str = "engine/vm/macos/.build/release/sysemble-vm";
@@ -144,6 +175,18 @@ pub(crate) struct EngineProbe {
 pub(crate) struct VmHandle {
     pub(crate) helper: PathBuf,
     pub(crate) image_dir: PathBuf,
+    /// Engine-in-VM resources when `guest.build_mode` selects that mode;
+    /// `None` keeps the P1-e4 minimal (arm64 native) build.
+    pub(crate) engine: Option<VmEngineHandle>,
+}
+
+/// Frozen inputs of an engine-in-VM build (P1-e5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VmEngineHandle {
+    /// Host path of the OCI archive passed to the helper as `--engine-image`.
+    pub(crate) image_tar: PathBuf,
+    /// Repository-relative guest script the job runs (`guest.engine_build`).
+    pub(crate) engine_build: String,
 }
 
 /// Environment and host-path snapshot for one probe, so tests never mutate
@@ -156,6 +199,8 @@ pub(crate) struct EngineEnv {
     pub(crate) vm_helper_override: Option<PathBuf>,
     /// `SYSEMBLE_VM_IMAGE_DIR`; exclusive when set.
     pub(crate) vm_image_override: Option<PathBuf>,
+    /// `SYSEMBLE_ENGINE_IMAGE_TAR`; tried first but not exclusive.
+    pub(crate) engine_image_tar_override: Option<PathBuf>,
     /// Repository root used for the development-tree helper/image candidates.
     pub(crate) repo_root: Option<PathBuf>,
     /// Directory of the running executable, for `.app/Contents/Helpers`.
@@ -174,6 +219,7 @@ impl EngineEnv {
         let runtime_override = path_override(ENGINE_RUNTIME_ENV);
         let vm_helper_override = path_override(VM_HELPER_ENV);
         let vm_image_override = path_override(VM_IMAGE_DIR_ENV);
+        let engine_image_tar_override = path_override(ENGINE_IMAGE_TAR_ENV);
         let repo_root = Some(crate::repo_root());
         let exe_dir = env::current_exe()
             .ok()
@@ -187,6 +233,7 @@ impl EngineEnv {
             runtime_override,
             vm_helper_override,
             vm_image_override,
+            engine_image_tar_override,
             repo_root,
             exe_dir,
             home,
@@ -492,9 +539,31 @@ struct VmUnavailable {
 }
 
 /// Validated `sysemble-vm.json`; only the fields this module needs are kept.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct VmManifest {
     version: String,
+    build_mode: VmBuildMode,
+    /// `engine.image` of the v2 manifest; metadata used in reason texts.
+    engine_image: Option<String>,
+}
+
+/// Which guest build the image manifest selects (`guest.build_mode`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum VmBuildMode {
+    /// P1-e4 image: the guest builds an arm64 rootfs natively.
+    Minimal,
+    /// P1-e5 image: the guest loads the amd64 OCI archive and builds through
+    /// podman + Rosetta.
+    EngineInVm {
+        /// Repository-relative guest script from `guest.engine_build`.
+        engine_build: String,
+    },
+}
+
+impl VmManifest {
+    fn is_engine_in_vm(&self) -> bool {
+        matches!(self.build_mode, VmBuildMode::EngineInVm { .. })
+    }
 }
 
 /// Probe the helper and the image in the frozen order (P1-e4 workplan §2.2).
@@ -543,10 +612,45 @@ fn probe_vm(env: &EngineEnv, timeout: Duration) -> VmProbe {
     let helper = fs::canonicalize(&helper).unwrap_or(helper);
 
     match find_vm_image(env) {
-        Ok((image_dir, manifest)) => VmProbe::Available(VmAvailable {
-            handle: VmHandle { helper, image_dir },
-            version: manifest.version,
-        }),
+        Ok((image_dir, manifest)) => {
+            let engine = if manifest.is_engine_in_vm() {
+                match find_engine_image_tar(env, &manifest.version) {
+                    Ok(image_tar) => {
+                        // `load_vm_manifest` guarantees this is set and safe.
+                        let VmBuildMode::EngineInVm { engine_build } = &manifest.build_mode else {
+                            unreachable!("is_engine_in_vm and the enum agree");
+                        };
+                        Some(VmEngineHandle {
+                            image_tar,
+                            engine_build: engine_build.clone(),
+                        })
+                    }
+                    Err(reason) => {
+                        let subject = match &manifest.engine_image {
+                            Some(image) => format!("the OCI engine archive for `{image}`"),
+                            None => "the OCI engine archive".to_string(),
+                        };
+                        return VmProbe::Unavailable(VmUnavailable {
+                            helper: Some(helper),
+                            reason: format!(
+                                "cannot find {subject}: export it with bash {ENGINE_IMAGE_EXPORT_SCRIPT} or install the app bundle engine image ({reason})"
+                            ),
+                        });
+                    }
+                }
+            } else {
+                None
+            };
+
+            VmProbe::Available(VmAvailable {
+                handle: VmHandle {
+                    helper,
+                    image_dir,
+                    engine,
+                },
+                version: manifest.version,
+            })
+        }
         Err(reason) => VmProbe::Unavailable(VmUnavailable {
             helper: Some(helper),
             reason: format!(
@@ -676,6 +780,81 @@ fn find_vm_image(env: &EngineEnv) -> Result<(PathBuf, VmManifest), String> {
     Err(format!("no valid VM image: {}", tried.join("; ")))
 }
 
+/// Find the first usable OCI engine archive (P1-e5).
+///
+/// Candidate order is frozen by `docs/plan/P1-e5-workplan.md` §2.3:
+/// `SYSEMBLE_ENGINE_IMAGE_TAR` → `<repo>/engine/image/build/engine-image.tar` →
+/// `~/Library/Application Support/Sysemble/engine-vm/<version>/engine-image.tar`.
+/// The first *valid* candidate wins; an env override that points nowhere falls
+/// through to the build product so a stale override cannot hide it.
+///
+/// Only the file name and size are checked: the archive is never parsed (the
+/// guest's `podman load` is the authority) and hashing ~114 MiB on every probe
+/// would make the UI wait.
+fn find_engine_image_tar(env: &EngineEnv, version: &str) -> Result<PathBuf, String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(override_path) = &env.engine_image_tar_override {
+        candidates.push(override_path.clone());
+    }
+    if let Some(repo) = &env.repo_root {
+        candidates.push(repo.join(VM_ENGINE_IMAGE_REPO_PATH));
+    }
+    if let Some(home) = &env.home {
+        candidates.push(
+            home.join(VM_IMAGE_APP_DATA_PATH)
+                .join(version)
+                .join(VM_ENGINE_IMAGE_TAR_NAME),
+        );
+    }
+    if candidates.is_empty() {
+        return Err("no engine image archive candidate is configured".to_string());
+    }
+
+    let mut tried: Vec<String> = Vec::new();
+    for candidate in candidates {
+        match validate_engine_image_tar(&candidate) {
+            Ok(found) => return Ok(found),
+            Err(error) => tried.push(format!("{}: {error}", candidate.display())),
+        }
+    }
+    Err(format!("no usable engine-image.tar: {}", tried.join("; ")))
+}
+
+/// Validate one archive path without reading its contents.
+fn validate_engine_image_tar(path: &Path) -> Result<PathBuf, String> {
+    let metadata = fs::metadata(path)
+        .map_err(|error| format!("cannot stat the archive: {error}"))?;
+    if !metadata.is_file() {
+        return Err("not a regular file".to_string());
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "the file name is not valid UTF-8".to_string())?;
+    if !is_reasonable_engine_tar_name(name) {
+        return Err(format!(
+            "`{name}` is not a plausible engine archive (expected `{VM_ENGINE_IMAGE_TAR_NAME}`)"
+        ));
+    }
+    let size = metadata.len();
+    if size < VM_ENGINE_IMAGE_TAR_MIN_BYTES {
+        return Err(format!(
+            "the archive is {size} bytes; an engine OCI archive is at least {VM_ENGINE_IMAGE_TAR_MIN_BYTES} bytes (empty, placeholder, or truncated?)"
+        ));
+    }
+    fs::canonicalize(path).map_err(|error| format!("cannot resolve the archive: {error}"))
+}
+
+/// The archive name becomes `/engine/<name>` in the guest job, so it must not
+/// need shell quoting or contain path separators.
+fn is_reasonable_engine_tar_name(name: &str) -> bool {
+    name.ends_with(".tar")
+        && name.len() <= 128
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+}
+
 /// Validate `<dir>/sysemble-vm.json` and the files it names.
 ///
 /// The manifest is the frozen contract from the P1-e3 workplan §2.1: schema 1,
@@ -721,6 +900,9 @@ fn load_vm_manifest(dir: &Path) -> Result<(PathBuf, VmManifest), String> {
         ));
     }
 
+    let build_mode = parse_vm_build_mode(&json, &manifest_path)?;
+    let engine_image = manifest_engine_image(&json, &manifest_path)?;
+
     manifest_file(&json, "kernel", &dir, &manifest_path)?;
     manifest_file(&json, "initrd", &dir, &manifest_path)?;
     let disk = manifest_file(&json, "disk", &dir, &manifest_path)?;
@@ -751,7 +933,120 @@ fn load_vm_manifest(dir: &Path) -> Result<(PathBuf, VmManifest), String> {
 
     // Keep the kernel/initrd validation in the error path above: the helper
     // would also reject a missing file, but a readable probe error is cheaper.
-    Ok((dir, VmManifest { version }))
+    Ok((
+        dir,
+        VmManifest {
+            version,
+            build_mode,
+            engine_image,
+        },
+    ))
+}
+
+/// Parse `guest.build_mode` (P1-e5 manifest v2).
+///
+/// v1 images have no `guest.build_mode`; they stay on the P1-e4 minimal build.
+/// `engine-in-vm` additionally requires a repository-relative
+/// `guest.engine_build` script, which the desktop writes into `vm-job.sh`.
+fn parse_vm_build_mode(json: &Value, manifest_path: &Path) -> Result<VmBuildMode, String> {
+    let guest = match json.get("guest") {
+        None => None,
+        Some(Value::Object(_)) => json.get("guest"),
+        Some(_) => {
+            return Err(format!(
+                "`{}` has a non-object `guest`",
+                manifest_path.display()
+            ))
+        }
+    };
+
+    let raw_mode = match guest.and_then(|guest| guest.get("build_mode")) {
+        None => return Ok(VmBuildMode::Minimal),
+        Some(Value::String(mode)) => mode.trim().to_string(),
+        Some(other) => {
+            return Err(format!(
+                "`{}` has a non-string `guest.build_mode`: {other}",
+                manifest_path.display()
+            ))
+        }
+    };
+
+    match raw_mode.as_str() {
+        VM_BUILD_MODE_MINIMAL => Ok(VmBuildMode::Minimal),
+        VM_BUILD_MODE_ENGINE_IN_VM => {
+            let engine_build = guest
+                .and_then(|guest| guest.get("engine_build"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|script| !script.is_empty())
+                .ok_or_else(|| {
+                    format!(
+                        "`{}` selects guest build mode `{VM_BUILD_MODE_ENGINE_IN_VM}` but has no `guest.engine_build` script",
+                        manifest_path.display()
+                    )
+                })?;
+            if !is_safe_repo_relative_script(engine_build) {
+                return Err(format!(
+                    "`{}` has an unsafe `guest.engine_build` path: `{engine_build}` (expected a repository-relative script)",
+                    manifest_path.display()
+                ));
+            }
+            Ok(VmBuildMode::EngineInVm {
+                engine_build: engine_build.to_string(),
+            })
+        }
+        other => Err(format!(
+            "`{}` selects guest build mode `{other}`, expected `{VM_BUILD_MODE_MINIMAL}` or `{VM_BUILD_MODE_ENGINE_IN_VM}`",
+            manifest_path.display()
+        )),
+    }
+}
+
+/// Parse the optional v2 `engine.image` metadata string.
+fn manifest_engine_image(json: &Value, manifest_path: &Path) -> Result<Option<String>, String> {
+    let engine = match json.get("engine") {
+        None => return Ok(None),
+        Some(Value::Object(_)) => json.get("engine"),
+        Some(_) => {
+            return Err(format!(
+                "`{}` has a non-object `engine`",
+                manifest_path.display()
+            ))
+        }
+    };
+    match engine.and_then(|engine| engine.get("image")) {
+        None => Ok(None),
+        Some(Value::String(image)) => {
+            let image = image.trim();
+            if image.is_empty() {
+                return Err(format!(
+                    "`{}` has an empty `engine.image`",
+                    manifest_path.display()
+                ));
+            }
+            Ok(Some(image.to_string()))
+        }
+        Some(other) => Err(format!(
+            "`{}` has a non-string `engine.image`: {other}",
+            manifest_path.display()
+        )),
+    }
+}
+
+/// True for a repository-relative path that is safe to embed in `vm-job.sh`.
+///
+/// The job is a shell script executed in the guest, so a manifest path must not
+/// contain shell metacharacters or `..` components.
+fn is_safe_repo_relative_script(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && path.chars().all(|ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-')
+        })
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 /// Resolve one `{ "path": ... }` manifest entry to an existing file.
@@ -871,13 +1166,21 @@ fn classify_engine(
     };
 
     if let VmProbe::Available(available) = &vm {
+        // The guest is still arm64; the engine-in-VM mode adds the amd64 OCI
+        // engine and Rosetta. Keep the old minimal wording so the E4 reason is
+        // stable, and append the mode for engine-in-VM.
+        let mode = if available.handle.engine.is_some() {
+            format!(" · {VM_BUILD_MODE_ENGINE_IN_VM}")
+        } else {
+            String::new()
+        };
         return EngineProbe {
             info: EngineInfo {
                 kind: "vm".to_string(),
                 available: true,
                 platform: platform.to_string(),
                 reason: format!(
-                    "vm engine: {VM_IMAGE_NAME} {} · helper signed · image {VM_ARCH}",
+                    "vm engine: {VM_IMAGE_NAME} {} · helper signed · image {VM_ARCH}{mode}",
                     available.version
                 ),
                 runtime: None,
@@ -1229,6 +1532,7 @@ mod tests {
             runtime_override: None,
             vm_helper_override: None,
             vm_image_override: None,
+            engine_image_tar_override: None,
             repo_root: None,
             exe_dir: None,
             home: None,
@@ -1239,12 +1543,31 @@ mod tests {
         VmHandle {
             helper: PathBuf::from(format!("/{tag}/sysemble-vm")),
             image_dir: PathBuf::from(format!("/{tag}/image")),
+            engine: None,
+        }
+    }
+
+    fn vm_engine_handle(tag: &str, image_tar: &str) -> VmHandle {
+        VmHandle {
+            helper: PathBuf::from(format!("/{tag}/sysemble-vm")),
+            image_dir: PathBuf::from(format!("/{tag}/image")),
+            engine: Some(VmEngineHandle {
+                image_tar: PathBuf::from(image_tar),
+                engine_build: "engine/vm/guest/engine-build.sh".to_string(),
+            }),
         }
     }
 
     fn vm_available(tag: &str, version: &str) -> VmProbe {
         VmProbe::Available(VmAvailable {
             handle: vm_handle(tag),
+            version: version.to_string(),
+        })
+    }
+
+    fn vm_engine_available(tag: &str, version: &str, image_tar: &str) -> VmProbe {
+        VmProbe::Available(VmAvailable {
+            handle: vm_engine_handle(tag, image_tar),
             version: version.to_string(),
         })
     }
@@ -1298,6 +1621,72 @@ mod tests {
         fs::create_dir_all(&helper_dir).expect("helper directory should be creatable");
         let repo_abs = fs::canonicalize(&repo.path).expect("fake repository should resolve");
         (repo, repo_abs)
+    }
+
+    /// Rewrite a minimal image's manifest as an engine-in-VM v2 manifest.
+    fn write_vm_engine_manifest(
+        dir: &Path,
+        build_mode: &str,
+        engine_build: Option<&str>,
+        engine_image: Option<&str>,
+    ) -> PathBuf {
+        let manifest_path = dir.join(VM_MANIFEST_FILE);
+        let mut manifest: Value = serde_json::from_str(
+            &fs::read_to_string(&manifest_path).expect("manifest should be readable"),
+        )
+        .expect("manifest should parse");
+
+        manifest["guest"]["build_mode"] = Value::String(build_mode.to_string());
+        match engine_build {
+            Some(script) => manifest["guest"]["engine_build"] = Value::String(script.to_string()),
+            None => {
+                manifest["guest"]
+                    .as_object_mut()
+                    .expect("guest should be an object")
+                    .remove("engine_build");
+            }
+        }
+        match engine_image {
+            Some(image) => {
+                manifest["engine"] = serde_json::json!({
+                    "image": image,
+                    "archive": VM_ENGINE_IMAGE_TAR_NAME,
+                });
+            }
+            None => {
+                manifest
+                    .as_object_mut()
+                    .expect("manifest should be an object")
+                    .remove("engine");
+            }
+        }
+        fs::write(
+            &manifest_path,
+            serde_json::to_string_pretty(&manifest).expect("manifest should serialize"),
+        )
+        .expect("manifest should be writable");
+        dir.to_path_buf()
+    }
+
+    /// Create a valid (sparse) engine archive at `path`.
+    fn write_engine_tar(path: &Path) -> PathBuf {
+        fs::create_dir_all(path.parent().expect("archive path should have a parent"))
+            .expect("archive directory should be creatable");
+        let file = fs::File::create(path).expect("archive should be creatable");
+        file.set_len(VM_ENGINE_IMAGE_TAR_MIN_BYTES + 4096)
+            .expect("sparse archive should be sized");
+        path.to_path_buf()
+    }
+
+    /// A signed helper that answers `probe --json` and records `run` argv.
+    #[cfg(unix)]
+    fn write_healthy_helper(path: &Path) {
+        fs::create_dir_all(path.parent().expect("helper path should have a parent"))
+            .expect("helper directory should be creatable");
+        write_script(
+            path,
+            &format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", healthy_probe_json()),
+        );
     }
 
     #[test]
@@ -2084,6 +2473,336 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
         assert!(
             error.contains("arm64"),
             "error should name the expected arch: {error}"
+        );
+    }
+
+    #[test]
+    fn vm_manifest_parses_the_engine_in_vm_mode() {
+        let temp = TempDir::new("vm-manifest-engine");
+        let dir = temp.path.join("image");
+        write_vm_image(&dir, "0.2.0");
+        write_vm_engine_manifest(
+            &dir,
+            VM_BUILD_MODE_ENGINE_IN_VM,
+            Some("engine/vm/guest/engine-build.sh"),
+            Some("sysemble-engine:0.1.0"),
+        );
+
+        let (found, manifest) = load_vm_manifest(&dir).expect("the v2 manifest should validate");
+        assert_eq!(found, repo_abs(&dir));
+        assert_eq!(manifest.version, "0.2.0");
+        assert_eq!(
+            manifest.build_mode,
+            VmBuildMode::EngineInVm {
+                engine_build: "engine/vm/guest/engine-build.sh".to_string()
+            }
+        );
+        assert_eq!(
+            manifest.engine_image.as_deref(),
+            Some("sysemble-engine:0.1.0")
+        );
+        assert!(manifest.is_engine_in_vm());
+    }
+
+    #[test]
+    fn vm_manifest_defaults_to_the_minimal_mode_for_v1_images() {
+        let temp = TempDir::new("vm-manifest-v1");
+        let dir = temp.path.join("image");
+        write_vm_image(&dir, "0.1.0");
+
+        let (_, manifest) = load_vm_manifest(&dir).expect("the v1 manifest should validate");
+        assert_eq!(manifest.build_mode, VmBuildMode::Minimal);
+        assert_eq!(manifest.engine_image, None);
+        assert!(!manifest.is_engine_in_vm());
+    }
+
+    #[test]
+    fn vm_manifest_requires_engine_build_for_the_engine_in_vm_mode() {
+        let temp = TempDir::new("vm-manifest-engine-no-script");
+        let dir = temp.path.join("image");
+        write_vm_image(&dir, "0.2.0");
+        write_vm_engine_manifest(
+            &dir,
+            VM_BUILD_MODE_ENGINE_IN_VM,
+            None,
+            Some("sysemble-engine:0.1.0"),
+        );
+
+        let error = load_vm_manifest(&dir).expect_err("engine-in-vm needs the guest script");
+        assert!(
+            error.contains("guest.engine_build"),
+            "error should name the missing manifest field: {error}"
+        );
+    }
+
+    #[test]
+    fn vm_manifest_rejects_unknown_build_modes_and_unsafe_scripts() {
+        let temp = TempDir::new("vm-manifest-engine-bad");
+        let unknown = temp.path.join("unknown");
+        write_vm_image(&unknown, "0.2.0");
+        write_vm_engine_manifest(&unknown, "container-in-vm", None, None);
+        let error = load_vm_manifest(&unknown).expect_err("an unknown mode must be rejected");
+        assert!(
+            error.contains("container-in-vm") && error.contains(VM_BUILD_MODE_ENGINE_IN_VM),
+            "error should list the accepted modes: {error}"
+        );
+
+        let unsafe_path = temp.path.join("unsafe");
+        write_vm_image(&unsafe_path, "0.2.0");
+        write_vm_engine_manifest(
+            &unsafe_path,
+            VM_BUILD_MODE_ENGINE_IN_VM,
+            Some("../../escape.sh"),
+            None,
+        );
+        let error =
+            load_vm_manifest(&unsafe_path).expect_err("a `..` engine_build path must be rejected");
+        assert!(
+            error.contains("unsafe"),
+            "error should explain the unsafe path: {error}"
+        );
+    }
+
+    #[test]
+    fn engine_tar_discovery_prefers_the_environment_override() {
+        let temp = TempDir::new("engine-tar-override");
+        let override_tar = write_engine_tar(&temp.path.join("override/engine-image.tar"));
+        write_engine_tar(&temp.path.join("repo/engine/image/build/engine-image.tar"));
+        write_engine_tar(
+            &temp
+                .path
+                .join("home")
+                .join(VM_IMAGE_APP_DATA_PATH)
+                .join("0.2.0")
+                .join(VM_ENGINE_IMAGE_TAR_NAME),
+        );
+
+        let env = EngineEnv {
+            engine_image_tar_override: Some(override_tar.clone()),
+            repo_root: Some(temp.path.join("repo")),
+            home: Some(temp.path.join("home")),
+            ..container_env(image())
+        };
+
+        assert_eq!(
+            find_engine_image_tar(&env, "0.2.0").expect("the override archive should win"),
+            repo_abs(&override_tar)
+        );
+    }
+
+    #[test]
+    fn engine_tar_discovery_falls_through_an_invalid_override() {
+        let temp = TempDir::new("engine-tar-fallthrough");
+        let missing_override = temp.path.join("missing/engine-image.tar");
+        let repo_tar = write_engine_tar(&temp.path.join("repo/engine/image/build/engine-image.tar"));
+        // Too small: the first candidate is invalid, so the repo archive wins.
+        let small_override = temp.path.join("small/engine-image.tar");
+        fs::create_dir_all(small_override.parent().expect("path should have a parent"))
+            .expect("override directory should be creatable");
+        fs::write(&small_override, vec![0u8; 16]).expect("small archive should be writable");
+
+        let env = EngineEnv {
+            engine_image_tar_override: Some(missing_override),
+            repo_root: Some(temp.path.join("repo")),
+            ..container_env(image())
+        };
+        assert_eq!(
+            find_engine_image_tar(&env, "0.2.0").expect("the repository archive should win"),
+            repo_abs(&repo_tar)
+        );
+
+        let env = EngineEnv {
+            engine_image_tar_override: Some(small_override),
+            repo_root: Some(temp.path.join("repo")),
+            ..container_env(image())
+        };
+        assert_eq!(
+            find_engine_image_tar(&env, "0.2.0").expect("a truncated override must fall through"),
+            repo_abs(&repo_tar)
+        );
+    }
+
+    #[test]
+    fn engine_tar_discovery_falls_back_to_the_installed_version() {
+        let temp = TempDir::new("engine-tar-installed");
+        let home = temp.path.join("home");
+        let installed = write_engine_tar(
+            &home.join(VM_IMAGE_APP_DATA_PATH)
+                .join("0.2.0")
+                .join(VM_ENGINE_IMAGE_TAR_NAME),
+        );
+
+        let env = EngineEnv {
+            home: Some(home),
+            ..container_env(image())
+        };
+
+        let found =
+            find_engine_image_tar(&env, "0.2.0").expect("the installed archive should be used");
+        assert_eq!(found, repo_abs(&installed));
+        assert!(
+            found.components().any(|part| part.as_os_str() == "0.2.0"),
+            "the installed path must be keyed by the manifest version: {}",
+            found.display()
+        );
+    }
+
+    #[test]
+    fn engine_tar_discovery_rejects_empty_small_and_misnamed_archives() {
+        let temp = TempDir::new("engine-tar-invalid");
+        let empty = temp.path.join("empty").join(VM_ENGINE_IMAGE_TAR_NAME);
+        fs::create_dir_all(empty.parent().expect("path should have a parent"))
+            .expect("directory should be creatable");
+        fs::write(&empty, b"").expect("empty archive should be writable");
+        let error = validate_engine_image_tar(&empty).expect_err("an empty archive must fail");
+        assert!(
+            error.contains("at least"),
+            "error should explain the minimum size: {error}"
+        );
+
+        let small = temp.path.join("small").join(VM_ENGINE_IMAGE_TAR_NAME);
+        fs::create_dir_all(small.parent().expect("path should have a parent"))
+            .expect("directory should be creatable");
+        fs::write(&small, vec![0u8; 1024]).expect("small archive should be writable");
+        let error = validate_engine_image_tar(&small).expect_err("a tiny archive must fail");
+        assert!(
+            error.contains("at least"),
+            "error should explain the minimum size: {error}"
+        );
+
+        let misnamed = write_engine_tar(&temp.path.join("engine.tar.gz"));
+        let error =
+            validate_engine_image_tar(&misnamed).expect_err("a non-.tar name must be rejected");
+        assert!(
+            error.contains("plausible"),
+            "error should name the expected archive: {error}"
+        );
+
+        let valid = write_engine_tar(&temp.path.join("good").join(VM_ENGINE_IMAGE_TAR_NAME));
+        assert_eq!(
+            validate_engine_image_tar(&valid).expect("a plausible archive should pass"),
+            repo_abs(&valid)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_vm_engine_in_vm_carries_the_archive_and_script() {
+        let temp = TempDir::new("vm-engine-probe");
+        let repo = temp.path.join("repo");
+        let image_dir = repo.join(VM_IMAGE_REPO_PATH);
+        write_vm_image(&image_dir, "0.2.0");
+        write_vm_engine_manifest(
+            &image_dir,
+            VM_BUILD_MODE_ENGINE_IN_VM,
+            Some("engine/vm/guest/engine-build.sh"),
+            Some("sysemble-engine:0.1.0"),
+        );
+        let helper = repo.join(VM_HELPER_REPO_PATH);
+        write_healthy_helper(&helper);
+        let tar = write_engine_tar(&repo.join(VM_ENGINE_IMAGE_REPO_PATH));
+
+        let env = EngineEnv {
+            repo_root: Some(repo.clone()),
+            ..container_env(image())
+        };
+        let VmProbe::Available(available) = probe_vm(&env, PROBE_TIMEOUT) else {
+            panic!("the engine-in-vm image and archive should be available");
+        };
+
+        assert_eq!(available.version, "0.2.0");
+        assert_eq!(available.handle.helper, repo_abs(&helper));
+        assert_eq!(available.handle.image_dir, repo_abs(&image_dir));
+        let engine = available
+            .handle
+            .engine
+            .expect("engine-in-vm must carry its archive");
+        assert_eq!(engine.image_tar, repo_abs(&tar));
+        assert_eq!(engine.engine_build, "engine/vm/guest/engine-build.sh");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_engine_tar_makes_the_vm_unavailable_and_the_container_wins() {
+        let temp = TempDir::new("vm-engine-no-tar");
+        let repo = temp.path.join("repo");
+        let image_dir = repo.join(VM_IMAGE_REPO_PATH);
+        write_vm_image(&image_dir, "0.2.0");
+        write_vm_engine_manifest(
+            &image_dir,
+            VM_BUILD_MODE_ENGINE_IN_VM,
+            Some("engine/vm/guest/engine-build.sh"),
+            Some("sysemble-engine:0.1.0"),
+        );
+        write_healthy_helper(&repo.join(VM_HELPER_REPO_PATH));
+
+        let env = EngineEnv {
+            repo_root: Some(repo),
+            ..container_env(image())
+        };
+        let unavailable = match probe_vm(&env, PROBE_TIMEOUT) {
+            VmProbe::Unavailable(unavailable) => unavailable,
+            other => panic!("a missing archive must make the vm unavailable, got {other:?}"),
+        };
+        assert!(unavailable.helper.is_some());
+        assert!(
+            unavailable.reason.contains(ENGINE_IMAGE_EXPORT_SCRIPT),
+            "reason should point at the export script: {}",
+            unavailable.reason
+        );
+        assert!(
+            unavailable.reason.contains(VM_ENGINE_IMAGE_TAR_NAME),
+            "reason should name the archive: {}",
+            unavailable.reason
+        );
+        assert!(
+            unavailable.reason.contains("sysemble-engine:0.1.0"),
+            "reason should name the configured engine image: {}",
+            unavailable.reason
+        );
+
+        // The probe then falls back to a container with the image; the reason
+        // keeps the archive failure readable.
+        let probe = classify_engine(
+            "macos",
+            image(),
+            LocalProbe::NotApplicable,
+            VmProbe::Unavailable(unavailable),
+            &[runtime("docker", reachable("29.1.2", true))],
+        );
+        assert_eq!(probe.info.kind, "container");
+        assert!(probe.info.available);
+        assert!(
+            probe.info.reason.contains(ENGINE_IMAGE_EXPORT_SCRIPT),
+            "container reason should keep the export hint: {}",
+            probe.info.reason
+        );
+    }
+
+    #[test]
+    fn classification_reports_the_engine_in_vm_mode_and_manifest_version() {
+        let probe = classify_engine(
+            "macos",
+            image(),
+            LocalProbe::NotApplicable,
+            vm_engine_available("engine-in-vm", "0.2.0", "/archives/engine-image.tar"),
+            &[],
+        );
+
+        assert_eq!(probe.info.kind, "vm");
+        assert!(probe.info.available);
+        assert_eq!(probe.info.image.as_deref(), Some("sysemble-vm:0.2.0"));
+        assert_eq!(probe.info.image_present, Some(true));
+        assert_eq!(
+            probe.info.reason,
+            "vm engine: sysemble-vm 0.2.0 · helper signed · image arm64 · engine-in-vm"
+        );
+        assert!(
+            probe
+                .vm
+                .as_ref()
+                .is_some_and(|handle| handle.engine.is_some()),
+            "the probe must hand the archive to the build layer"
         );
     }
 

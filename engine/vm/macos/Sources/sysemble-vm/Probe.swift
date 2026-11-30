@@ -24,6 +24,10 @@ struct ProbeResult {
     let macOS: String
     let cpus: Int
     let rosetta: RosettaStatus
+    /// guest.build_mode from a sysemble-vm.json, when one was found (P1-e5a).
+    let buildMode: String?
+    /// Why build_mode is unavailable, only when the caller named a directory.
+    let buildModeReason: String?
     let reason: String
 
     var jsonObject: [String: Any] {
@@ -35,6 +39,12 @@ struct ProbeResult {
             "rosetta": rosetta.availability.rawValue,
             "reason": reason
         ]
+        if let buildMode {
+            object["build_mode"] = buildMode
+        }
+        if let buildModeReason {
+            object["build_mode_reason"] = buildModeReason
+        }
         if let rosettaReason = rosetta.reason {
             object["rosetta_reason"] = rosettaReason
         }
@@ -58,8 +68,8 @@ struct ProbeResult {
 }
 
 enum Probe {
-    static func run(json: Bool) -> Int32 {
-        let result = detect()
+    static func run(json: Bool, imageDir: String?) -> Int32 {
+        let result = detect(imageDir: imageDir)
         if json {
             do {
                 try emitJSON(result.jsonObject)
@@ -83,14 +93,18 @@ enum Probe {
         print("  macos:     \(result.macOS)")
         print("  cpus:      \(result.cpus)")
         print("  rosetta:   \(result.rosetta.availability.rawValue)")
+        if let buildMode = result.buildMode {
+            print("  build_mode: \(buildMode)")
+        }
         print("  reason:    \(result.reason)")
     }
 
-    private static func detect() -> ProbeResult {
+    private static func detect(imageDir: String?) -> ProbeResult {
         let architecture = hostArchitecture()
         let macOS = macOSVersion()
         let cpus = ProcessInfo.processInfo.processorCount
         let rosetta = RosettaStatus.detect()
+        let buildMode = readBuildMode(explicitDirectory: imageDir)
         var notes: [String] = []
 
         var supported: SupportedStatus = .unknown
@@ -143,8 +157,73 @@ enum Probe {
             macOS: macOS,
             cpus: cpus,
             rosetta: rosetta,
+            buildMode: buildMode.mode,
+            buildModeReason: buildMode.reason,
             reason: notes.joined(separator: " ")
         )
+    }
+
+    private struct BuildModeInfo {
+        let mode: String?
+        let reason: String?
+    }
+
+    /// Read guest.build_mode from a sysemble-vm.json (P1-e5a).
+    ///
+    /// Source order: an explicit `probe --image-dir`, then the
+    /// SYSEMBLE_VM_IMAGE_DIR override the desktop already uses, then the
+    /// development-tree path so `sysemble-vm probe --json` from the repository
+    /// root reports the built image without extra flags. A missing manifest is
+    /// not a probe failure: probe stays a diagnostic and simply omits the
+    /// field (an explicitly named directory adds build_mode_reason).
+    private static func readBuildMode(explicitDirectory: String?) -> BuildModeInfo {
+        let fileManager = FileManager.default
+        var manifestPath: String?
+        var explicit = false
+
+        if let explicitDirectory {
+            explicit = true
+            manifestPath = absolutePath(explicitDirectory) + "/sysemble-vm.json"
+        } else if let override = ProcessInfo.processInfo.environment["SYSEMBLE_VM_IMAGE_DIR"],
+                  !override.isEmpty {
+            explicit = true
+            manifestPath = absolutePath(override) + "/sysemble-vm.json"
+        } else {
+            let candidate = fileManager.currentDirectoryPath
+                + "/engine/vm/image/build/sysemble-vm.json"
+            if fileManager.fileExists(atPath: candidate) {
+                manifestPath = candidate
+            }
+        }
+
+        guard let path = manifestPath else {
+            return BuildModeInfo(mode: nil, reason: nil)
+        }
+        guard fileManager.fileExists(atPath: path) else {
+            return BuildModeInfo(
+                mode: nil,
+                reason: explicit ? "manifest not found: \(path)" : nil
+            )
+        }
+
+        do {
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let guest = object["guest"] as? [String: Any],
+                  let mode = guest["build_mode"] as? String,
+                  !mode.isEmpty else {
+                return BuildModeInfo(
+                    mode: nil,
+                    reason: explicit ? "manifest has no guest.build_mode: \(path)" : nil
+                )
+            }
+            return BuildModeInfo(mode: mode, reason: nil)
+        } catch {
+            return BuildModeInfo(
+                mode: nil,
+                reason: explicit ? "cannot read \(path): \(error)" : nil
+            )
+        }
     }
 
     private struct EntitlementCheck {

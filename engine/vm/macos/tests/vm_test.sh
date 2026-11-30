@@ -223,6 +223,62 @@ else
   fail "probe --json failed: $(cat "$TMP/probe.err")"
 fi
 
+# MARK: - probe build_mode (P1-e5a; no VM starts)
+
+PROBE_MANIFEST_DIR="$TMP/probe-manifest"
+mkdir -p "$PROBE_MANIFEST_DIR"
+cat >"$PROBE_MANIFEST_DIR/sysemble-vm.json" <<'JSON'
+{
+  "schema": 1,
+  "name": "sysemble-vm",
+  "version": "0.2.0",
+  "guest": {
+    "agent_unit": "sysemble-vm-agent.service",
+    "minimal_build": "engine/vm/guest/minimal-build.sh",
+    "engine_build": "engine/vm/guest/engine-build.sh",
+    "build_mode": "engine-in-vm"
+  }
+}
+JSON
+
+if "$BIN" probe --json --image-dir "$PROBE_MANIFEST_DIR"   >"$TMP/probe-build-mode.json" 2>"$TMP/probe-build-mode.err"; then
+  if jq -e '.build_mode == "engine-in-vm"' "$TMP/probe-build-mode.json" >/dev/null 2>&1; then
+    pass "probe --image-dir reports guest.build_mode=engine-in-vm"
+  else
+    fail "probe --image-dir did not report build_mode: $(cat "$TMP/probe-build-mode.json")"
+  fi
+else
+  fail "probe --image-dir failed: $(cat "$TMP/probe-build-mode.err")"
+fi
+
+PROBE_V1_DIR="$TMP/probe-manifest-v1"
+mkdir -p "$PROBE_V1_DIR"
+cat >"$PROBE_V1_DIR/sysemble-vm.json" <<'JSON'
+{"schema": 1, "name": "sysemble-vm", "version": "0.1.0", "guest": {}}
+JSON
+if "$BIN" probe --json --image-dir "$PROBE_V1_DIR"   >"$TMP/probe-build-mode-v1.json" 2>/dev/null; then
+  if jq -e '.build_mode == null and (.build_mode_reason | type == "string")'     "$TMP/probe-build-mode-v1.json" >/dev/null 2>&1; then
+    pass "probe omits build_mode for a v1 manifest and explains why"
+  else
+    fail "probe v1 build_mode contract mismatch: $(cat "$TMP/probe-build-mode-v1.json")"
+  fi
+else
+  fail "probe --image-dir with a v1 manifest failed"
+fi
+
+expect_rc "probe --image-dir without a value is a usage error" 2 "$BIN" probe --image-dir
+
+if [ -f "$REPO/engine/vm/image/build/sysemble-vm.json" ]; then
+  if "$BIN" probe --json --image-dir "$REPO/engine/vm/image/build"     >"$TMP/probe-real-image.json" 2>/dev/null &&
+    jq -e '.build_mode == "engine-in-vm"' "$TMP/probe-real-image.json" >/dev/null 2>&1; then
+    pass "probe reads the built v2 image manifest (build_mode=engine-in-vm)"
+  else
+    fail "probe did not read the built v2 image manifest: $(cat "$TMP/probe-real-image.json" 2>/dev/null)"
+  fi
+else
+  skip "probe reads the built v2 image manifest (engine/vm/image/build absent)"
+fi
+
 expect_rc "probe exits 0 (a diagnostic, not a gate)" 0 "$BIN" probe
 if "$BIN" probe >"$TMP/probe-h.txt" 2>&1; then
   if grep -q '^  supported:' "$TMP/probe-h.txt" &&
@@ -477,6 +533,91 @@ if "$BIN" run --image-dir "$FAKE/image" --repo "$FAKE/repo" \
   fi
 else
   fail "run --dry-run with the default job failed: $(cat "$TMP/default-job.err")"
+fi
+
+# MARK: - --engine-image (P1-e5; no VM starts)
+
+expect_rc "run --engine-image with a missing tar exits 3" 3 \
+  "$BIN" run --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --out "$TMP/engine-out" --plan "$FAKE/plan.json" \
+  --engine-image "$FAKE/missing-engine.tar" --dry-run
+
+: >"$FAKE/empty-engine.tar"
+expect_rc "run --engine-image with an empty tar exits 3" 3 \
+  "$BIN" run --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --out "$TMP/engine-out" --plan "$FAKE/plan.json" \
+  --engine-image "$FAKE/empty-engine.tar" --dry-run
+
+expect_rc "run --engine-image missing its value is a usage error" 2 \
+  "$BIN" run --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --out "$TMP/engine-out" --plan "$FAKE/plan.json" --engine-image
+
+expect_rc "run --engine-image= (empty) is a usage error" 2 \
+  "$BIN" run --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --out "$TMP/engine-out" --plan "$FAKE/plan.json" --engine-image= --dry-run
+
+ENGINE_OUT="$TMP/engine-out"
+mkdir -p "$ENGINE_OUT"
+# mktemp can preserve a trailing slash from TMPDIR (".../T//sysemble...");
+# the helper prints Foundation's standardized path, so compare with the
+# normalized archive path.
+ENGINE_TAR=$(printf '%s\n' "$ENGINE_OUT/engine-image.tar" | sed 's#//*#/#g')
+printf 'not a real docker archive, but non-empty\n' >"$ENGINE_TAR"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$ENGINE_OUT/engine-job.sh"
+
+if SYSEMBLE_VM_TEST_ROSETTA_AVAILABILITY=installed \
+  "$BIN" run --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --out "$ENGINE_OUT" --plan "$FAKE/plan.json" --rosetta \
+  --engine-image "$ENGINE_TAR" --job engine-job.sh \
+  --dry-run --json >"$TMP/engine.json" 2>"$TMP/engine.err"; then
+  if jq -e --arg tar "$ENGINE_TAR" '
+      .dry_run == true
+      and .rc == 0
+      and .rosetta == true
+      and .job == "engine-job.sh"
+      and .engine_image == $tar
+    ' "$TMP/engine.json" >/dev/null 2>&1; then
+    pass "run --engine-image combines with --rosetta/--job and records the archive"
+  else
+    fail "run --engine-image JSON object mismatch: $(cat "$TMP/engine.json")"
+  fi
+  if [ "$(cat "$ENGINE_OUT/.sysemble-vm/job.sh")" = "bash /export/engine-job.sh" ]; then
+    pass "run --engine-image keeps the --job command"
+  else
+    fail "run --engine-image changed the --job command: $(cat "$ENGINE_OUT/.sysemble-vm/job.sh")"
+  fi
+else
+  fail "run --engine-image --dry-run failed: $(cat "$TMP/engine.err")"
+fi
+
+ENGINE_DEFAULT_OUT="$TMP/engine-default-out"
+mkdir -p "$ENGINE_DEFAULT_OUT"
+if "$BIN" run --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --out "$ENGINE_DEFAULT_OUT" --plan "$FAKE/plan.json" \
+  --engine-image "$ENGINE_TAR" --dry-run \
+  >"$TMP/engine-default.out" 2>"$TMP/engine-default.err"; then
+  if [ "$(cat "$ENGINE_DEFAULT_OUT/.sysemble-vm/job.sh")" = "$DEFAULT_JOB" ] &&
+    [ "$(cat "$TMP/engine-default.out")" = "$DEFAULT_JOB" ]; then
+    pass "run --engine-image without --job keeps the frozen default job"
+  else
+    fail "run --engine-image changed the default job: $(cat "$ENGINE_DEFAULT_OUT/.sysemble-vm/job.sh")"
+  fi
+else
+  fail "run --engine-image default-job --dry-run failed: $(cat "$TMP/engine-default.err")"
+fi
+
+if grep -q 'engineTag = "sysemble-engine"' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+  grep -q 'engineImage.deletingLastPathComponent()' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+  grep -q 'readOnly: true' "$DIR/Sources/sysemble-vm/VZVM.swift"; then
+  pass "VZVM shares the engine archive directory read-only with tag sysemble-engine"
+else
+  fail "VZVM is missing the sysemble-engine read-only share"
+fi
+
+if "$BIN" run --help 2>&1 | grep -q -- '--engine-image'; then
+  pass "run --help documents --engine-image"
+else
+  fail "run --help does not document --engine-image"
 fi
 
 # MARK: - Shell syntax

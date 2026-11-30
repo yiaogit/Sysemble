@@ -62,6 +62,7 @@ the produced binary.
 ```bash
 ./engine/vm/macos/.build/release/sysemble-vm probe
 ./engine/vm/macos/.build/release/sysemble-vm probe --json
+./engine/vm/macos/.build/release/sysemble-vm probe --json --image-dir engine/vm/image/build
 ```
 
 Real output on the development Mac (macOS 26.6.2, arm64):
@@ -74,7 +75,8 @@ Real output on the development Mac (macOS 26.6.2, arm64):
   "macos" : "26.6.2",
   "reason" : "ok: Virtualization.framework is supported and VZVirtualMachineConfiguration.validate() accepted the signature.",
   "rosetta" : "installed",
-  "supported" : true
+  "supported" : true,
+  "build_mode" : "engine-in-vm"
 }
 ```
 
@@ -87,6 +89,8 @@ Real output on the development Mac (macOS 26.6.2, arm64):
 | `cpus` | number | `ProcessInfo.processorCount`. |
 | `rosetta` | string | `VZLinuxRosettaDirectoryShare.availability`: `installed`, `notInstalled`, `notSupported`, or `unknown`. This host-capability query does not need the virtualization entitlement or a VM. |
 | `rosetta_reason` | string, optional | Present when `rosetta` is `unknown` (and when the test override is active). Explains why the status could not be determined. |
+| `build_mode` | string, optional | `guest.build_mode` read from a `sysemble-vm.json`: `engine-in-vm` for the v2 image (P1-e5a). Source order: `--image-dir <dir>`, `SYSEMBLE_VM_IMAGE_DIR`, then `engine/vm/image/build` relative to the current directory. Omitted when no manifest is found. |
+| `build_mode_reason` | string, optional | Why `build_mode` is unavailable, only when the manifest directory was named explicitly. |
 | `reason` | string | Human-readable explanation; `ok: ...` only when supported and signed and Rosetta is installed. |
 
 The entitlement check creates a temporary configuration with
@@ -113,12 +117,14 @@ passed; `run` then exits 4 with the framework's error and the serial log.
   or MDM), so x86_64 translation is not available;
 - `unknown`: the status could not be read; the message carries the reason.
 
-When it proceeds, the helper adds a `VZLinuxRosettaDirectoryShare` as a third
+When it proceeds, the helper adds a `VZLinuxRosettaDirectoryShare` as a
 virtiofs device with tag `rosetta` (next to `sysemble-repo`/`sysemble-out`).
-Nothing is mounted in the guest automatically: the guest job mounts tag
-`rosetta` itself and registers the interpreter with `binfmt_misc`. The
-end-to-end proof is
-[`engine/vm/spikes/rosetta-spike.sh`](../spikes/rosetta-spike.sh).
+The v2 guest agent mounts tag `rosetta` at `/mnt/rosetta` and registers the
+x86-64 interpreter with `update-binfmts` before it writes `ready`; a missing
+share or a failed registration only logs a warning, so arm64 builds keep
+working. The end-to-end proof is
+[`engine/vm/spikes/rosetta-spike.sh`](../spikes/rosetta-spike.sh) and
+[`e6b-engine.sh`](../spikes/e6b-engine.sh).
 
 For tests only, `SYSEMBLE_VM_TEST_ROSETTA_AVAILABILITY` can force
 `installed|notInstalled|notSupported|unknown` in both `probe` and `run`. This is
@@ -140,6 +146,33 @@ cargo run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > out/vm/plan.
   --plan out/vm/plan.json
 ```
 
+### Engine-in-VM (`--engine-image`, P1-e5a)
+
+Export the engine archive once, write a job that calls the frozen guest script,
+and pass both optional shares:
+
+```bash
+bash engine/image/export-image.sh --out engine/image/build
+
+cat > out/vm/engine-job.sh <<'EOF'
+bash /work/engine/vm/guest/engine-build.sh \
+  --plan /export/plan.json --out /out --export /export \
+  --engine-image /engine/engine-image.tar
+EOF
+
+./engine/vm/macos/.build/release/sysemble-vm run \
+  --image-dir engine/vm/image/build --repo "$PWD" \
+  --out out/vm --plan out/vm/plan.json \
+  --rosetta --engine-image engine/image/build/engine-image.tar \
+  --job engine-job.sh --timeout 3600 --json
+```
+
+The helper attaches the archive directory; the guest job mounts tag
+`sysemble-engine` at `/engine` (its first stage), loads the image with podman
+only when missing, runs it with `--platform linux/amd64` under Rosetta, and
+prints `VM-ENGINE-BUILD: complete`. The default job is unchanged, so E4 and
+the arm64 minimal build keep working without `--engine-image`.
+
 Options (matching workplan section 2.3):
 
 | Option | Default | Meaning |
@@ -155,12 +188,13 @@ Options (matching workplan section 2.3):
 | `--no-clone` | off | Use `<image-dir>/disk.img` in place instead of cloning to `<out>/vm-disk.img`. |
 | `--rosetta` | off | Check `VZLinuxRosettaDirectoryShare.availability`; only `installed` proceeds (otherwise exit 3) and a virtiofs share with tag `rosetta` is attached. |
 | `--job <name>` | off (frozen build) | Run `bash /export/<name>` instead of the frozen guest build. `<name>` must be a basename of a regular file in `--out`; no `/`, `.`, or `..`. Debug/E6b override. |
+| `--engine-image <tar>` | off | Share the archive's directory read-only with virtiofs tag `sysemble-engine`; the guest mounts it at `/engine` and sees `/engine/<basename>`. Used with `--rosetta --job` for P1-e5 engine-in-VM. The archive must exist, be non-empty, and not live in `/`. |
 | `--dry-run` | off | Validate inputs, prepare `--out`, publish and print `job.sh`, then exit 0 before cloning a disk or starting a VM. |
 | `--json` | off | Print a structured result object on stdout instead of the human log tail. Diagnostics stay on stderr. |
 
 By default the disk is cloned to `<out>/vm-disk.img` with `cp -c` (APFS
 copy-on-write) and falls back to a full `FileManager` copy if cloning is not
-available. The E3a `disk.img` is a 6 GiB sparse raw ext4 image; cloning is cheap
+available. The v2 `disk.img` is a 12 GiB sparse raw ext4 image; cloning is cheap
 but guest writes consume space on the out volume. `--no-clone` skips the clone
 and lets the guest write directly to the image, so only use it on a disposable
 image.
@@ -172,6 +206,7 @@ image.
 | `<repo>` | `/work` | virtiofs tag `sysemble-repo` | read-only |
 | `<out>` | `/export` | virtiofs tag `sysemble-out` | read-write |
 | Rosetta | `/mnt/rosetta` (guest-chosen) | virtiofs tag `rosetta` | read-only, only with `--rosetta` |
+| Engine archive directory | `/engine` (guest-chosen) | virtiofs tag `sysemble-engine` | read-only, only with `--engine-image` |
 | — | `/out` | guest raw ext4 disk | guest-internal build directory |
 
 The helper adds **no host paths** to the guest. The kernel command line is
@@ -222,12 +257,14 @@ described below.
 booleans even on failure. `elapsed_seconds` is wall time from the start of the
 run (from VM start once a VM exists) to the result, rounded to milliseconds.
 `job` is the effective job name (the frozen `minimal-build.sh` or the `--job`
-override) and `rosetta` is the boolean `--rosetta` switch.
+override), `rosetta` is the boolean `--rosetta` switch, and `engine_image`
+(the absolute archive path) is added only when `--engine-image` is set.
 An `error` string is added on failures after argument parsing, including path
 errors before a VM exists. Usage errors (exit 2) are plain text on stderr, with
 no JSON object. Diagnostics (serial/guest log tails) go to stderr so stdout
 stays valid JSON. With `--dry-run --json` the object is
-`{"dry_run": true, "rc": 0, "job": ..., "job_path": ..., "rosetta": ..., "work_dir": ...}`.
+`{"dry_run": true, "rc": 0, "job": ..., "job_path": ..., "rosetta": ..., "work_dir": ...}`
+(+ `engine_image` with `--engine-image`).
 
 ### Local E2E status
 
@@ -277,13 +314,38 @@ The run returned **rc=0**; the cold run took 36.6 s and a repeat took 6.8 s
 end to end. `pgrep -fl sysemble-vm` showed no leftover helper. Details and the
 reproduction script are in [`engine/vm/spikes`](../spikes/README.md).
 
+### Engine-in-VM E2E (P1-e5a)
+
+On 2026-11-30 the final helper built the x86_64 minimal Debian qcow2 fully
+inside the arm64 guest with image v2 (`0.2.0`, 12 GiB sparse disk, 203 guest
+packages) and the 114 MiB engine archive:
+
+- image v2 preinstalled podman/binfmt-support/file; the agent mounted the
+  Rosetta share and registered `flags: POCF` before writing `ready`;
+- the helper attached the archive directory with tag `sysemble-engine`;
+  `engine-build.sh` mounted it at `/engine`, `podman load`ed the amd64 image
+  (already-load path also verified in the script), and ran
+  `container-entry.sh` with `--privileged --network host --platform linux/amd64`;
+- the guest recomputed `disk.qcow2` sha256 and compared it with
+  `artifact.json`, then printed `VM-ENGINE-BUILD: complete`;
+- host result: **rc=0**, `ready=true`, `done=true`, `elapsed_seconds=206.626`;
+  `artifact.json` has `arch=x86_64`, `boot.mode=uefi`, 14 packages;
+  `disk.qcow2` is 402 MB (sha256 `74ec7590…b0982b`) and the raw `disk.img`
+  sha256 is `dea2b453…008eef` — both matched independent host recomputation;
+- the base image `disk.img` sha256 stayed `5154b47b…6e7b12`, and
+  `pgrep -fl` found no helper, podman, conmon, crun, or netavark process.
+
+The first run of the same image (with the pre-probe-change helper binary)
+took 334.1 s and also returned rc=0. Both runs wrote the build log to
+`.sysemble-vm/log`; the guest's `podman run` phase took 201 s and 328 s.
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | success (probe: always, unless arguments are invalid) |
 | `2` | usage error: unknown/missing option, bad number, out of VZ range, `--out /`, bad `--job` basename |
-| `3` | image/path error: missing `disk.img`/`vmlinuz`/`initrd.img`, repo scripts, plan; unreadable/clone-failed disk; bad `--out`; `--job` file missing; `--rosetta` with Rosetta not installed/not supported/unknown |
+| `3` | image/path error: missing `disk.img`/`vmlinuz`/`initrd.img`, repo scripts, plan; unreadable/clone-failed disk; bad `--out`; `--job` file missing; `--engine-image` missing/empty; `--rosetta` with Rosetta not installed/not supported/unknown |
 | `4` | VM lifecycle: configuration rejected, start failure, `ready` timeout, `done` timeout, unreadable `done` |
 | `n` | the guest's exit code (0–255 as seen by the shell) |
 | `130` / `143` | SIGINT / SIGTERM: `stop()` is called and the VM is waited for before exiting |
@@ -297,7 +359,7 @@ partial exports.
 bash engine/vm/macos/tests/vm_test.sh
 ```
 
-The default suite (46 checks on this host) never starts a VM:
+The default suite (59 checks on this host) never starts a VM:
 
 - `probe --json` schema/types, host arch/macOS, self-consistency, exit 0;
 - `probe` `rosetta` field and the forced `installed/notInstalled/notSupported/
@@ -312,11 +374,14 @@ The default suite (46 checks on this host) never starts a VM:
 - `--job` basename validation (slash/`..`/empty exit 2, missing or directory
   file exit 3) and the exact `job.sh`/stdout override;
 - `--dry-run` keeps the frozen default job and does not clone a disk;
+- `--engine-image` missing/empty archive exit 3, missing value exit 2, and the
+  `--rosetta --job` combination records the archive and keeps the job command;
+  the source check asserts the read-only `sysemble-engine` tag;
 - `--json` error object contract (`rc=3`, required fields);
 - `codesign --verify` and the virtualization entitlement;
 - `bash -n` for the shell scripts, including the Rosetta spike.
 
-`--boot` adds an opt-in E2E smoke test (3 more checks, 49 total when it runs).
+`--boot` adds an opt-in E2E smoke test (3 more checks, 62 total when it runs).
 It is **skipped by default** and only runs when `engine/vm/image/build/` has a
 complete E3a image and the E3a guest script exists:
 
@@ -348,7 +413,9 @@ signature, and probe still prove V3.
   device set has no UEFI/GRUB path. This prototype does not boot an x86_64
   kernel; with `--rosetta`, x86_64 *userland* binaries run under translation
   inside the arm64 guest (P1-e6a spike), while the P1-e2 container backend
-  remains the native x86_64 path.
+  remains the native x86_64 path. P1-e5a's engine-in-VM path uses exactly this
+  to build an x86_64 artifact (`artifact.json arch=x86_64`), but the guest
+  itself is still arm64.
 - **Rosetta needs the host install.** `--rosetta` exits 3 unless
   `VZLinuxRosettaDirectoryShare.availability` is `installed`; the install is a
   host-wide action (`softwareupdate --install-rosetta`) that may be blocked by

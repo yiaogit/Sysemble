@@ -7,12 +7,17 @@
 # sysemble-vm-agent.service (Type=simple, WantedBy=multi-user.target):
 #
 #   1. load the virtiofs module (modules-load.d also loads it earlier)
-#   2. mount the two virtiofs shares:
+#   2. mount the two required virtiofs shares:
 #        tag sysemble-repo -> /work    (read-only repository)
 #        tag sysemble-out  -> /export  (read-write output directory)
 #      Both mounts retry for up to 120 s: the host validates the VZ
 #      configuration before boot, but a slow virtiofs device must not make the
 #      agent fail on the first attempt.
+#   2b. if the helper attached the optional Rosetta share (`run --rosetta`),
+#      mount tag rosetta on /mnt/rosetta, mount binfmt_misc and register the
+#      x86-64 interpreter with update-binfmts (POCF). This is best effort: a
+#      missing share or a failed registration only logs a warning, because the
+#      arm64 minimal build path must keep working (P1-e5a).
 #   3. write /export/.sysemble-vm/ready (one line: UTC timestamp + "ready")
 #   4. poll /export/.sysemble-vm/job.sh, execute it with bash, capture the full
 #      output to /export/.sysemble-vm/log, then write the exit status to
@@ -32,8 +37,18 @@ set -u
 
 TAG_REPO="sysemble-repo"
 TAG_OUT="sysemble-out"
+TAG_ROSETTA="rosetta"
 WORK_DIR="/work"
 EXPORT_DIR="/export"
+ROSETTA_MOUNT="/mnt/rosetta"
+ROSETTA_BIN="$ROSETTA_MOUNT/rosetta"
+BINFMT_MISC_DIR="/proc/sys/fs/binfmt_misc"
+ROSETTA_ENTRY="/proc/sys/fs/binfmt_misc/rosetta"
+# x86-64 ELF magic/mask measured by P1-e6a/e6b (documented in
+# engine/vm/spikes/e6b-engine.sh). They select 64-bit little-endian x86 ELF
+# executables, which is exactly what the amd64 engine image contains.
+ROSETTA_MAGIC='\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00'
+ROSETTA_MASK='\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff'
 STATE_DIR="$EXPORT_DIR/.sysemble-vm"
 MOUNT_TIMEOUT_SECONDS=120
 POLL_INTERVAL_SECONDS=1
@@ -105,6 +120,86 @@ mount_share() {
   done
 }
 
+# The rosetta share is optional: `run --rosetta` attaches it and the
+# engine-in-VM job needs it, but the frozen minimal arm64 build does not. Unlike
+# the required shares above, an absent tag must not retry for 120 s: the other
+# virtiofs devices are already proven by the /work and /export mounts.
+mount_rosetta_share() {
+  local error=""
+
+  mkdir -p "$ROSETTA_MOUNT" ||
+    {
+      warn "cannot create $ROSETTA_MOUNT"
+      return 1
+    }
+  if mountpoint -q "$ROSETTA_MOUNT" 2>/dev/null; then
+    log "$ROSETTA_MOUNT is already mounted"
+    return 0
+  fi
+  if error=$(mount -t virtiofs "$TAG_ROSETTA" "$ROSETTA_MOUNT" 2>&1); then
+    log "mounted virtiofs tag $TAG_ROSETTA on $ROSETTA_MOUNT"
+    return 0
+  fi
+  log "no Rosetta virtiofs share (${error:-mount failed}); minimal arm64 builds remain available"
+  return 1
+}
+
+ensure_binfmt_misc() {
+  if mountpoint -q "$BINFMT_MISC_DIR" 2>/dev/null; then
+    return 0
+  fi
+  modprobe binfmt_misc 2>/dev/null || true
+  mkdir -p "$BINFMT_MISC_DIR" || return 1
+  mount -t binfmt_misc binfmt_misc "$BINFMT_MISC_DIR" 2>/dev/null || true
+  mountpoint -q "$BINFMT_MISC_DIR" 2>/dev/null
+}
+
+# Idempotent by design: an agent restart must not call `update-binfmts
+# --install` for an entry that is already registered (the call would fail).
+register_rosetta_binfmt() {
+  local flags=""
+
+  if [ ! -x "$ROSETTA_BIN" ]; then
+    warn "$ROSETTA_BIN is missing or not executable"
+    return 1
+  fi
+  if ! command -v update-binfmts >/dev/null 2>&1; then
+    warn "update-binfmts not found (binfmt-support is missing from the image)"
+    return 1
+  fi
+  if ! ensure_binfmt_misc; then
+    warn "binfmt_misc is not mounted at $BINFMT_MISC_DIR"
+    return 1
+  fi
+  if [ -e "$ROSETTA_ENTRY" ]; then
+    log "binfmt_misc entry 'rosetta' is already registered"
+  elif ! update-binfmts --install rosetta "$ROSETTA_BIN" \
+    --magic "$ROSETTA_MAGIC" \
+    --mask "$ROSETTA_MASK" \
+    --credentials yes --preserve yes --fix-binary yes; then
+    warn "update-binfmts could not register $ROSETTA_BIN"
+    return 1
+  fi
+  if ! grep -qx 'enabled' "$ROSETTA_ENTRY" 2>/dev/null; then
+    warn "the binfmt_misc entry 'rosetta' is not enabled"
+    return 1
+  fi
+  flags=$(awk '/^flags:/ { print $2 }' "$ROSETTA_ENTRY" 2>/dev/null || true)
+  log "rosetta binfmt enabled (flags: ${flags:-unknown})"
+  return 0
+}
+
+# Best effort: a Rosetta failure is recorded but must never block `ready`, so
+# the arm64 minimal build path (E4) keeps working without --rosetta.
+setup_rosetta() {
+  mount_rosetta_share || return 0
+  if register_rosetta_binfmt; then
+    return 0
+  fi
+  warn "engine-in-VM cannot run amd64 images in this boot; minimal arm64 builds are unaffected"
+  return 0
+}
+
 write_ready() {
   local timestamp=""
   local tmp="$STATE_DIR/.ready.tmp"
@@ -146,6 +241,7 @@ main() {
   load_virtiofs
   mount_share "$TAG_REPO" "$WORK_DIR" "-o ro"
   mount_share "$TAG_OUT" "$EXPORT_DIR" ""
+  setup_rosetta
   write_ready
   wait_and_run_job
   # No poweroff: the macOS host stops the VM after reading done/log.

@@ -1,9 +1,11 @@
-//! Real VM end-to-end test (P1-e4 W3/W5).
+//! Real VM end-to-end test (P1-e4 W3/W5, P1-e5 engine-in-VM).
 //!
 //! **Ignored by default.** It boots the real Virtualization.framework VM from
-//! the local signed helper and arm64 image, runs a full Debian rootfs build
-//! twice in the same output directory, and verifies the exported artifacts.
-//! Run it explicitly:
+//! the local signed helper and the image under `engine/vm/image/build/`, runs a
+//! full Debian build, and verifies the exported artifacts. The image manifest
+//! selects the mode: a v1 image runs the minimal arm64 build twice; a v2
+//! `guest.build_mode=engine-in-vm` image runs the amd64 engine through podman +
+//! Rosetta once (each run takes several minutes). Run it explicitly:
 //!
 //! ```text
 //! cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml \
@@ -12,14 +14,16 @@
 //!
 //! The test needs:
 //! - macOS arm64 with Virtualization.framework (`engine/vm/macos/build.sh`);
-//! - the E3a image under `engine/vm/image/build/` (`engine/vm/image/build-image.sh`);
+//! - an image under `engine/vm/image/build/` (`engine/vm/image/build-image.sh`);
 //! - the repository's `builders/debian/build.sh` and
-//!   `engine/vm/guest/minimal-build.sh`.
+//!   `engine/vm/guest/minimal-build.sh`;
+//! - for engine-in-VM: `engine/vm/guest/engine-build.sh` and
+//!   `engine/image/build/engine-image.tar` (`engine/image/export-image.sh`).
 //!
 //! Output goes to `/tmp/sysemble-real-vm-<pid>` (never the repository `out/`).
 //! It is removed on success; a failing run keeps it, including `build.log`,
-//! `vm-serial.log`, `.sysemble-vm/log`, `artifact-vm.json`, and the tarball, for
-//! inspection. Each run takes roughly two to four minutes.
+//! `vm-serial.log`, `.sysemble-vm/log`, `artifact-vm.json`/`artifact.json`, and
+//! the disk images, for inspection.
 
 #![cfg(target_os = "macos")]
 
@@ -122,7 +126,8 @@ fn print_out_files(out: &Path, run: usize) {
     }
 }
 
-/// Assert one VM run produced every frozen artifact with matching hashes.
+/// Assert one VM run produced every frozen minimal-build artifact with
+/// matching hashes (P1-e4).
 fn assert_run_artifacts(out: &Path, run: usize) {
     let tar = out.join("rootfs.tar.gz");
     assert!(tar.is_file(), "run {run}: missing {}", tar.display());
@@ -219,6 +224,93 @@ fn tail(text: &str, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
+/// Assert one engine-in-VM run produced the P1-e5 x86_64 artifacts (P1-e5).
+///
+/// The container engine exports the top-level files only: `artifact.json` must
+/// say `arch=x86_64`, and its `disk.qcow2` entry must match the exported qcow2
+/// byte-for-byte. The guest log is the engine-build completion signal.
+fn assert_engine_run_artifacts(out: &Path, run: usize) {
+    let artifact_path = out.join("artifact.json");
+    assert!(
+        artifact_path.is_file(),
+        "run {run}: missing {}",
+        artifact_path.display()
+    );
+    let artifact = read_json(&artifact_path);
+    assert_eq!(
+        artifact["arch"], "x86_64",
+        "run {run}: the engine-in-VM artifact must be x86_64"
+    );
+
+    let qcow = out.join("disk.qcow2");
+    assert!(qcow.is_file(), "run {run}: missing {}", qcow.display());
+    let qcow_size = fs::metadata(&qcow)
+        .unwrap_or_else(|error| panic!("run {run}: cannot stat {}: {error}", qcow.display()))
+        .len();
+    assert!(qcow_size > 0, "run {run}: disk.qcow2 is empty");
+    let computed = sha256_file(&qcow);
+
+    let images = artifact["images"]
+        .as_array()
+        .unwrap_or_else(|| panic!("run {run}: artifact has no images array: {artifact}"));
+    let entry = images
+        .iter()
+        .find(|entry| entry["path"] == "disk.qcow2")
+        .unwrap_or_else(|| panic!("run {run}: artifact has no disk.qcow2 entry: {artifact}"));
+    assert_eq!(
+        entry["format"], "qcow2",
+        "run {run}: disk.qcow2 artifact format"
+    );
+    assert_eq!(
+        entry["sha256"].as_str(),
+        Some(computed.as_str()),
+        "run {run}: artifact sha256 must match the recomputed qcow2 hash"
+    );
+    let size_mb = entry["size_mb"].as_u64().unwrap_or(0);
+    let expected_mb = qcow_size.div_ceil(1024 * 1024);
+    assert_eq!(
+        size_mb, expected_mb,
+        "run {run}: artifact size_mb must match the exported qcow2"
+    );
+
+    let build_log = fs::read_to_string(out.join("build.log")).expect("build.log should be readable");
+    assert!(
+        build_log.contains("\"rc\"") && build_log.contains("\"elapsed_seconds\""),
+        "run {run}: the helper JSON result should be in build.log:\n{}",
+        tail(&build_log, 20)
+    );
+
+    let guest_log = out.join(".sysemble-vm").join("log");
+    assert!(guest_log.is_file(), "run {run}: missing guest log");
+    let guest_text = fs::read_to_string(&guest_log).expect("guest log should be readable");
+    assert!(
+        guest_text.contains("VM-ENGINE-BUILD: complete"),
+        "run {run}: guest engine build did not complete:\n{}",
+        tail(&guest_text, 30)
+    );
+    assert!(
+        out.join(".sysemble-vm").join("done").is_file(),
+        "run {run}: missing .sysemble-vm/done"
+    );
+
+    eprintln!(
+        "real_vm: run {run}: artifact.json arch=x86_64 disk.qcow2 size={qcow_size} sha256={computed} (artifact agrees)"
+    );
+    eprintln!(
+        "real_vm: run {run}: artifact.json={}",
+        serde_json::to_string(&artifact).expect("artifact should serialize")
+    );
+    eprintln!(
+        "real_vm: run {run}: build.log tail:\n{}",
+        tail(&build_log, 30)
+    );
+    eprintln!(
+        "real_vm: run {run}: guest log tail:\n{}",
+        tail(&guest_text, 10)
+    );
+    print_out_files(out, run);
+}
+
 /// Remove the temporary output on success; keep it when the test fails.
 struct OutputDir {
     path: PathBuf,
@@ -261,6 +353,17 @@ fn real_vm_build_manager_executes_twice() {
         info.image
     );
     assert_eq!(info.image_present, Some(true));
+    // P1-e5: the manifest version/reason select the guest build mode. The old
+    // minimal image keeps the P1-e4 path; the v2 image runs the amd64 engine.
+    let engine_mode = info.reason.contains("engine-in-vm");
+    eprintln!(
+        "real_vm: mode={}",
+        if engine_mode {
+            "engine-in-vm (x86_64)"
+        } else {
+            "minimal (arm64)"
+        }
+    );
 
     let out = PathBuf::from("/tmp").join(format!("sysemble-real-vm-{}", std::process::id()));
     let _ = fs::remove_dir_all(&out);
@@ -270,8 +373,12 @@ fn real_vm_build_manager_executes_twice() {
     let manager = BuildManager::new();
     let spec = spec_path();
     let mut runs = Vec::new();
+    // The engine-in-VM build takes minutes (podman + Rosetta); one run proves
+    // the product path. The minimal build is cheap enough to run twice and
+    // keeps the P1-e4 repeatability check.
+    let run_count = if engine_mode { 1 } else { 2 };
 
-    for run in 1..=2 {
+    for run in 1..=run_count {
         let began = Instant::now();
         let started = manager
             .start_build(&spec, &output.path.to_string_lossy(), "execute")
@@ -297,14 +404,21 @@ fn real_vm_build_manager_executes_twice() {
         assert!(status.finished_at.is_some());
 
         assert!(Path::new(&started.plan_path).is_file());
-        assert_run_artifacts(&output.path, run);
+        if engine_mode {
+            assert_engine_run_artifacts(&output.path, run);
+        } else {
+            assert_run_artifacts(&output.path, run);
+        }
         runs.push(elapsed);
     }
 
     eprintln!(
-        "real_vm: both runs passed; elapsed = {:.1}s + {:.1}s; artifacts under {} were removed",
-        runs[0].as_secs_f64(),
-        runs[1].as_secs_f64(),
+        "real_vm: {} run(s) passed; elapsed = {}; artifacts under {} were removed",
+        if engine_mode { "engine-in-vm" } else { "minimal" },
+        runs.iter()
+            .map(|elapsed| format!("{:.1}s", elapsed.as_secs_f64()))
+            .collect::<Vec<_>>()
+            .join(" + "),
         output.path.display()
     );
 }

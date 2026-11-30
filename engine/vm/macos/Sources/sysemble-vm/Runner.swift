@@ -29,6 +29,8 @@ struct RunOptions {
     let rosetta: Bool
     /// `--job` override: a basename of a script in `out` (nil = frozen job).
     let job: String?
+    /// `--engine-image`: docker save archive shared read-only at /engine.
+    let engineImage: URL?
     let dryRun: Bool
     let json: Bool
 }
@@ -184,6 +186,32 @@ final class VMRunner: NSObject, VZVirtualMachineDelegate {
         }
         if let size = fileSize(options.plan.path), size == 0 {
             throw HelperError.paths("plan file is empty: \(options.plan.path)")
+        }
+
+        // --engine-image shares the archive's directory, so the archive itself
+        // is what we validate here (exit 3: image/path error).
+        if let engineImage = options.engineImage {
+            guard isRegularFile(engineImage.path) else {
+                throw HelperError.paths(
+                    "--engine-image: no regular file at \(engineImage.path)"
+                )
+            }
+            guard let size = fileSize(engineImage.path), size > 0 else {
+                throw HelperError.paths(
+                    "--engine-image: archive is empty: \(engineImage.path)"
+                )
+            }
+            let directory = engineImage.deletingLastPathComponent()
+            guard directory.path != "/" else {
+                throw HelperError.paths(
+                    "--engine-image: refusing to share the filesystem root read-only; "
+                        + "put the archive in a dedicated directory"
+                )
+            }
+            writeStderr(
+                "host: engine image: \(engineImage.path) "
+                    + "(sharing \(directory.path) read-only as tag sysemble-engine)"
+            )
         }
     }
 
@@ -363,6 +391,7 @@ final class VMRunner: NSObject, VZVirtualMachineDelegate {
                 cpus: options.cpus,
                 memoryMB: options.memoryMB,
                 rosetta: options.rosetta,
+                engineImage: options.engineImage,
                 serialRead: readHandle,
                 serialWrite: writeHandle
             )
@@ -747,7 +776,7 @@ final class VMRunner: NSObject, VZVirtualMachineDelegate {
     }
 
     private func emitDryRunResult() {
-        let object: [String: Any] = [
+        var object: [String: Any] = [
             "dry_run": true,
             "job": jobName,
             "job_path": jobURL.path,
@@ -755,6 +784,9 @@ final class VMRunner: NSObject, VZVirtualMachineDelegate {
             "rosetta": options.rosetta,
             "work_dir": workDirectory.path
         ]
+        if let engineImage = options.engineImage {
+            object["engine_image"] = engineImage.path
+        }
         do {
             try emitJSON(object)
         } catch {
@@ -847,6 +879,9 @@ final class VMRunner: NSObject, VZVirtualMachineDelegate {
             "serial_log": serialLogURL.path,
             "work_dir": workDirectory.path
         ]
+        if let engineImage = options.engineImage {
+            object["engine_image"] = engineImage.path
+        }
         if let error {
             object["error"] = error
         }

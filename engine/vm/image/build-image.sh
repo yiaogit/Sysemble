@@ -84,10 +84,10 @@ usage_error() {
 }
 
 usage() {
-  local help_version="0.1.0"
+  local help_version="0.2.0"
   if [ -f "$VERSION_FILE" ]; then
     help_version=$(tr -d '[:space:]' <"$VERSION_FILE" 2>/dev/null || true)
-    [ -n "$help_version" ] || help_version="0.1.0"
+    [ -n "$help_version" ] || help_version="0.2.0"
   fi
   cat <<EOF
 Usage: engine/vm/image/build-image.sh [options]
@@ -444,6 +444,22 @@ if guest.get("agent_unit") != "sysemble-vm-agent.service":
     fail("manifest guest.agent_unit must be 'sysemble-vm-agent.service'")
 if not isinstance(guest.get("minimal_build"), str) or not guest.get("minimal_build"):
     fail("manifest guest.minimal_build is empty")
+if guest.get("engine_build") != "engine/vm/guest/engine-build.sh":
+    fail("manifest guest.engine_build must be 'engine/vm/guest/engine-build.sh', got %r"
+         % (guest.get("engine_build"),))
+if guest.get("build_mode") != "engine-in-vm":
+    fail("manifest guest.build_mode must be 'engine-in-vm', got %r"
+         % (guest.get("build_mode"),))
+
+engine = manifest.get("engine")
+if not isinstance(engine, dict):
+    fail("manifest engine is not an object")
+if engine.get("image") != "sysemble-engine:0.1.0":
+    fail("manifest engine.image must be 'sysemble-engine:0.1.0', got %r"
+         % (engine.get("image"),))
+if engine.get("archive") != "engine-image.tar":
+    fail("manifest engine.archive must be 'engine-image.tar', got %r"
+         % (engine.get("archive"),))
 
 packages = manifest.get("packages")
 if not isinstance(packages, int) or isinstance(packages, bool) or packages <= 0:
@@ -457,6 +473,8 @@ print("verify: OK  schema=1 name=sysemble-vm version=%s arch=arm64" % expected_v
 print("verify: OK  kernel=%s release=%s sha256=%s" % (kernel["path"], release, kernel["sha256"]))
 print("verify: OK  initrd=%s sha256=%s" % (initrd["path"], initrd["sha256"]))
 print("verify: OK  disk=%s size_bytes=%d sha256=%s" % (disk["path"], size_bytes, disk["sha256"]))
+print("verify: OK  guest.build_mode=%s engine.image=%s engine.archive=%s"
+      % (guest["build_mode"], engine["image"], engine["archive"]))
 print("verify: OK  packages=%d mmdebstrap=%s" % (packages, manifest["mmdebstrap"]))
 print("verify: manifest valid: %s" % manifest_path)
 PY

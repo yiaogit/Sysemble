@@ -1,18 +1,24 @@
-# Sysemble VM image (P1-e3a)
+# Sysemble VM image (P1-e3a, v2 for P1-e5a)
 
 Builds the frozen arm64 engine-VM image consumed by the macOS
-Virtualization.framework helper (P1-e3b):
+Virtualization.framework helper (P1-e3b). Version `0.2.0` adds the
+engine-in-VM path: podman, `binfmt-support` and `file` are preinstalled, and
+the guest agent registers the host's Rosetta share before the job runs. The
+amd64 engine image is **not** in `disk.img`; the helper shares
+`engine-image.tar` read-only at `/engine`.
 
 ```
 engine/vm/image/build/
-  disk.img          raw ext4, 6 GiB sparse, label sysemble-engine, guest root
+  disk.img          raw ext4, 12 GiB sparse, label sysemble-engine, guest root
   vmlinuz           guest kernel (arm64 Image, Debian trixie linux-image-arm64)
   initrd.img        guest initramfs
   sysemble-vm.json  manifest (schema 1)
 ```
 
 Contract: [`docs/plan/P1-e3-workplan.md`](../../../docs/plan/P1-e3-workplan.md)
-sections 1, 2.1, and 4 (V1/V2). The guest files baked into the disk are in
+sections 1, 2.1, and 4, and
+[`docs/plan/P1-e5-workplan.md`](../../../docs/plan/P1-e5-workplan.md) section
+2.1 (v2). The guest files baked into the disk are in
 [`engine/vm/guest/`](../guest/README.md).
 
 ## Build
@@ -40,7 +46,7 @@ Options:
 
 | Flag | Meaning |
 |---|---|
-| `--ref <name>` | manifest label (default `sysemble-vm:0.1.0`); not a docker tag |
+| `--ref <name>` | manifest label (default `sysemble-vm:0.2.0`); not a docker tag |
 | `--out <dir>` | output directory (default `engine/vm/image/build`) |
 | `--engine auto\|docker\|native` | `auto` = macOS → docker; Linux arm64 → docker if the daemon answers, else native |
 | `--no-cache` | docker: `--pull=always` for the base image; native: ignored |
@@ -68,18 +74,22 @@ bash engine/vm/image/build-image.sh --verify engine/vm/image/build
    (only for `systemctl --root`), `python3` and `file` in the build
    environment.
 3. `mmdebstrap --variant=minbase --include=<guest list> trixie <rootfs>` —
-   arm64 native, no qemu, no Rosetta.
+   arm64 native, no qemu, no Rosetta. The v2 list includes `podman`,
+   `binfmt-support` and `file` on top of the E3a guest tools.
 4. Installs the guest agent, its unit, `modules-load.d/virtiofs.conf` and
    `20-wired.network`, enables the units offline, points `/etc/resolv.conf` at
    the systemd-resolved stub (with a `1.1.1.1` fallback), sets the hostname and
-   a machine-id.
-5. Creates the 6 GiB sparse ext4 image with
+   a machine-id. At boot the agent optionally mounts the `rosetta` virtiofs
+   share and registers the x86-64 interpreter with `update-binfmts`; a missing
+   share only logs a warning and never blocks `ready`.
+5. Creates the 12 GiB sparse ext4 image with
    `mke2fs -t ext4 -F -L sysemble-engine -d <rootfs> disk.img`, copies the
    newest `/boot/vmlinuz-*` / `initrd.img-*`, and reads the finished disk back
    with `debugfs` (the `diskcheck: OK` lines in the log).
 6. Writes `sysemble-vm.json` from the files themselves: kernel release and
    sha256, initrd sha256, disk sha256 + size, guest dpkg package count,
-   `mmdebstrap` version, UTC timestamp.
+   `mmdebstrap` version, UTC timestamp, and the v2 `guest.build_mode`/
+   `guest.engine_build`/`engine.image`/`engine.archive` contract fields.
 
 ### Why the rootfs is not built under `--out`
 
@@ -100,32 +110,60 @@ image itself stays sparse (the plan's `du` < logical-size check).
 {
   "schema": 1,
   "name": "sysemble-vm",
-  "version": "0.1.0",
-  "ref": "sysemble-vm:0.1.0",
+  "version": "0.2.0",
+  "ref": "sysemble-vm:0.2.0",
   "arch": "arm64",
   "kernel": {"path": "vmlinuz", "release": "6.12.x-arm64", "sha256": "..."},
   "initrd": {"path": "initrd.img", "sha256": "..."},
-  "disk": {"path": "disk.img", "sha256": "...", "size_bytes": 6442450944},
+  "disk": {"path": "disk.img", "sha256": "...", "size_bytes": 12884901888},
   "guest": {
     "agent_unit": "sysemble-vm-agent.service",
-    "minimal_build": "engine/vm/guest/minimal-build.sh"
+    "minimal_build": "engine/vm/guest/minimal-build.sh",
+    "engine_build": "engine/vm/guest/engine-build.sh",
+    "build_mode": "engine-in-vm"
   },
-  "packages": 166,
+  "engine": {
+    "image": "sysemble-engine:0.1.0",
+    "archive": "engine-image.tar"
+  },
+  "packages": 203,
   "mmdebstrap": "1.5.7",
   "created": "2026-11-24T00:00:00Z"
 }
 ```
 
 `packages` is the guest's installed dpkg package count (not the build
-environment's), and `disk.size_bytes` is the logical 6 GiB size; the allocated
+environment's), and `disk.size_bytes` is the logical 12 GiB size; the allocated
 (physical) size stays much smaller because the image is sparse.
+
+## Engine-in-VM (v2)
+
+`build_mode=engine-in-vm` says the guest can run the amd64 engine image with
+podman through Rosetta. The split is deliberate:
+
+- the engine image stays a separate bundle resource,
+  `engine/image/export-image.sh` → `engine-image.tar` (~114 MiB);
+- the macOS helper attaches the tar's directory read-only as virtiofs tag
+  `sysemble-engine` at `/engine` (`run --engine-image <tar>`), so the guest
+  sees `/engine/engine-image.tar`;
+- the host job runs
+  `bash /work/engine/vm/guest/engine-build.sh --plan /export/plan.json
+  --out /out --export /export --engine-image /engine/engine-image.tar`;
+- `engine-build.sh` validates Rosetta/binfmt, runs
+  `podman load` only when the image is missing, executes
+  `engine/runtime/container-entry.sh` under `--platform linux/amd64`, asserts
+  `artifact.json.arch == x86_64` and the exported qcow2 sha256, and prints
+  `VM-ENGINE-BUILD: complete`.
+
+The engine archive is not copied into the disk, so the base image keeps no
+amd64 payload and the same disk serves both the arm64 minimal build and the
+engine-in-VM build.
 
 ## Tests
 
 ```sh
 # static only: files, unit/network/modules contracts, script CLIs, CI snippet
 bash engine/vm/image/tests/image_test.sh
-
 # artifacts: --verify, manifest fields, sha256 recomputation, ext4/arm64
 # magic, sparseness, guest files (debugfs, or the build log on macOS)
 bash engine/vm/image/tests/image_test.sh --docker
@@ -141,16 +179,18 @@ somewhere else.
 
 Virtualization.framework on Apple Silicon can only boot arm64 guests, so this
 image is arm64-only: the build refuses a non-arm64 host, and the manifest hard
-codes `"arch": "arm64"`. This prototype does **not** produce a bootable x86_64
-image; the x86_64 GPT/GRUB/OVMF pipeline stays with the container backend
-(P1-e2). The guest build in `engine/vm/guest/minimal-build.sh` also produces an
-arm64 rootfs.
+codes `"arch": "arm64"`. The guest can still *produce* x86_64 artifacts: with
+`--rosetta` (and the v2 image) the amd64 engine image runs under Rosetta and
+`artifact.json` records `"arch": "x86_64"`. It cannot boot a foreign-arch
+guest, and this heredoc does not build the x86_64 ISO/GPT pipeline on the host;
+that stays with the container backend (P1-e2). The E3a guest build in
+`engine/vm/guest/minimal-build.sh` still produces an arm64 rootfs.
 
 ## CI
 
 [`ci-snippet.yml`](ci-snippet.yml) adds a `vm-image` job on
 `ubuntu-24.04-arm` (45 min): build, `image_test.sh --docker`, then upload the
-manifest, kernel, initrd and logs. The 6 GiB disk is **not** uploaded.
+manifest, kernel, initrd and logs. The 12 GiB disk is **not** uploaded.
 `ubuntu-24.04-arm` is a native arm64 Linux runner; GitHub's macOS runners are
 Virtualization.framework guests themselves, so they cannot start a nested VM —
 the real boot/protocol checks (V4-V7) run on Apple Silicon only.
