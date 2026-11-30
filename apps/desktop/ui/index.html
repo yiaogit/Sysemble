@@ -92,6 +92,29 @@
       </div>
     </header>
 
+    <div
+      id="engine-install"
+      class="banner install-banner pending"
+      role="status"
+      aria-live="polite"
+      hidden
+    >
+      <span id="engine-install-state" class="install-state">
+        Checking engine installation&hellip;
+      </span>
+      <progress
+        id="engine-install-progress"
+        class="install-progress"
+        max="100"
+        value="0"
+        hidden
+      ></progress>
+      <span id="engine-install-percent" class="install-percent" hidden></span>
+      <button id="engine-install-btn" class="button primary install-button" type="button">
+        Install engine
+      </button>
+    </div>
+
     <div id="bridge-warning" class="banner" hidden>
       <strong>Browser preview.</strong> <code>window.__TAURI__</code> is missing, so
       <strong>Load</strong>, <strong>Validate</strong>, <strong>Plan</strong>,

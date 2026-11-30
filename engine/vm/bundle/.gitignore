@@ -1,0 +1,3 @@
+# build-bundle.sh and package-macos.sh outputs
+/build/
+/dist/

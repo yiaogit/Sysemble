@@ -6,15 +6,19 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use sysemble_core::{load_spec, resolve_plan, validate_spec, Diagnostic, Plan};
+use tauri::Emitter;
 
 pub mod build;
 pub mod engine;
 pub mod inspect;
+pub mod install;
 
 use build::{BuildManager, BuildStarted, BuildStatus};
 use engine::EngineInfo;
 use inspect::Inspect;
+use install::{InstallOptions, InstallPhase, InstallReport, InstallStatus};
 
 /// Repository root as compiled into the desktop binary.
 ///
@@ -110,6 +114,81 @@ fn engine_info() -> Result<EngineInfo, String> {
     engine::engine_info()
 }
 
+/// Progress payload for the `engine-install-progress` event (P1-e5c).
+#[derive(Debug, Clone, Serialize)]
+struct InstallProgressPayload {
+    phase: InstallPhase,
+    percent: u8,
+    message: String,
+}
+
+impl InstallProgressPayload {
+    fn new(phase: InstallPhase, percent: u8, message: Option<String>) -> Self {
+        Self {
+            phase,
+            percent,
+            message: message.unwrap_or_else(|| phase.message().to_string()),
+        }
+    }
+}
+
+/// Resolve the bundle and run the installer. Kept synchronous so the blocking
+/// Tauri task owns the whole filesystem operation and tests can call it
+/// without a window.
+fn install_engine_command(
+    bundle_dir: Option<String>,
+    progress: &dyn Fn(InstallPhase, u8),
+) -> Result<InstallReport, String> {
+    let root = install::default_install_root()?;
+    let bundle = match bundle_dir {
+        Some(raw) => {
+            let resolved = resolve_path(&raw);
+            install::require_bundle_dir(&resolved)?
+        }
+        None => install::discover_bundle_dir(None)?,
+    };
+    install::install_from(&bundle, &root, &InstallOptions::default(), progress)
+}
+
+/// IPC: install the bundled engine VM into Application Support (P1-e5c).
+///
+/// The command awaits a blocking worker, so the window stays responsive while
+/// `engine-install-progress` events stream `{phase, percent, message}`.
+#[tauri::command(rename_all = "snake_case")]
+async fn engine_install(
+    app: tauri::AppHandle,
+    bundle_dir: Option<String>,
+) -> Result<InstallReport, String> {
+    let event_handle = app.clone();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let progress_handle = event_handle.clone();
+        let result = install_engine_command(bundle_dir, &move |phase, percent| {
+            let _ = progress_handle.emit(
+                "engine-install-progress",
+                InstallProgressPayload::new(phase, percent, None),
+            );
+        });
+        if let Err(error) = &result {
+            // The installer reports phase=Error, but only the command knows the
+            // readable reason; send it as the final event.
+            let _ = event_handle.emit(
+                "engine-install-progress",
+                InstallProgressPayload::new(InstallPhase::Error, 0, Some(error.clone())),
+            );
+        }
+        result
+    });
+    task.await
+        .map_err(|error| format!("engine install task failed: {error}"))?
+}
+
+/// IPC: inspect the Application Support installation at startup.
+#[tauri::command]
+fn engine_install_status() -> Result<InstallStatus, String> {
+    let root = install::default_install_root()?;
+    Ok(install::install_status(&root))
+}
+
 // P1-b build control. The IPC entry points are thin `#[tauri::command]`
 // wrappers around these plain functions; keeping the two names apart avoids
 // the E0255 duplicate-definition error from a previous attempt.
@@ -177,12 +256,20 @@ fn cancel_build(manager: tauri::State<'_, BuildManager>, id: String) -> Result<(
 pub fn run() {
     tauri::Builder::default()
         .manage(BuildManager::new())
+        .setup(|_app| {
+            // Reclaim `.tmp-*` directories left by an interrupted first-run
+            // install; older installed versions are never touched.
+            let _ = install::cleanup_startup();
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             read_spec,
             validate,
             plan,
             inspect,
             engine_info,
+            engine_install,
+            engine_install_status,
             start_build,
             get_build,
             get_build_log,

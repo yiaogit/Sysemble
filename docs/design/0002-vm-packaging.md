@@ -61,10 +61,10 @@ Sysemble.app/
 | `vmlinuz` | 37,797,824 B（可选 zstd → ~12 MiB） |
 | `initrd.img` | 36,024,136 B（已压缩） |
 | helper + app + 前端 | ~30–40 MiB |
-| **app 包（L2）** | 待 E5c 压缩实测；预算 500–650 MiB（12 GiB 盘压缩 + 70 MiB kernel/initrd + 114 MiB engine tar + app） |
-| 首启安装后 | v2 盘 710 MiB + kernel/initrd 70 MiB + engine-image.tar 114 MiB ≈ **894 MiB** |
+| **app 包（L2）** | **431.9 MiB**（bundle 419.6 MiB：disk.zst 235.1 MiB + 70 MiB kernel/initrd + 114 MiB engine tar；main 12.0 MiB + helper 0.27 MiB） |
+| 首启安装后 | **921 MiB**（磁盘实际 736 MiB + kernel/initrd + engine tar + 清单，实测） |
 | 单次构建临时 | 克隆盘实际 ~1.5–2.0 GiB + 产物 qcow2 402 MiB + 容器层 → 峰值 ~2.5 GiB |
-| 建议最小空闲 | **12 GiB**（安装 ~0.9 GiB + 构建 ~2.5 GiB + 非 APFS 退化的 12 GiB 逻辑镜像 + 余量） |
+| 建议最小空闲 | **12 GiB**（安装 28 s、~0.9 GiB；构建峰值 ~2.5 GiB；非 APFS 退化时 12 GiB 逻辑） |
 
 结论：L1 包体可接受（约 300 MiB，低于原 450 MiB 预算）。
 
@@ -161,20 +161,21 @@ Sysemble.app/
 
 ## 9. 实施切片（后续）
 
-| 切片 | 内容 |
-|---|---|
-| E5a | `engine/vm/bundle/build-bundle.sh`（压缩/清单/sha256）、app 资源布局、首启稀疏解压 + 校验（Rust） |
-| E5b | Tauri 打包脚本：helper 复制/签名、app 重签、ad-hoc 开发模式；打包后 `codesign --verify` |
-| E5c | 首次启动 UI：进度、错误、磁盘预检；`engine_info` 识别已安装镜像 |
-| E5d | 干净 Mac 验收（无 Docker、无仓库）：安装 → 构建 → 产物 sha256 |
-| E6a | Rosetta for Linux spike（Debian arm64 guest + amd64 二进制） | **已完成**：guest 内 x86_64 可执行，同实现开销 1.44×（`docs/plan/P1-e6a-workplan.md`） |
-| E6b | engine-in-VM：podman + 预装 amd64 镜像 + binfmt；桌面 Build 走该路径 | **spike 已完成**（rc=0，x86_64 qcow2 sha 一致）；持久化+桌面集成=下一步 |
-| E6c | 签名/公证流水线（需 Developer ID）与发布清单 | 待 |
+| 切片 | 内容 | 状态 |
+|---|---|---|
+| E5a | VM 镜像 v2：12 GiB、podman/binfmt/Rosetta、guest engine-build、helper `--engine-image` | **已完成**（12 GiB/710 MiB，E2E x86_64 rc=0） |
+| E5b | 桌面 engine-in-VM：manifest v2、engine tar、vm-job、x86_64 E2E | **已完成**（78 测试，272.7 s E2E） |
+| E5c | bundle + 首启安装：zstd/稀疏解压/sha/原子安装/UI | **已完成**（bundle 419.6 MiB；安装 27.7 s；93 测试） |
+| E5d | `.app` 打包 + ad-hoc 签名 + Gatekeeper 文档 | **已完成**（431.9 MiB，codesign 通过，启动 smoke 通过） |
+| E5e | 干净 Mac 验收：无 Docker/无仓库的安装→构建→产物哈希 | 进行中 |
+| E6a | Rosetta for Linux spike | **已完成**（同实现 1.44×） |
+| E6b | engine-in-VM spike | **已完成**（rc=0，x86_64 qcow2 sha 一致） |
+| E6c | Developer ID/公证流水线（需证书） | 待（当前无证书，ad-hoc） |
 
 ## 10. 未决问题
 
-1. ~~Rosetta/Debian 兼容、动态 amd64、podman binfmt~~：E6b 真实构建已通过（rc=0，x86_64 qcow2）。剩余：**boot-check** 尚未在 L2 路径跑；后台 wall 时间受调度/swap 影响（435 s），需用 power assertion 或前台运行复核；12 GiB 镜像的压缩后体积待实测。
-2. Tauri 打包后签名顺序与 `Contents/Helpers` 的脚本化（需在本机用 `cargo tauri build` 验证）。
-3. 首启解压 6 GiB 稀疏盘的时间（预计 10–30 s）与中断恢复。
-4. L2 包体（600–700 MiB）与 notarization 上传时间是否可接受。
+1. ~~Rosetta/Debian 兼容、动态 amd64、podman binfmt、12 GiB 压缩体积~~：均已完成（bundle 419.6 MiB）。剩余：**L2 路径 boot-check** 尚未跑；后台 wall 时间受调度/swap 影响（207–435 s），需用 power assertion 或前台运行复核。
+2. ~~Tauri 打包后签名顺序~~：已用手工 `.app` + inside-out 签名验证（ad-hoc）；Tauri 官方 bundler 未使用。
+3. 首启解压实测 **27.7 s**（12 GiB 逻辑 → 736 MiB 实际）；进程被杀的中断恢复只有单元测试覆盖。
+4. L2 包体实测 **431.9 MiB**；无 Developer ID，notarization 与跨机分发仍待证书。
 5. Intel Mac 是否值得保留容器兜底，还是直接标注“不支持 VM”。

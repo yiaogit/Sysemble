@@ -6,11 +6,20 @@
     tauri && tauri.core && typeof tauri.core.invoke === "function"
       ? tauri.core.invoke.bind(tauri.core)
       : null;
+  const listen =
+    tauri && tauri.event && typeof tauri.event.listen === "function"
+      ? tauri.event.listen.bind(tauri.event)
+      : null;
 
   const els = {
     path: document.getElementById("spec-path"),
     outDir: document.getElementById("out-dir"),
     engine: document.getElementById("engine"),
+    install: document.getElementById("engine-install"),
+    installState: document.getElementById("engine-install-state"),
+    installButton: document.getElementById("engine-install-btn"),
+    installProgress: document.getElementById("engine-install-progress"),
+    installPercent: document.getElementById("engine-install-percent"),
     status: document.getElementById("status"),
     bridgeWarning: document.getElementById("bridge-warning"),
     source: document.getElementById("spec-source"),
@@ -50,6 +59,15 @@
   let engineSummary = "";
   let engineLabel = "";
 
+  // First-run installer state (P1-e5c). `installStatus` mirrors the Rust
+  // InstallStatus enum: checking | not_installed | installed | installed_broken
+  // | error.
+  let installStatus = { state: "checking" };
+  let installBusy = false;
+  let installError = "";
+  let installPhase = "";
+  let installPercent = 0;
+
   function setStatus(message, kind = "idle") {
     els.status.textContent = message;
     els.status.title = message;
@@ -65,7 +83,7 @@
   }
 
   function refreshControls() {
-    const locked = !invoke || busy || buildRunning;
+    const locked = !invoke || busy || buildRunning || installBusy;
     for (const button of [els.load, els.validate, els.planButton, els.inspectButton]) {
       button.disabled = locked;
     }
@@ -77,6 +95,8 @@
     els.path.disabled = locked;
     els.outDir.disabled = locked;
     els.cancel.disabled = !invoke || busy || !buildRunning;
+    els.installButton.disabled = !invoke || busy || buildRunning || installBusy;
+    renderInstallBanner();
   }
 
   function setBusy(value) {
@@ -170,6 +190,200 @@
     } catch (error) {
       showEngineError(error);
     }
+  }
+
+  /* --------------------------------------------------------- engine install */
+
+  function installPhaseLabel(phase) {
+    const labels = {
+      verifying: "Verifying bundle",
+      installing: "Installing engine",
+      verifying_image: "Verifying disk image",
+      ready: "Finalizing",
+      error: "Install failed",
+    };
+    return labels[phase] || "Installing engine";
+  }
+
+  function hideInstallProgress() {
+    els.installProgress.hidden = true;
+    els.installPercent.hidden = true;
+  }
+
+  function renderInstallBanner() {
+    if (!invoke) {
+      els.install.hidden = true;
+      return;
+    }
+    els.install.hidden = false;
+
+    let text = "";
+    let kind = "pending";
+    let showButton = false;
+    let buttonLabel = "Install engine";
+
+    if (installBusy) {
+      text = `${installPhaseLabel(installPhase)}… ${installPercent}%`;
+      kind = "busy";
+      els.installProgress.hidden = false;
+      els.installProgress.value = installPercent;
+      els.installPercent.hidden = false;
+      els.installPercent.textContent = `${installPercent}%`;
+    } else {
+      hideInstallProgress();
+      if (installError) {
+        text = `Engine install failed — ${installError}`;
+        kind = "error";
+        showButton = true;
+        buttonLabel = "Retry install";
+      } else if (installStatus.state === "installed") {
+        text = `Engine installed · VM ${installStatus.version || "?"}`;
+        kind = "ok";
+      } else if (installStatus.state === "installed_broken") {
+        text = `Engine installation damaged — ${
+          installStatus.reason || "unknown error"
+        }`;
+        kind = "error";
+        showButton = true;
+        buttonLabel = "Reinstall engine";
+      } else if (installStatus.state === "not_installed") {
+        text = "Engine not installed";
+        if (engineAvailable) text += " · development image in use";
+        showButton = true;
+      } else if (installStatus.state === "error") {
+        text = `Engine installation unknown — ${
+          installStatus.reason || "status unavailable"
+        }`;
+        kind = "error";
+        showButton = true;
+        buttonLabel = "Retry install";
+      } else {
+        text = "Engine installation: checking…";
+      }
+    }
+
+    els.install.className = `banner install-banner ${kind}`;
+    els.installState.textContent = text;
+    els.installState.title = text;
+    els.installButton.hidden = !showButton;
+    els.installButton.textContent = buttonLabel;
+    els.installButton.disabled = !invoke || installBusy || busy || buildRunning;
+  }
+
+  async function loadInstallStatus() {
+    if (!invoke) return;
+    try {
+      const status = await invoke("engine_install_status");
+      installStatus =
+        status && typeof status.state === "string"
+          ? status
+          : { state: "not_installed" };
+    } catch (error) {
+      installStatus = { state: "error", reason: formatError(error) };
+    }
+    renderInstallBanner();
+  }
+
+  function applyInstallProgress(payload) {
+    if (!payload || typeof payload !== "object") return;
+    const phase = typeof payload.phase === "string" ? payload.phase : "";
+    const percent = Math.max(
+      0,
+      Math.min(100, Math.round(Number(payload.percent) || 0)),
+    );
+    if (phase === "error") {
+      // The installer emits a generic Error followed by the command's readable
+      // reason; prefer the specific message even if the invoke rejection wins
+      // the race.
+      const message =
+        typeof payload.message === "string" ? payload.message : "";
+      if (message && message !== "Install failed") {
+        installError = message;
+      } else if (!installError) {
+        installError = "engine installation failed";
+      }
+      installPercent = percent;
+      renderInstallBanner();
+      return;
+    }
+    if (!installBusy) return;
+    installPhase = phase;
+    installPercent = percent;
+    renderInstallBanner();
+  }
+
+  async function subscribeInstallProgress() {
+    if (!listen) return;
+    try {
+      await listen("engine-install-progress", (event) => {
+        applyInstallProgress(event && event.payload);
+      });
+    } catch {
+      // The installer still completes; only live progress is unavailable.
+    }
+  }
+
+  async function installEngine() {
+    if (!invoke || installBusy) return;
+
+    installBusy = true;
+    installError = "";
+    installPhase = "verifying";
+    installPercent = 0;
+    refreshControls();
+    setStatus("Installing engine VM…", "busy");
+
+    try {
+      const report = await invoke("engine_install");
+      installBusy = false;
+      installError = "";
+      installPhase = "ready";
+      installPercent = 100;
+      const installedStatus = {
+        state: "installed",
+        version: report && report.version ? report.version : "?",
+        path: report && report.path ? report.path : "",
+        disk_size_bytes:
+          report && typeof report.disk_size_bytes === "number"
+            ? report.disk_size_bytes
+            : 0,
+      };
+      installStatus = installedStatus;
+      refreshControls();
+
+      await loadInstallStatus();
+      if (installStatus.state !== "installed") {
+        // The report is authoritative even if a concurrent status scan raced.
+        installStatus = installedStatus;
+        renderInstallBanner();
+      }
+      await probeEngine();
+
+      const seconds = Math.max(
+        1,
+        Math.round((report && report.duration_ms ? report.duration_ms : 0) / 1000),
+      );
+      setStatus(
+        `Engine installed · VM ${report && report.version ? report.version : "?"} · ${seconds}s`,
+        "ok",
+      );
+    } catch (error) {
+      installBusy = false;
+      installPhase = "error";
+      installPercent = 0;
+      installError = formatError(error);
+      renderInstallBanner();
+      setStatus(`Engine install failed: ${installError}`, "error");
+    } finally {
+      installBusy = false;
+      refreshControls();
+    }
+  }
+
+  async function refreshHostState() {
+    await subscribeInstallProgress();
+    await loadInstallStatus();
+    await probeEngine();
   }
 
   function el(tag, className, text) {
@@ -705,6 +919,7 @@
   els.dryRun.addEventListener("click", () => startBuild("dry-run"));
   els.build.addEventListener("click", () => startBuild("execute"));
   els.cancel.addEventListener("click", cancelBuild);
+  els.installButton.addEventListener("click", installEngine);
 
   els.path.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
@@ -727,7 +942,7 @@
   } else {
     setBusy(false);
     setStatus("Ready", "idle");
-    probeEngine();
+    refreshHostState();
   }
 
   setBuildBadge("idle", null);

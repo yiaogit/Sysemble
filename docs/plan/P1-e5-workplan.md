@@ -82,9 +82,9 @@ VZ VM: 12 GiB disk, virtiofs repo/out/rosetta/engine
 |---|---|---|---|
 | **E5a** VM v2 + guest | 12G、podman、binfmt、rosetta、engine-build、build-image/tests、helper `--engine-image`、`probe build_mode` | `engine/vm/image/**`、`engine/vm/guest/**`、`engine/vm/macos/**`、`engine/image/export-image.sh` | 已交付（镜像 12 GiB/710 MiB allocated；helper 59 测试；E2E x86_64 rc=0） |
 | **E5b** 桌面 x86_64 | manifest 读取、tar 发现、job 写入、argv、UI、单测、真实 E2E | `apps/desktop/**` | 已交付（78 测试；E2E x86_64 272.7s rc=0） |
-| **E5c** bundle + 首启安装 | bundle 脚本、Rust 安装器、Tauri 资源、测试 | `engine/vm/bundle/**`、`apps/desktop/**` | 待 |
-| **E5d** `.app` 打包 | 手动 bundle、ad-hoc 签名、Gatekeeper 文档、验证脚本 | `engine/vm/bundle/**`、`scripts/**` | 待 |
-| **E5e** 验收 | 无 Docker/无仓库的干净 Mac 流程（本机模拟）、产物哈希、CI | `docs/acceptance/**` | 待 |
+| **E5c** bundle + 首启安装 | bundle 脚本、Rust 安装器、Tauri 资源、测试 | `engine/vm/bundle/**`、`apps/desktop/**` | 已交付（bundle 419.6 MiB；安装 27.7 s；93 测试） |
+| **E5d** `.app` 打包 | 手动 bundle、ad-hoc 签名、Gatekeeper 文档、验证脚本 | `engine/vm/bundle/**`、`scripts/**` | 已交付（431.9 MiB，ad-hoc，codesign 通过，启动 smoke 通过） |
+| **E5e** 验收 | 无 Docker/无仓库的干净 Mac 流程（本机模拟）、产物哈希、CI | `docs/acceptance/**` | 进行中 |
 
 ## 4. 验收
 
