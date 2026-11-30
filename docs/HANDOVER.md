@@ -6,7 +6,7 @@
 
 - Sysemble 正在从“构建 Linux 镜像的工具”转型为 **面向 AI 的 Linux 开发环境供给与验证平台**（新定位见 [ADR 0003](design/0003-positioning.md)）。
 - P0/P1 已交付：CLI validate/plan、真实 Debian rootfs、GPT/GRUB/UEFI、QEMU boot-check、live ISO、无头 + TUI 安装器、Tauri 壳、docker/podman 容器引擎、VZ 引擎 VM、engine-in-VM（Rosetta + podman）真实构建 x86_64 qcow2、单 `.app` + 首启安装。
-- 最新**代码**提交 `e028dd4` 的 CI 11/11 绿；最新**文档**提交 `19dcc7c` 的 docs-only run 出现 TUI 超时 + macOS runner 排队（已 rerun，属于已知 flaky，见 §8）。
+- 最新提交 `25765a5`（本交接文档）CI **11/11 绿**（TUI 与 macOS helper 均通过）；代码基线 `e028dd4` 也是 11/11 绿。`19dcc7c` 的 docs-only run 曾出现 TUI 超时 + macOS 排队，属已知 flaky（见 §8）。
 - **没有 Apple Developer ID**：`.app` 是 ad-hoc 签名、未公证；本机可运行，跨机分发会被 Gatekeeper 拦截。
 - P2 下一步是 `env up/exec/status`；开工前有 3 个待确认问题（§11）。
 
@@ -168,8 +168,9 @@ open "$PWD/engine/vm/bundle/dist/Sysemble.app"
 
 | run | 提交 | 状态 | 说明 |
 |---|---|---|---|
-| [46476139111](https://github.com/yiaogit/Sysemble/actions/runs/46476139111) | `e028dd4` | **11/11 success** | 最新代码全绿；vm-helper 在 macos-latest |
-| 46479728234 | `19dcc7c` | docs-only，TUI fail + macOS queued，已 rerun | 代码与 e028dd4 相同；TUI 是已知 flake |
+| [46495847251](https://github.com/yiaogit/Sysemble/actions/runs/46495847251) | `25765a5` | **11/11 success** | 本交接文档提交；TUI 与 macOS helper 均通过 |
+| [46476139111](https://github.com/yiaogit/Sysemble/actions/runs/46476139111) | `e028dd4` | **11/11 success** | 代码基线；vm-helper 在 macos-latest |
+| 46479728234 | `19dcc7c` | docs-only，TUI fail + macOS queued（rerun 排队中） | 代码与 e028dd4 相同；TUI 是已知 flake |
 | 46473637736 | `25cc411` | cancelled | macos-15 排队，已切 macos-latest |
 
 - `vm-image` 在 `ubuntu-24.04-arm` 构建 v2 镜像并测试；不上传 12 GiB disk。
