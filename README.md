@@ -67,11 +67,11 @@ On Windows it runs in Docker Desktop/WSL2. The UI stays native.
 | Linux arm64 | native (root) or docker/podman | arm64 | qemu-user (slow) |
 
 Host support means the app runs everywhere; build targets are always Linux.
-The VM backend is verified locally on macOS arm64 (desktop E2E) but not in CI
-(GitHub macOS runners cannot nest VMs); the container engine is verified on
-macOS and Linux CI. Windows and native WSL2 remain unverified, and the VM
-currently produces arm64 artifacts only — x86_64 targets still use a container
-backend (the all-in-one packaging plan is [ADR 0002](docs/design/0002-vm-packaging.md)).
+The VM backend builds x86_64 artifacts inside the VM (Rosetta + the existing
+amd64 engine image via podman) and is verified locally on macOS arm64; GitHub
+macOS runners cannot nest VMs, so the real boot is not a CI job. The container
+engine remains the fallback (verified on macOS and Linux CI). Windows and
+native WSL2 remain unverified. See [ADR 0002](docs/design/0002-vm-packaging.md).
 
 ## Base spectrum
 
@@ -146,4 +146,4 @@ MIT. See [LICENSE](LICENSE).
 
 ---
 
-**中文简介**：Sysemble 是一个本地优先的 Linux 系统组装台：对话生成 spec、可视化分层拼装、本地引擎镜像构建、QEMU 启动验证，支持 Windows 应用层与团队可复现产物。跨 Windows/macOS/Linux 三端，技术栈 Rust + Tauri。当前处于 P1：macOS/Windows 通过 Docker Desktop/podman 运行版本化 Debian 引擎镜像（原生 VZ/WSL2 helper 在 P1-e3）。
+**中文简介**：Sysemble 是一个本地优先的 Linux 系统组装台：对话生成 spec、可视化分层拼装、本地引擎镜像构建、QEMU 启动验证，支持 Windows 应用层与团队可复现产物。跨 Windows/macOS/Linux 三端，技术栈 Rust + Tauri。当前处于 P1：macOS 通过 VZ helper + 12 GiB 引擎 VM（Rosetta + podman + 现有 amd64 引擎镜像）在宿主机无 Docker 的情况下构建 x86_64 镜像；另有 Docker Desktop/podman 容器后端兜底。已产出 ad-hoc 签名的单 `.app` 与首启安装器（无 Developer ID，未公证）。

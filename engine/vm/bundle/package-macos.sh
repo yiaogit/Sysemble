@@ -44,7 +44,7 @@ VERIFY_APP=""
 
 APP_NAME="Sysemble.app"
 APP_EXECUTABLE="sysemble"
-BUNDLE_IDENTIFIER="dev.sysemble.app"
+BUNDLE_IDENTIFIER="tech.sysemble.desktop"
 MIN_MACOS="13.0"
 EXPECTED_BUNDLE_FILES="sysemble-vm.json disk.img.zst vmlinuz initrd.img engine-image.tar bundle.json"
 

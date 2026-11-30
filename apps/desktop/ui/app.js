@@ -334,7 +334,7 @@
     setStatus("Installing engine VM…", "busy");
 
     try {
-      const report = await invoke("engine_install");
+      const report = await invoke("engine_install", { bundleDir: null });
       installBusy = false;
       installError = "";
       installPhase = "ready";

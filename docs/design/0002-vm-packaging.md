@@ -1,11 +1,11 @@
 # ADR 0002：macOS 一体化封装设计（引擎 VM + 应用）
 
-- 状态：**设计（P1-e4c）**，实现拆到 P1-e5/P1-e6
+- 状态：**已实现（P1-e5；ad-hoc，无 Developer ID）**；Developer ID/公证为后续
 - 日期：2026-11-25
 - 关联：`docs/plan/P1-e3-workplan.md`（VM 原型）、`docs/plan/P1-e4-workplan.md`（桌面接入）、`docs/design/0001-sysemble-design.md`
 - 目标：用户只安装一个 Sysemble `.app`，**不要求预装 Docker/命令行工具/手工下载镜像**，即可在 Apple Silicon Mac 上完成构建。
 
-> **修订 2026-11-26（P1-e4 验收 §6.2）**：修正安装目录原子性/末尾 `set_len`、10 GiB 预检、app↔镜像版本绑定语义、嵌套代码逐个签名、Windows/Linux 兼容行、helper ABI/首启中断/MDM 失败模式；并明确“构建后删除克隆盘”是 E5 目标，P1-e3/e4 现状是保留在 out。
+> **修订 2026-11-26（P1-e4 验收 §6.2）**：修正安装目录原子性/末尾 `set_len`、10 GiB 预检、app↔镜像版本绑定语义、嵌套代码逐个签名、Windows/Linux 兼容行、helper ABI/首启中断/MDM 失败模式；并明确“构建后删除克隆盘”仍是后续目标（当前保留在 out），GC 未实现。
 
 ## 1. 现状与差距
 
@@ -26,7 +26,7 @@
 3. **首启安装到 Application Support**：`~/Library/Application Support/Sysemble/engine-vm/<version>/`，sha256 校验 + 稀疏解压 + 原子落盘；app 包内文件保持只读。
 4. **每次构建克隆基础盘**：APFS clone（`cp -c`），构建结束默认删除克隆；基础镜像永不被 VM 写入。
 5. **压缩用 zstd**：实测 `disk.img` 6 GiB 逻辑 / 528 MiB 实际 → **193 MiB**（zstd -19，28.5 s，arm64 容器 10 核）；包体预算见 §4。
-6. **升级按版本目录并存**：app 包内固定**一个**镜像版本（app 版本 ↔ 镜像版本绑定），安装目录以镜像版本命名；`min_app_version` 由 probe 读取校验。新版本安装成功后保留 1 个旧版本用于回滚，其余 GC。
+6. **升级按版本目录并存**：app 包内固定**一个**镜像版本（app 版本 ↔ 镜像版本绑定），安装目录以镜像版本命名；`min_app_version` 由 probe 读取校验。当前**保留所有已安装版本，自动 GC 未实现**（每版本约 920 MiB 实际占用）。
 7. **兼容性先保 macOS 13+ arm64**，Intel 不支持 VZ VM（容器后端兜底）；13/14 未实测，发布前补测。
 8. **安装目录是一个自包含单元**：`<version>/{sysemble-vm.json,vmlinuz,initrd.img,disk.img,installed.json}` 先写 `.tmp/` 再整目录 rename，避免半安装状态。
 
@@ -79,19 +79,19 @@ Sysemble.app/
   sysemble-vm.json    # 从 app 包复制（只读）
   vmlinuz
   initrd.img
-  disk.img            # 稀疏，逻辑 6,442,450,944 B
+  disk.img            # 稀疏，逻辑 12,884,901,888 B
   installed.json      # version/disk_sha256/installed_at/app_version
 ```
 
-1. **预检**：`statfs` 可用空间 ≥ **10 GiB**；目标目录可写；macOS arm64；helper 可执行且 entitlement 有效（`probe --json`）；app 包内清单 `min_app_version` ≤ 当前 app 版本。
+1. **预检**：`statfs` 可用空间 ≥ **12 GiB**；目标目录可写；macOS arm64；helper 可执行且 entitlement 有效（`probe --json`）；app 包内清单 `min_app_version` ≤ 当前 app 版本。
 2. **校验包内文件**：按 `sysemble-vm.json` 重算 `disk.img.zst` + `vmlinuz` + `initrd.img` 的 sha256；不匹配即失败（安装包损坏）。
 3. **整目录临时安装**：在 `engine-vm/.tmp-<version>-<pid>/` 内复制清单/kernel/initrd，稀疏解压 `disk.img`，写 `installed.json`；全部成功后 `rename` 为 `<version>/`（同卷原子）；失败只删本临时目录。
-4. **稀疏解压**：流式 zstd 解码，1 MiB 块；整块为 0 时 `seek`，否则 `write`；**结束时 `set_len(6,442,450,944)`**（末块可能落在空洞里，不调用会截断）。`fsync` 后重算解压后 sha256（读 6 GiB 逻辑，稀疏读取约数秒）并与清单比对，再写 `installed.json`。
+4. **稀疏解压**：流式 zstd 解码，1 MiB 块；整块为 0 时 `seek`，否则 `write`；**结束时 `set_len(12,884,901,888)`**（末块可能落在空洞里，不调用会截断）。`fsync` 后重算解压后 sha256（读 6 GiB 逻辑，稀疏读取约数秒）并与清单比对，再写 `installed.json`。
 5. **恢复**：app 启动时扫描并删除超过 1 小时的 `.tmp-*` 残留；`installed.json` 存在但 `disk.img` 缺失/尺寸不符时把该版本标记为损坏并重新安装。
 6. **IPC/UI**：新增 `engine_install` 命令 + 进度事件（`verifying/installing/ready/error`）；安装完成前 Build 按钮禁用并显示进度；失败给可读原因（空间、校验、MDM、I/O）。
 7. **probe 读取安装态**：`engine_info` 只接受含有效 `sysemble-vm.json` + 四个文件的版本目录；`installed.json` 缺失/不匹配时视为未安装（E5 实现）。
 
-**解压实现**：Rust `zstd` crate（流式 Decoder），不依赖系统二进制；稀疏写入用 `std::io::Seek` + 末尾 `set_len`。若目标卷不是 APFS（极少），退化为普通写入，安装空间需求变为 6.44 GiB，预检要求提高到 **10 GiB** 仍成立。
+**解压实现**：Rust `zstd` crate（流式 Decoder），不依赖系统二进制；稀疏写入用 `std::io::Seek` + 末尾 `set_len`。若目标卷不是 APFS（极少），退化为普通写入，安装空间需求变为 12.0 GiB，预检仍为 **12 GiB**（建议 16 GiB 余量）。
 
 ## 6. 签名、公证与分发
 
@@ -116,13 +116,13 @@ Sysemble.app/
 | Linux | native（root）或容器后端；不打包 VM 镜像 |
 | MDM/SIP 拒绝 entitlement | `probe.entitled=false`；**安装前与每次启动构建前**都重新 probe，给出签名/策略说明，不崩溃 |
 | 无 Docker | L1 不再需要；x86_64 目标见 §8 |
-| 磁盘不足 | 安装前预检 **10 GiB**；构建前由 helper 报可读错误（克隆盘 1.5 GiB + 产物 0.25 GiB） |
-| 重复构建 | 每次 APFS clone 基础盘并清理 `.sysemble-vm/*`；**现状（P1-e3/e4）克隆盘保留在 out**；E5 改为构建后默认删除、`--keep-disk` 仅供调试 |
+| 磁盘不足 | 安装前预检 **12 GiB**；构建前由 helper 报可读错误（克隆盘 1.5–2 GiB + 产物 0.4 GiB） |
+| 重复构建 | 每次 APFS clone 基础盘并清理 `.sysemble-vm/*`；**当前克隆盘保留在 out（无 `--keep-disk`）**，清理列为后续修正 |
 | 取消/崩溃 | SIGTERM → helper stop VM；崩溃后克隆盘遗留在 out，可删除或由 UI“清理构建产物”回收；不残留 helper 进程 |
 | helper ABI 不兼容 | probe 的 `arch/supported` 不匹配时 vm 不可用并提示重装 app；不尝试启动 |
 | 首启中断 | `.tmp-*` 目录在下次启动回收；已安装版本不受影响；可重试 |
 | 路径 | repo/out 支持空格/中文；宿主路径不进 guest |
-| 升级 | app 包内镜像版本固定；新版本安装成功后保留 1 个旧版本回滚，其余 GC；`min_app_version` 不满足时拒绝安装 |
+| 升级 | app 包内镜像版本固定；`min_app_version` 不满足时拒绝安装；旧版本当前不自动 GC |
 | 单实例 | app 内串行化 VM 构建（VZ 每 VM 4 GiB；避免并行爆内存） |
 
 ## 8. L2：把 x86_64 目标也封装进来（关键差距）
