@@ -206,25 +206,30 @@ chmod +x /tmp/ghapi.sh
 5. **磁盘清理**：旧 env/安装版本不自动 GC；每次 VM 构建的 `vm-disk.img` 留在 out（约 1.4 GiB）；`--keep-disk` 尚未实现；ADR 已改为“未实现”。
 6. **TUI smoke 周期性超时**（见 §8）；macOS runner 容量排队/取消。
 7. **P2 新架构有 3 个待确认问题**（§11），批准前不要写实现。
-8. **VZ 无 inbound NAT**：SSH/端口必须经最小 vsock agent 桥；计划已写，但 vsock 连通性尚未实测（P2-a0）。
+8. **VZ NAT 直连已实测**（host `192.168.64.1` ↔ guest `192.168.64.5`，ping/nc 通过）；第一版 SSH 直连、无常驻 agent。网络坏/气隙首启/逐命令审计场景不在第一版覆盖，只有硬需求才加 P2-h vsock（范围锁死）。
 9. **virtiofs 无法按路径排除 `.git/target/node_modules`**：P2 计划先整仓挂载 + 工具配置规避；这是与 brief 的偏差。
 10. **无 Intel/Windows 验证**：Intel 不支持 arm64 VZ；Windows/WSL2 未实现。
 11. **README/roadmap 仍是旧定位**；P2 文档已指出需改，但尚未改（避免在定位未确认前动主叙事）。
 12. **文档/产物版本**：VM 镜像 v2、bundle 419.6 MiB、app 431.9 MiB、install 921 MiB；后续改动需同步 ADR/验收数字。
 
-## 10. 当前 P2 计划（未实现）
+## 10. 当前 P2 计划（决策已确认，未实现）
 
 - [P2-env-workplan.md](plan/P2-env-workplan.md)：`env up/down/status/exec/ports/reset/evidence`。
-- 架构：CLI → `crates/sysemble-env` → `sysemble-vm serve`（长驻 VZ）→ 最小 vsock agent → sshd；exec 走 SSH；端口走 host `127.0.0.1` → vsock → guest。
-- P2-a 分三步：**a0** vsock 连通性 spike、**a1** dev 镜像 v3（sshd/agent/UID-GID）、**a2** helper serve + Rust/CLI + spec `env` 段。
+- **契约拆分**：镜像契约进 `buildspec.yaml`（`dev.profile`/`dev.image`），运行时契约定 `env.yaml`（repo/资源/SSH/端口/生命周期）。
+- **SSH 直连，不做自研 vsock 桥/常驻 agent**。2026-11-30 实测 VZ NAT host→guest 可直连：guest `192.168.64.5`，host `bridge100 192.168.64.1`，ping 0% 丢包、`nc` 直连成功。guest 用一次性 `sysemble-bootstrap.service` 配置 sshd/user 后退出。
+- `ExecBackend` 接口保留；第一版 `SshExecBackend`。vsock 只在硬需求（网络坏、气隙首启、逐命令审计）下增加，范围锁死：argv exec + health + port-proxy；不做文件管理/shell/token/审计；默认非 root。
+- P2-a：**a0 已完成**（NAT 直连实测）；**a1** dev 镜像 v3（sshd + bootstrap oneshot）；**a2** helper `serve` + `crates/sysemble-env` + CLI + `buildspec.dev`/`env.yaml`。
+- 噪声：先用 `CARGO_TARGET_DIR`/ignore/watcher 配置挡 ~90%；FUSE 测量后再评估。
 - 后续 b exec、c 端口、d profiles、e reset、f MCP、g evidence。
-- 明确不做：IDE/LSP、云沙箱、GPU/USB 直通、认证/HIL/EMC/出口/密级工具化。
+- 明确不做：IDE/LSP、云沙箱、GPU/USB 直通、认证/HIL/EMC/出口/密级工具化、常驻 agent。
 
-## 11. 待确认问题（P2 开工前）
+## 11. 已确认的决定（2026-11-30）
 
-1. `env` 放在 buildspec **可选段**（推荐，向后兼容）还是独立 `envspec.yaml`？
-2. 接受“最小 vsock 传输桥”（只做字节转发，exec 仍走 SSH）作为 VZ SSH/端口的必要实现吗？
-3. virtiofs 无法排除 `.git/target/node_modules`：先接受“整仓挂载 + 工具配置规避”，还是要求 P2-a 就上 FUSE/过滤方案（显著加工作）？
+1. **镜像契约进 buildspec，运行时契约定 `env.yaml`**（不再用 `envspec.yaml`）。
+2. **先 SSH，不做自研 vsock 桥**；`ExecBackend` 留接口；只有硬需求才加 vsock，范围锁死 argv exec + health + port-proxy，不做文件管理/shell/token/审计，默认非 root。
+3. **噪声先用工具配置挡**；FUSE 是测量后的最后手段。
+4. **不为了架构完整先写常驻 agent**。
+5. P2-a0 已完成（NAT 直连实测），下一步 a1/a2。
 
 ## 12. 接手 60 分钟 checklist
 
@@ -234,8 +239,8 @@ chmod +x /tmp/ghapi.sh
 4. 跑 §7 的根测试（61）、桌面测试（93 + 2 ignored）、acceptance（17/17）、clippy。
 5. 打开 `engine/vm/bundle/dist/Sysemble.app`，手动点 Install engine（若未装）、再跑一次 Build；记录 GUI 是否顺滑（这是唯一 BLOCKED 项）。
 6. 跑一次真实 VM E2E（§7 的 `--test real_vm --ignored`）确认 x86_64 产物；跑一次真实 bundle 安装。
-7. 读 P2 workplan §3/§4；与产品确认 §11 三个问题。
-8. 确认后再派 P2-a0/a1/a2；每个子代理只写自己目录、禁止 git；主线程集成/提交/CI。
+7. 读 P2 workplan §3/§4；§11 的决定已确认，P2-a0 已完成。
+8. 直接派 P2-a1/a2；每个子代理只写自己目录、禁止 git；主线程集成/提交/CI。
 9. 提交/推送用 §1 的 credential helper 命令；盯 11 个 CI job。
 10. 关键切片完成后派独立验收，写 `docs/acceptance/P2-*.md`。
 

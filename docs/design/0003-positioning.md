@@ -130,19 +130,23 @@
    └─ 任意编辑器打开
 ```
 
+- **契约拆分（2026-11-30 决定）**：镜像契约进 `buildspec.yaml`（`dev.profile`/`dev.image`），运行时契约定 `env.yaml`（repo、资源、SSH、端口、生命周期）。
 - repo 在宿主是**唯一真相**；Sysemble 不做文件管理/编辑。
-- UID/GID 映射：guest 用户使用宿主数值 UID/GID（启动时按控制文件创建/调整），保证宿主文件归属正确。
+- UID/GID 映射：guest 用户使用宿主数值 UID/GID（启动时由一次性 bootstrap 读取控制文件创建/调整），保证宿主文件归属正确。
 - watch 类工具在 guest 内跑；宿主不跑文件监听。
+- VZ NAT 已实测 host→guest 可直连（guest `192.168.64.x`，host `bridge100` `192.168.64.1`），因此 **SSH 直连，不需要 vsock/常驻 agent**。
 - 排除 `.git`/`target`/`node_modules`：
   - 容器后端可用 bind mount 过滤；
-  - VZ virtiofs 目前无法按路径过滤，P2-a 先挂整仓，并用 `CARGO_TARGET_DIR`、ignore 配置、工具参数降低遍历；这是已知偏差，后续评估 FUSE/overlay 方案。
+  - VZ virtiofs 不能按路径过滤；P2 先挂整仓，用 `CARGO_TARGET_DIR`、ignore 配置、工具参数挡掉约 90% 噪声；**FUSE 是测量后的最后手段**。
 - 临时改动必须回写 spec，否则不算数。
 
 ## 6. 安全与信任边界
 
 - `exec` 等于给 AI 一个 shell：**本地 only**、默认非 root、命令超时/输出上限、destructive 命令需显式确认（MCP 三态权限）。
-- SSH 密钥按环境生成（ed25519），私钥仅宿主 `0600`，known_hosts 按环境隔离。
-- 默认不暴露 guest 到局域网；端口仅绑定 `127.0.0.1`。
+- 第一版 `exec` 走 SSH，`ExecBackend` 接口保留；**不做自研 vsock 桥、不做常驻 agent**。
+- SSH 密钥按环境生成（ed25519），私钥仅宿主 `0600`，known_hosts 按环境隔离；guest sshd 禁密码/root 登录。
+- guest 在 VZ 的 host-only `192.168.64.0/24` 网段，不暴露到局域网；端口由 guest sshd/服务监听，host 直连。
+- vsock 只在“网络坏了还要执行 / 气隙首启 / 逐命令审计”的硬需求下增加，且范围锁死为 argv exec + health + port-proxy；不做文件管理/shell/token/审计，默认非 root。
 - egress 策略后置；P2 先记录，不做网络隔离承诺。
 - 不运行不可信 spec 的任意 hook；构建 hook 仍需显式确认。
 - 证据只记录事实，不替代审计/认证。
@@ -165,8 +169,9 @@
 
 ## 9. 未决问题
 
-1. 是否把 `env` 作为 buildspec 的可选段（向后兼容）还是独立 `envspec.yaml`？本 ADR 倾向 buildspec 可选段 + 默认值。
-2. VZ 无 inbound NAT，SSH/端口必须经最小 guest agent（vsock↔TCP）；这是否违反“SSH 优先”？本 ADR 认为 agent 仅做传输桥，exec 仍走 SSH，符合最小化。
-3. Linux 宿主的容器后端是否在 P2 一并实现，还是 macOS 先行？计划 macOS 先行、容器复用 P1。
-4. 证据格式采用 CycloneDX + in-toto/SLSA 子集的程度；P2-g 定 schema。
-5. 军用/特殊设备场景是否需要独立发行版/合规文档包；当前只做证据接口。
+1. **已决**：镜像契约进 `buildspec.yaml`（`dev` 段），运行时契约定 `env.yaml`；不再使用 `envspec.yaml`。
+2. **已决**：VZ NAT 实测 host→guest 直连；第一版 SSH 直连，不做自研 vsock 桥/常驻 agent；`ExecBackend` 留接口。vsock 只在硬需求（网络坏、气隙首启、逐命令审计）下增加，范围锁死为 argv exec + health + port-proxy。
+3. **已决**：噪声先用工具配置（`CARGO_TARGET_DIR`/ignore/watcher）挡；FUSE 测量后再评估。
+4. Linux 宿主容器后端是否在 P2 一并实现，还是 macOS 先行？计划 macOS 先行、容器复用 P1。
+5. 证据格式采用 CycloneDX + in-toto/SLSA 子集的程度；P2-g 定 schema。
+6. 军用/特殊设备场景是否需要独立发行版/合规文档包；当前只做证据接口。

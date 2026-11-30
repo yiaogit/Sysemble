@@ -63,8 +63,9 @@ docs/plan/P2-env-workplan.md、docs/acceptance/P1-e5.md。
 - 用 dsh_wait（或 dsh_send 返回的后台 wait_command）等结果；需要人回答时用 dsh_answer；
   失败时不要自己重跑测试脚本，把修复要求合并成一条消息发回同一 session。
 - 大型任务拆成独立 session 并行；每个 session 只负责一个目录/切片。
-- P2 开始前先向用户确认三个问题（env 段位置、最小 vsock 桥、virtiofs 排除），
-  然后按 P2-a0（vsock spike）→ a1（dev 镜像 + agent）→ a2（helper serve + CLI）推进。
+- P2 决策已确认：镜像契约进 buildspec、运行时进 env.yaml；SSH 直连、不做 vsock/常驻 agent
+  （ExecBackend 留接口）；噪声先用工具配置。P2-a0（NAT 直连）已完成，
+  直接按 P2-a1（dev 镜像 + sshd/bootstrap）→ a2（helper serve + CLI）推进。
 - 你负责审阅 Harness 返回的 diff/测试证据/CI，不要直接改仓库；实现交给 Harness。
 ```
 
