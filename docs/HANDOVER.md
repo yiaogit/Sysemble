@@ -253,7 +253,16 @@ chmod +x /tmp/ghapi.sh
 - 已知坑：`findiso=` 是 ISO 文件路径（CD 用 `live-media-path=/live`）；boot.live 只认 `live-boot`/`live-media`/`squashfs`；桌面 marker unit 要有界重试；TUI 在 ttyS0 先停 `serial-getty@ttyS0`；A10 允许目录需随新目录更新（当前含 `engine/`、`apps/desktop`、`docs/design`、`docs/roadmap.md`）。
 - 证据/验收：不要只信 CI 绿；下载 artifact、重算 sha256、读日志、重跑真实 E2E。
 
-## 14. 资料索引
+## 14. Opus 主脑控制（dsh-baton，2026-11-30 配置）
+
+- `dsh-baton-host@0.6.19` 已安装并启用；MCP server 路径 `~/.dsh-baton/app/src/server.mjs`，socket `~/.dsh-baton/host.sock`。
+- Sysemble 已注册为 Harness 工作区：`58c8a691-61d4-4b03-8ce4-48cd3d07c3a8`，路径即本仓库。
+- Claude Desktop 的 `claude_desktop_config.json` 已加入 `dsh-baton`（备份 `*.bak-dsh-baton-20261130-204205`）；**需完全重启 Claude Desktop** 后在新对话里调用 `dsh_list_workspaces` 验证。
+- Claude Code 的 `~/.claude.json` 由插件自动写入（备份 `~/.claude.json.bak-dsh-baton`）；当前机器没有 `claude` CLI，若用命令行版需另装。
+- 操作手册、Opus 启动提示、模型/审批/安全说明：[docs/BATON.md](BATON.md)。
+- 端到端自测：通过 MCP 发一个只回复 `BATON-OK` 的任务，返回 `BATON-OK`（session `session-d34b3d19-a36a-435c-bc9b-4d564dff3c78`）。
+
+## 15. 资料索引
 
 | 类型 | 文件 |
 |---|---|
@@ -269,7 +278,7 @@ chmod +x /tmp/ghapi.sh
 | CI | `.github/workflows/ci.yml`（11 job） |
 | 本机产物 | `.app`/bundle/image 路径见 §6 |
 
-## 15. 术语
+## 16. 术语
 
 - **local / container / vm**：`engine_info` 的三种后端；VM 为 macOS VZ，container 为 docker/podman amd64 引擎镜像。
 - **engine-in-VM**：arm64 VZ guest 内用 podman + Rosetta 跑现有 amd64 引擎镜像，产出 x86_64 构建物。
