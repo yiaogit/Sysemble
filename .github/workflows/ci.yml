@@ -23,6 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Ensure rustfmt and clippy are installed
+        run: rustup component add rustfmt clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
 
@@ -264,7 +270,7 @@ jobs:
             engine/image/build/smoke/boot.log
 
   vm-image:
-    name: VM image (arm64 build + manifest)
+    name: VM image (arm64 build + manifest + env smoke)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -284,7 +290,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          bash engine/vm/image/tests/image_test.sh --docker \
+          bash engine/vm/image/tests/image_test.sh --docker --smoke \
             2>&1 | tee engine/vm/image/build/image_test.log
 
       - name: Upload VM image evidence

@@ -1,0 +1,598 @@
+#!/usr/bin/env bash
+# Tests for tools/hooks/pre-push and tools/hooks/install.sh.
+#
+# Builds throw-away repositories under /tmp, installs the hook there, pushes to
+# a local bare remote and replaces the build/e2e commands with fake scripts.
+# It never starts a virtual machine and never touches the real repository's git
+# configuration or hooks directory.
+
+set -u
+set -o pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
+SRC=$(cd "$SCRIPT_DIR/../../.." && pwd -P) || exit 2
+TEST_ROOT=$(mktemp -d /tmp/sysemble-pre-push-test.XXXXXX) || exit 2
+WORK="$TEST_ROOT/work"
+REMOTE="$TEST_ROOT/remote.git"
+COUNTERS="$TEST_ROOT/counters"
+PUSH_LOG="$TEST_ROOT/push.log"
+INSTALL_LOG="$TEST_ROOT/install.log"
+
+PASS=0
+FAIL=0
+
+pass() {
+  PASS=$((PASS + 1))
+  printf 'PASS  %s\n' "$*"
+}
+
+fail() {
+  FAIL=$((FAIL + 1))
+  printf 'FAIL  %s\n' "$*"
+}
+
+expect_eq() { # description expected actual
+  if [ "$2" = "$3" ]; then
+    pass "$1"
+  else
+    fail "$1 (expected [$2], got [$3])"
+  fi
+}
+
+expect_ne() { # description unexpected actual
+  if [ "$2" != "$3" ]; then
+    pass "$1"
+  else
+    fail "$1 (both [$2])"
+  fi
+}
+
+expect_ok() { # description command...
+  desc=$1
+  shift
+  if "$@"; then
+    pass "$desc"
+  else
+    fail "$desc"
+  fi
+}
+
+cleanup() {
+  rc=$?
+  trap - EXIT
+  if [ "$FAIL" -eq 0 ]; then
+    rm -rf "$TEST_ROOT"
+  else
+    printf '\nkept test tree for inspection: %s\n' "$TEST_ROOT"
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+
+for file in pre-push install.sh; do
+  if [ ! -f "$SRC/tools/hooks/$file" ]; then
+    printf 'ERROR: missing %s\n' "$SRC/tools/hooks/$file" >&2
+    exit 2
+  fi
+done
+
+if ! command -v git >/dev/null 2>&1; then
+  printf 'ERROR: git is required\n' >&2
+  exit 2
+fi
+
+mkdir -p "$COUNTERS"
+: >"$COUNTERS/build.calls"
+: >"$COUNTERS/e2e.calls"
+BUILD_CALLS="$COUNTERS/build.calls"
+E2E_CALLS="$COUNTERS/e2e.calls"
+
+# The hook refuses to run without cargo/swift. The test never invokes them
+# (both commands are overridden), so put harmless stubs first on PATH.
+mkdir -p "$TEST_ROOT/bin"
+printf '#!/bin/sh\nexit 0\n' >"$TEST_ROOT/bin/cargo"
+printf '#!/bin/sh\nexit 0\n' >"$TEST_ROOT/bin/swift"
+chmod +x "$TEST_ROOT/bin/cargo" "$TEST_ROOT/bin/swift"
+export PATH="$TEST_ROOT/bin:$PATH"
+
+FAKE_BUILD="$TEST_ROOT/fake-build.sh"
+FAKE_E2E="$TEST_ROOT/fake-e2e.sh"
+cat >"$FAKE_BUILD" <<'EOF'
+#!/usr/bin/env bash
+printf 'build\n' >>"$FAKE_COUNTER_DIR/build.calls"
+case "${FAKE_BUILD_MODE:-pass}" in
+  fail)
+    printf 'fake build: forced failure\n' >&2
+    exit 1
+    ;;
+  *)
+    printf 'fake build: ok\n'
+    exit 0
+    ;;
+esac
+EOF
+cat >"$FAKE_E2E" <<'EOF'
+#!/usr/bin/env bash
+printf 'e2e\n' >>"$FAKE_COUNTER_DIR/e2e.calls"
+case "${FAKE_E2E_MODE:-pass}" in
+  fail)
+    printf 'fake e2e: forced failure\n' >&2
+    exit 1
+    ;;
+  skip)
+    printf 'SKIP fake host cannot run Virtualization.framework\n'
+    exit 0
+    ;;
+  *)
+    printf 'fake e2e: ok\n'
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "$FAKE_BUILD" "$FAKE_E2E"
+
+calls() {
+  wc -l <"$1" | tr -d ' '
+}
+
+put() {
+  path=$1
+  content=${2:-placeholder}
+  mkdir -p "$(dirname "$WORK/$path")"
+  printf '%s\n' "$content" >"$WORK/$path"
+}
+
+commit_file() {
+  path=$1
+  content=$2
+  mkdir -p "$(dirname "$WORK/$path")"
+  printf '%s\n' "$content" >>"$WORK/$path"
+  git -C "$WORK" add -A
+  git -C "$WORK" commit -qm "test: $path"
+}
+
+run_git_push() {
+  : >"$PUSH_LOG"
+  ( cd "$WORK" && git push "$@" ) >>"$PUSH_LOG" 2>&1
+}
+
+remote_main() {
+  git --git-dir="$REMOTE" rev-parse --verify refs/heads/main 2>/dev/null || printf 'none\n'
+}
+
+local_head() {
+  git -C "$WORK" rev-parse HEAD
+}
+
+record_file() {
+  printf '%s/.git/sysemble/e2e-pass' "$WORK"
+}
+
+record_value() {
+  if [ -f "$(record_file)" ]; then
+    cat "$(record_file)"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Temporary repository, remote and fake tooling
+# ---------------------------------------------------------------------------
+
+git init -q "$WORK" || exit 2
+git -C "$WORK" symbolic-ref HEAD refs/heads/main
+git -C "$WORK" config user.name "Sysemble Hook Test"
+git -C "$WORK" config user.email "hook-test@example.invalid"
+git init -q --bare "$REMOTE" || exit 2
+git -C "$WORK" remote add origin "$REMOTE"
+
+for path in \
+  crates/placeholder.txt \
+  engine/vm/macos/placeholder.txt \
+  engine/vm/guest/placeholder.txt \
+  engine/vm/image/placeholder.txt \
+  spec/env.schema.json \
+  tools/e2e/placeholder.txt \
+  examples/env-basic/placeholder.txt \
+  Cargo.toml \
+  Cargo.lock \
+  docs/x.md \
+  .gitignore; do
+  case "$path" in
+    .gitignore) put "$path" "/engine/vm/image/build/" ;;
+    Cargo.toml) put "$path" "# placeholder" ;;
+    Cargo.lock) put "$path" "# placeholder" ;;
+    *) put "$path" "placeholder" ;;
+  esac
+done
+
+mkdir -p "$WORK/tools/hooks"
+cp "$SRC/tools/hooks/pre-push" "$WORK/tools/hooks/pre-push"
+cp "$SRC/tools/hooks/install.sh" "$WORK/tools/hooks/install.sh"
+chmod +x "$WORK/tools/hooks/pre-push" "$WORK/tools/hooks/install.sh"
+
+mkdir -p "$WORK/engine/vm/image/build"
+cat >"$WORK/engine/vm/image/build/sysemble-vm.json" <<'JSON'
+{"disk":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+JSON
+
+git -C "$WORK" add -A
+git -C "$WORK" commit -qm "initial"
+
+export FAKE_COUNTER_DIR="$COUNTERS"
+export SYSEMBLE_E2E_CMD="bash '$FAKE_E2E'"
+export SYSEMBLE_E2E_BUILD_CMD="bash '$FAKE_BUILD'"
+export FAKE_BUILD_MODE=pass
+export FAKE_E2E_MODE=pass
+unset SYSEMBLE_E2E
+export GIT_TERMINAL_PROMPT=0
+
+printf '=== sysemble pre-push hook tests ===\n'
+printf 'test tree: %s\n\n' "$TEST_ROOT"
+
+if bash "$WORK/tools/hooks/install.sh" >"$INSTALL_LOG" 2>&1; then
+  pass "setup: install.sh installed the hook in the temporary repository"
+else
+  fail "setup: install.sh failed"
+fi
+expect_ok "setup: .git/hooks/pre-push exists and is executable" test -x "$WORK/.git/hooks/pre-push"
+
+# ---------------------------------------------------------------------------
+# 1. First push: build and e2e run once, pass record written.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 1. first push ---\n'
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+if run_git_push origin main; then
+  pass "1: first push succeeded"
+else
+  fail "1: first push failed"
+fi
+expect_eq "1: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "1: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_ok "1: pass record written" test -s "$(record_file)"
+expect_eq "1: remote main matches local HEAD" "$(local_head)" "$(remote_main)"
+RECORD1=$(record_value)
+
+# ---------------------------------------------------------------------------
+# 2. Same tree, different branch name: both are skipped.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 2. same inputs, new branch name ---\n'
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+record_before=$(record_value)
+if run_git_push origin main:second; then
+  pass "2: push of another branch name succeeded"
+else
+  fail "2: push of another branch name failed"
+fi
+expect_eq "2: build was skipped" "$b" "$(calls "$BUILD_CALLS")"
+expect_eq "2: e2e was skipped" "$e" "$(calls "$E2E_CALLS")"
+expect_eq "2: pass record unchanged" "$record_before" "$(record_value)"
+
+# ---------------------------------------------------------------------------
+# 3. Docs-only change: both are skipped.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 3. docs-only change ---\n'
+commit_file docs/x.md "docs-only change"
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+record_before=$(record_value)
+if run_git_push origin main; then
+  pass "3: docs-only push succeeded"
+else
+  fail "3: docs-only push failed"
+fi
+expect_eq "3: build was skipped" "$b" "$(calls "$BUILD_CALLS")"
+expect_eq "3: e2e was skipped" "$e" "$(calls "$E2E_CALLS")"
+expect_eq "3: pass record unchanged" "$record_before" "$(record_value)"
+
+# ---------------------------------------------------------------------------
+# 4. crates/ change: build and e2e run, record updates.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 4. crates/ change ---\n'
+commit_file crates/placeholder.txt "crates change"
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+record_before=$(record_value)
+if run_git_push origin main; then
+  pass "4: crates push succeeded"
+else
+  fail "4: crates push failed"
+fi
+expect_eq "4: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "4: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_ne "4: pass record updated" "$record_before" "$(record_value)"
+expect_eq "4: remote main matches local HEAD" "$(local_head)" "$(remote_main)"
+RECORD4=$(record_value)
+
+# ---------------------------------------------------------------------------
+# 5. e2e failure blocks the push and leaves the record alone.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 5. e2e failure ---\n'
+commit_file Cargo.lock "lock change before e2e failure"
+export FAKE_E2E_MODE=fail
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+remote_before=$(remote_main)
+record_before=$(record_value)
+if run_git_push origin main; then
+  fail "5: push was not blocked by e2e failure"
+else
+  pass "5: push blocked by e2e failure"
+fi
+expect_eq "5: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "5: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_eq "5: remote main did not move" "$remote_before" "$(remote_main)"
+expect_eq "5: pass record unchanged" "$record_before" "$(record_value)"
+unset FAKE_E2E_MODE
+
+# ---------------------------------------------------------------------------
+# 6. Fix the e2e result: the same commit now pushes and updates the record.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 6. e2e fixed ---\n'
+export FAKE_E2E_MODE=pass
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+record_before=$(record_value)
+if run_git_push origin main; then
+  pass "6: retry push succeeded"
+else
+  fail "6: retry push failed"
+fi
+expect_eq "6: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "6: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_ne "6: pass record updated" "$record_before" "$(record_value)"
+expect_eq "6: remote main matches local HEAD" "$(local_head)" "$(remote_main)"
+RECORD6=$(record_value)
+unset FAKE_E2E_MODE
+
+# ---------------------------------------------------------------------------
+# 7. e2e SKIP: push succeeds, record is not written, next push runs again.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 7. e2e SKIP ---\n'
+commit_file Cargo.toml "toml change before skip"
+export FAKE_E2E_MODE=skip
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+record_before=$(record_value)
+if run_git_push origin main; then
+  pass "7: SKIP push succeeded"
+else
+  fail "7: SKIP push failed"
+fi
+expect_eq "7: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "7: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_eq "7: pass record not written" "$record_before" "$(record_value)"
+expect_ok "7: SKIP appeared in the hook output" grep -q 'SKIP' "$PUSH_LOG"
+
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+if run_git_push origin main:skip-again; then
+  pass "7: second SKIP push succeeded"
+else
+  fail "7: second SKIP push failed"
+fi
+expect_eq "7: second push ran the build again" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "7: second push ran e2e again" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_eq "7: pass record still not written" "$record_before" "$(record_value)"
+unset FAKE_E2E_MODE
+
+# ---------------------------------------------------------------------------
+# 8. Build failure blocks the push before e2e runs.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 8. build failure ---\n'
+commit_file crates/placeholder.txt "crates change before build failure"
+export FAKE_BUILD_MODE=fail
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+remote_before=$(remote_main)
+record_before=$(record_value)
+if run_git_push origin main; then
+  fail "8: push was not blocked by build failure"
+else
+  pass "8: push blocked by build failure"
+fi
+expect_eq "8: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "8: e2e not called" "$e" "$(calls "$E2E_CALLS")"
+expect_eq "8: remote main did not move" "$remote_before" "$(remote_main)"
+expect_eq "8: pass record unchanged" "$record_before" "$(record_value)"
+unset FAKE_BUILD_MODE
+
+# ---------------------------------------------------------------------------
+# 9. SYSEMBLE_E2E=skip bypasses the test and does not record.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 9. SYSEMBLE_E2E=skip ---\n'
+export SYSEMBLE_E2E=skip
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+record_before=$(record_value)
+if run_git_push origin main; then
+  pass "9: skip push succeeded"
+else
+  fail "9: skip push failed"
+fi
+expect_eq "9: build not called" "$b" "$(calls "$BUILD_CALLS")"
+expect_eq "9: e2e not called" "$e" "$(calls "$E2E_CALLS")"
+expect_eq "9: pass record not written" "$record_before" "$(record_value)"
+expect_eq "9: remote main matches local HEAD" "$(local_head)" "$(remote_main)"
+expect_ok "9: skip reason appeared in the hook output" grep -q 'SYSEMBLE_E2E=skip' "$PUSH_LOG"
+unset SYSEMBLE_E2E
+
+# ---------------------------------------------------------------------------
+# 10. SYSEMBLE_E2E=force ignores a matching record.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 10. SYSEMBLE_E2E=force ---\n'
+export SYSEMBLE_E2E=force
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+if run_git_push origin main:force-a; then
+  pass "10: first force push (record setup) succeeded"
+else
+  fail "10: first force push (record setup) failed"
+fi
+expect_eq "10: build called once for the setup" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "10: e2e called once for the setup" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_ok "10: pass record written by the setup" test -s "$(record_file)"
+RECORD10=$(record_value)
+expect_ne "10: setup record differs from the old record" "$RECORD10" "$RECORD6"
+
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+if run_git_push origin main:force-b; then
+  pass "10: force push with an unchanged fingerprint succeeded"
+else
+  fail "10: force push with an unchanged fingerprint failed"
+fi
+expect_eq "10: build ran despite the matching record" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "10: e2e ran despite the matching record" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_eq "10: pass record unchanged" "$RECORD10" "$(record_value)"
+unset SYSEMBLE_E2E
+
+# ---------------------------------------------------------------------------
+# 11. Dirty fingerprinted path: run, warn, do not record.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 11. uncommitted change in a fingerprinted path ---\n'
+commit_file Cargo.lock "lock change before dirty test"
+printf 'dirty worktree\n' >>"$WORK/crates/placeholder.txt"
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+record_before=$(record_value)
+if run_git_push origin main; then
+  pass "11: dirty-worktree push succeeded"
+else
+  fail "11: dirty-worktree push failed"
+fi
+expect_eq "11: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "11: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_eq "11: pass record not written" "$record_before" "$(record_value)"
+expect_ok "11: dirty-worktree warning appeared" grep -q 'uncommitted changes' "$PUSH_LOG"
+
+git -C "$WORK" checkout -- crates/placeholder.txt
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+if run_git_push origin main:clean-record; then
+  pass "11: clean follow-up push rewrote the record"
+else
+  fail "11: clean follow-up push failed"
+fi
+expect_eq "11: clean follow-up build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "11: clean follow-up e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_ne "11: clean follow-up record differs from the dirty-test record" "$RECORD10" "$(record_value)"
+RECORD11=$(record_value)
+
+# ---------------------------------------------------------------------------
+# 12. Delete-only push: no build, no e2e.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 12. delete-only push ---\n'
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+record_before=$(record_value)
+if run_git_push origin --delete second; then
+  pass "12: delete-only push succeeded"
+else
+  fail "12: delete-only push failed"
+fi
+expect_eq "12: build not called" "$b" "$(calls "$BUILD_CALLS")"
+expect_eq "12: e2e not called" "$e" "$(calls "$E2E_CALLS")"
+expect_eq "12: pass record unchanged" "$record_before" "$(record_value)"
+expect_ok "12: delete-only reason appeared in the hook output" grep -q 'delete-only' "$PUSH_LOG"
+
+# ---------------------------------------------------------------------------
+# 13. Image manifest disk.sha256 change alone triggers a run.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 13. image manifest disk.sha256 change ---\n'
+record_before=$(record_value)
+cat >"$WORK/engine/vm/image/build/sysemble-vm.json" <<'JSON'
+{"disk":{"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+JSON
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+if run_git_push origin main:manifest-change; then
+  pass "13: manifest push succeeded"
+else
+  fail "13: manifest push failed"
+fi
+expect_eq "13: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "13: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_ne "13: pass record updated by the manifest change" "$record_before" "$(record_value)"
+expect_eq "13: remote manifest branch exists" "$(git --git-dir="$REMOTE" rev-parse --verify refs/heads/manifest-change)" "$(local_head)"
+
+# ---------------------------------------------------------------------------
+# 14. install.sh: fresh install, foreign hook refusal, --force, --uninstall.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 14. install.sh ---\n'
+INSTALL_WORK="$TEST_ROOT/install-work"
+git init -q "$INSTALL_WORK" || exit 2
+git -C "$INSTALL_WORK" symbolic-ref HEAD refs/heads/main
+mkdir -p "$INSTALL_WORK/tools/hooks"
+cp "$SRC/tools/hooks/pre-push" "$INSTALL_WORK/tools/hooks/pre-push"
+cp "$SRC/tools/hooks/install.sh" "$INSTALL_WORK/tools/hooks/install.sh"
+chmod +x "$INSTALL_WORK/tools/hooks/pre-push" "$INSTALL_WORK/tools/hooks/install.sh"
+INSTALL_HOOK="$INSTALL_WORK/.git/hooks/pre-push"
+
+if bash "$INSTALL_WORK/tools/hooks/install.sh" >"$INSTALL_LOG" 2>&1; then
+  pass "14: fresh install succeeded"
+else
+  fail "14: fresh install failed"
+fi
+expect_ok "14: fresh install wrote an executable hook" test -x "$INSTALL_HOOK"
+expect_ok "14: installed hook has the forwarder marker" grep -Fq 'sysemble pre-push forwarder' "$INSTALL_HOOK"
+expect_ok "14: installed hook forwards to tools/hooks/pre-push" grep -Fq 'tools/hooks/pre-push' "$INSTALL_HOOK"
+expect_eq "14: core.hooksPath untouched" "" "$(git -C "$INSTALL_WORK" config --get core.hooksPath 2>/dev/null || true)"
+
+printf '#!/bin/sh\nprintf "foreign hook\\n"\n' >"$INSTALL_HOOK"
+chmod 755 "$INSTALL_HOOK"
+FOREIGN_BEFORE=$(cat "$INSTALL_HOOK")
+if bash "$INSTALL_WORK/tools/hooks/install.sh" >"$INSTALL_LOG" 2>&1; then
+  fail "14: install.sh replaced a foreign hook without --force"
+else
+  pass "14: install.sh refused to replace a foreign hook"
+fi
+expect_eq "14: foreign hook left intact" "$FOREIGN_BEFORE" "$(cat "$INSTALL_HOOK")"
+
+if bash "$INSTALL_WORK/tools/hooks/install.sh" --force >"$INSTALL_LOG" 2>&1; then
+  pass "14: --force overwrote the foreign hook"
+else
+  fail "14: --force failed"
+fi
+expect_ok "14: --force installed the forwarder" grep -Fq 'sysemble pre-push forwarder' "$INSTALL_HOOK"
+
+if bash "$INSTALL_WORK/tools/hooks/install.sh" --uninstall >"$INSTALL_LOG" 2>&1; then
+  pass "14: --uninstall removed its own hook"
+else
+  fail "14: --uninstall failed"
+fi
+expect_ok "14: hook removed by --uninstall" test ! -e "$INSTALL_HOOK"
+
+printf '#!/bin/sh\nprintf "foreign hook\\n"\n' >"$INSTALL_HOOK"
+chmod 755 "$INSTALL_HOOK"
+if bash "$INSTALL_WORK/tools/hooks/install.sh" --uninstall >"$INSTALL_LOG" 2>&1; then
+  fail "14: --uninstall removed a foreign hook"
+else
+  pass "14: --uninstall refused to remove a foreign hook"
+fi
+expect_ok "14: foreign hook still present after refused uninstall" test -e "$INSTALL_HOOK"
+
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
+
+printf '\nSUMMARY: %d passed, %d failed\n' "$PASS" "$FAIL"
+if [ "$FAIL" -ne 0 ]; then
+  exit 1
+fi
+exit 0

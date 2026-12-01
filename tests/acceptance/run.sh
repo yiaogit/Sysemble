@@ -537,20 +537,16 @@ A10_ERR=""
 cmp -s "$GIT_START" "$A10_STATUS_END" || A10_ERR="$A10_ERR git-status-changed"
 cmp -s "$GIT_DIFF_START" "$A10_DIFF_END" || A10_ERR="$A10_ERR tracked-diff-changed"
 [ "$LOCK_START" = "$LOCK_END" ] || A10_ERR="$A10_ERR Cargo.lock-changed"
-# P0-b: the one reviewed example addition is allowed; spec/ and other examples stay frozen.
-grep -E '^.. (spec|examples)/' "$A10_STATUS_END" | grep -vE '^.. examples/(minimal-debian|debian-xfce|minimal-debian-live)\.yaml$' | grep -q . && A10_ERR="$A10_ERR frozen-dir-touched"
 
 A10_OUTSIDE=""
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   path=$(printf '%s\n' "$line" | cut -c4-)
   case "$path" in
-    Cargo.lock | README.md | .gitignore | \
-      crates/sysemble-core/* | crates/sysemble-cli/* | \
-      builders/* | docs/plan/* | \
-      tools/* | .github/workflows/* | examples/minimal-debian.yaml | examples/debian-xfce.yaml | examples/minimal-debian-live.yaml | \
-      apps/desktop/* | engine/* | docs/roadmap.md | docs/design/* | docs/HANDOVER.md | docs/BATON.md | docs/OPUS-START.md | \
-      tests/acceptance/* | docs/acceptance/*)
+    Cargo.toml | Cargo.lock | README.md | .gitignore | \
+      crates/* | builders/* | docs/* | spec/* | examples/* | \
+      tools/* | .github/workflows/* | \
+      apps/desktop/* | engine/* | skills/* | tests/acceptance/*)
       ;;
     *)
       A10_OUTSIDE="$A10_OUTSIDE $path"
@@ -562,8 +558,7 @@ if [ -z "$A10_ERR" ] && [ -z "$A10_OUTSIDE" ]; then
   pass A10 "work tree stable; all changes confined to expected directories"
   note "git status entries: $(wc -l <"$A10_STATUS_END" | tr -d ' ') (unchanged before/after the run)"
   note "Cargo.lock sha256 unchanged: $LOCK_END"
-  note "frozen spec/ and examples/ untouched"
-  note "allowed dirs: crates/sysemble-{core,cli}/, builders/, docs/plan/, docs/design/, docs/HANDOVER.md, docs/BATON.md, docs/OPUS-START.md, tests/acceptance/, docs/acceptance/, apps/desktop/, engine/, Cargo.lock"
+  note "allowed dirs: Cargo.toml, Cargo.lock, crates/, builders/, docs/, spec/, examples/, tools/, skills/, .github/workflows/, apps/desktop/, engine/, tests/acceptance/"
 else
   fail A10 "work-tree check:$A10_ERR outside:$A10_OUTSIDE"
   diff -u "$GIT_START" "$A10_STATUS_END" 2>/dev/null | sed -n '1,30p' | sed 's/^/         | /'

@@ -1,0 +1,60 @@
+# Sysemble pre-push hook
+
+`tools/hooks/pre-push` runs the real-VM end-to-end test (`tools/e2e/env_real.sh`)
+before a push, but only when the inputs it covers have changed. It also skips on
+hosts that cannot run Virtualization.framework (or do not have `cargo`/`swift`)
+and never records a pass for those runs.
+
+## Install
+
+```bash
+bash tools/hooks/install.sh          # install .git/hooks/pre-push
+bash tools/hooks/install.sh --force  # replace a hook this script did not install
+bash tools/hooks/install.sh --uninstall
+```
+
+The installed hook is a three-line forwarder to `tools/hooks/pre-push` in this
+checkout, so it follows the repository. The installer refuses to overwrite a
+hook it did not install unless `--force` is given, removes only its own hook on
+`--uninstall`, and never changes `core.hooksPath`.
+
+If `cargo` is not on `PATH`, the hook falls back to the sibling `../.tools`
+toolchain layout that `tests/acceptance/run.sh` also uses.
+
+## Skip
+
+- `SYSEMBLE_E2E=skip git push` — skip for this push.
+- `git push --no-verify` — bypass all hooks.
+- `SYSEMBLE_E2E=force git push` — ignore the pass record and run anyway.
+
+`SYSEMBLE_E2E_CMD` overrides the end-to-end command and
+`SYSEMBLE_E2E_BUILD_CMD` overrides the build command. They are mainly for
+`tools/hooks/tests/pre_push_test.sh`; the defaults are `bash tools/e2e/env_real.sh`
+and `cargo build -p sysemble-cli` followed by `bash engine/vm/macos/build.sh`.
+
+## Fingerprint
+
+The fingerprint is a SHA-256 over the output of `git ls-tree -r HEAD` for:
+
+`crates/`, `engine/vm/macos/`, `engine/vm/guest/`, `engine/vm/image/`,
+`spec/env.schema.json`, `tools/e2e/`, `examples/env-basic/`, `Cargo.toml`,
+`Cargo.lock`,
+
+plus `disk.sha256` from `engine/vm/image/build/sysemble-vm.json` (recorded as
+`no-image` when the manifest does not exist).
+
+If the fingerprint matches the last pass, both the build and the test are
+skipped. A pass is not recorded when the fingerprinted paths have uncommitted
+changes, and a `SKIP` from the test is not recorded either — the next push will
+run it again.
+
+## Pass record
+
+The record lives at `<git dir>/sysemble/e2e-pass`; for a normal clone that is
+`.git/sysemble/e2e-pass`. Delete the file to force a fresh run.
+
+## Test
+
+`bash tools/hooks/tests/pre_push_test.sh` builds temporary repositories under
+`/tmp`, uses fake build/e2e scripts and a local bare remote, and never boots a
+VM.
