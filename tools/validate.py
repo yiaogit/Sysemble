@@ -35,7 +35,7 @@ def main() -> int:
         return 2
 
     schemas = {}
-    for name in ("buildspec", "module"):
+    for name in ("buildspec", "module", "env"):
         path = ROOT / "spec" / f"{name}.schema.json"
         schema = load_json(path)
         try:
@@ -66,6 +66,26 @@ def main() -> int:
             with path.open(encoding="utf-8") as handle:
                 document = yaml.safe_load(handle)
             errors = sorted(schemas["module"].iter_errors(document), key=lambda e: list(e.path))
+            if errors:
+                failures += 1
+                print(f"FAIL  {path.relative_to(ROOT)}")
+                for error in errors:
+                    location = "/".join(str(part) for part in error.path) or "<root>"
+                    print(f"      {location}: {error.message}")
+            else:
+                print(f"ok    {path.relative_to(ROOT)}")
+
+    # Nested example env.yaml files (for example examples/env-basic/env.yaml)
+    # are checked against the minimal runtime contract. The top-level
+    # examples/*.yaml loop above only reaches build specs.
+    validate_with = (("env", sorted((ROOT / "examples").glob("**/env.yaml"))),)
+    for schema_name, paths in validate_with:
+        for path in paths:
+            with path.open(encoding="utf-8") as handle:
+                document = yaml.safe_load(handle)
+            errors = sorted(
+                schemas[schema_name].iter_errors(document), key=lambda e: list(e.path)
+            )
             if errors:
                 failures += 1
                 print(f"FAIL  {path.relative_to(ROOT)}")

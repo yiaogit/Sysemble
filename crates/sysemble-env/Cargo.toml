@@ -1,0 +1,18 @@
+[package]
+name = "sysemble-env"
+description = "Environment runtime for Sysemble: env.yaml contract, VM lifecycle, and SSH exec backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sysemble-core = { path = "../sysemble-core" }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

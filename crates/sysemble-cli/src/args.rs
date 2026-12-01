@@ -11,6 +11,21 @@ pub enum HelpTopic {
     General,
     Validate,
     Plan,
+    Env,
+    EnvUp,
+    EnvStatus,
+    EnvDown,
+}
+
+/// How an `env status` / `env down` argument selects an environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnvSelector {
+    /// No selector: use the only environment, or fail with a usage error.
+    None,
+    /// `--name <env>`.
+    Name(String),
+    /// `--env <env.yaml>`: read the name from the file.
+    EnvFile(String),
 }
 
 /// A parsed command line.
@@ -19,8 +34,28 @@ pub enum Command {
     Help(HelpTopic),
     Version,
     Stages,
-    Validate { file: String, json: bool },
-    Plan { file: String, json: bool },
+    Validate {
+        file: String,
+        json: bool,
+    },
+    Plan {
+        file: String,
+        json: bool,
+    },
+    EnvUp {
+        env: Option<String>,
+        image_dir: Option<String>,
+        timeout: u64,
+        json: bool,
+    },
+    EnvStatus {
+        selector: EnvSelector,
+        json: bool,
+    },
+    EnvDown {
+        selector: EnvSelector,
+        json: bool,
+    },
 }
 
 /// A command line the CLI refuses to run.
@@ -83,6 +118,7 @@ where
         }
         "validate" => parse_spec_command(Kind::Validate, rest),
         "plan" => parse_spec_command(Kind::Plan, rest),
+        "env" => parse_env(&rest),
         other => Err(UsageError::new(format!("unknown command `{other}`"))),
     }
 }
@@ -151,12 +187,190 @@ fn parse_spec_command(kind: Kind, rest: Vec<String>) -> Result<Command, UsageErr
     })
 }
 
+// ---------------------------------------------------------------------------
+// `sysemble env ...`
+// ---------------------------------------------------------------------------
+
+fn parse_env(rest: &[String]) -> Result<Command, UsageError> {
+    let Some(subcommand) = rest.first() else {
+        return Ok(Command::Help(HelpTopic::Env));
+    };
+    if is_help(subcommand) {
+        return Ok(Command::Help(HelpTopic::Env));
+    }
+    let args = &rest[1..];
+    match subcommand.as_str() {
+        "up" => parse_env_up(args),
+        "status" => parse_env_selector(EnvTarget::Status, args),
+        "down" => parse_env_selector(EnvTarget::Down, args),
+        other => Err(UsageError::new(format!(
+            "unknown `env` subcommand `{other}` (expected up, status, or down)"
+        ))),
+    }
+}
+
+fn parse_env_up(args: &[String]) -> Result<Command, UsageError> {
+    let mut env: Option<String> = None;
+    let mut image_dir: Option<String> = None;
+    let mut timeout: u64 = 300;
+    let mut json = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        if is_help(argument) {
+            return Ok(Command::Help(HelpTopic::EnvUp));
+        }
+        match argument.as_str() {
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            "--env" => {
+                let (value, next) = take_value(args, index, "--env")?;
+                env = Some(value);
+                index = next;
+            }
+            "--image-dir" => {
+                let (value, next) = take_value(args, index, "--image-dir")?;
+                image_dir = Some(value);
+                index = next;
+            }
+            "--timeout" => {
+                let (value, next) = take_value(args, index, "--timeout")?;
+                timeout = parse_positive(&value, "--timeout")?;
+                index = next;
+            }
+            other if other.starts_with('-') => {
+                return Err(UsageError::new(format!(
+                    "unknown option `{other}` for `env up`"
+                )))
+            }
+            other => {
+                return Err(UsageError::new(format!(
+                    "unexpected argument `{other}` for `env up`"
+                )))
+            }
+        }
+    }
+
+    Ok(Command::EnvUp {
+        env,
+        image_dir,
+        timeout,
+        json,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnvTarget {
+    Status,
+    Down,
+}
+
+impl EnvTarget {
+    fn name(self) -> &'static str {
+        match self {
+            EnvTarget::Status => "env status",
+            EnvTarget::Down => "env down",
+        }
+    }
+
+    fn help_topic(self) -> HelpTopic {
+        match self {
+            EnvTarget::Status => HelpTopic::EnvStatus,
+            EnvTarget::Down => HelpTopic::EnvDown,
+        }
+    }
+}
+
+fn parse_env_selector(target: EnvTarget, args: &[String]) -> Result<Command, UsageError> {
+    let mut name: Option<String> = None;
+    let mut env_file: Option<String> = None;
+    let mut json = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        if is_help(argument) {
+            return Ok(Command::Help(target.help_topic()));
+        }
+        match argument.as_str() {
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            "--name" => {
+                let (value, next) = take_value(args, index, "--name")?;
+                name = Some(value);
+                index = next;
+            }
+            "--env" => {
+                let (value, next) = take_value(args, index, "--env")?;
+                env_file = Some(value);
+                index = next;
+            }
+            other if other.starts_with('-') => {
+                return Err(UsageError::new(format!(
+                    "unknown option `{other}` for `{}`",
+                    target.name()
+                )))
+            }
+            other => {
+                return Err(UsageError::new(format!(
+                    "unexpected argument `{other}` for `{}`",
+                    target.name()
+                )))
+            }
+        }
+    }
+
+    let selector = match (name, env_file) {
+        (Some(_), Some(_)) => {
+            return Err(UsageError::new(format!(
+                "`--name` and `--env` are mutually exclusive for `{}`",
+                target.name()
+            )))
+        }
+        (Some(name), None) => EnvSelector::Name(name),
+        (None, Some(path)) => EnvSelector::EnvFile(path),
+        (None, None) => EnvSelector::None,
+    };
+
+    Ok(match target {
+        EnvTarget::Status => Command::EnvStatus { selector, json },
+        EnvTarget::Down => Command::EnvDown { selector, json },
+    })
+}
+
+fn take_value(args: &[String], index: usize, name: &str) -> Result<(String, usize), UsageError> {
+    let Some(value) = args.get(index + 1) else {
+        return Err(UsageError::new(format!("`{name}` requires a value")));
+    };
+    if value.is_empty() {
+        return Err(UsageError::new(format!(
+            "`{name}` requires a non-empty value"
+        )));
+    }
+    Ok((value.clone(), index + 2))
+}
+
+fn parse_positive(value: &str, name: &str) -> Result<u64, UsageError> {
+    match value.parse::<u64>() {
+        Ok(parsed) if parsed > 0 => Ok(parsed),
+        _ => Err(UsageError::new(format!(
+            "`{name}` requires a positive integer, got `{value}`"
+        ))),
+    }
+}
+
 fn parse_help(rest: &[String]) -> Result<Command, UsageError> {
     match rest {
         [] => Ok(Command::Help(HelpTopic::General)),
         [topic] => match topic.as_str() {
             "validate" => Ok(Command::Help(HelpTopic::Validate)),
             "plan" => Ok(Command::Help(HelpTopic::Plan)),
+            "env" => Ok(Command::Help(HelpTopic::Env)),
             "version" | "stages" | "help" => Ok(Command::Help(HelpTopic::General)),
             other => Err(UsageError::new(format!("unknown help topic `{other}`"))),
         },
@@ -271,5 +485,108 @@ mod tests {
                 json: false,
             })
         );
+    }
+
+    #[test]
+    fn parses_env_up() {
+        assert_eq!(
+            parse_args(&["env", "up"]),
+            Ok(Command::EnvUp {
+                env: None,
+                image_dir: None,
+                timeout: 300,
+                json: false,
+            })
+        );
+        assert_eq!(
+            parse_args(&[
+                "env",
+                "up",
+                "--env",
+                "custom.yaml",
+                "--image-dir",
+                "/tmp/image",
+                "--timeout",
+                "42",
+                "--json",
+            ]),
+            Ok(Command::EnvUp {
+                env: Some("custom.yaml".to_string()),
+                image_dir: Some("/tmp/image".to_string()),
+                timeout: 42,
+                json: true,
+            })
+        );
+    }
+
+    #[test]
+    fn parses_env_status_and_down_selectors() {
+        assert_eq!(
+            parse_args(&["env", "status"]),
+            Ok(Command::EnvStatus {
+                selector: EnvSelector::None,
+                json: false,
+            })
+        );
+        assert_eq!(
+            parse_args(&["env", "status", "--name", "dev", "--json"]),
+            Ok(Command::EnvStatus {
+                selector: EnvSelector::Name("dev".to_string()),
+                json: true,
+            })
+        );
+        assert_eq!(
+            parse_args(&["env", "down", "--env", "examples/env-basic/env.yaml"]),
+            Ok(Command::EnvDown {
+                selector: EnvSelector::EnvFile("examples/env-basic/env.yaml".to_string()),
+                json: false,
+            })
+        );
+    }
+
+    #[test]
+    fn env_help_lists_the_subcommands() {
+        assert_eq!(parse_args(&["env"]), Ok(Command::Help(HelpTopic::Env)));
+        assert_eq!(
+            parse_args(&["env", "--help"]),
+            Ok(Command::Help(HelpTopic::Env))
+        );
+        assert_eq!(
+            parse_args(&["help", "env"]),
+            Ok(Command::Help(HelpTopic::Env))
+        );
+        assert_eq!(
+            parse_args(&["env", "up", "--help"]),
+            Ok(Command::Help(HelpTopic::EnvUp))
+        );
+        assert_eq!(
+            parse_args(&["env", "status", "-h"]),
+            Ok(Command::Help(HelpTopic::EnvStatus))
+        );
+        assert_eq!(
+            parse_args(&["env", "down", "--help"]),
+            Ok(Command::Help(HelpTopic::EnvDown))
+        );
+    }
+
+    #[test]
+    fn rejects_bad_env_arguments() {
+        for args in [
+            &["env", "frobnicate"][..],
+            &["env", "up", "--bogus"],
+            &["env", "up", "--timeout", "0"],
+            &["env", "up", "--timeout", "abc"],
+            &["env", "up", "--env"],
+            &["env", "up", "extra"],
+            &["env", "status", "--name"],
+            &["env", "status", "--name", "dev", "--env", "env.yaml"],
+            &["env", "down", "--bogus"],
+            &["env", "down", "--env", ""],
+        ] {
+            assert!(
+                parse_args(args).is_err(),
+                "args {args:?} should be a usage error"
+            );
+        }
     }
 }

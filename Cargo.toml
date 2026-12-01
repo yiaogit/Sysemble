@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/sysemble-core",
+    "crates/sysemble-env",
     "crates/sysemble-cli",
 ]
 

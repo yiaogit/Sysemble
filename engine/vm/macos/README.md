@@ -1,4 +1,4 @@
-# Sysemble macOS VM helper (P1-e3b)
+# Sysemble macOS VM helper (P1-e3b, P2-a2)
 
 `sysemble-vm` is the macOS side of the P1-e3 prototype: a single,
 dependency-free SwiftPM executable that boots the E3a Linux image with
@@ -7,9 +7,13 @@ over virtiofs, and speaks the file-based job protocol frozen in
 [`docs/plan/P1-e3-workplan.md`](../../../docs/plan/P1-e3-workplan.md) sections
 2.2 and 2.3.
 
-It is deliberately **not** a daemon, SSH server, or desktop integration. One
-process runs one VM and then exits with the guest's exit code. The Tauri shell
-and distribution signing are P1-e4 work.
+`run` is one-shot: it boots, runs a job, and exits with the guest's exit code.
+`serve` (P2-a2) is the long-running env runtime: it boots the v3 dev image,
+shares the repository read-write and a control directory read-write, and stays
+in the foreground until SIGTERM/SIGINT so `sysemble env up` can return an SSH
+command. Neither mode is a daemon, an SSH server, or a desktop integration; the
+helper never speaks SSH itself. The Tauri shell and distribution signing are
+P1-e4 work.
 
 ## Requirements
 
@@ -353,13 +357,68 @@ took 334.1 s and also returned rc=0. Both runs wrote the build log to
 Timeouts stop the VM and preserve `vm-serial.log`, the guest `log`, and any
 partial exports.
 
+## serve (P2-a2)
+
+`serve` is the long-running counterpart of `run`: it boots the v3 dev image and
+keeps the VM up until SIGTERM/SIGINT, so `sysemble env up` can return a
+copy-pasteable SSH command. It runs no job and has **no** SSH client, port
+proxy, or vsock; the host reaches the guest over VZ NAT (`192.168.64.x`).
+
+```bash
+sysemble-vm serve --image-dir <dir> --repo <dir> --state-dir <dir> --name <env> \
+                  [--cpus 4] [--memory-mb 4096] [--ready-timeout 180] \
+                  [--mac 02:xx:xx:xx:xx:xx] [--json]
+```
+
+- The kernel cmdline is the frozen `run` cmdline plus `sysemble.mode=env`.
+- virtiofs: `--repo` is shared **read-write** at `/work` (tag `sysemble-repo`);
+  `<state-dir>/control` is shared **read-write** at `/run/sysemble` (tag
+  `sysemble-control`). No `sysemble-out`, `rosetta`, or `sysemble-engine` share
+  is attached, and no `VZVirtioSocketDevice` is configured.
+- The disk is `<state-dir>/vm-disk.img`: APFS-cloned from `<image-dir>/disk.img`
+  on the first serve (`cp -c`, full-copy fallback) and reused afterwards. The
+  serial log is `<state-dir>/logs/serial.log`.
+- `--mac` sets the virtio-net address (`02:xx:xx:xx:xx:xx`); `env up` persists
+  one per environment. Without it the address is random on every boot.
+- `state.json` is written as `state=starting` before the VM is configured, so
+  `env up` can verify a recorded helper pid before the guest is ready.
+- Host inputs (written by `sysemble env up` before launch):
+  `<state-dir>/control/authorized_keys` and `uid_gid` (`<uid>:<gid>:<user>`).
+- Guest outputs, atomically renamed: `ready`, `failed`, `ip.txt`,
+  `host_ed25519.pub`, `bootstrap.log`.
+- `<state-dir>/state.json` is written atomically:
+
+  ```json
+  {"state":"running","pid":12345,"boot_id":"…","guest_ip":"192.168.64.5",
+   "ssh_port":22,"serial_log":"…","started_at":"…Z","ready":true}
+  ```
+
+  On a signal it becomes `state=stopped`; a bootstrap failure or timeout writes
+  `state=failed` (with an `error` field) and exits 1 or 4; a VM crash writes
+  `crashed` and exits 1.
+
+### serve exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | SIGTERM/SIGINT: requestStop, 20 s grace, force stop, `state=stopped` |
+| `1` | guest bootstrap failure (`failed`), VM crash, or unexpected stop |
+| `2` | usage error |
+| `3` | image/path error |
+| `4` | VM start failure or `ready` timeout (`state=failed`) |
+
+The v2 (0.2.0) image has no `dev` section and is rejected by
+`sysemble env up` (Rust) before the helper is launched; `serve` itself only
+validates the boot artifacts it is given and the `sysemble.mode=env` contract
+that the v3 guest bootstrap implements.
+
 ## Tests
 
 ```bash
 bash engine/vm/macos/tests/vm_test.sh
 ```
 
-The default suite (59 checks on this host) never starts a VM:
+The default suite (77 checks on this host) never starts a VM:
 
 - `probe --json` schema/types, host arch/macOS, self-consistency, exit 0;
 - `probe` `rosetta` field and the forced `installed/notInstalled/notSupported/
@@ -378,6 +437,10 @@ The default suite (59 checks on this host) never starts a VM:
   `--rosetta --job` combination records the archive and keeps the job command;
   the source check asserts the read-only `sysemble-engine` tag;
 - `--json` error object contract (`rc=3`, required fields);
+- `serve`: `--help` documents `sysemble.mode=env`, missing/mistyped options exit
+  2, missing image/repo exits 3, `--state-dir /` exits 2, and the source checks
+  assert the repo/control tags, the env cmdline fragment, the absence of
+  `VZVirtioSocketDevice`, and the control/state/disk contract in `Serve.swift`;
 - `codesign --verify` and the virtualization entitlement;
 - `bash -n` for the shell scripts, including the Rosetta spike.
 

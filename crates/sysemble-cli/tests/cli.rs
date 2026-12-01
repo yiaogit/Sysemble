@@ -297,7 +297,7 @@ fn help_version_and_stages_succeed() {
     let help = run(&["--help"]);
     assert_eq!(exit_code(&help), 0);
     let help_text = stdout(&help);
-    for command in ["validate", "plan", "version", "stages"] {
+    for command in ["validate", "plan", "version", "stages", "env"] {
         assert!(
             help_text.contains(command),
             "help should mention `{command}`:\n{help_text}"
@@ -321,4 +321,407 @@ fn help_version_and_stages_succeed() {
     let stages_text = stdout(&stages);
     assert!(stages_text.contains("draft"), "stages:\n{stages_text}");
     assert!(stages_text.contains("ready"), "stages:\n{stages_text}");
+}
+
+// ---------------------------------------------------------------------------
+// `sysemble env ...`
+// ---------------------------------------------------------------------------
+
+fn run_env(args: &[&str], envs_root: &Path) -> Output {
+    Command::new(BIN)
+        .args(args)
+        .env("SYSEMBLE_ENVS_DIR", envs_root)
+        .output()
+        .unwrap_or_else(|error| panic!("failed to run {BIN}: {error}"))
+}
+
+fn env_state_dir(label: &str) -> PathBuf {
+    let path = temp_path(label);
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("create env state root");
+    path
+}
+
+/// Write a valid `env.json` so status/down can read it without a VM.
+fn write_env_record(envs_root: &Path, name: &str, state: &str, pid: Option<i32>) {
+    let dir = envs_root.join(name);
+    std::fs::create_dir_all(dir.join("ssh")).expect("create env dir");
+    let record = serde_json::json!({
+        "apiVersion": "sysemble/env/v1",
+        "name": name,
+        "id": format!("{name}-1a2b3c"),
+        "state": state,
+        "runtime": "vm",
+        "spec": null,
+        "spec_sha256": null,
+        "env_file": "/repo/env.yaml",
+        "env_sha256": "b".repeat(64),
+        "repo": {
+            "host": "/repo",
+            "guest": "/work",
+            "access": "rw",
+            "host_uid": 501,
+            "host_gid": 20
+        },
+        "image": "sysemble-vm:0.3.0",
+        "image_dir": "/images/0.3.0",
+        "mac": "02:11:22:33:44:55",
+        "base": {
+            "ref": "sysemble-vm:0.3.0",
+            "disk_sha256": "c".repeat(64)
+        },
+        "ssh": {
+            "host": "192.168.64.5",
+            "port": 22,
+            "user": "dev",
+            "key": dir.join("ssh/id_ed25519").to_string_lossy(),
+            "known_hosts": dir.join("known_hosts").to_string_lossy(),
+            "command": "ssh -i 'key' -o IdentitiesOnly=yes -o UserKnownHostsFile='kh' \
+                        -o StrictHostKeyChecking=yes -p 22 dev@192.168.64.5"
+        },
+        "helper_pid": pid,
+        "boot_id": "helper-boot",
+        "started_at": "2026-11-30T00:00:00Z",
+        "state_dir": dir.to_string_lossy(),
+        "warnings": []
+    });
+    std::fs::write(
+        dir.join("env.json"),
+        serde_json::to_string_pretty(&record).unwrap(),
+    )
+    .expect("write env.json");
+}
+
+#[test]
+fn env_help_lists_the_subcommands() {
+    let help = run(&["env", "--help"]);
+    assert_eq!(exit_code(&help), 0);
+    let text = stdout(&help);
+    for expected in ["env up", "env status", "env down", "sysemble env"] {
+        assert!(
+            text.contains(expected),
+            "env help should mention `{expected}`:\n{text}"
+        );
+    }
+
+    let up = run(&["env", "up", "--help"]);
+    assert_eq!(exit_code(&up), 0);
+    assert!(
+        stdout(&up).contains("--image-dir"),
+        "env up help:\n{}",
+        stdout(&up)
+    );
+    assert!(stdout(&up).contains("--timeout"));
+
+    let status = run(&["env", "status", "--help"]);
+    assert_eq!(exit_code(&status), 0);
+    assert!(stdout(&status).contains("--name"));
+
+    let down = run(&["env", "down", "--help"]);
+    assert_eq!(exit_code(&down), 0);
+    assert!(stdout(&down).contains("SIGTERM"));
+}
+
+#[test]
+fn env_status_reports_stopped_with_exit_3() {
+    let root = env_state_dir("env-stopped");
+    write_env_record(&root, "dev", "stopped", None);
+
+    let output = run_env(&["env", "status", "--name", "dev", "--json"], &root);
+    assert_eq!(exit_code(&output), 3, "stderr:\n{}", stderr(&output));
+    let record: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(record["state"], "stopped");
+    assert_eq!(record["name"], "dev");
+    assert!(record["ssh"]["command"].as_str().is_some());
+    assert_eq!(record["mac"], "02:11:22:33:44:55");
+    assert_eq!(record["base"]["ref"], "sysemble-vm:0.3.0");
+    assert!(record["spec"].is_null());
+    assert!(record["spec_sha256"].is_null());
+    assert!(record.get("ports").is_none());
+    assert!(record.get("profile").is_none());
+
+    // A single environment is selected without --name.
+    let implicit = run_env(&["env", "status", "--json"], &root);
+    assert_eq!(exit_code(&implicit), 3, "stderr:\n{}", stderr(&implicit));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stdout(&implicit)).unwrap()["state"],
+        "stopped"
+    );
+}
+
+#[test]
+fn env_status_reports_a_live_pid_as_running() {
+    let root = env_state_dir("env-running");
+    let dir = root.join("dev");
+
+    // Spawn a process whose command line is a verifiable helper: the basename
+    // is `sysemble-vm`, the subcommand is `serve`, and it names this state dir.
+    let helper = root.join("sysemble-vm");
+    // Keep the shell (not `exec sleep`): the command line must still contain
+    // the script path, `serve`, and the state dir when `ps` reads it.
+    std::fs::write(&helper, "#!/bin/sh\nsleep 30 &\nwait\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut child = Command::new(&helper)
+        .args(["serve", "--state-dir", path_str(&dir), "--name", "dev"])
+        .spawn()
+        .expect("spawn fake helper");
+    let pid = child.id() as i32;
+
+    write_env_record(&root, "dev", "running", Some(pid));
+    let state = serde_json::json!({
+        "state": "running",
+        "pid": pid,
+        "boot_id": "helper-boot",
+        "guest_ip": "192.168.64.5",
+        "ssh_port": 22,
+        "ready": true
+    });
+    std::fs::write(
+        dir.join("state.json"),
+        serde_json::to_string_pretty(&state).unwrap(),
+    )
+    .unwrap();
+
+    let output = run_env(&["env", "status", "--name", "dev", "--json"], &root);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(exit_code(&output), 0, "stderr:\n{}", stderr(&output));
+    let record: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(record["state"], "running");
+    assert_eq!(record["helper_pid"], pid);
+}
+
+#[test]
+fn env_status_reports_stale_when_the_pid_is_gone() {
+    let root = env_state_dir("env-stale");
+    write_env_record(&root, "dev", "running", Some(i32::MAX - 1));
+
+    let output = run_env(&["env", "status", "--name", "dev", "--json"], &root);
+    assert_eq!(exit_code(&output), 3, "stderr:\n{}", stderr(&output));
+    let record: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(record["state"], "stale");
+    assert!(record["helper_pid"].is_null());
+}
+
+#[test]
+fn env_status_with_several_environments_needs_a_selector() {
+    let root = env_state_dir("env-many");
+    write_env_record(&root, "alpha", "stopped", None);
+    write_env_record(&root, "beta", "stopped", None);
+
+    let output = run_env(&["env", "status"], &root);
+    assert_eq!(exit_code(&output), 2, "stderr:\n{}", stderr(&output));
+    assert!(stderr(&output).contains("--name"), "{}", stderr(&output));
+
+    let empty = env_state_dir("env-empty");
+    let output = run_env(&["env", "status"], &empty);
+    assert_eq!(exit_code(&output), 2, "stderr:\n{}", stderr(&output));
+
+    let unknown = run_env(&["env", "status", "--name", "nope"], &empty);
+    assert_eq!(exit_code(&unknown), 1, "stderr:\n{}", stderr(&unknown));
+    assert!(stderr(&unknown).contains("nope"));
+}
+
+#[test]
+fn env_down_is_idempotent_and_reports_stopped() {
+    let root = env_state_dir("env-down");
+    write_env_record(&root, "dev", "stopped", None);
+
+    let output = run_env(&["env", "down", "--name", "dev", "--json"], &root);
+    assert_eq!(exit_code(&output), 0, "stderr:\n{}", stderr(&output));
+    let record: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(record["state"], "stopped");
+    assert!(record["helper_pid"].is_null());
+
+    // The record on disk was updated too.
+    let stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("dev/env.json")).unwrap()).unwrap();
+    assert_eq!(stored["state"], "stopped");
+
+    let again = run_env(&["env", "down", "--name", "dev"], &root);
+    assert_eq!(exit_code(&again), 0, "stderr:\n{}", stderr(&again));
+    assert!(stdout(&again).contains("env dev is stopped"));
+}
+
+#[test]
+fn env_down_unknown_name_exits_1() {
+    let root = env_state_dir("env-down-missing");
+    let output = run_env(&["env", "down", "--name", "nope"], &root);
+    assert_eq!(exit_code(&output), 1, "stderr:\n{}", stderr(&output));
+    assert!(stderr(&output).contains("nope"));
+}
+
+#[test]
+fn env_usage_errors_exit_2() {
+    let root = env_state_dir("env-usage");
+    for args in [
+        &["env"][..],
+        &["env", "frobnicate"],
+        &["env", "up", "--bogus"],
+        &["env", "up", "--timeout", "0"],
+        &["env", "up", "--env"],
+        &["env", "status", "--name", "a", "--env", "b"],
+        &["env", "down", "--bogus"],
+    ] {
+        let output = run_env(args, &root);
+        if args.len() == 1 && args[0] == "env" {
+            // `env` alone prints the env help and succeeds.
+            assert_eq!(exit_code(&output), 0, "args {args:?}: {}", stderr(&output));
+            continue;
+        }
+        assert_eq!(
+            exit_code(&output),
+            2,
+            "args {args:?} should be a usage error; stderr:\n{}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn env_up_missing_file_exits_1_with_a_readable_error() {
+    let root = env_state_dir("env-up-missing");
+    let output = run_env(&["env", "up", "--env", "/nonexistent/env.yaml"], &root);
+    assert_eq!(exit_code(&output), 1, "stderr:\n{}", stderr(&output));
+    assert!(!stderr(&output).is_empty(), "the error must be readable");
+}
+
+/// Validation diagnostics are only reachable after the platform gate, so this
+/// test runs on Apple Silicon macOS (where `env up` supports the vm runtime).
+#[test]
+fn env_up_validation_errors_are_reported_as_diagnostics() {
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        eprintln!("skipping: env up validation requires macOS on Apple Silicon");
+        return;
+    }
+
+    let root = env_state_dir("env-up-validation");
+    let helper = root.join("sysemble-vm");
+    std::fs::write(&helper, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("buildspec.yaml"),
+        "apiVersion: sysemble/v1\nmeta:\n  name: cli-env\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("env.yaml"),
+        "apiVersion: sysemble/env/v1\nname: Bad_Name\nrepo:\n  path: .\n",
+    )
+    .unwrap();
+
+    let output = Command::new(BIN)
+        .args([
+            "env",
+            "up",
+            "--env",
+            path_str(&project.join("env.yaml")),
+            "--json",
+        ])
+        .env("SYSEMBLE_ENVS_DIR", &root)
+        .env("SYSEMBLE_VM_HELPER", &helper)
+        .output()
+        .unwrap();
+    assert_eq!(exit_code(&output), 1, "stderr:\n{}", stderr(&output));
+    let diagnostics: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("stdout must be a diagnostics array");
+    let diagnostics = diagnostics.as_array().expect("array");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "env.name.invalid"),
+        "{diagnostics:?}"
+    );
+}
+
+/// A helper that never reports ready must make `env up` exit 4 within the
+/// `--timeout` budget. Runs on Apple Silicon macOS only (the vm runtime gate);
+/// no real VM is started: the helper is a shell script that sleeps.
+#[test]
+fn env_up_timeout_exits_4() {
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        eprintln!("skipping: env up needs the vm runtime (macOS on Apple Silicon)");
+        return;
+    }
+
+    let root = env_state_dir("env-up-timeout");
+    let helper = root.join("sysemble-vm");
+    // A helper that never reports ready but stays alive until signalled. Its
+    // command line still contains the script path (`sysemble-vm`), so `up` can
+    // identify and stop it after the timeout.
+    std::fs::write(
+        &helper,
+        "#!/bin/sh\ntrap 'exit 0' TERM INT\nwhile :; do sleep 0.2; done\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("buildspec.yaml"), "anything: true\n").unwrap();
+    std::fs::write(
+        project.join("env.yaml"),
+        "apiVersion: sysemble/env/v1\nname: dev\nrepo:\n  path: .\n",
+    )
+    .unwrap();
+
+    let image = root.join("image");
+    std::fs::create_dir_all(&image).unwrap();
+    std::fs::write(
+        image.join("sysemble-vm.json"),
+        "{\"schema\":1,\"name\":\"sysemble-vm\",\"version\":\"0.3.0\",\
+          \"ref\":\"sysemble-vm:0.3.0\",\
+          \"disk\":{\"path\":\"disk.img\",\"sha256\":\"abc123\",\"size_bytes\":512},\
+          \"dev\":{\"modes\":[\"env\"],\"ssh\":{\"port\":22,\"user\":\"dev\"}}}",
+    )
+    .unwrap();
+    for name in ["vmlinuz", "initrd.img", "disk.img"] {
+        std::fs::write(image.join(name), vec![0u8; 512]).unwrap();
+    }
+
+    let started = std::time::Instant::now();
+    let output = Command::new(BIN)
+        .args([
+            "env",
+            "up",
+            "--env",
+            path_str(&project.join("env.yaml")),
+            "--image-dir",
+            path_str(&image),
+            "--timeout",
+            "1",
+            "--json",
+        ])
+        .env("SYSEMBLE_ENVS_DIR", &root)
+        .env("SYSEMBLE_VM_HELPER", &helper)
+        .output()
+        .unwrap();
+
+    assert_eq!(exit_code(&output), 4, "stderr:\n{}", stderr(&output));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "the timeout must be enforced promptly, took {:?}",
+        started.elapsed()
+    );
+    let record: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("dev/env.json")).expect("a timed-out up keeps a record"),
+    )
+    .unwrap();
+    assert_eq!(record["state"], "failed");
+    assert!(record["helper_pid"].is_null());
 }

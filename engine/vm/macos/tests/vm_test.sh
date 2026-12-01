@@ -329,6 +329,101 @@ chmod +x "$FAKE/repo/builders/debian/build.sh" "$FAKE/repo/engine/vm/guest/minim
 mkdir -p "$FAKE/repo-incomplete/builders/debian"
 cp "$FAKE/repo/builders/debian/build.sh" "$FAKE/repo-incomplete/builders/debian/build.sh"
 
+# MARK: - serve (P2-a2; static checks only, never boots a VM)
+#
+# `serve` writes state under --state-dir, so a success case would start a VM.
+# These checks cover the grammar, the usage/path exit codes, and the frozen
+# device set (repo/control tags, env cmdline, no vsock).
+
+if "$BIN" serve --help >"$TMP/serve-help.txt" 2>&1 &&
+    grep -q '^Usage:' "$TMP/serve-help.txt" &&
+    grep -q 'sysemble.mode=env' "$TMP/serve-help.txt"; then
+  pass "serve --help exits 0 and documents the env mode cmdline"
+else
+  fail "serve --help did not document the env mode cmdline"
+fi
+
+if "$BIN" serve --help 2>&1 | grep -q -- '--mac'; then
+  pass "serve --help documents --mac"
+else
+  fail "serve --help does not document --mac"
+fi
+
+expect_rc "serve without required arguments is a usage error" 2 "$BIN" serve
+expect_rc "serve with a missing option value is a usage error" 2 "$BIN" serve --name
+
+# M0-L4: --mac is parsed before any path/VM work; an invalid address is a
+# usage error (2), while a valid one proceeds to the path checks (3).
+expect_rc "serve --mac with an invalid address is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mac not-a-mac
+expect_rc "serve --mac with a five-octet address is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mac 02:11:22:33:44
+expect_rc "serve --mac is parsed before touching the image path" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mac 02:11:22:33:44:55
+expect_rc "serve --cpus 0 is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --cpus 0
+expect_rc "serve --state-dir / is refused as a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir / --name dev
+expect_rc "serve with a missing image directory exits 3" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev
+expect_rc "serve with a missing repository exits 3" 3 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo-missing" \
+  --state-dir "$TMP/serve-state" --name dev
+expect_rc "serve with an incomplete image exits 3" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-incomplete" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev
+
+SERVE_SWIFT="$DIR/Sources/sysemble-vm/Serve.swift"
+if [ -f "$SERVE_SWIFT" ]; then
+  pass "Serve.swift exists"
+else
+  fail "Serve.swift is missing"
+fi
+
+if ! grep -rq 'VZVirtioSocketDevice' "$DIR/Sources/sysemble-vm/"; then
+  pass "serve path has no vsock device (host reaches the guest over VZ NAT)"
+else
+  fail "a VZVirtioSocketDevice is configured in Sources/sysemble-vm"
+fi
+
+if grep -q 'sysemble.mode=env' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q 'controlTag = "sysemble-control"' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q 'repoTag = "sysemble-repo"' "$DIR/Sources/sysemble-vm/VZVM.swift"; then
+  pass "VZVM defines the env cmdline fragment and the repo/control virtiofs tags"
+else
+  fail "VZVM is missing the env cmdline fragment or the virtiofs tags"
+fi
+
+if grep -q 'VZMACAddress' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q 'network.macAddress' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q -- '--mac' "$DIR/Sources/sysemble-vm/CLI.swift"; then
+  pass "serve parses --mac and applies a VZMACAddress to the virtio-net device"
+else
+  fail "serve is missing the --mac/VZMACAddress wiring"
+fi
+
+if grep -q 'control' "$SERVE_SWIFT" &&
+    grep -q 'state.json' "$SERVE_SWIFT" &&
+    grep -q 'vm-disk.img' "$SERVE_SWIFT" &&
+    grep -q 'ip.txt' "$SERVE_SWIFT" &&
+    grep -q 'host_ed25519.pub' "$SERVE_SWIFT"; then
+  pass "Serve.swift owns control/, state.json, vm-disk.img, ip.txt, and host_ed25519.pub"
+else
+  fail "Serve.swift is missing part of the serve contract"
+fi
+
+if grep -q 'serve' "$DIR/README.md"; then
+  pass "README documents the serve subcommand"
+else
+  fail "README does not document serve"
+fi
+
 expect_rc "run with a missing --image-dir exits 3" 3 \
   "$BIN" run --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
   --out "$FAKE/out" --plan "$FAKE/plan.json"
@@ -661,7 +756,7 @@ if [ "$BOOT" -eq 1 ]; then
     else
       mkdir -p "$TMP/boot"
       if "$BIN" run --image-dir "$IMAGE_DIR" --repo "$REPO" --out "$TMP/boot" \
-        --plan "$PLAN" --ready-timeout 180 --timeout 600 --json \
+        --plan "$PLAN" --memory-mb 2048 --ready-timeout 180 --timeout 600 --json \
         >"$TMP/boot.json" 2>"$TMP/boot.err"; then
         if jq -e '.rc == 0 and .ready == true and .done == true' \
           "$TMP/boot.json" >/dev/null 2>&1; then
