@@ -1,5 +1,7 @@
 # P2 工作分解：Linux 开发环境供给（env up / exec / ports / reset / evidence）
 
+> **历史记录（2026-12-01）：** P2-a 的契约已由 [`M0-contract.md`](M0-contract.md) 修订；P2-b 及以后的部分已被 [`M-task-plan.md`](M-task-plan.md) 取代。本文保留作历史记录。
+
 - 日期：2026-11-30
 - 基线：`7d77cc0`（P2 文档 + dsh-baton 接入）
 - 定位：[ADR 0003](../design/0003-positioning.md)

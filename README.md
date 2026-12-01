@@ -1,151 +1,71 @@
 # Sysemble
 
-**Assemble your own Linux.**
+**定位：** Sysemble 要做的是给 AI agent 用的 Linux 系统开发工位和检验台——agent 负责设计和构筑系统，Sysemble 提供它自己不具备的手段：可回退的虚拟机、把造出来的系统启动起来检验、留下证据。这是目标；目前实现到哪一步见下面的“现状”。
 
-Sysemble is a local-first desktop application for composing a complete Linux system — base, desktop, applications, a Windows VM layer, and development environments — from a declarative spec, then building and verifying it on your own machine.
+**English:** Sysemble aims to be a Linux system development workbench and proving ground for AI agents: the agent designs and builds the system, and Sysemble supplies what the agent cannot do itself — a rollback-capable VM, booting and inspecting the built system, and keeping the evidence. This is the goal; see "现状" below for what exists today.
 
-> **Handover / current state:** [docs/HANDOVER.md](docs/HANDOVER.md) — progress, known issues, P2 plan and how to run this Mac. **Opus 主脑 / dsh-baton 配置：** [docs/BATON.md](docs/BATON.md) · **启动 prompt 与工作分配：** [docs/OPUS-START.md](docs/OPUS-START.md).
->
-> **Status: P1-e5 (v0.0.1).** The engine builds, boots, installs, and runs a live ISO in CI. The Tauri shell validates/plans, runs and tails builds, renders a six-layer view, and reports whether real builds are possible. On Apple Silicon the shell detects the signed Virtualization.framework helper and VM image (`engine_info` returns `kind=vm`) and runs execute builds through the VM; the v2 engine VM runs the existing amd64 engine image under Rosetta via podman (`engine-in-VM`), so a real **x86_64** qcow2 is built without Docker on the host. Local/container backends remain as fallbacks. The engine also ships as a versioned Debian OCI image (`engine/image`) for Docker Desktop/podman. Packaging now produces a single **ad-hoc signed** `Sysemble.app` (432 MiB) containing the helper, a zstd-compressed 12 GiB VM image and the 114 MiB amd64 engine archive; first launch installs the VM into Application Support with sparse decompression and sha256 verification (~28 s). No Apple Developer ID is available yet, so the app is not notarized: it runs on the build Mac, while other Macs need right-click Open or `xattr -dr com.apple.quarantine`. See [ADR 0002](docs/design/0002-vm-packaging.md) and [docs/roadmap.md](docs/roadmap.md).
+早期项目。下面只列已经实现、并且能在仓库里找到证据的能力；方向一节是计划，不是现状。
 
 ---
 
-## Why
+## 现状
 
-Building a personal or team Linux system today means choosing between:
+| 现在能做什么 | 在哪个平台 | 证据 |
+| --- | --- | --- |
+| `sysemble validate` / `plan`：校验 `buildspec.yaml`，生成确定性 plan。plan 只支持 Debian/Ubuntu 族 base，其他 base 明确报不支持。 | macOS 开发机与 Linux CI（Rust CLI） | [crates/sysemble-cli/tests/cli.rs](crates/sysemble-cli/tests/cli.rs)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`schema`、`rust`）、[docs/acceptance/P0.md](docs/acceptance/P0.md) |
+| 从 spec 构建 x86_64 Debian 磁盘镜像（GPT/ESP/GRUB/UEFI，qcow2 或 raw），在 QEMU 里做启动断言；CI 验的是 minimal 与 XFCE 桌面。 | Linux CI（需要 root、mmdebstrap、QEMU/OVMF） | [builders/debian/build.sh](builders/debian/build.sh)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`boot-smoke`、`desktop-smoke`）、[docs/acceptance/P0-b.md](docs/acceptance/P0-b.md)、[P0-c.md](docs/acceptance/P0-c.md)、[P0-d1.md](docs/acceptance/P0-d1.md) |
+| 构建 x86_64 live ISO，在 QEMU 里从光盘启动并断言。 | Linux CI（同上） | [.github/workflows/ci.yml](.github/workflows/ci.yml)（`live-smoke`）、[docs/acceptance/P0-d2.md](docs/acceptance/P0-d2.md) |
+| 构建 x86_64 无头安装器（live ISO → 空白磁盘 → 从磁盘启动）；另有 TUI 安装器冒烟（有已知超时抖动）。 | Linux CI（同上） | [.github/workflows/ci.yml](.github/workflows/ci.yml)（`install-smoke`、`tui-install-smoke`）、[docs/acceptance/P0-d3.md](docs/acceptance/P0-d3.md) |
+| `sysemble env up/status/down`：创建、查询、停止一台可 SSH 进入的 Linux 工位；同一时间只支持一台工位（验收实测两台并存会抢同一个地址）；真实启动依赖开发机上的 helper 与镜像。仅在开发树里可用，尚未打进 App。 | Apple 芯片 macOS（Virtualization.framework） | [docs/acceptance/P2-a.md](docs/acceptance/P2-a.md)（独立验收记录）、[tools/e2e/env_real.sh](tools/e2e/env_real.sh)（真实虚拟机端到端脚本，只在 Apple 芯片的开发机上经推送前钩子运行，不在 CI 里运行）、[crates/sysemble-cli/tests/cli.rs](crates/sysemble-cli/tests/cli.rs)、[crates/sysemble-env/src/manager.rs](crates/sysemble-env/src/manager.rs)、[engine/vm/macos/tests/vm_test.sh](engine/vm/macos/tests/vm_test.sh)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`vm-image` 的 `--smoke`；CI 里只有容器内的引导冒烟，不启动虚拟机） |
+| 桌面 App：构建向导——读入 spec、validate/plan、启动/取消构建、看日志、探测引擎并做首启安装。打出的 `.app` 依赖本机源码树，不能直接拿到别的机器上用。 | macOS（Apple 芯片开发机；其他机器未验证） | [apps/desktop/src-tauri/tests/](apps/desktop/src-tauri/tests/)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`desktop-check`）、[docs/acceptance/P1-a.md](docs/acceptance/P1-a.md)、[P1-e4.md](docs/acceptance/P1-e4.md)、[P1-e5.md](docs/acceptance/P1-e5.md) |
 
-- a stock distro that almost fits,
-- a pile of post-install scripts that nobody can reproduce,
-- or a cloud builder that ships your recipes and artifacts to someone else's servers.
+## 已知限制
 
-Sysemble takes a fourth path: **a local workbench**. It runs on Windows, macOS, and Linux, keeps every spec and artifact on your machine, and treats the system as a stack of composable layers instead of a shell script.
+- **buildspec 与构建器有落差。** 构建器真正落实的只有：`target.base`（只接受 `debian`，release 用于 mmdebstrap）、包列表、`meta.name`（只用作 hostname）、`target.output` 里的 qcow2/raw/iso；`desktop.session` 和 `dev.profiles` 只体现为装包或从包名反推。其余字段不落实，或只装包不配置：`system.hostname`、`system.users`、locale/timezone/keyboard/services、内核参数、`target.base.pin`/`mirror`、`target.arch`、`firmware`、`security.*` 的配置、`installer.type`、`verify.scenarios`、`sharing.*` 等。产物架构跟随构建器运行环境（CI 为 x86_64）。（[评审报告 §3.3](docs/reviews/2026-11-30-opus-architecture-review.md)）
+- **`.app` 不自包含。** 运行时要读本机源码树里的 `builders/debian/build.sh`、`engine/vm/guest/*` 等；换一台机器不能直接用。（[评审报告 §3.7](docs/reviews/2026-11-30-opus-architecture-review.md)、[P1-e5 验收](docs/acceptance/P1-e5.md)）
+- **没有正式签名。** `.app` 与 helper 是 ad-hoc 签名，没有 Developer ID，未公证；其他 Mac 上需要手动解除隔离。（[P1-e5 验收](docs/acceptance/P1-e5.md)）
+- **只在虚拟环境里验证过。** Debian 产物在 QEMU 中启动，工位在 Virtualization.framework 中运行；没有实机、硬件直通或 HIL 验证。（[P0-b 验收](docs/acceptance/P0-b.md)、[P1-e5 验收](docs/acceptance/P1-e5.md)）
+- **工位是独立虚拟机，但不构成对恶意代码的隔离保证。** 仓库默认以读写方式挂载，工位内的操作可以改仓库。（[ADR 0004 §9](docs/design/0004-architecture-baseline.md)）
+- **同一时间只能有一台工位。** 两台并存时两个 guest 会拿到同一个地址（`192.168.64.9`），第二台 `up` 失败，随后第一台也 TCP 不可达；计划在 M1 由运行时统一分配地址。（[P2-a 验收 H18](docs/acceptance/P2-a.md)）
+- **guest 新建文件的属组没有正确映射。** guest 在 `/work` 里新建的文件回到宿主后，属主（uid）正确，但属组不是用户的主组，gid 丢失。（[P2-a 验收 非阻塞问题 3](docs/acceptance/P2-a.md)）
 
-The design borrows the useful parts of hosted builders — spec-as-truth, state separation, evidence, agent tooling — and drops the parts that don't fit a desktop: accounts, queues, quotas, and the cloud.
+## 快速开始
 
-## What it does
+需要 Rust 工具链，以及 `jq` 或 `python3` 之一（构建器用它读 plan）。真实构建与启动断言在 CI（Linux）或已配置的 macOS VM 后端执行；下面的本地流程到 dry-run 为止。
 
-- **Conversation → spec.** An assistant interviews you in structured questions and writes a reviewable `buildspec.yaml`. It never free-hands shell commands.
-- **Visual assembly.** A layer canvas shows base → kernel → desktop → apps → Windows VM → dev environment, with size and time estimates per layer.
-- **Local build.** Builds run inside the disposable, versioned Linux engine image (docker/podman), never directly on your host.
-- **Boot verification.** Every artifact is booted in QEMU and checked against assertions before it is called usable.
-- **Windows apps that feel native.** Pick per-application integration: Wine, RDP RemoteApp, full desktop VM, or GPU passthrough + Looking Glass.
-- **Team artifacts.** Share a signed spec plus SBOM and build evidence; reproduce the same image on every device.
-- **Agent-ready.** A local MCP server exposes ~20 tools so Claude Code, Codex, or any MCP client can drive builds — with read/write/destructive permissions.
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│ Tauri 2 UI (native webview, Windows / macOS / Linux)        │
-│  conversation · layer canvas · diff · build console · preview│
-└───────────────────────────┬─────────────────────────────────┘
-                            │ local IPC
-┌───────────────────────────▼─────────────────────────────────┐
-│ Sysemble engine (same Linux daemon on every host)           │
-│  spec store · resolver · state machine · job runner         │
-│  evidence store (SQLite + CAS) · MCP server (stdio/HTTP)    │
-└───────────────────────────┬─────────────────────────────────┘
-                            │
-┌───────────────────────────▼─────────────────────────────────┐
-│ Engine image (engine/image, docker/podman)                  │
-│  rootfs → configure → image (ISO / qcow2 / raw / UKI)       │
-│  → QEMU boot → assertions → evidence → export               │
-└─────────────────────────────────────────────────────────────┘
+```bash
+cargo test --workspace
+cargo run -q -p sysemble-cli -- validate examples/debian-kde-dev.yaml
+cargo run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > /tmp/sysemble-plan.json
+bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble-out --dry-run
 ```
 
-The engine always runs on Linux. On macOS it runs in a native
-Virtualization.framework VM (arm64, `engine/vm`, wired into the shell) or in the
-Linux VM provided by Docker Desktop/podman for the x86_64 container backend.
-On Windows it runs in Docker Desktop/WSL2. The UI stays native.
+真实构建见 `.github/workflows/ci.yml` 的 `boot-smoke`、`desktop-smoke`、`live-smoke`、`install-smoke`、`tui-install-smoke`：它们在 Linux runner 上以 root 跑 `mmdebstrap` 和 QEMU。完整黑盒验收是 `bash tests/acceptance/run.sh`（[P0-a 验收记录](docs/acceptance/P0.md)）。
 
-## Cross-platform hosts
+## 方向（计划中）
 
-| Host | Engine | Native target | x86_64 target |
-|---|---|---|---|
-| Windows x86_64 | Docker Desktop / WSL2 container | x86_64 | native |
-| Windows arm64 | Docker Desktop / WSL2 container | arm64 | qemu (amd64 engine, slow) |
-| macOS arm64 | Virtualization.framework VM (arm64) or Docker/podman | arm64 | VM engine-in-VM (Rosetta + podman) or container |
-| Linux x86_64 | native (root) or docker/podman | x86_64 | native |
-| Linux arm64 | native (root) or docker/podman | arm64 | qemu-user (slow) |
+计划与里程碑以 [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md) §2 为准；架构取舍见 [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md) §0。
 
-Host support means the app runs everywhere; build targets are always Linux.
-The VM backend builds x86_64 artifacts inside the VM (Rosetta + the existing
-amd64 engine image via podman) and is verified locally on macOS arm64; GitHub
-macOS runners cannot nest VMs, so the real boot is not a CI job. The container
-engine remains the fallback (verified on macOS and Linux CI). Windows and
-native WSL2 remain unverified. See [ADR 0002](docs/design/0002-vm-packaging.md).
+- M1 运行时与工位
+- M2 检验台
+- M3 规模与破坏
 
-## Base spectrum
+M4–M6 见任务计划，不在本页展开。
 
-| Level | Base | Typical size | Build time | For |
-|---|---|---|---|---|
-| L0 | Alpine / Buildroot | < 300 MB | 5–15 min | appliances, servers, learning |
-| L1 | Debian/Ubuntu minbase | 300–600 MB | 10–25 min | minimal desktops, custom stacks |
-| L2 | Base + desktop | 2–4 GB | 20–45 min | daily-driver workstations |
-| L3 | Official ISO remaster | 3–6 GB | 15–30 min | hardware compatibility first |
-| L4 | Linux From Scratch | 3–8 GB | 8–20 h | expert lab, teaching |
+## 仓库结构
 
-The assistant recommends a level from your answers (purpose, apps, hardware, maintenance appetite, disk/time budget) and requires explicit acknowledgement before L4.
+| 目录 | 内容 |
+| --- | --- |
+| `docs/` | 架构决策、计划、评审与验收记录 |
+| `spec/` | buildspec 与 env 的 JSON Schema |
+| `examples/` | 可运行的 spec / env 示例 |
+| `crates/` | Rust workspace：CLI、核心模型、env 运行时 |
+| `builders/` | Debian 构建器与安装器资产 |
+| `engine/` | 引擎镜像、VM 镜像、guest 脚本与 macOS helper |
+| `apps/desktop/` | Tauri 桌面壳（独立 workspace） |
+| `tools/` | 校验、启动/安装检查 |
+| `tests/` | 黑盒验收套件 |
 
-## Windows apps, native-feeling
+## 许可证
 
-| Mode | How it feels | Requires |
-|---|---|---|
-| `wine` | native window, no VM | app compatibility |
-| `remoteapp` | individual Windows windows on the Linux desktop | Windows Pro/Enterprise, RDP |
-| `desktop` | full Windows desktop in a window | 4–8 GB RAM |
-| `looking-glass` | low-latency Windows desktop | second GPU, VFIO |
-
-`remoteapp` is the default recommendation for line-of-business apps; the interview asks which apps, whether they need a GPU, and which Windows edition you own.
-
-> Sysemble never downloads or distributes Windows media or activation. You supply the ISO and licence.
-
-## Team artifacts
-
-A team publishes a **bundle**, not a snowflake machine:
-
-```
-bundle/
-  buildspec.yaml        # signed, reviewable
-  plan.json             # resolved: packages, sizes, digests
-  sbom.cdx.json         # CycloneDX
-  evidence.json         # build + boot assertions
-  signature.sig         # cosign / minisign
-```
-
-Specs live in Git, artifacts in any OCI registry. `sysemble verify` checks signature, SBOM, and evidence before a device is allowed to install.
-
-## Repository layout
-
-```
-docs/          design, ADRs, roadmap, plans, acceptance reports
-spec/          JSON Schemas for buildspec and module
-examples/      runnable example specs
-crates/        Rust workspace (plan resolver, CLI)
-builders/      Debian rootfs/disk/ISO builder and installer assets
-engine/        engine image (Dockerfile, manifest), container entry point, VM prototype
-apps/desktop/  Tauri 2 shell (separate cargo workspace)
-tools/         boot/install checks, schema validation
-tests/         black-box acceptance suite
-```
-
-## Roadmap
-
-| Phase | Scope |
-|---|---|
-| P0 | CLI + Debian base + 10 modules + qcow2 + QEMU boot + 3 assertions |
-| P1 | Tauri UI: canvas, diff, console, preview; ISO + installer; container engine |
-| P2 | Windows app modes, dev profiles, local MCP server |
-| P3 | Arch/Nix backends, team bundles, signing, multi-device provisioning |
-
-## Contributing
-
-The design is in [docs/design/0001-sysemble-design.md](docs/design/0001-sysemble-design.md) (Chinese). ADRs record the decisions that shape the engine. Issues and design discussion are welcome; code contributions start after P0's spec is frozen.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
-
----
-
-**中文简介**：Sysemble 是一个本地优先的 Linux 系统组装台：对话生成 spec、可视化分层拼装、本地引擎镜像构建、QEMU 启动验证，支持 Windows 应用层与团队可复现产物。跨 Windows/macOS/Linux 三端，技术栈 Rust + Tauri。当前处于 P1：macOS 通过 VZ helper + 12 GiB 引擎 VM（Rosetta + podman + 现有 amd64 引擎镜像）在宿主机无 Docker 的情况下构建 x86_64 镜像；另有 Docker Desktop/podman 容器后端兜底。已产出 ad-hoc 签名的单 `.app` 与首启安装器（无 Developer ID，未公证）。
+MIT。见 [LICENSE](LICENSE)。

@@ -1,5 +1,7 @@
 # ADR 0003：Sysemble 定位——面向 AI 的 Linux 开发环境供给与验证平台
 
+> **历史记录（2026-12-01）：** 本文的定位一节已被 [`0004-architecture-baseline.md`](0004-architecture-baseline.md) 取代；§4.7 的措辞规则仍然有效。
+
 - 状态：**提议（P2 起点）**，需产品确认后更新 README/roadmap
 - 日期：2026-11-30
 - 基线：`e028dd4`（P1-e5 打包完成）

@@ -1,59 +1,15 @@
 # Roadmap
 
-> 原则：每个阶段只交付一条能跑通的闭环，不做"半成品矩阵"。
+当前计划以 [docs/plan/M-task-plan.md](plan/M-task-plan.md) 为准；本页只保留里程碑索引。
 
-## P0 · CLI 闭环（3–4 周）
+| 里程碑 | 一句话 |
+| --- | --- |
+| **M0 地基** | 把 P2-a 修复后合并、补齐 CI、改写 README、挂好推送前真机测试；结束时能起一台工位并登录。 |
+| **M1 运行时与工位** | 让 App 成为运行时、命令行成为客户端，补上执行、任务、检查点、差异、封闭检验机、控制权与记录；agent 能大胆试多种改法并准确说出改了什么。 |
+| **M2 检验台** | 被测机、眼和手、启动阶段、检验定义、封闭判定与证据、重复与断电；agent 能启动任何来源的镜像并得到一份别人能信的证据。 |
+| **M3 规模与破坏** | 多机与虚拟网络、其余故障、矩阵、历史查询与回归二分；agent 能做联调、恢复演练和回归定位。 |
+| **M4 界面与信任** | 完整界面、正式签名、审批点、凭据注入、证据保护、受保护的基线与发布闸门；人能看着 agent 干活并控制发布。 |
+| **M5 参考路径与更多目标** | 把参考构建路径搬进工位、支持 spec 带文件、参考设计、宿主平级被测机、Android、虚拟硬件档案与 Linux 宿主。 |
+| **M6 评测** | 在复杂场景里比较准确性、可持续维护性和开发时间。 |
 
-> **P0 已完成（2026-11-23）**：validate/plan、真实 Debian rootfs、GPT 分区 + GRUB EFI + OVMF 启动（控制台 5 条、XFCE 桌面 8 条断言）、278 MB live ISO（6 条断言）、无头安装器（安装到空白磁盘并从磁盘启动，5 条断言）。CI `boot-smoke` / `desktop-smoke` / `live-smoke` / `install-smoke` 全过。Calamares UI 与 Arch/Nix 后端进入 P0-e/P1。
-
-**目标**：一条命令从 spec 到可登录的 Debian KDE 桌面。
-
-- `buildspec.yaml` + JSON Schema + `sysemble validate`
-- Debian 13 base（`mmdebstrap`）
-- 10 个模块：kernel-lts、plasma、sddm、firefox、pipewire、network-manager、nvidia（可选）、ssh、firewall、dev-python
-- 输出 qcow2
-- QEMU 无头启动 + 3 条断言（boot、login、session）
-- `sysemble plan`：体积/时长粗估
-- 验收：CI 在干净容器里复现一次构建
-
-**不做**：UI、ISO、Windows、MCP、签名。
-
-## P1 · 可视化（6–8 周）
-
-> **P1-a / P1-b / P1-c / P1-e1 / P1-e2 / P1-e3 / P1-e4 已完成（2026-11-23/26）**：Tauri 2 壳（`read_spec` / `validate` / `plan` / `inspect`；构建控制 `start_build` / `get_build` / `get_build_log` / `cancel_build`）、六层视图与 declared→resolved diff、引擎探测与显式门控；P1-e2 增加版本化 Debian 引擎镜像（`engine/image`）与 docker/podman 容器后端，CI `engine-check` 在容器内完成 build + boot-check；P1-e3 增加 Apple Silicon 的 Virtualization.framework VM（`engine/vm`：arm64 Debian guest + virtiofs + guest 内最小构建）；P1-e4 把 VM 接进桌面：`engine_info` 返回 `kind=vm`，execute 通过已签名 helper 运行 VM，dry-run/local/container 保留兜底。封装设计见 [ADR 0002](design/0002-vm-packaging.md)：单 `.app` 内置 helper + 压缩镜像，首启安装器与 x86_64 in-VM 路径（Rosetta/podman）是下一阶段；P1-e6a Rosetta for Linux spike 通过（guest 内运行 x86_64，同实现开销 1.44×）；P1-e6b 进一步验证 engine-in-VM：guest 内 podman + 现有 amd64 镜像真实构建 x86_64 qcow2，rc=0、qcow2 sha 与 artifact 一致。L2 封装路线确定为 VM 内 podman + 预装镜像（12 GiB 盘）；P1-e5a/b 已完成 VM 镜像 v2（12 GiB、podman/binfmt/Rosetta）与桌面 engine-in-VM 路径，桌面后端真实产出 x86_64 qcow2（无宿主 Docker）；P1-e5c/d 完成 bundle（419.6 MiB）、首启稀疏安装（27.7 s，安装后 921 MiB）与 ad-hoc `Sysemble.app`（431.9 MiB，无 Developer ID/未公证）；WSL2 与公证待后续。
-
-
-- Tauri 2 壳 + React 画布
-- 层级块、体积/时长、冲突灰显
-- declared → resolved diff
-- 构建控制台 + 日志流
-- 预览 VM（QEMU 窗口 + 截图）
-- ISO 输出 + Calamares
-- 模块扩到 25 个（NVIDIA、WiFi 固件、Steam、OBS）
-- 验收：非命令行用户完成一次构建
-
-## P2 · Windows + Dev + MCP（8–10 周）
-
-- `windows` 模块四模式：wine / remoteapp / desktop / looking-glass
-- 首次启动向导（挂载用户 ISO、virtio-win、vTPM）
-- dev profiles：python / node / rust / go
-- 本地 MCP server（20 工具）+ `ask_user`
-- 结构化问询引擎（问题图 + 推荐逻辑）
-- 验收：Claude Code 通过 MCP 完成"带 Windows 单窗口的开发机"
-
-## P3 · 团队与扩展（持续）
-
-- Arch / Nix 后端
-- 团队 bundle：签名、SBOM、evidence、verify
-- OCI 发布 + USB/PXE 多设备
-- 可复现构建（snapshot 源、SOURCE_DATE_EPOCH）
-- L4 LFS 实验室模式
-- 插件 SDK + 模块仓库
-- 远程构建机（跨架构）
-
-## 明确不做
-
-- 公开镜像分发站
-- Windows ISO 分发/激活
-- 多租户 SaaS
-- ARM 目标的完整支持（P3 之后评估）
+历史计划（P0–P2）保留在 `docs/plan/` 下，仅作记录。
