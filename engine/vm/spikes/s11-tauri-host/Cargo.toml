@@ -1,0 +1,23 @@
+[package]
+name = "s11-spike"
+description = "S11 spike: Tauri v2 app hosting the local runtime interface service"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# This package deliberately belongs to its own workspace so the repository
+# root workspace never pulls in the WebView stack. Same arrangement as
+# apps/desktop/src-tauri/Cargo.toml. `exclude` is needed because the shared
+# core/ and headless/ packages under this directory are their own workspace
+# roots (a nested workspace would otherwise be an error).
+[workspace]
+exclude = ["core", "headless"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.7", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+s11-core = { path = "core" }

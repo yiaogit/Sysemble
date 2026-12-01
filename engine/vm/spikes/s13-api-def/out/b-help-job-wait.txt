@@ -1,0 +1,10 @@
+等待一个后台任务结束，最多等 timeout_s 秒。
+
+Usage: s13-b job wait [OPTIONS] <JOB>
+
+Options:
+  -h, --help  Print help
+
+参数:
+      --timeout-s <SECONDS>  可选：最多等多少秒 [default: 60]
+  <JOB>                      任务号

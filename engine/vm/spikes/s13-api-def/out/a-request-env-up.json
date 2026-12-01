@@ -1,0 +1,16 @@
+{
+  "client": {
+    "agent": "s13-spike",
+    "cli": "0.1.0",
+    "cwd": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s13-api-def",
+    "session": "default"
+  },
+  "id": "c1",
+  "method": "env.up",
+  "params": {
+    "cpus": 4,
+    "memory_mb": 4096,
+    "name": "dev"
+  },
+  "v": 1
+}

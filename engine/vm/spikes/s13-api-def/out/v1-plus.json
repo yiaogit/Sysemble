@@ -1,0 +1,392 @@
+{
+  "version": 1,
+  "title": "Sysemble 本机接口（S13 验证子集）",
+  "description": "0005 §4.2 报文里的方法子集。只有 env.up、env.exec、job.wait 三个方法，用来验证“一份接口定义生成多处”。",
+  "client": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "cli",
+      "session",
+      "agent",
+      "cwd"
+    ],
+    "properties": {
+      "cli": {
+        "type": "string",
+        "description": "命令行版本"
+      },
+      "session": {
+        "type": "string",
+        "description": "会话标识，来自 SYSEMBLE_SESSION，缺省 default"
+      },
+      "agent": {
+        "type": "string",
+        "description": "调用方 agent 的名字"
+      },
+      "cwd": {
+        "type": "string",
+        "description": "调用方工作目录"
+      }
+    }
+  },
+  "error_codes": {
+    "SYSEMBLE_INVALID_ARGUMENT": "参数不对（退出码 64）",
+    "SYSEMBLE_NOT_FOUND": "工位、被测机、任务或检查点不存在（退出码 68）",
+    "SYSEMBLE_BUDGET_EXCEEDED": "超过数量或内存预算（退出码 69）",
+    "SYSEMBLE_TIMEOUT": "等待超时（可重试，退出码 70）",
+    "SYSEMBLE_GUEST_UNREACHABLE": "虚拟机没响应（可重试，退出码 72）"
+  },
+  "methods": {
+    "env.up": {
+      "summary": "创建并启动一个工位。",
+      "description": "幂等：同名工位已存在时直接返回它当前的状态，不重复创建。repo 给出时挂载到工位的 /workspace。",
+      "long_running": false,
+      "streaming": false,
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_BUDGET_EXCEEDED"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "description": "工位名：小写字母开头，只含小写字母、数字和连字符，最长 32 个字符"
+          },
+          "cpus": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "default": 4,
+            "description": "vCPU 数"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "minimum": 2048,
+            "maximum": 16384,
+            "default": 4096,
+            "description": "内存，单位 MiB"
+          },
+          "repo": {
+            "type": "string",
+            "description": "可选：挂载进工位的仓库路径（宿主路径）"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "state",
+          "ip",
+          "ssh_command"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "工位名"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "description": "工位状态"
+          },
+          "ip": {
+            "type": "string",
+            "description": "虚拟机地址"
+          },
+          "ssh_command": {
+            "type": "string",
+            "description": "可直接执行的 ssh 命令"
+          }
+        }
+      },
+      "x-cli": {
+        "positional": [
+          "name"
+        ],
+        "value_names": {
+          "cpus": "N",
+          "memory_mb": "MB",
+          "repo": "PATH"
+        }
+      },
+      "x-contract": {
+        "minimal": {
+          "name": "dev"
+        },
+        "invalid": {
+          "name": "Dev",
+          "cpus": 99
+        },
+        "invalid_note": "name 违反模式，cpus 超出 1–8"
+      }
+    },
+    "env.exec": {
+      "summary": "在工位里执行命令，流式返回 stdout/stderr。",
+      "description": "命令行上 -- 之后的所有参数原样进入 argv。stdout/stderr 是零到多条流式事件，最后恰好一条结果。",
+      "long_running": true,
+      "streaming": true,
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "env",
+          "argv"
+        ],
+        "properties": {
+          "env": {
+            "type": "string",
+            "minLength": 1,
+            "description": "工位名"
+          },
+          "argv": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "要执行的命令和参数；命令行上写在 -- 之后"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "可选：超时秒数"
+          },
+          "env_vars": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "可选：额外环境变量；键必须是合法 shell 标识符"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "exit_code",
+          "duration_ms"
+        ],
+        "properties": {
+          "exit_code": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255,
+            "description": "远端命令退出码"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "执行耗时，毫秒"
+          }
+        }
+      },
+      "stream": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "event",
+          "data"
+        ],
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": [
+              "stdout",
+              "stderr"
+            ],
+            "description": "事件类型"
+          },
+          "data": {
+            "type": "string",
+            "description": "这一段的文本"
+          }
+        }
+      },
+      "x-cli": {
+        "value_names": {
+          "env": "ENV",
+          "timeout_s": "SECONDS",
+          "argv": "ARG",
+          "env_vars": "KEY=VALUE"
+        },
+        "trailing": "argv"
+      },
+      "x-contract": {
+        "minimal": {
+          "env": "dev",
+          "argv": [
+            "make",
+            "test"
+          ]
+        },
+        "invalid": {
+          "env": "dev",
+          "argv": [
+            "true"
+          ],
+          "env_vars": {
+            "1BAD": "x"
+          }
+        },
+        "invalid_note": "env_vars 的键以数字开头"
+      }
+    },
+    "job.wait": {
+      "summary": "等待一个后台任务结束，最多等 timeout_s 秒。",
+      "description": "任务已结束时立即返回；仍在运行时最多等到超时，超时返回 SYSEMBLE_TIMEOUT（可重试）。",
+      "long_running": true,
+      "streaming": false,
+      "errors": [
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_TIMEOUT"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "type": "string",
+            "minLength": 1,
+            "description": "任务号"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 60,
+            "description": "可选：最多等多少秒"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job",
+          "state"
+        ],
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "任务号"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "exited",
+              "failed"
+            ],
+            "description": "任务状态"
+          },
+          "exit_code": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "任务结束时才有"
+          }
+        }
+      },
+      "x-cli": {
+        "positional": [
+          "job"
+        ],
+        "value_names": {
+          "job": "JOB",
+          "timeout_s": "SECONDS"
+        }
+      },
+      "x-contract": {
+        "minimal": {
+          "job": "job-1"
+        },
+        "invalid": {
+          "job": "job-1",
+          "timeout_s": "soon"
+        },
+        "invalid_note": "timeout_s 应为整数"
+      }
+    },
+    "env.down": {
+      "summary": "停止并删除一个工位。",
+      "description": "第四个方法的实验：只加数据，不改 Rust。",
+      "long_running": false,
+      "streaming": false,
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND"
+      ],
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "description": "工位名"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "stopped"
+            ],
+            "description": "固定为 stopped"
+          }
+        }
+      },
+      "x-cli": {
+        "positional": [
+          "name"
+        ]
+      },
+      "x-contract": {
+        "minimal": {
+          "name": "dev"
+        },
+        "invalid": {
+          "name": "Dev"
+        },
+        "invalid_note": "name 违反模式"
+      }
+    }
+  }
+}

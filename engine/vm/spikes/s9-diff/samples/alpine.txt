@@ -1,0 +1,22 @@
+s9diff /mnt/before -> /mnt/after
+files: +1 -0 ~1 (content 0, metadata/type 1)   unchanged 674 / 686
+packages: apk ok (+1 -0 ^0)   services: openrc ok (+1 -0)   accounts: ok (+1 users, +1 groups)
+timings: total 13.6 ms = scan 9.5+10.0, compare 0.0, digest 2.9, pkg 0.2, svc 0.0, acct 0.1, content 0.3
+
+package changes:
+  + tree 2.1.1-r0 (apk, 1 list entries, 1 folded)
+service changes:
+  + default: s9dummy (openrc)
+account changes:
+  + user s9user (uid 1500, gid 1500, shell /bin/sh)
+  + group s9user (gid 1500)
+file changes:
+  ~ /etc/hostname [mode] (file)
+  + /etc/sysemble-alpine.conf (10 B)
+notes:
+  - exclude list: 34 rules from <builtin default>; 20 excluded entries skipped (tree boundaries, not recursive counts)
+  - 1 file changes folded into 1 package changes; files owned by changed packages are not repeated in the file category
+  - 4 package-database state files suppressed from the file category (already represented by package changes)
+  - 1 service enablement links suppressed from the file category (reported as service changes)
+  - 3 account files suppressed from the file category (reported as account changes)
+  - content diffs generated for 1 text files under /etc, /usr/local/etc or /boot (max 65536 bytes each)

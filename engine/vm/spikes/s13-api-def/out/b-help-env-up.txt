@@ -1,0 +1,12 @@
+创建并启动一个工位。
+
+Usage: s13-b env up [OPTIONS] <NAME>
+
+Options:
+  -h, --help  Print help
+
+参数:
+      --cpus <N>        vCPU 数 [default: 4]
+      --memory-mb <MB>  内存，单位 MiB [default: 4096]
+      --repo <PATH>     可选：挂载进工位的仓库路径（宿主路径）
+  <NAME>                工位名：小写字母开头，只含小写字母、数字和连字符，最长 32 个字符

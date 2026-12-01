@@ -1,0 +1,5 @@
+
+thread 'main' (12449165) panicked at src/bin/a.rs:77:52:
+接口定义不是合法 JSON: missing field `x-contract` at line 124 column 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+exit=101

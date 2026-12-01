@@ -1,0 +1,13 @@
+[package]
+name = "s11-core"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Independent workspace root: this crate is shared by the Tauri host and the
+# headless host but never links Tauri or any GUI framework.
+[workspace]
+
+[dependencies]
+serde_json = "1"
+libc = "0.2"

@@ -1,0 +1,111 @@
+--- a/src/bin/b.rs
++++ b/out/b-with-env-down.rs
+@@ -72,6 +72,8 @@
+     Up(EnvUpParams),
+     /// 在工位里执行命令，流式返回 stdout/stderr。
+     Exec(EnvExecParams),
++    /// 停止并删除一个工位。
++    Down(EnvDownParams),
+ }
+ 
+ #[derive(Debug, Subcommand)]
+@@ -277,9 +279,35 @@
+     Running,
+     Exited,
+     Failed,
++}
++
++// ---- 第四个方法 env.down 的类型 ----
++#[derive(Debug, Clone, Args, Serialize, Deserialize, JsonSchema)]
++#[serde(deny_unknown_fields)]
++#[command(next_help_heading = "参数")]
++struct EnvDownParams {
++    /// 工位名
++    #[arg(value_name = "NAME")]
++    #[schemars(regex(pattern = "^[a-z][a-z0-9-]{0,31}$"))]
++    name: String,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
++#[serde(deny_unknown_fields)]
++struct EnvDownResult {
++    /// 工位名
++    name: String,
++    /// 固定为 stopped
++    state: EnvDownState,
+ }
+ 
+ #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
++#[serde(rename_all = "lowercase")]
++enum EnvDownState {
++    Stopped,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+ #[serde(deny_unknown_fields)]
+ struct Client {
+     /// 命令行版本
+@@ -362,6 +390,21 @@
+         invalid: r#"{"job":"job-1","timeout_s":"soon"}"#,
+         invalid_note: "timeout_s 应为整数",
+         usage: "job wait <JOB> [--timeout-s <SECONDS>]",
++    },
++    MethodSpec {
++        name: "env.down",
++        summary: "停止并删除一个工位。",
++        description: "第四个方法的实验：类型、注册表、命令行、分发四处都要改。",
++        streaming: false,
++        long_running: false,
++        errors: &["SYSEMBLE_INVALID_ARGUMENT", "SYSEMBLE_NOT_FOUND"],
++        params: schema_value::<EnvDownParams>,
++        result: schema_value::<EnvDownResult>,
++        stream: None,
++        minimal: r#"{"name":"dev"}"#,
++        invalid: r#"{"name":"Dev"}"#,
++        invalid_note: "name 违反模式",
++        usage: "env down <NAME>",
+     },
+ ];
+ 
+@@ -761,6 +804,13 @@
+     }
+ }
+ 
++fn handle_env_down(p: EnvDownParams) -> EnvDownResult {
++    EnvDownResult {
++        name: p.name,
++        state: EnvDownState::Stopped,
++    }
++}
++
+ fn handle_job_wait(p: JobWaitParams) -> JobWaitResult {
+     println!("（模拟）wait {} for {}s", p.job, p.timeout_s);
+     JobWaitResult {
+@@ -796,6 +846,17 @@
+                     }
+                 }
+             }
++            EnvCmd::Down(p) => {
++                let req = envelope("env.down", serde_json::to_value(&p).unwrap());
++                println!("{}", serde_json::to_string_pretty(&req).unwrap());
++                let errs = validate_request(&req);
++                if !errs.is_empty() {
++                    eprintln!("注意：生成的请求没有通过校验（{} 处）：", errs.len());
++                    for e in errs {
++                        eprintln!("  {e}");
++                    }
++                }
++            }
+         },
+         Cmd::Job { cmd } => match cmd {
+             JobCmd::Wait(p) => {
+@@ -891,6 +952,9 @@
+                 "job.wait" => serde_json::to_value(handle_job_wait(
+                     serde_json::from_value(params).expect("已通过 schema 校验"),
+                 )),
++                "env.down" => serde_json::to_value(handle_env_down(
++                    serde_json::from_value(params).expect("已通过 schema 校验"),
++                )),
+                 other => unreachable!("未知方法 {other}"),
+             }
+             .unwrap();

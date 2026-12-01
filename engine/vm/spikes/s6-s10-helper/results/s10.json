@@ -1,0 +1,627 @@
+{
+  "cases": [
+    {
+      "boot": {},
+      "case": "h1",
+      "helper_exit_ms": 747.7,
+      "helper_gone": true,
+      "helper_pid": 46855,
+      "helper_reported_shutdown_ms": 742,
+      "helper_still_listed": [],
+      "ip": "192.168.64.250",
+      "parent_exit_ms": 43.5,
+      "parent_rc": 0,
+      "serial_bytes_this_run": 8773,
+      "serial_shutdown": {
+        "acpi": false,
+        "power_down": true,
+        "reached_poweroff": true,
+        "ssh_stopped": true,
+        "stopping_units": true,
+        "systemd_shutdown": true
+      },
+      "serial_tail": "[    4.940424] systemd-shutdown[1]: All filesystems unmounted.\n[    4.940496] systemd-shutdown[1]: Deactivating swaps.\n[    4.940579] systemd-shutdown[1]: All swaps deactivated.\n[    4.940634] systemd-shutdown[1]: Detaching loop devices.\n[    4.942224] systemd-shutdown[1]: All loop devices detached.\n[    4.942289] systemd-shutdown[1]: Stopping MD devices.\n[    4.942383] systemd-shutdown[1]: All MD devices stopped.\n[    4.942435] systemd-shutdown[1]: Detaching DM devices.\n[    4.942519] systemd-shutdown[1]: All DM devices detached.\n[    4.942573] systemd-shutdown[1]: All filesystems, swaps, loop devices, MD devices and DM devices detached.\n[    4.942856] systemd-shutdown[1]: Syncing filesystems and block devices.\n[    4.943057] systemd-shutdown[1]: Powering off.",
+      "shutdown_graceful": true,
+      "shutdown_timeout_s": 20,
+      "state_after": {
+        "boot_id": "5F86B14C-8630-488C-AA6C-E8978F588111",
+        "guest_ip": "",
+        "pid": 46855,
+        "ready": false,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-h1/logs/serial.log",
+        "shutdown_graceful": true,
+        "shutdown_ms": 742,
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:12:20Z",
+        "state": "stopped",
+        "stop_reason": "stdin-eof-before-ready",
+        "teardown_state": "stopped"
+      },
+      "state_before": {
+        "boot_id": "5F86B14C-8630-488C-AA6C-E8978F588111",
+        "guest_ip": "",
+        "pid": 46855,
+        "ready": false,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-h1/logs/serial.log",
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:12:20Z",
+        "state": "starting"
+      },
+      "state_dir_files": [
+        {
+          "bytes": 574,
+          "path": "helper.err"
+        },
+        {
+          "bytes": 115,
+          "path": "helper.out"
+        },
+        {
+          "bytes": 399,
+          "path": "id_ed25519"
+        },
+        {
+          "bytes": 90,
+          "path": "id_ed25519.pub"
+        },
+        {
+          "bytes": 5,
+          "path": "parent.exit"
+        },
+        {
+          "bytes": 35,
+          "path": "parent.json"
+        },
+        {
+          "bytes": 0,
+          "path": "parent.log"
+        },
+        {
+          "bytes": 395,
+          "path": "state.json"
+        },
+        {
+          "bytes": 12884901888,
+          "path": "vm-disk.img"
+        },
+        {
+          "bytes": 35998,
+          "path": "logs/serial.log"
+        },
+        {
+          "bytes": 90,
+          "path": "control/authorized_keys"
+        },
+        {
+          "bytes": 1315,
+          "path": "control/bootstrap.log"
+        },
+        {
+          "bytes": 98,
+          "path": "control/host_ed25519.pub"
+        },
+        {
+          "bytes": 15,
+          "path": "control/ip.txt"
+        },
+        {
+          "bytes": 27,
+          "path": "control/ready"
+        },
+        {
+          "bytes": 11,
+          "path": "control/uid_gid"
+        }
+      ],
+      "stop_mode": "normal",
+      "stop_reason": "stdin-eof-before-ready",
+      "stuck": false,
+      "stuck_info": null
+    },
+    {
+      "boot": {},
+      "case": "h2",
+      "helper_exit_ms": 788.0,
+      "helper_gone": true,
+      "helper_pid": 46869,
+      "helper_reported_shutdown_ms": 771,
+      "helper_still_listed": [],
+      "ip": "192.168.64.250",
+      "parent_exit_ms": 10.7,
+      "parent_rc": 0,
+      "serial_bytes_this_run": 8773,
+      "serial_shutdown": {
+        "acpi": false,
+        "power_down": true,
+        "reached_poweroff": true,
+        "ssh_stopped": true,
+        "stopping_units": true,
+        "systemd_shutdown": true
+      },
+      "serial_tail": "[    5.478046] systemd-shutdown[1]: All filesystems unmounted.\n[    5.478073] systemd-shutdown[1]: Deactivating swaps.\n[    5.478106] systemd-shutdown[1]: All swaps deactivated.\n[    5.478133] systemd-shutdown[1]: Detaching loop devices.\n[    5.478744] systemd-shutdown[1]: All loop devices detached.\n[    5.478774] systemd-shutdown[1]: Stopping MD devices.\n[    5.478815] systemd-shutdown[1]: All MD devices stopped.\n[    5.478843] systemd-shutdown[1]: Detaching DM devices.\n[    5.478882] systemd-shutdown[1]: All DM devices detached.\n[    5.478907] systemd-shutdown[1]: All filesystems, swaps, loop devices, MD devices and DM devices detached.\n[    5.479069] systemd-shutdown[1]: Syncing filesystems and block devices.\n[    5.479192] systemd-shutdown[1]: Powering off.",
+      "shutdown_graceful": true,
+      "shutdown_timeout_s": 20,
+      "state_after": {
+        "boot_id": "3890B368-0B93-4A03-BC38-058F0EEA3EFB",
+        "guest_ip": "192.168.64.250",
+        "pid": 46869,
+        "ready": true,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-h2/logs/serial.log",
+        "shutdown_graceful": true,
+        "shutdown_ms": 771,
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:12:25Z",
+        "state": "stopped",
+        "stop_reason": "stdin-eof",
+        "teardown_state": "stopped"
+      },
+      "state_before": {
+        "boot_id": "3890B368-0B93-4A03-BC38-058F0EEA3EFB",
+        "guest_ip": "192.168.64.250",
+        "pid": 46869,
+        "ready": true,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-h2/logs/serial.log",
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:12:25Z",
+        "state": "running"
+      },
+      "state_dir_files": [
+        {
+          "bytes": 561,
+          "path": "helper.err"
+        },
+        {
+          "bytes": 124,
+          "path": "helper.out"
+        },
+        {
+          "bytes": 399,
+          "path": "id_ed25519"
+        },
+        {
+          "bytes": 90,
+          "path": "id_ed25519.pub"
+        },
+        {
+          "bytes": 5,
+          "path": "parent.exit"
+        },
+        {
+          "bytes": 35,
+          "path": "parent.json"
+        },
+        {
+          "bytes": 0,
+          "path": "parent.log"
+        },
+        {
+          "bytes": 395,
+          "path": "state.json"
+        },
+        {
+          "bytes": 12884901888,
+          "path": "vm-disk.img"
+        },
+        {
+          "bytes": 35998,
+          "path": "logs/serial.log"
+        },
+        {
+          "bytes": 90,
+          "path": "control/authorized_keys"
+        },
+        {
+          "bytes": 1315,
+          "path": "control/bootstrap.log"
+        },
+        {
+          "bytes": 98,
+          "path": "control/host_ed25519.pub"
+        },
+        {
+          "bytes": 15,
+          "path": "control/ip.txt"
+        },
+        {
+          "bytes": 27,
+          "path": "control/ready"
+        },
+        {
+          "bytes": 11,
+          "path": "control/uid_gid"
+        }
+      ],
+      "stop_mode": "normal",
+      "stop_reason": "stdin-eof",
+      "stuck": false,
+      "stuck_info": null
+    },
+    {
+      "boot": {},
+      "case": "i1",
+      "helper_exit_ms": 771.9,
+      "helper_gone": true,
+      "helper_pid": 46904,
+      "helper_reported_shutdown_ms": 751,
+      "helper_still_listed": [],
+      "ip": "192.168.64.250",
+      "parent_exit_ms": 1.6,
+      "parent_rc": -9,
+      "serial_bytes_this_run": 8767,
+      "serial_shutdown": {
+        "acpi": false,
+        "power_down": true,
+        "reached_poweroff": true,
+        "ssh_stopped": true,
+        "stopping_units": true,
+        "systemd_shutdown": true
+      },
+      "serial_tail": "[    5.195160] systemd-shutdown[1]: All filesystems unmounted.\n[    5.195207] systemd-shutdown[1]: Deactivating swaps.\n[    5.195292] systemd-shutdown[1]: All swaps deactivated.\n[    5.195342] systemd-shutdown[1]: Detaching loop devices.\n[    5.200459] systemd-shutdown[1]: All loop devices detached.\n[    5.200509] systemd-shutdown[1]: Stopping MD devices.\n[    5.200567] systemd-shutdown[1]: All MD devices stopped.\n[    5.200599] systemd-shutdown[1]: Detaching DM devices.\n[    5.200657] systemd-shutdown[1]: All DM devices detached.\n[    5.200692] systemd-shutdown[1]: All filesystems, swaps, loop devices, MD devices and DM devices detached.\n[    5.200933] systemd-shutdown[1]: Syncing filesystems and block devices.\n[    5.201159] systemd-shutdown[1]: Powering off.",
+      "shutdown_graceful": true,
+      "shutdown_timeout_s": 20,
+      "state_after": {
+        "boot_id": "397DAB47-F482-4CFD-99D3-B2A2C4F78159",
+        "guest_ip": "192.168.64.250",
+        "pid": 46904,
+        "ready": true,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-i1/logs/serial.log",
+        "shutdown_graceful": true,
+        "shutdown_ms": 751,
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:12:31Z",
+        "state": "stopped",
+        "stop_reason": "stdin-eof",
+        "teardown_state": "stopped"
+      },
+      "state_before": {
+        "boot_id": "397DAB47-F482-4CFD-99D3-B2A2C4F78159",
+        "guest_ip": "192.168.64.250",
+        "pid": 46904,
+        "ready": true,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-i1/logs/serial.log",
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:12:31Z",
+        "state": "running"
+      },
+      "state_dir_files": [
+        {
+          "bytes": 561,
+          "path": "helper.err"
+        },
+        {
+          "bytes": 124,
+          "path": "helper.out"
+        },
+        {
+          "bytes": 399,
+          "path": "id_ed25519"
+        },
+        {
+          "bytes": 90,
+          "path": "id_ed25519.pub"
+        },
+        {
+          "bytes": 35,
+          "path": "parent.json"
+        },
+        {
+          "bytes": 0,
+          "path": "parent.log"
+        },
+        {
+          "bytes": 395,
+          "path": "state.json"
+        },
+        {
+          "bytes": 12884901888,
+          "path": "vm-disk.img"
+        },
+        {
+          "bytes": 36545,
+          "path": "logs/serial.log"
+        },
+        {
+          "bytes": 90,
+          "path": "control/authorized_keys"
+        },
+        {
+          "bytes": 1315,
+          "path": "control/bootstrap.log"
+        },
+        {
+          "bytes": 98,
+          "path": "control/host_ed25519.pub"
+        },
+        {
+          "bytes": 15,
+          "path": "control/ip.txt"
+        },
+        {
+          "bytes": 27,
+          "path": "control/ready"
+        },
+        {
+          "bytes": 11,
+          "path": "control/uid_gid"
+        }
+      ],
+      "stop_mode": "kill9",
+      "stop_reason": "stdin-eof",
+      "stuck": false,
+      "stuck_info": null
+    },
+    {
+      "boot": {},
+      "case": "j1",
+      "helper_exit_ms": 20226.9,
+      "helper_gone": true,
+      "helper_pid": 46929,
+      "helper_reported_shutdown_ms": 20209,
+      "helper_still_listed": [],
+      "ip": "192.168.64.250",
+      "parent_exit_ms": 19.7,
+      "parent_rc": 0,
+      "serial_bytes_this_run": 6267,
+      "serial_shutdown": {
+        "acpi": false,
+        "power_down": false,
+        "reached_poweroff": false,
+        "ssh_stopped": true,
+        "stopping_units": true,
+        "systemd_shutdown": false
+      },
+      "serial_tail": "         Stopping \u001b[0;1;39msystemd-networkd-persiste\u2026\u001b[0mtent Storage in systemd-networkd...\n[\u001b[0;32m  OK  \u001b[0m] Stopped \u001b[0;1;39msystemd-networkd-wait-onli\u2026\u001b[0m Wait for Network to be Configured.\n         Stopping \u001b[0;1;39msystemd-random-seed.service\u001b[0m - Load/Save OS Random Seed...\n[\u001b[0;32m  OK  \u001b[0m] Stopped \u001b[0;1;39msystemd-udev-load-credenti\u2026\u001b[0m- Load udev Rules from Credentials.\n[\u001b[0;32m  OK  \u001b[0m] Stopped \u001b[0;1;39msystemd-logind.service\u001b[0m - User Login Management.\n[\u001b[0;32m  OK  \u001b[0m] Stopped \u001b[0;1;39msystemd-networkd-persisten\u2026\u001b[0mistent Storage in systemd-networkd.\n[\u001b[0;32m  OK  \u001b[0m] Stopped \u001b[0;1;39msystemd-random-seed.service\u001b[0m - Load/Save OS Random Seed.\n         Stopping \u001b[0;1;39msystemd-user-sessions.service\u001b[0m - Permit User Sessions...\n[\u001b[0;32m  OK  \u001b[0m] Stopped \u001b[0;1;39msystemd-user-sessions.service\u001b[0m - Permit User Sessions.\n         Stopping \u001b[0;1;39msystemd-networkd.service\u001b[0m - Network Configuration...\n[\u001b[0;32m  OK  \u001b[0m] Stopped \u001b[0;1;39msystemd-networkd.service\u001b[0m - Network Configuration.\n[\u001b[0;32m  OK  \u001b[0m] Stopped \u001b[0;1;39msystemd-network-generator.\u2026\u001b[0mork Units from Kernel Command Line.",
+      "shutdown_graceful": false,
+      "shutdown_timeout_s": 20,
+      "state_after": {
+        "boot_id": "25A0A089-2C32-450E-86B0-79FF676FACC4",
+        "guest_ip": "192.168.64.250",
+        "pid": 46929,
+        "ready": true,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-j1/logs/serial.log",
+        "shutdown_graceful": false,
+        "shutdown_ms": 20209,
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:12:36Z",
+        "state": "stopped",
+        "stop_reason": "stdin-eof",
+        "teardown_state": "stopped"
+      },
+      "state_before": {
+        "boot_id": "25A0A089-2C32-450E-86B0-79FF676FACC4",
+        "guest_ip": "192.168.64.250",
+        "pid": 46929,
+        "ready": true,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-j1/logs/serial.log",
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:12:36Z",
+        "state": "running"
+      },
+      "state_dir_files": [
+        {
+          "bytes": 564,
+          "path": "helper.err"
+        },
+        {
+          "bytes": 127,
+          "path": "helper.out"
+        },
+        {
+          "bytes": 399,
+          "path": "id_ed25519"
+        },
+        {
+          "bytes": 90,
+          "path": "id_ed25519.pub"
+        },
+        {
+          "bytes": 5,
+          "path": "parent.exit"
+        },
+        {
+          "bytes": 35,
+          "path": "parent.json"
+        },
+        {
+          "bytes": 0,
+          "path": "parent.log"
+        },
+        {
+          "bytes": 398,
+          "path": "state.json"
+        },
+        {
+          "bytes": 12884901888,
+          "path": "vm-disk.img"
+        },
+        {
+          "bytes": 33588,
+          "path": "logs/serial.log"
+        },
+        {
+          "bytes": 90,
+          "path": "control/authorized_keys"
+        },
+        {
+          "bytes": 1315,
+          "path": "control/bootstrap.log"
+        },
+        {
+          "bytes": 98,
+          "path": "control/host_ed25519.pub"
+        },
+        {
+          "bytes": 15,
+          "path": "control/ip.txt"
+        },
+        {
+          "bytes": 27,
+          "path": "control/ready"
+        },
+        {
+          "bytes": 11,
+          "path": "control/uid_gid"
+        }
+      ],
+      "stop_mode": "normal",
+      "stop_reason": "stdin-eof",
+      "stuck": true,
+      "stuck_info": {
+        "active": "active",
+        "run_out": "Running as unit: spike-stuck.service; invocation ID: 1f695270c83a4c54bacefd982dcf29e2",
+        "run_rc": 0
+      }
+    }
+  ],
+  "disk_after_shutdown": {
+    "h1": {
+      "after_out": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nsysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "after_rc": 0,
+      "first_out": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nsysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "first_rc": 0,
+      "label": "after-h1",
+      "needed_recovery": false,
+      "preen_out": "sysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks",
+      "preen_rc": 0,
+      "recovered": false
+    },
+    "h2": {
+      "after_out": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nsysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "after_rc": 0,
+      "first_out": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nsysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "first_rc": 0,
+      "label": "after-h2",
+      "needed_recovery": false,
+      "preen_out": "sysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks",
+      "preen_rc": 0,
+      "recovered": false
+    },
+    "i1": {
+      "after_out": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nsysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "after_rc": 0,
+      "first_out": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nsysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "first_rc": 0,
+      "label": "after-i1",
+      "needed_recovery": false,
+      "preen_out": "sysemble-engine: 22311/786432 files (0.1% non-contiguous), 275591/3145728 blocks",
+      "preen_rc": 0,
+      "recovered": false
+    },
+    "j1": {
+      "after_out": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nsysemble-engine: 22311/786432 files (0.1% non-contiguous), 275592/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "after_rc": 0,
+      "first_out": "Warning: skipping journal recovery because doing a read-only filesystem check.\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nFree blocks count wrong (2872214, counted=2870134).\nFix? no\n\nFree inodes count wrong (764155, counted=764119).\nFix? no\n\nFeature orphan_present is set but orphan file is clean.\nClear? no\n\nsysemble-engine: 22277/786432 files (0.1% non-contiguous), 273514/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "first_rc": 0,
+      "label": "after-j1",
+      "needed_recovery": true,
+      "preen_out": "sysemble-engine: recovering journal\nsysemble-engine: 22311/786432 files (0.1% non-contiguous), 275592/3145728 blocks",
+      "preen_rc": 1,
+      "recovered": false
+    }
+  },
+  "kill_helper": {
+    "disk_after_kill": {
+      "after_out": "Pass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nsysemble-engine: 22313/786432 files (0.1% non-contiguous), 275594/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "after_rc": 0,
+      "first_out": "Warning: skipping journal recovery because doing a read-only filesystem check.\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\nFree blocks count wrong (2872214, counted=2870134).\nFix? no\n\nFree inodes count wrong (764155, counted=764119).\nFix? no\n\nFeature orphan_present is set but orphan file is clean.\nClear? no\n\nsysemble-engine: 22277/786432 files (0.1% non-contiguous), 273514/3145728 blocks\ne2fsck 1.47.2 (1-Jan-2025)",
+      "first_rc": 0,
+      "label": "s10-k-killed",
+      "needed_recovery": true,
+      "preen_out": "sysemble-engine: recovering journal\nsysemble-engine: 22313/786432 files (0.1% non-contiguous), 275594/3145728 blocks",
+      "preen_rc": 1,
+      "recovered": false
+    },
+    "helper_gone": true,
+    "helper_gone_ms": 0.0,
+    "helper_pid": 47115,
+    "leftovers": [
+      {
+        "bytes": 411,
+        "path": "helper.err"
+      },
+      {
+        "bytes": 0,
+        "path": "helper.out"
+      },
+      {
+        "bytes": 399,
+        "path": "id_ed25519"
+      },
+      {
+        "bytes": 90,
+        "path": "id_ed25519.pub"
+      },
+      {
+        "bytes": 278,
+        "path": "state.json"
+      },
+      {
+        "bytes": 12884901888,
+        "path": "vm-disk.img"
+      },
+      {
+        "bytes": 27057,
+        "path": "logs/serial.log"
+      },
+      {
+        "bytes": 90,
+        "path": "control/authorized_keys"
+      },
+      {
+        "bytes": 1315,
+        "path": "control/bootstrap.log"
+      },
+      {
+        "bytes": 98,
+        "path": "control/host_ed25519.pub"
+      },
+      {
+        "bytes": 15,
+        "path": "control/ip.txt"
+      },
+      {
+        "bytes": 27,
+        "path": "control/ready"
+      },
+      {
+        "bytes": 11,
+        "path": "control/uid_gid"
+      }
+    ],
+    "our_processes": [],
+    "restart": {
+      "boot": {
+        "helper_to_ready_ms": 5034.7,
+        "helper_to_ssh_ms": 8298.5,
+        "helper_to_start_ms": 8301.7,
+        "ready_to_ssh_ms": 3263.8
+      },
+      "ready_marker_removed_then_rewritten": true,
+      "state": {
+        "boot_id": "D4148AA6-2EDB-45C4-BAA8-430EC45861DA",
+        "guest_ip": "192.168.64.250",
+        "pid": 47551,
+        "ready": true,
+        "serial_log": "/tmp/sysemble-spike-s6/state/s10-k/logs/serial.log",
+        "ssh_port": 22,
+        "started_at": "2026-12-01T02:14:32Z",
+        "state": "running"
+      }
+    },
+    "restart_error": null,
+    "ssh_unreachable_after_kill": true,
+    "state_after_kill": {
+      "boot_id": "5B2DE855-7B4C-48F1-BA40-A95533DB37A6",
+      "guest_ip": "192.168.64.250",
+      "pid": 47115,
+      "ready": true,
+      "serial_log": "/tmp/sysemble-spike-s6/state/s10-k/logs/serial.log",
+      "ssh_port": 22,
+      "started_at": "2026-12-01T02:13:07Z",
+      "state": "running"
+    },
+    "vm_process_gone": true
+  },
+  "processes_globally": "",
+  "processes_globally_after": ""
+}

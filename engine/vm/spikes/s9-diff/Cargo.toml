@@ -1,0 +1,17 @@
+[package]
+name = "s9diff"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "S9 spike: read-only comparison of two mounted Linux root filesystems"
+
+# Standalone project: deliberately not a member of the repository workspace.
+[workspace]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,3 @@
+INVALID 1 处：
+  /params/cpus: "four" is not of type "integer"
+exit=1

@@ -1,0 +1,12 @@
+[package]
+name = "s11-headless"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Own workspace root; no Tauri, no GUI framework.
+[workspace]
+
+[dependencies]
+serde_json = "1"
+s11-core = { path = "../core" }

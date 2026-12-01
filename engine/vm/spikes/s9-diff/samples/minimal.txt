@@ -1,0 +1,18 @@
+s9diff /mnt/before -> /mnt/after
+files: +1 -1 ~1 (content 0, metadata/type 1)   unchanged 20 / 26
+packages: none skipped (+0 -0 ^0)   services: none skipped (+0 -0)   accounts: ok (+1 users, +1 groups)
+timings: total 3.5 ms = scan 2.7+2.6, compare 0.0, digest 0.4, pkg 0.0, svc 0.0, acct 0.0, content 0.2
+note: packages not compared: no package database recognised (looked for dpkg status, apk installed, pacman local, rpm); package comparison skipped
+note: services not compared: no systemd unit tree and no OpenRC runlevels found; service comparison skipped
+
+account changes:
+  + user s9user (uid 1500, gid 1500, shell /bin/sh)
+  + group s9user (gid 1500)
+file changes:
+  ~ /etc/hostname [mode] (file)
+  + /etc/sysemble-min.conf (15 B)
+  - /root/hello.txt (19 B)
+notes:
+  - exclude list: 34 rules from <builtin default>; 10 excluded entries skipped (tree boundaries, not recursive counts)
+  - 3 account files suppressed from the file category (reported as account changes)
+  - content diffs generated for 1 text files under /etc, /usr/local/etc or /boot (max 65536 bytes each)

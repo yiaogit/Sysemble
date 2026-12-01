@@ -1,0 +1,13 @@
+停止并删除一个工位。
+
+第四个方法的实验：只加数据，不改 Rust。
+
+Usage: s13-a env down <NAME>
+
+Arguments:
+  <NAME>
+          工位名（匹配 `^[a-z][a-z0-9-]{0,31}$`）
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')

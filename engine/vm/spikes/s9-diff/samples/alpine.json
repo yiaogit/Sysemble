@@ -1,0 +1,199 @@
+{
+  "schema": 1,
+  "tool": "s9diff",
+  "version": "0.1.0",
+  "generated_at": 1796089359,
+  "before": "/mnt/before",
+  "after": "/mnt/after",
+  "options": {
+    "hash_all": false,
+    "exclude_source": "<builtin default>",
+    "exclude_rules": 34,
+    "content_max_bytes": 65536,
+    "max_diff_lines": 60
+  },
+  "environment": {
+    "arch": "aarch64",
+    "os": "linux",
+    "hash": "sha256",
+    "mounts_read_only": true
+  },
+  "summary": {
+    "unchanged_entries": 674,
+    "entries_before": 683,
+    "entries_after": 686,
+    "files_added": 1,
+    "files_removed": 0,
+    "files_modified_content": 0,
+    "files_modified_metadata_only": 1,
+    "type_changes": 0,
+    "digests_computed": 16,
+    "digest_bytes": 81205,
+    "packages_added": 1,
+    "packages_removed": 0,
+    "packages_upgraded": 0,
+    "package_files_folded": 1,
+    "services_enabled": 1,
+    "services_disabled": 0,
+    "users_added": 1,
+    "users_removed": 0,
+    "groups_added": 1,
+    "excluded_paths_skipped": 20,
+    "warnings": 0
+  },
+  "timings_ms": {
+    "total": 13.562,
+    "scan_before": 9.502,
+    "scan_after": 10.022,
+    "compare_metadata": 0.024,
+    "digest": 2.905,
+    "package_db": 0.197,
+    "services": 0.047,
+    "accounts": 0.063,
+    "content_diff": 0.256
+  },
+  "changes": {
+    "files": [
+      {
+        "path": "/etc/hostname",
+        "change": "modified",
+        "reasons": [
+          "mode"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": "ctime",
+        "sha256_before": "d906aecb61d076a967d9ffe8821c7b04b063f72df9d9e35b33ef36b1c0d98f16",
+        "sha256_after": "d906aecb61d076a967d9ffe8821c7b04b063f72df9d9e35b33ef36b1c0d98f16",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 10,
+          "mtime": 1714981135,
+          "mtime_ns": 0,
+          "ctime": 1796089285,
+          "ctime_ns": 136118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0750",
+          "uid": 0,
+          "gid": 0,
+          "size": 10,
+          "mtime": 1714981135,
+          "mtime_ns": 0,
+          "ctime": 1796089285,
+          "ctime_ns": 768118000,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/etc/sysemble-alpine.conf",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 10,
+          "mtime": 1796089285,
+          "mtime_ns": 768118000,
+          "ctime": 1796089285,
+          "ctime_ns": 768118000,
+          "nlink": 1
+        },
+        "diff": {
+          "lines": [
+            {
+              "op": "+",
+              "text": "s9 alpine"
+            }
+          ],
+          "omitted_lines": 0,
+          "truncated": false
+        }
+      }
+    ],
+    "packages": {
+      "adapter": "apk",
+      "status": "ok",
+      "detail": "17 -> 18 packages",
+      "added": [
+        {
+          "name": "tree",
+          "version": "2.1.1-r0",
+          "arch": "aarch64",
+          "list_entries": 1,
+          "folded_files": 1
+        }
+      ],
+      "removed": [],
+      "upgraded": [],
+      "notes": []
+    },
+    "services": {
+      "adapter": "openrc",
+      "status": "ok",
+      "detail": "",
+      "enabled": [
+        {
+          "target": "default",
+          "unit": "s9dummy"
+        }
+      ],
+      "disabled": []
+    },
+    "accounts": {
+      "status": "ok",
+      "detail": "18 users, 36 groups compared",
+      "users_added": [
+        {
+          "name": "s9user",
+          "uid": "1500",
+          "gid": "1500",
+          "home": "/home/s9user",
+          "shell": "/bin/sh"
+        }
+      ],
+      "users_removed": [],
+      "users_modified": [],
+      "groups_added": [
+        {
+          "name": "s9user",
+          "gid": "1500",
+          "members": ""
+        }
+      ],
+      "groups_removed": [],
+      "groups_modified": [],
+      "id_ranges": [],
+      "notes": [
+        "password hashes are compared but never included in the output"
+      ]
+    }
+  },
+  "notes": [
+    "exclude list: 34 rules from <builtin default>; 20 excluded entries skipped (tree boundaries, not recursive counts)",
+    "1 file changes folded into 1 package changes; files owned by changed packages are not repeated in the file category",
+    "4 package-database state files suppressed from the file category (already represented by package changes)",
+    "1 service enablement links suppressed from the file category (reported as service changes)",
+    "3 account files suppressed from the file category (reported as account changes)",
+    "content diffs generated for 1 text files under /etc, /usr/local/etc or /boot (max 65536 bytes each)"
+  ],
+  "warnings": []
+}

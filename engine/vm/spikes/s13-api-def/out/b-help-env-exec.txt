@@ -1,0 +1,12 @@
+在工位里执行命令，流式返回 stdout/stderr。
+
+Usage: s13-b env exec [OPTIONS] --env <ENV> -- <ARG>...
+
+Options:
+  -h, --help  Print help
+
+参数:
+      --env <ENV>             工位名
+      --timeout-s <SECONDS>   可选：超时秒数
+      --env-vars <KEY=VALUE>  可选：额外环境变量；键必须是合法 shell 标识符
+  <ARG>...                    要执行的命令和参数；命令行上写在 -- 之后

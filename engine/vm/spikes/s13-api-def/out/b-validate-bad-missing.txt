@@ -1,0 +1,3 @@
+INVALID 1 处：
+  /params: "name" is a required property
+exit=1

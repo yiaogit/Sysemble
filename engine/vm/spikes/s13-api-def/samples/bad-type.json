@@ -1,0 +1,2 @@
+{"v":1,"id":"c1","method":"env.up","params":{"name":"dev","cpus":"four"},
+ "client":{"cli":"0.1.0","session":"default","agent":"s13-spike","cwd":"/tmp"}}

@@ -1,0 +1,332 @@
+{
+  "client": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "agent": {
+        "description": "调用方 agent 的名字",
+        "type": "string"
+      },
+      "cli": {
+        "description": "命令行版本",
+        "type": "string"
+      },
+      "cwd": {
+        "description": "调用方工作目录",
+        "type": "string"
+      },
+      "session": {
+        "description": "会话标识，来自 SYSEMBLE_SESSION，缺省 default",
+        "type": "string"
+      }
+    },
+    "required": [
+      "cli",
+      "session",
+      "agent",
+      "cwd"
+    ],
+    "title": "Client",
+    "type": "object"
+  },
+  "description": "0005 §4.2 报文里的方法子集。做法乙由 Rust 类型导出。",
+  "error_codes": {
+    "SYSEMBLE_BUDGET_EXCEEDED": "超过数量或内存预算（退出码 69）",
+    "SYSEMBLE_GUEST_UNREACHABLE": "虚拟机没响应（可重试，退出码 72）",
+    "SYSEMBLE_INVALID_ARGUMENT": "参数不对（退出码 64）",
+    "SYSEMBLE_NOT_FOUND": "工位、被测机、任务或检查点不存在（退出码 68）",
+    "SYSEMBLE_TIMEOUT": "等待超时（可重试，退出码 70）"
+  },
+  "methods": {
+    "env.exec": {
+      "description": "命令行上 -- 之后的所有参数原样进入 argv。stdout/stderr 是零到多条流式事件，最后恰好一条结果。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT"
+      ],
+      "long_running": true,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "argv": {
+            "description": "要执行的命令和参数；命令行上写在 -- 之后",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "env": {
+            "description": "工位名",
+            "minLength": 1,
+            "type": "string"
+          },
+          "env_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "可选：额外环境变量；键必须是合法 shell 标识符",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "type": "object"
+          },
+          "timeout_s": {
+            "description": "可选：超时秒数",
+            "format": "uint64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "env",
+          "argv"
+        ],
+        "title": "EnvExecParams",
+        "type": "object"
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "duration_ms": {
+            "description": "执行耗时，毫秒",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "exit_code": {
+            "description": "远端命令退出码",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exit_code",
+          "duration_ms"
+        ],
+        "title": "EnvExecResult",
+        "type": "object"
+      },
+      "stream": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "description": "这一段的文本",
+            "type": "string"
+          },
+          "event": {
+            "description": "事件类型",
+            "enum": [
+              "stdout",
+              "stderr"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "StreamEvent",
+        "type": "object"
+      },
+      "streaming": true,
+      "summary": "在工位里执行命令，流式返回 stdout/stderr。",
+      "x-contract": {
+        "invalid": {
+          "argv": [
+            "true"
+          ],
+          "env": "dev",
+          "env_vars": {
+            "1BAD": "x"
+          }
+        },
+        "invalid_note": "env_vars 的键以数字开头",
+        "minimal": {
+          "argv": [
+            "make",
+            "test"
+          ],
+          "env": "dev"
+        }
+      }
+    },
+    "env.up": {
+      "description": "幂等：同名工位已存在时直接返回它当前的状态，不重复创建。repo 给出时挂载到工位的 /workspace。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_BUDGET_EXCEEDED"
+      ],
+      "long_running": false,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "cpus": {
+            "default": 4,
+            "description": "vCPU 数",
+            "format": "uint8",
+            "maximum": 8,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "memory_mb": {
+            "default": 4096,
+            "description": "内存，单位 MiB",
+            "format": "uint64",
+            "maximum": 16384,
+            "minimum": 2048,
+            "type": "integer"
+          },
+          "name": {
+            "description": "工位名：小写字母开头，只含小写字母、数字和连字符，最长 32 个字符",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "repo": {
+            "description": "可选：挂载进工位的仓库路径（宿主路径）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "EnvUpParams",
+        "type": "object"
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "ip": {
+            "description": "虚拟机地址",
+            "type": "string"
+          },
+          "name": {
+            "description": "工位名",
+            "type": "string"
+          },
+          "ssh_command": {
+            "description": "可直接执行的 ssh 命令",
+            "type": "string"
+          },
+          "state": {
+            "description": "工位状态",
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "ip",
+          "ssh_command"
+        ],
+        "title": "EnvUpResult",
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "创建并启动一个工位。",
+      "x-contract": {
+        "invalid": {
+          "cpus": 99,
+          "name": "Dev"
+        },
+        "invalid_note": "name 违反模式，cpus 超出 1–8",
+        "minimal": {
+          "name": "dev"
+        }
+      }
+    },
+    "job.wait": {
+      "description": "任务已结束时立即返回；仍在运行时最多等到超时，超时返回 SYSEMBLE_TIMEOUT（可重试）。",
+      "errors": [
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_TIMEOUT"
+      ],
+      "long_running": true,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "description": "任务号",
+            "minLength": 1,
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "description": "可选：最多等多少秒",
+            "format": "uint64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "title": "JobWaitParams",
+        "type": "object"
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "exit_code": {
+            "description": "任务结束时才有",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "job": {
+            "description": "任务号",
+            "type": "string"
+          },
+          "state": {
+            "description": "任务状态",
+            "enum": [
+              "running",
+              "exited",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state"
+        ],
+        "title": "JobWaitResult",
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "等待一个后台任务结束，最多等 timeout_s 秒。",
+      "x-contract": {
+        "invalid": {
+          "job": "job-1",
+          "timeout_s": "soon"
+        },
+        "invalid_note": "timeout_s 应为整数",
+        "minimal": {
+          "job": "job-1"
+        }
+      }
+    }
+  },
+  "title": "Sysemble 本机接口（S13 验证子集）",
+  "version": 1
+}

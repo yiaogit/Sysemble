@@ -1,0 +1,7 @@
+s9diff /mnt/before -> /mnt/after
+files: +0 -0 ~0 (content 0, metadata/type 0)   unchanged 22218 / 22218
+packages: dpkg ok (+0 -0 ^0)   services: systemd ok (+0 -0)   accounts: ok (+0 users, +0 groups)
+timings: total 326.6 ms = scan 108.7+293.1, compare 0.5, digest 0.0, pkg 32.4, svc 0.1, acct 0.4, content 0.0
+
+notes:
+  - exclude list: 34 rules from <builtin default>; 32 excluded entries skipped (tree boundaries, not recursive counts)

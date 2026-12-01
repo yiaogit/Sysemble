@@ -1,0 +1,309 @@
+{
+  "schema": 1,
+  "tool": "s9diff",
+  "version": "0.1.0",
+  "generated_at": 1796089358,
+  "before": "/mnt/before",
+  "after": "/mnt/after",
+  "options": {
+    "hash_all": false,
+    "exclude_source": "<builtin default>",
+    "exclude_rules": 34,
+    "content_max_bytes": 65536,
+    "max_diff_lines": 60
+  },
+  "environment": {
+    "arch": "aarch64",
+    "os": "linux",
+    "hash": "sha256",
+    "mounts_read_only": true
+  },
+  "summary": {
+    "unchanged_entries": 22200,
+    "entries_before": 22218,
+    "entries_after": 22231,
+    "files_added": 1,
+    "files_removed": 1,
+    "files_modified_content": 1,
+    "files_modified_metadata_only": 1,
+    "type_changes": 0,
+    "digests_computed": 34,
+    "digest_bytes": 915391,
+    "packages_added": 1,
+    "packages_removed": 0,
+    "packages_upgraded": 0,
+    "package_files_folded": 7,
+    "services_enabled": 1,
+    "services_disabled": 0,
+    "users_added": 1,
+    "users_removed": 0,
+    "groups_added": 1,
+    "excluded_paths_skipped": 28,
+    "warnings": 0
+  },
+  "timings_ms": {
+    "total": 214.784,
+    "scan_before": 128.554,
+    "scan_after": 192.550,
+    "compare_metadata": 0.489,
+    "digest": 3.947,
+    "package_db": 17.401,
+    "services": 0.113,
+    "accounts": 0.098,
+    "content_diff": 0.070
+  },
+  "changes": {
+    "files": [
+      {
+        "path": "/etc/debian_version",
+        "change": "removed",
+        "reasons": [
+          "removed"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 5,
+          "mtime": 1794169200,
+          "mtime_ns": 0,
+          "ctime": 1796086839,
+          "ctime_ns": 0,
+          "nlink": 1
+        },
+        "after": null,
+        "diff": {
+          "lines": [
+            {
+              "op": "-",
+              "text": "13.8"
+            }
+          ],
+          "omitted_lines": 0,
+          "truncated": false
+        }
+      },
+      {
+        "path": "/etc/hostname",
+        "change": "modified",
+        "reasons": [
+          "mode"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": "ctime",
+        "sha256_before": "7ee1955c7fb632765505b1f07250d156857e32863517712f7fd671563603049c",
+        "sha256_after": "7ee1955c7fb632765505b1f07250d156857e32863517712f7fd671563603049c",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 12,
+          "mtime": 1796086874,
+          "mtime_ns": 0,
+          "ctime": 1796086874,
+          "ctime_ns": 0,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 12,
+          "mtime": 1796086874,
+          "mtime_ns": 0,
+          "ctime": 1796088854,
+          "ctime_ns": 935835009,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/etc/ssh/sshd_config",
+        "change": "modified",
+        "reasons": [
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "f1805313ad346bdb80dff4a560a080edfca9a998f620b64da2a1aba6bcf6782e",
+        "sha256_after": "ec3cefb5f923226278bbef20aa63ddec16a8c931dd89b209eeedcd607f0f1fae",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 3424,
+          "mtime": 1778070812,
+          "mtime_ns": 0,
+          "ctime": 1796086869,
+          "ctime_ns": 0,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 3444,
+          "mtime": 1796088854,
+          "mtime_ns": 934835009,
+          "ctime": 1796088854,
+          "ctime_ns": 934835009,
+          "nlink": 1
+        },
+        "diff": {
+          "lines": [
+            {
+              "op": " ",
+              "text": "#\tPermitTTY no"
+            },
+            {
+              "op": " ",
+              "text": "#\tForceCommand cvs server"
+            },
+            {
+              "op": "+",
+              "text": ""
+            },
+            {
+              "op": "+",
+              "text": "PermitRootLogin no"
+            }
+          ],
+          "omitted_lines": 122,
+          "truncated": true
+        }
+      },
+      {
+        "path": "/etc/sysemble-test.conf",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 15,
+          "mtime": 1796088854,
+          "mtime_ns": 934835009,
+          "ctime": 1796088854,
+          "ctime_ns": 934835009,
+          "nlink": 1
+        },
+        "diff": {
+          "lines": [
+            {
+              "op": "+",
+              "text": "s9 test config"
+            }
+          ],
+          "omitted_lines": 0,
+          "truncated": false
+        }
+      }
+    ],
+    "packages": {
+      "adapter": "dpkg",
+      "status": "ok",
+      "detail": "223 -> 224 packages",
+      "added": [
+        {
+          "name": "tree",
+          "version": "2.2.1-1",
+          "arch": "arm64",
+          "list_entries": 15,
+          "folded_files": 7
+        }
+      ],
+      "removed": [],
+      "upgraded": [],
+      "notes": []
+    },
+    "services": {
+      "adapter": "systemd",
+      "status": "ok",
+      "detail": "",
+      "enabled": [
+        {
+          "target": "getty.target",
+          "unit": "getty@tty2.service"
+        }
+      ],
+      "disabled": []
+    },
+    "accounts": {
+      "status": "ok",
+      "detail": "23 users, 49 groups compared",
+      "users_added": [
+        {
+          "name": "s9user",
+          "uid": "1500",
+          "gid": "1500",
+          "home": "/home/s9user",
+          "shell": "/bin/bash"
+        }
+      ],
+      "users_removed": [],
+      "users_modified": [],
+      "groups_added": [
+        {
+          "name": "s9user",
+          "gid": "1500",
+          "members": ""
+        }
+      ],
+      "groups_removed": [],
+      "groups_modified": [],
+      "id_ranges": [
+        {
+          "file": "subuid",
+          "name": "s9user",
+          "from": "",
+          "to": "100000:65536"
+        },
+        {
+          "file": "subgid",
+          "name": "s9user",
+          "from": "",
+          "to": "100000:65536"
+        }
+      ],
+      "notes": [
+        "password hashes are compared but never included in the output"
+      ]
+    }
+  },
+  "notes": [
+    "exclude list: 34 rules from <builtin default>; 28 excluded entries skipped (tree boundaries, not recursive counts)",
+    "7 file changes folded into 1 package changes; files owned by changed packages are not repeated in the file category",
+    "7 package-database state files suppressed from the file category (already represented by package changes)",
+    "1 service enablement links suppressed from the file category (reported as service changes)",
+    "12 account files suppressed from the file category (reported as account changes)",
+    "content diffs generated for 3 text files under /etc, /usr/local/etc or /boot (max 65536 bytes each)"
+  ],
+  "warnings": []
+}

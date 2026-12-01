@@ -1,0 +1,5 @@
+# tauri-build generates capability schemas for editor autocompletion.
+/gen/
+
+# Every build in this spike goes to /tmp/sysemble-spike-s11/target.
+/target/

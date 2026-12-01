@@ -1,0 +1,24 @@
+s9diff /mnt/before -> /mnt/after
+files: +0 -2 ~10 (content 5, metadata/type 5)   unchanged 5 / 15
+packages: none skipped (+0 -0 ^0)   services: none skipped (+0 -0)   accounts: skipped (+0 users, +0 groups)
+timings: total 1.7 ms = scan 0.3+0.3, compare 0.0, digest 1.2, pkg 0.0, svc 0.0, acct 0.0, content 0.0
+note: packages not compared: no package database recognised (looked for dpkg status, apk installed, pacman local, rpm); package comparison skipped
+note: services not compared: no systemd unit tree and no OpenRC runlevels found; service comparison skipped
+
+file changes:
+  ~ /capfile [xattr,capability] (file)
+  ~ /fifo [type] (char_device)
+  ~ /hard-a [size,mtime,content] (file)
+      hardlinked with: /hard-b
+  - /hard-b (18 B)
+      hardlinked with: /hard-a
+  ~ /hidden.txt [content] (file)
+  ~ /newline\nname.txt [size,mtime,content] (file)
+  ~ /nonutf8-\xff.txt [size,mtime,content] (file)
+  - /socket (0 B)
+  ~ /space name.txt [size,mtime,content] (file)
+  ~ /to-symlink [type] (symlink)
+  ~ /touchme.txt [mtime] (file)
+  ~ /xattr.txt [xattr] (file)
+notes:
+  - exclude list: 34 rules from <builtin default>; 0 excluded entries skipped (tree boundaries, not recursive counts)

@@ -1,0 +1,3 @@
+INVALID 1 处：
+  /params/name: "Dev" does not match "^[a-z][a-z0-9-]{0,31}$"
+exit=1

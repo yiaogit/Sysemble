@@ -1,0 +1,857 @@
+{
+  "schema": 1,
+  "tool": "s9diff",
+  "version": "0.1.0",
+  "generated_at": 1796089359,
+  "before": "/mnt/before",
+  "after": "/mnt/after",
+  "options": {
+    "hash_all": false,
+    "exclude_source": "<none>",
+    "exclude_rules": 0,
+    "content_max_bytes": 65536,
+    "max_diff_lines": 60
+  },
+  "environment": {
+    "arch": "aarch64",
+    "os": "linux",
+    "hash": "sha256",
+    "mounts_read_only": true
+  },
+  "summary": {
+    "unchanged_entries": 22267,
+    "entries_before": 22272,
+    "entries_after": 22302,
+    "files_added": 20,
+    "files_removed": 0,
+    "files_modified_content": 4,
+    "files_modified_metadata_only": 1,
+    "type_changes": 1,
+    "digests_computed": 8,
+    "digest_bytes": 307265,
+    "packages_added": 0,
+    "packages_removed": 0,
+    "packages_upgraded": 0,
+    "package_files_folded": 0,
+    "services_enabled": 0,
+    "services_disabled": 0,
+    "users_added": 0,
+    "users_removed": 0,
+    "groups_added": 0,
+    "excluded_paths_skipped": 0,
+    "warnings": 0
+  },
+  "timings_ms": {
+    "total": 150.488,
+    "scan_before": 125.592,
+    "scan_after": 127.539,
+    "compare_metadata": 0.436,
+    "digest": 1.833,
+    "package_db": 20.213,
+    "services": 0.120,
+    "accounts": 0.293,
+    "content_diff": 0.005
+  },
+  "changes": {
+    "files": [
+      {
+        "path": "/etc/machine-id",
+        "change": "modified",
+        "reasons": [
+          "mode",
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "527cd4cb62da5b10310a65397248f178b5ecde6816b240009c78fb6f279bacbd",
+        "sha256_after": "c354c34a9df5eac6ab37e4effb00d33209d1e9a70c504553b1d515906464ee1e",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 32,
+          "mtime": 1796086874,
+          "mtime_ns": 0,
+          "ctime": 1796086874,
+          "ctime_ns": 0,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0444",
+          "uid": 0,
+          "gid": 0,
+          "size": 33,
+          "mtime": 1796088910,
+          "mtime_ns": 296768007,
+          "ctime": 1796088910,
+          "ctime_ns": 296768007,
+          "nlink": 1
+        },
+        "diff": {
+          "lines": [
+            {
+              "op": "-",
+              "text": "181c642a0d24b67ba4a25fed9ce20492"
+            },
+            {
+              "op": "+",
+              "text": "c2e43a8d37ceaf75b3311ef0522cb3a4"
+            }
+          ],
+          "omitted_lines": 0,
+          "truncated": false
+        }
+      },
+      {
+        "path": "/etc/resolv.conf",
+        "change": "modified",
+        "reasons": [
+          "type"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": {
+          "kind": "symlink",
+          "mode": "0777",
+          "uid": 0,
+          "gid": 0,
+          "size": 39,
+          "mtime": 1796086874,
+          "mtime_ns": 0,
+          "ctime": 1796086874,
+          "ctime_ns": 0,
+          "nlink": 1,
+          "target": "../run/systemd/resolve/stub-resolv.conf"
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 33,
+          "mtime": 1796088910,
+          "mtime_ns": 296768007,
+          "ctime": 1796088910,
+          "ctime_ns": 296768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/root/.bash_history",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0600",
+          "uid": 0,
+          "gid": 0,
+          "size": 32,
+          "mtime": 1796088910,
+          "mtime_ns": 296768007,
+          "ctime": 1796088910,
+          "ctime_ns": 296768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/run/systemd/clock",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0600",
+          "uid": 0,
+          "gid": 0,
+          "size": 8,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/run/systemd/notify",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 0,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/run/systemd/random-seed",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0600",
+          "uid": 0,
+          "gid": 0,
+          "size": 32,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/run/utmp",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0664",
+          "uid": 0,
+          "gid": 0,
+          "size": 4096,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/tmp/.X11-unix/.keep",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 0,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/tmp/systemd-private-abc-systemd-logind.service-xyz/tmp/foo",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 10,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/lib/systemd/clock",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0600",
+          "uid": 0,
+          "gid": 0,
+          "size": 8,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/lib/systemd/random-seed",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0600",
+          "uid": 0,
+          "gid": 0,
+          "size": 32,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/lib/systemd/timers/stamp-e2scrub_all.timer",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 0,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/alternatives.log",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 51,
+          "mtime": 1796088910,
+          "mtime_ns": 291768007,
+          "ctime": 1796088910,
+          "ctime_ns": 291768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/auth.log",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 2880,
+          "mtime": 1796088910,
+          "mtime_ns": 291768007,
+          "ctime": 1796088910,
+          "ctime_ns": 291768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/btmp",
+        "change": "modified",
+        "reasons": [
+          "mode",
+          "gid",
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sha256_after": "86bde180745ad3f0638a2fa1e1310b962c321d6f2fff5fc2571695674743c813",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0660",
+          "uid": 0,
+          "gid": 43,
+          "size": 0,
+          "mtime": 1796086843,
+          "mtime_ns": 0,
+          "ctime": 1796086843,
+          "ctime_ns": 0,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0600",
+          "uid": 0,
+          "gid": 0,
+          "size": 4096,
+          "mtime": 1796088910,
+          "mtime_ns": 291768007,
+          "ctime": 1796088910,
+          "ctime_ns": 291768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/daemon.log",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 2960,
+          "mtime": 1796088910,
+          "mtime_ns": 291768007,
+          "ctime": 1796088910,
+          "ctime_ns": 291768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/dpkg.log",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 64,
+          "mtime": 1796088910,
+          "mtime_ns": 291768007,
+          "ctime": 1796088910,
+          "ctime_ns": 291768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/journal/0123456789abcdef/system.journal",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 999,
+          "size": 65552,
+          "mtime": 1796088910,
+          "mtime_ns": 294768007,
+          "ctime": 1796088910,
+          "ctime_ns": 294768007,
+          "nlink": 1,
+          "xattrs": {
+            "system.posix_acl_access": "0200000001000600ffffffff04000500ffffffff080005000400000010000400ffffffff20000000ffffffff"
+          }
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/journal/0123456789abcdef/system.journal~",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 999,
+          "size": 8,
+          "mtime": 1796088910,
+          "mtime_ns": 296768007,
+          "ctime": 1796088910,
+          "ctime_ns": 296768007,
+          "nlink": 1,
+          "xattrs": {
+            "system.posix_acl_access": "0200000001000600ffffffff04000500ffffffff080005000400000010000400ffffffff20000000ffffffff"
+          }
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/kern.log",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 2880,
+          "mtime": 1796088910,
+          "mtime_ns": 291768007,
+          "ctime": 1796088910,
+          "ctime_ns": 291768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/lastlog",
+        "change": "modified",
+        "reasons": [
+          "gid",
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sha256_after": "80c5951a96f52512962b104edb8cfb229312dc82ad36620b85437f22290f4489",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0664",
+          "uid": 0,
+          "gid": 43,
+          "size": 0,
+          "mtime": 1796086843,
+          "mtime_ns": 0,
+          "ctime": 1796086843,
+          "ctime_ns": 0,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0664",
+          "uid": 0,
+          "gid": 0,
+          "size": 299008,
+          "mtime": 1796088910,
+          "mtime_ns": 292768007,
+          "ctime": 1796088910,
+          "ctime_ns": 292768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/messages",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 2880,
+          "mtime": 1796088910,
+          "mtime_ns": 291768007,
+          "ctime": 1796088910,
+          "ctime_ns": 291768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/syslog",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 2800,
+          "mtime": 1796088910,
+          "mtime_ns": 291768007,
+          "ctime": 1796088910,
+          "ctime_ns": 291768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/log/wtmp",
+        "change": "modified",
+        "reasons": [
+          "gid",
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sha256_after": "b51c91442d0037a739af3fd8ab6c1f4d614055c43164b7c1b46b87d477acf137",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0664",
+          "uid": 0,
+          "gid": 43,
+          "size": 0,
+          "mtime": 1796086843,
+          "mtime_ns": 0,
+          "ctime": 1796086843,
+          "ctime_ns": 0,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0664",
+          "uid": 0,
+          "gid": 0,
+          "size": 4096,
+          "mtime": 1796088910,
+          "mtime_ns": 292768007,
+          "ctime": 1796088910,
+          "ctime_ns": 292768007,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/var/tmp/systemd-private-abc/tmp/bar",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 14,
+          "mtime": 1796088910,
+          "mtime_ns": 295768007,
+          "ctime": 1796088910,
+          "ctime_ns": 295768007,
+          "nlink": 1
+        },
+        "diff": null
+      }
+    ],
+    "packages": {
+      "adapter": "dpkg",
+      "status": "ok",
+      "detail": "223 -> 223 packages",
+      "added": [],
+      "removed": [],
+      "upgraded": [],
+      "notes": []
+    },
+    "services": {
+      "adapter": "systemd",
+      "status": "ok",
+      "detail": "",
+      "enabled": [],
+      "disabled": []
+    },
+    "accounts": {
+      "status": "ok",
+      "detail": "22 users, 48 groups compared",
+      "users_added": [],
+      "users_removed": [],
+      "users_modified": [],
+      "groups_added": [],
+      "groups_removed": [],
+      "groups_modified": [],
+      "id_ranges": [],
+      "notes": [
+        "password hashes are compared but never included in the output"
+      ]
+    }
+  },
+  "notes": [
+    "exclude list: 0 rules from <none>; 0 excluded entries skipped (tree boundaries, not recursive counts)",
+    "content diffs generated for 1 text files under /etc, /usr/local/etc or /boot (max 65536 bytes each)"
+  ],
+  "warnings": []
+}

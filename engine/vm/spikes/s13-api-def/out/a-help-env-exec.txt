@@ -1,0 +1,22 @@
+在工位里执行命令，流式返回 stdout/stderr。
+
+命令行上 -- 之后的所有参数原样进入 argv。stdout/stderr 是零到多条流式事件，最后恰好一条结果。
+
+Usage: s13-a env exec [OPTIONS] --env <ENV> -- <ARG>...
+
+Arguments:
+  <ARG>...
+          要执行的命令和参数；命令行上写在 -- 之后（至少 1 项）
+
+Options:
+      --env <ENV>
+          工位名
+
+      --env-vars <KEY=VALUE>
+          可选：额外环境变量；键必须是合法 shell 标识符（键匹配 `^[A-Za-z_][A-Za-z0-9_]*$`；值为字符串）
+
+      --timeout-s <SECONDS>
+          可选：超时秒数（≥ 1）
+
+  -h, --help
+          Print help (see a summary with '-h')

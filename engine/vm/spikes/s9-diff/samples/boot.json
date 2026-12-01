@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "tool": "s9diff",
+  "version": "0.1.0",
+  "generated_at": 1796089359,
+  "before": "/mnt/before",
+  "after": "/mnt/after",
+  "options": {
+    "hash_all": false,
+    "exclude_source": "<builtin default>",
+    "exclude_rules": 34,
+    "content_max_bytes": 65536,
+    "max_diff_lines": 60
+  },
+  "environment": {
+    "arch": "aarch64",
+    "os": "linux",
+    "hash": "sha256",
+    "mounts_read_only": true
+  },
+  "summary": {
+    "unchanged_entries": 22218,
+    "entries_before": 22218,
+    "entries_after": 22218,
+    "files_added": 0,
+    "files_removed": 0,
+    "files_modified_content": 0,
+    "files_modified_metadata_only": 0,
+    "type_changes": 0,
+    "digests_computed": 0,
+    "digest_bytes": 0,
+    "packages_added": 0,
+    "packages_removed": 0,
+    "packages_upgraded": 0,
+    "package_files_folded": 0,
+    "services_enabled": 0,
+    "services_disabled": 0,
+    "users_added": 0,
+    "users_removed": 0,
+    "groups_added": 0,
+    "excluded_paths_skipped": 32,
+    "warnings": 0
+  },
+  "timings_ms": {
+    "total": 326.563,
+    "scan_before": 108.653,
+    "scan_after": 293.130,
+    "compare_metadata": 0.495,
+    "digest": 0.000,
+    "package_db": 32.359,
+    "services": 0.131,
+    "accounts": 0.395,
+    "content_diff": 0.000
+  },
+  "changes": {
+    "files": [],
+    "packages": {
+      "adapter": "dpkg",
+      "status": "ok",
+      "detail": "223 -> 223 packages",
+      "added": [],
+      "removed": [],
+      "upgraded": [],
+      "notes": []
+    },
+    "services": {
+      "adapter": "systemd",
+      "status": "ok",
+      "detail": "",
+      "enabled": [],
+      "disabled": []
+    },
+    "accounts": {
+      "status": "ok",
+      "detail": "22 users, 48 groups compared",
+      "users_added": [],
+      "users_removed": [],
+      "users_modified": [],
+      "groups_added": [],
+      "groups_removed": [],
+      "groups_modified": [],
+      "id_ranges": [],
+      "notes": [
+        "password hashes are compared but never included in the output"
+      ]
+    }
+  },
+  "notes": [
+    "exclude list: 34 rules from <builtin default>; 32 excluded entries skipped (tree boundaries, not recursive counts)"
+  ],
+  "warnings": []
+}

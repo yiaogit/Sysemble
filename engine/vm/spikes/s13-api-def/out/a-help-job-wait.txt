@@ -1,0 +1,18 @@
+等待一个后台任务结束，最多等 timeout_s 秒。
+
+任务已结束时立即返回；仍在运行时最多等到超时，超时返回 SYSEMBLE_TIMEOUT（可重试）。
+
+Usage: s13-a job wait [OPTIONS] <JOB>
+
+Arguments:
+  <JOB>
+          任务号
+
+Options:
+      --timeout-s <SECONDS>
+          可选：最多等多少秒（≥ 1；默认 60）
+          
+          [default: 60]
+
+  -h, --help
+          Print help (see a summary with '-h')

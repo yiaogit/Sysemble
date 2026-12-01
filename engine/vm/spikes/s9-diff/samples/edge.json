@@ -1,0 +1,552 @@
+{
+  "schema": 1,
+  "tool": "s9diff",
+  "version": "0.1.0",
+  "generated_at": 1796089470,
+  "before": "/mnt/before",
+  "after": "/mnt/after",
+  "options": {
+    "hash_all": false,
+    "exclude_source": "<builtin default>",
+    "exclude_rules": 34,
+    "content_max_bytes": 65536,
+    "max_diff_lines": 60
+  },
+  "environment": {
+    "arch": "aarch64",
+    "os": "linux",
+    "hash": "sha256",
+    "mounts_read_only": true
+  },
+  "summary": {
+    "unchanged_entries": 5,
+    "entries_before": 17,
+    "entries_after": 15,
+    "files_added": 0,
+    "files_removed": 2,
+    "files_modified_content": 5,
+    "files_modified_metadata_only": 5,
+    "type_changes": 2,
+    "digests_computed": 16,
+    "digest_bytes": 136328,
+    "packages_added": 0,
+    "packages_removed": 0,
+    "packages_upgraded": 0,
+    "package_files_folded": 0,
+    "services_enabled": 0,
+    "services_disabled": 0,
+    "users_added": 0,
+    "users_removed": 0,
+    "groups_added": 0,
+    "excluded_paths_skipped": 0,
+    "warnings": 0
+  },
+  "timings_ms": {
+    "total": 1.702,
+    "scan_before": 0.284,
+    "scan_after": 0.314,
+    "compare_metadata": 0.028,
+    "digest": 1.192,
+    "package_db": 0.010,
+    "services": 0.012,
+    "accounts": 0.008,
+    "content_diff": 0.000
+  },
+  "changes": {
+    "files": [
+      {
+        "path": "/capfile",
+        "change": "modified",
+        "reasons": [
+          "xattr",
+          "capability"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": "ctime",
+        "sha256_before": "c5884f055e6a99450a4712bc03cc6551f8e28c80c81a3787174e78737860c530",
+        "sha256_after": "c5884f055e6a99450a4712bc03cc6551f8e28c80c81a3787174e78737860c530",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0755",
+          "uid": 0,
+          "gid": 0,
+          "size": 68048,
+          "mtime": 1796089285,
+          "mtime_ns": 811118000,
+          "ctime": 1796089285,
+          "ctime_ns": 811118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0755",
+          "uid": 0,
+          "gid": 0,
+          "size": 68048,
+          "mtime": 1796089285,
+          "mtime_ns": 811118000,
+          "ctime": 1796089285,
+          "ctime_ns": 837118000,
+          "nlink": 1,
+          "xattrs": {
+            "security.capability": "0100000200200000000000000000000000000000"
+          },
+          "capabilities": "net_raw+e"
+        },
+        "diff": null
+      },
+      {
+        "path": "/fifo",
+        "change": "modified",
+        "reasons": [
+          "type"
+        ],
+        "kind": "char_device",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": {
+          "kind": "fifo",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 0,
+          "mtime": 1796089285,
+          "mtime_ns": 812118000,
+          "ctime": 1796089285,
+          "ctime_ns": 812118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "char_device",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 0,
+          "mtime": 1796089285,
+          "mtime_ns": 836118000,
+          "ctime": 1796089285,
+          "ctime_ns": 836118000,
+          "nlink": 1,
+          "rdev": "1:5"
+        },
+        "diff": null
+      },
+      {
+        "path": "/hard-a",
+        "change": "modified",
+        "reasons": [
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "c865be64ea5add176091b2b0b493d8e480bdd8081588ff7771d105147dad4188",
+        "sha256_after": "ac8b4ef15bcd54d2cfcdd79c4100d42618f2fb5744b944646167f8db40db2b22",
+        "hardlinks": [
+          "/hard-b"
+        ],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 18,
+          "mtime": 1796089285,
+          "mtime_ns": 810118000,
+          "ctime": 1796089285,
+          "ctime_ns": 811118000,
+          "nlink": 2
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 17,
+          "mtime": 1796089285,
+          "mtime_ns": 830118000,
+          "ctime": 1796089285,
+          "ctime_ns": 830118000,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/hard-b",
+        "change": "removed",
+        "reasons": [
+          "removed"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [
+          "/hard-a"
+        ],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 18,
+          "mtime": 1796089285,
+          "mtime_ns": 810118000,
+          "ctime": 1796089285,
+          "ctime_ns": 811118000,
+          "nlink": 2
+        },
+        "after": null,
+        "diff": null
+      },
+      {
+        "path": "/hidden.txt",
+        "change": "modified",
+        "reasons": [
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "ctime",
+        "sha256_before": "705d290c12895901f809f6c2fe772a94db5181d726464d840682106f4a934b87",
+        "sha256_after": "85d642cc720c98ebfc97b1657fdba199840e722dfba2f78760b4de16a5754dbe",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 11,
+          "mtime": 1796089285,
+          "mtime_ns": 810118000,
+          "ctime": 1796089285,
+          "ctime_ns": 810118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 11,
+          "mtime": 1796089285,
+          "mtime_ns": 810118000,
+          "ctime": 1796089285,
+          "ctime_ns": 834118000,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/newline\\nname.txt",
+        "path_hex": "2f6e65776c696e650a6e616d652e747874",
+        "change": "modified",
+        "reasons": [
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "7ba826f0c347f6adc4686c8d1f61aeb2e2e98322749cd4f82204c926f4022cee",
+        "sha256_after": "996c027f20b95feccd2982e8830eff1b384d93562f6d0cf3173c3d65abcc758c",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 8,
+          "mtime": 1796089285,
+          "mtime_ns": 821118000,
+          "ctime": 1796089285,
+          "ctime_ns": 821118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 25,
+          "mtime": 1796089285,
+          "mtime_ns": 840118000,
+          "ctime": 1796089285,
+          "ctime_ns": 840118000,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/nonutf8-\\xff.txt",
+        "path_hex": "2f6e6f6e757466382dff2e747874",
+        "change": "modified",
+        "reasons": [
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "a39f9a35d9b157f322cf71d83439c8e118db7cad4f16cb863ade63a6d0a0b087",
+        "sha256_after": "f40f115108646f7b8162b600fd6d7e67b56558b5324cf490657ff74730e16052",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 8,
+          "mtime": 1796089285,
+          "mtime_ns": 821118000,
+          "ctime": 1796089285,
+          "ctime_ns": 821118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 22,
+          "mtime": 1796089285,
+          "mtime_ns": 840118000,
+          "ctime": 1796089285,
+          "ctime_ns": 840118000,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/socket",
+        "change": "removed",
+        "reasons": [
+          "removed"
+        ],
+        "kind": "socket",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": {
+          "kind": "socket",
+          "mode": "0755",
+          "uid": 0,
+          "gid": 0,
+          "size": 0,
+          "mtime": 1796089285,
+          "mtime_ns": 821118000,
+          "ctime": 1796089285,
+          "ctime_ns": 821118000,
+          "nlink": 1
+        },
+        "after": null,
+        "diff": null
+      },
+      {
+        "path": "/space name.txt",
+        "change": "modified",
+        "reasons": [
+          "size",
+          "mtime",
+          "content"
+        ],
+        "kind": "file",
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_before": "e47fbedb2823cf1ae4d4cdb8273635be2024cb870588e259c9b23d76ae49d484",
+        "sha256_after": "11c95ea9c272d6352d93e3dd429afb886f9b94a225fcdc565ab1be35477aeea5",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 7,
+          "mtime": 1796089285,
+          "mtime_ns": 821118000,
+          "ctime": 1796089285,
+          "ctime_ns": 821118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 23,
+          "mtime": 1796089285,
+          "mtime_ns": 840118000,
+          "ctime": 1796089285,
+          "ctime_ns": 840118000,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/to-symlink",
+        "change": "modified",
+        "reasons": [
+          "type"
+        ],
+        "kind": "symlink",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 22,
+          "mtime": 1796089285,
+          "mtime_ns": 811118000,
+          "ctime": 1796089285,
+          "ctime_ns": 811118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "symlink",
+          "mode": "0777",
+          "uid": 0,
+          "gid": 0,
+          "size": 13,
+          "mtime": 1796089285,
+          "mtime_ns": 836118000,
+          "ctime": 1796089285,
+          "ctime_ns": 836118000,
+          "nlink": 1,
+          "target": "/etc/hostname"
+        },
+        "diff": null
+      },
+      {
+        "path": "/touchme.txt",
+        "change": "modified",
+        "reasons": [
+          "mtime"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": "mtime",
+        "sha256_before": "370ad1ed856738cd685702bdfb9a4a91cfbf11796d855ab4eedb567cf3e8fb18",
+        "sha256_after": "370ad1ed856738cd685702bdfb9a4a91cfbf11796d855ab4eedb567cf3e8fb18",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 28,
+          "mtime": 1796089285,
+          "mtime_ns": 810118000,
+          "ctime": 1796089285,
+          "ctime_ns": 810118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 28,
+          "mtime": 1796089285,
+          "mtime_ns": 830118000,
+          "ctime": 1796089285,
+          "ctime_ns": 830118000,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/xattr.txt",
+        "change": "modified",
+        "reasons": [
+          "xattr"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": "ctime",
+        "sha256_before": "b5578a78b873d695e92f0d3fa7d00d56639bcc88327f5f121e32d5cc1baf1909",
+        "sha256_after": "b5578a78b873d695e92f0d3fa7d00d56639bcc88327f5f121e32d5cc1baf1909",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 13,
+          "mtime": 1796089285,
+          "mtime_ns": 811118000,
+          "ctime": 1796089285,
+          "ctime_ns": 813118000,
+          "nlink": 1,
+          "xattrs": {
+            "user.test": "68656c6c6f"
+          }
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 13,
+          "mtime": 1796089285,
+          "mtime_ns": 811118000,
+          "ctime": 1796089285,
+          "ctime_ns": 836118000,
+          "nlink": 1,
+          "xattrs": {
+            "user.test": "776f726c64"
+          }
+        },
+        "diff": null
+      }
+    ],
+    "packages": {
+      "adapter": "none",
+      "status": "skipped",
+      "detail": "no package database recognised (looked for dpkg status, apk installed, pacman local, rpm); package comparison skipped",
+      "added": [],
+      "removed": [],
+      "upgraded": [],
+      "notes": []
+    },
+    "services": {
+      "adapter": "none",
+      "status": "skipped",
+      "detail": "no systemd unit tree and no OpenRC runlevels found; service comparison skipped",
+      "enabled": [],
+      "disabled": []
+    },
+    "accounts": {
+      "status": "skipped",
+      "detail": "no parseable /etc/passwd; account comparison skipped",
+      "users_added": [],
+      "users_removed": [],
+      "users_modified": [],
+      "groups_added": [],
+      "groups_removed": [],
+      "groups_modified": [],
+      "id_ranges": [],
+      "notes": []
+    }
+  },
+  "notes": [
+    "exclude list: 34 rules from <builtin default>; 0 excluded entries skipped (tree boundaries, not recursive counts)"
+  ],
+  "warnings": []
+}

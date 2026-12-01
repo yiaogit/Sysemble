@@ -1,0 +1,55 @@
+{
+  "boot": {
+    "helper_to_ready_ms": 5247.7,
+    "helper_to_ssh_ms": 8509.8,
+    "helper_to_start_ms": 8516.7,
+    "ready_to_ssh_ms": 3262.1
+  },
+  "guest_clock_vs_host_ms": 1795436509211.2,
+  "guest_tools": "6.12.118+deb13-arm64\n4\n               total        used        free      shared  buff/cache   available\nMem:            1972         179        1775           0          82        1793\n/usr/bin/python3\n/usr/bin/systemd-run\n/usr/bin/sync\nsync-d-ok\n/dev/vda / ext4 rw,relatime 0 0\ninactive\n               Local time: Tue 2026-12-01 01:53:43 UTC\n           Universal time: Tue 2026-12-01 01:53:43 UTC\n                 RTC time: Tue 2026-12-01 01:53:44\n                Time zone: Etc/UTC (UTC, +0000)\nSystem clock synchronized: no\n              NTP service: n/a\n",
+  "pause": {
+    "at": 653513618,
+    "cmd": "pause",
+    "host_rtt_ms": 17.5,
+    "ms": 3,
+    "ok": true,
+    "state": "paused"
+  },
+  "resume": {
+    "at": 653514653,
+    "cmd": "resume",
+    "host_rtt_ms": 10.2,
+    "ms": 3,
+    "ok": true,
+    "pause_ms": 3,
+    "paused_ms": 1032,
+    "state": "running"
+  },
+  "run_rc": {
+    "ms": 758.9,
+    "rc": 0
+  },
+  "ssh_after_resume": "ok",
+  "state_after": {
+    "boot_id": "6A24A2E2-D529-4EFE-AF8B-ADDBBE1F3F3F",
+    "guest_ip": "192.168.64.250",
+    "pid": 36952,
+    "ready": true,
+    "serial_log": "/tmp/sysemble-spike-s6/state/preflight/logs/serial.log",
+    "shutdown_graceful": true,
+    "shutdown_ms": 749,
+    "ssh_port": 22,
+    "started_at": "2026-12-01T01:53:35Z",
+    "state": "stopped",
+    "stop_reason": "stdin-eof",
+    "teardown_state": "stopped"
+  },
+  "status_while_paused": {
+    "cmd": "status",
+    "host_rtt_ms": 14.8,
+    "ms": 0,
+    "ok": true,
+    "ready": true,
+    "state": "paused"
+  }
+}

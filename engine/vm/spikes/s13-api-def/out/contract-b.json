@@ -1,0 +1,125 @@
+{
+  "cases": [
+    {
+      "expected_failure": "name 违反模式，cpus 超出 1–8",
+      "failure": {
+        "client": {
+          "agent": "s13-spike",
+          "cli": "0.1.0",
+          "cwd": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s13-api-def",
+          "session": "default"
+        },
+        "id": "c1",
+        "method": "env.up",
+        "params": {
+          "cpus": 99,
+          "name": "Dev"
+        },
+        "v": 1
+      },
+      "method": "env.up",
+      "observed_errors": [
+        "/params/cpus: 99 is greater than the maximum of 8",
+        "/params/name: \"Dev\" does not match \"^[a-z][a-z0-9-]{0,31}$\""
+      ],
+      "success": {
+        "client": {
+          "agent": "s13-spike",
+          "cli": "0.1.0",
+          "cwd": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s13-api-def",
+          "session": "default"
+        },
+        "id": "c1",
+        "method": "env.up",
+        "params": {
+          "name": "dev"
+        },
+        "v": 1
+      }
+    },
+    {
+      "expected_failure": "env_vars 的键以数字开头",
+      "failure": {
+        "client": {
+          "agent": "s13-spike",
+          "cli": "0.1.0",
+          "cwd": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s13-api-def",
+          "session": "default"
+        },
+        "id": "c1",
+        "method": "env.exec",
+        "params": {
+          "argv": [
+            "true"
+          ],
+          "env": "dev",
+          "env_vars": {
+            "1BAD": "x"
+          }
+        },
+        "v": 1
+      },
+      "method": "env.exec",
+      "observed_errors": [
+        "/params/env_vars: \"1BAD\" does not match \"^[A-Za-z_][A-Za-z0-9_]*$\""
+      ],
+      "success": {
+        "client": {
+          "agent": "s13-spike",
+          "cli": "0.1.0",
+          "cwd": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s13-api-def",
+          "session": "default"
+        },
+        "id": "c1",
+        "method": "env.exec",
+        "params": {
+          "argv": [
+            "make",
+            "test"
+          ],
+          "env": "dev"
+        },
+        "v": 1
+      }
+    },
+    {
+      "expected_failure": "timeout_s 应为整数",
+      "failure": {
+        "client": {
+          "agent": "s13-spike",
+          "cli": "0.1.0",
+          "cwd": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s13-api-def",
+          "session": "default"
+        },
+        "id": "c1",
+        "method": "job.wait",
+        "params": {
+          "job": "job-1",
+          "timeout_s": "soon"
+        },
+        "v": 1
+      },
+      "method": "job.wait",
+      "observed_errors": [
+        "/params/timeout_s: \"soon\" is not of type \"integer\""
+      ],
+      "success": {
+        "client": {
+          "agent": "s13-spike",
+          "cli": "0.1.0",
+          "cwd": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s13-api-def",
+          "session": "default"
+        },
+        "id": "c1",
+        "method": "job.wait",
+        "params": {
+          "job": "job-1"
+        },
+        "v": 1
+      }
+    }
+  ],
+  "checked": true,
+  "generated_by": "0.1.0",
+  "version": 1
+}

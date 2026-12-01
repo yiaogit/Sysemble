@@ -1,0 +1,210 @@
+{
+  "schema": 1,
+  "tool": "s9diff",
+  "version": "0.1.0",
+  "generated_at": 1796089359,
+  "before": "/mnt/before",
+  "after": "/mnt/after",
+  "options": {
+    "hash_all": false,
+    "exclude_source": "<builtin default>",
+    "exclude_rules": 34,
+    "content_max_bytes": 65536,
+    "max_diff_lines": 60
+  },
+  "environment": {
+    "arch": "aarch64",
+    "os": "linux",
+    "hash": "sha256",
+    "mounts_read_only": true
+  },
+  "summary": {
+    "unchanged_entries": 20,
+    "entries_before": 25,
+    "entries_after": 26,
+    "files_added": 1,
+    "files_removed": 1,
+    "files_modified_content": 0,
+    "files_modified_metadata_only": 1,
+    "type_changes": 0,
+    "digests_computed": 8,
+    "digest_bytes": 239,
+    "packages_added": 0,
+    "packages_removed": 0,
+    "packages_upgraded": 0,
+    "package_files_folded": 0,
+    "services_enabled": 0,
+    "services_disabled": 0,
+    "users_added": 1,
+    "users_removed": 0,
+    "groups_added": 1,
+    "excluded_paths_skipped": 10,
+    "warnings": 0
+  },
+  "timings_ms": {
+    "total": 3.484,
+    "scan_before": 2.704,
+    "scan_after": 2.647,
+    "compare_metadata": 0.006,
+    "digest": 0.394,
+    "package_db": 0.008,
+    "services": 0.009,
+    "accounts": 0.024,
+    "content_diff": 0.245
+  },
+  "changes": {
+    "files": [
+      {
+        "path": "/etc/hostname",
+        "change": "modified",
+        "reasons": [
+          "mode"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": "ctime",
+        "sha256_before": "d9ba01ca22a2e217ee6a7dd7329d57fd375507abeb6a9aaebc8c1e58c858614a",
+        "sha256_after": "d9ba01ca22a2e217ee6a7dd7329d57fd375507abeb6a9aaebc8c1e58c858614a",
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 8,
+          "mtime": 1796089285,
+          "mtime_ns": 786118000,
+          "ctime": 1796089285,
+          "ctime_ns": 786118000,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0640",
+          "uid": 0,
+          "gid": 0,
+          "size": 8,
+          "mtime": 1796089285,
+          "mtime_ns": 786118000,
+          "ctime": 1796089285,
+          "ctime_ns": 799118000,
+          "nlink": 1
+        },
+        "diff": null
+      },
+      {
+        "path": "/etc/sysemble-min.conf",
+        "change": "added",
+        "reasons": [
+          "added"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": null,
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 15,
+          "mtime": 1796089285,
+          "mtime_ns": 799118000,
+          "ctime": 1796089285,
+          "ctime_ns": 799118000,
+          "nlink": 1
+        },
+        "diff": {
+          "lines": [
+            {
+              "op": "+",
+              "text": "minimal change"
+            }
+          ],
+          "omitted_lines": 0,
+          "truncated": false
+        }
+      },
+      {
+        "path": "/root/hello.txt",
+        "change": "removed",
+        "reasons": [
+          "removed"
+        ],
+        "kind": "file",
+        "content_changed": false,
+        "trigger": null,
+        "sha256_before": null,
+        "sha256_after": null,
+        "hardlinks": [],
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 0,
+          "gid": 0,
+          "size": 19,
+          "mtime": 1796089285,
+          "mtime_ns": 787118000,
+          "ctime": 1796089285,
+          "ctime_ns": 787118000,
+          "nlink": 1
+        },
+        "after": null,
+        "diff": null
+      }
+    ],
+    "packages": {
+      "adapter": "none",
+      "status": "skipped",
+      "detail": "no package database recognised (looked for dpkg status, apk installed, pacman local, rpm); package comparison skipped",
+      "added": [],
+      "removed": [],
+      "upgraded": [],
+      "notes": []
+    },
+    "services": {
+      "adapter": "none",
+      "status": "skipped",
+      "detail": "no systemd unit tree and no OpenRC runlevels found; service comparison skipped",
+      "enabled": [],
+      "disabled": []
+    },
+    "accounts": {
+      "status": "ok",
+      "detail": "2 users, 2 groups compared",
+      "users_added": [
+        {
+          "name": "s9user",
+          "uid": "1500",
+          "gid": "1500",
+          "home": "/home/s9user",
+          "shell": "/bin/sh"
+        }
+      ],
+      "users_removed": [],
+      "users_modified": [],
+      "groups_added": [
+        {
+          "name": "s9user",
+          "gid": "1500",
+          "members": ""
+        }
+      ],
+      "groups_removed": [],
+      "groups_modified": [],
+      "id_ranges": [],
+      "notes": [
+        "password hashes are compared but never included in the output"
+      ]
+    }
+  },
+  "notes": [
+    "exclude list: 34 rules from <builtin default>; 10 excluded entries skipped (tree boundaries, not recursive counts)",
+    "3 account files suppressed from the file category (reported as account changes)",
+    "content diffs generated for 1 text files under /etc, /usr/local/etc or /boot (max 65536 bytes each)"
+  ],
+  "warnings": []
+}

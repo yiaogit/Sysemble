@@ -1,0 +1,67 @@
+boot {'helper_to_ready_ms': 4262.9, 'helper_to_ssh_ms': 7520.3, 'helper_to_start_ms': 7526.1, 'ready_to_ssh_ms': 3257.4} ssh baseline {'max': 85.1, 'median': 83.0, 'min': 81.8, 'n': 3}
+
+== freeze n=5
+  freeze_ms              196.5/229.0/265.8
+  pause_ms               2.0/3/3.0
+  clone_ms               2.5/2.9/4.0
+  resume_ms              3.0/3/3.0
+  paused_ms              12.0/14/15.0
+  unresponsive_ms        18.9/28.8/30.2
+  frozen_total_ms        2089.6/2095.9/2102.0
+  resume_to_thaw_ms      2062.1/2066.5/2083.1
+   rep 1 fsck 0 replay False after_rc 0 | seq 119 pre 112 freeze_count 119 post 139 | after False
+   rep 2 fsck 0 replay False after_rc 0 | seq 1457 pre 1414 freeze_count 1457 post 1479 | after False
+   rep 3 fsck 0 replay False after_rc 0 | seq 2798 pre 2754 freeze_count 2798 post 2819 | after False
+   rep 4 fsck 0 replay False after_rc 0 | seq 4187 pre 4146 freeze_count 4187 post 4210 | after False
+   rep 5 fsck 0 replay False after_rc 0 | seq 5621 pre 5579 freeze_count 5621 post 5640 | after False
+
+== sync n=5
+  freeze_ms              93.2/125.1/152.4
+  pause_ms               2.0/3/3.0
+  clone_ms               2.6/2.8/3.2
+  resume_ms              2.0/3/3.0
+  paused_ms              13.0/14/16.0
+  unresponsive_ms        21.2/24.3/31.9
+   rep 1 fsck 4 replay True after_rc 0 | seq 768 pre 748 freeze_count None post 779 | after True
+   rep 2 fsck 4 replay True after_rc 0 | seq 2093 pre 2088 freeze_count None post 2104 | after True
+   rep 3 fsck 4 replay True after_rc 0 | seq 3470 pre 3448 freeze_count None post 3479 | after True
+   rep 4 fsck 4 replay True after_rc 0 | seq 4871 pre 4850 freeze_count None post 4879 | after True
+   rep 5 fsck 4 replay True after_rc 0 | seq 6295 pre 6277 freeze_count None post 6304 | after True
+
+== fsfreeze n=2
+  freeze_ms              150.1/182.7/215.3
+  pause_ms               2.0/2.5/3.0
+  clone_ms               3.2/3.3/3.4
+  resume_ms              2.0/2.5/3.0
+  paused_ms              12.0/13.0/14.0
+  unresponsive_ms        26.5/26.9/27.2
+  frozen_total_ms        6086.7/6091.9/6097.0
+  resume_to_thaw_ms      6060.3/6065.0/6069.7
+   rep 1 fsck 0 replay False after_rc 0 | seq 6990 pre 6969 freeze_count None post 7011 | after True
+   rep 2 fsck 0 replay False after_rc 0 | seq 7684 pre 7663 freeze_count None post 7703 | after True
+
+== systemd-run rows
+   {'rep': 1, 'freeze_ms': 192.5, 'paused_ms': 15, 'unresponsive_ms': 25.1, 'thawed_seen': True, 'resume_to_thaw_ms': 0.0, 'error': None}
+   {'rep': 2, 'freeze_ms': None, 'paused_ms': None, 'unresponsive_ms': None, 'thawed_seen': None, 'resume_to_thaw_ms': None, 'error': 'could not freeze:  []'}
+
+== shutdown
+  shutdown_ms      741.8/818.0/1027.3
+  clone_ms         2.3/2.4/3.0
+  boot_ms          7398.0/7508.7/8450.0
+  total_ms         8431.7/8764.1/9417.2
+  rows: [(1, 818.0, 7460.5, 8502.5, 0), (2, 833.0, 8017.5, 9069.3, 0), (3, 741.8, 8450.0, 9417.2, 0), (4, 807.3, 7398.0, 8431.7, 0), (5, 1027.3, 7508.7, 8764.1, 0)]
+
+== restore {'restore_ms': 7807.9, 'n_restored': 119, 'checkpoint_count_at_freeze': 119, 'after_ckpt_present': 'no', 'before_ckpt_present': 'yes', 'n_before_restore': 13296}
+== ssh pause {'gaps_ms': [1007.4, 4031.3, 1011.9, 1013.2, 1010.8, 1009.1, 1007.7], 'lines': 8, 'max_gap_ms': 4031.3, 'pause_ms': 3, 'pause_s': 3.0, 'resume_ms': 2, 'ssh_rc': 0, 'survived': True}
+== clock {'guest_minus_host_30s_ms': -32984.3, 'guest_minus_host_5s_ms': -32984.8, 'guest_minus_host_after_ms': -32984.6, 'guest_minus_host_before_ms': -2978.3, 'ntp': 'inactive\nno', 'pause_ms': 3, 'pause_s': 30.0, 'resume_ms': 3}
+
+== S10
+  h1 normal  N 20 exit_ms 747.7 graceful True reported 742 serial {'acpi': False, 'power_down': True, 'reached_poweroff': True, 'ssh_stopped': True, 'stopping_units': True, 'systemd_shutdown': True}
+  h2 normal  N 20 exit_ms 788.0 graceful True reported 771 serial {'acpi': False, 'power_down': True, 'reached_poweroff': True, 'ssh_stopped': True, 'stopping_units': True, 'systemd_shutdown': True}
+  i1 kill9  N 20 exit_ms 771.9 graceful True reported 751 serial {'acpi': False, 'power_down': True, 'reached_poweroff': True, 'ssh_stopped': True, 'stopping_units': True, 'systemd_shutdown': True}
+  j1 normal stuck N 20 exit_ms 20226.9 graceful False reported 20209 serial {'acpi': False, 'power_down': False, 'reached_poweroff': False, 'ssh_stopped': True, 'stopping_units': True, 'systemd_shutdown': False}
+  k: {'helper_pid': 47115, 'helper_gone_ms': 0.0, 'ssh_unreachable_after_kill': True, 'restart_error': None}
+  k state_after_kill: {'state': 'running', 'pid': 47115, 'boot_id': '5B2DE855-7B4C-48F1-BA40-A95533DB37A6'}
+  k disk: {'first_rc': 0, 'preen_rc': 1, 'after_rc': 0}
+  k restart boot: {'helper_to_ready_ms': 5034.7, 'helper_to_ssh_ms': 8298.5, 'helper_to_start_ms': 8301.7, 'ready_to_ssh_ms': 3263.8}
+  disks after shutdown: {'h1': {'first_rc': 0, 'needed_recovery': False, 'preen_rc': 0, 'after_rc': 0}, 'h2': {'first_rc': 0, 'needed_recovery': False, 'preen_rc': 0, 'after_rc': 0}, 'i1': {'first_rc': 0, 'needed_recovery': False, 'preen_rc': 0, 'after_rc': 0}, 'j1': {'first_rc': 0, 'needed_recovery': True, 'preen_rc': 1, 'after_rc': 0}}

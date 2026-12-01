@@ -1,0 +1,3 @@
+INVALID 1 处：
+  /params: Additional properties are not allowed ('colour' was unexpected)
+exit=1

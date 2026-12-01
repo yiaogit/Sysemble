@@ -1,0 +1,3 @@
+INVALID 1 处：
+  /params/env_vars: "1BAD" does not match "^[A-Za-z_][A-Za-z0-9_]*$"
+exit=1

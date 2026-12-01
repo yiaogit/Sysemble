@@ -1,0 +1,23 @@
+[03:08:37] freeze rep 1: clone=3.2ms unresponsive=30.0ms fsck=0 replay=False seq=119/119 after=False
+[03:08:41] sync rep 1: clone=2.8ms unresponsive=23.6ms fsck=4 replay=True seq=768/? after=True
+[03:08:46] freeze rep 2: clone=2.6ms unresponsive=30.2ms fsck=0 replay=False seq=1457/1457 after=False
+[03:08:50] sync rep 2: clone=2.6ms unresponsive=21.2ms fsck=4 replay=True seq=2093/? after=True
+[03:08:55] freeze rep 3: clone=2.9ms unresponsive=23.1ms fsck=0 replay=False seq=2798/2798 after=False
+[03:08:59] sync rep 3: clone=3.0ms unresponsive=31.9ms fsck=4 replay=True seq=3470/? after=True
+[03:09:04] freeze rep 4: clone=2.5ms unresponsive=18.9ms fsck=0 replay=False seq=4187/4187 after=False
+[03:09:08] sync rep 4: clone=2.6ms unresponsive=28.2ms fsck=4 replay=True seq=4871/? after=True
+[03:09:14] freeze rep 5: clone=4.0ms unresponsive=28.8ms fsck=0 replay=False seq=5621/5621 after=False
+[03:09:18] sync rep 5: clone=3.2ms unresponsive=24.3ms fsck=4 replay=True seq=6295/? after=True
+[03:09:27] fsfreeze rep 1: frozen=6086.7ms thawed=True fsck=0
+[03:09:36] fsfreeze rep 2: frozen=6097.0ms thawed=True fsck=0
+[03:09:39] systemd-run rep 1: thawed=True resume_to_thaw=0.0ms
+[03:09:40] systemd-run rep 2 FAILED: could not freeze:  []
+[03:09:51] ssh during pause: {'pause_s': 3.0, 'pause_ms': 3, 'resume_ms': 2, 'lines': 8, 'ssh_rc': 0, 'max_gap_ms': 4031.3, 'gaps_ms': [1007.4, 4031.3, 1011.9, 1013.2, 1010.8, 1009.1, 1007.7], 'survived': True}
+[03:10:52] clock: {'pause_s': 30.0, 'pause_ms': 3, 'resume_ms': 3, 'guest_minus_host_before_ms': -2978.3, 'guest_minus_host_after_ms': -32984.6, 'guest_minus_host_5s_ms': -32984.8, 'guest_minus_host_30s_ms': -32984.3, 'ntp': 'inactive\nno'}
+[03:11:03] shutdown rep 1: shutdown=818.0ms boot=7460.5ms total=8502.5ms fsck=0
+[03:11:15] shutdown rep 2: shutdown=833.0ms boot=8017.5ms total=9069.3ms fsck=0
+[03:11:28] shutdown rep 3: shutdown=741.8ms boot=8450.0ms total=9417.2ms fsck=0
+[03:11:39] shutdown rep 4: shutdown=807.3ms boot=7398.0ms total=8431.7ms fsck=0
+[03:11:51] shutdown rep 5: shutdown=1027.3ms boot=7508.7ms total=8764.1ms fsck=0
+[03:12:08] restore: 7807.9ms, seq 119 after=no
+[03:12:09] saved /tmp/sysemble-spike-s6/results/s6.json

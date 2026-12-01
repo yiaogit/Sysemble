@@ -1,0 +1,25 @@
+创建并启动一个工位。
+
+幂等：同名工位已存在时直接返回它当前的状态，不重复创建。repo 给出时挂载到工位的 /workspace。
+
+Usage: s13-a env up [OPTIONS] --name <NAME>
+
+Options:
+      --cpus <CPUS>
+          vCPU 数（1–8；默认 4）
+          
+          [default: 4]
+
+      --memory-mb <MEMORY_MB>
+          内存，单位 MiB（2048–16384；默认 4096）
+          
+          [default: 4096]
+
+      --name <NAME>
+          工位名：小写字母开头，只含小写字母、数字和连字符，最长 32 个字符（匹配 `^[a-z][a-z0-9-]{0,31}$`）
+
+      --repo <REPO>
+          可选：挂载进工位的仓库路径（宿主路径）
+
+  -h, --help
+          Print help (see a summary with '-h')

@@ -1,0 +1,2 @@
+{"v":1,"id":"c1","method":"env.exec","params":{"env":"dev","argv":["true"],"env_vars":{"1BAD":"x"}},
+ "client":{"cli":"0.1.0","session":"default","agent":"s13-spike","cwd":"/tmp"}}

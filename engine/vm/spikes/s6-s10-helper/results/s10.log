@@ -1,0 +1,10 @@
+[03:12:19] S10 case h1 (normal, stuck=False, N=20)
+[03:12:25]   helper gone=True after 747.7ms; graceful=True state=stopped
+[03:12:25] S10 case h2 (normal, stuck=False, N=20)
+[03:12:31]   helper gone=True after 788.0ms; graceful=True state=stopped
+[03:12:31] S10 case i1 (kill9, stuck=False, N=20)
+[03:12:36]   helper gone=True after 771.9ms; graceful=True state=stopped
+[03:12:36] S10 case j1 (normal, stuck=True, N=20)
+[03:13:02]   helper gone=True after 20226.9ms; graceful=False state=stopped
+[03:13:07] S10 case k (kill -9 the helper)
+[03:14:41] saved /tmp/sysemble-spike-s6/results/s10.json

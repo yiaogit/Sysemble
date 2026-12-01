@@ -1,0 +1,30 @@
+s9diff /mnt/before -> /mnt/after
+files: +1 -1 ~2 (content 1, metadata/type 1)   unchanged 22200 / 22231
+packages: dpkg ok (+1 -0 ^0)   services: systemd ok (+1 -0)   accounts: ok (+1 users, +1 groups)
+timings: total 214.8 ms = scan 128.6+192.6, compare 0.5, digest 3.9, pkg 17.4, svc 0.1, acct 0.1, content 0.1
+
+package changes:
+  + tree 2.2.1-1 (dpkg, 15 list entries, 7 folded)
+service changes:
+  + getty.target: getty@tty2.service (systemd)
+account changes:
+  + user s9user (uid 1500, gid 1500, shell /bin/bash)
+  + group s9user (gid 1500)
+  + subuid s9user 100000:65536
+  + subgid s9user 100000:65536
+file changes:
+  - /etc/debian_version (5 B)
+  ~ /etc/hostname [mode] (file)
+  ~ /etc/ssh/sshd_config [size,mtime,content] (file)
+        #	PermitTTY no
+        #	ForceCommand cvs server
+      + 
+      + PermitRootLogin no
+  + /etc/sysemble-test.conf (15 B)
+notes:
+  - exclude list: 34 rules from <builtin default>; 28 excluded entries skipped (tree boundaries, not recursive counts)
+  - 7 file changes folded into 1 package changes; files owned by changed packages are not repeated in the file category
+  - 7 package-database state files suppressed from the file category (already represented by package changes)
+  - 1 service enablement links suppressed from the file category (reported as service changes)
+  - 12 account files suppressed from the file category (reported as account changes)
+  - content diffs generated for 3 text files under /etc, /usr/local/etc or /boot (max 65536 bytes each)

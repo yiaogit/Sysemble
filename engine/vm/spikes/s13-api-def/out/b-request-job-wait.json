@@ -1,0 +1,15 @@
+{
+  "client": {
+    "agent": "s13-spike",
+    "cli": "0.1.0",
+    "cwd": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s13-api-def",
+    "session": "default"
+  },
+  "id": "c1",
+  "method": "job.wait",
+  "params": {
+    "job": "job-1",
+    "timeout_s": 60
+  },
+  "v": 1
+}

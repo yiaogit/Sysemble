@@ -1,0 +1,60 @@
+# Default exclusion list for s9diff (data, not code).
+#
+# Paths are absolute inside the mounted checkpoint. `*` does not cross `/`,
+# `**` does, `?` matches one byte. A line ending in `/**` excludes the
+# directory itself and everything below it.
+#
+# Rule of thumb: exclude only what is re-created at every boot or is a cache.
+# Never exclude package databases, account files, or anything holding state a
+# user or an agent could intentionally change.
+
+# Pseudo filesystems: if an image contains them, they are not guest state.
+/proc/**
+/sys/**
+/dev/**
+
+# Runtime state, re-created at boot.
+/run/**
+/var/run/**
+/tmp/**
+/var/tmp/**
+
+# Logs and journals.
+/var/log/**
+
+# Caches (re-fetchable, not configuration).
+/etc/ld.so.cache
+/var/cache/**
+/root/.cache/**
+/home/*/.cache/**
+
+# systemd first-boot / per-boot identity and timers.
+/etc/machine-id
+/var/lib/dbus/machine-id
+/var/lib/systemd/random-seed
+/var/lib/systemd/clock
+/var/lib/systemd/timers/**
+/var/lib/systemd/catalog/database
+/etc/resolv.conf
+
+# Package-manager caches and indexes: the package database itself stays
+# visible (and is handled by the package adapter).
+/var/lib/apt/lists/**
+/var/cache/apt/**
+/var/cache/debconf/**
+/var/cache/apk/**
+/var/cache/pacman/**
+/var/cache/dnf/**
+
+# Shell history.
+/root/.bash_history
+/root/.zsh_history
+/root/.python_history
+/home/*/.bash_history
+/home/*/.zsh_history
+
+# Cloud-init / DHCP / NetworkManager runtime state.
+/var/lib/cloud/**
+/var/lib/dhcp/**
+/var/lib/NetworkManager/**
+/var/lib/private/systemd/journal-*/**
