@@ -9,7 +9,14 @@
 #   <out>/disk.img           raw ext4, 12 GiB sparse, label sysemble-engine
 #   <out>/vmlinuz            guest kernel (arm64 Image)
 #   <out>/initrd.img         guest initramfs
-#   <out>/sysemble-vm.json   manifest (schema 1)
+#   <out>/sysemble-vm.json   manifest (schema 1; v3 adds the dev/env section)
+#
+# v3 (P2-a1, slimmed by M0-1) adds the env-mode guest: openssh-server, git and
+# sudo, sysemble-bootstrap.service (oneshot, env mode only), the ssh.service env
+# condition and no SSH host keys (they are generated on first boot). There is
+# deliberately no language toolchain (no build-essential/rustc/cargo): the env
+# guest is an SSH target, not a compiler box. Build mode (sysemble-vm-agent) is
+# unchanged.
 #
 #   in-container-build.sh --out <dir> [--ref <name>] [--rootfs-dir <dir>]
 #
@@ -44,8 +51,19 @@ DISK_LABEL="sysemble-engine"
 # guest script can load and run the amd64 engine image through Rosetta without
 # an apt install at build time. The engine image itself is NOT in the disk (the
 # helper shares engine-image.tar read-only at /engine).
-GUEST_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs,podman,binfmt-support,file"
+#
+# P2-a1 v3: openssh-server and git give the env-mode guest sshd and a VCS
+# client; sudo (M0-1) gives the env user passwordless sudo through the
+# bootstrap's /etc/sudoers.d/90-sysemble. The v3-preview toolchain packages
+# (build-essential, rustc, cargo) are deliberately gone: M0-1 C2 forbids any
+# language toolchain in the base image. iproute2 (ip/ss), procps (pgrep) and
+# util-linux (mountpoint) are already in the frozen list above.
+GUEST_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs,podman,binfmt-support,file,openssh-server,git,sudo"
 AGENT_UNIT="sysemble-vm-agent.service"
+BOOTSTRAP_UNIT="sysemble-bootstrap.service"
+BOOTSTRAP_SCRIPT="sysemble-bootstrap"
+SSH_SERVICE_DROPIN="ssh-service-sysemble.conf"
+WORKDIR_PROFILE="sysemble-workdir.sh"
 
 OUT=""
 REF=""
@@ -165,6 +183,14 @@ validate() {
     die "guest agent not found: $GUEST_DIR/sysemble-vm-agent"
   [ -f "$GUEST_DIR/$AGENT_UNIT" ] ||
     die "guest unit not found: $GUEST_DIR/$AGENT_UNIT"
+  [ -f "$GUEST_DIR/$BOOTSTRAP_SCRIPT" ] ||
+    die "env bootstrap not found: $GUEST_DIR/$BOOTSTRAP_SCRIPT"
+  [ -f "$GUEST_DIR/$BOOTSTRAP_UNIT" ] ||
+    die "env bootstrap unit not found: $GUEST_DIR/$BOOTSTRAP_UNIT"
+  [ -f "$GUEST_DIR/$SSH_SERVICE_DROPIN" ] ||
+    die "ssh.service drop-in not found: $GUEST_DIR/$SSH_SERVICE_DROPIN"
+  [ -f "$GUEST_DIR/$WORKDIR_PROFILE" ] ||
+    die "login workdir profile not found: $GUEST_DIR/$WORKDIR_PROFILE"
   [ -f "$GUEST_DIR/virtiofs.conf" ] ||
     die "modules-load drop-in not found: $GUEST_DIR/virtiofs.conf"
   [ -f "$GUEST_DIR/20-wired.network" ] ||
@@ -231,13 +257,25 @@ prepare_rootfs() {
 }
 
 copy_guest_files() {
-  log "stage 2/5: installing the guest agent, unit, modules-load and network files"
+  log "stage 2/5: installing the guest agent, env bootstrap, units, modules-load, network and login-profile files"
   install -D -m 0755 "$GUEST_DIR/sysemble-vm-agent" \
     "$ROOTFS_DIR/usr/local/sbin/sysemble-vm-agent" ||
     die "cannot install the guest agent"
   install -D -m 0644 "$GUEST_DIR/$AGENT_UNIT" \
     "$ROOTFS_DIR/etc/systemd/system/$AGENT_UNIT" ||
     die "cannot install $AGENT_UNIT"
+  install -D -m 0755 "$GUEST_DIR/$BOOTSTRAP_SCRIPT" \
+    "$ROOTFS_DIR/usr/local/sbin/$BOOTSTRAP_SCRIPT" ||
+    die "cannot install the env bootstrap"
+  install -D -m 0644 "$GUEST_DIR/$BOOTSTRAP_UNIT" \
+    "$ROOTFS_DIR/etc/systemd/system/$BOOTSTRAP_UNIT" ||
+    die "cannot install $BOOTSTRAP_UNIT"
+  install -D -m 0644 "$GUEST_DIR/$SSH_SERVICE_DROPIN" \
+    "$ROOTFS_DIR/etc/systemd/system/ssh.service.d/sysemble-env.conf" ||
+    die "cannot install the ssh.service drop-in"
+  install -D -m 0644 "$GUEST_DIR/$WORKDIR_PROFILE" \
+    "$ROOTFS_DIR/etc/profile.d/$WORKDIR_PROFILE" ||
+    die "cannot install /etc/profile.d/$WORKDIR_PROFILE"
   install -D -m 0644 "$GUEST_DIR/virtiofs.conf" \
     "$ROOTFS_DIR/etc/modules-load.d/virtiofs.conf" ||
     die "cannot install the virtiofs modules-load drop-in"
@@ -249,13 +287,28 @@ copy_guest_files() {
 configure_guest() {
   log "stage 3/5: enabling units and configuring DNS/hostname"
   if ! systemctl --root="$ROOTFS_DIR" enable \
-    "$AGENT_UNIT" systemd-networkd.service systemd-resolved.service; then
+    "$AGENT_UNIT" "$BOOTSTRAP_UNIT" systemd-networkd.service systemd-resolved.service; then
     die "systemctl --root could not enable the guest units"
   fi
   # Optional but very useful when debugging boot from the virtio console: a
   # login prompt on hvc0. It does not affect the job protocol.
   systemctl --root="$ROOTFS_DIR" enable serial-getty@hvc0.service ||
     die "systemctl --root could not enable serial-getty@hvc0.service"
+
+  # P2-a1 v3: sshd must not start in build mode and must not be socket
+  # activated in env mode (the bootstrap starts ssh.service itself after the
+  # config and host keys exist). Masking ssh.socket makes that deterministic;
+  # ssh.service is not enabled, only the bootstrap starts it in env mode.
+  systemctl --root="$ROOTFS_DIR" mask ssh.socket ||
+    die "systemctl --root could not mask ssh.socket"
+  systemctl --root="$ROOTFS_DIR" disable ssh.service >/dev/null 2>&1 || true
+
+  # The image must not ship SSH host keys: every clone would otherwise share
+  # the same host key. openssh-server's postinst may have generated them, so
+  # delete them explicitly; sysemble-bootstrap runs `ssh-keygen -A` on first
+  # boot and the generated keys stay on the clone's disk.
+  rm -f "$ROOTFS_DIR"/etc/ssh/ssh_host_* ||
+    die "cannot remove the pre-generated SSH host keys"
 
   # systemd-resolved owns DNS at boot; DHCP from systemd-networkd feeds it.
   # Keep a copy of whatever mmdebstrap left behind and point resolv.conf at the
@@ -268,6 +321,7 @@ configure_guest() {
   rm -f "$resolv" || die "cannot replace $resolv"
   ln -s ../run/systemd/resolve/stub-resolv.conf "$resolv" ||
     die "cannot symlink $resolv to the resolved stub"
+
   mkdir -p "$ROOTFS_DIR/etc/systemd/resolved.conf.d" ||
     die "cannot create resolved.conf.d"
   cat >"$ROOTFS_DIR/etc/systemd/resolved.conf.d/10-sysemble-fallback.conf" <<'EOF'
@@ -302,6 +356,18 @@ disk_cat() {
 
 disk_stat() {
   debugfs -R "stat $1" "$OUT/disk.img" 2>/dev/null
+}
+
+disk_ls() {
+  debugfs -R "ls -l $1" "$OUT/disk.img" 2>/dev/null
+}
+
+# True when <path> does not exist in the image (debugfs prints nothing for a
+# missing inode: the lookup error goes to stderr and is discarded).
+disk_absent() {
+  local value=""
+  value=$(disk_stat "$1") || true
+  [ -z "$value" ]
 }
 
 # Read the image back through ext4 so the manifest describes a disk that really
@@ -365,6 +431,100 @@ verify_disk() {
   case "$value" in
     *"stub-resolv.conf"*) log "diskcheck: OK /etc/resolv.conf points at the resolved stub" ;;
     *) die "diskcheck failed: /etc/resolv.conf is not the resolved stub symlink" ;;
+  esac
+
+  # ---- P2-a1 v3: env mode (bootstrap + sshd + env user) --------------------
+  value=$(disk_cat /usr/local/sbin/sysemble-bootstrap) || true
+  case "$value" in
+    *"sysemble-bootstrap:"*) log "diskcheck: OK /usr/local/sbin/sysemble-bootstrap" ;;
+    *) die "diskcheck failed: the env bootstrap is missing from $OUT/disk.img" ;;
+  esac
+
+  value=$(disk_stat "/etc/systemd/system/multi-user.target.wants/$BOOTSTRAP_UNIT") || true
+  case "$value" in
+    *"$BOOTSTRAP_UNIT"*) log "diskcheck: OK $BOOTSTRAP_UNIT is enabled" ;;
+    *) die "diskcheck failed: $BOOTSTRAP_UNIT is not enabled in $OUT/disk.img" ;;
+  esac
+
+  value=$(disk_cat "/etc/systemd/system/$BOOTSTRAP_UNIT") || true
+  case "$value" in
+    *"ConditionKernelCommandLine=sysemble.mode=env"*)
+      log "diskcheck: OK $BOOTSTRAP_UNIT runs only with sysemble.mode=env" ;;
+    *) die "diskcheck failed: $BOOTSTRAP_UNIT is missing ConditionKernelCommandLine=sysemble.mode=env" ;;
+  esac
+
+  value=$(disk_cat "/etc/systemd/system/$AGENT_UNIT") || true
+  case "$value" in
+    *"ConditionKernelCommandLine=!sysemble.mode=env"*)
+      log "diskcheck: OK $AGENT_UNIT is skipped in env mode" ;;
+    *) die "diskcheck failed: $AGENT_UNIT is missing ConditionKernelCommandLine=!sysemble.mode=env" ;;
+  esac
+
+  value=$(disk_cat /etc/systemd/system/ssh.service.d/sysemble-env.conf) || true
+  case "$value" in
+    *"ConditionKernelCommandLine=sysemble.mode=env"*)
+      log "diskcheck: OK ssh.service starts only in env mode" ;;
+    *) die "diskcheck failed: the ssh.service env condition drop-in is missing" ;;
+  esac
+
+  # v3 must ship no SSH host keys (every clone would share the same key).
+  value=$(disk_ls /etc/ssh) || true
+  case "$value" in
+    "")
+      die "diskcheck failed: cannot list /etc/ssh in $OUT/disk.img" ;;
+    *ssh_host_*)
+      die "diskcheck failed: /etc/ssh contains ssh_host_* host keys (they must be generated on first boot)" ;;
+    *) log "diskcheck: OK /etc/ssh ships no ssh_host_* keys" ;;
+  esac
+
+  value=$(disk_stat /usr/sbin/sshd) || true
+  case "$value" in
+    *"Type: regular"*) log "diskcheck: OK /usr/sbin/sshd (openssh-server is preinstalled)" ;;
+    *) die "diskcheck failed: /usr/sbin/sshd is missing from $OUT/disk.img" ;;
+  esac
+
+  # ---- M0-1: slim env base (git/sshd/sudo in, no compiler toolchain) -------
+  value=$(disk_stat /usr/bin/git) || true
+  case "$value" in
+    *"Type: regular"*) log "diskcheck: OK /usr/bin/git (git is preinstalled)" ;;
+    *) die "diskcheck failed: /usr/bin/git is missing from $OUT/disk.img" ;;
+  esac
+
+  value=$(disk_stat /usr/bin/sudo) || true
+  case "$value" in
+    *"Type: regular"*) log "diskcheck: OK /usr/bin/sudo (sudo is preinstalled)" ;;
+    *) die "diskcheck failed: /usr/bin/sudo is missing from $OUT/disk.img" ;;
+  esac
+
+  value=$(disk_stat /usr/sbin/visudo) || true
+  case "$value" in
+    *"Type: regular"*) log "diskcheck: OK /usr/sbin/visudo (sudo is preinstalled)" ;;
+    *) die "diskcheck failed: /usr/sbin/visudo is missing from $OUT/disk.img" ;;
+  esac
+
+  # The contract removes the language toolchain from the base image: no rustc,
+  # cargo or C compiler may sneak back in through a dependency.
+  local tool=""
+  for tool in rustc cargo cc gcc; do
+    if disk_absent "/usr/bin/$tool"; then
+      log "diskcheck: OK /usr/bin/$tool is not installed"
+    else
+      die "diskcheck failed: /usr/bin/$tool must not be in $OUT/disk.img (M0-1 slim base)"
+    fi
+  done
+
+  # ---- M0-1 C4: interactive login directory --------------------------------
+  value=$(disk_cat "/etc/profile.d/$WORKDIR_PROFILE") || true
+  case "$value" in
+    *"mountpoint -q /work"*)
+      log "diskcheck: OK /etc/profile.d/$WORKDIR_PROFILE" ;;
+    *) die "diskcheck failed: /etc/profile.d/$WORKDIR_PROFILE is missing from $OUT/disk.img" ;;
+  esac
+
+  value=$(disk_stat "/etc/profile.d/$WORKDIR_PROFILE") || true
+  case "$value" in
+    *"Mode:"*"0644"*) log "diskcheck: OK /etc/profile.d/$WORKDIR_PROFILE is 0644" ;;
+    *) die "diskcheck failed: /etc/profile.d/$WORKDIR_PROFILE is not mode 0644" ;;
   esac
 }
 
@@ -452,6 +612,8 @@ write_manifest() {
   esac
   [ "$packages" -gt 0 ] || die "the guest dpkg database is empty"
 
+  # M0-1 C2: the base image has git, sshd and sudo; no language toolchain is
+  # measured or recorded anymore (dev.toolchain is gone from the manifest).
   mmdebstrap_line=$(mmdebstrap --version 2>&1) || mmdebstrap_line=""
   mmdebstrap_line=${mmdebstrap_line%%$'\n'*}
   mmdebstrap_version=${mmdebstrap_line##* }
@@ -517,6 +679,15 @@ manifest = {
         "engine_build": "engine/vm/guest/engine-build.sh",
         "build_mode": "engine-in-vm",
     },
+    "dev": {
+        "modes": ["env"],
+        "cmdline": "sysemble.mode=env",
+        "bootstrap_unit": "sysemble-bootstrap.service",
+        "repo_tag": "sysemble-repo",
+        "control_tag": "sysemble-control",
+        "ssh": {"port": 22, "user": "dev"},
+        "sudo": True,
+    },
     "engine": {
         "image": "sysemble-engine:0.1.0",
         "archive": "engine-image.tar",
@@ -549,6 +720,7 @@ print("vm-image:   initrd=%s" % initrd_sha[:12])
 print("vm-image:   disk=%s bytes, sha256=%s" % (disk_size, disk_sha[:12]))
 print("vm-image:   packages=%s mmdebstrap=%s" % (packages, mmdebstrap_version))
 print("vm-image:   guest.build_mode=engine-in-vm engine.image=sysemble-engine:0.1.0")
+print("vm-image:   dev.modes=env dev.bootstrap_unit=sysemble-bootstrap.service dev.sudo=true")
 PY
   log "manifest written: $OUT/$MANIFEST_NAME"
 }

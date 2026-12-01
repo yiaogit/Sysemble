@@ -1,24 +1,28 @@
-# Sysemble VM image (P1-e3a, v2 for P1-e5a)
+# Sysemble VM image (P1-e3a/P1-e5a v2, P2-a1 v3 env mode, M0-1 slim base)
 
 Builds the frozen arm64 engine-VM image consumed by the macOS
-Virtualization.framework helper (P1-e3b). Version `0.2.0` adds the
-engine-in-VM path: podman, `binfmt-support` and `file` are preinstalled, and
-the guest agent registers the host's Rosetta share before the job runs. The
-amd64 engine image is **not** in `disk.img`; the helper shares
-`engine-image.tar` read-only at `/engine`.
+Virtualization.framework helper (P1-e3b). Version `0.3.0` adds the **env mode**
+used by `sysemble env up`: `openssh-server`, `git` and `sudo` are preinstalled
+(no language toolchain — M0-1 C2), a one-shot `sysemble-bootstrap.service`
+creates the `dev` user, grants passwordless sudo and starts `sshd` when the
+kernel command line carries `sysemble.mode=env`, `/etc/profile.d/sysemble-workdir.sh`
+puts interactive logins in `/work`, and the manifest gains a `dev` section with
+`"sudo": true`. Build mode (`sysemble-vm run`, `sysemble-vm-agent.service`) is
+unchanged, as is version `0.2.0`'s engine-in-VM path.
 
 ```
 engine/vm/image/build/
   disk.img          raw ext4, 12 GiB sparse, label sysemble-engine, guest root
   vmlinuz           guest kernel (arm64 Image, Debian trixie linux-image-arm64)
   initrd.img        guest initramfs
-  sysemble-vm.json  manifest (schema 1)
+  sysemble-vm.json  manifest (schema 1; v3 adds the dev/env section)
 ```
 
 Contract: [`docs/plan/P1-e3-workplan.md`](../../../docs/plan/P1-e3-workplan.md)
-sections 1, 2.1, and 4, and
-[`docs/plan/P1-e5-workplan.md`](../../../docs/plan/P1-e5-workplan.md) section
-2.1 (v2). The guest files baked into the disk are in
+sections 1, 2.1, and 4, [`docs/plan/P1-e5-workplan.md`](../../../docs/plan/P1-e5-workplan.md)
+section 2.1 (v2), and [`docs/plan/P2-env-workplan.md`](../../../docs/plan/P2-env-workplan.md)
+section 3.7 (v3 env mode, refined by the P2-a1 frozen cross-slice contract).
+The guest files baked into the disk are in
 [`engine/vm/guest/`](../guest/README.md).
 
 ## Build
@@ -46,7 +50,7 @@ Options:
 
 | Flag | Meaning |
 |---|---|
-| `--ref <name>` | manifest label (default `sysemble-vm:0.2.0`); not a docker tag |
+| `--ref <name>` | manifest label (default `sysemble-vm:0.3.0`); not a docker tag |
 | `--out <dir>` | output directory (default `engine/vm/image/build`) |
 | `--engine auto\|docker\|native` | `auto` = macOS → docker; Linux arm64 → docker if the daemon answers, else native |
 | `--no-cache` | docker: `--pull=always` for the base image; native: ignored |
@@ -74,22 +78,36 @@ bash engine/vm/image/build-image.sh --verify engine/vm/image/build
    (only for `systemctl --root`), `python3` and `file` in the build
    environment.
 3. `mmdebstrap --variant=minbase --include=<guest list> trixie <rootfs>` —
-   arm64 native, no qemu, no Rosetta. The v2 list includes `podman`,
-   `binfmt-support` and `file` on top of the E3a guest tools.
+   arm64 native, no qemu, no Rosetta. The v2 list adds `podman`,
+   `binfmt-support` and `file`; the v3 list adds `openssh-server`, `git` and
+   `sudo` for the env-mode guest, and deliberately no compiler toolchain.
 4. Installs the guest agent, its unit, `modules-load.d/virtiofs.conf` and
    `20-wired.network`, enables the units offline, points `/etc/resolv.conf` at
    the systemd-resolved stub (with a `1.1.1.1` fallback), sets the hostname and
    a machine-id. At boot the agent optionally mounts the `rosetta` virtiofs
    share and registers the x86-64 interpreter with `update-binfmts`; a missing
    share only logs a warning and never blocks `ready`.
-5. Creates the 12 GiB sparse ext4 image with
+5. Installs the v3 env-mode files: `/usr/local/sbin/sysemble-bootstrap`, the
+   `sysemble-bootstrap.service` oneshot unit, the
+   `ssh.service.d/sysemble-env.conf` condition, and
+   `/etc/profile.d/sysemble-workdir.sh` (0644, C4). It enables the bootstrap,
+   masks `ssh.socket`, does not enable `ssh.service` (the bootstrap starts it
+   in env mode only), and deletes any `/etc/ssh/ssh_host_*` the package
+   postinst generated (every clone must generate its own host keys).
+6. Creates the 12 GiB sparse ext4 image with
    `mke2fs -t ext4 -F -L sysemble-engine -d <rootfs> disk.img`, copies the
    newest `/boot/vmlinuz-*` / `initrd.img-*`, and reads the finished disk back
-   with `debugfs` (the `diskcheck: OK` lines in the log).
-6. Writes `sysemble-vm.json` from the files themselves: kernel release and
+   with `debugfs` (the `diskcheck: OK` lines in the log), including the v3/M0-1
+   checks: bootstrap enabled, no `ssh_host_*`, `/usr/sbin/sshd`, `git`, `sudo`
+   and `visudo` present, `rustc`/`cargo`/`cc`/`gcc` absent, and
+   `/etc/profile.d/sysemble-workdir.sh` present at 0644.
+7. Writes `sysemble-vm.json` from the files themselves: kernel release and
    sha256, initrd sha256, disk sha256 + size, guest dpkg package count,
-   `mmdebstrap` version, UTC timestamp, and the v2 `guest.build_mode`/
-   `guest.engine_build`/`engine.image`/`engine.archive` contract fields.
+   `mmdebstrap` version, UTC timestamp, the v2 `guest.build_mode`/
+   `guest.engine_build`/`engine.image`/`engine.archive` contract fields, and
+   the v3 `dev` section (`modes`, `cmdline`, `bootstrap_unit`, virtiofs tags,
+   `ssh`, `sudo: true`). There are no toolchain versions in the manifest
+   anymore; the diskcheck is what proves the tools present/absent.
 
 ### Why the rootfs is not built under `--out`
 
@@ -110,8 +128,8 @@ image itself stays sparse (the plan's `du` < logical-size check).
 {
   "schema": 1,
   "name": "sysemble-vm",
-  "version": "0.2.0",
-  "ref": "sysemble-vm:0.2.0",
+  "version": "0.3.0",
+  "ref": "sysemble-vm:0.3.0",
   "arch": "arm64",
   "kernel": {"path": "vmlinuz", "release": "6.12.x-arm64", "sha256": "..."},
   "initrd": {"path": "initrd.img", "sha256": "..."},
@@ -122,65 +140,132 @@ image itself stays sparse (the plan's `du` < logical-size check).
     "engine_build": "engine/vm/guest/engine-build.sh",
     "build_mode": "engine-in-vm"
   },
+  "dev": {
+    "modes": ["env"],
+    "cmdline": "sysemble.mode=env",
+    "bootstrap_unit": "sysemble-bootstrap.service",
+    "repo_tag": "sysemble-repo",
+    "control_tag": "sysemble-control",
+    "ssh": {"port": 22, "user": "dev"},
+    "sudo": true
+  },
   "engine": {
     "image": "sysemble-engine:0.1.0",
     "archive": "engine-image.tar"
   },
-  "packages": 203,
+  "packages": 223,
   "mmdebstrap": "1.5.7",
-  "created": "2026-11-24T00:00:00Z"
+  "created": "2026-11-30T00:00:00Z"
 }
 ```
 
 `packages` is the guest's installed dpkg package count (not the build
 environment's), and `disk.size_bytes` is the logical 12 GiB size; the allocated
-(physical) size stays much smaller because the image is sparse.
+(physical) size stays much smaller because the image is sparse. `dev` is the
+host-readable capability marker: an image without `dev` cannot serve
+`sysemble env up`, and `dev.sudo=true` advertises the passwordless-sudo policy
+the bootstrap installs. `dev` carries no toolchain strings (M0-1 C2); the
+diskcheck plus the artifact tests prove what the disk actually contains.
 
-## Engine-in-VM (v2)
+## Env mode (v3, `sysemble env up`)
 
-`build_mode=engine-in-vm` says the guest can run the amd64 engine image with
-podman through Rosetta. The split is deliberate:
+The host appends ` sysemble.mode=env` to the frozen kernel command line
+(`console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target`)
+and shares two virtiofs directories read-write:
 
-- the engine image stays a separate bundle resource,
-  `engine/image/export-image.sh` → `engine-image.tar` (~114 MiB);
-- the macOS helper attaches the tar's directory read-only as virtiofs tag
-  `sysemble-engine` at `/engine` (`run --engine-image <tar>`), so the guest
-  sees `/engine/engine-image.tar`;
-- the host job runs
-  `bash /work/engine/vm/guest/engine-build.sh --plan /export/plan.json
-  --out /out --export /export --engine-image /engine/engine-image.tar`;
-- `engine-build.sh` validates Rosetta/binfmt, runs
-  `podman load` only when the image is missing, executes
-  `engine/runtime/container-entry.sh` under `--platform linux/amd64`, asserts
-  `artifact.json.arch == x86_64` and the exported qcow2 sha256, and prints
-  `VM-ENGINE-BUILD: complete`.
+| Tag | Guest mount | Host path |
+|---|---|---|
+| `sysemble-repo` | `/work` | the repository |
+| `sysemble-control` | `/run/sysemble` | the env state control dir |
 
-The engine archive is not copied into the disk, so the base image keeps no
-amd64 payload and the same disk serves both the arm64 minimal build and the
-engine-in-VM build.
+`sysemble-bootstrap.service` (`Type=oneshot`, `RemainAfterExit=yes`,
+`ConditionKernelCommandLine=sysemble.mode=env`) runs once: it mounts both
+shares with retry, creates the numeric `dev` user, installs
+`authorized_keys`, writes `/etc/sudoers.d/90-sysemble`
+(`<user> ALL=(ALL) NOPASSWD:ALL`, 0440, validated with `visudo -cf`), writes
+`/etc/ssh/sshd_config.d/sysemble.conf` (no `SetEnv CARGO_TARGET_DIR`,
+`PerSourcePenalties no` so unauthenticated runtime probes cannot trip the
+per-source penalty on the single host-gateway source address), generates the
+SSH host keys (`ssh-keygen -A`), writes `host_ed25519.pub` and
+`ip.txt`, runs `sshd -t`, starts `ssh.service` with `systemctl --no-block`,
+waits for port 22, and writes `ready`. On failure it writes `failed` and exits
+non-zero. Nothing sysemble-related stays running: the host talks to the guest
+with plain SSH (`dev@<guest-ip>:22`) over the VZ NAT network. No vsock is
+configured.
+
+`/etc/profile.d/sysemble-workdir.sh` (0644, sourced by `/etc/profile`) changes
+interactive login shells into `/work` when `/work` is a mount point (C4):
+
+| Command | Output |
+|---|---|
+| `ssh … dev@<ip> pwd` | `/home/dev` |
+| `ssh … dev@<ip> 'bash -lc pwd'` | `/home/dev` |
+| `ssh … dev@<ip> 'bash -lic pwd'` | `/work` |
+| interactive login (no command), then `pwd` | `/work` |
+
+The agent (`sysemble-vm-agent.service`) carries
+`ConditionKernelCommandLine=!sysemble.mode=env`, so build mode keeps exactly
+its v2 behavior and env mode never runs the job protocol.
+
+`ssh.socket` is masked and `ssh.service` is not enabled: sshd starts only in
+env mode, and only after the bootstrap has written the config and host keys.
+The image ships no `/etc/ssh/ssh_host_*`; each clone generates its own keys on
+first boot and keeps them across reboots.
+
+## Image size (v2 → v3, measured)
+
+| Version | Guest packages | disk.img allocated | Notes |
+|---|---|---|---|
+| 0.2.0 (v2) | 203 | 744,980,480 B (711 MiB) | podman + binfmt-support + file |
+| 0.3.0 (v3, M0-1 slim) | 223 | 819,314,688 B (781 MiB) | + openssh-server, git, sudo; no compiler toolchain |
+
+Measured on 2026-12-01 with the macOS Docker Desktop arm64 native build
+(61 s total wall; 54 s inside the build container). The 12 GiB logical size is
+unchanged. The v3-preview toolchain build weighed 1,517,223,936 B and 280
+packages; removing `build-essential`, `rustc` and `cargo` and adding `sudo`
+cuts the sparse allocation by 697,909,248 B (about −46%, 1.41 GiB → 781 MiB) and
+the package count by 57. The exact numbers are recorded at the end of every
+build (`VM-IMAGE: complete` summary and `manifest packages`).
 
 ## Tests
 
 ```sh
-# static only: files, unit/network/modules contracts, script CLIs, CI snippet
+# static only: files, unit/network/modules contracts, script CLIs, the v3
+# env-mode contract (bootstrap unit/script, sudoers, no CARGO_TARGET_DIR, no
+# vsock, manifest dev section with sudo and no toolchain), the slim package
+# list, C4 login profile, CI snippet
 bash engine/vm/image/tests/image_test.sh
-# artifacts: --verify, manifest fields, sha256 recomputation, ext4/arm64
-# magic, sparseness, guest files (debugfs, or the build log on macOS)
+
+# artifacts: --verify, manifest v3 dev section (sudo=true, no toolchain),
+# sha256 recomputation, ext4/arm64 magic, sparseness, guest files (debugfs, or
+# a debugfs container, or the build log on hosts without either), git/sshd/
+# sudo/visudo present, rustc/cargo/cc/gcc absent, the login profile at 0644,
+# and no SSH host keys in the disk
 bash engine/vm/image/tests/image_test.sh --docker
+
+# env-mode bootstrap container smoke test: user/keys/sshd config/sudoers/
+# ready, a second boot, an SSH login, the C4 login directory, and the failure
+# paths (needs Docker + network)
+bash engine/vm/image/tests/image_test.sh --smoke
+# ...or run it directly
+bash engine/vm/image/tests/bootstrap_smoke.sh
 ```
 
 `--docker` is historical: it checks the built image directory and works for
-both engines. On hosts without `debugfs` (macOS) the guest-install checks use
-the `diskcheck: OK` lines that `in-container-build.sh` records with `debugfs`
-before writing the manifest. `--manifest-dir <dir>` points the artifact checks
-somewhere else.
+both engines. Guest-install checks use local `debugfs` when it exists, otherwise
+a throwaway `debian:trixie` container that installs `e2fsprogs` (Docker daemon
+needed), otherwise the `diskcheck: OK` lines that `in-container-build.sh`
+records with `debugfs` before writing the manifest. `--manifest-dir <dir>`
+points the artifact checks somewhere else. `--smoke` is separate so `--docker`
+keeps working on hosts where the image was built elsewhere (no Docker daemon
+needed).
 
 ## arm64-only limitation
 
 Virtualization.framework on Apple Silicon can only boot arm64 guests, so this
 image is arm64-only: the build refuses a non-arm64 host, and the manifest hard
 codes `"arch": "arm64"`. The guest can still *produce* x86_64 artifacts: with
-`--rosetta` (and the v2 image) the amd64 engine image runs under Rosetta and
+`--rosetta` (and the v2+ image) the amd64 engine image runs under Rosetta and
 `artifact.json` records `"arch": "x86_64"`. It cannot boot a foreign-arch
 guest, and this heredoc does not build the x86_64 ISO/GPT pipeline on the host;
 that stays with the container backend (P1-e2). The E3a guest build in
@@ -189,11 +274,13 @@ that stays with the container backend (P1-e2). The E3a guest build in
 ## CI
 
 [`ci-snippet.yml`](ci-snippet.yml) adds a `vm-image` job on
-`ubuntu-24.04-arm` (45 min): build, `image_test.sh --docker`, then upload the
-manifest, kernel, initrd and logs. The 12 GiB disk is **not** uploaded.
-`ubuntu-24.04-arm` is a native arm64 Linux runner; GitHub's macOS runners are
-Virtualization.framework guests themselves, so they cannot start a nested VM —
-the real boot/protocol checks (V4-V7) run on Apple Silicon only.
+`ubuntu-24.04-arm` (45 min): build, `image_test.sh --docker --smoke`, then
+upload the manifest, kernel, initrd and logs. The 12 GiB disk is **not**
+uploaded. `ubuntu-24.04-arm` is a native arm64 Linux runner; GitHub's macOS
+runners are Virtualization.framework guests themselves, so they cannot start a
+nested VM — the real boot/protocol checks (V4-V7) run on Apple Silicon only.
+CI cannot run the real `sysemble env up` either; it proves the image contents,
+the manifest and the bootstrap script (container smoke), not the VZ boot.
 
 The build is intentionally not bit-for-bit reproducible: `debian:trixie` is a
 moving tag (override with `SYSEMBLE_VM_BUILD_IMAGE`), mmdebstrap pulls the
@@ -212,10 +299,21 @@ current trixie packages and `created` is the build time. Pin the image and
   check network/mirror access and the mmdebstrap log.
 - **`no initramfs found`** — the kernel postinst could not run
   `update-initramfs`; the build retries it with `chroot ... update-initramfs`.
+- **`diskcheck failed: /etc/ssh contains ssh_host_*`** — the host-key deletion
+  in `configure_guest` did not run; check the install output.
+- **`diskcheck failed: /usr/bin/rustc must not be ...`** — a toolchain package
+  came back through the include list or a dependency; remove it from
+  `GUEST_INCLUDE` (M0-1 C2 has no compiler in the base image).
+- **`visudo -cf ... failed` in the bootstrap log** — the generated
+  `/etc/sudoers.d/90-sysemble` did not parse; the bootstrap writes `failed` and
+  leaves any previously installed drop-in untouched.
+- **`bootstrap_smoke.sh: docker daemon is not reachable`** — start Docker
+  Desktop; the smoke test uses `--platform linux/arm64`.
 - **Stale output** — `--out` is rewritten per build; delete it for a clean run.
   `--no-cache` only refreshes the docker base image.
 
 ## Out of scope
 
-No VM boot, no serial log, no virtiofs protocol, no Swift helper here — those
-are P1-e3b. This slice only produces and verifies the image bytes.
+No VM boot, no serial log, no virtiofs protocol, no SSH client here — those
+are the helper (`engine/vm/macos`) and `crates/sysemble-env`. This slice only
+produces and verifies the image bytes and the in-guest bootstrap script.

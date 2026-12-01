@@ -1,0 +1,437 @@
+#!/usr/bin/env bash
+# Sysemble VM guest env-mode bootstrap (P2-a1, v3).
+#
+# Contract (frozen): docs/plan/M0-contract.md C3 (the P2-a1 v3 protocol with
+# the M0-1 changes: sudoers drop-in, no CARGO_TARGET_DIR, conflict message).
+#
+# Runs as root inside the Debian trixie arm64 guest, started by
+# sysemble-bootstrap.service (Type=oneshot, RemainAfterExit=yes) only when the
+# kernel command line carries `sysemble.mode=env`:
+#
+#   1. mount the two env-mode virtiofs shares with retry:
+#        tag sysemble-control -> /run/sysemble (rw, control dir)
+#        tag sysemble-repo    -> /work         (rw, the repository)
+#   2. delete stale control markers (ready/failed/ip.txt/host_ed25519.pub)
+#   3. read /run/sysemble/uid_gid ("<uid>:<gid>:<user>") and
+#      /run/sysemble/authorized_keys
+#   4. create the <user> with the numeric uid/gid (idempotent across a second
+#      boot of the same clone; a differing uid/gid, or a uid occupied by
+#      another user, fails with the contract's "delete this environment's
+#      cloned disk and run env up again" sentence), home /home/<user>, shell
+#      /bin/bash; install authorized_keys (0600, .ssh 0700)
+#   5. write /etc/sudoers.d/90-sysemble ("<user> ALL=(ALL) NOPASSWD:ALL",
+#      mode 0440) and validate it with `visudo -cf`; the user gets passwordless
+#      sudo (contract C3.1)
+#   6. write /etc/ssh/sshd_config.d/sysemble.conf (AllowUsers <user>,
+#      password/root auth disabled, pubkey only, PerSourcePenalties off: the
+#      only client is the host gateway, which unauthenticated probes can
+#      otherwise penalise)
+#   7. ssh-keygen -A to generate the SSH host keys on first boot (the image
+#      ships no /etc/ssh/ssh_host_*), then copy the ed25519 host public key to
+#      /run/sysemble/host_ed25519.pub
+#   8. detect the guest IPv4 (en* interface, scope global, up to 60 s) and
+#      write /run/sysemble/ip.txt (no /24 suffix)
+#   9. validate the sshd config with `sshd -t`
+#  10. start sshd with `systemctl --no-block start ssh.service` and wait until
+#      port 22 is listening (up to 30 s), then write
+#      /run/sysemble/ready ("<UTC ISO8601> ready")
+#
+# Every marker (ready/failed/ip.txt/host_ed25519.pub) is written to a temporary
+# file and renamed so the host never reads a partial file. On any failure the
+# script writes /run/sysemble/failed (one line) and exits non-zero; `ready` is
+# never written together with `failed`. After success the script exits and
+# leaves no persistent sysemble process behind.
+#
+# Every log line is prefixed with "sysemble-bootstrap:" and is written both to
+# the hvc0 console and (appended) to /run/sysemble/bootstrap.log.
+#
+# Testable outside the VM through environment variables; every variable below
+# defaults to its production value:
+#   SYSEMBLE_BOOTSTRAP_CONTROL_DIR   control dir (default /run/sysemble)
+#   SYSEMBLE_BOOTSTRAP_WORK_DIR      repo mount point (default /work)
+#   SYSEMBLE_BOOTSTRAP_REPO_TAG      repo virtiofs tag (default sysemble-repo)
+#   SYSEMBLE_BOOTSTRAP_CONTROL_TAG   control virtiofs tag (default sysemble-control)
+#   SYSEMBLE_BOOTSTRAP_SKIP_MOUNT=1  skip the virtiofs mounts (non-VM test)
+#   SYSEMBLE_BOOTSTRAP_SKIP_SYSTEMCTL=1 skip starting sshd + port-22 wait (test)
+#   SYSEMBLE_BOOTSTRAP_IP_PATTERN    interface glob for ip.txt (default "en*")
+#   SYSEMBLE_BOOTSTRAP_IP_WAIT_SECONDS   how long to wait for an address (60)
+#   SYSEMBLE_BOOTSTRAP_SSHD_WAIT_SECONDS how long to wait for port 22 (30)
+#
+# Requires bash 3.2+ (the guest ships trixie bash); no bash 4-only constructs.
+
+set -uo pipefail
+
+CONTROL_DIR="${SYSEMBLE_BOOTSTRAP_CONTROL_DIR:-/run/sysemble}"
+WORK_DIR="${SYSEMBLE_BOOTSTRAP_WORK_DIR:-/work}"
+REPO_TAG="${SYSEMBLE_BOOTSTRAP_REPO_TAG:-sysemble-repo}"
+CONTROL_TAG="${SYSEMBLE_BOOTSTRAP_CONTROL_TAG:-sysemble-control}"
+SKIP_MOUNT="${SYSEMBLE_BOOTSTRAP_SKIP_MOUNT:-0}"
+SKIP_SYSTEMCTL="${SYSEMBLE_BOOTSTRAP_SKIP_SYSTEMCTL:-0}"
+IP_PATTERN="${SYSEMBLE_BOOTSTRAP_IP_PATTERN:-en*}"
+IP_WAIT_SECONDS="${SYSEMBLE_BOOTSTRAP_IP_WAIT_SECONDS:-60}"
+SSHD_WAIT_SECONDS="${SYSEMBLE_BOOTSTRAP_SSHD_WAIT_SECONDS:-30}"
+
+SSHD_CONF_DIR="/etc/ssh/sshd_config.d"
+SSHD_CONF="$SSHD_CONF_DIR/sysemble.conf"
+SUDOERS_DIR="/etc/sudoers.d"
+SUDOERS_FILE="$SUDOERS_DIR/90-sysemble"
+MOUNT_TIMEOUT_SECONDS=120
+
+# Identity read from /run/sysemble/uid_gid.
+IDENT_UID=""
+IDENT_GID=""
+IDENT_USER=""
+
+is_set() {
+  [ "${1:-0}" = "1" ]
+}
+
+log() {
+  printf 'sysemble-bootstrap: %s\n' "$*"
+  if [ -d "$CONTROL_DIR" ]; then
+    printf 'sysemble-bootstrap: %s\n' "$*" >>"$CONTROL_DIR/bootstrap.log" 2>/dev/null || true
+  fi
+}
+
+# write_marker <name> <content> -- atomic (tmp + rename) single-line write.
+write_marker() {
+  local name=$1 content=$2 tmp="$CONTROL_DIR/.$1.tmp"
+  printf '%s\n' "$content" >"$tmp" 2>/dev/null || return 1
+  mv -f "$tmp" "$CONTROL_DIR/$name" 2>/dev/null || return 1
+  return 0
+}
+
+fail() {
+  log "error: $*"
+  write_marker failed "$*" || true
+  sync 2>/dev/null || true
+  exit 1
+}
+
+clear_markers() {
+  local f=""
+  for f in ready failed ip.txt host_ed25519.pub; do
+    rm -f "$CONTROL_DIR/$f" 2>/dev/null || true
+  done
+  log "cleared stale control markers"
+}
+
+load_virtiofs() {
+  if command -v modprobe >/dev/null 2>&1 && modprobe virtiofs 2>/dev/null; then
+    log "loaded the virtiofs module"
+    return 0
+  fi
+  if [ -d /sys/module/virtiofs ]; then
+    log "the virtiofs module is already loaded"
+    return 0
+  fi
+  log "modprobe virtiofs returned non-zero; assuming it is built in"
+  return 0
+}
+
+# mount_share <tag> <dir> <options>
+# The options argument is intentionally word-split ("-o ro" or empty).
+# shellcheck disable=SC2086
+mount_share() {
+  local tag=$1 dir=$2 options=$3
+  local deadline=$((SECONDS + MOUNT_TIMEOUT_SECONDS))
+  local error=""
+
+  mkdir -p "$dir" || fail "cannot create mount point $dir"
+
+  while :; do
+    if mountpoint -q "$dir" 2>/dev/null; then
+      log "$dir is already mounted"
+      return 0
+    fi
+    if error=$(mount -t virtiofs $options "$tag" "$dir" 2>&1); then
+      if [ -n "$options" ]; then
+        log "mounted virtiofs tag $tag on $dir ($options)"
+      else
+        log "mounted virtiofs tag $tag on $dir"
+      fi
+      return 0
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      fail "timed out after ${MOUNT_TIMEOUT_SECONDS}s mounting virtiofs tag '$tag' on $dir (last error: ${error:-unknown})"
+    fi
+    sleep 2
+  done
+}
+
+mount_shares() {
+  if is_set "$SKIP_MOUNT"; then
+    log "SKIP_MOUNT=1: skipping virtiofs mounts (non-VM test)"
+    mkdir -p "$CONTROL_DIR" || fail "cannot create control dir $CONTROL_DIR"
+    mkdir -p "$WORK_DIR" || fail "cannot create work dir $WORK_DIR"
+    return 0
+  fi
+  load_virtiofs
+  mount_share "$CONTROL_TAG" "$CONTROL_DIR" ""
+  mount_share "$REPO_TAG" "$WORK_DIR" ""
+}
+
+# Reads uid_gid into IDENT_UID/IDENT_GID/IDENT_USER after strict validation.
+read_identity() {
+  local file="$CONTROL_DIR/uid_gid"
+  local line="" rest=""
+
+  [ -f "$file" ] || fail "control file not found: $file"
+  [ -s "$file" ] || fail "control file is empty: $file"
+  line=$(head -n 1 "$file" | tr -d '\r\n')
+
+  IFS=: read -r IDENT_UID IDENT_GID IDENT_USER rest <<EOF
+$line
+EOF
+
+  [ -z "$rest" ] || fail "uid_gid must be '<uid>:<gid>:<user>', got '$line'"
+
+  case "$IDENT_UID" in
+    '' | *[!0-9]*) fail "uid_gid uid must be a decimal integer, got '$IDENT_UID'" ;;
+  esac
+  [ "$IDENT_UID" -ne 0 ] || fail "uid_gid uid must be non-zero, got '0'"
+  [ "$IDENT_UID" -le 4294967294 ] || fail "uid_gid uid is out of range: '$IDENT_UID'"
+
+  case "$IDENT_GID" in
+    '' | *[!0-9]*) fail "uid_gid gid must be a decimal integer, got '$IDENT_GID'" ;;
+  esac
+  [ "$IDENT_GID" -ne 0 ] || fail "uid_gid gid must be non-zero, got '0'"
+  [ "$IDENT_GID" -le 4294967294 ] || fail "uid_gid gid is out of range: '$IDENT_GID'"
+
+  if ! printf '%s\n' "$IDENT_USER" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$'; then
+    fail "uid_gid user '$IDENT_USER' does not match ^[a-z_][a-z0-9_-]{0,31}$"
+  fi
+  [ "$IDENT_USER" != "root" ] || fail "uid_gid user must not be root"
+
+  log "identity: uid=$IDENT_UID gid=$IDENT_GID user=$IDENT_USER"
+}
+
+ensure_group() {
+  local gid=$1 user=$2
+  local existing=""
+
+  if existing=$(getent group "$gid" 2>/dev/null); then
+    log "gid $gid already exists as group '${existing%%:*}' (reused as primary group)"
+    return 0
+  fi
+  if ! groupadd -g "$gid" "$user" 2>/dev/null; then
+    fail "cannot create group '$user' with gid $gid"
+  fi
+  log "created group '$user' with gid $gid"
+}
+
+ensure_user() {
+  local uid=$1 gid=$2 user=$3
+  local existing="" existing_uid="" existing_gid="" other=""
+
+  ensure_group "$gid" "$user"
+
+  if existing=$(getent passwd "$user" 2>/dev/null); then
+    existing_uid=$(printf '%s\n' "$existing" | cut -d: -f3)
+    existing_gid=$(printf '%s\n' "$existing" | cut -d: -f4)
+    if [ "$existing_uid" = "$uid" ] && [ "$existing_gid" = "$gid" ]; then
+      log "user $user already exists with uid=$uid gid=$gid (idempotent)"
+    else
+      fail "user '$user' already exists with uid=$existing_uid gid=$existing_gid; expected uid=$uid gid=$gid; delete this environment's cloned disk and run env up again"
+    fi
+  else
+    if other=$(getent passwd "$uid" 2>/dev/null); then
+      fail "uid $uid is already used by user '$(printf '%s\n' "$other" | cut -d: -f1)'"
+    fi
+    if ! useradd -u "$uid" -g "$gid" -m -d "/home/$user" -s /bin/bash "$user" 2>/dev/null; then
+      fail "cannot create user $user with uid=$uid gid=$gid"
+    fi
+    log "created user $user (uid=$uid gid=$gid home=/home/$user shell=/bin/bash)"
+  fi
+
+  # Ensure the home directory exists and is owned correctly (covers both the
+  # fresh and the idempotent path).
+  mkdir -p "/home/$user" || fail "cannot create home dir /home/$user"
+  chown "$uid:$gid" "/home/$user" || fail "cannot chown /home/$user"
+}
+
+# Passwordless sudo for the env user (contract C3.1). The drop-in is validated
+# with `visudo -cf` before it is installed; a validation failure fails the
+# bootstrap instead of leaving a broken (or no) sudo policy behind.
+write_sudoers() {
+  local user=$1
+  local tmp="$SUDOERS_FILE.tmp"
+  local visudo="" out=""
+
+  visudo=$(command -v visudo 2>/dev/null || true)
+  [ -n "$visudo" ] || visudo=/usr/sbin/visudo
+  [ -x "$visudo" ] || fail "visudo not found (the sudo package is missing from the image)"
+
+  mkdir -p "$SUDOERS_DIR" || fail "cannot create $SUDOERS_DIR"
+  printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$user" >"$tmp" ||
+    fail "cannot write $tmp"
+  chmod 0440 "$tmp" || fail "cannot chmod $tmp"
+  if ! out=$("$visudo" -cf "$tmp" 2>&1); then
+    rm -f "$tmp" 2>/dev/null || true
+    out=$(printf '%s' "$out" | tr '\n' ' ')
+    fail "visudo -cf $tmp failed: ${out:-unknown error}"
+  fi
+  mv -f "$tmp" "$SUDOERS_FILE" || fail "cannot install $SUDOERS_FILE"
+  chmod 0440 "$SUDOERS_FILE" || fail "cannot chmod $SUDOERS_FILE"
+  log "installed $SUDOERS_FILE (0440, $user may run sudo without a password)"
+}
+
+install_authorized_keys() {
+  local uid=$1 gid=$2 user=$3
+  local src="$CONTROL_DIR/authorized_keys"
+  local ssh_dir="/home/$user/.ssh"
+  local auth="$ssh_dir/authorized_keys"
+  local tmp="$ssh_dir/.authorized_keys.tmp"
+
+  [ -f "$src" ] || fail "control file not found: $src"
+  [ -s "$src" ] || fail "control file is empty: $src"
+
+  mkdir -p "$ssh_dir" || fail "cannot create $ssh_dir"
+  chmod 0700 "$ssh_dir" || fail "cannot chmod $ssh_dir"
+  cp "$src" "$tmp" || fail "cannot copy $src to $tmp"
+  chmod 0600 "$tmp" || fail "cannot chmod $tmp"
+  chown "$uid:$gid" "$ssh_dir" "$tmp" || fail "cannot chown $ssh_dir"
+  mv -f "$tmp" "$auth" || fail "cannot install $auth"
+  chmod 0600 "$auth" || fail "cannot chmod $auth"
+  chown "$uid:$gid" "$auth" || fail "cannot chown $auth"
+  log "installed $auth (0600, owner $uid:$gid)"
+}
+
+write_sshd_config() {
+  local user=$1
+  local tmp="$SSHD_CONF.tmp"
+
+  mkdir -p "$SSHD_CONF_DIR" || fail "cannot create $SSHD_CONF_DIR"
+  cat >"$tmp" <<EOF
+# Sysemble env mode: sshd for the dev user only (P2-a1 v3).
+# Written by sysemble-bootstrap on first boot; do not edit by hand.
+AllowUsers $user
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PubkeyAuthentication yes
+Port 22
+PerSourcePenalties no
+EOF
+  mv -f "$tmp" "$SSHD_CONF" || fail "cannot install $SSHD_CONF"
+  log "wrote $SSHD_CONF"
+}
+
+generate_host_keys() {
+  local ssh_keygen="" out=""
+  ssh_keygen=$(command -v ssh-keygen 2>/dev/null || true)
+  [ -n "$ssh_keygen" ] || fail "ssh-keygen not found (openssh-server is missing from the image)"
+
+  log "ensuring SSH host keys exist (ssh-keygen -A)"
+  out=$("$ssh_keygen" -A 2>&1) || fail "ssh-keygen -A failed: $out"
+  [ -n "$out" ] && log "ssh-keygen -A: $out"
+  [ -f /etc/ssh/ssh_host_ed25519_key.pub ] ||
+    fail "ssh-keygen -A did not produce /etc/ssh/ssh_host_ed25519_key.pub"
+  log "SSH host keys present"
+}
+
+write_host_pub() {
+  local src="/etc/ssh/ssh_host_ed25519_key.pub"
+  local tmp="$CONTROL_DIR/.host_ed25519.pub.tmp"
+  [ -f "$src" ] || fail "host ed25519 key missing: $src"
+  cp "$src" "$tmp" || fail "cannot copy $src"
+  mv -f "$tmp" "$CONTROL_DIR/host_ed25519.pub" || fail "cannot write host_ed25519.pub"
+  log "wrote host_ed25519.pub"
+}
+
+detect_ip() {
+  local deadline=$((SECONDS + IP_WAIT_SECONDS))
+  local line="" iface="" ip=""
+
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    ip=""
+    while IFS= read -r line; do
+      iface=$(printf '%s\n' "$line" | awk '{ print $2 }' 2>/dev/null || true)
+      [ -n "$iface" ] || continue
+      case "$iface" in
+        $IP_PATTERN) ;;
+        *) continue ;;
+      esac
+      ip=$(printf '%s\n' "$line" | sed -n 's/.*[[:space:]]inet[[:space:]]\([0-9][0-9.]*\)\/.*/\1/p')
+      [ -n "$ip" ] && break
+    done <<EOF
+$(ip -4 -o addr show scope global 2>/dev/null)
+EOF
+    if [ -n "$ip" ]; then
+      write_marker ip.txt "$ip" || fail "cannot write ip.txt"
+      log "guest IPv4 $ip on $iface"
+      return 0
+    fi
+    sleep 1
+  done
+  fail "no global IPv4 address on any '$IP_PATTERN' interface after ${IP_WAIT_SECONDS}s"
+}
+
+validate_sshd_config() {
+  local sshd="" out=""
+  sshd=$(command -v sshd 2>/dev/null || true)
+  [ -n "$sshd" ] || sshd=/usr/sbin/sshd
+  out=$("$sshd" -t 2>&1) || fail "sshd -t failed: $out"
+  log "sshd -t passed"
+}
+
+start_sshd() {
+  if is_set "$SKIP_SYSTEMCTL"; then
+    log "SKIP_SYSTEMCTL=1: skipping sshd start (non-VM test)"
+    return 0
+  fi
+  if ! command -v systemctl >/dev/null 2>&1; then
+    fail "systemctl not found"
+  fi
+  log "starting sshd (systemctl --no-block start ssh.service)"
+  systemctl --no-block start ssh.service || fail "systemctl start ssh.service failed"
+  log "systemctl start ssh.service enqueued"
+}
+
+wait_sshd_listening() {
+  if is_set "$SKIP_SYSTEMCTL"; then
+    log "SKIP_SYSTEMCTL=1: skipping port-22 readiness check (non-VM test)"
+    return 0
+  fi
+  local deadline=$((SECONDS + SSHD_WAIT_SECONDS))
+  local out=""
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    out=$(ss -ltn 2>/dev/null | awk '$4 ~ /:22$/ { print $4; exit }')
+    if [ -n "$out" ]; then
+      log "sshd is listening on port 22 ($out)"
+      return 0
+    fi
+    sleep 1
+  done
+  fail "sshd is not listening on port 22 after ${SSHD_WAIT_SECONDS}s"
+}
+
+write_ready() {
+  local timestamp=""
+  timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ) || fail "cannot format the UTC timestamp"
+  write_marker ready "$timestamp ready" || fail "cannot write ready"
+  sync 2>/dev/null || true
+  log "ready: $timestamp"
+}
+
+main() {
+  log "env-mode bootstrap starting (control=$CONTROL_DIR)"
+  mount_shares
+  clear_markers
+  read_identity
+  ensure_user "$IDENT_UID" "$IDENT_GID" "$IDENT_USER"
+  install_authorized_keys "$IDENT_UID" "$IDENT_GID" "$IDENT_USER"
+  write_sudoers "$IDENT_USER"
+  write_sshd_config "$IDENT_USER"
+  generate_host_keys
+  write_host_pub
+  detect_ip
+  validate_sshd_config
+  start_sshd
+  wait_sshd_listening
+  write_ready
+  log "bootstrap complete; no persistent sysemble process remains"
+  exit 0
+}
+
+main "$@"

@@ -84,10 +84,10 @@ usage_error() {
 }
 
 usage() {
-  local help_version="0.2.0"
+  local help_version="0.3.0"
   if [ -f "$VERSION_FILE" ]; then
     help_version=$(tr -d '[:space:]' <"$VERSION_FILE" 2>/dev/null || true)
-    [ -n "$help_version" ] || help_version="0.2.0"
+    [ -n "$help_version" ] || help_version="0.3.0"
   fi
   cat <<EOF
 Usage: engine/vm/image/build-image.sh [options]
@@ -461,6 +461,36 @@ if engine.get("archive") != "engine-image.tar":
     fail("manifest engine.archive must be 'engine-image.tar', got %r"
          % (engine.get("archive"),))
 
+dev = manifest.get("dev")
+if not isinstance(dev, dict):
+    fail("manifest dev is not an object (v3 must carry the env-mode section)")
+if dev.get("modes") != ["env"]:
+    fail("manifest dev.modes must be ['env'], got %r" % (dev.get("modes"),))
+if dev.get("cmdline") != "sysemble.mode=env":
+    fail("manifest dev.cmdline must be 'sysemble.mode=env', got %r"
+         % (dev.get("cmdline"),))
+if dev.get("bootstrap_unit") != "sysemble-bootstrap.service":
+    fail("manifest dev.bootstrap_unit must be 'sysemble-bootstrap.service', got %r"
+         % (dev.get("bootstrap_unit"),))
+if dev.get("repo_tag") != "sysemble-repo":
+    fail("manifest dev.repo_tag must be 'sysemble-repo', got %r"
+         % (dev.get("repo_tag"),))
+if dev.get("control_tag") != "sysemble-control":
+    fail("manifest dev.control_tag must be 'sysemble-control', got %r"
+         % (dev.get("control_tag"),))
+dev_ssh = dev.get("ssh")
+if not isinstance(dev_ssh, dict):
+    fail("manifest dev.ssh is not an object")
+if dev_ssh.get("port") != 22:
+    fail("manifest dev.ssh.port must be 22, got %r" % (dev_ssh.get("port"),))
+if dev_ssh.get("user") != "dev":
+    fail("manifest dev.ssh.user must be 'dev', got %r" % (dev_ssh.get("user"),))
+# M0-1 C2: the slim base advertises sudo and carries no language toolchain.
+if dev.get("sudo") is not True:
+    fail("manifest dev.sudo must be true, got %r" % (dev.get("sudo"),))
+if "toolchain" in dev:
+    fail("manifest dev must not contain dev.toolchain (M0-1 removed it)")
+
 packages = manifest.get("packages")
 if not isinstance(packages, int) or isinstance(packages, bool) or packages <= 0:
     fail("manifest packages must be a positive integer, got %r" % (packages,))
@@ -475,6 +505,9 @@ print("verify: OK  initrd=%s sha256=%s" % (initrd["path"], initrd["sha256"]))
 print("verify: OK  disk=%s size_bytes=%d sha256=%s" % (disk["path"], size_bytes, disk["sha256"]))
 print("verify: OK  guest.build_mode=%s engine.image=%s engine.archive=%s"
       % (guest["build_mode"], engine["image"], engine["archive"]))
+print("verify: OK  dev.modes=%s dev.bootstrap_unit=%s dev.ssh.port=%d dev.ssh.user=%s dev.sudo=true"
+      % (",".join(dev["modes"]), dev["bootstrap_unit"], dev_ssh["port"],
+         dev_ssh["user"]))
 print("verify: OK  packages=%d mmdebstrap=%s" % (packages, manifest["mmdebstrap"]))
 print("verify: manifest valid: %s" % manifest_path)
 PY

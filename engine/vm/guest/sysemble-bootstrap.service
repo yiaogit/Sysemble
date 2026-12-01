@@ -1,0 +1,35 @@
+# Sysemble VM guest env-mode bootstrap (P2-a1, v3).
+#
+# Installed to /etc/systemd/system/sysemble-bootstrap.service by
+# engine/vm/image/in-container-build.sh and enabled for multi-user.target.
+# The unit only runs when the kernel command line carries `sysemble.mode=env`
+# (the build mode started by `sysemble-vm run` has no such token, so the agent
+# and this bootstrap are mutually exclusive).
+#
+# Type=oneshot + RemainAfterExit=yes: systemd records a completed job and never
+# restarts the script; the script does a one-time user/key/sshd/ready bootstrap
+# and exits. There is no persistent sysemble process in env mode.
+#
+# `systemctl --no-block start ssh.service` inside the script avoids the
+# ordering deadlock a synchronous start would create (sshd is started after the
+# config and host keys exist, and readiness is confirmed by polling port 22).
+
+[Unit]
+Description=Sysemble VM env bootstrap (user + sshd + ready)
+Documentation=https://github.com/yiaogit/Sysemble
+ConditionKernelCommandLine=sysemble.mode=env
+After=network-online.target systemd-networkd.service systemd-modules-load.service
+Wants=network-online.target systemd-networkd.service systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/sysemble-bootstrap
+# The mount retry (120 s) + address wait (60 s) + sshd wait (30 s) can exceed
+# the default 90 s oneshot start timeout.
+TimeoutStartSec=300
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

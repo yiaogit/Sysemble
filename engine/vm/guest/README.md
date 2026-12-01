@@ -1,16 +1,30 @@
-# Sysemble VM guest files (P1-e3a, v2 engine-in-VM for P1-e5a)
+# Sysemble VM guest files (P1-e3a/P1-e5a v2, P2-a1 v3 env mode, M0-1 slim base)
 
 These files are baked into the arm64 Debian trixie guest rootfs by
 [`engine/vm/image/in-container-build.sh`](../image/in-container-build.sh). The
-macOS host interacts through two required virtiofs shares and four files in the
-output directory; there is no SSH, no vsock, and no guest network service. The
-P1-e5a v2 image adds two optional shares: `rosetta` (Rosetta for Linux) and
-`sysemble-engine` (read-only engine archive).
+image serves two modes:
+
+- **build mode** (`sysemble-vm run`, P1-e3a/P1-e5a): no SSH, no vsock, no guest
+  network service. The macOS host interacts through virtiofs shares and files in
+  the output directory, and the single-shot `job.sh` runs through the guest
+  agent. This mode is unchanged in v3 and by M0-1.
+- **env mode** (`sysemble env up`, P2-a1): the host appends `sysemble.mode=env`
+  to the kernel command line, shares the repo read-write at `/work` plus a
+  control directory at `/run/sysemble`, and a one-shot bootstrap creates the
+  `dev` user, installs the SSH key, grants passwordless sudo, starts `sshd` and
+  writes `ready`. The host then SSHes directly over the VZ NAT network
+  (`host 192.168.64.1` ↔ `guest 192.168.64.x`). There is no vsock and no
+  persistent guest agent.
+
+The P1-e5a v2 image added two optional build-mode shares: `rosetta` (Rosetta for
+Linux) and `sysemble-engine` (read-only engine archive). Those are build-mode
+only; env mode has neither.
 
 Contract: [`docs/plan/P1-e3-workplan.md`](../../../docs/plan/P1-e3-workplan.md)
-sections 1, 2.2, and 2.4, and
-[`docs/plan/P1-e5-workplan.md`](../../../docs/plan/P1-e5-workplan.md) sections
-2.1 and 2.4.
+sections 1, 2.2, and 2.4, [`docs/plan/P1-e5-workplan.md`](../../../docs/plan/P1-e5-workplan.md)
+sections 2.1 and 2.4, and [`docs/plan/M0-contract.md`](../../../docs/plan/M0-contract.md)
+C2-C4 (the M0-1 revision of the P2-a1 v3 env protocol; it supersedes the P2-a1
+slice prompt where they differ).
 
 ## Install locations
 
@@ -18,6 +32,10 @@ sections 1, 2.2, and 2.4, and
 |---|---|---|
 | `sysemble-vm-agent` | `/usr/local/sbin/sysemble-vm-agent` | 0755 |
 | `sysemble-vm-agent.service` | `/etc/systemd/system/sysemble-vm-agent.service` | 0644 |
+| `sysemble-bootstrap` | `/usr/local/sbin/sysemble-bootstrap` | 0755 |
+| `sysemble-bootstrap.service` | `/etc/systemd/system/sysemble-bootstrap.service` | 0644 |
+| `ssh-service-sysemble.conf` | `/etc/systemd/system/ssh.service.d/sysemble-env.conf` | 0644 |
+| `sysemble-workdir.sh` | `/etc/profile.d/sysemble-workdir.sh` | 0644 |
 | `virtiofs.conf` | `/etc/modules-load.d/virtiofs.conf` | 0644 |
 | `20-wired.network` | `/etc/systemd/network/20-wired.network` | 0644 |
 
@@ -26,9 +44,20 @@ the read-only repository share (`/work/engine/vm/guest/engine-build.sh`), so
 the guest always executes the version of the commit that is mounted.
 
 The image build also runs `systemctl --root` to enable
-`sysemble-vm-agent.service`, `systemd-networkd.service`,
-`systemd-resolved.service`, and (for serial debugging)
-`serial-getty@hvc0.service`.
+`sysemble-vm-agent.service`, `sysemble-bootstrap.service`,
+`systemd-networkd.service`, `systemd-resolved.service`, and (for serial
+debugging) `serial-getty@hvc0.service`. It does **not** enable
+`ssh.service`/`ssh.socket`: `ssh.socket` is masked and the bootstrap starts
+`ssh.service` itself only in env mode. `sysemble-vm-agent.service` carries
+`ConditionKernelCommandLine=!sysemble.mode=env`; `sysemble-bootstrap.service`
+carries `ConditionKernelCommandLine=sysemble.mode=env`.
+
+## Mode selection (kernel command line)
+
+`sysemble-vm run` boots with the frozen cmdline
+`console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target`
+(no token = build mode). `sysemble-vm serve` appends ` sysemble.mode=env`. The
+two units are conditioned on that token, so exactly one of them runs.
 
 ## File job protocol
 
@@ -70,6 +99,106 @@ Details that the host may rely on:
   `ready`, 1800 s for the job by default).
 - Every agent log line starts with `sysemble-vm-agent:`. Job output is not
   prefixed: it belongs to the builder/mmdebstrap.
+
+## Env-mode bootstrap protocol (v3, `sysemble env up`)
+
+The host writes two files into the control directory **before boot**, the guest
+bootstrap writes markers back **once**, and then the host connects over SSH.
+There is no job file, no long-lived guest process, and no vsock.
+
+```
+macOS host (sysemble-vm serve)                 guest (systemd, root, env mode)
+──────────────────────────────                 ──────────────────────────────
+<repo>                         ──virtiofs──▶   /work        (rw, tag sysemble-repo)
+<state>/control/               ──virtiofs──▶   /run/sysemble (rw, tag sysemble-control)
+  uid_gid                      "501:20:dev"    sysemble-bootstrap.service:
+  authorized_keys              one or more     1. mount /run/sysemble, /work (retry 120 s)
+                                                  also: delete old markers
+                                               2. validate uid_gid + authorized_keys
+                                               3. create dev (uid 501, gid 20=group reuse),
+                                                  home /home/dev, shell /bin/bash
+                                                  install ~dev/.ssh/authorized_keys (0600)
+                                               4. write /etc/sudoers.d/90-sysemble
+                                                  ("<user> ALL=(ALL) NOPASSWD:ALL", 0440),
+                                                  validated with visudo -cf
+                                               5. write /etc/ssh/sshd_config.d/sysemble.conf
+                                                  (no SetEnv; PerSourcePenalties no)
+                                               6. ssh-keygen -A (image has no host keys)
+                                               7. wait for en* global IPv4 (max 60 s)
+                                               8. sshd -t, then
+                                                  systemctl --no-block start ssh.service
+                                               9. wait for :22 LISTEN (max 30 s)
+                                              10. write ready, exit (no sysemble process)
+  host_ed25519.pub             ◀─────────────   guest SSH ed25519 host public key
+  ip.txt                       ◀─────────────   guest IPv4 (no /24)
+  bootstrap.log                ◀─────────────   "sysemble-bootstrap: …" progress log
+  ready                        ◀─────────────   "<UTC ISO8601> ready"
+  failed                       ◀─────────────   one-line reason (success path omits it)
+host reads ready + ip.txt + host_ed25519.pub, then:
+  ssh -i <key> -p 22 dev@<ip>
+```
+
+Details that the host may rely on:
+
+- Every marker is written with a temporary file + rename, so a partial file is
+  never observable. At startup the bootstrap deletes the stale `ready`,
+  `failed`, `ip.txt` and `host_ed25519.pub` in the control directory (the host
+  also deletes them; the two deletions are independent safety nets).
+- `uid_gid` is one line, `<uid>:<gid>:<user>` (P2-a uses `501:20:dev`). uid and
+  gid must be decimal and non-zero; user must match `^[a-z_][a-z0-9_-]{0,31}$`
+  and must not be `root`. An existing gid (macOS gid 20 is Debian's `dialout`)
+  is reused as the primary group without renaming it. A uid that is already
+  used by a **different** user fails the bootstrap (no `useradd -o`). A second
+  boot of the same clone whose user already has the requested uid/gid passes
+  idempotently; the sudoers drop-in is rewritten identically (one line, 0440).
+  If the user exists but its uid or gid differs from `uid_gid`, the `failed`
+  line contains the exact sentence `delete this environment's cloned disk and
+  run env up again` (contract C3.3).
+- `authorized_keys` is installed to `/home/<user>/.ssh/authorized_keys` with
+  mode 0600 (directory 0700), owned by `<uid>:<gid>`.
+- The user gets **passwordless sudo**: the bootstrap writes
+  `/etc/sudoers.d/90-sysemble` with `<user> ALL=(ALL) NOPASSWD:ALL`, mode 0440,
+  after validating it with `visudo -cf`. A rejected drop-in fails the bootstrap
+  (`failed`, no `ready`) and does not replace an already installed good one.
+  This replaces the old "the user never gets sudo" rule (M0-1 C3.1).
+- The image ships **no** `/etc/ssh/ssh_host_*` (otherwise every clone would
+  share the same host key). The bootstrap runs `ssh-keygen -A` on first boot;
+  the keys then live on the clone's disk and survive reboots of that clone.
+- `sshd` is not started in build mode: `ssh.socket` is masked, `ssh.service` is
+  not enabled, and `ssh.service` carries a `sysemble.mode=env` condition. In
+  env mode the bootstrap validates the config with `sshd -t` and starts
+  `ssh.service` with `systemctl --no-block` (no synchronous-start deadlock),
+  then confirms `:22` is listening before writing `ready`. The generated
+  `/etc/ssh/sshd_config.d/sysemble.conf` carries no `SetEnv CARGO_TARGET_DIR`
+  item anymore (M0-1 C3.2), and sets `PerSourcePenalties no` (M0-1b). The env
+  guest is only reachable from the host through the VZ NAT, so every connection
+  comes from the same gateway address; OpenSSH 10's default per-source
+  penalties would let ordinary runtime probing (unauthenticated connections)
+  lock out the SSH commands that follow. The guest has no other clients, so the
+  mechanism has no security value here.
+- On any failure the bootstrap writes `failed` (one line) and exits non-zero;
+  `ready` is never written. The host can fail immediately on `failed` instead
+  of waiting for its timeout.
+- After success the bootstrap exits; `pgrep -a sysemble` is empty in env mode
+  (build mode still shows the one-shot agent only while a job runs).
+
+## Login directory (M0-1 C4)
+
+The image installs `/etc/profile.d/sysemble-workdir.sh` (mode 0644, sourced by
+`/etc/profile` for login shells). It changes to `/work` **only** when the shell
+is interactive and `/work` is a mount point; every other case is a no-op. The
+observable behavior the host and tests rely on:
+
+| Command | Output |
+|---|---|
+| `ssh … dev@<ip> pwd` | `/home/dev` |
+| `ssh … dev@<ip> 'bash -lc pwd'` | `/home/dev` |
+| `ssh … dev@<ip> 'bash -lic pwd'` | `/work` (when `/work` is a mount point) |
+| interactive login (no command), then `pwd` | `/work` (when `/work` is a mount point) |
+
+`/work` is always a virtiofs mount in env mode, so the last two rows are the
+normal case there. The profile tests it with `mountpoint -q /work`, so a plain
+directory named `/work` does not trigger the `cd`.
 
 ## Minimal build (`minimal-build.sh`)
 
@@ -169,11 +298,15 @@ netbase util-linux bash coreutils tar gzip zstd e2fsprogs
 ```
 
 The v2 image build adds `podman`, `binfmt-support` and `file` for the
-engine-in-VM path; `minimal-build.sh` keeps its smaller rootfs list because the
-minimal arm64 path does not need a container runtime. Debian trixie merged the
-former `systemd-networkd` binary package into `systemd`:
-`systemd-networkd.service` ships in `systemd`, so the list includes `systemd`
-explicitly (it is also a dependency of `systemd-sysv`).
+engine-in-VM path. The v3 (P2-a1, slimmed by M0-1) image build additionally
+installs `openssh-server`, `git` and `sudo`; the v3-preview toolchain packages
+(`build-essential`, `rustc`, `cargo`) are gone, because the env-mode guest is an
+SSH target and M0-1 C2 forbids a language toolchain in the base image (P2-d/
+per-profile toolchains are a later task). `minimal-build.sh` keeps its smaller
+rootfs list because the minimal arm64 path does not need a container runtime or
+SSH. Debian trixie merged the former `systemd-networkd` binary package into
+`systemd`: `systemd-networkd.service` ships in `systemd`, so the list includes
+`systemd` explicitly (it is also a dependency of `systemd-sysv`).
 
 `jq` is what the frozen builder uses for JSON parsing in the guest (there is no
 python3 in the guest package list); `mmdebstrap` + `debian-archive-keyring` are
@@ -185,8 +318,11 @@ what the guest itself uses to build the artifact rootfs.
   Virtualization.framework on Apple Silicon. The guest can *produce* x86_64
   artifacts through the amd64 engine image + Rosetta (engine-in-VM), but the
   guest itself cannot be anything but arm64.
-- **No sshd, no vsock, no guest agent RPC.** The only control channel is the
-  four files above; anything else needs a new frozen protocol.
+- **No vsock, no guest agent RPC in either mode.** Build mode's only control
+  channel is the four job files above; env mode's only control channel is the
+  two host-written control files plus the five guest-written markers, after
+  which the host talks plain SSH over the VZ NAT network. There is no
+  `sysemble-agent` daemon and no vsock device in the VZ configuration.
 - **Network is required** for both mmdebstrap stages. NAT + DHCP + resolved must
   work (see `20-wired.network`); a DNS failure fails the job, not the VM.
 - **The serial console** shows agent and systemd boot lines
