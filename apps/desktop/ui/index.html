@@ -7,284 +7,190 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header class="appbar">
-      <div class="brand">
-        <span class="logo" aria-hidden="true"></span>
-        <div class="brand-text">
-          <h1>Sysemble</h1>
-          <p>Runtime host &middot; workspaces for agents</p>
-        </div>
-      </div>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 13h4.5a3.5 3.5 0 0 0 7 0H20" /></symbol>
+      <symbol id="i-station" viewBox="0 0 24 24"><path d="M4 5h16v11H4zM9 20h6M12 16v4" /></symbol>
+      <symbol id="i-log" viewBox="0 0 24 24"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M5 7h9M18 7h1M5 17h1M10 17h9M16 5v4M8 15v4" /></symbol>
+      <symbol id="i-ok" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5" /></symbol>
+      <symbol id="i-err" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6" /></symbol>
+      <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.5" /></symbol>
+      <symbol id="i-run" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 12h6" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
+    </svg>
 
-      <div class="appbar-right">
-        <div id="engine" class="engine pending" role="status" aria-live="polite">
-          Engine: checking&hellip;
+    <div class="app">
+      <nav class="side" data-i18n-aria-label="nav.label">
+        <div class="brand">
+          <div class="brand-name">Sysemble</div>
+          <div id="summary" class="brand-sub" role="status" aria-live="polite"></div>
         </div>
-        <div id="runtime-pill" class="runtime-pill pending" role="status" aria-live="polite">
-          Runtime: starting&hellip;
-        </div>
-        <div id="status" class="status" role="status" aria-live="polite">Ready</div>
-        <nav class="tabs" role="tablist" aria-label="Views">
-          <button
-            id="tab-stations"
-            class="tab active"
-            type="button"
-            role="tab"
-            aria-selected="true"
-            aria-controls="page-stations"
-          >
-            Stations
-          </button>
-          <button
-            id="tab-builder"
-            class="tab"
-            type="button"
-            role="tab"
-            aria-selected="false"
-            aria-controls="page-builder"
-          >
-            Reference builder
-          </button>
-        </nav>
-      </div>
-    </header>
-
-    <section id="page-stations" class="page" role="tabpanel" aria-labelledby="tab-stations">
-      <div class="dashboard-grid">
-        <section class="card" id="runtime-card">
-          <div class="card-head">
-            <h2>Runtime</h2>
-            <span id="runtime-meta" class="meta">starting</span>
-          </div>
-          <dl id="runtime-facts" class="facts"></dl>
-          <div id="runtime-problems" class="stack" hidden></div>
-        </section>
-
-        <section class="card">
-          <div class="card-head">
-            <h2>Workspaces</h2>
-            <span id="stations-meta" class="meta">loading&hellip;</span>
-          </div>
-          <div id="takeover-banner" class="banner takeover-banner" role="status" hidden></div>
-          <div id="stations" class="table-wrap">
-            <p class="empty">Loading workspaces&hellip;</p>
-          </div>
-        </section>
-      </div>
-
-      <section class="card" id="setup-card">
-        <div class="card-head">
-          <h2>Setup</h2>
-          <span id="setup-meta" class="meta">checking&hellip;</span>
-        </div>
-        <div id="setup" class="stack">
-          <p class="empty">Checking the first-run image, command line and skills&hellip;</p>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <h2>Jobs</h2>
-          <span id="jobs-meta" class="meta">loading&hellip;</span>
-        </div>
-        <div id="jobs" class="table-wrap">
-          <p class="empty">Loading jobs&hellip;</p>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <h2>Recent operations</h2>
-          <span id="history-meta" class="meta">loading&hellip;</span>
-        </div>
-        <div id="history" class="table-wrap">
-          <p class="empty">Loading the operation log&hellip;</p>
-        </div>
-      </section>
-    </section>
-
-    <section id="page-builder" class="page builder-page" role="tabpanel" aria-labelledby="tab-builder" hidden>
-      <header class="toolbar">
-        <div class="toolbar-row path-row">
-          <label class="path-field" for="spec-path">
-            <span class="path-label">spec</span>
-            <input
-              id="spec-path"
-              type="text"
-              value="examples/debian-xfce.yaml"
-              spellcheck="false"
-              autocomplete="off"
-              autocapitalize="off"
-            />
-          </label>
-          <div class="actions">
-            <button id="load-btn" class="button" type="button">Load</button>
-            <button id="validate-btn" class="button" type="button">Validate</button>
-            <button id="plan-btn" class="button" type="button">Plan</button>
-            <button
-              id="inspect-btn"
-              class="button primary"
-              type="button"
-              title="Derive the six declared layers and the resolved diff"
-            >
-              Inspect
-            </button>
-          </div>
-        </div>
-
-        <div class="toolbar-row build-row">
-          <label class="path-field out-field" for="out-dir">
-            <span class="path-label">out</span>
-            <input
-              id="out-dir"
-              type="text"
-              value="out"
-              spellcheck="false"
-              autocomplete="off"
-              autocapitalize="off"
-            />
-          </label>
-          <div class="actions">
-            <button
-              id="dry-run-btn"
-              class="button"
-              type="button"
-              title="Run the builder with --dry-run (safe on any host)"
-            >
-              Dry run
-            </button>
-            <button
-              id="build-btn"
-              class="button primary"
-              type="button"
-              title="Checking engine availability…"
-              disabled
-            >
-              Build
-            </button>
-            <button id="cancel-btn" class="button danger" type="button" disabled>
-              Cancel
-            </button>
-          </div>
-          <div class="build-state" aria-live="polite">
-            <span id="build-badge" class="build-badge idle">idle</span>
-            <span id="build-exit" class="build-exit"></span>
-          </div>
-        </div>
-      </header>
-
-      <div
-        id="engine-install"
-        class="banner install-banner pending"
-        role="status"
-        aria-live="polite"
-        hidden
-      >
-        <span id="engine-install-state" class="install-state">
-          Checking engine installation&hellip;
-        </span>
-        <progress
-          id="engine-install-progress"
-          class="install-progress"
-          max="100"
-          value="0"
-          hidden
-        ></progress>
-        <span id="engine-install-percent" class="install-percent" hidden></span>
-        <button id="engine-install-btn" class="button primary install-button" type="button">
-          Install engine
+        <button id="palette-open" class="palette-hint" type="button">
+          <span data-i18n="nav.palette"></span><kbd>⌘K</kbd>
         </button>
-      </div>
+        <button class="nav-item" type="button" data-view="inbox">
+          <svg class="icon" aria-hidden="true"><use href="#i-inbox" /></svg>
+          <span class="label" data-i18n="nav.inbox"></span>
+          <span id="inbox-count" class="count" hidden></span>
+        </button>
+        <button class="nav-item" type="button" data-view="stations">
+          <svg class="icon" aria-hidden="true"><use href="#i-station" /></svg>
+          <span class="label" data-i18n="nav.stations"></span>
+        </button>
+        <button class="nav-item" type="button" data-view="log">
+          <svg class="icon" aria-hidden="true"><use href="#i-log" /></svg>
+          <span class="label" data-i18n="nav.log"></span>
+        </button>
+        <button class="nav-item nav-bottom" type="button" data-view="settings">
+          <svg class="icon" aria-hidden="true"><use href="#i-settings" /></svg>
+          <span class="label" data-i18n="nav.settings"></span>
+          <span id="health-pill" class="pill"></span>
+        </button>
+      </nav>
 
-      <div id="bridge-warning" class="banner" hidden>
-        <strong>Browser preview.</strong> <code>window.__TAURI__</code> is missing, so
-        <strong>Load</strong>, <strong>Validate</strong>, <strong>Plan</strong>,
-        <strong>Inspect</strong>, and the build controls are disabled. Launch the desktop
-        window with <code>cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml</code>
-        from the repository root, or with <code>cargo tauri dev</code>.
-      </div>
+      <main id="main" class="main">
+        <div id="preview-note" class="note" data-i18n="preview.note" hidden></div>
+        <div id="stale-note" class="note" role="status" data-i18n="stale.note" hidden></div>
+        <section id="view-inbox" class="view" aria-live="polite"></section>
+        <section id="view-stations" class="view" hidden></section>
+        <section id="view-log" class="view" hidden></section>
+        <section id="view-settings" class="view" hidden></section>
 
-      <main class="panes">
-        <section class="pane layers-pane" aria-labelledby="layers-heading">
-          <div class="pane-head">
-            <h2 id="layers-heading">Layers</h2>
-            <span class="view-badge">declared view</span>
-            <span id="layers-meta" class="meta">not inspected</span>
-          </div>
-          <div class="layers-body">
-            <div id="layers" class="layers">
-              <p class="empty">
-                Load a spec or press <strong>Inspect</strong> to derive the six layers.
-              </p>
-            </div>
-            <details id="raw-spec" class="raw-spec" hidden>
-              <summary>Raw spec <span id="spec-meta" class="meta">not loaded</span></summary>
-              <pre id="spec-source" class="source">Load a spec to see its YAML here.</pre>
-            </details>
-          </div>
-        </section>
+        <section id="view-builder" class="view" hidden>
+          <header class="view-head">
+            <button id="builder-back" class="button quiet small" type="button" data-i18n="builder.back"></button>
+            <h1 data-i18n="builder.title"></h1>
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+          </header>
+          <div id="bridge-warning" class="note" data-i18n="preview.note" hidden></div>
+          <div class="steps">
+            <section class="card step">
+              <div class="step-head">
+                <span class="step-number">1</span><span data-i18n="builder.step1"></span>
+                <span id="layers-meta" class="meta"></span>
+              </div>
+              <div class="row">
+                <label class="path-field" for="spec-path">
+                  <span class="path-label" data-i18n="builder.spec"></span>
+                  <input id="spec-path" type="text" value="examples/debian-xfce.yaml" spellcheck="false" autocomplete="off" autocapitalize="off" />
+                </label>
+                <div class="actions">
+                  <button id="load-btn" class="button primary" type="button" data-i18n="builder.load"></button>
+                </div>
+              </div>
+              <div>
+                <div class="section-label" data-i18n="builder.layers"></div>
+                <div id="layers" class="layers"></div>
+              </div>
+              <details id="raw-spec" hidden>
+                <summary><span data-i18n="builder.raw"></span> <span id="spec-meta" class="meta"></span></summary>
+                <pre id="spec-source" class="source"></pre>
+              </details>
+            </section>
 
-        <aside class="pane detail-pane" aria-label="Validation, plan, and resolved diff">
-          <div class="pane-head">
-            <h2>Diagnostics</h2>
-            <span id="diagnostics-meta" class="meta">not run</span>
-          </div>
-          <div id="diagnostics" class="stack">
-            <p class="empty">Run <strong>Validate</strong> to check the spec.</p>
-          </div>
+            <section class="card step">
+              <div class="step-head">
+                <span class="step-number">2</span><span data-i18n="builder.step2"></span>
+                <span id="diagnostics-meta" class="meta"></span>
+              </div>
+              <div class="actions">
+                <button id="validate-btn" class="button" type="button" data-i18n="builder.validate"></button>
+                <button id="plan-btn" class="button" type="button" data-i18n="builder.plan"></button>
+              </div>
+              <div id="diagnostics" class="stack"></div>
+              <details>
+                <summary><span data-i18n="builder.planhead"></span> <span id="plan-meta" class="meta"></span></summary>
+                <div id="plan" class="stack"></div>
+              </details>
+              <details>
+                <summary><span data-i18n="builder.diff"></span> <span id="diff-meta" class="meta"></span></summary>
+                <div id="diff" class="stack"></div>
+              </details>
+            </section>
 
-          <div class="pane-head section-gap">
-            <h2>Plan</h2>
-            <span id="plan-meta" class="meta">not run</span>
+            <section class="card step">
+              <div class="step-head">
+                <span class="step-number">3</span><span data-i18n="builder.step3"></span>
+                <span id="engine" class="engine pending meta" role="status" aria-live="polite"></span>
+              </div>
+              <div id="engine-install" class="banner install-banner pending" role="status" aria-live="polite" hidden>
+                <span id="engine-install-state" class="install-state"></span>
+                <progress id="engine-install-progress" class="install-progress" max="100" value="0" hidden></progress>
+                <span id="engine-install-percent" class="install-percent" hidden></span>
+                <button id="engine-install-btn" class="button small" type="button" data-i18n="builder.engine.install"></button>
+              </div>
+              <div class="row">
+                <label class="path-field" for="out-dir">
+                  <span class="path-label" data-i18n="builder.out"></span>
+                  <input id="out-dir" type="text" value="out" spellcheck="false" autocomplete="off" autocapitalize="off" />
+                </label>
+                <div class="actions">
+                  <button id="dry-run-btn" class="button" type="button" data-i18n="builder.dry"></button>
+                  <button id="build-btn" class="button" type="button" data-i18n="builder.build" disabled></button>
+                  <button id="cancel-btn" class="button danger" type="button" data-i18n="builder.cancel" disabled></button>
+                </div>
+              </div>
+              <div class="build-state" aria-live="polite">
+                <span id="build-badge" class="build-badge idle">idle</span>
+                <span id="build-exit" class="build-exit"></span>
+                <span id="build-meta" class="meta"></span>
+              </div>
+              <details>
+                <summary data-i18n="builder.log"></summary>
+                <pre id="build-log" class="build-log"></pre>
+              </details>
+            </section>
           </div>
-          <div id="plan" class="stack">
-            <p class="empty">Run <strong>Plan</strong> to resolve packages and estimates.</p>
-          </div>
-
-          <div class="pane-head section-gap">
-            <h2>Declared &rarr; resolved</h2>
-            <span id="diff-meta" class="meta">not inspected</span>
-          </div>
-          <div id="diff" class="stack">
-            <p class="empty">
-              Press <strong>Inspect</strong> to compare declared fields with resolved modules.
-            </p>
-          </div>
-        </aside>
-
-        <section class="pane build-pane" aria-labelledby="build-heading">
-          <div class="pane-head">
-            <h2 id="build-heading">Build log</h2>
-            <span id="build-meta" class="meta">no build yet</span>
-          </div>
-          <pre id="build-log" class="build-log">Start a dry run to see the builder output here.</pre>
         </section>
       </main>
-    </section>
+    </div>
 
-    <div id="action-error" class="banner error action-error" role="alert" hidden></div>
+    <div id="toast" class="toast" role="alert" hidden>
+      <svg id="toast-icon" class="icon large" aria-hidden="true"><use href="#i-err" /></svg>
+      <div class="body">
+        <div id="toast-title" class="title"></div>
+        <div id="toast-sub" class="sub"></div>
+        <details id="toast-details" hidden>
+          <summary data-i18n="station.details"></summary>
+          <div id="toast-code" class="code mono"></div>
+        </details>
+      </div>
+      <button id="toast-close" class="button quiet small" type="button" data-i18n-aria-label="toast.close">
+        <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
+    </div>
 
-    <div id="quit-modal" class="modal" hidden>
-      <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="quit-heading">
-        <h2 id="quit-heading">Stop running workspaces and quit?</h2>
-        <pre id="quit-message" class="quit-message"></pre>
-        <div class="modal-actions">
-          <button id="quit-cancel" class="button" type="button">Keep running</button>
-          <button id="quit-confirm" class="button danger" type="button">Stop and quit</button>
+    <div id="palette" class="overlay top" hidden>
+      <div class="palette" role="dialog" aria-modal="true" data-i18n-aria-label="nav.palette">
+        <input id="palette-input" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="palette.placeholder" />
+        <div id="palette-list" class="palette-list" role="listbox"></div>
+      </div>
+    </div>
+
+    <div id="quit-modal" class="overlay" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="quit-heading">
+        <div>
+          <h2 id="quit-heading"></h2>
+          <p class="muted" style="margin-top: 6px" data-i18n="quit.body"></p>
+        </div>
+        <div id="quit-list" class="dialog-list"></div>
+        <div class="dialog-actions">
+          <button id="quit-confirm" class="button danger" type="button" data-i18n="quit.stop"></button>
+          <button id="quit-cancel" class="button primary" type="button" data-i18n="quit.keep"></button>
         </div>
       </div>
     </div>
 
-    <div id="quit-stopping" class="modal" hidden>
-      <div class="modal-box" role="alertdialog" aria-modal="true">
-        <h2>Stopping workspaces&hellip;</h2>
-        <p>
-          The runtime is shutting each virtual machine down normally. The app exits when it
-          is done.
-        </p>
+    <div id="quit-stopping" class="overlay" hidden>
+      <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="quit-stopping-heading">
+        <h2 id="quit-stopping-heading" data-i18n="quit.stopping.title"></h2>
+        <p class="muted" data-i18n="quit.stopping.body"></p>
       </div>
     </div>
 
+    <script src="i18n.js"></script>
     <script src="app.js"></script>
+    <script src="builder.js"></script>
   </body>
 </html>
