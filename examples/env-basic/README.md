@@ -1,4 +1,4 @@
-# env-basic: the smallest P2 environment
+# env-basic: the smallest M1 environment
 
 This directory is the minimal `env.yaml` example. It needs:
 
@@ -31,13 +31,13 @@ export SYSEMBLE_VM_IMAGE_DIR="$PWD/engine/vm/image/build"
 From this directory:
 
 ```bash
-../../target/debug/sysemble env up --name dev --repo . --file env.yaml --json
+../../target/debug/sysemble env up --name dev --repo . --file env.yaml --wait --json
 ```
 
 `env up` reads `env.yaml` through the runtime, resolves the image with the K15
 search order, starts the helper, waits for the guest to become ready, checks
-SSH, and prints the workspace record. Its `ssh.command` field is the exact
-command to paste into a terminal. It is idempotent while the configuration,
+SSH, and prints the workspace record inside `data.result` (because of `--wait`).
+Its `data.result.ssh.command` field is the exact command to paste into a terminal. It is idempotent while the configuration,
 image, and cloned disk all match.
 
 ## 3. Log in and run the script
@@ -45,7 +45,7 @@ image, and cloned disk all match.
 Copy the `ssh.command` value from the JSON output, or use:
 
 ```bash
-../../target/debug/sysemble env status --name dev --json
+../../target/debug/sysemble env status dev --json
 ```
 
 Inside the guest:
@@ -62,14 +62,18 @@ is writable. The repository is mounted read-write at `/work`; the guest user
 ## 4. Stop the environment
 
 ```bash
-../../target/debug/sysemble env down --name dev
+../../target/debug/sysemble env down dev
 ```
 
-`down` sends SIGTERM, waits up to 60 s, then SIGKILLs. The cloned disk
-(`<state>/dev/vm-disk.img`) and the SSH keys are kept, so the next `env up`
-reuses them. If the recorded helper cannot be verified (for example after a host
-reboot with a reused pid), `down` sends no signal and reports the environment as
-`stale`; inspect the state directory before deleting it.
+`env down dev` asks the running helper to shut down; if it does not exit within
+the runtime's shutdown window it is force-stopped. After a runtime restart, when
+there is no control channel, the runtime signals the recorded helper process
+instead. The command is idempotent: an already stopped workspace returns
+`stopped`. It does not delete the workspace data under
+`$SYSEMBLE_HOME/workspaces/dev/` (`workspace.json`, `vm-disk.img`,
+`checkpoints/`, and `ssh/`); the next `env up` reuses the cloned disk. Use
+`sysemble env rm dev` to remove the workspace. If a command is still running in
+the workspace, `down` returns `SYSEMBLE_BUSY`.
 
 ## Notes
 

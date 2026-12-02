@@ -84,6 +84,15 @@ pub fn node(node: &Node) -> String {
     }
 }
 
+fn collect_methods<'a>(node: &'a Node, methods: &mut Vec<&'a MethodSpec>) {
+    for child in &node.children {
+        if let Some(spec) = child.spec {
+            methods.push(spec);
+        }
+        collect_methods(child, methods);
+    }
+}
+
 fn group(node: &Node) -> String {
     let mut text = format!("sysemble {}\n\n", node.path);
     text.push_str(&format!(
@@ -91,15 +100,13 @@ fn group(node: &Node) -> String {
         node.path
     ));
     text.push_str("subcommands:\n");
-    for child in &node.children {
-        let summary = child
-            .spec
-            .map(|spec| one_line(spec.summary))
-            .unwrap_or_default();
+    let mut methods = Vec::new();
+    collect_methods(node, &mut methods);
+    for spec in methods {
         text.push_str(&format!(
             "  {:<40} {}\n",
-            format!("sysemble {}", child.path),
-            summary
+            format!("sysemble {}", spec.cli.unwrap_or(spec.name)),
+            one_line(spec.summary)
         ));
     }
     text.push('\n');

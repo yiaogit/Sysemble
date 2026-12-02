@@ -86,13 +86,17 @@ pub const CONVENTIONS: &str = "\
 
 1. **一轮做完一组动作，最后打印一次观察。** 把动作、等待预期结果、再观察放进同一次调用；\
 观察放在最后，下一轮直接基于它决策，省一次调用。
-2. **用最便宜的观察。** 默认用文字化描述；只有画面里没有可用文字时才截图；不要两样都要。
-3. **等条件，不等时间。** 用 `wait --text` 或 `wait --serial` 等条件成立，不要用固定的 \
-`sleep` 猜时间。
-4. **动作回执不等于结果。** `input` 返回的只是“已发出”；用 `wait` 或 `ui` 确认画面真的变了。
+2. **用最便宜的观察。** 用 `--json` 的结果、`sysemble env status`、\
+`sysemble job status`、`sysemble job logs --tail <行数>` 取需要的那一部分，\
+不要把整份日志或整棵目录拉回来。
+3. **等条件，不等时间。** 用 `sysemble job wait` 等任务结束，或用带 \
+`--wait` 的 `sysemble env up` 等工位就绪；不要用固定的 `sleep` 猜时间。
+4. **动作回执不等于结果。** `sysemble env exec --detach` 返回任务号只表示任务已创建；\
+用 `sysemble job wait` 等它结束，再用 `sysemble job status`/\
+`sysemble job logs --tail <行数>` 确认结果。
 5. **卡住时在原地恢复。** 不要新开一个工位来绕过坏掉的那个；重置它，或者停下来问人。
 6. **人接管就是硬停。** 收到“用户正在控制”的错误码后不重试、不绕行，等用户明确说继续。
-7. **收尾。** 任务结束时调用一次 `env finish`，只保留用户需要看的东西。
+7. **收尾。** 任务结束时调用一次 `sysemble env finish`，只保留用户需要看的东西。
 
 ";
 

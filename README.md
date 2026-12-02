@@ -17,17 +17,18 @@
 | 构建 x86_64 live ISO，在 QEMU 里从光盘启动并断言。 | Linux CI（同上） | [.github/workflows/ci.yml](.github/workflows/ci.yml)（`live-smoke`）、[docs/acceptance/P0-d2.md](docs/acceptance/P0-d2.md) |
 | 构建 x86_64 无头安装器（live ISO → 空白磁盘 → 从磁盘启动）；另有 TUI 安装器冒烟（有已知超时抖动）。 | Linux CI（同上） | [.github/workflows/ci.yml](.github/workflows/ci.yml)（`install-smoke`、`tui-install-smoke`）、[docs/acceptance/P0-d3.md](docs/acceptance/P0-d3.md) |
 | `sysemble env up/status/down`：经 macOS App 的运行时创建、查询、停止可 SSH 进入的 Linux 工位；支持仓库 rw/ro/none、按会话选择工位、任务、检查点/恢复/重置和用户接管；工位数量与内存受运行时预算限制。 | Apple 芯片 macOS（Virtualization.framework） | [tools/e2e/runtime_real.sh](tools/e2e/runtime_real.sh)（真实 helper/镜像/SSH 端到端脚本，由推送前钩子在 Apple 芯片机上运行）、[crates/sysemble-runtime/tests/](crates/sysemble-runtime/tests/)、[crates/sysemble-cli/tests/runtime_cli.rs](crates/sysemble-cli/tests/runtime_cli.rs)、[engine/vm/macos/tests/vm_test.sh](engine/vm/macos/tests/vm_test.sh) |
-| 桌面 App：构建向导——读入 spec、validate/plan、启动/取消构建、看日志、探测引擎并做首启安装。打出的 `.app` 依赖本机源码树，不能直接拿到别的机器上用。 | macOS（Apple 芯片开发机；其他机器未验证） | [apps/desktop/src-tauri/tests/](apps/desktop/src-tauri/tests/)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`desktop-check`）、[docs/acceptance/P1-a.md](docs/acceptance/P1-a.md)、[P1-e4.md](docs/acceptance/P1-e4.md)、[P1-e5.md](docs/acceptance/P1-e5.md) |
+| 桌面 App：托管运行时（工位、执行、任务、检查点/差异、gc/doctor），显示工位与控制权，提供接管/交还/停止、退出确认和托盘；同时保留构建向导（读 spec、validate/plan、构建日志、首启安装）。App 的运行时/工位部分已自包含；构建向导仍保留仓库 `builders/` 的构建路径回退。App 界面清单尚待用户亲手核对。 | macOS（Apple 芯片开发机；其他机器未验证） | [docs/acceptance/M1.md](docs/acceptance/M1.md)、[apps/desktop/src-tauri/tests/](apps/desktop/src-tauri/tests/)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`macos`、`desktop-check`） |
 
 ## 已知限制
 
 - **buildspec 与构建器有落差。** 构建器真正落实的只有：`target.base`（只接受 `debian`，release 用于 mmdebstrap）、包列表、`meta.name`（只用作 hostname）、`target.output` 里的 qcow2/raw/iso；`desktop.session` 和 `dev.profiles` 只体现为装包或从包名反推。其余字段不落实，或只装包不配置：`system.hostname`、`system.users`、locale/timezone/keyboard/services、内核参数、`target.base.pin`/`mirror`、`target.arch`、`firmware`、`security.*` 的配置、`installer.type`、`verify.scenarios`、`sharing.*` 等。产物架构跟随构建器运行环境（CI 为 x86_64）。（[评审报告 §3.3](docs/reviews/2026-11-30-opus-architecture-review.md)）
-- **`.app` 不自包含。** 运行时要读本机源码树里的 `builders/debian/build.sh`、`engine/vm/guest/*` 等；换一台机器不能直接用。（[评审报告 §3.7](docs/reviews/2026-11-30-opus-architecture-review.md)、[P1-e5 验收](docs/acceptance/P1-e5.md)）
+- **`.app` 的运行时自包含，构建向导仍依赖源码树构建路径。** 包内已有 helper、镜像、命令行和 guest 工具；构建向导仍保留 `builders/` 的仓库路径回退。（[M1 验收](docs/acceptance/M1.md)、[评审报告 §3.7](docs/reviews/2026-11-30-opus-architecture-review.md)）
 - **没有正式签名。** `.app` 与 helper 是 ad-hoc 签名，没有 Developer ID，未公证；其他 Mac 上需要手动解除隔离。（[P1-e5 验收](docs/acceptance/P1-e5.md)）
 - **只在虚拟环境里验证过。** Debian 产物在 QEMU 中启动，工位在 Virtualization.framework 中运行；没有实机、硬件直通或 HIL 验证。（[P0-b 验收](docs/acceptance/P0-b.md)、[P1-e5 验收](docs/acceptance/P1-e5.md)）
 - **工位是独立虚拟机，但不构成对恶意代码的隔离保证。** 仓库默认以读写方式挂载，工位内的操作可以改仓库。（[ADR 0004 §9](docs/design/0004-architecture-baseline.md)）
 - **工位受数量/内存预算限制。** 超出预算的 `env up` 报 `SYSEMBLE_BUDGET_EXCEEDED`，不会静默超卖。
 - **`/work` 新建文件的属组按宿主目录继承。** macOS 上 guest 新建文件回到宿主后，属主是宿主用户、属组等于仓库目录的属组；这是当前预期行为。
+- **同大小同 mtime 的改写默认也能发现：** `env diff` 会比较 ctime；只有 ctime 也没变（同一时钟 tick 或 root 伪造 inode）时默认比较才会漏，这时用 `env diff --full`。
 
 ## 快速开始
 
@@ -46,7 +47,6 @@ bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble
 
 计划与里程碑以 [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md) §2 为准；架构取舍见 [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md) §0。
 
-- M1 运行时与工位
 - M2 检验台
 - M3 规模与破坏
 

@@ -36,7 +36,9 @@ pub fn handles(args: &[String]) -> bool {
             .collect::<Vec<_>>()
             .as_slice()
         {
-            [] => true,
+            // `sysemble help` uses the registry general page, the same as
+            // `sysemble --help`.
+            [] => false,
             [topic] => matches!(*topic, "validate" | "plan" | "version" | "stages" | "help"),
             _ => false,
         },

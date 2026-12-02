@@ -2887,3 +2887,160 @@ fn env_up_wait_timeout_is_seventy_and_keeps_the_job() {
     assert_eq!(value["error"]["code"], "SYSEMBLE_TIMEOUT");
     assert_eq!(value["job"], JOB);
 }
+
+// ---------------------------------------------------------------------------
+// M1-16k: help entry points and the generated guide
+// ---------------------------------------------------------------------------
+
+#[test]
+fn help_and_global_help_are_the_same_page() {
+    let home = TempHome::new("help-entry");
+    let short = run(home.path(), &["help"], &[]);
+    let global = run(home.path(), &["--help"], &[]);
+    assert_eq!(exit_code(&short), 0, "{}", stderr(&short));
+    assert_eq!(exit_code(&global), 0, "{}", stderr(&global));
+    assert_eq!(stdout(&short), stdout(&global));
+    for expected in [
+        "sysemble env",
+        "sysemble job",
+        "sysemble doctor",
+        "validate <file>",
+    ] {
+        assert!(stdout(&short).contains(expected), "{}", stdout(&short));
+    }
+}
+
+#[test]
+fn env_help_lists_every_env_method_from_the_registry() {
+    let home = TempHome::new("env-help-complete");
+    let output = run(home.path(), &["env", "--help"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let text = stdout(&output);
+    let mut expected: Vec<String> = METHODS
+        .iter()
+        .filter_map(|spec| spec.cli)
+        .filter(|cli| cli.starts_with("env "))
+        .map(str::to_string)
+        .collect();
+    expected.sort();
+    let mut listed: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("  sysemble "))
+        .filter_map(|line| line.split("  ").next())
+        .map(|line| line.trim().to_string())
+        .collect();
+    listed.sort();
+    assert_eq!(
+        listed, expected,
+        "{text}\nlisted={listed:?}\nexpected={expected:?}"
+    );
+    assert!(text.contains("sysemble env checkpoint list"), "{text}");
+}
+
+#[test]
+fn skill_guide_only_mentions_commands_that_exist() {
+    let home = TempHome::new("skill-commands");
+    let output = run(home.path(), &["skill"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let text = stdout(&output);
+    let mut known: Vec<Vec<String>> = METHODS
+        .iter()
+        .filter_map(|spec| spec.cli)
+        .map(|cli| cli.split_whitespace().map(str::to_string).collect())
+        .collect();
+    for local in ["validate", "plan", "stages", "version", "skill", "help"] {
+        known.push(vec![local.to_string()]);
+    }
+    known.sort_by_key(|path| std::cmp::Reverse(path.len()));
+
+    let check_command = |rest: &str, strict: bool| {
+        let mut tokens: Vec<String> = Vec::new();
+        let line = rest.lines().next().unwrap_or("");
+        for raw in line.split_whitespace().take(8) {
+            let raw = raw.split(['`', '、']).next().unwrap_or("");
+            let token = raw.trim_matches(|character: char| {
+                matches!(character, ',' | ';' | ':' | ')' | '（' | '）' | '。')
+            });
+            if token.is_empty()
+                || token.starts_with('-')
+                || token.starts_with('<')
+                || token.contains('=')
+            {
+                break;
+            }
+            tokens.push(token.to_string());
+        }
+        assert!(!tokens.is_empty(), "bare `sysemble` in guide near: {rest}");
+        let path = known
+            .iter()
+            .find(|path| tokens.len() >= path.len() && tokens[..path.len()] == path[..])
+            .unwrap_or_else(|| panic!("unknown command in guide: sysemble {}", tokens.join(" ")));
+        if strict && path.len() == 1 {
+            match path[0].as_str() {
+                "help" if tokens.len() > 1 => {
+                    let topic = &tokens[1];
+                    assert!(
+                        known.iter().any(|known| known[0] == *topic),
+                        "`sysemble help {topic}` names no current command or help topic"
+                    );
+                }
+                "version" | "stages" | "skill" if tokens.len() > 1 => {
+                    panic!(
+                        "`sysemble {}` takes no subcommand/argument here: {}",
+                        path[0],
+                        tokens.join(" ")
+                    );
+                }
+                _ => {}
+            }
+        }
+    };
+
+    let mut rest = text.as_str();
+    let mut checked = 0;
+    while let Some(index) = rest.find("sysemble ") {
+        rest = &rest[index + "sysemble ".len()..];
+        check_command(rest, false);
+        checked += 1;
+    }
+    assert!(checked >= 5, "guide has too few commands: {checked}");
+
+    // The hand-written conventions are what an agent follows. Every code span
+    // there must be a full command, an option, or one of the few explicitly
+    // non-command words. This catches a bare `wait --text` style instruction
+    // that the whole-guide `sysemble ` scan above cannot see.
+    let conventions = text
+        .split("## 使用约定")
+        .nth(1)
+        .expect("conventions section")
+        .split("## 本机协议")
+        .next()
+        .expect("conventions end");
+    // Non-command nouns used in prose, with the reason they are not commands.
+    const NON_COMMANDS: &[&str] = &[
+        "sleep", // a shell/OS operation, not a Sysemble command
+    ];
+    for (index, span) in conventions.split('`').enumerate() {
+        if index % 2 == 0 {
+            continue; // text outside backticks
+        }
+        let span = span.trim();
+        if let Some(command) = span.strip_prefix("sysemble ") {
+            check_command(command, true);
+        } else if span.starts_with('-') {
+            // A CLI option, e.g. --json / --wait / --detach.
+        } else {
+            assert!(
+                NON_COMMANDS.contains(&span),
+                "non-command backtick in conventions: `{span}`"
+            );
+        }
+    }
+
+    for stale in ["wait --text", "wait --serial"] {
+        assert!(!text.contains(stale), "stale guide command `{stale}`");
+    }
+    for stale in ["`input`", "`ui`"] {
+        assert!(!text.contains(stale), "stale guide command {stale}");
+    }
+}
