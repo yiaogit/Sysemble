@@ -11,6 +11,11 @@ name = "sysemble"
 path = "src/main.rs"
 
 [dependencies]
+sysemble-api = { path = "../sysemble-api" }
 sysemble-core = { path = "../sysemble-core" }
 sysemble-env = { path = "../sysemble-env" }
+sysemble-runtime = { path = "../sysemble-runtime" }
 serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

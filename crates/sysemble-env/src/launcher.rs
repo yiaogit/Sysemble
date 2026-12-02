@@ -198,9 +198,27 @@ mod tests {
     }
 
     fn executable(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg("cat > \"$1\" && chmod 755 \"$1\"")
+            .arg("sh")
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("spawn executable writer");
+        child
+            .stdin
+            .take()
+            .expect("writer stdin")
+            .write_all(b"#!/bin/sh\nexit 0\n")
+            .expect("write executable");
+        assert!(
+            child.wait().expect("wait writer").success(),
+            "cannot write executable {}",
+            path.display()
+        );
     }
 
     #[test]

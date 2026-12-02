@@ -1,0 +1,892 @@
+//! Local commands: `version`, `skill`, and `doctor` (contract K4).
+//!
+//! None of these needs a running runtime to produce its local part. `doctor`
+//! merges the runtime's own checks when the runtime answers, but a runtime that
+//! is absent, not ready, or still missing its doctor implementation is reported
+//! as such rather than treated as a client failure.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use sysemble_api::{DoctorCheck, DoctorResult, ErrorCode, HelloResult, VERSION};
+use sysemble_core::API_VERSION;
+
+use crate::client;
+use crate::error::CliError;
+use crate::format;
+
+/// Bound for the helper's `probe --json`; doctor must not hang on a bad helper.
+const HELPER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// `sysemble version`.
+pub fn version(json: bool) -> u8 {
+    let hello = client::hello_once();
+    if json {
+        let runtime = match hello {
+            Ok(hello) => json!({
+                "app_version": hello.app_version,
+                "ready": hello.ready,
+            }),
+            Err(_) => Value::Null,
+        };
+        let data = json!({
+            "cli": VERSION,
+            "api": API_VERSION,
+            "protocol": sysemble_api::PROTOCOL_VERSION,
+            "runtime": runtime,
+        });
+        println!(
+            "{}",
+            serde_json::to_string(&format::success_envelope(&data)).expect("version JSON")
+        );
+    } else {
+        println!(
+            "sysemble {} (spec {}, protocol {})",
+            VERSION,
+            API_VERSION,
+            sysemble_api::PROTOCOL_VERSION
+        );
+        match hello {
+            Ok(hello) => println!(
+                "runtime: {} ({})",
+                hello.app_version,
+                if hello.ready { "ready" } else { "starting" }
+            ),
+            Err(error) => println!(
+                "runtime: not running ({}); socket: {}",
+                one_line(error.message()),
+                client::socket_path().display()
+            ),
+        }
+    }
+    0
+}
+
+/// `sysemble skill`: the generated guide with the hand-written conventions.
+pub fn skill(json: bool) -> u8 {
+    let text = guide_text();
+    if json {
+        let data = json!({"guide": text});
+        println!(
+            "{}",
+            serde_json::to_string(&format::success_envelope(&data)).expect("skill JSON")
+        );
+    } else {
+        print!("{text}");
+    }
+    0
+}
+
+/// The seven usage conventions from design 0004 §5.1, rewritten as imperative
+/// instructions for an agent (contract K10 / M1-7 item 8).
+pub const CONVENTIONS: &str = "\
+## 使用约定
+
+1. **一轮做完一组动作，最后打印一次观察。** 把动作、等待预期结果、再观察放进同一次调用；\
+观察放在最后，下一轮直接基于它决策，省一次调用。
+2. **用最便宜的观察。** 默认用文字化描述；只有画面里没有可用文字时才截图；不要两样都要。
+3. **等条件，不等时间。** 用 `wait --text` 或 `wait --serial` 等条件成立，不要用固定的 \
+`sleep` 猜时间。
+4. **动作回执不等于结果。** `input` 返回的只是“已发出”；用 `wait` 或 `ui` 确认画面真的变了。
+5. **卡住时在原地恢复。** 不要新开一个工位来绕过坏掉的那个；重置它，或者停下来问人。
+6. **人接管就是硬停。** 收到“用户正在控制”的错误码后不重试、不绕行，等用户明确说继续。
+7. **收尾。** 任务结束时调用一次 `env finish`，只保留用户需要看的东西。
+
+";
+
+/// Replace the generated guide's placeholder section with [`CONVENTIONS`].
+pub fn guide_text() -> String {
+    let raw = sysemble_api::guide::render();
+    let start = raw.find("## 使用约定（占位）");
+    let end = raw.find("## 本机协议");
+    match (start, end) {
+        (Some(start), Some(end)) if start < end => {
+            format!("{}{}{}", &raw[..start], CONVENTIONS, &raw[end..])
+        }
+        _ => raw,
+    }
+}
+
+/// One doctor check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+impl Check {
+    fn new(name: &str, ok: bool, detail: impl Into<String>) -> Self {
+        Self {
+            name: name.to_string(),
+            ok,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// The runtime half of `doctor`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuntimeHalf {
+    pub available: bool,
+    pub ready: bool,
+    pub checks: Vec<Check>,
+    /// Present when the runtime could not run its half. A note never fails the
+    /// command (the skeleton currently answers "not implemented" here).
+    pub note: Option<String>,
+}
+
+/// Replaceable source of every doctor check.
+pub trait DoctorProbe {
+    fn system(&self) -> Check;
+    fn helper(&self) -> Check;
+    fn base_image(&self) -> Check;
+    fn home_writable(&self) -> Check;
+    fn disk_space(&self) -> Check;
+    fn socket(&self) -> Check;
+    fn runtime(&self) -> Check;
+    fn runtime_half(&self) -> RuntimeHalf;
+}
+
+/// Evaluate every check once.
+pub fn evaluate(probe: &dyn DoctorProbe) -> (Vec<Check>, RuntimeHalf) {
+    let checks = vec![
+        probe.system(),
+        probe.helper(),
+        probe.base_image(),
+        probe.home_writable(),
+        probe.disk_space(),
+        probe.socket(),
+        probe.runtime(),
+    ];
+    let runtime = probe.runtime_half();
+    (checks, runtime)
+}
+
+/// Whether every local check and every real runtime check passed. A runtime
+/// note (for example "doctor is not implemented in this build") is not a
+/// failure.
+pub fn passed(checks: &[Check], runtime: &RuntimeHalf) -> bool {
+    checks.iter().all(|check| check.ok) && runtime.checks.iter().all(|check| check.ok)
+}
+
+/// The `data` object shared by the success and failure envelopes: every check.
+pub fn doctor_data(checks: &[Check], runtime: &RuntimeHalf, passed: bool) -> Value {
+    let runtime_json = json!({
+        "available": runtime.available,
+        "ready": runtime.ready,
+        "checks": runtime.checks.iter().map(check_json).collect::<Vec<_>>(),
+        "note": runtime.note,
+    });
+    json!({
+        "passed": passed,
+        "checks": checks.iter().map(check_json).collect::<Vec<_>>(),
+        "runtime": runtime_json,
+    })
+}
+
+fn failed_names(checks: &[Check], runtime: &RuntimeHalf) -> Vec<String> {
+    checks
+        .iter()
+        .chain(runtime.checks.iter())
+        .filter(|check| !check.ok)
+        .map(|check| check.name.clone())
+        .collect()
+}
+
+fn doctor_exit(passed: bool) -> u8 {
+    if passed {
+        0
+    } else {
+        // 0005 §4.5 maps a failed host condition to
+        // SYSEMBLE_HOST_UNSUPPORTED (71).
+        ErrorCode::SysembleHostUnsupported.exit_code()
+    }
+}
+
+/// The `--json` envelope: success when every check passed, otherwise a
+/// `SYSEMBLE_HOST_UNSUPPORTED` failure that still carries all checks in `data`
+/// (K14).
+pub fn doctor_json(checks: &[Check], runtime: &RuntimeHalf, passed: bool) -> Value {
+    let data = doctor_data(checks, runtime, passed);
+    if passed {
+        format::success_envelope(&data)
+    } else {
+        let failed = failed_names(checks, runtime);
+        let error = CliError::new(
+            ErrorCode::SysembleHostUnsupported,
+            format!(
+                "doctor: {} check(s) failed: {}",
+                failed.len(),
+                if failed.is_empty() {
+                    "unknown".to_string()
+                } else {
+                    failed.join(", ")
+                }
+            ),
+        )
+        .with_next("fix the failed checks and run `sysemble doctor` again");
+        format::failure_envelope_with(&error, None, Some(&data))
+    }
+}
+
+/// `sysemble doctor`: local checks first, then the runtime's half when present.
+pub fn doctor(json: bool) -> u8 {
+    let probe = SystemProbe::new();
+    let (checks, runtime) = evaluate(&probe);
+    let passed = passed(&checks, &runtime);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&doctor_json(&checks, &runtime, passed)).expect("doctor JSON")
+        );
+    } else {
+        println!("doctor");
+        for check in &checks {
+            println!("{}", check_line(check));
+        }
+        println!("runtime half:");
+        if runtime.available {
+            if runtime.checks.is_empty() {
+                println!("  (no checks returned)");
+            }
+            for check in &runtime.checks {
+                println!("{}", check_line(check));
+            }
+            if !runtime.ready {
+                println!("  note: 运行时还没就绪，doctor 部分暂不可用");
+            }
+        } else {
+            println!("  unavailable (runtime is not answering)");
+        }
+        if let Some(note) = &runtime.note {
+            println!("  note: {note}");
+        }
+        println!(
+            "doctor: {}",
+            if passed {
+                "all checks passed".to_string()
+            } else {
+                let failed = checks.iter().filter(|check| !check.ok).count()
+                    + runtime.checks.iter().filter(|check| !check.ok).count();
+                format!("{failed} check(s) failed")
+            }
+        );
+    }
+    doctor_exit(passed)
+}
+
+fn check_json(check: &Check) -> Value {
+    json!({"name": check.name, "ok": check.ok, "detail": check.detail})
+}
+
+fn check_line(check: &Check) -> String {
+    format!(
+        "  {:<4} {:<16} {}",
+        if check.ok { "ok" } else { "FAIL" },
+        check.name,
+        check.detail
+    )
+}
+
+/// The production probe.
+pub struct SystemProbe {
+    home: PathBuf,
+    socket: PathBuf,
+    hello: Result<HelloResult, CliError>,
+}
+
+impl SystemProbe {
+    pub fn new() -> Self {
+        let hello = client::hello_once();
+        Self {
+            home: sysemble_runtime::home_from_env(),
+            socket: client::socket_path(),
+            hello,
+        }
+    }
+}
+
+impl DoctorProbe for SystemProbe {
+    fn system(&self) -> Check {
+        let ok = cfg!(target_os = "macos") && cfg!(target_arch = "aarch64");
+        Check::new(
+            "system",
+            ok,
+            format!(
+                "{} {} ({})",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                if ok {
+                    "Apple Silicon macOS"
+                } else {
+                    "M1 supports Apple Silicon macOS only"
+                }
+            ),
+        )
+    }
+
+    fn helper(&self) -> Check {
+        // Share the runtime's helper resolver; the CLI does not read the
+        // development override itself.
+        let (candidate, development_override) = sysemble_runtime::supervisor::helper_for_executable(
+            &crate::launcher::current_executable(),
+        );
+        let path = candidate;
+        let output = match run_helper_probe(&path) {
+            Ok(output) => output,
+            Err(reason) => {
+                return Check::new(
+                    "helper",
+                    false,
+                    if development_override {
+                        format!("{reason} (using the SYSEMBLE_VM_HELPER development override)")
+                    } else {
+                        reason
+                    },
+                );
+            }
+        };
+        if !output.status.success() {
+            return Check::new(
+                "helper",
+                false,
+                format!(
+                    "`{} probe --json` exited {}: {}",
+                    path.display(),
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            );
+        }
+        let probe: Value = match serde_json::from_slice(&output.stdout) {
+            Ok(value) => value,
+            Err(error) => {
+                return Check::new(
+                    "helper",
+                    false,
+                    format!("`probe --json` did not print JSON: {error}"),
+                )
+            }
+        };
+        let entitled = probe
+            .get("entitled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let supported = probe.get("supported");
+        let supported_ok = supported != Some(&Value::Bool(false));
+        let reason = probe
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        Check::new(
+            "helper",
+            entitled && supported_ok,
+            format!(
+                "{}: entitled={entitled}, supported={}{}",
+                path.display(),
+                supported
+                    .map(Value::to_string)
+                    .unwrap_or_else(|| "unknown".to_string()),
+                if reason.is_empty() {
+                    String::new()
+                } else {
+                    format!("; {reason}")
+                }
+            ) + if development_override {
+                " (using the SYSEMBLE_VM_HELPER development override)"
+            } else {
+                ""
+            },
+        )
+    }
+
+    fn base_image(&self) -> Check {
+        match sysemble_runtime::supervisor::resolve_default_image(&self.home) {
+            Ok(resolved) => {
+                let note = if resolved.development_override {
+                    " (using the SYSEMBLE_VM_IMAGE_DIR development override)"
+                } else {
+                    ""
+                };
+                Check::new(
+                    "base-image",
+                    true,
+                    format!("{}{note}", resolved.image.dir.display()),
+                )
+            }
+            Err(error) => Check::new(
+                "base-image",
+                false,
+                format!(
+                    "cannot resolve the base image: {}; install Sysemble.app or place it under \
+                     $SYSEMBLE_HOME/images/<name>-<version>/",
+                    error.message
+                ),
+            ),
+        }
+    }
+
+    fn home_writable(&self) -> Check {
+        let result = (|| -> std::io::Result<()> {
+            std::fs::create_dir_all(&self.home)?;
+            let probe = self.home.join(".doctor-write-test");
+            std::fs::write(&probe, b"doctor")?;
+            std::fs::remove_file(probe)
+        })();
+        match result {
+            Ok(()) => Check::new("home", true, format!("{} is writable", self.home.display())),
+            Err(error) => Check::new(
+                "home",
+                false,
+                format!("{} is not writable: {error}", self.home.display()),
+            ),
+        }
+    }
+
+    fn disk_space(&self) -> Check {
+        match free_bytes(&self.home) {
+            Ok(free) => {
+                let needed = 5 * 1024 * 1024 * 1024_u64;
+                Check::new(
+                    "disk",
+                    free >= needed,
+                    format!(
+                        "{:.1} GiB free on {} (need {:.1} GiB)",
+                        free as f64 / 1024.0 / 1024.0 / 1024.0,
+                        self.home.display(),
+                        needed as f64 / 1024.0 / 1024.0 / 1024.0
+                    ),
+                )
+            }
+            Err(error) => Check::new(
+                "disk",
+                false,
+                format!(
+                    "cannot read free space for {}: {error}",
+                    self.home.display()
+                ),
+            ),
+        }
+    }
+
+    fn socket(&self) -> Check {
+        let exists = self.socket.exists();
+        let detail = if exists {
+            format!("{} exists", self.socket.display())
+        } else {
+            format!(
+                "{} does not exist; start the Sysemble app (or set SYSEMBLE_APP to its path) \
+                 so the runtime creates the socket",
+                self.socket.display()
+            )
+        };
+        Check::new("socket", exists, detail)
+    }
+
+    fn runtime(&self) -> Check {
+        match &self.hello {
+            Ok(hello) => Check::new(
+                "runtime",
+                true,
+                format!(
+                    "{} ({})",
+                    hello.app_version,
+                    if hello.ready { "ready" } else { "starting" }
+                ),
+            ),
+            Err(error) => Check::new(
+                "runtime",
+                false,
+                format!(
+                    "{}; start the Sysemble app (or set SYSEMBLE_APP to its path) and retry",
+                    one_line(error.message())
+                ),
+            ),
+        }
+    }
+
+    fn runtime_half(&self) -> RuntimeHalf {
+        let hello = match &self.hello {
+            Ok(hello) => hello,
+            Err(_) => {
+                return RuntimeHalf {
+                    available: false,
+                    ready: false,
+                    checks: Vec::new(),
+                    note: None,
+                }
+            }
+        };
+        if !hello.ready {
+            return RuntimeHalf {
+                available: true,
+                ready: false,
+                checks: Vec::new(),
+                note: Some("运行时还没就绪；doctor 部分暂不可用".to_string()),
+            };
+        }
+        match client::call_once("doctor", json!({})) {
+            Ok(value) => match serde_json::from_value::<DoctorResult>(value) {
+                Ok(result) => RuntimeHalf {
+                    available: true,
+                    ready: true,
+                    checks: result
+                        .checks
+                        .into_iter()
+                        .map(|check: DoctorCheck| Check::new(&check.name, check.ok, check.detail))
+                        .collect(),
+                    note: None,
+                },
+                Err(error) => RuntimeHalf {
+                    available: true,
+                    ready: true,
+                    checks: vec![Check::new(
+                        "runtime.doctor",
+                        false,
+                        format!("runtime doctor returned an unexpected shape: {error}"),
+                    )],
+                    note: None,
+                },
+            },
+            Err(error) if is_not_implemented(&error) => RuntimeHalf {
+                available: true,
+                ready: true,
+                checks: Vec::new(),
+                note: Some(format!("运行时部分不可用：{}", error.message())),
+            },
+            Err(error) => RuntimeHalf {
+                available: true,
+                ready: true,
+                checks: vec![Check::new("runtime.doctor", false, error.to_string())],
+                note: None,
+            },
+        }
+    }
+}
+
+/// Run `probe --json` with a small bound so `doctor` always terminates.
+fn run_helper_probe(path: &Path) -> Result<Output, String> {
+    let mut child = Command::new(path)
+        .args(["probe", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot run `{} probe --json`: {error}", path.display()))?;
+    let deadline = Instant::now() + HELPER_PROBE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                return child.wait_with_output().map_err(|error| {
+                    format!("cannot read `{} probe --json`: {error}", path.display())
+                });
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "`{} probe --json` did not finish within {} second(s)",
+                    path.display(),
+                    HELPER_PROBE_TIMEOUT.as_secs()
+                ));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "cannot wait for `{} probe --json`: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+}
+
+fn is_not_implemented(error: &CliError) -> bool {
+    error.code() == ErrorCode::SysembleInternal
+        && error.message().contains("not implemented in this build")
+}
+
+fn one_line(text: &str) -> String {
+    text.lines().next().unwrap_or("").trim().to_string()
+}
+
+#[cfg(unix)]
+fn free_bytes(path: &Path) -> std::io::Result<u64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    // The home may not exist yet; statvfs its closest existing ancestor.
+    let mut target = path.to_path_buf();
+    while !target.exists() {
+        match target.parent() {
+            Some(parent) if parent != target => target = parent.to_path_buf(),
+            _ => break,
+        }
+    }
+    let bytes = target.as_os_str().as_bytes();
+    let c_path = CString::new(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has a NUL"))?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the pointer comes from a live CString and `stat` is a valid,
+    // fully owned out-parameter for the duration of the call.
+    let result = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((stat.f_bavail as u128 * stat.f_frsize as u128)
+        .try_into()
+        .unwrap_or(u64::MAX))
+}
+
+#[cfg(not(unix))]
+fn free_bytes(_path: &Path) -> std::io::Result<u64> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "disk checks are implemented for Unix only",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skill_starts_and_ends_with_the_contract_markers() {
+        let text = guide_text();
+        assert_eq!(
+            text.lines().next(),
+            Some(format!("sysemble skill v{}", VERSION).as_str())
+        );
+        assert_eq!(
+            text.lines().last(),
+            Some(sysemble_api::guide::GUIDE_MARKER_END)
+        );
+        assert!(!text.contains("使用约定（占位）"));
+        assert!(text.contains("## 使用约定"));
+        for expected in [
+            "一轮做完一组动作",
+            "最便宜的观察",
+            "等条件，不等时间",
+            "动作回执不等于结果",
+            "卡住时在原地恢复",
+            "人接管就是硬停",
+            "收尾",
+            "env finish",
+        ] {
+            assert!(text.contains(expected), "missing convention `{expected}`");
+        }
+        let conventions = text
+            .split("## 使用约定")
+            .nth(1)
+            .unwrap()
+            .split("## 本机协议")
+            .next()
+            .unwrap();
+        for number in 1..=7 {
+            assert!(
+                conventions.contains(&format!("{number}. **")),
+                "convention {number} is missing"
+            );
+        }
+    }
+
+    #[test]
+    fn skill_lists_every_cli_method() {
+        let text = guide_text();
+        for spec in sysemble_api::METHODS {
+            if spec.cli.is_some() {
+                assert!(
+                    text.contains(&format!("## `{}`", spec.name)),
+                    "{} is missing from skill output",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    struct FakeProbe {
+        system: bool,
+        helper: bool,
+        base_image: bool,
+        home_writable: bool,
+        disk_space: bool,
+        socket: bool,
+        runtime: bool,
+        runtime_half_ok: bool,
+    }
+
+    impl FakeProbe {
+        fn all_ok() -> Self {
+            Self {
+                system: true,
+                helper: true,
+                base_image: true,
+                home_writable: true,
+                disk_space: true,
+                socket: true,
+                runtime: true,
+                runtime_half_ok: true,
+            }
+        }
+    }
+
+    impl DoctorProbe for FakeProbe {
+        fn system(&self) -> Check {
+            Check::new("system", self.system, "fake")
+        }
+        fn helper(&self) -> Check {
+            Check::new("helper", self.helper, "fake")
+        }
+        fn base_image(&self) -> Check {
+            Check::new("base-image", self.base_image, "fake")
+        }
+        fn home_writable(&self) -> Check {
+            Check::new("home", self.home_writable, "fake")
+        }
+        fn disk_space(&self) -> Check {
+            Check::new("disk", self.disk_space, "fake")
+        }
+        fn socket(&self) -> Check {
+            Check::new("socket", self.socket, "fake")
+        }
+        fn runtime(&self) -> Check {
+            Check::new("runtime", self.runtime, "fake")
+        }
+        fn runtime_half(&self) -> RuntimeHalf {
+            RuntimeHalf {
+                available: true,
+                ready: true,
+                checks: vec![Check::new("runtime.doctor", self.runtime_half_ok, "fake")],
+                note: None,
+            }
+        }
+    }
+
+    /// Acceptance item 15: every check has a passing and a failing case.
+    #[test]
+    fn every_doctor_check_can_pass_and_fail() {
+        let pass = FakeProbe::all_ok();
+        let (checks, half) = evaluate(&pass);
+        assert!(passed(&checks, &half));
+
+        type Fail = fn(&mut FakeProbe);
+        let fields: [(&str, Fail); 8] = [
+            ("system", |probe| probe.system = false),
+            ("helper", |probe| probe.helper = false),
+            ("base-image", |probe| probe.base_image = false),
+            ("home", |probe| probe.home_writable = false),
+            ("disk", |probe| probe.disk_space = false),
+            ("socket", |probe| probe.socket = false),
+            ("runtime", |probe| probe.runtime = false),
+            ("runtime.doctor", |probe| probe.runtime_half_ok = false),
+        ];
+        for (name, fail) in fields {
+            let mut probe = FakeProbe::all_ok();
+            fail(&mut probe);
+            let (checks, half) = evaluate(&probe);
+            let found = checks
+                .iter()
+                .chain(half.checks.iter())
+                .find(|check| check.name == name)
+                .unwrap_or_else(|| panic!("check `{name}` is missing"));
+            assert!(!found.ok, "check `{name}` should fail");
+            assert!(!passed(&checks, &half), "`{name}` failure must fail doctor");
+        }
+    }
+
+    #[test]
+    fn doctor_json_failure_lists_failed_checks_and_carries_all_of_them() {
+        let mut probe = FakeProbe::all_ok();
+        probe.helper = false;
+        probe.runtime_half_ok = false;
+        let (checks, half) = evaluate(&probe);
+        let passed = passed(&checks, &half);
+        assert!(!passed);
+        let value = doctor_json(&checks, &half, passed);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "SYSEMBLE_HOST_UNSUPPORTED");
+        assert_eq!(value["error"]["retryable"], false);
+        let message = value["error"]["message"].as_str().unwrap();
+        assert!(message.contains("helper"), "{message}");
+        assert!(message.contains("runtime.doctor"), "{message}");
+        assert_eq!(value["data"]["passed"], false);
+        assert_eq!(value["data"]["checks"].as_array().unwrap().len(), 7);
+        assert_eq!(
+            value["data"]["runtime"]["checks"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(doctor_exit(passed), 71);
+    }
+
+    #[test]
+    fn doctor_json_success_is_ok_true_and_exit_zero() {
+        let probe = FakeProbe::all_ok();
+        let (checks, half) = evaluate(&probe);
+        assert!(passed(&checks, &half));
+        let value = doctor_json(&checks, &half, true);
+        assert_eq!(value["ok"], true);
+        assert!(value.get("error").is_none());
+        assert_eq!(doctor_exit(true), 0);
+    }
+
+    #[test]
+    fn unavailable_runtime_half_is_not_a_failure() {
+        let probe = FakeProbe::all_ok();
+        let (checks, _) = evaluate(&probe);
+        let half = RuntimeHalf {
+            available: true,
+            ready: true,
+            checks: Vec::new(),
+            note: Some("运行时部分不可用：not implemented in this build".to_string()),
+        };
+        assert!(passed(&checks, &half));
+    }
+
+    #[test]
+    fn resolved_cli_finds_the_bundled_helper_in_contents_helpers() {
+        use std::os::unix::fs::symlink;
+        let root =
+            std::env::temp_dir().join(format!("sysemble-cli-helper-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let app = root.join("X.app");
+        let helpers = app.join("Contents/Helpers");
+        std::fs::create_dir_all(&helpers).unwrap();
+        let cli = helpers.join("sysemble");
+        std::fs::write(&cli, b"cli").unwrap();
+        let helper = helpers.join("sysemble-vm");
+        {
+            use std::io::Write as _;
+            use std::process::{Command, Stdio};
+            let mut child = Command::new("sh")
+                .arg("-c")
+                .arg("cat > \"$1\" && chmod 755 \"$1\"")
+                .arg("sh")
+                .arg(&helper)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"#!/bin/sh\nexit 0\n")
+                .unwrap();
+            assert!(child.wait().unwrap().success());
+        }
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        let link = root.join("bin/sysemble");
+        symlink("../X.app/Contents/Helpers/sysemble", &link).unwrap();
+        let resolved = crate::launcher::resolve_executable(&link);
+        assert_eq!(resolved, std::fs::canonicalize(&cli).unwrap());
+        let found = sysemble_env::find_helper(None, &resolved, None);
+        assert_eq!(found, Some(std::fs::canonicalize(&helper).unwrap()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

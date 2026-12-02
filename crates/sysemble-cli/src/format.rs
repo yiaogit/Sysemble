@@ -1,0 +1,1387 @@
+//! Human-readable presentations and the `--json` envelope.
+//!
+//! Each registry method gets one concise rendering here. This module is about
+//! presentation only: command paths, flags and validation all come from the
+//! registry. Unexpected result shapes fall back to pretty JSON instead of
+//! hiding data.
+
+use crate::error::CliError;
+use serde_json::{json, Map, Value};
+
+/// Maximum number of text lines for a diff in the human presentation (K9).
+pub const DIFF_TEXT_MAX_LINES: usize = 60;
+
+/// Cap for each captured stream in `env exec --json`, in bytes.
+///
+/// The two streams are captured separately; bytes beyond the cap are counted
+/// in `stdout_dropped_bytes` / `stderr_dropped_bytes`.
+pub const STREAM_JSON_CAP_BYTES: usize = 256 * 1024;
+
+/// Render a method result as human-readable lines.
+pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
+    match method {
+        "hello" => kv(&[
+            ("protocol", number(data, "protocol")),
+            ("app_version", text(data, "app_version")),
+            ("ready", boolean(data, "ready")),
+        ]),
+        "env.up" => kv(&[("job", text(data, "job")), ("name", text(data, "name"))]),
+        "env.list" => env_list(data),
+        "env.status" => env_status(data),
+        "env.inspect" => env_inspect(data),
+        "env.exec" => env_exec(data),
+        "env.run" => env_run(data),
+        "env.checkpoint" => kv(&[
+            ("checkpoint", text(data, "checkpoint")),
+            ("duration_ms", number(data, "duration_ms")),
+            ("parent", text(data, "parent")),
+        ]),
+        "env.checkpoints" => checkpoints(data),
+        "env.restore" => kv(&[
+            ("env", text(data, "env")),
+            ("checkpoint", text(data, "checkpoint")),
+            ("state", text(data, "state")),
+            ("memory_preserved", boolean(data, "memory_preserved")),
+            ("note", text(data, "note")),
+        ]),
+        "env.reset" | "env.down" => {
+            kv(&[("env", text(data, "env")), ("state", text(data, "state"))])
+        }
+        "env.diff" => kv(&[
+            ("from", text(data, "from")),
+            ("to", text(data, "to")),
+            ("job", text(data, "job")),
+        ]),
+        "env.rm" => kv(&[
+            ("env", text(data, "env")),
+            ("removed", boolean(data, "removed")),
+        ]),
+        "env.finish" => finish(data),
+        "job.list" => job_list(data),
+        "job.status" => job_status(data),
+        "job.logs" => job_logs(data),
+        "job.wait" => job_wait(data),
+        "job.cancel" => kv(&[("job", text(data, "job")), ("state", text(data, "state"))]),
+        "history.query" => history(data),
+        "history.verify" => history_verify(data),
+        "gc" => gc(data),
+        _ => fallback(data),
+    }
+}
+
+fn env_list(data: &Value) -> Vec<String> {
+    let Some(envs) = data.get("envs").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if envs.is_empty() {
+        return vec!["no workspaces".to_string()];
+    }
+    let rows: Vec<Vec<String>> = envs
+        .iter()
+        .map(|item| {
+            vec![
+                text(item, "name"),
+                text(item, "state"),
+                text(item, "address"),
+                text(item, "owner"),
+                text(item, "session"),
+                text(item, "memory_mb"),
+            ]
+        })
+        .collect();
+    table(
+        &["NAME", "STATE", "ADDRESS", "OWNER", "SESSION", "MEMORY_MB"],
+        rows,
+    )
+}
+
+fn env_status(data: &Value) -> Vec<String> {
+    if !data.is_object() {
+        return fallback(data);
+    }
+    let mut lines = kv(&[
+        ("name", text(data, "name")),
+        ("id", text(data, "id")),
+        ("state", text(data, "state")),
+        ("ready", boolean(data, "ready")),
+        ("address", text(data, "address")),
+        ("owner", text(data, "owner")),
+        ("session", text(data, "session")),
+        ("created_at", text(data, "created_at")),
+        ("cpus", number(data, "cpus")),
+        ("memory_mb", number(data, "memory_mb")),
+        ("image", text(data, "image")),
+        ("image_dir", text(data, "image_dir")),
+        ("mac", text(data, "mac")),
+    ]);
+    if let Some(repo) = data.get("repo").filter(|value| value.is_object()) {
+        lines.push(format!(
+            "  repo: {} -> {} ({})",
+            text(repo, "host"),
+            text(repo, "guest"),
+            text(repo, "access")
+        ));
+    }
+    if let Some(channels) = data.get("channels").filter(|value| value.is_object()) {
+        lines.push(format!(
+            "  channels: repo={} network={} credentials={}",
+            text(channels, "repo"),
+            text(channels, "network"),
+            text(channels, "credentials")
+        ));
+    }
+    if let Some(base) = data.get("base").filter(|value| value.is_object()) {
+        lines.push(format!(
+            "  base: {} ({})",
+            text(base, "ref"),
+            text(base, "disk_sha256")
+        ));
+    }
+    if let Some(ssh) = data.get("ssh").filter(|value| value.is_object()) {
+        lines.push(format!("  ssh: {}", text(ssh, "command")));
+    }
+    if let Some(helper) = data.get("helper").filter(|value| value.is_object()) {
+        lines.push(format!(
+            "  helper: state={} pid={} ready={} paused={}",
+            text(helper, "state"),
+            text(helper, "pid"),
+            boolean(helper, "ready"),
+            boolean(helper, "paused")
+        ));
+    }
+    lines.extend(warnings_lines(data));
+    lines
+}
+
+fn env_inspect(data: &Value) -> Vec<String> {
+    if !data.is_object() {
+        return fallback(data);
+    }
+    let mut lines = Vec::new();
+    if let Some(system) = data.get("system").filter(|value| value.is_object()) {
+        lines.push(format!(
+            "system: {} {} {} ({})",
+            text(system, "os"),
+            text(system, "kernel"),
+            text(system, "arch"),
+            text(system, "hostname")
+        ));
+    }
+    lines.push(format!("uptime_s: {}", number(data, "uptime_s")));
+    let units = data
+        .get("failed_units")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    lines.push(format!(
+        "failed_units: {}",
+        if units.is_empty() { "none" } else { &units }
+    ));
+    if let Some(listening) = data.get("listening").and_then(Value::as_array) {
+        if listening.is_empty() {
+            lines.push("listening: none".to_string());
+        } else {
+            let rows = listening
+                .iter()
+                .map(|item| {
+                    vec![
+                        text(item, "address"),
+                        text(item, "port"),
+                        text(item, "process"),
+                    ]
+                })
+                .collect();
+            lines.push("listening:".to_string());
+            lines.extend(indent(table(&["ADDRESS", "PORT", "PROCESS"], rows), 2));
+        }
+    }
+    if let Some(disks) = data.get("disks").and_then(Value::as_array) {
+        if disks.is_empty() {
+            lines.push("disks: none".to_string());
+        } else {
+            let rows = disks
+                .iter()
+                .map(|item| {
+                    vec![
+                        text(item, "mount"),
+                        text(item, "total_bytes"),
+                        text(item, "available_bytes"),
+                    ]
+                })
+                .collect();
+            lines.push("disks:".to_string());
+            lines.extend(indent(
+                table(&["MOUNT", "TOTAL_BYTES", "AVAILABLE_BYTES"], rows),
+                2,
+            ));
+        }
+    }
+    if let Some(memory) = data.get("memory").filter(|value| value.is_object()) {
+        lines.push(format!(
+            "memory: {} MiB total, {} MiB available",
+            text(memory, "total_mb"),
+            text(memory, "available_mb")
+        ));
+    }
+    let targets = data
+        .get("targets")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| format!("{} ({})", text(item, "id"), text(item, "stage")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    lines.push(format!(
+        "targets: {}",
+        if targets.is_empty() { "none" } else { &targets }
+    ));
+    match data.get("last_assertion") {
+        Some(assertion) if assertion.is_object() => lines.push(format!(
+            "last_assertion: {} at {}: {}",
+            boolean(assertion, "ok"),
+            text(assertion, "at"),
+            text(assertion, "summary")
+        )),
+        _ => lines.push("last_assertion: none".to_string()),
+    }
+    lines
+}
+
+fn env_exec(data: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(job) = data.get("job").and_then(Value::as_str) {
+        lines.push(format!("job: {job}"));
+        lines.push(format!("next: sysemble job wait {job}"));
+    }
+    lines
+}
+
+fn env_run(data: &Value) -> Vec<String> {
+    let Some(steps) = data.get("steps").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if steps.is_empty() {
+        return vec!["no steps".to_string()];
+    }
+    let mut lines = Vec::new();
+    for step in steps {
+        lines.push(format!(
+            "step {}: exit {}, {} ms",
+            text(step, "name"),
+            text(step, "exit_code"),
+            text(step, "duration_ms")
+        ));
+        for (label, field, dropped) in [
+            ("stdout", "stdout", "stdout_dropped_bytes"),
+            ("stderr", "stderr", "stderr_dropped_bytes"),
+        ] {
+            let output = text(step, field);
+            let dropped_bytes = number(step, dropped);
+            let has_b64 = step
+                .get(format!("{field}_b64"))
+                .and_then(Value::as_str)
+                .is_some();
+            if output.is_empty() && dropped_bytes == "0" && !has_b64 {
+                continue;
+            }
+            lines.push(format!("  {label}:"));
+            if !has_b64 {
+                lines.extend(indent(prefix_lines(&output, "    "), 2));
+            }
+            if dropped_bytes != "0" {
+                lines.push(format!("  {label} dropped: {dropped_bytes} bytes"));
+            }
+        }
+    }
+    if data.get("failed") == Some(&Value::Bool(true)) {
+        lines.push("failed: true (later steps were not run)".to_string());
+    }
+    lines
+}
+
+fn checkpoints(data: &Value) -> Vec<String> {
+    let Some(items) = data.get("checkpoints").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if items.is_empty() {
+        return vec!["no checkpoints".to_string()];
+    }
+    let rows = items
+        .iter()
+        .map(|item| {
+            vec![
+                text(item, "id"),
+                text(item, "label"),
+                text(item, "parent"),
+                text(item, "created_at"),
+            ]
+        })
+        .collect();
+    table(&["ID", "LABEL", "PARENT", "CREATED_AT"], rows)
+}
+
+fn finish(data: &Value) -> Vec<String> {
+    let Some(items) = data.get("outcomes").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if items.is_empty() {
+        return vec!["no workspaces to finish".to_string()];
+    }
+    let rows = items
+        .iter()
+        .map(|item| vec![text(item, "env"), text(item, "action"), text(item, "error")])
+        .collect();
+    table(&["ENV", "ACTION", "ERROR"], rows)
+}
+
+fn job_list(data: &Value) -> Vec<String> {
+    let Some(items) = data.get("jobs").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if items.is_empty() {
+        return vec!["no jobs".to_string()];
+    }
+    let rows = items
+        .iter()
+        .map(|item| {
+            vec![
+                text(item, "job"),
+                text(item, "kind"),
+                text(item, "state"),
+                text(item, "env"),
+                text(item, "created_at"),
+            ]
+        })
+        .collect();
+    table(&["JOB", "KIND", "STATE", "ENV", "CREATED_AT"], rows)
+}
+
+fn job_status(data: &Value) -> Vec<String> {
+    let mut lines = kv(&[
+        ("job", text(data, "job")),
+        ("kind", text(data, "kind")),
+        ("state", text(data, "state")),
+        ("env", text(data, "env")),
+        ("created_at", text(data, "created_at")),
+        ("started_at", text(data, "started_at")),
+        ("finished_at", text(data, "finished_at")),
+        ("exit_code", text(data, "exit_code")),
+    ]);
+    if let Some(error) = data.get("error").filter(|error| !error.is_null()) {
+        lines.push(format!(
+            "error: {}: {}",
+            text(error, "code"),
+            text(error, "message")
+        ));
+        if let Some(next) = error.get("next").and_then(Value::as_str) {
+            lines.push(format!("next: {next}"));
+        }
+    }
+    if let Some(logs) = data.get("logs").filter(|value| value.is_object()) {
+        lines.push(format!(
+            "  logs: {} / {}",
+            text(logs, "stdout"),
+            text(logs, "stderr")
+        ));
+    }
+    if let Some(result) = data.get("result").filter(|value| !value.is_null()) {
+        lines.push("result:".to_string());
+        lines.extend(indent(pretty(result), 2));
+    }
+    lines
+}
+
+fn job_logs(data: &Value) -> Vec<String> {
+    let stdout = text(data, "stdout");
+    let stderr = text(data, "stderr");
+    let stdout_dropped = number(data, "stdout_dropped_bytes");
+    let stderr_dropped = number(data, "stderr_dropped_bytes");
+    let mut lines = Vec::new();
+    let stdout_b64 = data.get("stdout_b64").and_then(Value::as_str).is_some();
+    let stderr_b64 = data.get("stderr_b64").and_then(Value::as_str).is_some();
+    if !stdout.is_empty() || stdout_dropped != "0" || stdout_b64 {
+        lines.push(format!("stdout ({} bytes dropped):", stdout_dropped));
+        if !stdout_b64 {
+            lines.extend(prefix_lines(&stdout, ""));
+        }
+    }
+    if !stderr.is_empty() || stderr_dropped != "0" || stderr_b64 {
+        lines.push(format!("stderr ({} bytes dropped):", stderr_dropped));
+        if !stderr_b64 {
+            lines.extend(prefix_lines(&stderr, ""));
+        }
+    }
+    if lines.is_empty() {
+        lines.push("no output".to_string());
+    }
+    lines
+}
+
+/// Raw result bytes that must be written verbatim in text mode (K16):
+/// `env.run` per-step and `job.logs` `stdout_b64`/`stderr_b64`.
+pub fn raw_outputs(
+    method: &str,
+    data: &Value,
+) -> Result<Vec<(sysemble_api::EventKind, Vec<u8>)>, String> {
+    use sysemble_api::EventKind;
+    let mut outputs = Vec::new();
+    let mut push = |kind: EventKind, value: Option<&Value>| -> Result<(), String> {
+        let Some(text) = value.and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let bytes = sysemble_api::base64_decode(text)
+            .map_err(|error| format!("invalid base64 output: {error}"))?;
+        outputs.push((kind, bytes));
+        Ok(())
+    };
+    match method {
+        "env.run" => {
+            if let Some(steps) = data.get("steps").and_then(Value::as_array) {
+                for step in steps {
+                    push(EventKind::Stdout, step.get("stdout_b64"))?;
+                    push(EventKind::Stderr, step.get("stderr_b64"))?;
+                }
+            }
+        }
+        "job.logs" => {
+            push(EventKind::Stdout, data.get("stdout_b64"))?;
+            push(EventKind::Stderr, data.get("stderr_b64"))?;
+        }
+        _ => {}
+    }
+    Ok(outputs)
+}
+
+fn job_wait(data: &Value) -> Vec<String> {
+    let mut lines = kv(&[
+        ("job", text(data, "job")),
+        ("state", text(data, "state")),
+        ("exit_code", text(data, "exit_code")),
+    ]);
+    if let Some(result) = data.get("result").filter(|value| !value.is_null()) {
+        if is_diff_result(result) {
+            // K9: the whole text presentation of a diff stays at 60 lines,
+            // including the job/state/exit-code header above.
+            let budget = DIFF_TEXT_MAX_LINES.saturating_sub(lines.len()).max(1);
+            lines.extend(diff_lines(result, budget));
+        } else {
+            lines.push("result:".to_string());
+            lines.extend(indent(pretty(result), 2));
+        }
+    }
+    lines
+}
+
+fn is_diff_result(result: &Value) -> bool {
+    result.is_object()
+        && (result.get("files").is_some_and(Value::is_object)
+            || result.get("packages").is_some_and(Value::is_object))
+}
+
+/// Render the `env.diff` payload from a finished job (contract K9): at most
+/// [`DIFF_TEXT_MAX_LINES`] lines, with the number of omitted items on the last
+/// line. `--json` always carries the full payload.
+pub fn diff_lines(result: &Value, max_lines: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+
+    if let Some(baseline) = result.get("baseline") {
+        lines.push(format!("baseline: {}", baseline_text(baseline)));
+    }
+
+    let files = result.get("files");
+    lines.push("files:".to_string());
+    for (label, field) in [
+        ("added", "added"),
+        ("removed", "removed"),
+        ("modified", "modified"),
+    ] {
+        let items = files
+            .and_then(|value| value.get(field))
+            .and_then(Value::as_array);
+        push_items(&mut lines, label, items);
+    }
+
+    let packages = result.get("packages");
+    let manager = packages
+        .and_then(|value| value.get("manager"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    lines.push(format!("packages ({manager}):"));
+    for (label, field) in [
+        ("installed", "installed"),
+        ("removed", "removed"),
+        ("changed", "changed"),
+    ] {
+        let items = packages
+            .and_then(|value| value.get(field))
+            .and_then(Value::as_array);
+        push_items(&mut lines, label, items);
+    }
+
+    let services = result.get("services");
+    let manager = services
+        .and_then(|value| value.get("manager"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    lines.push(format!("services ({manager}):"));
+    for (label, field) in [("enabled", "enabled"), ("disabled", "disabled")] {
+        let items = services
+            .and_then(|value| value.get(field))
+            .and_then(Value::as_array);
+        push_items(&mut lines, label, items);
+    }
+
+    if let Some(accounts) = result.get("accounts").filter(|value| value.is_object()) {
+        lines.push("accounts:".to_string());
+        for (label, field) in [
+            ("users added", "users_added"),
+            ("users removed", "users_removed"),
+            ("groups added", "groups_added"),
+            ("groups removed", "groups_removed"),
+        ] {
+            let items = accounts.get(field).and_then(Value::as_array);
+            push_items(&mut lines, label, items);
+        }
+    }
+
+    if let Some(skipped) = result.get("skipped").and_then(Value::as_array) {
+        push_items(&mut lines, "skipped", Some(skipped));
+    }
+
+    if let Some(timings) = result.get("timings_ms").and_then(Value::as_object) {
+        let field = |name: &str| {
+            timings
+                .get(name)
+                .and_then(Value::as_u64)
+                .map(|value| format!("{value} ms"))
+                .unwrap_or_else(|| "-".to_string())
+        };
+        lines.push(format!(
+            "timings: checkpoint {}, runner {}, deliver {}, compare {}, destroy {}, total {}",
+            field("temporary_checkpoint"),
+            field("runner_start"),
+            field("deliver"),
+            field("compare"),
+            field("destroy"),
+            field("total"),
+        ));
+    }
+
+    if !has_diff_items(result) {
+        lines.push("(no differences)".to_string());
+    }
+    if lines.len() > max_lines && max_lines > 1 {
+        let keep = max_lines - 1;
+        let omitted = lines[keep..]
+            .iter()
+            .filter(|line| line.starts_with("    "))
+            .count();
+        lines.truncate(keep);
+        lines.push(format!("（已省略 {omitted} 项；--json 给全量）"));
+    }
+    lines
+}
+
+fn has_diff_items(result: &Value) -> bool {
+    fn non_empty(result: &Value, section: &str, fields: &[&str]) -> bool {
+        let Some(object) = result.get(section).and_then(Value::as_object) else {
+            return false;
+        };
+        fields.iter().any(|field| {
+            object
+                .get(*field)
+                .and_then(Value::as_array)
+                .map(|items| !items.is_empty())
+                .unwrap_or(false)
+        })
+    }
+    non_empty(result, "files", &["added", "removed", "modified"])
+        || non_empty(result, "packages", &["installed", "removed", "changed"])
+        || non_empty(result, "services", &["enabled", "disabled"])
+        || non_empty(
+            result,
+            "accounts",
+            &[
+                "users_added",
+                "users_removed",
+                "users_modified",
+                "groups_added",
+                "groups_removed",
+                "groups_modified",
+                "id_ranges",
+            ],
+        )
+        || result
+            .get("skipped")
+            .and_then(Value::as_array)
+            .map(|items| !items.is_empty())
+            .unwrap_or(false)
+}
+
+fn baseline_text(baseline: &Value) -> String {
+    let kind = baseline
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    match kind {
+        "checkpoint" | "head" => {
+            let id = baseline
+                .get("checkpoint")
+                .and_then(Value::as_str)
+                .unwrap_or("?");
+            if kind == "head" {
+                format!("head checkpoint {id}")
+            } else {
+                format!("checkpoint {id}")
+            }
+        }
+        "base_image" => format!(
+            "base image {}",
+            baseline.get("image").and_then(Value::as_str).unwrap_or("?")
+        ),
+        other => other.to_string(),
+    }
+}
+
+/// One line for an item of the guest JSON: objects carry the useful fields
+/// (`path`, `name`, `name`+`version`, `scope`+`unit`), strings stay as they are.
+fn diff_item_text(item: &Value) -> String {
+    if let Some(text) = item.as_str() {
+        return text.to_string();
+    }
+    if let Some(path) = item.get("path").and_then(Value::as_str) {
+        let reasons = item
+            .get("reasons")
+            .and_then(Value::as_array)
+            .map(|reasons| {
+                reasons
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default();
+        return if reasons.is_empty() {
+            path.to_string()
+        } else {
+            format!("{path} [{reasons}]")
+        };
+    }
+    if let (Some(scope), Some(unit)) = (
+        item.get("scope").and_then(Value::as_str),
+        item.get("unit").and_then(Value::as_str),
+    ) {
+        return format!("{scope}: {unit}");
+    }
+    if let (Some(name), Some(from), Some(to)) = (
+        item.get("name").and_then(Value::as_str),
+        item.get("from").and_then(Value::as_str),
+        item.get("to").and_then(Value::as_str),
+    ) {
+        return format!("{name} {from} -> {to}");
+    }
+    let mut text = item
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if let Some(version) = item.get("version").and_then(Value::as_str) {
+        text.push(' ');
+        text.push_str(version);
+    }
+    if !text.is_empty() {
+        return text;
+    }
+    item.to_string()
+}
+
+fn push_items(lines: &mut Vec<String>, label: &str, items: Option<&Vec<Value>>) {
+    let Some(items) = items.filter(|items| !items.is_empty()) else {
+        return;
+    };
+    lines.push(format!("  {label}: {}", items.len()));
+    for item in items {
+        let mut value = diff_item_text(item);
+        if value.chars().count() > 140 {
+            value = format!("{}…", value.chars().take(140).collect::<String>());
+        }
+        lines.push(format!("    {value}"));
+    }
+}
+
+fn history(data: &Value) -> Vec<String> {
+    let Some(records) = data.get("records").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if records.is_empty() {
+        return vec!["no operation records".to_string()];
+    }
+    let rows = records
+        .iter()
+        .map(|record| {
+            vec![
+                text(record, "seq"),
+                text(record, "ts"),
+                text(record, "method"),
+                text(record, "target"),
+                text(record, "actor"),
+                text(record, "result"),
+                text(record, "duration_ms"),
+            ]
+        })
+        .collect();
+    let mut lines = table(
+        &["SEQ", "TIME", "METHOD", "TARGET", "ACTOR", "RESULT", "MS"],
+        rows,
+    );
+    if data.get("truncated") == Some(&Value::Bool(true)) {
+        lines.push(format!(
+            "showing {} of {} matching records",
+            text(data, "returned"),
+            text(data, "matched")
+        ));
+    }
+    lines
+}
+
+fn history_verify(data: &Value) -> Vec<String> {
+    let mut lines = kv(&[
+        ("ok", boolean(data, "ok")),
+        ("files", number(data, "files")),
+        ("lines", number(data, "lines")),
+    ]);
+    match data.get("first_break") {
+        Some(first) if first.is_object() => lines.push(format!(
+            "first_break: {}:{}: {}",
+            text(first, "file"),
+            text(first, "line"),
+            text(first, "reason")
+        )),
+        _ => lines.push("first_break: none".to_string()),
+    }
+    lines
+}
+
+fn gc(data: &Value) -> Vec<String> {
+    let mut lines = vec![
+        format!("dry_run: {}", boolean(data, "dry_run")),
+        format!(
+            "reclaimed: {} item(s), {} bytes",
+            data.get("removed")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len),
+            number(data, "bytes_freed")
+        ),
+    ];
+    if let Some(items) = data.get("removed").and_then(Value::as_array) {
+        if items.is_empty() {
+            lines.push("nothing to reclaim".to_string());
+        } else {
+            let rows = items
+                .iter()
+                .map(|item| {
+                    vec![
+                        text(item, "kind"),
+                        text(item, "id"),
+                        text(item, "bytes"),
+                        text(item, "path"),
+                    ]
+                })
+                .collect();
+            lines.extend(table(&["KIND", "ID", "BYTES", "PATH"], rows));
+        }
+    }
+    if let Some(items) = data.get("skipped").and_then(Value::as_array) {
+        if !items.is_empty() {
+            let rows = items
+                .iter()
+                .map(|item| vec![text(item, "id"), text(item, "reason")])
+                .collect();
+            lines.push("skipped:".to_string());
+            lines.extend(indent(table(&["ID", "REASON"], rows), 2));
+        }
+    }
+    lines
+}
+
+fn fallback(data: &Value) -> Vec<String> {
+    if data.is_object() && data.as_object().is_some_and(Map::is_empty) {
+        return vec!["{}".to_string()];
+    }
+    pretty(data)
+}
+
+fn warnings_lines(data: &Value) -> Vec<String> {
+    data.get("warnings")
+        .and_then(Value::as_array)
+        .map(|warnings| {
+            warnings
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|warning| format!("warning: {warning}"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Success envelope from K3: `{ok, data, warnings, job}`.
+pub fn success_envelope(data: &Value) -> Value {
+    let warnings = data
+        .get("warnings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let job = data.get("job").cloned().unwrap_or(Value::Null);
+    json!({
+        "ok": true,
+        "data": data,
+        "warnings": warnings,
+        "job": job,
+    })
+}
+
+/// Failure envelope from K3/K14: `{ok, error}` plus the two optional fields
+/// `job` (a `--wait` timeout) and `data` (only `doctor`). The hard stop passes
+/// `None, None`, which is the only shape it may have.
+pub fn failure_envelope_with(error: &CliError, job: Option<&Value>, data: Option<&Value>) -> Value {
+    let mut object = Map::new();
+    object.insert("ok".to_string(), Value::Bool(false));
+    object.insert("error".to_string(), error.error_value());
+    // The hard stop is the one failure shape with nothing but ok and error.
+    if !error.is_user_in_control() {
+        if let Some(job) = job {
+            object.insert("job".to_string(), job.clone());
+        }
+        if let Some(data) = data {
+            object.insert("data".to_string(), data.clone());
+        }
+    }
+    Value::Object(object)
+}
+
+/// Failure envelope without the optional fields (normal errors and the hard
+/// stop).
+pub fn failure_envelope(error: &CliError) -> Value {
+    failure_envelope_with(error, None, None)
+}
+
+/// Captured stream plus the number of bytes that did not fit.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CappedStream {
+    bytes: Vec<u8>,
+    dropped_bytes: u64,
+}
+
+impl CappedStream {
+    /// Append raw output and keep only the last [`STREAM_JSON_CAP_BYTES`]
+    /// bytes (K14/K16). If the cut lands inside a multi-byte UTF-8 sequence,
+    /// the continuation bytes are dropped too, so the retained segment never
+    /// starts in the middle of a character.
+    pub fn push(&mut self, chunk: &[u8]) {
+        self.bytes.extend_from_slice(chunk);
+        if self.bytes.len() <= STREAM_JSON_CAP_BYTES {
+            return;
+        }
+        let mut cut = self.bytes.len() - STREAM_JSON_CAP_BYTES;
+        while cut < self.bytes.len() && (self.bytes[cut] & 0xc0) == 0x80 {
+            cut += 1;
+        }
+        if cut > 0 {
+            self.dropped_bytes = self.dropped_bytes.saturating_add(cut as u64);
+            self.bytes.drain(..cut);
+        }
+    }
+
+    /// The retained bytes rendered with replacement characters for invalid
+    /// UTF-8 (the `stdout`/`stderr` string field in `--json`).
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.bytes).into_owned()
+    }
+
+    /// Present only when the retained segment is not valid UTF-8 (K16).
+    pub fn b64(&self) -> Option<String> {
+        if std::str::from_utf8(&self.bytes).is_err() {
+            Some(sysemble_api::base64_encode(&self.bytes))
+        } else {
+            None
+        }
+    }
+
+    pub fn dropped_bytes(&self) -> u64 {
+        self.dropped_bytes
+    }
+}
+
+/// Both captured streams for a streaming method in `--json` mode.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct StreamCapture {
+    pub stdout: CappedStream,
+    pub stderr: CappedStream,
+}
+
+impl StreamCapture {
+    pub fn push(&mut self, kind: sysemble_api::EventKind, data: &[u8]) {
+        match kind {
+            sysemble_api::EventKind::Stdout => self.stdout.push(data),
+            sysemble_api::EventKind::Stderr => self.stderr.push(data),
+            sysemble_api::EventKind::Progress => {}
+        }
+    }
+
+    /// Add the captured streams and their dropped-byte counts to the result.
+    /// `stdout`/`stderr` are always lossy strings; `stdout_b64`/`stderr_b64`
+    /// appear only when the retained segment is not valid UTF-8 (K16).
+    pub fn merge(&self, result: &Value) -> Value {
+        let mut object = match result {
+            Value::Object(object) => object.clone(),
+            other => {
+                let mut map = Map::new();
+                map.insert("result".to_string(), other.clone());
+                map
+            }
+        };
+        object.insert("stdout".to_string(), Value::String(self.stdout.text()));
+        object.insert("stderr".to_string(), Value::String(self.stderr.text()));
+        object.remove("stdout_b64");
+        object.remove("stderr_b64");
+        if let Some(encoded) = self.stdout.b64() {
+            object.insert("stdout_b64".to_string(), Value::String(encoded));
+        }
+        if let Some(encoded) = self.stderr.b64() {
+            object.insert("stderr_b64".to_string(), Value::String(encoded));
+        }
+        object.insert(
+            "stdout_dropped_bytes".to_string(),
+            Value::Number(self.stdout.dropped_bytes().into()),
+        );
+        object.insert(
+            "stderr_dropped_bytes".to_string(),
+            Value::Number(self.stderr.dropped_bytes().into()),
+        );
+        // K14 lists the six exec fields; `job` stays only when `--detach`
+        // actually produced one.
+        if object.get("job").is_some_and(Value::is_null) {
+            object.remove("job");
+        }
+        Value::Object(object)
+    }
+}
+
+fn table(headers: &[&str], rows: Vec<Vec<String>>) -> Vec<String> {
+    let mut widths: Vec<usize> = headers.iter().map(|header| header.len()).collect();
+    for row in &rows {
+        for (index, cell) in row.iter().enumerate() {
+            if index < widths.len() {
+                widths[index] = widths[index].max(cell.chars().count());
+            }
+        }
+    }
+    let mut lines = vec![render_row(
+        &headers
+            .iter()
+            .map(|header| header.to_string())
+            .collect::<Vec<_>>(),
+        &widths,
+    )];
+    for row in rows {
+        lines.push(render_row(&row, &widths));
+    }
+    lines
+}
+
+fn render_row(cells: &[String], widths: &[usize]) -> String {
+    let mut line = String::new();
+    for (index, cell) in cells.iter().enumerate() {
+        if index + 1 == cells.len() {
+            line.push_str(cell);
+        } else {
+            line.push_str(cell);
+            let pad = widths.get(index).copied().unwrap_or(0) + 2 - cell.chars().count();
+            line.push_str(&" ".repeat(pad.max(1)));
+        }
+    }
+    line.trim_end().to_string()
+}
+
+fn kv(pairs: &[(&str, String)]) -> Vec<String> {
+    let width = pairs
+        .iter()
+        .map(|(key, _)| key.chars().count())
+        .max()
+        .unwrap_or(0);
+    pairs
+        .iter()
+        .map(|(key, value)| format!("  {key:width$}  {value}", key = key, width = width))
+        .collect()
+}
+
+fn indent(lines: Vec<String>, spaces: usize) -> Vec<String> {
+    let prefix = " ".repeat(spaces);
+    lines
+        .into_iter()
+        .map(|line| format!("{prefix}{line}"))
+        .collect()
+}
+
+fn prefix_lines(text: &str, prefix: &str) -> Vec<String> {
+    text.lines().map(|line| format!("{prefix}{line}")).collect()
+}
+
+fn pretty(value: &Value) -> Vec<String> {
+    serde_json::to_string_pretty(value)
+        .unwrap_or_else(|_| value.to_string())
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn text(data: &Value, field: &str) -> String {
+    match data.get(field) {
+        None | Some(Value::Null) => "-".to_string(),
+        Some(Value::String(value)) => value.clone(),
+        Some(Value::Bool(value)) => value.to_string(),
+        Some(Value::Number(value)) => value.to_string(),
+        Some(Value::Array(items)) if items.is_empty() => "-".to_string(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn number(data: &Value, field: &str) -> String {
+    match data.get(field).and_then(Value::as_u64) {
+        Some(value) => value.to_string(),
+        None => text(data, field),
+    }
+}
+
+fn boolean(data: &Value, field: &str) -> String {
+    match data.get(field).and_then(Value::as_bool) {
+        Some(value) => value.to_string(),
+        None => text(data, field),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_lists_say_they_are_empty() {
+        assert_eq!(
+            method_lines("env.list", &json!({"envs": []})),
+            ["no workspaces"]
+        );
+        assert_eq!(method_lines("job.list", &json!({"jobs": []})), ["no jobs"]);
+        assert_eq!(
+            method_lines("env.checkpoints", &json!({"checkpoints": []})),
+            ["no checkpoints"]
+        );
+        assert_eq!(
+            method_lines("history.query", &json!({"records": []})),
+            ["no operation records"]
+        );
+    }
+
+    #[test]
+    fn tables_align_columns() {
+        let lines = method_lines(
+            "env.list",
+            &json!({"envs": [
+                {"name": "dev", "state": "ready", "address": "192.168.64.200",
+                 "owner": "agent", "session": "default", "memory_mb": 4096},
+                {"name": "a", "state": "stopped", "address": null,
+                 "owner": "user", "session": "default", "memory_mb": 2048}
+            ]}),
+        );
+        assert_eq!(lines[0].split_whitespace().next(), Some("NAME"));
+        assert!(lines[1].starts_with("dev"));
+        assert!(lines[2].starts_with("a"));
+    }
+
+    #[test]
+    fn streams_are_capped_at_the_constant_and_count_dropped_bytes() {
+        let mut stream = CappedStream::default();
+        let chunk = "x".repeat(1024);
+        for _ in 0..300 {
+            stream.push(chunk.as_bytes());
+        }
+        assert_eq!(stream.text().len(), STREAM_JSON_CAP_BYTES);
+        assert_eq!(
+            stream.dropped_bytes(),
+            (300 * 1024 - STREAM_JSON_CAP_BYTES) as u64
+        );
+    }
+
+    #[test]
+    fn cap_keeps_the_tail_and_never_splits_a_utf8_character() {
+        let mut stream = CappedStream::default();
+        stream.push("a".repeat(STREAM_JSON_CAP_BYTES - 1).as_bytes());
+        stream.push("é".as_bytes());
+        assert!(stream.text().is_char_boundary(stream.text().len()));
+        assert_eq!(stream.text().len(), STREAM_JSON_CAP_BYTES);
+        assert!(stream.text().ends_with('é'));
+        assert_eq!(stream.dropped_bytes(), 1);
+    }
+
+    #[test]
+    fn cap_keeps_the_most_recent_bytes() {
+        let mut stream = CappedStream::default();
+        stream.push(b"OLD-START");
+        stream.push("x".repeat(STREAM_JSON_CAP_BYTES).as_bytes());
+        stream.push(b"NEW-END");
+        assert_eq!(stream.text().len(), STREAM_JSON_CAP_BYTES);
+        assert!(stream.text().ends_with("NEW-END"));
+        assert!(!stream.text().contains("OLD-START"));
+        assert_eq!(
+            stream.dropped_bytes(),
+            ("OLD-START".len() + "NEW-END".len()) as u64
+        );
+    }
+
+    #[test]
+    fn capture_merges_both_streams_into_the_result() {
+        let mut capture = StreamCapture::default();
+        capture.push(sysemble_api::EventKind::Stdout, b"out");
+        capture.push(sysemble_api::EventKind::Stderr, b"err");
+        let merged = capture.merge(&json!({"exit_code": 3, "duration_ms": 1, "job": null}));
+        assert_eq!(merged["stdout"], "out");
+        assert_eq!(merged["stderr"], "err");
+        assert_eq!(merged["exit_code"], 3);
+        assert_eq!(merged["stdout_dropped_bytes"], 0);
+    }
+
+    #[test]
+    fn capture_adds_b64_only_for_invalid_utf8_and_counts_raw_drops() {
+        let mut capture = StreamCapture::default();
+        capture.push(sysemble_api::EventKind::Stdout, b"ok");
+        capture.push(sysemble_api::EventKind::Stderr, &[0xff, 0xfe]);
+        let merged = capture.merge(&json!({"exit_code": 0}));
+        assert_eq!(merged["stdout"], "ok");
+        assert!(merged.get("stdout_b64").is_none());
+        assert_eq!(merged["stderr"], "\u{FFFD}\u{FFFD}");
+        assert_eq!(merged["stderr_b64"], "//4=");
+        assert_eq!(merged["stderr_dropped_bytes"], 0);
+    }
+
+    #[test]
+    fn capture_cut_never_starts_mid_character_and_keeps_b64() {
+        let mut capture = StreamCapture::default();
+        capture.push(
+            sysemble_api::EventKind::Stdout,
+            "a".repeat(STREAM_JSON_CAP_BYTES - 1).as_bytes(),
+        );
+        // One byte removed, then the two-byte é that straddles the cap.
+        capture.push(sysemble_api::EventKind::Stdout, "é".as_bytes());
+        assert_eq!(capture.stdout.text().len(), STREAM_JSON_CAP_BYTES);
+        assert!(capture.stdout.text().ends_with('é'));
+        assert_eq!(capture.stdout.dropped_bytes(), 1);
+        assert!(capture.stdout.b64().is_none());
+    }
+
+    #[test]
+    fn success_and_failure_envelopes_have_the_contract_keys() {
+        let success = success_envelope(&json!({"name": "dev", "job": "j0123456789"}));
+        assert_eq!(success["ok"], true);
+        assert_eq!(success["job"], "j0123456789");
+        assert!(success["warnings"].is_array());
+
+        let body = CliError::new(sysemble_api::ErrorCode::SysembleNotFound, "missing");
+        let failure = failure_envelope(&body);
+        assert_eq!(failure["ok"], false);
+        assert_eq!(failure["error"]["code"], "SYSEMBLE_NOT_FOUND");
+    }
+
+    #[test]
+    fn diff_text_is_bounded_to_sixty_lines_and_reports_omissions() {
+        let added: Vec<String> = (0..100)
+            .map(|index| format!("/tmp/added-{index}"))
+            .collect();
+        let result = json!({
+            "files": {"added": added, "removed": [], "modified": []},
+            "packages": {"manager": "dpkg", "installed": [], "removed": [], "changed": []},
+            "services": {"manager": "systemd", "enabled": [], "disabled": []},
+            "accounts": {"users_added": [], "users_removed": [],
+                          "groups_added": [], "groups_removed": []},
+            "skipped": []
+        });
+        let lines = diff_lines(&result, DIFF_TEXT_MAX_LINES);
+        assert!(
+            lines.len() <= DIFF_TEXT_MAX_LINES,
+            "diff text has {} lines",
+            lines.len()
+        );
+        assert!(
+            lines.last().unwrap().contains("已省略"),
+            "last line must report omissions: {:?}",
+            lines.last()
+        );
+    }
+
+    #[test]
+    fn small_diff_text_lists_every_item() {
+        let result = json!({
+            "files": {"added": ["a"], "removed": [], "modified": ["b"]},
+            "packages": {"manager": "dpkg", "installed": ["curl"],
+                          "removed": [], "changed": []},
+            "services": {"manager": "systemd", "enabled": ["sshd"], "disabled": []},
+            "accounts": {"users_added": [], "users_removed": [],
+                          "groups_added": [], "groups_removed": []},
+            "skipped": ["/proc"]
+        });
+        let lines = diff_lines(&result, DIFF_TEXT_MAX_LINES);
+        assert!(lines.len() < DIFF_TEXT_MAX_LINES);
+        let text = lines.join("\n");
+        for expected in ["a", "b", "curl", "sshd", "/proc"] {
+            assert!(text.contains(expected), "missing {expected}: {text}");
+        }
+    }
+
+    #[test]
+    fn env_diff_without_wait_prints_the_job_and_with_wait_renders_the_payload() {
+        let started = json!({"job": "jabc", "from": "c1", "to": null});
+        let lines = method_lines("env.diff", &started);
+        let text = lines.join("\n");
+        assert!(text.contains("jabc"), "{text}");
+        assert!(text.contains("c1"), "{text}");
+
+        let payload = json!({
+            "baseline": {"kind": "head", "checkpoint": "c1"},
+            "files": {"added": [{"path": "/etc/new.conf"}], "removed": [],
+                      "modified": [{"path": "/etc/greeting.txt", "reasons": ["size"]}]},
+            "packages": {"manager": "dpkg", "installed": [{"name": "tree", "version": "2.2.1"}],
+                         "removed": [], "changed": []},
+            "services": {"manager": "systemd", "enabled": [],
+                         "disabled": [{"scope": "multi-user.target", "unit": "sshd.service"}]},
+            "accounts": {"users_added": [{"name": "alice"}], "users_removed": [],
+                         "users_modified": [], "groups_added": [], "groups_removed": [],
+                         "groups_modified": [], "id_ranges": []},
+            "skipped": [],
+            "timings_ms": {"temporary_checkpoint": 5, "runner_start": 10, "deliver": 1,
+                           "compare": 2, "destroy": 1, "total": 19}
+        });
+        let waited = json!({
+            "job": "jabc", "state": "succeeded", "exit_code": 0,
+            "result": payload, "error": null
+        });
+        let lines = method_lines("job.wait", &waited);
+        let text = lines.join("\n");
+        assert!(text.contains("baseline: head checkpoint c1"), "{text}");
+        assert!(text.contains("/etc/greeting.txt [size]"), "{text}");
+        assert!(text.contains("tree 2.2.1"), "{text}");
+        assert!(text.contains("multi-user.target: sshd.service"), "{text}");
+        assert!(text.contains("alice"), "{text}");
+        assert!(lines.len() <= DIFF_TEXT_MAX_LINES, "{} lines", lines.len());
+    }
+
+    #[test]
+    fn diff_renders_the_guest_object_shape_and_timings() {
+        let result = json!({
+            "baseline": {"kind": "checkpoint", "checkpoint": "c1"},
+            "files": {
+                "added": [{"path": "/etc/sysemble-test.conf", "kind": "file"}],
+                "removed": [],
+                "modified": [{"path": "/etc/hosts", "reasons": ["size", "content"]}]
+            },
+            "packages": {
+                "manager": "dpkg",
+                "installed": [{"name": "hello", "version": "2.10-2"}],
+                "removed": [],
+                "changed": [{"name": "tree", "from": "1.8", "to": "2.1"}]
+            },
+            "services": {
+                "manager": "systemd",
+                "enabled": [{"scope": "multi-user.target", "unit": "getty@tty1.service"}],
+                "disabled": []
+            },
+            "accounts": {"users_added": [], "users_removed": [], "users_modified": [],
+                         "groups_added": [], "groups_removed": [], "groups_modified": [],
+                         "id_ranges": []},
+            "skipped": [],
+            "timings_ms": {"temporary_checkpoint": 10, "runner_start": 20,
+                           "deliver": 1, "compare": 2, "destroy": 3, "total": 36}
+        });
+        let lines = diff_lines(&result, DIFF_TEXT_MAX_LINES);
+        let text = lines.join("\n");
+        assert!(text.contains("baseline: checkpoint c1"), "{text}");
+        assert!(text.contains("/etc/sysemble-test.conf"), "{text}");
+        assert!(text.contains("/etc/hosts [size,content]"), "{text}");
+        assert!(text.contains("hello 2.10-2"), "{text}");
+        assert!(text.contains("tree 1.8 -> 2.1"), "{text}");
+        assert!(
+            text.contains("multi-user.target: getty@tty1.service"),
+            "{text}"
+        );
+        assert!(
+            text.contains("timings: checkpoint 10 ms, runner 20 ms"),
+            "{text}"
+        );
+        assert!(lines.len() <= DIFF_TEXT_MAX_LINES);
+        assert!(!text.contains("(no differences)"), "{text}");
+    }
+
+    #[test]
+    fn an_empty_guest_diff_says_no_differences() {
+        let empty = json!({
+            "baseline": {"kind": "base_image", "image": "sysemble-vm:test"},
+            "files": {"added": [], "removed": [], "modified": []},
+            "packages": {"manager": "dpkg", "installed": [], "removed": [], "changed": []},
+            "services": {"manager": "systemd", "enabled": [], "disabled": []},
+            "accounts": {"users_added": [], "users_removed": [], "users_modified": [],
+                         "groups_added": [], "groups_removed": [], "groups_modified": [],
+                         "id_ranges": []},
+            "skipped": [],
+            "timings_ms": {"temporary_checkpoint": 1, "runner_start": 2, "deliver": 1,
+                           "compare": 1, "destroy": 1, "total": 6}
+        });
+        let lines = diff_lines(&empty, DIFF_TEXT_MAX_LINES);
+        let text = lines.join("\n");
+        assert!(text.contains("(no differences)"), "{text}");
+        assert!(
+            text.contains("baseline: base image sysemble-vm:test"),
+            "{text}"
+        );
+        assert!(lines.len() <= DIFF_TEXT_MAX_LINES);
+    }
+
+    #[test]
+    fn job_wait_diff_header_and_body_stay_within_sixty_lines() {
+        let added: Vec<String> = (0..100).map(|index| format!("f{index}")).collect();
+        let data = json!({
+            "job": "j0123456789",
+            "state": "succeeded",
+            "exit_code": 0,
+            "result": {
+                "files": {"added": added, "removed": [], "modified": []},
+                "packages": {"manager": "dpkg", "installed": [], "removed": [], "changed": []},
+                "services": {"manager": "systemd", "enabled": [], "disabled": []}
+            }
+        });
+        let lines = method_lines("job.wait", &data);
+        assert!(
+            lines.len() <= DIFF_TEXT_MAX_LINES,
+            "job.wait diff text has {} lines",
+            lines.len()
+        );
+    }
+
+    #[test]
+    fn each_method_has_a_human_rendering() {
+        for spec in sysemble_api::METHODS {
+            let lines = method_lines(spec.name, &json!({}));
+            if spec.streaming {
+                // A streaming method with no output and no job has nothing to
+                // print; its output already went to stdout/stderr.
+                continue;
+            }
+            assert!(!lines.is_empty(), "{} has no human presentation", spec.name);
+        }
+    }
+}

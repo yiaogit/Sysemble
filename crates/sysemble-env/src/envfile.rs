@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sysemble_core::Diagnostic;
 
 use crate::error::EnvError;
@@ -157,6 +158,15 @@ impl LoadedEnv {
 }
 
 /// Read and deserialize an `env.yaml`.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
 pub fn load(path: &Path) -> Result<EnvFile, EnvError> {
     let text = std::fs::read_to_string(path).map_err(|source| EnvError::Io {
         path: path.to_path_buf(),
@@ -188,7 +198,7 @@ pub fn load_and_validate(path: &Path) -> Result<LoadedEnv, EnvError> {
         Some(spec) => {
             let resolved = resolve_relative(&dir, spec);
             match std::fs::read(&resolved) {
-                Ok(bytes) => (Some(resolved), Some(crate::state::sha256_hex(&bytes))),
+                Ok(bytes) => (Some(resolved), Some(sha256_hex(&bytes))),
                 Err(source) => {
                     diagnostics.push(Diagnostic::error(
                         env_codes::SPEC_MISSING,
@@ -554,7 +564,7 @@ ssh:
         );
         assert_eq!(
             loaded.spec_sha256.as_deref(),
-            Some(crate::state::sha256_hex(b"anything: true\n").as_str())
+            Some(sha256_hex(b"anything: true\n").as_str())
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

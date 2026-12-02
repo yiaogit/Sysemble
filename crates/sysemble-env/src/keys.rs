@@ -4,6 +4,8 @@
 //! `<state>/ssh/` (0600/0644). `ssh.key` in `env.yaml` points at an existing
 //! pair instead; both the private key and its `.pub` must exist.
 
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::envfile::resolve_relative;
@@ -167,6 +169,42 @@ pub fn public_key_text(pair: &KeyPair) -> Result<String, EnvError> {
     Ok(trimmed.to_string())
 }
 
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), EnvError> {
+    let parent = path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    std::fs::create_dir_all(&parent).map_err(|source| EnvError::Io {
+        path: parent.clone(),
+        source,
+    })?;
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "known_hosts".to_string());
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let suffix = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = parent.join(format!(".{file_name}.tmp-{}-{suffix}", std::process::id()));
+    let write = (|| -> std::io::Result<()> {
+        let mut file = File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(source) = write {
+        let _ = std::fs::remove_file(&temp);
+        return Err(EnvError::Io { path: temp, source });
+    }
+    if let Err(source) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(EnvError::Io {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
+    Ok(())
+}
+
 /// One `known_hosts` line: `<host> <public key>`.
 pub fn known_hosts_line(host: &str, public_key: &str) -> String {
     format!("{} {}\n", host.trim(), public_key.trim())
@@ -174,7 +212,7 @@ pub fn known_hosts_line(host: &str, public_key: &str) -> String {
 
 /// Rewrite `known_hosts` for `host` (one line, atomically).
 pub fn write_known_hosts(path: &Path, host: &str, public_key: &str) -> Result<(), EnvError> {
-    crate::state::write_bytes_atomic(path, known_hosts_line(host, public_key).as_bytes())
+    write_bytes_atomic(path, known_hosts_line(host, public_key).as_bytes())
 }
 
 #[cfg(test)]

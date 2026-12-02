@@ -1,0 +1,970 @@
+//! The command tree and argument parser generated from `sysemble_api::METHODS`.
+//!
+//! There is no second list of methods or flags here: the tree is built from
+//! each spec's `cli` path and the parser reads `cli_args`. Anything the registry
+//! does not describe (`validate`, `plan`, `stages`, `version`, `help` and
+//! `version`/`skill`/`doctor`) is handled by `spec_commands.rs` / `command.rs` and is not part of
+//! this tree.
+
+use serde_json::{Map, Number, Value};
+use sysemble_api::registry::{CliArg, CliValueKind, MethodSpec};
+use sysemble_api::{is_env_var_name, METHODS};
+
+use crate::error::CliError;
+
+/// One node of the generated command tree.
+#[derive(Clone)]
+pub struct Node {
+    /// Literal token matched on the command line, e.g. `env`.
+    pub segment: &'static str,
+    /// Full path from the root, e.g. `env checkpoint`.
+    pub path: String,
+    /// The method this node runs, if any.
+    pub spec: Option<&'static MethodSpec>,
+    /// Longer command paths that start with this node.
+    pub children: Vec<Node>,
+}
+
+impl Node {
+    pub fn child(&self, token: &str) -> Option<&Node> {
+        self.children.iter().find(|child| child.segment == token)
+    }
+}
+
+/// Build the whole tree from the registry, preserving registry order.
+pub fn tree() -> Vec<Node> {
+    let mut roots: Vec<Node> = Vec::new();
+    for spec in METHODS {
+        let Some(path) = spec.cli else {
+            continue;
+        };
+        let segments: Vec<&'static str> = path.split(' ').collect();
+        insert(&mut roots, &segments, "", spec);
+    }
+    roots
+}
+
+fn insert(
+    nodes: &mut Vec<Node>,
+    segments: &[&'static str],
+    prefix: &str,
+    spec: &'static MethodSpec,
+) {
+    let Some((&segment, rest)) = segments.split_first() else {
+        return;
+    };
+    let path = if prefix.is_empty() {
+        segment.to_string()
+    } else {
+        format!("{prefix} {segment}")
+    };
+    let index = match nodes.iter().position(|node| node.segment == segment) {
+        Some(index) => index,
+        None => {
+            nodes.push(Node {
+                segment,
+                path: path.clone(),
+                spec: None,
+                children: Vec::new(),
+            });
+            nodes.len() - 1
+        }
+    };
+    if rest.is_empty() {
+        nodes[index].spec = Some(spec);
+    } else {
+        insert(&mut nodes[index].children, rest, &path, spec);
+    }
+}
+
+/// How long the client should wait for a long-running method's job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// No `--wait`.
+    None,
+    /// `--wait`: let the runtime use its own `job.wait` default.
+    Default,
+    /// `--wait=<seconds>`.
+    Seconds(u64),
+}
+
+/// A fully parsed registry-backed invocation.
+#[derive(Clone)]
+pub struct MethodInvocation {
+    pub spec: &'static MethodSpec,
+    pub params: Value,
+    pub json: bool,
+    pub wait: Wait,
+}
+
+impl std::fmt::Debug for MethodInvocation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MethodInvocation")
+            .field("method", &self.spec.name)
+            .field("params", &self.params)
+            .field("json", &self.json)
+            .field("wait", &self.wait)
+            .finish()
+    }
+}
+
+/// The command line for a method, generated from its registry entry.
+pub fn usage(spec: &MethodSpec) -> String {
+    let Some(path) = spec.cli else {
+        return "sysemble <method>".to_string();
+    };
+    let mut usage = format!("sysemble {path}");
+    // K14 binding rule in the usage line: the optional `[N]` selector first,
+    // then options, then required positionals (required binds from the right).
+    let non_trailing: Vec<&CliArg> = spec.cli_args.iter().filter(|arg| !arg.trailing).collect();
+    for arg in non_trailing
+        .iter()
+        .filter(|arg| arg.option.is_none() && !arg.required)
+    {
+        append_usage_argument(&mut usage, arg);
+    }
+    for arg in non_trailing.iter().filter(|arg| arg.option.is_some()) {
+        append_usage_argument(&mut usage, arg);
+    }
+    for arg in non_trailing
+        .iter()
+        .filter(|arg| arg.option.is_none() && arg.required)
+    {
+        append_usage_argument(&mut usage, arg);
+    }
+    for arg in spec.cli_args.iter().filter(|arg| arg.trailing) {
+        usage.push_str(" -- ");
+        usage.push_str(&argument_token(arg));
+        if arg.repeatable {
+            usage.push('…');
+        }
+    }
+    if spec.long_running {
+        usage.push_str(" [--wait[=秒]]");
+    }
+    usage
+}
+
+fn append_usage_argument(usage: &mut String, arg: &CliArg) {
+    usage.push(' ');
+    let token = argument_token(arg);
+    if arg.required {
+        usage.push_str(&token);
+    } else {
+        usage.push('[');
+        usage.push_str(&token);
+        usage.push(']');
+    }
+    if arg.repeatable {
+        usage.push('…');
+    }
+}
+
+/// `--name <N>` / `--full` / `<N>`, used by usage lines and help.
+pub fn argument_token(arg: &CliArg) -> String {
+    let value = arg.value_name.unwrap_or("VALUE");
+    match (arg.option, arg.kind) {
+        (Some(option), CliValueKind::Bool) => option.to_string(),
+        (Some(option), _) => format!("{option} <{value}>"),
+        (None, _) => format!("<{value}>"),
+    }
+}
+
+/// Parse the tokens after the command path into the method's params object.
+///
+/// `tokens` still contains the `--` marker (and everything after it); global
+/// options have already been removed by `command.rs`.
+pub fn parse_arguments(spec: &'static MethodSpec, tokens: &[String]) -> Result<Value, CliError> {
+    let mut values: Map<String, Value> = Map::new();
+    let mut positionals: Vec<String> = Vec::new();
+    let mut trailing: Vec<String> = Vec::new();
+    let mut after_double_dash = false;
+    let mut seen: Vec<&'static str> = Vec::new();
+    let has_trailing = spec.cli_args.iter().any(|arg| arg.trailing);
+
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        index += 1;
+
+        if !after_double_dash && token == "--" {
+            after_double_dash = true;
+            continue;
+        }
+
+        if !after_double_dash && token.starts_with("--") {
+            let (name, inline) = match token.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_string())),
+                None => (token.as_str(), None),
+            };
+            let Some(arg) = spec.cli_args.iter().find(|arg| arg.option == Some(name)) else {
+                return Err(CliError::invalid(format!(
+                    "unknown option `{name}` for `{}`",
+                    spec.cli.unwrap_or(spec.name)
+                ))
+                .with_next(usage(spec)));
+            };
+            if !arg.repeatable && seen.contains(&arg.field) {
+                return Err(
+                    CliError::invalid(format!("`{name}` may be given at most once"))
+                        .with_next(usage(spec)),
+                );
+            }
+            seen.push(arg.field);
+
+            if arg.kind == CliValueKind::Bool {
+                if inline.is_some() {
+                    return Err(CliError::invalid(format!("`{name}` does not take a value"))
+                        .with_next(usage(spec)));
+                }
+                values.insert(arg.field.to_string(), Value::Bool(true));
+                continue;
+            }
+
+            let value = match inline {
+                Some(value) => value,
+                None => {
+                    let Some(next) = tokens.get(index) else {
+                        return Err(CliError::invalid(format!("`{name}` requires a value"))
+                            .with_next(usage(spec)));
+                    };
+                    if next == "--" || next.starts_with("--") {
+                        return Err(CliError::invalid(format!("`{name}` requires a value"))
+                            .with_next(usage(spec)));
+                    }
+                    index += 1;
+                    next.clone()
+                }
+            };
+            insert_value(&mut values, arg, &value).map_err(|error| error.with_next(usage(spec)))?;
+            continue;
+        }
+
+        if !after_double_dash && token.starts_with('-') && token != "-" {
+            return Err(CliError::invalid(format!(
+                "unknown option `{token}` for `{}`",
+                spec.cli.unwrap_or(spec.name)
+            ))
+            .with_next(usage(spec)));
+        }
+
+        if after_double_dash && has_trailing {
+            trailing.push(token.clone());
+        } else {
+            positionals.push(token.clone());
+        }
+    }
+
+    // Required options.
+    for arg in spec.cli_args.iter().filter(|arg| arg.required) {
+        if arg.trailing {
+            continue;
+        }
+        if arg.option.is_some() && !values.contains_key(arg.field) {
+            return Err(missing_argument(spec, arg));
+        }
+    }
+
+    // Positionals: required ones bind from the right so that the optional
+    // leading `[N]` can be omitted without swallowing a required script or
+    // checkpoint argument. This is the documented-for-now rule; the contract
+    // leaves the ambiguity open (see `target/reports/M1-7.md`).
+    let positional_args: Vec<&CliArg> = spec
+        .cli_args
+        .iter()
+        .filter(|arg| arg.option.is_none() && !arg.trailing)
+        .collect();
+    if positionals.len() > positional_args.len() {
+        return Err(CliError::invalid(format!(
+            "unexpected argument `{}`; `{}` takes at most {} positional argument(s)",
+            positionals[positional_args.len()],
+            spec.cli.unwrap_or(spec.name),
+            positional_args.len()
+        ))
+        .with_next(usage(spec)));
+    }
+    let required_positionals = positional_args.iter().filter(|arg| arg.required).count();
+    let optional_positionals = positional_args.len() - required_positionals;
+    let optional_tokens = positionals
+        .len()
+        .saturating_sub(required_positionals)
+        .min(optional_positionals);
+    let mut cursor = 0;
+    for arg in positional_args
+        .iter()
+        .filter(|arg| !arg.required)
+        .take(optional_tokens)
+    {
+        insert_value(&mut values, arg, &positionals[cursor])
+            .map_err(|error| error.with_next(usage(spec)))?;
+        cursor += 1;
+    }
+    for arg in positional_args.iter().filter(|arg| arg.required) {
+        if cursor < positionals.len() {
+            insert_value(&mut values, arg, &positionals[cursor])
+                .map_err(|error| error.with_next(usage(spec)))?;
+            cursor += 1;
+        }
+    }
+    for arg in &positional_args {
+        if arg.required && !values.contains_key(arg.field) {
+            return Err(missing_argument(spec, arg));
+        }
+    }
+
+    if let Some(arg) = spec.cli_args.iter().find(|arg| arg.trailing) {
+        if trailing.is_empty() {
+            if arg.required {
+                return Err(missing_argument(spec, arg));
+            }
+        } else {
+            values.insert(
+                arg.field.to_string(),
+                Value::Array(trailing.into_iter().map(Value::String).collect()),
+            );
+        }
+    }
+
+    let params = Value::Object(values);
+    let problems = sysemble_api::validate::check_params(spec, &params);
+    if !problems.is_empty() {
+        return Err(CliError::invalid(problems.join("; ")).with_next(usage(spec)));
+    }
+    Ok(params)
+}
+
+fn missing_argument(spec: &MethodSpec, arg: &CliArg) -> CliError {
+    let label = argument_token(arg);
+    CliError::invalid(format!(
+        "missing required argument `{label}` for `{}`",
+        spec.cli.unwrap_or(spec.name)
+    ))
+    .with_next(usage(spec))
+}
+
+fn insert_value(
+    values: &mut Map<String, Value>,
+    arg: &CliArg,
+    value: &str,
+) -> Result<(), CliError> {
+    let label = arg.option.unwrap_or(arg.value_name.unwrap_or(arg.field));
+    let converted = match arg.kind {
+        CliValueKind::Bool => {
+            return Err(CliError::invalid(format!(
+                "`{label}` does not take a value"
+            )));
+        }
+        CliValueKind::Integer => parse_integer(value, label)?,
+        CliValueKind::Enum => {
+            if arg.choices.contains(&value) {
+                Value::String(value.to_string())
+            } else {
+                return Err(CliError::invalid(format!(
+                    "`{label}` expects one of {}, got `{value}`",
+                    arg.choices
+                        .iter()
+                        .map(|choice| format!("`{choice}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+        }
+        CliValueKind::Map => {
+            let Some((key, item)) = value.split_once('=') else {
+                return Err(CliError::invalid(format!(
+                    "`{label}` expects KEY=VALUE, got `{value}`"
+                )));
+            };
+            if !is_env_var_name(key) {
+                return Err(CliError::invalid(format!(
+                    "`{label}` key `{key}` is not a valid environment variable name"
+                )));
+            }
+            let entry = values
+                .entry(arg.field.to_string())
+                .or_insert_with(|| Value::Object(Map::new()));
+            let Some(object) = entry.as_object_mut() else {
+                return Err(CliError::internal("map argument is not an object"));
+            };
+            object.insert(key.to_string(), Value::String(item.to_string()));
+            return Ok(());
+        }
+        CliValueKind::Strings => {
+            let entry = values
+                .entry(arg.field.to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            let Some(array) = entry.as_array_mut() else {
+                return Err(CliError::internal("list argument is not an array"));
+            };
+            array.push(Value::String(value.to_string()));
+            return Ok(());
+        }
+        CliValueKind::FileOrStdin => {
+            let (contents, origin) = read_script(value)?;
+            values.insert(arg.field.to_string(), Value::String(contents));
+            // `env.run` records where the script came from; `origin` is the one
+            // params field deliberately not in `cli_args` (the registry's test
+            // exempts it).
+            values.insert("origin".to_string(), Value::String(origin));
+            return Ok(());
+        }
+        CliValueKind::String | CliValueKind::Path => Value::String(value.to_string()),
+    };
+    values.insert(arg.field.to_string(), converted);
+    Ok(())
+}
+
+fn parse_integer(value: &str, label: &str) -> Result<Value, CliError> {
+    match value.parse::<u64>() {
+        Ok(number) => Ok(Value::Number(Number::from(number))),
+        Err(_) => Err(CliError::invalid(format!(
+            "`{label}` expects a non-negative integer, got `{value}`"
+        ))),
+    }
+}
+
+fn read_script(value: &str) -> Result<(String, String), CliError> {
+    if value == "-" {
+        let mut contents = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut contents).map_err(|error| {
+            CliError::invalid(format!(
+                "cannot read the script from standard input: {error}"
+            ))
+        })?;
+        return Ok((contents, "-".to_string()));
+    }
+    let contents = std::fs::read_to_string(value).map_err(|error| {
+        CliError::invalid(format!("cannot read script file `{value}`: {error}"))
+    })?;
+    Ok((contents, value.to_string()))
+}
+
+#[cfg(test)]
+fn integer_sample(spec: &MethodSpec, arg: &CliArg) -> String {
+    if let Some(default) = arg.default {
+        return default.to_string();
+    }
+    let schema = (spec.params_schema)();
+    let minimum = schema
+        .get("properties")
+        .and_then(|properties| properties.get(arg.field))
+        .and_then(|field| field.get("minimum"))
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+    minimum.to_string()
+}
+
+/// Build a small valid command line for a spec, used by the registry-wide
+/// parser test. Every option is exercised (flags included), every positional is
+/// filled, and a trailing argument gets a dash-leading, spaced and empty value.
+#[cfg(test)]
+pub fn sample_arguments(spec: &'static MethodSpec, script_path: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    for arg in spec.cli_args {
+        if let Some(option) = arg.option {
+            match arg.kind {
+                CliValueKind::Bool => args.push(option.to_string()),
+                CliValueKind::Enum => args.push(format!("{option}={}", arg.choices[0])),
+                CliValueKind::Integer => {
+                    args.push(format!("{option}={}", integer_sample(spec, arg)))
+                }
+                CliValueKind::Map => args.push(format!("{option}=SAMPLE=value")),
+                CliValueKind::Strings => args.push(format!("{option}=sample")),
+                CliValueKind::FileOrStdin => args.push(format!("{option}={script_path}")),
+                CliValueKind::String | CliValueKind::Path => args.push(format!("{option}=sample")),
+            }
+        }
+    }
+    for arg in spec
+        .cli_args
+        .iter()
+        .filter(|arg| arg.option.is_none() && !arg.trailing)
+    {
+        if arg.kind == CliValueKind::FileOrStdin {
+            args.push(script_path.to_string());
+        } else {
+            args.push("sample".to_string());
+        }
+    }
+    if spec.cli_args.iter().any(|arg| arg.trailing) {
+        args.push("--".to_string());
+        args.push("-flag".to_string());
+        args.push("a b".to_string());
+        args.push(String::new());
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sysemble_api::registry::METHODS;
+
+    fn parse(spec: &'static MethodSpec, args: &[&str]) -> Result<Value, CliError> {
+        let tokens: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        parse_arguments(spec, &tokens)
+    }
+
+    fn temp_script(label: &str) -> (std::path::PathBuf, String) {
+        let script = std::env::temp_dir().join(format!(
+            "sysemble-cli-{label}-{}-script.sh",
+            std::process::id()
+        ));
+        std::fs::write(&script, "#!/bin/sh\n#@step one\ntrue\n").unwrap();
+        let path = script.to_string_lossy().into_owned();
+        (script, path)
+    }
+
+    /// A value that satisfies the common positional patterns, derived only from
+    /// the registry metadata (so a shape change does not need a test edit).
+    fn positional_value(arg: &CliArg, script: &str) -> String {
+        if arg.kind == CliValueKind::FileOrStdin {
+            return script.to_string();
+        }
+        if arg.field == "env" {
+            return "dev".to_string();
+        }
+        if arg.field == "job" {
+            return "j0123456789".to_string();
+        }
+        if arg.field == "checkpoint" || arg.value_name == Some("编号") {
+            return "c1".to_string();
+        }
+        "sample".to_string()
+    }
+
+    fn option_value(arg: &CliArg) -> Option<String> {
+        match arg.kind {
+            CliValueKind::Bool => None,
+            CliValueKind::Integer => Some(arg.default.unwrap_or("1").to_string()),
+            CliValueKind::Enum => Some(arg.choices.first().copied().unwrap_or("x").to_string()),
+            CliValueKind::Map => Some("SAMPLE=value".to_string()),
+            CliValueKind::Strings | CliValueKind::String | CliValueKind::Path => {
+                Some("sample".to_string())
+            }
+            CliValueKind::FileOrStdin => Some("sample".to_string()),
+        }
+    }
+
+    /// The smallest command line that satisfies every required argument.
+    fn minimal_arguments(spec: &MethodSpec, script: &str) -> Vec<String> {
+        let mut args = Vec::new();
+        for arg in spec.cli_args.iter().filter(|arg| arg.required) {
+            if let Some(option) = arg.option {
+                match option_value(arg) {
+                    Some(value) => args.push(format!("{option}={value}")),
+                    None => args.push(option.to_string()),
+                }
+            }
+        }
+        let positionals: Vec<&CliArg> = spec
+            .cli_args
+            .iter()
+            .filter(|arg| arg.option.is_none() && !arg.trailing)
+            .collect();
+        for arg in positionals
+            .iter()
+            .filter(|arg| !arg.required)
+            .chain(positionals.iter().filter(|arg| arg.required))
+        {
+            args.push(positional_value(arg, script));
+        }
+        if let Some(arg) = spec
+            .cli_args
+            .iter()
+            .find(|arg| arg.trailing && arg.required)
+        {
+            args.push("--".to_string());
+            args.push("arg".to_string());
+            let _ = arg;
+        }
+        args
+    }
+
+    fn insert_before_double_dash(mut args: Vec<String>, extra: String) -> Vec<String> {
+        match args.iter().position(|arg| arg == "--") {
+            Some(index) => {
+                args.insert(index, extra);
+                args
+            }
+            None => {
+                args.push(extra);
+                args
+            }
+        }
+    }
+
+    #[test]
+    fn tree_contains_every_cli_path() {
+        let roots = tree();
+        fn walk<'a>(nodes: &'a [Node], found: &mut Vec<&'a str>) {
+            for node in nodes {
+                if node.spec.is_some() {
+                    found.push(node.path.as_str());
+                }
+                walk(&node.children, found);
+            }
+        }
+        let mut found = Vec::new();
+        walk(&roots, &mut found);
+        found.sort_unstable();
+        let mut expected: Vec<&str> = METHODS.iter().filter_map(|spec| spec.cli).collect();
+        expected.sort_unstable();
+        assert_eq!(found, expected);
+    }
+
+    /// K14: besides the optional `[N]` selector there is no second optional
+    /// positional argument. This keeps the from-the-right binding unambiguous.
+    #[test]
+    fn no_method_has_more_than_one_optional_positional() {
+        for spec in METHODS {
+            let optional: Vec<&CliArg> = spec
+                .cli_args
+                .iter()
+                .filter(|arg| arg.option.is_none() && !arg.trailing && !arg.required)
+                .collect();
+            assert!(
+                optional.len() <= 1,
+                "{} declares {} optional positionals ({:?}); K14 allows only the selector",
+                spec.name,
+                optional.len(),
+                optional.iter().map(|arg| arg.field).collect::<Vec<_>>()
+            );
+            if let Some(arg) = optional.first() {
+                assert_eq!(
+                    arg.field, "env",
+                    "{}: the one optional positional must be the `[N]` selector",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    /// Acceptance item 1: every method with a CLI path parses to a request with
+    /// the right method name and params. The method name comes straight from the
+    /// registry entry the parser was handed.
+    #[test]
+    fn every_cli_method_parses_to_the_right_request() {
+        let (script, script_path) = temp_script("sample");
+        for spec in METHODS {
+            if spec.cli.is_none() {
+                continue;
+            }
+            let args = sample_arguments(spec, &script_path);
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let params = parse(spec, &refs)
+                .unwrap_or_else(|error| panic!("{}: {error} (args {args:?})", spec.name));
+            for arg in spec.cli_args {
+                let actual = params.get(arg.field);
+                assert!(
+                    actual.is_some(),
+                    "{}: `{}` did not produce params field `{}` ({params})",
+                    spec.name,
+                    args.join(" "),
+                    arg.field
+                );
+                match arg.kind {
+                    CliValueKind::Bool => assert_eq!(actual.unwrap(), true, "{}", spec.name),
+                    CliValueKind::Integer => {
+                        let expected: u64 = integer_sample(spec, arg).parse().unwrap();
+                        assert_eq!(actual.unwrap(), expected, "{}", spec.name);
+                    }
+                    CliValueKind::Enum => {
+                        assert_eq!(actual.unwrap(), arg.choices[0], "{}", spec.name)
+                    }
+                    CliValueKind::Map => {
+                        assert_eq!(actual.unwrap()["SAMPLE"], "value", "{}", spec.name)
+                    }
+                    CliValueKind::Strings if arg.trailing => assert_eq!(
+                        actual.unwrap(),
+                        &serde_json::json!(["-flag", "a b", ""]),
+                        "{}",
+                        spec.name
+                    ),
+                    CliValueKind::Strings if arg.repeatable => {
+                        assert_eq!(actual.unwrap(), &serde_json::json!(["sample"]))
+                    }
+                    CliValueKind::FileOrStdin => {
+                        assert_eq!(
+                            actual.unwrap(),
+                            "#!/bin/sh\n#@step one\ntrue\n",
+                            "{}",
+                            spec.name
+                        );
+                        assert_eq!(params["origin"], script_path, "{}", spec.name);
+                    }
+                    _ => assert_eq!(actual.unwrap(), "sample", "{}", spec.name),
+                }
+            }
+            assert!(
+                sysemble_api::validate::check_params(spec, &params).is_empty(),
+                "{}: sample params should validate: {}",
+                spec.name,
+                params
+            );
+        }
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn exec_keeps_everything_after_double_dash_verbatim() {
+        let spec = sysemble_api::find("env.exec").unwrap();
+        let params = parse(
+            spec,
+            &[
+                "dev", "--env", "A=1", "--detach", "--", "-flag", "a b", "", "--json",
+            ],
+        )
+        .unwrap();
+        assert_eq!(params["env"], "dev");
+        assert_eq!(
+            params["argv"],
+            serde_json::json!(["-flag", "a b", "", "--json"])
+        );
+        assert_eq!(params["env_vars"]["A"], "1");
+        assert_eq!(params["detach"], true);
+    }
+
+    /// K14 binding rule, checked for every method from its registry metadata:
+    /// required positionals bind from the right, the optional `[N]` from the
+    /// left. This passes both before and after `env.diff` moves its checkpoint
+    /// to `--from`.
+    #[test]
+    fn positional_binding_follows_the_registry() {
+        let (script, script_path) = temp_script("positional");
+        for spec in METHODS {
+            let positionals: Vec<&CliArg> = spec
+                .cli_args
+                .iter()
+                .filter(|arg| arg.option.is_none() && !arg.trailing)
+                .collect();
+            if positionals.is_empty() {
+                continue;
+            }
+            let args = minimal_arguments(spec, &script_path);
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let params = parse(spec, &refs)
+                .unwrap_or_else(|error| panic!("{}: {error} (args {args:?})", spec.name));
+            for arg in positionals {
+                if arg.kind == CliValueKind::FileOrStdin {
+                    assert_eq!(
+                        params[arg.field], "#!/bin/sh\n#@step one\ntrue\n",
+                        "{}",
+                        spec.name
+                    );
+                    assert_eq!(params["origin"], script_path, "{}", spec.name);
+                } else {
+                    assert_eq!(
+                        params[arg.field],
+                        positional_value(arg, &script_path),
+                        "{}: `{}` bound to the wrong positional ({args:?})",
+                        spec.name,
+                        arg.field
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn defaults_are_documented_but_not_sent() {
+        for name in ["env.up", "history.query", "gc", "env.diff"] {
+            let spec = sysemble_api::find(name).unwrap();
+            let params = parse(spec, &[]).unwrap();
+            for arg in spec.cli_args {
+                if arg.default.is_some() {
+                    assert!(
+                        params.get(arg.field).is_none(),
+                        "{name}: `{}` must not send its documented default ({params})",
+                        arg.field
+                    );
+                }
+            }
+        }
+        let wait = sysemble_api::find("job.wait").unwrap();
+        let params = parse(wait, &["j0123456789"]).unwrap();
+        assert_eq!(params["job"], "j0123456789");
+        assert!(params.get("timeout_s").is_none());
+
+        let exec = sysemble_api::find("env.exec").unwrap();
+        let params = parse(exec, &["--", "true"]).unwrap();
+        assert!(params.get("detach").is_none());
+
+        // `default` still shows up in the generated help.
+        let up_help = crate::help::method(sysemble_api::find("env.up").unwrap());
+        for expected in ["4", "4096", "rw", "on"] {
+            assert!(
+                up_help.contains(expected),
+                "env.up help must show the default `{expected}`:\n{up_help}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_lists_integers_and_maps_are_checked() {
+        let (script, script_path) = temp_script("repeated");
+        let list_spec = METHODS
+            .iter()
+            .find(|spec| {
+                spec.cli_args.iter().any(|arg| {
+                    arg.kind == CliValueKind::Strings && arg.option.is_some() && arg.repeatable
+                })
+            })
+            .expect("a repeatable string list argument");
+        let list_arg = list_spec
+            .cli_args
+            .iter()
+            .find(|arg| arg.kind == CliValueKind::Strings && arg.option.is_some() && arg.repeatable)
+            .unwrap();
+        let mut args = minimal_arguments(list_spec, &script_path);
+        let option = list_arg.option.unwrap();
+        args.push(format!("{option}=a"));
+        args.push(format!("{option}=b"));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let params = parse(list_spec, &refs).unwrap();
+        assert_eq!(params[list_arg.field], serde_json::json!(["a", "b"]));
+
+        let up = sysemble_api::find("env.up").unwrap();
+        for arg in up
+            .cli_args
+            .iter()
+            .filter(|arg| arg.kind == CliValueKind::Integer)
+        {
+            let option = arg.option.unwrap();
+            let error =
+                parse(up, &[&format!("{option}=abc")]).expect_err("a non-integer must be rejected");
+            assert_eq!(
+                error.code(),
+                sysemble_api::ErrorCode::SysembleInvalidArgument,
+                "{}: {error}",
+                arg.field
+            );
+            let error = parse(up, &[&format!("{option}=999999999")])
+                .expect_err("an out-of-range integer must be rejected");
+            assert_eq!(
+                error.code(),
+                sysemble_api::ErrorCode::SysembleInvalidArgument,
+                "{}: {error}",
+                arg.field
+            );
+        }
+
+        let exec = sysemble_api::find("env.exec").unwrap();
+        let params = parse(exec, &["--env", "A=b=c", "--", "true"]).unwrap();
+        assert_eq!(params["env_vars"]["A"], "b=c");
+
+        let map_spec = METHODS
+            .iter()
+            .find(|spec| {
+                spec.cli_args
+                    .iter()
+                    .any(|arg| arg.kind == CliValueKind::Map)
+            })
+            .expect("a map argument");
+        let map_arg = map_spec
+            .cli_args
+            .iter()
+            .find(|arg| arg.kind == CliValueKind::Map)
+            .unwrap();
+        let mut args = minimal_arguments(map_spec, &script_path);
+        args = insert_before_double_dash(args, format!("{}=1BAD=x", map_arg.option.unwrap()));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let error = parse(map_spec, &refs).expect_err("an invalid env key must be rejected");
+        assert_eq!(
+            error.code(),
+            sysemble_api::ErrorCode::SysembleInvalidArgument
+        );
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn invalid_arguments_are_invalid_argument_errors() {
+        let (script, script_path) = temp_script("invalid");
+        let up = sysemble_api::find("env.up").unwrap();
+        let enum_arg = up
+            .cli_args
+            .iter()
+            .find(|arg| arg.kind == CliValueKind::Enum)
+            .expect("env.up has an enum argument");
+        let enum_option = enum_arg.option.unwrap();
+        let exec = sysemble_api::find("env.exec").unwrap();
+        let run = sysemble_api::find("env.run").unwrap();
+
+        let cases: Vec<(&'static MethodSpec, Vec<String>)> = vec![
+            (
+                sysemble_api::find("env.list").unwrap(),
+                vec!["--bogus".to_string()],
+            ),
+            (sysemble_api::find("job.status").unwrap(), Vec::new()),
+            (
+                sysemble_api::find("env.list").unwrap(),
+                vec!["unexpected".to_string()],
+            ),
+            (
+                exec,
+                insert_before_double_dash(
+                    minimal_arguments(exec, &script_path),
+                    "--env=1BAD=x".to_string(),
+                ),
+            ),
+            (run, vec!["/nonexistent/script.sh".to_string()]),
+            (up, vec![format!("--{enum_option}=not-a-choice")]),
+        ];
+        for (spec, args) in cases {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let error = parse(spec, &refs).expect_err("arguments must be rejected");
+            assert_eq!(
+                error.code(),
+                sysemble_api::ErrorCode::SysembleInvalidArgument,
+                "{} {args:?}: {error}",
+                spec.name
+            );
+            assert_eq!(error.exit_code(), 64);
+            assert!(
+                error.next().is_some(),
+                "{}: invalid arguments must point at the usage",
+                spec.name
+            );
+        }
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn usage_puts_the_optional_selector_before_required_positionals() {
+        for spec in METHODS {
+            if spec.cli.is_none() {
+                continue;
+            }
+            let usage = usage(spec);
+            assert!(usage.starts_with("sysemble "), "{usage}");
+            let optional: Vec<&CliArg> = spec
+                .cli_args
+                .iter()
+                .filter(|arg| arg.option.is_none() && !arg.trailing && !arg.required)
+                .collect();
+            let required: Vec<&CliArg> = spec
+                .cli_args
+                .iter()
+                .filter(|arg| arg.option.is_none() && !arg.trailing && arg.required)
+                .collect();
+            if let (Some(optional), Some(required)) = (optional.first(), required.first()) {
+                let optional_at = usage
+                    .find(&argument_token(optional))
+                    .expect("optional token");
+                let required_at = usage
+                    .find(&argument_token(required))
+                    .expect("required token");
+                assert!(
+                    optional_at < required_at,
+                    "{}: `[N]` must come before required positionals: {usage}",
+                    spec.name
+                );
+            }
+        }
+        assert!(usage(sysemble_api::find("env.exec").unwrap()).contains(" -- <ARG>…"));
+        assert!(usage(sysemble_api::find("env.diff").unwrap()).contains("[--wait[=秒]]"));
+    }
+}

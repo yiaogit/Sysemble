@@ -204,7 +204,7 @@ pub struct ImageRequest<'a> {
     pub cli_dir: Option<&'a Path>,
     /// `env.yaml` `image`.
     pub env_image: Option<&'a str>,
-    /// `SYSEMBLE_ENGINE_VM_ROOT` or the platform default.
+    /// The platform engine-vm root.
     pub engine_vm_root: &'a Path,
 }
 
@@ -244,7 +244,7 @@ pub fn resolve_ref(
     let dir = absolutize(&engine_vm_root.join(version));
     load_image_dir(&dir, source, Some(reference)).map_err(|error| match error {
         EnvError::Image { message } => EnvError::image(format!(
-            "{message} (engine-vm root: `{}`; set SYSEMBLE_ENGINE_VM_ROOT to override it)",
+            "{message} (engine-vm root: `{}`)",
             engine_vm_root.display()
         )),
         other => other,
@@ -357,14 +357,6 @@ pub fn default_engine_vm_root() -> PathBuf {
                     .join("sysemble")
                     .join("engine-vm")
             })
-    }
-}
-
-/// `SYSEMBLE_ENGINE_VM_ROOT`, or [`default_engine_vm_root`].
-pub fn engine_vm_root_from_env() -> PathBuf {
-    match std::env::var_os("SYSEMBLE_ENGINE_VM_ROOT") {
-        Some(value) if !value.is_empty() => absolutize(Path::new(&value)),
-        _ => default_engine_vm_root(),
     }
 }
 
@@ -597,7 +589,7 @@ mod tests {
         let error = resolve_image(&req).expect_err("missing root must be reported");
         let message = error.to_string();
         assert!(message.contains("does not exist"), "{message}");
-        assert!(message.contains("SYSEMBLE_ENGINE_VM_ROOT"), "{message}");
+        assert!(message.contains("engine-vm root"), "{message}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
