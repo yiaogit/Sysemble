@@ -4,8 +4,12 @@
 set -u
 set -o pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+# shellcheck source=tools/e2e/lib/timeout_guard.sh
+. "$ROOT/tools/e2e/lib/timeout_guard.sh"
+# shellcheck source=tools/e2e/lib/assertions.sh
+. "$ROOT/tools/e2e/lib/assertions.sh"
 TMP=$(mktemp -d /tmp/sysemble-selftest.XXXXXX)
-trap 'rm -rf "$TMP"' EXIT
+trap 'stop_all_e2e_watchdogs; rm -rf "$TMP"' EXIT
 PASS=0; FAIL=0
 pass(){ PASS=$((PASS+1)); printf 'PASS %s\n' "$*"; }
 fail(){ FAIL=$((FAIL+1)); printf 'FAIL %s\n' "$*"; }
@@ -109,6 +113,83 @@ for id in R40 R41 R42 R43 R44 R45 R46 R47 R48 R49 R50 R52 R53 R54 R55 R56 R57 R5
   grep -q "check $id " "$ROOT/tools/e2e/runtime_real.sh" || fail "missing check $id"
 done
 pass "new check ids R40-R68 are wired (R51 is conditional on --long)"
+
+# 13. Timeout guard: a short fake CLI inside $(...) must return promptly and
+# leave no orphaned `sleep 120`; a hanging fake CLI must be killed at 2 s.
+cat >"$TMP/fake-cli" <<'SH'
+#!/bin/sh
+case "$1" in
+  short) sleep 0.1 ;;
+  hang) sleep 30 ;;
+  *) exit 2 ;;
+esac
+SH
+chmod +x "$TMP/fake-cli"
+short_out=$(
+  "$TMP/fake-cli" short & p=$!
+  short_start=$(date +%s)
+  wait_bounded_pid 120 "$p"
+  short_rc=$RC
+  short_end=$(date +%s)
+  printf '%s %s' "$short_rc" "$((short_end - short_start))"
+)
+short_elapsed=${short_out#* }
+short_rc=${short_out%% *}
+[ "$short_elapsed" -lt 2 ] && pass "timeout guard short command returns in ${short_elapsed}s inside command substitution" \
+  || fail "timeout guard short command took ${short_elapsed}s"
+[ "$(pgrep -f '^sleep 120$' | wc -l | tr -d ' ')" -eq 0 ] && pass "timeout guard leaves no sleep 120 after short command" \
+  || fail "timeout guard left a sleep 120"
+"$TMP/fake-cli" hang & hang_pid=$!
+hang_start=$(date +%s)
+wait_bounded_pid 2 "$hang_pid"
+hang_rc=$RC
+hang_end=$(date +%s)
+hang_elapsed=$((hang_end - hang_start))
+[ "$hang_rc" -ne 0 ] && [ "$hang_elapsed" -ge 2 ] && [ "$hang_elapsed" -le 5 ] \
+  && pass "timeout guard kills a hanging fake CLI after ${hang_elapsed}s (rc=$hang_rc)" \
+  || fail "timeout guard hanging command rc=$hang_rc elapsed=${hang_elapsed}s"
+
+# 14. R36 occupant parser: no list fails; exact {a,b} passes; {a,c} fails.
+printf '{"error":{"message":"count 2 would become 3 (limit 2); workspace budget"}}\n' >"$TMP/budget-none.json"
+printf '{"error":{"message":"count 2 would become 3 (limit 2); occupied by: a (2048 MiB), b (2048 MiB)"}}\n' >"$TMP/budget-ab.json"
+printf '{"error":{"message":"count 2 would become 3 (limit 2); occupied by: a (2048 MiB), c (2048 MiB)"}}\n' >"$TMP/budget-ac.json"
+budget_occupants_exact "$TMP/budget-none.json" a b c && fail "occupant parser accepted a message without occupants" \
+  || pass "occupant parser rejects a message without occupants"
+budget_occupants_exact "$TMP/budget-ab.json" a b c && pass "occupant parser accepts exactly {a,b}" \
+  || fail "occupant parser rejected exactly {a,b}"
+budget_occupants_exact "$TMP/budget-ac.json" a b c && fail "occupant parser accepted {a,c}" \
+  || pass "occupant parser rejects {a,c}"
+
+# 15. R22 phase fields: freeze > 0; pause/clone >= 0; clone=0 is valid for
+# APFS copy-on-write clones that complete in less than one millisecond.
+checkpoint_phases_ok 1 0 2 && pass "checkpoint phase fields accept freeze=1 pause=0 clone=2" \
+  || fail "checkpoint phase fields rejected 1/0/2"
+checkpoint_phases_ok 5 0 0 && pass "checkpoint phase fields accept clone_ms=0" \
+  || fail "checkpoint phase fields rejected clone_ms=0"
+checkpoint_phases_ok 0 0 5 && fail "checkpoint phase fields accepted freeze_ms=0" \
+  || pass "checkpoint phase fields reject freeze_ms=0"
+checkpoint_phases_ok "" 0 1 && fail "checkpoint phase fields accepted missing freeze" \
+  || pass "checkpoint phase fields reject missing freeze"
+checkpoint_phases_ok 5 -1 0 && fail "checkpoint phase fields accepted negative pause" \
+  || pass "checkpoint phase fields reject negative pause"
+
+# 16. R50 duration: 90 s accepts; 1 s rejects.
+d=$(job_duration_in_range "2026-12-02T00:00:00Z" "2026-12-02T00:01:30Z" 85 150) \
+  && [ "$d" = "90" ] && pass "job duration 90s accepted" \
+  || fail "job duration 90s rejected"
+d=$(job_duration_in_range "2026-12-02T00:00:00Z" "2026-12-02T00:00:01Z" 85 150) \
+  && fail "job duration 1s accepted" \
+  || pass "job duration 1s rejected"
+# Real 20-minute job evidence from the acceptance run (read-only): 1199 s.
+d=$(job_duration_in_range "2026-12-02T08:51:14.778Z" "2026-12-02T09:11:14Z" 1150 1350) \
+  && [ "$d" = "1199" ] && pass "20min job duration 1199s accepted" \
+  || fail "20min job duration 1199s rejected (got ${d:-none})"
+d=$(job_duration_in_range "2026-12-02T00:00:00Z" "2026-12-02T00:00:05Z" 1150 1350) \
+  && fail "20min range accepted 5s" \
+  || pass "20min range rejects 5s"
+d=$(job_duration_in_range "2026-12-02T00:00:00Z" "2026-12-02T00:33:20Z" 1150 1350) \
+  && fail "20min range accepted 2000s" \
+  || pass "20min range rejects 2000s"
 
 printf '\nSUMMARY %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

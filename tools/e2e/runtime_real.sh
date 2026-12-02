@@ -17,6 +17,10 @@ set -u
 set -o pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+# shellcheck source=tools/e2e/lib/timeout_guard.sh
+. "$ROOT/tools/e2e/lib/timeout_guard.sh"
+# shellcheck source=tools/e2e/lib/assertions.sh
+. "$ROOT/tools/e2e/lib/assertions.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -236,6 +240,7 @@ host_stop() {
 cleanup() {
   local rc=$?
   trap - EXIT INT TERM
+  stop_all_e2e_watchdogs
   host_stop
   if [ "$KEEP" -eq 1 ]; then
     printf '\nkept: %s\n' "$TMP"
@@ -264,11 +269,7 @@ run_cli_timeout() { # seconds args...
   ERR="$TMP/evidence/cli-$CLI_SEQ.err"
   ( cd "$TMP/repo" && "$CLI" "$@" ) >"$OUT" 2>"$ERR" &
   local pid=$!
-  ( sleep "$seconds"; kill -KILL "$pid" 2>/dev/null ) &
-  local watchdog=$!
-  wait "$pid"; RC=$?
-  kill "$watchdog" 2>/dev/null || true
-  wait "$watchdog" 2>/dev/null || true
+  wait_bounded_pid "$seconds" "$pid"
 }
 
 run_cli_timeout_as() { # session seconds args...
@@ -279,11 +280,7 @@ run_cli_timeout_as() { # session seconds args...
   ERR="$TMP/evidence/cli-$CLI_SEQ.err"
   ( cd "$TMP/repo" && SYSEMBLE_SESSION="$session" "$CLI" "$@" ) >"$OUT" 2>"$ERR" &
   local pid=$!
-  ( sleep "$seconds"; kill -KILL "$pid" 2>/dev/null ) &
-  local watchdog=$!
-  wait "$pid"; RC=$?
-  kill "$watchdog" 2>/dev/null || true
-  wait "$watchdog" 2>/dev/null || true
+  wait_bounded_pid "$seconds" "$pid"
 }
 
 cli_json_timeout() { # out err seconds args...
@@ -291,11 +288,8 @@ cli_json_timeout() { # out err seconds args...
   shift 3
   ( cd "$TMP/repo" && SYSEMBLE_SESSION=m1 "$CLI" "$@" ) >"$out" 2>"$err" &
   local pid=$!
-  ( sleep "$seconds"; kill -KILL "$pid" 2>/dev/null ) &
-  local watchdog=$!
-  wait "$pid"; local rc=$?
-  kill "$watchdog" 2>/dev/null || true
-  wait "$watchdog" 2>/dev/null || true
+  wait_bounded_pid "$seconds" "$pid"
+  local rc=$RC
   if [ "$rc" -eq 137 ] || [ "$rc" -eq 143 ]; then
     printf '{"error":{"code":"SYSEMBLE_TIMEOUT","message":"e2e client timeout"},"ok":false}\n' >"$out"
     printf 'e2e: client timeout after %ss\n' "$seconds" >"$err"
@@ -362,7 +356,7 @@ r50() {
   if [ "$LONG" -eq 1 ]; then seconds=1200; label="20min"; fi
   run_cli env exec --detach --json -- sh -c "sleep $seconds; echo long-done"
   local job; job=$(jqr '.data.job' "$OUT")
-  local problems=""
+  local problems="" duration=""
   [ -n "$job" ] || problems="$problems no-job"
   # The detach CLI process must have exited; wait for the task from a fresh CLI.
   run_cli_timeout $((seconds + 90)) job wait --timeout $((seconds + 60)) "$job" --json
@@ -373,11 +367,24 @@ r50() {
   else
     run_cli_timeout 20 job status "$job" --json
     [ "$(jqr '.data.state' "$OUT")" = "succeeded" ] || problems="$problems status"
+    local created finished min_seconds max_seconds
+    created=$(jqr '.data.created_at' "$OUT")
+    finished=$(jqr '.data.finished_at' "$OUT")
+    if [ "$LONG" -eq 0 ]; then
+      min_seconds=85; max_seconds=150
+    else
+      min_seconds=1150; max_seconds=1350
+    fi
+    if duration=$(job_duration_in_range "$created" "$finished" "$min_seconds" "$max_seconds"); then
+      :
+    else
+      problems="$problems duration:${duration:-?}s($created..$finished, expected ${min_seconds}-${max_seconds}s)"
+    fi
     run_cli_timeout 20 job logs "$job" --json
     jqb '.data.stdout | contains("long-done")' "$OUT" || problems="$problems logs"
   fi
   if [ -z "$problems" ]; then
-    pass "long job ($label): detached CLI exited, job succeeded, status and logs readable"
+    pass "long job ($label): detached CLI exited, job succeeded${duration:+, duration ${duration}s}, status and logs readable"
   else
     fail "long job problems:$problems"
   fi
@@ -1303,6 +1310,7 @@ wait_job_terminal() { # job max-seconds
 r21() {
   require_up || return 0
   local problems="" job state
+  start
 
   # Command-type task with exit 5.
   run_cli env exec --detach --json -- sh -c 'sleep 2; echo "job out"; echo "job err" >&2; exit 5'
@@ -1354,28 +1362,65 @@ r21() {
   run_cli job logs "$job" --json
   [ "$(jqr '.data.stdout' "$OUT")" = 'a b|q"uote|bar' ] || problems="$problems args-env:$(jqr '.data.stdout' "$OUT")"
 
+  local r21_ms; r21_ms=$(elapsed_ms)
   if [ -z "$problems" ]; then
-    pass "jobs: exit-5 failed/5, wait rc5 ok, logs/tail, exit-0 control, cancel=SYSEMBLE_CANCELLED, args/env"
+    pass "jobs: exit-5 failed/5, wait rc5 ok, logs/tail, exit-0 control, cancel=SYSEMBLE_CANCELLED, args/env; wall ${r21_ms} ms"
   else
-    fail "job problems:$problems"
+    fail "job problems:$problems (wall ${r21_ms} ms)"
   fi
 }
 
 r22() {
   require_up || return 0
   local problems="" attempts="$TMP/evidence/checkpoints.txt" ck_ok=1
+  local before_count="" after_count=""
   : >"$attempts"
+  run_cli_timeout 30 env checkpoint list dev --json
+  if [ "$RC" -ne 0 ]; then
+    problems="$problems before-list-rc:$RC"
+  else
+    before_count=$(jqr '.data.checkpoints | length' "$OUT")
+    case "$before_count" in ''|*[!0-9]*) problems="$problems before-count:$before_count"; before_count=0 ;; esac
+  fi
   run_cli env exec --detach --json -- sh -c 'while true; do date >> /home/dev/writer.log; sleep 0.1; done'
   local writer; writer=$(jqr '.data.job' "$OUT")
   for n in 1 2 3 4 5; do
     start
     run_cli_timeout 30 env checkpoint dev --label "round-$n" --json
-    local ms; ms=$(elapsed_ms)
+    local ms freeze pause clone phase_ok=1
+    ms=$(elapsed_ms)
+    freeze=$(jqr '.data.freeze_ms' "$OUT")
+    pause=$(jqr '.data.pause_ms' "$OUT")
+    clone=$(jqr '.data.clone_ms' "$OUT")
+    checkpoint_phases_ok "$freeze" "$pause" "$clone" || phase_ok=0
     printf '%d rc=%s total_ms=%s freeze_ms=%s pause_ms=%s clone_ms=%s id=%s\n' \
-      "$n" "$RC" "$ms" "$(jqr '.data.freeze_ms' "$OUT")" "$(jqr '.data.pause_ms' "$OUT")" \
-      "$(jqr '.data.clone_ms' "$OUT")" "$(jqr '.data.checkpoint' "$OUT")" >>"$attempts"
+      "$n" "$RC" "$ms" "$freeze" "$pause" "$clone" "$(jqr '.data.checkpoint' "$OUT")" >>"$attempts"
     [ "$RC" -eq 0 ] || { ck_ok=0; problems="$problems checkpoint$n-rc:$RC"; }
+    [ "$phase_ok" -eq 1 ] || { ck_ok=0; problems="$problems checkpoint$n-phases:$freeze/$pause/$clone"; }
   done
+  run_cli_timeout 30 env checkpoint list dev --json
+  if [ "$RC" -ne 0 ]; then
+    problems="$problems after-list-rc:$RC"
+  else
+    after_count=$(jqr '.data.checkpoints | length' "$OUT")
+    case "$after_count" in ''|*[!0-9]*) problems="$problems after-count:$after_count" ;; esac
+    if [ -n "$before_count" ] && [ -n "$after_count" ]; then
+      [ "$after_count" -eq $((before_count + 5)) ] || problems="$problems checkpoint-count:$before_count/$after_count"
+    fi
+    jq -e '([.data.checkpoints[].id] | length) == ([.data.checkpoints[].id] | unique | length)' "$OUT" >/dev/null 2>&1 \
+      || problems="$problems checkpoint-ids-not-unique"
+    local new_ids id disk size
+    new_ids=$(awk -F'id=' '/id=/{print $2}' "$attempts" | awk '{print $1}')
+    for id in $new_ids; do
+      disk="$SYSEMBLE_HOME/workspaces/dev/checkpoints/$id/disk.img"
+      if [ ! -f "$disk" ]; then
+        problems="$problems checkpoint-disk-missing:$id"
+        continue
+      fi
+      size=$(stat -f '%z' "$disk" 2>/dev/null || echo 0)
+      case "$size" in ''|*[!0-9]*) problems="$problems checkpoint-disk-size:$id:$size" ;; *) [ "$size" -gt 0 ] || problems="$problems checkpoint-disk-empty:$id" ;; esac
+    done
+  fi
   local median="n/a"
   if [ "$ck_ok" -eq 1 ]; then
     local totals
@@ -1691,7 +1736,8 @@ r36() {
   run_cli_as s2 env up --name b --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json
   { [ "$RC" -eq 0 ] && jqb '.ok == true' "$OUT"; } || problems="$problems b-up-rc:$RC"
   run_cli_as s3 env up --name c --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json
-  if [ "$RC" -eq 69 ] && jqb '.error.code == "SYSEMBLE_BUDGET_EXCEEDED"' "$OUT" && grep -q 'a' "$OUT" && grep -q 'b' "$OUT"; then
+  if [ "$RC" -eq 69 ] && jqb '.error.code == "SYSEMBLE_BUDGET_EXCEEDED"' "$OUT" \
+    && budget_occupants_exact "$OUT" a b c; then
     :
   else
     problems="$problems third-workspace-rc:$RC:$(head -c 300 "$OUT" | tr '\n' ' ')"
@@ -1879,10 +1925,11 @@ r39() {
 r26() {
   require_up || return 0
   local takeover; takeover=$(socket_call env.takeover '{"env":"dev"}' e2e user)
-  local problems=""
+  local problems="" marker="takeover-denied-$(date +%s)-$$"
   printf '%s' "$takeover" | jq -e '.result.owner == "user"' >/dev/null 2>&1 || problems="$problems takeover-failed:$takeover"
-  # Text mode: K14's three lines on stderr, empty stdout.
-  run_cli env exec dev -- true
+  # Text mode: K14's three lines on stderr, empty stdout. The command has a
+  # guest-side side effect; the marker must not exist after handback.
+  run_cli env exec dev -- sh -c "touch /home/dev/$marker"
   local text_rc=$RC
   local text_out; text_out=$(cat "$OUT")
   local text_err; text_err=$(cat "$ERR")
@@ -1894,11 +1941,11 @@ r26() {
   printf '%s' "$text_err" | grep -q '用户正在控制这个工位，不要重试、不要绕行。' || problems="$problems text-control-line"
   printf '%s' "$text_err" | grep -q '等用户明确说继续。' || problems="$problems text-wait-line"
   # JSON mode: exactly ok and error, no data/job/warnings.
-  run_cli env exec dev --json -- true
+  run_cli env exec dev --json -- sh -c "touch /home/dev/$marker"
   [ "$RC" -eq 66 ] || problems="$problems json-rc:$RC"
   jqb '.ok == false and .error.code == "SYSEMBLE_USER_IN_CONTROL" and (keys == ["error","ok"])' "$OUT" || problems="$problems json-envelope"
   # The selector-less form must resolve to the session's only workspace too.
-  run_cli env exec --json -- true
+  run_cli env exec --json -- sh -c "touch /home/dev/$marker"
   [ "$RC" -eq 66 ] || problems="$problems no-selector-exec-rc:$RC (explicit dev rc=66)"
   # Read-only methods stay available while the user owns the workspace.
   run_cli env status dev --json
@@ -1907,6 +1954,8 @@ r26() {
   printf '%s' "$handback" | jq -e '.result.owner == "agent"' >/dev/null 2>&1 || problems="$problems handback-failed:$handback"
   run_cli env exec dev --json -- true
   [ "$RC" -eq 0 ] || problems="$problems exec-after-handback:$RC"
+  run_cli env exec dev --json -- test ! -e "/home/dev/$marker"
+  [ "$RC" -eq 0 ] || problems="$problems denied-command-executed:$marker"
   if [ -z "$problems" ]; then
     pass "takeover: 3-line hard stop, JSON envelope only ok/error, read-only status works, handback restores exec"
   else
