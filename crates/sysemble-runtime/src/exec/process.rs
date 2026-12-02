@@ -326,3 +326,81 @@ pub fn write_stdin(stdin: &mut Option<std::process::ChildStdin>, bytes: &[u8]) {
         let _ = stdin.flush();
     }
 }
+
+#[cfg(test)]
+mod chunk_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+
+    struct ChunkedReader {
+        bytes: Vec<u8>,
+        offset: usize,
+        chunk: usize,
+    }
+
+    impl Read for ChunkedReader {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.offset >= self.bytes.len() {
+                return Ok(0);
+            }
+            let count = self
+                .chunk
+                .min(out.len())
+                .min(self.bytes.len() - self.offset);
+            out[..count].copy_from_slice(&self.bytes[self.offset..self.offset + count]);
+            self.offset += count;
+            Ok(count)
+        }
+    }
+
+    fn collect(input: &[u8], chunk: usize) -> Vec<u8> {
+        let (writer, reader) = UnixStream::pair().unwrap();
+        let sink = EventSink::new("chunk-test", writer);
+        let handle = std::thread::spawn(move || {
+            let reader = BufReader::new(reader);
+            let mut bytes = Vec::new();
+            for line in reader.lines() {
+                let line = line.unwrap();
+                let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+                if let Some(data) = frame.get("data").and_then(serde_json::Value::as_str) {
+                    bytes.extend_from_slice(data.as_bytes());
+                } else if let Some(b64) = frame.get("data_b64").and_then(serde_json::Value::as_str)
+                {
+                    bytes.extend_from_slice(&sysemble_api::base64_decode(b64).unwrap());
+                }
+            }
+            bytes
+        });
+        pump(
+            ChunkedReader {
+                bytes: input.to_vec(),
+                offset: 0,
+                chunk,
+            },
+            Some(sink),
+            true,
+        );
+        handle.join().unwrap()
+    }
+
+    #[test]
+    fn every_split_point_preserves_bytes() {
+        // Valid multibyte text, invalid bytes, an incomplete tail and ASCII in
+        // one stream.
+        let input = b"abc\xc3\xa9\xff\xe2\x82\xac\xe2\x82";
+        for chunk in 1..=input.len() {
+            assert_eq!(
+                collect(input, chunk),
+                input,
+                "chunk size {chunk} duplicated or lost bytes"
+            );
+        }
+        let mut state = 0x1234_5678u32;
+        for _ in 0..40 {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let chunk = (state as usize % 17).max(1);
+            assert_eq!(collect(input, chunk), input, "random chunk size {chunk}");
+        }
+    }
+}

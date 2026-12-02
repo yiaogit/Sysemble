@@ -22,8 +22,10 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -687,12 +689,32 @@ fn write_helper_wrapper(
         script.push_str(&format!(" --extra-disk {}", shell_quote(&arg)));
     }
     script.push('\n');
-    write_file(&wrapper, script.as_bytes())?;
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).map_err(|error| {
-        ApiError::internal(format!(
-            "cannot make the helper wrapper executable: {error}"
-        ))
-    })?;
+    // Write through a child process so another test thread forking cannot
+    // inherit a write descriptor to the script and make the subsequent
+    // spawn fail with ETXTBSY. The child also sets the mode.
+    let mut writer = Command::new("sh")
+        .arg("-c")
+        .arg("cat > \"$1\" && chmod 700 \"$1\"")
+        .arg("sh")
+        .arg(&wrapper)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|error| ApiError::internal(format!("cannot write helper wrapper: {error}")))?;
+    writer
+        .stdin
+        .take()
+        .ok_or_else(|| ApiError::internal("helper wrapper stdin was not captured".to_string()))?
+        .write_all(script.as_bytes())
+        .map_err(|error| ApiError::internal(format!("cannot write helper wrapper: {error}")))?;
+    let status = writer
+        .wait()
+        .map_err(|error| ApiError::internal(format!("cannot write helper wrapper: {error}")))?;
+    if !status.success() {
+        return Err(ApiError::internal(format!(
+            "cannot write helper wrapper `{}`",
+            wrapper.display()
+        )));
+    }
     Ok(wrapper)
 }
 

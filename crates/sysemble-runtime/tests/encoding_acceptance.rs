@@ -1,6 +1,7 @@
 mod support;
 
 use serde_json::{json, Value};
+use std::fs;
 use support::*;
 
 fn events<'a>(frames: &'a [Value], kind: &str) -> Vec<&'a Value> {
@@ -29,9 +30,11 @@ fn exec_events_preserve_invalid_and_split_multibyte_bytes() {
     let client = Client::new(runtime.socket_path());
     client.up("dev", &fixture.repo, json!({}));
 
+    let invalid = fixture.repo.join("invalid.bin");
+    fs::write(&invalid, [0xff, 0xff]).unwrap();
     let binary = client.frames(
         "env.exec",
-        json!({"env":"dev","argv":["sh","-c","printf '\\377\\377'"]}),
+        json!({"env":"dev","argv":["cat", invalid.display().to_string()]}),
         "s-test",
         "user",
     );
@@ -39,36 +42,45 @@ fn exec_events_preserve_invalid_and_split_multibyte_bytes() {
     assert!(stdout.iter().all(|frame| frame.get("data").is_none()));
     assert_eq!(bytes_from_events(&binary), vec![0xff, 0xff]);
 
+    let valid_bytes = "éé;".as_bytes().to_vec();
+    let valid_file = fixture.repo.join("valid.bin");
+    fs::write(&valid_file, &valid_bytes).unwrap();
     let valid = client.frames(
         "env.exec",
-        json!({"env":"dev","argv":["sh","-c","printf 'éé;'"]}),
+        json!({"env":"dev","argv":["cat", valid_file.display().to_string()]}),
         "s-test",
         "user",
     );
-    assert_eq!(bytes_from_events(&valid), "éé;".as_bytes());
+    assert_eq!(bytes_from_events(&valid), valid_bytes);
+    let many_bytes = "é".repeat(40000).into_bytes();
+    let many_file = fixture.repo.join("many.bin");
+    fs::write(&many_file, &many_bytes).unwrap();
     let many = client.frames(
         "env.exec",
-        json!({"env":"dev","argv":["sh","-c","awk 'BEGIN{for(i=0;i<40000;i++) printf \"é\"}'"]}),
+        json!({"env":"dev","argv":["cat", many_file.display().to_string()]}),
         "s-test",
         "user",
     );
-    let expected: String = "é".repeat(40000);
-    assert_eq!(bytes_from_events(&many), expected.as_bytes());
+    assert_eq!(bytes_from_events(&many), many_bytes);
     assert!(events(&many, "stdout")
         .iter()
         .all(|frame| frame.get("data").is_some()));
 
+    let incomplete_file = fixture.repo.join("incomplete.bin");
+    fs::write(&incomplete_file, [0xe2]).unwrap();
     let incomplete = client.frames(
         "env.exec",
-        json!({"env":"dev","argv":["sh","-c","printf '\\342'"]}),
+        json!({"env":"dev","argv":["cat", incomplete_file.display().to_string()]}),
         "s-test",
         "user",
     );
     assert_eq!(bytes_from_events(&incomplete), vec![0xe2]);
 
+    let large_file = fixture.repo.join("large.bin");
+    fs::write(&large_file, vec![0xff; 70000]).unwrap();
     let large = client.frames(
         "env.exec",
-        json!({"env":"dev","argv":["sh","-c","awk 'BEGIN{for(i=0;i<70000;i++) printf \"%c\", 255}'"]}),
+        json!({"env":"dev","argv":["cat", large_file.display().to_string()]}),
         "s-test",
         "user",
     );
@@ -84,9 +96,11 @@ fn run_and_job_logs_carry_b64_for_invalid_utf8() {
     let client = Client::new(runtime.socket_path());
     client.up("dev", &fixture.repo, json!({}));
 
+    let invalid = fixture.repo.join("run-invalid.bin");
+    fs::write(&invalid, [0xff]).unwrap();
     let run = client.call(
         "env.run",
-        json!({"env":"dev","script":"#@step bin\nprintf '\\377'\n"}),
+        json!({"env":"dev","script":format!("#@step bin\ncat {}\n", invalid.display())}),
     );
     let step = &run["result"]["steps"][0];
     assert_eq!(step["stdout_b64"], "/w==");
@@ -94,7 +108,7 @@ fn run_and_job_logs_carry_b64_for_invalid_utf8() {
 
     let detach = client.call(
         "env.exec",
-        json!({"env":"dev","argv":["sh","-c","printf '\\377'"],"detach":true}),
+        json!({"env":"dev","argv":["cat", invalid.display().to_string()],"detach":true}),
     );
     let job = detach["result"]["job"].as_str().unwrap().to_string();
     client.wait_job(&job, 20);
