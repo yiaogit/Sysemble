@@ -1,27 +1,48 @@
-# Sysemble VM image (P1-e3a/P1-e5a v2, P2-a1 v3 env mode, M0-1 slim base)
+# Sysemble VM image (0.4.1: egress rules, tightened runner, address broadcast)
 
 Builds the frozen arm64 engine-VM image consumed by the macOS
-Virtualization.framework helper (P1-e3b). Version `0.3.0` adds the **env mode**
+Virtualization.framework helper (P1-e3b). Version `0.3.0` added the **env mode**
 used by `sysemble env up`: `openssh-server`, `git` and `sudo` are preinstalled
 (no language toolchain — M0-1 C2), a one-shot `sysemble-bootstrap.service`
 creates the `dev` user, grants passwordless sudo and starts `sshd` when the
 kernel command line carries `sysemble.mode=env`, `/etc/profile.d/sysemble-workdir.sh`
 puts interactive logins in `/work`, and the manifest gains a `dev` section with
-`"sudo": true`. Build mode (`sysemble-vm run`, `sysemble-vm-agent.service`) is
-unchanged, as is version `0.2.0`'s engine-in-VM path.
+`"sudo": true`.
+
+Version `0.4.0` (M1-3) made the same guest a workstation and a closed test
+runner. It adds QEMU for x86_64 and aarch64 (TCG, no GUI frontend), both UEFI
+firmware sets, `qemu-img`/`qemu-nbd`, the filesystem/partition tools needed to
+read foreign disk images, and `nftables`/`socat`/`iputils-ping`. The one-shot
+bootstrap learns two contract features: a `net` control file with
+`address=`/`gateway=`/`dns=` lines configures a **static address** through
+systemd-networkd (K6), and a kernel command line carrying
+`sysemble.runner=1` adds an **outbound nftables rule** that only allows the
+local subnet and skips the optional `/work` share (K9). K5's `--no-repo`
+appends `sysemble.norepo=1`; either token makes `/work` optional, but only the
+runner token installs the outbound rule. The manifest grows a `tools` section
+(QEMU versions + UEFI firmware paths) and `dev.runner` / `dev.net_static` /
+`dev.norepo`. Version `0.4.1` (M1-3c/K16) adds the `sysemble.egress=off`
+outbound policy (host gateway only, DNS to the host dropped), tightens the
+runner to host:22 inbound plus established host replies outbound, broadcasts a
+newly configured static address with a gratuitous ARP, and advertises
+`dev.egress`/`dev.rules_version=2`. Build mode (`sysemble-vm run`,
+`sysemble-vm-agent.service`) is unchanged, as is version `0.2.0`'s
+engine-in-VM path.
 
 ```
 engine/vm/image/build/
   disk.img          raw ext4, 12 GiB sparse, label sysemble-engine, guest root
   vmlinuz           guest kernel (arm64 Image, Debian trixie linux-image-arm64)
   initrd.img        guest initramfs
-  sysemble-vm.json  manifest (schema 1; v3 adds the dev/env section)
+  sysemble-vm.json  manifest (schema 1; v3 dev/env + 0.4.0 tools/runner)
 ```
 
 Contract: [`docs/plan/P1-e3-workplan.md`](../../../docs/plan/P1-e3-workplan.md)
 sections 1, 2.1, and 4, [`docs/plan/P1-e5-workplan.md`](../../../docs/plan/P1-e5-workplan.md)
-section 2.1 (v2), and [`docs/plan/P2-env-workplan.md`](../../../docs/plan/P2-env-workplan.md)
-section 3.7 (v3 env mode, refined by the P2-a1 frozen cross-slice contract).
+section 2.1 (v2), [`docs/plan/P2-env-workplan.md`](../../../docs/plan/P2-env-workplan.md)
+section 3.7 (v3 env mode, refined by the P2-a1 frozen cross-slice contract),
+[`docs/plan/M0-contract.md`](../../../docs/plan/M0-contract.md) C2–C4, and
+[`docs/plan/M1-contract.md`](../../../docs/plan/M1-contract.md) K6/K9.
 The guest files baked into the disk are in
 [`engine/vm/guest/`](../guest/README.md).
 
@@ -50,7 +71,7 @@ Options:
 
 | Flag | Meaning |
 |---|---|
-| `--ref <name>` | manifest label (default `sysemble-vm:0.3.0`); not a docker tag |
+| `--ref <name>` | manifest label (default `sysemble-vm:0.4.1`); not a docker tag |
 | `--out <dir>` | output directory (default `engine/vm/image/build`) |
 | `--engine auto\|docker\|native` | `auto` = macOS → docker; Linux arm64 → docker if the daemon answers, else native |
 | `--no-cache` | docker: `--pull=always` for the base image; native: ignored |
@@ -80,7 +101,15 @@ bash engine/vm/image/build-image.sh --verify engine/vm/image/build
 3. `mmdebstrap --variant=minbase --include=<guest list> trixie <rootfs>` —
    arm64 native, no qemu, no Rosetta. The v2 list adds `podman`,
    `binfmt-support` and `file`; the v3 list adds `openssh-server`, `git` and
-   `sudo` for the env-mode guest, and deliberately no compiler toolchain.
+   `sudo` for the env-mode guest, and deliberately no compiler toolchain. The
+   0.4.0 list adds `qemu-system-x86`, `qemu-system-arm`, `qemu-utils`, `ovmf`,
+   `qemu-efi-aarch64`, `dosfstools`, `mtools`, `xfsprogs`, `btrfs-progs`,
+   `squashfs-tools`, `erofs-utils`, `gdisk`, `parted`, `fdisk`, `kpartx`,
+   `nftables`, `iputils-ping`, `iputils-arping` (92 KiB installed; used for
+   the static-address gratuitous ARP) and `socat`. `seabios` arrives as a hard
+   dependency of `qemu-system-x86`; it is not listed separately. mmdebstrap is
+   pinned to `Recommends=false` (`Apt::Install-Recommends "false"`), so no
+   `qemu-system-gui`, X11/GTK/SDL or OpenGL/sPICE module is dragged in.
 4. Installs the guest agent, its unit, `modules-load.d/virtiofs.conf` and
    `20-wired.network`, enables the units offline, points `/etc/resolv.conf` at
    the systemd-resolved stub (with a `1.1.1.1` fallback), sets the hostname and
@@ -98,16 +127,26 @@ bash engine/vm/image/build-image.sh --verify engine/vm/image/build
    `mke2fs -t ext4 -F -L sysemble-engine -d <rootfs> disk.img`, copies the
    newest `/boot/vmlinuz-*` / `initrd.img-*`, and reads the finished disk back
    with `debugfs` (the `diskcheck: OK` lines in the log), including the v3/M0-1
-   checks: bootstrap enabled, no `ssh_host_*`, `/usr/sbin/sshd`, `git`, `sudo`
-   and `visudo` present, `rustc`/`cargo`/`cc`/`gcc` absent, and
-   `/etc/profile.d/sysemble-workdir.sh` present at 0644.
+   checks (bootstrap enabled, no `ssh_host_*`, `/usr/sbin/sshd`, `git`, `sudo`
+   and `visudo` present, `rustc`/`cargo`/`cc`/`gcc` absent,
+   `/etc/profile.d/sysemble-workdir.sh` at 0644) and the 0.4.0 checks:
+   `qemu-system-x86_64`, `qemu-system-aarch64`, `qemu-img`, `qemu-nbd`,
+   `mkfs.vfat`, `mkfs.xfs`, `mkfs.btrfs`, `mkfs.erofs`, `unsquashfs`,
+   `sgdisk`, `parted`, `fdisk`, `kpartx`, `nft`, `socat`, `mcopy` and `ping`
+   present; the four UEFI firmware files present; and no
+   `qemu-system-gui`/X11/GTK/SDL package in the guest dpkg database.
 7. Writes `sysemble-vm.json` from the files themselves: kernel release and
    sha256, initrd sha256, disk sha256 + size, guest dpkg package count,
    `mmdebstrap` version, UTC timestamp, the v2 `guest.build_mode`/
-   `guest.engine_build`/`engine.image`/`engine.archive` contract fields, and
-   the v3 `dev` section (`modes`, `cmdline`, `bootstrap_unit`, virtiofs tags,
-   `ssh`, `sudo: true`). There are no toolchain versions in the manifest
-   anymore; the diskcheck is what proves the tools present/absent.
+   `guest.engine_build`/`engine.image`/`engine.archive` contract fields, the
+   v3 `dev` section (`modes`, `cmdline`, `bootstrap_unit`, virtiofs tags,
+   `ssh`, `sudo: true`, plus 0.4.0 `runner: true`, `net_static: true` and
+   `norepo: true`, plus 0.4.1 `egress: true` and `rules_version: 2`), and
+   the 0.4.0 `tools` section: `qemu-system-x86_64`, `qemu-system-aarch64` and
+   `qemu-img` versions read from the rootfs, and the four firmware paths
+   (`tools.firmware.x86_64.{code,vars}`,
+   `tools.firmware.aarch64.{code,vars}`). There are no toolchain versions in
+   the manifest; the diskcheck is what proves the tools present/absent.
 
 ### Why the rootfs is not built under `--out`
 
@@ -128,8 +167,8 @@ image itself stays sparse (the plan's `du` < logical-size check).
 {
   "schema": 1,
   "name": "sysemble-vm",
-  "version": "0.3.0",
-  "ref": "sysemble-vm:0.3.0",
+  "version": "0.4.1",
+  "ref": "sysemble-vm:0.4.1",
   "arch": "arm64",
   "kernel": {"path": "vmlinuz", "release": "6.12.x-arm64", "sha256": "..."},
   "initrd": {"path": "initrd.img", "sha256": "..."},
@@ -147,15 +186,35 @@ image itself stays sparse (the plan's `du` < logical-size check).
     "repo_tag": "sysemble-repo",
     "control_tag": "sysemble-control",
     "ssh": {"port": 22, "user": "dev"},
-    "sudo": true
+    "sudo": true,
+    "runner": true,
+    "net_static": true,
+    "norepo": true,
+    "egress": true,
+    "rules_version": 2
+  },
+  "tools": {
+    "qemu-system-x86_64": "10.0.13",
+    "qemu-system-aarch64": "10.0.13",
+    "qemu-img": "10.0.13",
+    "firmware": {
+      "x86_64": {
+        "code": "/usr/share/OVMF/OVMF_CODE_4M.fd",
+        "vars": "/usr/share/OVMF/OVMF_VARS_4M.fd"
+      },
+      "aarch64": {
+        "code": "/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd",
+        "vars": "/usr/share/AAVMF/AAVMF_VARS.fd"
+      }
+    }
   },
   "engine": {
     "image": "sysemble-engine:0.1.0",
     "archive": "engine-image.tar"
   },
-  "packages": 223,
+  "packages": 287,
   "mmdebstrap": "1.5.7",
-  "created": "2026-11-30T00:00:00Z"
+  "created": "2026-12-01T00:00:00Z"
 }
 ```
 
@@ -163,8 +222,16 @@ image itself stays sparse (the plan's `du` < logical-size check).
 environment's), and `disk.size_bytes` is the logical 12 GiB size; the allocated
 (physical) size stays much smaller because the image is sparse. `dev` is the
 host-readable capability marker: an image without `dev` cannot serve
-`sysemble env up`, and `dev.sudo=true` advertises the passwordless-sudo policy
-the bootstrap installs. `dev` carries no toolchain strings (M0-1 C2); the
+`sysemble env up`; `dev.sudo=true` advertises the passwordless-sudo policy the
+bootstrap installs; `dev.runner=true` means the bootstrap understands
+`sysemble.runner=1` and the closed-runner nftables rule; `dev.net_static=true`
+means it understands the `net` control file; `dev.norepo=true` means it
+understands K5's `sysemble.norepo=1` and skips `/work` without installing a
+rule; `dev.egress=true` means it understands `sysemble.egress=off`, and
+`dev.rules_version=2` is the K16 firewall rule generation. `dev` carries no toolchain
+strings (M0-1 C2). `tools` is the 0.4.0 capability marker for the guest's
+virtualization tools: the three binaries' versions plus the absolute guest
+paths of the x86_64 and aarch64 UEFI code and variable-store files. The
 diskcheck plus the artifact tests prove what the disk actually contains.
 
 ## Env mode (v3, `sysemble env up`)
@@ -212,44 +279,204 @@ env mode, and only after the bootstrap has written the config and host keys.
 The image ships no `/etc/ssh/ssh_host_*`; each clone generates its own keys on
 first boot and keeps them across reboots.
 
-## Image size (v2 → v3, measured)
+## Static address (M1 K6)
+
+The host may write a `net` file into the control directory before boot:
+
+```
+address=192.168.64.200/24
+gateway=192.168.64.1
+dns=192.168.64.1
+```
+
+Exactly these three keys are accepted, each exactly once. The bootstrap
+validates them strictly: the address must be `IPv4/prefix` (prefix 0–32), the
+gateway and DNS must be IPv4, and the gateway must be in the address's subnet.
+Missing, duplicate or unknown keys, blank lines, a missing prefix, a non-IPv4
+value or an off-subnet gateway write `failed` (one line, prefixed with
+`invalid net file:`) and never write `ready`.
+
+When `net` is valid the bootstrap writes
+`/run/systemd/network/10-sysemble-static.network` (volatile, so it can never
+survive a reboot by accident):
+
+```ini
+[Match]
+Name=enp0s1
+
+[Network]
+Address=192.168.64.200/24
+Gateway=192.168.64.1
+DNS=192.168.64.1
+DHCP=no
+IPv6AcceptRA=no
+LinkLocalAddressing=no
+```
+
+`10-` sorts before the image's `20-wired.network`, and systemd-networkd applies
+the first matching file, so no DHCP or IPv6 RA request is made. The bootstrap
+reloads networkd, waits up to 30 s for the address to appear on the interface,
+and writes it to `ip.txt` without the prefix length. It then sends one
+gratuitous ARP (`arping -U -c 1 -I <iface> <address>`) so the host and bridge
+neighbours update their cache immediately (K16). Broadcast failure is only a
+warning in `bootstrap.log`; it never fails the boot. The rest of the env-mode
+protocol (user, keys, sshd, `ready`) is unchanged.
+
+Without `net` the bootstrap removes a stale
+`10-sysemble-static.network` (if the same boot/test kept one), reloads networkd,
+and keeps the 0.3.0 DHCP path. A clone can therefore boot with `net`, then
+without it, then with it again, and each boot does the right thing.
+
+## Closed runner mode (M1 K9, tightened by M1-3c/K16)
+
+The helper appends `sysemble.runner=1` to the env-mode kernel command line for
+a runner. The one-shot bootstrap then:
+
+- does **not** mount the `sysemble-repo` share (a runner is started with
+  `--no-repo`; a missing share never costs the 120 s mount retry);
+- resolves the host gateway (static `net` gateway, else the IPv4 default
+  route) and, **before** `sshd` starts, writes `/run/sysemble-runner.nft` and
+  loads it:
+
+```
+table inet sysemble_runner {
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname "lo" accept
+    ip saddr <host-gateway> tcp dport 22 accept
+    counter drop
+  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+    oifname "lo" accept
+    ip daddr <host-gateway> ct state established,related accept
+    counter drop
+  }
+}
+```
+
+The runner cannot initiate any connection (including to the host or DNS);
+only replies belonging to host-initiated SSH are allowed outbound, and only
+host:22 is allowed inbound. All other IPv4 and all IPv6 traffic hits a final
+`drop`, so another VM on the same bridge is unreachable in both directions.
+ARP is link-layer and is not filtered, so neighbour resolution still works.
+If the host gateway cannot be determined, the bootstrap writes the same rules
+without the host address (loopback only), loads them, writes `failed`, and
+never writes `ready`. If `nft -c -f`/`nft -f` fails, the bootstrap also fails
+instead of coming up unprotected.
+
+## Egress off (M1 K14/K16)
+
+`sysemble-vm serve --egress off` (helper) appends `sysemble.egress=off` to the
+env-mode kernel command line. The bootstrap resolves the host gateway the same
+way and loads `/run/sysemble-egress.nft` before `sshd` starts:
+
+```
+table inet sysemble_egress {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    oifname "lo" accept
+    ip daddr <host-gateway> udp dport 53 drop
+    ip daddr <host-gateway> tcp dport 53 drop
+    ip daddr <host-gateway> accept
+    counter drop
+  }
+}
+```
+
+Outbound traffic is limited to the host gateway; DNS to that host (UDP and
+TCP 53) is dropped, so name resolution fails; loopback is unaffected; host to
+guest SSH still works. The token can coexist with `sysemble.norepo=1` (it does
+not affect `/work`). Without either token no nft rules are loaded at all.
+
+Runner mode is advertised as `dev.runner: true`; static addressing as
+`dev.net_static: true`; `dev.egress: true` and `dev.rules_version: 2` advertise
+the M1-3c firewall support. The real-VM isolation checks (runner, egress=off,
+two guests on one bridge, IPv6) are part of the M1-3c report.
+
+## No-repo (M1 K5)
+
+`sysemble-vm serve --no-repo` appends `sysemble.norepo=1` to the env-mode
+kernel command line (the runner token is independent and may also be present).
+The bootstrap skips the `sysemble-repo` mount entirely, so a user who chooses
+not to share a repository does not pay the 120 s mount retry. `sysemble.norepo`
+does **not** add the K9 outbound rule and does not touch nftables; the guest
+otherwise runs the normal env-mode protocol. `/work` stays a plain directory,
+so `/etc/profile.d/sysemble-workdir.sh` does not `cd` (it already only changes
+directory when `/work` is a mount point). The capability is advertised as
+`dev.norepo: true`.
+
+## Image size (v2 → v4, measured)
 
 | Version | Guest packages | disk.img allocated | Notes |
 |---|---|---|---|
 | 0.2.0 (v2) | 203 | 744,980,480 B (711 MiB) | podman + binfmt-support + file |
 | 0.3.0 (v3, M0-1 slim) | 223 | 819,314,688 B (781 MiB) | + openssh-server, git, sudo; no compiler toolchain |
+| 0.4.0 (M1-3 tools) | 286 | 1,049,591,808 B (1001 MiB) | + QEMU x86_64/aarch64, both UEFI firmware sets, qemu-utils, filesystem/partition tools, nftables, socat; no GUI frontend |
+| 0.4.1 (M1-3c rules) | 287 | 1,049,673,728 B (1001 MiB) | + `iputils-arping` (92 KiB) for the gratuitous ARP; egress/runner rules and the static broadcast |
 
-Measured on 2026-12-01 with the macOS Docker Desktop arm64 native build
-(61 s total wall; 54 s inside the build container). The 12 GiB logical size is
-unchanged. The v3-preview toolchain build weighed 1,517,223,936 B and 280
-packages; removing `build-essential`, `rustc` and `cargo` and adding `sudo`
-cuts the sparse allocation by 697,909,248 B (about −46%, 1.41 GiB → 781 MiB) and
-the package count by 57. The exact numbers are recorded at the end of every
-build (`VM-IMAGE: complete` summary and `manifest packages`).
+Measured on 2026-12-01 with the macOS Docker Desktop arm64 native build. 0.4.0
+builds took 68–89 s total wall (62–82 s inside the build container); the final
+M1-3c build took 341 s (326 s inside) because the package mirror was slow. The
+12 GiB logical size is unchanged.
+The 0.4.0 delta is mostly `qemu-efi-aarch64` (about 387 MiB installed, it
+ships the AAVMF/variable-store images), `qemu-system-arm` (~63 MiB),
+`qemu-system-x86` (~55 MiB), `qemu-system-data` (~18 MiB) and `ovmf` (~16 MiB).
+The v3-preview toolchain build weighed 1,517,223,936 B and 280 packages;
+removing `build-essential`, `rustc` and `cargo` and adding `sudo` cut the sparse
+allocation by 697,909,248 B (about −46%, 1.41 GiB → 781 MiB) and the package
+count by 57. The exact numbers are recorded at the end of every build
+(`VM-IMAGE: complete` summary and `manifest packages`).
+
+The ten largest packages that QEMU adds (guest `Installed-Size`, 0.3.0 → 0.4.0
+diff intersected with the QEMU dependency closure):
+
+| Package | Installed-Size |
+|---|---|
+| qemu-efi-aarch64 | 396,344 KiB |
+| qemu-system-arm | 64,761 KiB |
+| qemu-system-x86 | 56,117 KiB |
+| qemu-system-data | 18,494 KiB |
+| ovmf | 16,443 KiB |
+| qemu-utils | 13,080 KiB |
+| libcapstone5 | 9,188 KiB |
+| libnss3 | 4,587 KiB |
+| qemu-system-common | 3,668 KiB |
+| ipxe-qemu | 2,942 KiB |
 
 ## Tests
 
 ```sh
 # static only: files, unit/network/modules contracts, script CLIs, the v3
 # env-mode contract (bootstrap unit/script, sudoers, no CARGO_TARGET_DIR, no
-# vsock, manifest dev section with sudo and no toolchain), the slim package
-# list, C4 login profile, CI snippet
+# vsock, manifest dev section with sudo and no toolchain), the 0.4.0 K6/K9
+# contract (net validation, static .network, runner nft rule, /work skip),
+# the slim package list, C4 login profile, CI snippet
 bash engine/vm/image/tests/image_test.sh
 
-# artifacts: --verify, manifest v3 dev section (sudo=true, no toolchain),
-# sha256 recomputation, ext4/arm64 magic, sparseness, guest files (debugfs, or
-# a debugfs container, or the build log on hosts without either), git/sshd/
-# sudo/visudo present, rustc/cargo/cc/gcc absent, the login profile at 0644,
-# and no SSH host keys in the disk
-bash engine/vm/image/tests/image_test.sh --docker
+# artifacts: --verify, manifest v3 dev section (sudo=true, no toolchain) plus
+# 0.4.0 dev.runner/dev.net_static and tools, sha256 recomputation, ext4/arm64
+# magic, sparseness, guest files (debugfs, or a debugfs container, or the build
+# log on hosts without either), git/sshd/sudo/visudo present,
+# rustc/cargo/cc/gcc absent, the QEMU/firmware/tool binaries present, no
+# GUI/X11/GTK/SDL packages, the login profile at 0644, and no SSH host keys
+bash engine/vm/image/tests/image_test.sh --docker --manifest-dir /tmp/sysemble-m1-image
 
 # env-mode bootstrap container smoke test: user/keys/sshd config/sudoers/
-# ready, a second boot, an SSH login, the C4 login directory, and the failure
-# paths (needs Docker + network)
+# ready, a second boot, an SSH login, the C4 login directory, the failure
+# paths, static net (valid + every invalid shape + stale-config cleanup) and
+# runner mode (nft -c -f, loaded drop rule, no-repo boot), K5 norepo
+# (`sysemble.norepo=1` only: skip /work, no nft rule) (needs Docker + network)
 bash engine/vm/image/tests/image_test.sh --smoke
 # ...or run it directly
 bash engine/vm/image/tests/bootstrap_smoke.sh
 ```
+
+Final M1-3c run on the build in `/tmp/sysemble-m1-image-2`: `image_test.sh`
+427 static checks, the full `--docker --smoke --manifest-dir` run 551 checks
+(0 failed), the nested smoke 208 assertions (0 failed), `--verify` OK. The
+real-VM checks (runner, egress=off, broadcast, two guest isolation, IPv6, R1/R2
+and norepo regression) are in the M1-3c report.
 
 `--docker` is historical: it checks the built image directory and works for
 both engines. Guest-install checks use local `debugfs` when it exists, otherwise
@@ -316,4 +543,7 @@ current trixie packages and `created` is the build time. Pin the image and
 
 No VM boot, no serial log, no virtiofs protocol, no SSH client here — those
 are the helper (`engine/vm/macos`) and `crates/sysemble-env`. This slice only
-produces and verifies the image bytes and the in-guest bootstrap script.
+produces and verifies the image bytes and the in-guest bootstrap script. The
+0.4.0 real-VM QEMU/UEFI/nbd checks (R4/R5) were run from a booted image; the
+closed-runner network check (R6) is deferred because the helper copy used for
+this slice does not expose `--mode runner`.

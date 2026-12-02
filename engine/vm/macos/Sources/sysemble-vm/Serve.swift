@@ -1,29 +1,50 @@
-// `serve`: long-running dev environment VM for `sysemble env up` (P2-a2).
+// `serve`: long-running dev environment VM for `sysemble env up` (P2-a2, M1-K5).
 //
-// Contract (docs/plan/P2-env-workplan.md section 3.6, frozen by P2-a2):
+// Contract: docs/plan/M1-contract.md K5 (control channel, teardown, extra disks,
+// mode, --no-repo) plus the frozen device set from P2-a2.
 //
-//   sysemble-vm serve --image-dir <dir> --repo <dir> --state-dir <dir> --name <env>
+//   sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env>
+//                     [--repo <dir> | --no-repo]
 //                     [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
-//                     [--mac <addr>] [--json]
+//                     [--mac <addr>] [--mode env|runner]
+//                     [--extra-disk <path>[:ro]]...
+//                     [--control-stdin] [--shutdown-timeout 10] [--json]
 //
 // * The kernel cmdline is the frozen `run` cmdline plus `sysemble.mode=env`.
-// * virtiofs: repo (read-write) at /work, control (read-write) at /run/sysemble.
+//   `--mode runner` appends `sysemble.runner=1` after it.
+// * virtiofs: repo (read-write) at /work unless --no-repo, control (read-write)
+//   at /run/sysemble.
 // * The control directory is `<state-dir>/control`; the disk is
 //   `<state-dir>/vm-disk.img` (APFS-cloned once, then reused); the serial log is
 //   `<state-dir>/logs/serial.log`.
 // * Readiness: the guest writes `ready`, `ip.txt`, and `host_ed25519.pub`; a
 //   failure writes `failed` with a one-line reason. `state.json` is written
 //   atomically before this process reports ready.
-// * SIGTERM/SIGINT: requestStop, 20s grace, force stop; write `stopped`; exit 0.
+// * `--control-stdin`: stdout becomes one complete JSON object per line. Lines
+//   carrying "cmd" are replies to control commands; lines carrying "event" are
+//   lifecycle events ("ready", "teardown"). Nothing else is written to stdout.
+//   stderr keeps the human-readable log.
+// * Teardown (stdin EOF, `stop`, or SIGTERM/SIGINT): resume if paused, request a
+//   graceful guest shutdown, wait --shutdown-timeout seconds, force stop, write
+//   state.json with stop_reason/shutdown_graceful/shutdown_ms, exit 0.
 // * No SSH client, no port proxy, no vsock (the host connects over VZ NAT).
 
 import Darwin
 import Foundation
 import Virtualization
 
+/// One `--extra-disk`: a raw disk image and whether it is attached read-only.
+struct ExtraDisk {
+    let url: URL
+    let readOnly: Bool
+}
+
 struct ServeOptions {
     let imageDir: URL
-    let repo: URL
+    /// nil with --no-repo: no repository share is attached.
+    let repo: URL?
+    /// --repo-ro: the repository share is read-only (host-enforced).
+    let repoReadOnly: Bool
     let stateDir: URL
     let name: String
     let cpus: Int
@@ -31,9 +52,23 @@ struct ServeOptions {
     let readyTimeout: TimeInterval
     let mac: String?
     let json: Bool
+    let controlStdin: Bool
+    let shutdownTimeout: TimeInterval
+    let mode: ServeMode
+    /// --egress on|off; runner mode ignores the generic marker and rule.
+    let egress: EgressMode
+    let extraDisks: [ExtraDisk]
 }
 
 final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
+    private enum Lifecycle: String {
+        case starting
+        case running
+        case stopped
+        case failed
+        case crashed
+    }
+
     private enum WaitOutcome {
         case started
         case ready(String)
@@ -41,6 +76,21 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         case timeout
         case interrupted(Int32)
         case stopped(String)
+        case controlEOF
+        case stopCommand
+    }
+
+    private struct VMOpOutcome {
+        let ok: Bool
+        let millis: Int
+        let error: String?
+    }
+
+    private struct StopOutcome {
+        let graceful: Bool
+        let millis: Int
+        let state: String
+        let message: String?
     }
 
     private let options: ServeOptions
@@ -59,8 +109,14 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     private var guestStopped = false
     private var runtimeFailure: Error?
 
+    private var lifecycle: Lifecycle = .starting
     private var guestIP: String?
     private var ready = false
+    private var paused = false
+
+    private let control = ControlChannel()
+    private var controlStarted = false
+    private var stopRequested = false
 
     init(options: ServeOptions) {
         self.options = options
@@ -87,6 +143,14 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     // MARK: - Entry point
 
     func execute() -> Int32 {
+        if options.controlStdin {
+            // The parent owns the read end of our stdout pipe. Once it exits,
+            // writing a late "teardown" event gets EPIPE; without this the
+            // default SIGPIPE action would kill us before state.json is written.
+            signal(SIGPIPE, SIG_IGN)
+            control.start()
+            controlStarted = true
+        }
         installSignalHandlers()
 
         do {
@@ -96,19 +160,34 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             // Write a `starting` record before doing any slow work. `env up`
             // reads state.json to prove that a recorded pid is this helper
             // (M0-C6/L2); without this, an interrupted boot has no boot_id.
-            guard writeState("starting") else {
+            guard writeState(.starting) else {
                 throw HelperError.paths("cannot write \(stateURL.path)")
             }
             try prepareControl()
-            let diskImage = try prepareDisk()
+
+            if let reason = pendingTeardownReason() {
+                return teardown(reason: reason)
+            }
             if let signal = interruptedSignal {
-                return finishInterrupted(signal)
+                return teardown(reason: signalReason(signal))
+            }
+
+            let diskImage = try prepareDisk()
+            if let reason = pendingTeardownReason() {
+                return teardown(reason: reason)
+            }
+            if let signal = interruptedSignal {
+                return teardown(reason: signalReason(signal))
             }
 
             let configuration = try buildConfiguration(diskImage: diskImage)
-            if let signal = interruptedSignal {
-                return finishInterrupted(signal)
+            if let reason = pendingTeardownReason() {
+                return teardown(reason: reason)
             }
+            if let signal = interruptedSignal {
+                return teardown(reason: signalReason(signal))
+            }
+
             let virtualMachine = VZVirtualMachine(configuration: configuration, queue: .main)
             virtualMachine.delegate = self
             vm = virtualMachine
@@ -142,12 +221,31 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 "disk.img size \(size) is not a multiple of 512 bytes: \(diskPath)"
             )
         }
-        guard isDirectory(options.repo.path) else {
-            throw HelperError.paths("repository directory not found: \(options.repo.path)")
+        if let repo = options.repo {
+            guard isDirectory(repo.path) else {
+                throw HelperError.paths("repository directory not found: \(repo.path)")
+            }
         }
         guard !options.name.isEmpty, !options.name.contains("/") else {
             throw HelperError.usage("--name must be a non-empty environment name without '/'")
         }
+        for (index, extra) in options.extraDisks.enumerated() {
+            guard isRegularFileStrict(extra.url.path) else {
+                throw HelperError.paths(
+                    "extra disk \(index + 2) is missing or not a regular file: "
+                        + extra.url.path
+                )
+            }
+        }
+    }
+
+    /// Unlike `isRegularFile`, this rejects FIFOs, sockets and devices, not just
+    /// directories: `--extra-disk` must be a raw disk image file.
+    private func isRegularFileStrict(_ path: String) -> Bool {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: path) else {
+            return false
+        }
+        return (attributes[.type] as? FileAttributeType) == .typeRegular
     }
 
     private func prepareStateDirectory() throws {
@@ -232,16 +330,20 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 "cannot open serial log for writing: \(serialLogURL.path)"
             )
         }
-        guard let readHandle = FileHandle(forReadingAtPath: "/dev/null") else {
+        guard let readHandle = try openSerialInput(writeHandle: writeHandle) else {
             try? writeHandle.close()
-            throw HelperError.paths("cannot open /dev/null for the serial input side")
+            throw HelperError.paths("cannot open the serial input side")
         }
         do {
             let configuration = try VZVMBuilder.makeServeConfiguration(
                 imageDirectory: options.imageDir,
                 diskImage: diskImage,
                 repo: options.repo,
+                repoReadOnly: options.repoReadOnly,
                 control: controlDir,
+                extraDisks: options.extraDisks,
+                mode: options.mode,
+                egress: options.egress,
                 cpus: options.cpus,
                 memoryMB: options.memoryMB,
                 mac: options.mac,
@@ -258,13 +360,45 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         }
     }
 
+    /// The serial input is `/dev/null` in normal runs. The test-only
+    /// `SYSEMBLE_VM_TEST_SERIAL_INPUT` hook points it at a regular file with
+    /// diagnostic console commands (for example an `init=/bin/sh` boot that
+    /// prints /proc/cmdline on an image without working SSH).
+    private func openSerialInput(writeHandle: FileHandle) throws -> FileHandle? {
+        let path = ProcessInfo.processInfo.environment["SYSEMBLE_VM_TEST_SERIAL_INPUT"]
+            ?? "/dev/null"
+        if path == "/dev/null" {
+            return FileHandle(forReadingAtPath: path)
+        }
+        // O_RDWR works for both a regular file and a FIFO: a FIFO opened
+        // read-write neither blocks waiting for a writer nor turns into EOF,
+        // so the test can send console commands after the guest shell is up.
+        let fd = open(path, O_RDWR)
+        guard fd >= 0 else {
+            let errorNumber = errno
+            try? writeHandle.close()
+            throw HelperError.paths(
+                "cannot open SYSEMBLE_VM_TEST_SERIAL_INPUT \(path): "
+                    + String(cString: strerror(errorNumber))
+            )
+        }
+        writeStderr("serial: test input from \(path)")
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
     // MARK: - Lifecycle
 
     private func runVM(_ virtualMachine: VZVirtualMachine) -> Int32 {
+        let repoDescription = options.repo?.path ?? "none (--no-repo)"
+        let extras = options.extraDisks.enumerated()
+            .map { "\($0.offset + 2):\($0.element.url.path)\($0.element.readOnly ? ":ro" : "")" }
+            .joined(separator: ", ")
         writeStderr(
             "vm: serve \(options.name): \(options.cpus) vCPU, \(options.memoryMB) MiB, "
-                + "repo \(options.repo.path) read-write, control \(controlDir.path), "
-                + "mac \(options.mac ?? "random"), serial \(serialLogURL.path)"
+                + "mode \(options.mode.rawValue), repo \(repoDescription), "
+                + "control \(controlDir.path), mac \(options.mac ?? "random"), "
+                + "extra disks [\(extras.isEmpty ? "none" : extras)], "
+                + "serial \(serialLogURL.path)"
         )
 
         virtualMachine.start { [weak self] result in
@@ -281,7 +415,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         case .failed(let message):
             return fail(
                 HelperError.vm("VM failed to start: \(message)"),
-                state: "failed",
+                state: .failed,
                 includeSerialLog: true
             )
         case .timeout:
@@ -289,13 +423,17 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 HelperError.vm(
                     "VM did not finish starting within \(Int(min(60, options.readyTimeout)))s"
                 ),
-                state: "failed",
+                state: .failed,
                 includeSerialLog: true
             )
         case .interrupted(let signal):
-            return finishInterrupted(signal)
+            return teardown(reason: signalReason(signal))
         case .stopped(let reason):
-            return fail(HelperError.vm(reason), state: "failed")
+            return fail(HelperError.vm(reason), state: .failed)
+        case .controlEOF:
+            return teardown(reason: "stdin-eof")
+        case .stopCommand:
+            return teardown(reason: "stop-command")
         }
 
         writeStderr(
@@ -306,13 +444,13 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         case .started:
             return fail(
                 HelperError.vm("internal error: unexpected start outcome while waiting for ready"),
-                state: "failed"
+                state: .failed
             )
         case .ready(let ip):
             guestIP = ip
             ready = true
-            guard writeState("running") else {
-                return fail(HelperError.vm("cannot write \(stateURL.path)"), state: "failed")
+            guard writeState(.running) else {
+                return fail(HelperError.vm("cannot write \(stateURL.path)"), state: .failed)
             }
             emitReady(ip)
         case .failed(let reason):
@@ -320,7 +458,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             // helper must exit 1 with state=failed (P2-a2 section 3.6).
             return fail(
                 HelperError(code: 1, message: "guest bootstrap failed: \(reason)"),
-                state: "failed",
+                state: .failed,
                 includeBootstrapLog: true,
                 includeSerialLog: true
             )
@@ -330,29 +468,40 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                     "guest did not write ready within \(Int(options.readyTimeout))s "
                         + "(\(readyURL.path)); see \(serialLogURL.path) and \(bootstrapLogURL.path)"
                 ),
-                state: "failed",
+                state: .failed,
                 includeBootstrapLog: true,
                 includeSerialLog: true
             )
         case .interrupted(let signal):
-            return finishInterrupted(signal)
+            return teardown(reason: signalReason(signal))
         case .stopped(let reason):
             return fail(
                 HelperError(code: 1, message: reason),
-                state: "failed",
+                state: .failed,
                 includeSerialLog: true
             )
+        case .controlEOF:
+            return teardown(reason: "stdin-eof")
+        case .stopCommand:
+            return teardown(reason: "stop-command")
         }
 
-        // Stay in the foreground until a signal arrives or the VM stops.
+        // Stay in the foreground until the control channel ends, a `stop`
+        // arrives, a signal arrives, or the VM stops. With the control channel
+        // the pump is short so pause/resume/status round trips stay well under
+        // the contract's 100 ms.
+        let pumpInterval = options.controlStdin ? 0.01 : 0.2
         while true {
+            if let reason = pendingTeardownReason() {
+                return teardown(reason: reason)
+            }
             if let signal = interruptedSignal {
-                return finishInterrupted(signal)
+                return teardown(reason: signalReason(signal))
             }
             if guestStopped {
                 return fail(
                     HelperError(code: 1, message: "guest stopped while serving `\(options.name)`"),
-                    state: "stopped"
+                    state: .stopped
                 )
             }
             if let failure = runtimeFailure {
@@ -361,23 +510,26 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                         code: 1,
                         message: "VM stopped with an error: \(detailedErrorDescription(failure))"
                     ),
-                    state: "crashed"
+                    state: .crashed
                 )
             }
-            pump(0.2)
+            pump(pumpInterval)
         }
     }
 
     private func waitForStart(timeout: TimeInterval) -> WaitOutcome {
         let deadline = Date().addingTimeInterval(timeout)
         while !startFinished {
+            if let reason = pendingTeardownReason() {
+                return reason == "stdin-eof" ? .controlEOF : .stopCommand
+            }
             if let signal = interruptedSignal {
                 return .interrupted(signal)
             }
             if Date() >= deadline {
                 return .timeout
             }
-            pump(0.05)
+            pump(options.controlStdin ? 0.02 : 0.05)
         }
         if let error = startFailure {
             return .failed(detailedErrorDescription(error))
@@ -397,6 +549,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     private func waitForGuestReady(timeout: TimeInterval) -> WaitOutcome {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
+            if let reason = pendingTeardownReason() {
+                return reason == "stdin-eof" ? .controlEOF : .stopCommand
+            }
             if let signal = interruptedSignal {
                 return .interrupted(signal)
             }
@@ -420,7 +575,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             if let state = vm?.state, state == .error {
                 return .stopped("VM entered the error state")
             }
-            pump(0.2)
+            pump(options.controlStdin ? 0.05 : 0.2)
         }
         if fileManager.fileExists(atPath: readyURL.path), let outcome = readGuestAddress() {
             return outcome
@@ -454,25 +609,302 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         return inet_pton(AF_INET, value, &address) == 1
     }
 
-    // MARK: - Stop and state
+    // MARK: - Control channel
 
-    private func stopVM() -> String? {
+    /// Drain complete stdin command lines. Runs on the main thread only.
+    private func serviceControl() {
+        guard controlStarted else { return }
+        while let line = control.takeLine() {
+            handleControlLine(line)
+        }
+    }
+
+    /// Service the control channel and report why the VM should be torn down,
+    /// if the parent closed stdin or sent `stop`.
+    private func pendingTeardownReason() -> String? {
+        guard options.controlStdin else { return nil }
+        serviceControl()
+        if control.sawEOF { return "stdin-eof" }
+        if stopRequested { return "stop-command" }
+        return nil
+    }
+
+    private func handleControlLine(_ line: String) {
+        let command = ControlCommand.parse(line)
+        guard let action = command.action else {
+            emitControlError(
+                cmd: command.name,
+                error: command.error ?? "malformed command line"
+            )
+            return
+        }
+
+        switch action {
+        case .pause:
+            let outcome = pauseVM()
+            if outcome.ok {
+                if !writeState(.running) {
+                    writeStderr("sysemble-vm: warning: paused, but cannot update \(stateURL.path)")
+                }
+                emitControlReply(cmd: command.name, ms: outcome.millis)
+            } else {
+                emitControlError(
+                    cmd: command.name,
+                    error: outcome.error ?? "pause failed"
+                )
+            }
+        case .resume:
+            let outcome = resumeVM()
+            if outcome.ok {
+                if !writeState(.running) {
+                    writeStderr("sysemble-vm: warning: resumed, but cannot update \(stateURL.path)")
+                }
+                emitControlReply(cmd: command.name, ms: outcome.millis)
+            } else {
+                emitControlError(
+                    cmd: command.name,
+                    error: outcome.error ?? "resume failed"
+                )
+            }
+        case .stop:
+            let started = monotonicMillis()
+            stopRequested = true
+            emitControlReply(
+                cmd: command.name,
+                ms: monotonicMillis() - started
+            )
+        case .status:
+            emitControlReply(
+                cmd: command.name,
+                ms: 0,
+                extra: ["ready": ready]
+            )
+        }
+    }
+
+    /// One success reply line; `state` is the helper lifecycle state (the same
+    /// value as state.json `state`), `paused` the pause flag.
+    private func emitControlReply(cmd: String, ms: Int, extra: [String: Any] = [:]) {
+        var payload: [String: Any] = [
+            "ok": true,
+            "cmd": cmd,
+            "ms": ms,
+            "state": lifecycle.rawValue,
+            "paused": paused,
+        ]
+        for (key, value) in extra {
+            payload[key] = value
+        }
+        writeJSONLine(payload)
+    }
+
+    private func emitControlError(cmd: String, error: String) {
+        writeJSONLine(["ok": false, "cmd": cmd, "error": error])
+    }
+
+    /// Lifecycle events on stdout (`--control-stdin` only, one per line).
+    private func emitEvent(_ payload: [String: Any]) {
+        guard options.controlStdin else { return }
+        writeJSONLine(payload)
+    }
+
+    /// One compact JSON object plus a newline. Errors (for example EPIPE when
+    /// the parent is gone) are ignored: stdout must never kill the helper.
+    private func writeJSONLine(_ object: [String: Any]) {
+        do {
+            var data = try JSONSerialization.data(
+                withJSONObject: object,
+                options: [.sortedKeys, .withoutEscapingSlashes]
+            )
+            data.append(0x0A)
+            writeIgnoringErrors(data, to: STDOUT_FILENO)
+        } catch {
+            writeStderr("sysemble-vm: error: cannot encode stdout JSON: \(error)")
+        }
+    }
+
+    // MARK: - Pause and resume
+
+    /// Pause the VM and block until Virtualization.framework reports it paused.
+    private func pauseVM() -> VMOpOutcome {
+        let started = monotonicMillis()
+        guard let virtualMachine = vm else {
+            return VMOpOutcome(ok: false, millis: 0, error: "no VM")
+        }
+        if virtualMachine.state == .paused {
+            paused = true
+            return VMOpOutcome(ok: true, millis: monotonicMillis() - started, error: nil)
+        }
+        guard virtualMachine.state == .running else {
+            return VMOpOutcome(
+                ok: false,
+                millis: monotonicMillis() - started,
+                error: "cannot pause from state \(stateName(virtualMachine.state))"
+            )
+        }
+
+        var finished = false
+        var failure: Error?
+        // `pauseWithCompletionHandler:` is NS_REFINED_FOR_SWIFT (hence the
+        // double underscore) and delivers its callback on the main queue; the
+        // pump below lets that callback run.
+        virtualMachine.__pause { error in
+            failure = error
+            finished = true
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while !finished && Date() < deadline {
+            pump(0.002)
+        }
+        let millis = monotonicMillis() - started
+        if !finished {
+            return VMOpOutcome(
+                ok: false,
+                millis: millis,
+                error: "pause did not finish within 10s"
+            )
+        }
+        if let failure {
+            return VMOpOutcome(
+                ok: false,
+                millis: millis,
+                error: detailedErrorDescription(failure)
+            )
+        }
+        paused = true
+        return VMOpOutcome(ok: true, millis: millis, error: nil)
+    }
+
+    /// Resume the VM and block until Virtualization.framework reports it running.
+    private func resumeVM() -> VMOpOutcome {
+        let started = monotonicMillis()
+        guard let virtualMachine = vm else {
+            return VMOpOutcome(ok: false, millis: 0, error: "no VM")
+        }
+        if virtualMachine.state == .running {
+            paused = false
+            return VMOpOutcome(ok: true, millis: monotonicMillis() - started, error: nil)
+        }
+        guard virtualMachine.state == .paused else {
+            return VMOpOutcome(
+                ok: false,
+                millis: monotonicMillis() - started,
+                error: "cannot resume from state \(stateName(virtualMachine.state))"
+            )
+        }
+
+        var finished = false
+        var failure: Error?
+        virtualMachine.__resume { error in
+            failure = error
+            finished = true
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while !finished && Date() < deadline {
+            pump(0.002)
+        }
+        let millis = monotonicMillis() - started
+        if !finished {
+            return VMOpOutcome(
+                ok: false,
+                millis: millis,
+                error: "resume did not finish within 10s"
+            )
+        }
+        if let failure {
+            return VMOpOutcome(
+                ok: false,
+                millis: millis,
+                error: detailedErrorDescription(failure)
+            )
+        }
+        paused = false
+        return VMOpOutcome(ok: true, millis: millis, error: nil)
+    }
+
+    // MARK: - Teardown
+
+    /// The one teardown path for stdin EOF, the `stop` command, and signals:
+    /// resume if paused, request a graceful guest shutdown, bound the wait,
+    /// force stop, record the outcome, exit 0.
+    private func teardown(reason: String) -> Int32 {
+        let started = monotonicMillis()
+        writeStderr(
+            "sysemble-vm: teardown: \(reason); requesting a graceful guest shutdown "
+                + "(timeout \(Int(options.shutdownTimeout))s)"
+        )
+
+        if paused {
+            let resumed = resumeVM()
+            if !resumed.ok {
+                writeStderr(
+                    "sysemble-vm: note: cannot resume the paused VM before shutting it down: "
+                        + "\(resumed.error ?? "unknown error")"
+                )
+            }
+        }
+
+        let outcome = stopVM(grace: options.shutdownTimeout)
+        let millis = monotonicMillis() - started
+        paused = false
+        if let message = outcome.message {
+            writeStderr("sysemble-vm: warning: \(message)")
+        }
+        _ = writeState(
+            .stopped,
+            stopReason: reason,
+            shutdownGraceful: outcome.graceful,
+            shutdownMillis: millis
+        )
+        emitEvent([
+            "event": "teardown",
+            "reason": reason,
+            "graceful": outcome.graceful,
+            "ms": millis,
+            "state": Lifecycle.stopped.rawValue,
+            "paused": false,
+        ])
+        writeStderr(
+            "sysemble-vm: teardown done: graceful=\(outcome.graceful) "
+                + "ms=\(millis) state=\(outcome.state) reason=\(reason)"
+        )
+        return 0
+    }
+
+    private func stopVM(grace: TimeInterval) -> StopOutcome {
+        let started = monotonicMillis()
+        func elapsed() -> Int { monotonicMillis() - started }
+
         guard let virtualMachine = vm else {
             closeSerialHandles()
-            return nil
+            return StopOutcome(graceful: false, millis: elapsed(), state: "none", message: nil)
         }
         if virtualMachine.state == .stopped || virtualMachine.state == .error {
+            let name = stateName(virtualMachine.state)
             closeSerialHandles()
-            return nil
+            return StopOutcome(graceful: false, millis: elapsed(), state: name, message: nil)
+        }
+
+        // A paused VM cannot accept requestStop. Resuming first is what makes
+        // "parent dies while a checkpoint is paused" safe (S6 + S10).
+        if virtualMachine.state == .paused {
+            let resumed = resumeVM()
+            if !resumed.ok {
+                writeStderr(
+                    "sysemble-vm: note: cannot resume the paused VM before stopping it: "
+                        + "\(resumed.error ?? "unknown error")"
+                )
+            }
         }
         if virtualMachine.state == .starting {
             let startDeadline = Date().addingTimeInterval(10)
             while virtualMachine.state == .starting && Date() < startDeadline {
-                pump(0.05)
+                pump(0.02)
             }
         }
 
-        // Graceful guest shutdown first (ACPI), then force stop after 20s.
+        var graceful = false
+        // Graceful guest shutdown first (ACPI), then force stop.
         if virtualMachine.state == .running {
             do {
                 try virtualMachine.requestStop()
@@ -481,10 +913,12 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                     "sysemble-vm: note: requestStop failed (\(error)); forcing stop"
                 )
             }
-            let gracefulDeadline = Date().addingTimeInterval(20)
+            let gracefulDeadline = Date().addingTimeInterval(grace)
             while virtualMachine.state != .stopped && Date() < gracefulDeadline {
-                pump(0.05)
+                if virtualMachine.state == .error { break }
+                pump(0.02)
             }
+            graceful = virtualMachine.state == .stopped
         }
 
         if virtualMachine.state != .stopped {
@@ -492,7 +926,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             virtualMachine.stop { _ in stopFinished = true }
             let forceDeadline = Date().addingTimeInterval(10)
             while virtualMachine.state != .stopped && Date() < forceDeadline {
-                pump(0.05)
+                pump(0.02)
                 if stopFinished && virtualMachine.state == .error {
                     break
                 }
@@ -500,24 +934,71 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         }
 
         closeSerialHandles()
+        let name = stateName(virtualMachine.state)
         if virtualMachine.state != .stopped {
-            return "VM did not reach the stopped state within 30s "
-                + "(state: \(virtualMachine.state))"
+            return StopOutcome(
+                graceful: graceful,
+                millis: elapsed(),
+                state: name,
+                message: "VM did not reach the stopped state within "
+                    + "\(Int(grace) + 10)s (state: \(name))"
+            )
         }
-        return nil
+        return StopOutcome(graceful: graceful, millis: elapsed(), state: name, message: nil)
     }
 
+    private func stateName(_ state: VZVirtualMachine.State) -> String {
+        switch state {
+        case .starting: return "starting"
+        case .running: return "running"
+        case .paused: return "paused"
+        case .pausing: return "pausing"
+        case .resuming: return "resuming"
+        case .stopping: return "stopping"
+        case .stopped: return "stopped"
+        case .error: return "error"
+        case .saving: return "saving"
+        case .restoring: return "restoring"
+        @unknown default: return "unknown"
+        }
+    }
+
+    private func signalReason(_ signalNumber: Int32) -> String {
+        switch signalNumber {
+        case SIGTERM: return "sigterm"
+        case SIGINT: return "sigint"
+        default: return "signal-\(signalNumber)"
+        }
+    }
+
+    // MARK: - state.json
+
+    /// Write the fixed K2 field set plus the M0 fields that `crates/sysemble-env`
+    /// still reads (see README). The teardown fields are present as `null` until
+    /// a teardown records real values, so the shape never changes.
     @discardableResult
-    private func writeState(_ state: String, error: String? = nil) -> Bool {
+    private func writeState(
+        _ state: Lifecycle,
+        error: String? = nil,
+        stopReason: String? = nil,
+        shutdownGraceful: Bool? = nil,
+        shutdownMillis: Int? = nil
+    ) -> Bool {
+        lifecycle = state
         var object: [String: Any] = [
-            "state": state,
+            "state": state.rawValue,
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
             "boot_id": bootID,
+            "ready": ready,
+            "paused": paused,
+            "stop_reason": stopReason.map { $0 as Any } ?? NSNull(),
+            "shutdown_graceful": shutdownGraceful.map { $0 as Any } ?? NSNull(),
+            "shutdown_ms": shutdownMillis.map { $0 as Any } ?? NSNull(),
+            // M0 compatibility fields (crates/sysemble-env HelperState).
             "guest_ip": guestIP ?? "",
             "ssh_port": 22,
             "serial_log": serialLogURL.path,
             "started_at": startedAt,
-            "ready": ready,
         ]
         if let error {
             object["error"] = error
@@ -568,14 +1049,13 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     // MARK: - Signals
 
     private func installSignalHandlers() {
-        let handlers: [(Int32, Int32)] = [(SIGINT, 130), (SIGTERM, 143)]
-        for (signalNumber, exitCode) in handlers {
+        for signalNumber in [SIGINT, SIGTERM] {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
             source.setEventHandler { [weak self] in
                 guard let self else { return }
                 if self.interruptedSignal == nil {
-                    self.interruptedSignal = exitCode
+                    self.interruptedSignal = signalNumber
                     writeStderr("sysemble-vm: received signal \(signalNumber); stopping VM")
                 }
             }
@@ -587,18 +1067,25 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     // MARK: - Results
 
     private func emitReady(_ ip: String) {
-        if options.json {
+        let fields: [String: Any] = [
+            "state": Lifecycle.running.rawValue,
+            "name": options.name,
+            "pid": Int(ProcessInfo.processInfo.processIdentifier),
+            "boot_id": bootID,
+            "guest_ip": ip,
+            "ssh_port": 22,
+            "serial_log": serialLogURL.path,
+            "started_at": startedAt,
+        ]
+        if options.controlStdin {
+            // stdout is a JSON-lines stream on the control channel: tag the
+            // readiness object so it cannot be mistaken for a command reply.
+            var event = fields
+            event["event"] = "ready"
+            writeJSONLine(event)
+        } else if options.json {
             do {
-                try emitJSON([
-                    "state": "running",
-                    "name": options.name,
-                    "pid": Int(ProcessInfo.processInfo.processIdentifier),
-                    "boot_id": bootID,
-                    "guest_ip": ip,
-                    "ssh_port": 22,
-                    "serial_log": serialLogURL.path,
-                    "started_at": startedAt,
-                ])
+                try emitJSON(fields)
             } catch {
                 writeStderr("sysemble-vm: error: could not encode serve JSON: \(error)")
             }
@@ -612,24 +1099,14 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         // Best effort: a state file that still says `running` would make
         // `env status` lie about a failed boot.
         if fileManager.fileExists(atPath: options.stateDir.path) {
-            _ = writeState("failed", error: error.message)
+            _ = writeState(.failed, error: error.message)
         }
         return error.code
     }
 
-    private func finishInterrupted(_ signalNumber: Int32) -> Int32 {
-        writeStderr("sysemble-vm: interrupted; stopping VM")
-        let stopMessage = stopVM()
-        if let stopMessage {
-            writeStderr("sysemble-vm: warning: \(stopMessage)")
-        }
-        _ = writeState("stopped")
-        return 0
-    }
-
     private func fail(
         _ error: HelperError,
-        state: String,
+        state: Lifecycle,
         includeBootstrapLog: Bool = false,
         includeSerialLog: Bool = false
     ) -> Int32 {
@@ -640,7 +1117,10 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         if includeSerialLog {
             printLogTail(serialLogURL, label: "serial.log")
         }
-        let stopMessage = stopVM()
+        // Failure paths keep the pre-K5 fixed 20 s grace: only the explicit
+        // teardown path uses --shutdown-timeout.
+        let stopMessage = stopVM(grace: 20).message
+        paused = false
         if let stopMessage {
             writeStderr("sysemble-vm: warning: \(stopMessage)")
         }

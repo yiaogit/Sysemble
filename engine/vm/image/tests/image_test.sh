@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Sysemble VM image tests (P1-e3a/P1-e5a v2, extended for P2-a1 v3).
+# Sysemble VM image tests (P1-e3a/P1-e5a v2, P2-a1 v3, 0.4.0 M1-3).
 #
 # Static (default; no docker, no build artifacts, no network):
-#   - engine/vm/image/version is the frozen 0.3.0
+#   - engine/vm/image/version is the frozen 0.4.1
 #   - build-image.sh / in-container-build.sh / tests/image_test.sh and the
 #     guest scripts pass `bash -n`; the executable ones are +x
 #   - the guest unit matches the frozen contract (Type=simple, ExecStart,
@@ -16,15 +16,19 @@
 #   - in-container-build.sh carries the env bootstrap, unit, sshd drop-in and
 #     the /etc/profile.d/sysemble-workdir.sh login profile, enables the
 #     bootstrap, masks ssh.socket, deletes the SSH host keys, writes the v3
-#     manifest dev section (dev.sudo=true, no dev.toolchain) and diskchecks the
-#     slim base (git/sshd/sudo/visudo present, rustc/cargo/cc/gcc absent)
+#     manifest dev section (dev.sudo=true, runner/net_static, no dev.toolchain),
+#     the 0.4.0 tools section, and diskchecks the slim base (git/sshd/sudo/
+#     visudo present, rustc/cargo/cc/gcc absent) plus QEMU/UEFI/disk tools
+#     and the absence of GUI/X11/GTK/SDL packages
 #   - the sysemble-bootstrap.service contract: Type=oneshot, RemainAfterExit,
 #     ExecStart, After/Wants network-online + networkd, and
 #     ConditionKernelCommandLine=sysemble.mode=env
 #   - sysemble-bootstrap implements the env protocol: control/repo tags,
 #     atomic marker writes, uid_gid validation, user/group creation, sshd
 #     config (no SetEnv, PerSourcePenalties off), ssh-keygen -A, ip.txt,
-#     sshd -t, --no-block start, ready/failed, and the SKIP/CONTROL_DIR hooks
+#     sshd -t, --no-block start, ready/failed, the SKIP/CONTROL_DIR hooks, the
+#     0.4.0 `net` static-address path (K6), the runner nftables rule (K9) and
+#     K5's sysemble.norepo=1 (/work optional, no outbound rule)
 #   - no vsock anywhere and no persistent sysemble process design
 #   - minimal-build.sh carries the frozen guest package list and the four
 #     stages, rejects /work and /export as --out, and prints VM-BUILD lines
@@ -35,8 +39,9 @@
 #     and --verify failures (exit 1 with a readable message)
 #   - in-container-build.sh builds the rootfs outside --out, mke2fs -d, sparse
 #     12 GiB disk, systemctl --root, guest install paths, debugfs checks, and
-#     the v3 guest package list (podman, binfmt-support, file, openssh-server,
-#     git, sudo; no build-essential/rustc/cargo)
+#     the v3/0.4.0 guest package list (podman, binfmt-support, file,
+#     openssh-server, git, sudo, QEMU, UEFI firmware, disk tools, nftables;
+#     no build-essential/rustc/cargo, no GUI frontend)
 #   - README and ci-snippet expose the frozen contract (arm64-only, 12 GiB,
 #     ubuntu-24.04-arm, 45 min, no disk.img upload) and the v3 env mode
 #
@@ -46,7 +51,8 @@
 #   - manifest guest.build_mode=engine-in-vm, guest.engine_build and
 #     engine.image/archive match the frozen v2 contract
 #   - manifest dev section: modes=["env"], cmdline, bootstrap_unit, repo/control
-#     tags, ssh.port=22, ssh.user=dev, sudo=true, and no dev.toolchain
+#     tags, ssh.port=22, ssh.user=dev, sudo=true, runner/net_static/norepo, no
+#     dev.toolchain; manifest tools: QEMU versions + UEFI firmware paths
 #   - sha256 of kernel/initrd/disk match the manifest and the actual file sizes
 #   - disk.img is ext4 with label sysemble-engine and is sparse
 #   - vmlinuz has the arm64 Image magic and file(1) recognises it
@@ -55,16 +61,20 @@
 #     container when Docker answers), otherwise the diskcheck lines from
 #     build-image.log (in-container-build.sh reads the image back with debugfs
 #     during the build)
-#   - the disk has git/sshd/sudo/visudo and the login profile, and no
-#     rustc/cargo/cc/gcc; it ships no /etc/ssh/ssh_host_* host keys
+#   - the disk has git/sshd/sudo/visudo, the login profile, qemu-system-*,
+#     qemu-img/qemu-nbd, mkfs.{vfat,xfs,btrfs,erofs}, unsquashfs, sgdisk,
+#     parted/fdisk/kpartx, nft, socat and both UEFI firmware sets; no
+#     rustc/cargo/cc/gcc, no GUI/X11/GTK/SDL packages, no ssh_host_* keys
 #
 # --smoke (Docker + network): runs tests/bootstrap_smoke.sh, which installs
 #   openssh-server and sudo in debian:trixie, runs sysemble-bootstrap against a
 #   temp control dir (skip mount/systemctl), asserts the user/keys/sshd config/
 #   sudoers/ready markers, verifies idempotency (second boot), an SSH login, the
 #   PerSourcePenalties-off burst-then-login test, the C4 login-directory
-#   behavior and the failure paths (uid/gid conflict, bad uid_gid, failed
-#   visudo).
+#   behavior, the failure paths (uid/gid conflict, bad uid_gid, failed
+#   visudo), static `net` (valid/invalid/removed, K6) and runner mode
+#   (nft -c -f + loaded drop rule + no-repo boot, K9) and K5 norepo
+#   (sysemble.norepo=1 only: skip /work, no nft table).
 #
 # Each check prints PASS/FAIL/SKIP; the suite exits non-zero if any check fails.
 #
@@ -103,10 +113,10 @@ MINIMAL_BUILD="$GUEST_DIR/minimal-build.sh"
 ENGINE_BUILD="$GUEST_DIR/engine-build.sh"
 GUEST_README="$GUEST_DIR/README.md"
 
-VERSION="0.3.0"
+VERSION="0.4.1"
 if [ -f "$VERSION_FILE" ]; then
   VERSION=$(tr -d '[:space:]' <"$VERSION_FILE" 2>/dev/null || true)
-  [ -n "$VERSION" ] || VERSION="0.3.0"
+  [ -n "$VERSION" ] || VERSION="0.4.1"
 fi
 BUILD_DIR="$IMAGE_DIR/build"
 MANIFEST="$BUILD_DIR/$MANIFEST_NAME"
@@ -114,7 +124,7 @@ MANIFEST="$BUILD_DIR/$MANIFEST_NAME"
 EXPECTED_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs"
 # v2 image: the engine-in-VM guest needs podman, binfmt-support and file.
 # v3 image (M0-1): env mode adds openssh-server, git and sudo; no toolchain.
-EXPECTED_IN_CONTAINER_INCLUDE="$EXPECTED_INCLUDE,podman,binfmt-support,file,openssh-server,git,sudo"
+EXPECTED_IN_CONTAINER_INCLUDE="$EXPECTED_INCLUDE,podman,binfmt-support,file,openssh-server,git,sudo,qemu-system-x86,qemu-system-arm,qemu-utils,ovmf,qemu-efi-aarch64,dosfstools,mtools,xfsprogs,btrfs-progs,squashfs-tools,erofs-utils,gdisk,parted,fdisk,kpartx,nftables,iputils-ping,iputils-arping,socat"
 DISK_LOGICAL_SIZE=12884901888
 
 DOCKER_MODE=0
@@ -267,7 +277,7 @@ static_version() {
     return
   fi
   pass "version file exists"
-  check_eq "version file is exactly 0.3.0" "0.3.0" "$(tr -d '[:space:]' <"$VERSION_FILE")"
+  check_eq "version file is exactly 0.4.1" "0.4.1" "$(tr -d '[:space:]' <"$VERSION_FILE")"
   check_eq "version file has one line" "1" "$(wc -l <"$VERSION_FILE" | tr -d '[:space:]')"
 }
 
@@ -352,7 +362,7 @@ static_env_bootstrap() {
   check_file_contains "bootstrap uses the sysemble-repo tag" \
     'REPO_TAG="${SYSEMBLE_BOOTSTRAP_REPO_TAG:-sysemble-repo}"' "$BOOTSTRAP"
   check_file_contains "bootstrap mounts virtiofs with retry" "mount -t virtiofs" "$BOOTSTRAP"
-  check_file_contains "bootstrap retries mounts for 120s" "MOUNT_TIMEOUT_SECONDS=120" "$BOOTSTRAP"
+  check_file_contains "bootstrap retries mounts for 120s" 'MOUNT_TIMEOUT_SECONDS="${SYSEMBLE_BOOTSTRAP_MOUNT_TIMEOUT_SECONDS:-120}"' "$BOOTSTRAP"
   check_file_contains "bootstrap mounts the control dir at /run/sysemble" \
     'CONTROL_DIR="${SYSEMBLE_BOOTSTRAP_CONTROL_DIR:-/run/sysemble}"' "$BOOTSTRAP"
   check_file_contains "bootstrap mounts the repo at /work" \
@@ -386,6 +396,118 @@ static_env_bootstrap() {
     'IP_PATTERN="${SYSEMBLE_BOOTSTRAP_IP_PATTERN:-en*}"' "$BOOTSTRAP"
   check_file_contains "bootstrap reads the global scope address" \
     "addr show scope global" "$BOOTSTRAP"
+
+  # M1-3 K6: the `net` control file and the static systemd-networkd config.
+  check_file_contains "bootstrap looks for the net control file" \
+    'net_file="$CONTROL_DIR/net"' "$BOOTSTRAP"
+  check_file_contains "bootstrap validates the net control file" \
+    "read_net_config" "$BOOTSTRAP"
+  check_file_contains "bootstrap rejects duplicate net keys" \
+    "duplicate address=" "$BOOTSTRAP"
+  check_file_contains "bootstrap rejects unknown net keys" \
+    "unknown key on line" "$BOOTSTRAP"
+  check_file_contains "bootstrap rejects a missing net key" \
+    "missing address=" "$BOOTSTRAP"
+  check_file_contains "bootstrap requires a prefix length" \
+    "must carry a prefix length" "$BOOTSTRAP"
+  check_file_contains "bootstrap validates the IPv4 address" \
+    "is not a valid IPv4 address" "$BOOTSTRAP"
+  check_file_contains "bootstrap checks the gateway subnet" \
+    "is not in the same subnet" "$BOOTSTRAP"
+  check_file_contains "bootstrap writes a dedicated static .network file" \
+    '10-sysemble-static.network' "$BOOTSTRAP"
+  check_file_contains "static config sets Address=" 'Address=$NET_IP/$NET_PREFIX' "$BOOTSTRAP"
+  check_file_contains "static config sets Gateway=" 'Gateway=$NET_GATEWAY' "$BOOTSTRAP"
+  check_file_contains "static config sets DNS=" 'DNS=$NET_DNS' "$BOOTSTRAP"
+  check_file_contains "static config disables DHCP" "DHCP=no" "$BOOTSTRAP"
+  check_file_contains "static config disables IPv6 RAs" "IPv6AcceptRA=no" "$BOOTSTRAP"
+  check_file_contains "static config disables link-local addresses" \
+    "LinkLocalAddressing=no" "$BOOTSTRAP"
+  check_file_contains "bootstrap waits for the static address" \
+    "wait_static_address" "$BOOTSTRAP"
+  check_file_contains "bootstrap can skip networkd in tests" \
+    "SYSEMBLE_BOOTSTRAP_NETWORK_APPLY" "$BOOTSTRAP"
+  check_file_contains "bootstrap removes the previous static config" \
+    "remove_static_network_config" "$BOOTSTRAP"
+  check_file_contains "bootstrap defaults to the volatile networkd dir" \
+    'NETWORK_DIR="${SYSEMBLE_BOOTSTRAP_NETWORK_DIR:-/run/systemd/network}"' "$BOOTSTRAP"
+
+  # M1-3 K9: the sysemble.runner=1 token, /work skip and the nftables rule.
+  check_file_contains "bootstrap reads sysemble.runner=1" \
+    "sysemble.runner=1" "$BOOTSTRAP"
+  check_file_contains "bootstrap sets RUNNER_MODE" \
+    "RUNNER_MODE=1" "$BOOTSTRAP"
+  # M1-3b K5: --no-repo appends sysemble.norepo=1; it skips /work but must not
+  # add any outbound rule.
+  check_file_contains "bootstrap reads sysemble.norepo=1" \
+    "sysemble.norepo=1" "$BOOTSTRAP"
+  check_file_contains "bootstrap sets NOREPO_MODE" \
+    "NOREPO_MODE=1" "$BOOTSTRAP"
+  check_file_contains "norepo mode makes the repo optional" \
+    "repo_is_optional" "$BOOTSTRAP"
+  check_file_contains "norepo mode logs the skipped repo share" \
+    "norepo mode: skipping the repo share" "$BOOTSTRAP"
+  check_file_contains "norepo alone still adds no outbound rule" \
+    'is_set "$RUNNER_MODE" || return 0' "$BOOTSTRAP"
+  check_file_contains "bootstrap skips the repo share in runner mode" \
+    "skipping the repo share" "$BOOTSTRAP"
+  check_file_contains "bootstrap can skip only the control mount in tests" \
+    "SYSEMBLE_BOOTSTRAP_SKIP_CONTROL_MOUNT" "$BOOTSTRAP"
+  check_file_contains "runner rule uses the inet family" \
+    "table inet sysemble_runner" "$BOOTSTRAP"
+  check_file_contains "runner rule has an input chain" "chain input" "$BOOTSTRAP"
+  check_file_contains "runner input accepts only host:22" \
+    'ip saddr %s tcp dport 22 accept' "$BOOTSTRAP"
+  check_file_contains "runner output accepts established host replies" \
+    'ip daddr %s ct state established,related accept' "$BOOTSTRAP"
+  check_file_missing "runner no longer accepts the whole subnet" \
+    "RUNNER_SUBNET" "$BOOTSTRAP"
+  check_file_contains "runner rule drops everything else" \
+    "counter drop" "$BOOTSTRAP"
+  check_file_contains "bootstrap loads the runner ruleset" "nft -f" "$BOOTSTRAP"
+  check_file_contains "bootstrap syntax-checks the runner ruleset" "nft -c -f" "$BOOTSTRAP"
+  check_file_contains "bootstrap does nothing without the runner token" \
+    'is_set "$RUNNER_MODE" || return 0' "$BOOTSTRAP"
+
+  # M1-3c K14/K16: sysemble.egress=off, host-gateway-only egress, DNS drop,
+  # strict fallback when the host gateway is unknown, and no nft call without
+  # either token.
+  check_file_contains "bootstrap reads sysemble.egress=off" \
+    "sysemble.egress=off" "$BOOTSTRAP"
+  check_file_contains "bootstrap sets EGRESS_OFF" "EGRESS_OFF=1" "$BOOTSTRAP"
+  check_file_contains "egress rule uses its own inet table" \
+    "table inet sysemble_egress" "$BOOTSTRAP"
+  check_file_contains "egress drops UDP DNS to the host" \
+    'udp dport 53 drop' "$BOOTSTRAP"
+  check_file_contains "egress drops TCP DNS to the host" \
+    'tcp dport 53 drop' "$BOOTSTRAP"
+  check_file_contains "egress accepts the host gateway" \
+    'ip daddr %s accept' "$BOOTSTRAP"
+  check_file_contains "egress leaves loopback alone" \
+    'oifname "lo" accept' "$BOOTSTRAP"
+  check_file_contains "egress strict fallback exists" \
+    "loaded strict loopback-only rules" "$BOOTSTRAP"
+  check_file_contains "host gateway comes from the static net file" \
+    "NET_GATEWAY" "$BOOTSTRAP"
+  check_file_contains "host gateway comes from the default route" \
+    "route show default" "$BOOTSTRAP"
+  check_file_contains "no token loads no nft rules" \
+    "no egress restriction requested" "$BOOTSTRAP"
+  local rule_line="" sshd_line=""
+  rule_line=$(grep -n '^  configure_firewall$' "$BOOTSTRAP" | head -n 1 | cut -d: -f1)
+  sshd_line=$(grep -n '^  start_sshd$' "$BOOTSTRAP" | head -n 1 | cut -d: -f1)
+  if [ -n "$rule_line" ] && [ -n "$sshd_line" ] && [ "$rule_line" -lt "$sshd_line" ]; then
+    pass "firewall rules are applied before sshd starts"
+  else
+    fail "firewall rules are applied before sshd starts" \
+      "configure_firewall=$rule_line start_sshd=$sshd_line"
+  fi
+  check_file_contains "static address is broadcast after configuration" \
+    "broadcast_static_address" "$BOOTSTRAP"
+  check_file_contains "broadcast uses gratuitous ARP" \
+    '"$arping" -U -c 1' "$BOOTSTRAP"
+  check_file_contains "broadcast failure is only a warning" \
+    "static-address broadcast failed (ignored)" "$BOOTSTRAP"
 
   # User creation (contract 2.6).
   check_file_contains "bootstrap rejects uid 0" "uid must be non-zero" "$BOOTSTRAP"
@@ -694,6 +816,23 @@ static_build_cli() {
     "manifest dev.sudo must be true" "$BUILD_IMAGE"
   check_file_contains "build-image.sh verify rejects dev.toolchain" \
     "manifest dev must not contain dev.toolchain" "$BUILD_IMAGE"
+  # M1-3 0.4.0: --verify checks runner/net_static and the tools section.
+  check_file_contains "build-image.sh verify requires dev.runner" \
+    "manifest dev.runner must be true" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh verify requires dev.net_static" \
+    "manifest dev.net_static must be true" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh verify requires dev.norepo" \
+    "manifest dev.norepo must be true" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh verify requires dev.egress" \
+    "manifest dev.egress must be true" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh verify requires rules_version 2" \
+    "manifest dev.rules_version must be 2" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh verify requires the tools section" \
+    "manifest tools is not an object" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh verify requires tools.firmware" \
+    "manifest tools.firmware is not an object" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh verify checks the qemu versions" \
+    'for tool in ("qemu-system-x86_64", "qemu-system-aarch64", "qemu-img")' "$BUILD_IMAGE"
 }
 
 static_in_container() {
@@ -703,8 +842,7 @@ static_in_container() {
   fi
   pass "in-container-build.sh exists"
   check_file_contains "in-container uses the same guest package list" \
-    'mmdebstrap --variant=minbase --include="$GUEST_INCLUDE" trixie "$ROOTFS_DIR"' \
-    "$IN_CONTAINER"
+    '--include="$GUEST_INCLUDE" trixie "$ROOTFS_DIR"' "$IN_CONTAINER"
   check_eq "in-container guest package list matches the frozen v3 contract" \
     "$EXPECTED_IN_CONTAINER_INCLUDE" \
     "$(sed -n 's/^GUEST_INCLUDE="\(.*\)"$/\1/p' "$IN_CONTAINER" | head -n 1)"
@@ -783,6 +921,65 @@ static_in_container() {
     "must not be in \$OUT/disk.img (M0-1 slim base)" "$IN_CONTAINER"
   check_file_contains "in-container diskcheck requires the login profile" \
     "/etc/profile.d/\$WORKDIR_PROFILE is missing" "$IN_CONTAINER"
+
+  # M1-3 0.4.0: QEMU, firmware, disk tooling and the two new dev capabilities.
+  check_file_contains "in-container disables apt Recommends" \
+    'Apt::Install-Recommends "false"' "$IN_CONTAINER"
+  check_file_contains "in-container installs qemu-system-x86" \
+    "qemu-system-x86" "$IN_CONTAINER"
+  check_file_contains "in-container installs qemu-system-arm" \
+    "qemu-system-arm" "$IN_CONTAINER"
+  check_file_contains "in-container installs qemu-utils" \
+    "qemu-utils" "$IN_CONTAINER"
+  check_file_contains "in-container installs ovmf" "ovmf" "$IN_CONTAINER"
+  check_file_contains "in-container installs qemu-efi-aarch64" \
+    "qemu-efi-aarch64" "$IN_CONTAINER"
+  check_file_contains "in-container installs the filesystem tools" \
+    "dosfstools,mtools,xfsprogs,btrfs-progs,squashfs-tools,erofs-utils" "$IN_CONTAINER"
+  check_file_contains "in-container installs the partition tools" \
+    "gdisk,parted,fdisk,kpartx" "$IN_CONTAINER"
+  check_file_contains "in-container installs nftables/socat/ping" \
+    "nftables,iputils-ping,iputils-arping,socat" "$IN_CONTAINER"
+  check_file_contains "in-container resolves the UEFI firmware paths" \
+    "resolve_firmware" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks qemu-system-x86_64" \
+    "/usr/bin/qemu-system-x86_64" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks qemu-system-aarch64" \
+    "/usr/bin/qemu-system-aarch64" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks qemu-img/qemu-nbd" \
+    "/usr/bin/qemu-img" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks qemu-nbd" \
+    "/usr/bin/qemu-nbd" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks nft" "/usr/sbin/nft" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks socat" "/usr/bin/socat" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks the UEFI firmware files" \
+    "UEFI firmware file" "$IN_CONTAINER"
+  check_file_contains "in-container rejects GUI/QEMU frontend packages" \
+    "no qemu-system-gui/X11/GTK/SDL packages" "$IN_CONTAINER"
+  check_file_contains "in-container writes tools.qemu-system-x86_64" \
+    '"qemu-system-x86_64": qemu_x86_version' "$IN_CONTAINER"
+  check_file_contains "in-container writes tools.qemu-system-aarch64" \
+    '"qemu-system-aarch64": qemu_arm_version' "$IN_CONTAINER"
+  check_file_contains "in-container writes tools.qemu-img" \
+    '"qemu-img": qemu_img_version' "$IN_CONTAINER"
+  check_file_contains "in-container writes tools.firmware.x86_64" \
+    '"x86_64": {' "$IN_CONTAINER"
+  check_file_contains "in-container writes tools.firmware.aarch64" \
+    '"aarch64": {' "$IN_CONTAINER"
+  check_file_contains "in-container writes dev.runner=true" \
+    '"runner": True' "$IN_CONTAINER"
+  check_file_contains "in-container writes dev.net_static=true" \
+    '"net_static": True' "$IN_CONTAINER"
+  check_file_contains "in-container writes dev.norepo=true" \
+    '"norepo": True' "$IN_CONTAINER"
+  check_file_contains "in-container installs iputils-arping" \
+    "iputils-arping" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks arping" \
+    "/usr/bin/arping" "$IN_CONTAINER"
+  check_file_contains "in-container writes dev.egress=true" \
+    '"egress": True' "$IN_CONTAINER"
+  check_file_contains "in-container writes dev.rules_version=2" \
+    '"rules_version": 2' "$IN_CONTAINER"
 }
 
 static_docs_and_ci() {
@@ -802,6 +999,25 @@ static_docs_and_ci() {
   check_file_contains "README.md documents dev.sudo" '"sudo": true' "$README"
   check_file_contains "README.md documents the login profile" "sysemble-workdir.sh" "$README"
   check_file_contains "README.md documents --smoke" "--smoke" "$README"
+  # M1-3 0.4.0: tools, static net and runner mode.
+  check_file_contains "README.md documents version 0.4.1" "0.4.1" "$README"
+  check_file_contains "README.md documents the tools manifest section" '"tools"' "$README"
+  check_file_contains "README.md documents qemu-system-x86_64" \
+    "qemu-system-x86_64" "$README"
+  check_file_contains "README.md documents dev.runner" '"runner": true' "$README"
+  check_file_contains "README.md documents dev.net_static" '"net_static": true' "$README"
+  check_file_contains "README.md documents the net control file" "net" "$README"
+  check_file_contains "README.md documents sysemble.runner=1" \
+    "sysemble.runner=1" "$README"
+  check_file_contains "README.md documents sysemble.norepo=1" \
+    "sysemble.norepo=1" "$README"
+  check_file_contains "README.md documents dev.norepo" '"norepo": true' "$README"
+  check_file_contains "README.md documents dev.egress" '"egress": true' "$README"
+  check_file_contains "README.md documents dev.rules_version" '"rules_version": 2' "$README"
+  check_file_contains "README.md documents sysemble.egress=off" \
+    "sysemble.egress=off" "$README"
+  check_file_contains "README.md documents the gratuitous ARP broadcast" \
+    "gratuitous ARP" "$README"
 
   if [ -f "$GUEST_README" ]; then
     pass "guest README.md exists"
@@ -819,6 +1035,24 @@ static_docs_and_ci() {
   check_file_contains "guest README documents the sudoers drop-in" "90-sysemble" "$GUEST_README"
   check_file_contains "guest README documents PerSourcePenalties" \
     "PerSourcePenalties no" "$GUEST_README"
+  # M1-3 0.4.0: static net, runner mode and the tool set.
+  check_file_contains "guest README documents the net control file" \
+    "address=" "$GUEST_README"
+  check_file_contains "guest README documents the static .network file" \
+    "10-sysemble-static.network" "$GUEST_README"
+  check_file_contains "guest README documents sysemble.runner=1" \
+    "sysemble.runner=1" "$GUEST_README"
+  check_file_contains "guest README documents the nftables rule" \
+    "nftables" "$GUEST_README"
+  check_file_contains "guest README documents qemu-system-x86_64" \
+    "qemu-system-x86_64" "$GUEST_README"
+  check_file_contains "guest README documents sysemble.egress=off" \
+    "sysemble.egress=off" "$GUEST_README"
+  check_file_contains "guest README documents the runner host-only rule" \
+    "host:22" "$GUEST_README"
+  check_file_contains "guest README documents the ARP broadcast" \
+    "gratuitous ARP" "$GUEST_README"
+  check_file_contains "guest README documents arping" "arping" "$GUEST_README"
 
   if [ ! -f "$CI_SNIPPET" ]; then
     fail "ci-snippet.yml exists" "missing $CI_SNIPPET"
@@ -873,6 +1107,44 @@ static_smoke_script() {
     "/dev/tcp/" "$SMOKE_SCRIPT"
   check_file_contains "smoke reports SMOKE-PASS" "SMOKE-PASS" "$SMOKE_SCRIPT"
   check_file_contains "smoke reports SMOKE-FAIL" "SMOKE-FAIL" "$SMOKE_SCRIPT"
+  # M1-3: static net (K6) and runner mode (K9).
+  check_file_contains "smoke installs nftables" "nftables" "$SMOKE_SCRIPT"
+  check_file_contains "smoke writes the net control file" \
+    '$CONTROL/net' "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks the static .network file" \
+    "10-sysemble-static.network" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks the static ip.txt" \
+    "ip.txt is the static address" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks invalid net files" "run_invalid_net" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks the gateway subnet rule" \
+    "gateway outside the subnet" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks the runner nft ruleset" \
+    "runner ruleset passes nft -c -f" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks the runner drop rule" \
+    "counter drop" "$SMOKE_SCRIPT"
+  check_file_contains "smoke covers sysemble.norepo=1" \
+    "sysemble.norepo=1" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks norepo skips the repo" \
+    "norepo without a repo share" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks norepo loads no outbound rule" \
+    "norepo loaded no outbound rule" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks norepo leaves /work unmounted" \
+    "norepo leaves /work as a plain directory" "$SMOKE_SCRIPT"
+  check_file_contains "smoke installs iputils-arping" "iputils-arping" "$SMOKE_SCRIPT"
+  check_file_contains "smoke covers egress=off" "scenario 17" "$SMOKE_SCRIPT"
+  check_file_contains "smoke covers egress=off+norepo" "scenario 18" "$SMOKE_SCRIPT"
+  check_file_contains "smoke covers unknown host gateway strict rules" \
+    "unknown host" "$SMOKE_SCRIPT"
+  check_file_contains "smoke covers nft load failure" \
+    "failing nft exits non-zero" "$SMOKE_SCRIPT"
+  check_file_contains "smoke covers nft -f load failure" \
+    "failing nft -f exits non-zero" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks the static-address broadcast" \
+    "static net broadcasts the configured address" "$SMOKE_SCRIPT"
+  check_file_contains "smoke checks no repo share in runner mode" \
+    "runner without a repo share does not wait" "$SMOKE_SCRIPT"
+  check_file_contains "smoke uses the control-mount skip hook" \
+    "SKIP_CONTROL_MOUNT" "$SMOKE_SCRIPT"
 }
 
 # ---------------------------------------------------------------------------
@@ -956,6 +1228,10 @@ guest = manifest.get("guest") if isinstance(manifest.get("guest"), dict) else {}
 engine = manifest.get("engine") if isinstance(manifest.get("engine"), dict) else {}
 dev = manifest.get("dev") if isinstance(manifest.get("dev"), dict) else {}
 dev_ssh = dev.get("ssh") if isinstance(dev.get("ssh"), dict) else {}
+tools = manifest.get("tools") if isinstance(manifest.get("tools"), dict) else {}
+firmware = tools.get("firmware") if isinstance(tools.get("firmware"), dict) else {}
+fw_x86 = firmware.get("x86_64") if isinstance(firmware.get("x86_64"), dict) else {}
+fw_arm = firmware.get("aarch64") if isinstance(firmware.get("aarch64"), dict) else {}
 dev_modes = dev.get("modes")
 if isinstance(dev_modes, list):
     dev_modes = ",".join(str(item) for item in dev_modes)
@@ -988,6 +1264,18 @@ emit("dev_ssh_port", dev_ssh.get("port"))
 emit("dev_ssh_user", dev_ssh.get("user"))
 emit("dev_sudo", "true" if dev.get("sudo") is True else "false")
 emit("dev_has_toolchain", "true" if "toolchain" in dev else "false")
+emit("dev_runner", "true" if dev.get("runner") is True else "false")
+emit("dev_net_static", "true" if dev.get("net_static") is True else "false")
+emit("dev_norepo", "true" if dev.get("norepo") is True else "false")
+emit("dev_egress", "true" if dev.get("egress") is True else "false")
+emit("dev_rules_version", dev.get("rules_version"))
+emit("tool_qemu_system_x86_64", tools.get("qemu-system-x86_64"))
+emit("tool_qemu_system_aarch64", tools.get("qemu-system-aarch64"))
+emit("tool_qemu_img", tools.get("qemu-img"))
+emit("firmware_x86_code", fw_x86.get("code"))
+emit("firmware_x86_vars", fw_x86.get("vars"))
+emit("firmware_arm_code", fw_arm.get("code"))
+emit("firmware_arm_vars", fw_arm.get("vars"))
 emit("packages", manifest.get("packages"))
 emit("mmdebstrap", manifest.get("mmdebstrap"))
 emit("created", manifest.get("created"))
@@ -1011,7 +1299,11 @@ artifact_manifest() {
   local engine_build="" build_mode="" engine_image="" engine_archive=""
   local dev_modes="" dev_cmdline="" dev_bootstrap_unit="" dev_repo_tag=""
   local dev_control_tag="" dev_ssh_port="" dev_ssh_user=""
-  local dev_sudo="" dev_has_toolchain=""
+  local dev_sudo="" dev_has_toolchain="" dev_runner="" dev_net_static=""
+  local dev_norepo="" dev_egress="" dev_rules_version=""
+  local tool_qemu_x86="" tool_qemu_arm="" tool_qemu_img=""
+  local firmware_x86_code="" firmware_x86_vars=""
+  local firmware_arm_code="" firmware_arm_vars=""
   local key="" value="" parse_error=""
   while IFS=$'\t' read -r key value; do
     case "$key" in
@@ -1043,6 +1335,18 @@ artifact_manifest() {
       dev_ssh_user) dev_ssh_user=$value ;;
       dev_sudo) dev_sudo=$value ;;
       dev_has_toolchain) dev_has_toolchain=$value ;;
+      dev_runner) dev_runner=$value ;;
+      dev_net_static) dev_net_static=$value ;;
+      dev_norepo) dev_norepo=$value ;;
+      dev_egress) dev_egress=$value ;;
+      dev_rules_version) dev_rules_version=$value ;;
+      tool_qemu_system_x86_64) tool_qemu_x86=$value ;;
+      tool_qemu_system_aarch64) tool_qemu_arm=$value ;;
+      tool_qemu_img) tool_qemu_img=$value ;;
+      firmware_x86_code) firmware_x86_code=$value ;;
+      firmware_x86_vars) firmware_x86_vars=$value ;;
+      firmware_arm_code) firmware_arm_code=$value ;;
+      firmware_arm_vars) firmware_arm_vars=$value ;;
       packages) packages=$value ;;
       mmdebstrap) mmdebstrap=$value ;;
       created) created=$value ;;
@@ -1097,6 +1401,35 @@ EOF
   # M0-1 C2: dev.sudo replaces the dev.toolchain block.
   check_eq "manifest dev.sudo is true" "true" "$dev_sudo"
   check_eq "manifest has no dev.toolchain" "false" "$dev_has_toolchain"
+  # M1-3 0.4.0: runner mode, static addressing, QEMU tools and firmware paths.
+  check_eq "manifest dev.runner is true" "true" "$dev_runner"
+  check_eq "manifest dev.net_static is true" "true" "$dev_net_static"
+  check_eq "manifest dev.norepo is true" "true" "$dev_norepo"
+  check_eq "manifest dev.egress is true" "true" "$dev_egress"
+  check_eq "manifest dev.rules_version is 2" "2" "$dev_rules_version"
+  for tool_label in x86_64 aarch64 img; do
+    case "$tool_label" in
+      x86_64) tool_value=$tool_qemu_x86 ;;
+      aarch64) tool_value=$tool_qemu_arm ;;
+      img) tool_value=$tool_qemu_img ;;
+    esac
+    case "$tool_value" in
+      [0-9]*.[0-9]*) pass "manifest tools.$tool_label is a QEMU version ($tool_value)" ;;
+      *) fail "manifest tools.$tool_label is a QEMU version" "got [$tool_value]" ;;
+    esac
+  done
+  for firmware_label in x86_code x86_vars arm_code arm_vars; do
+    case "$firmware_label" in
+      x86_code) firmware_value=$firmware_x86_code ;;
+      x86_vars) firmware_value=$firmware_x86_vars ;;
+      arm_code) firmware_value=$firmware_arm_code ;;
+      arm_vars) firmware_value=$firmware_arm_vars ;;
+    esac
+    case "$firmware_value" in
+      /usr/share/*.fd) pass "manifest firmware.$firmware_label is an absolute .fd path ($firmware_value)" ;;
+      *) fail "manifest firmware.$firmware_label is an absolute .fd path" "got [$firmware_value]" ;;
+    esac
+  done
   if [ -n "$packages" ] && [ "$packages" -gt 0 ] 2>/dev/null; then
     pass "manifest packages is a positive integer ($packages)"
   else
@@ -1296,8 +1629,14 @@ case "$(debugfs -R "ls -l /etc/ssh" "$img" 2>/dev/null)" in
 esac
 
 for p in /usr/bin/git /usr/sbin/sshd /usr/bin/sudo /usr/sbin/visudo \
-         /etc/profile.d/sysemble-workdir.sh; do
-  if stat_of "$p" | grep -q 'Type: regular'; then
+         /etc/profile.d/sysemble-workdir.sh \
+         /usr/bin/qemu-system-x86_64 /usr/bin/qemu-system-aarch64 \
+         /usr/bin/qemu-img /usr/bin/qemu-nbd /usr/sbin/mkfs.vfat \
+         /usr/sbin/mkfs.xfs /usr/sbin/mkfs.btrfs /usr/bin/mkfs.erofs \
+         /usr/bin/unsquashfs /usr/sbin/sgdisk /usr/sbin/parted \
+         /usr/sbin/fdisk /usr/sbin/kpartx /usr/sbin/nft /usr/bin/socat \
+         /usr/bin/mcopy /usr/bin/ping /usr/bin/arping; do
+  if stat_of "$p" | grep -q 'Type:'; then
     echo "PRESENT $p OK"
   else
     echo "PRESENT $p FAIL"
@@ -1311,6 +1650,27 @@ for p in /usr/bin/rustc /usr/bin/cargo /usr/bin/cc /usr/bin/gcc; do
     echo "ABSENT $p OK"
   fi
 done
+
+# 0.4.0 UEFI firmware (paths are also in the manifest; the probe reads the
+# guest files themselves).
+for p in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd \
+         /usr/share/AAVMF/AAVMF_CODE.no-secboot.fd \
+         /usr/share/AAVMF/AAVMF_VARS.fd; do
+  if stat_of "$p" | grep -q 'Type:'; then
+    echo "FIRMWARE $p OK"
+  else
+    echo "FIRMWARE $p FAIL"
+  fi
+done
+
+# 0.4.0: no QEMU GUI frontend or X11/GTK/SDL stack. The guest dpkg database is
+# the source of truth (a binary may be missing while the library is installed).
+if debugfs -R "cat /var/lib/dpkg/status" "$img" 2>/dev/null |
+  grep -Eq '^Package: (qemu-system-gui|libgtk|libsdl|libx11|libxext|libxcb|libgl1|libegl|libglx|x11-common)'; then
+  echo "NOGUI FAIL"
+else
+  echo "NOGUI OK"
+fi
 
 mode=$(stat_of /etc/profile.d/sysemble-workdir.sh |
   sed -n 's/.*Mode: *\([0-7][0-7][0-7]*\).*/\1/p' | head -n 1)
@@ -1385,6 +1745,23 @@ artifact_guest_install() {
     check_probe_line "disk.img has no cargo" "ABSENT /usr/bin/cargo OK"
     check_probe_line "disk.img has no cc" "ABSENT /usr/bin/cc OK"
     check_probe_line "disk.img has no gcc" "ABSENT /usr/bin/gcc OK"
+    # M1-3 0.4.0: QEMU, UEFI, filesystem/partition/network tools.
+    for tool in /usr/bin/qemu-system-x86_64 /usr/bin/qemu-system-aarch64 \
+                /usr/bin/qemu-img /usr/bin/qemu-nbd /usr/sbin/mkfs.vfat \
+                /usr/sbin/mkfs.xfs /usr/sbin/mkfs.btrfs /usr/bin/mkfs.erofs \
+                /usr/bin/unsquashfs /usr/sbin/sgdisk /usr/sbin/parted \
+                /usr/sbin/fdisk /usr/sbin/kpartx /usr/sbin/nft /usr/bin/socat \
+                /usr/bin/mcopy /usr/bin/ping /usr/bin/arping; do
+      check_probe_line "disk.img has $tool" "PRESENT $tool OK"
+    done
+    for firmware in /usr/share/OVMF/OVMF_CODE_4M.fd \
+                    /usr/share/OVMF/OVMF_VARS_4M.fd \
+                    /usr/share/AAVMF/AAVMF_CODE.no-secboot.fd \
+                    /usr/share/AAVMF/AAVMF_VARS.fd; do
+      check_probe_line "disk.img has UEFI firmware $firmware" \
+        "FIRMWARE $firmware OK"
+    done
+    check_probe_line "disk.img has no QEMU GUI/X11/GTK/SDL packages" "NOGUI OK"
     # M0-1 C4: the login profile is installed 0644 and cd's to /work.
     check_probe_line "disk.img has /etc/profile.d/sysemble-workdir.sh" \
       "PRESENT /etc/profile.d/sysemble-workdir.sh OK"
@@ -1439,6 +1816,27 @@ artifact_build_log() {
     "/usr/bin/gcc is not installed" "$BUILD_DIR/build-image.log"
   check_file_contains "build log records the login-profile diskcheck" \
     "/etc/profile.d/sysemble-workdir.sh" "$BUILD_DIR/build-image.log"
+  # M1-3 0.4.0 diskchecks.
+  check_file_contains "build log records the qemu-system-x86_64 diskcheck" \
+    "/usr/bin/qemu-system-x86_64 (M1-3 tool set)" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the qemu-system-aarch64 diskcheck" \
+    "/usr/bin/qemu-system-aarch64 (M1-3 tool set)" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the qemu-img/qemu-nbd diskchecks" \
+    "/usr/bin/qemu-nbd (M1-3 tool set)" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the mkfs.vfat diskcheck" \
+    "/usr/sbin/mkfs.vfat (M1-3 tool set)" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the nft diskcheck" \
+    "/usr/sbin/nft (M1-3 tool set)" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the UEFI firmware diskchecks" \
+    "(UEFI firmware)" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the no-GUI diskcheck" \
+    "no qemu-system-gui/X11/GTK/SDL packages" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the arping diskcheck" \
+    "/usr/bin/arping (M1-3 tool set)" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records dev.egress" \
+    "dev.egress=true" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the tools manifest section" \
+    "tools.qemu-system-x86_64=" "$BUILD_DIR/build-image.log"
 }
 
 run_artifact_checks() {

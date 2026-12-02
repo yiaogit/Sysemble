@@ -2,6 +2,7 @@
 # Static/local checks for the Sysemble macOS VM helper (P1-e3b).
 #
 #   bash engine/vm/macos/tests/vm_test.sh [--boot] [--plan <plan.json>]
+#                                             [--control] [--image-dir <dir>]
 #
 # Default mode NEVER starts a VM: it checks the built+ad-hoc-signed binary,
 # probe's JSON contract, CLI exit codes, path validation (with synthetic
@@ -10,24 +11,35 @@
 #
 # --boot is an opt-in end-to-end smoke test for a developer Mac that already
 # has engine/vm/image/build (E3a). It is skipped when the image is absent.
+# --control is an opt-in real-machine test of the serve control channel,
+# teardown, extra disks, runner mode, and helper crash detection (M1-K5). It is
+# never run by CI.
 set -u
 set -o pipefail
 
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(cd "$DIR/../../.." && pwd)
 BIN="$DIR/.build/release/sysemble-vm"
+IMAGE_DIR=${SYSEMBLE_VM_IMAGE_DIR:-${SYsEMBLE_VM_IMAGE_DIR:-"$REPO/engine/vm/image/build"}}
 
 BOOT=0
+CONTROL=0
 PLAN_ARG=""
 usage() {
   cat <<'EOF'
 Usage: bash engine/vm/macos/tests/vm_test.sh [--boot] [--plan <plan.json>]
+                                            [--control] [--image-dir <dir>]
 
 Default: static checks only (safe on CI runners, never boots a VM).
   --boot         opt-in E2E smoke test; skipped unless engine/vm/image/build
                  contains disk.img/vmlinuz/initrd.img and E3a's guest script.
   --plan FILE    plan.json for --boot (otherwise $SYsEMBLE_VM_PLAN or a plan
                  generated with `cargo run -p sysemble-cli -- plan`).
+  --control      opt-in M1-K5 real-machine tests (control channel, teardown,
+                 --extra-disk, --mode runner, --no-repo, kill -9). Boots VMs;
+                 never run by CI.
+  --image-dir D  image directory for --boot and --control (default:
+                 engine/vm/image/build; SYSEMBLE_VM_IMAGE_DIR also works).
   --help         show this help.
 EOF
 }
@@ -37,6 +49,18 @@ while [ "$#" -gt 0 ]; do
     --boot)
       BOOT=1
       shift
+      ;;
+    --control)
+      CONTROL=1
+      shift
+      ;;
+    --image-dir)
+      if [ "$#" -lt 2 ]; then
+        echo "error: --image-dir requires a value" >&2
+        exit 2
+      fi
+      IMAGE_DIR=$2
+      shift 2
       ;;
     --plan)
       if [ "$#" -lt 2 ]; then
@@ -349,6 +373,20 @@ else
   fail "serve --help does not document --mac"
 fi
 
+if "$BIN" serve --help 2>&1 | grep -q -- 'sysemble.norepo=1'; then
+  pass "serve --help documents the --no-repo cmdline marker"
+else
+  fail "serve --help does not document sysemble.norepo=1"
+fi
+
+for flag in --repo-ro --egress sysemble.repo=ro sysemble.egress=off; do
+  if "$BIN" serve --help 2>&1 | grep -q -- "$flag"; then
+    pass "serve --help documents $flag"
+  else
+    fail "serve --help does not document $flag"
+  fi
+done
+
 expect_rc "serve without required arguments is a usage error" 2 "$BIN" serve
 expect_rc "serve with a missing option value is a usage error" 2 "$BIN" serve --name
 
@@ -379,6 +417,206 @@ expect_rc "serve with an incomplete image exits 3" 3 \
   "$BIN" serve --image-dir "$FAKE/image-incomplete" --repo "$FAKE/repo" \
   --state-dir "$TMP/serve-state" --name dev
 
+# MARK: - serve M1-K5 grammar (no VM starts)
+
+for flag in --control-stdin --shutdown-timeout --extra-disk --mode --no-repo; do
+  if "$BIN" serve --help 2>&1 | grep -q -- "$flag"; then
+    pass "serve --help documents $flag"
+  else
+    fail "serve --help does not document $flag"
+  fi
+done
+
+expect_rc "serve --control-stdin with a value is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --control-stdin=1
+expect_rc "serve --no-repo with a value is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --no-repo=1
+expect_rc "serve --shutdown-timeout without a value is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --shutdown-timeout
+expect_rc "serve --shutdown-timeout 0 is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --shutdown-timeout 0
+expect_rc "serve --shutdown-timeout abc is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --shutdown-timeout abc
+expect_rc "serve --mode without a value is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mode
+expect_rc "serve --mode bogus is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mode bogus
+expect_rc "serve --repo and --no-repo are mutually exclusive" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --no-repo
+
+expect_rc "serve --repo-ro requires --repo" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --state-dir "$TMP/serve-state" \
+  --name dev --repo-ro
+expect_rc "serve --repo-ro and --no-repo are mutually exclusive" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --repo-ro --no-repo
+expect_rc "serve --repo-ro with a value is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --repo-ro=1
+expect_rc "serve --egress without a value is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --egress
+expect_rc "serve --egress bogus is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --egress bogus
+expect_rc "serve --repo-ro is parsed and reaches the path check" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --repo-ro
+expect_rc "serve --egress off is parsed and reaches the path check" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --egress off
+
+# --no-repo removes the --repo requirement: parsing proceeds to the image check.
+expect_rc "serve --no-repo does not require --repo (reaches the path check)" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" \
+  --state-dir "$TMP/serve-state" --name dev --no-repo
+expect_rc "serve --mode runner is parsed and reaches the path check" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mode runner
+expect_rc "serve --mode env is parsed and reaches the image check" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mode env
+
+mkdir -p "$FAKE/extra-dir"
+dd if=/dev/zero of="$FAKE/extra-disk.img" bs=1024 count=1024 >/dev/null 2>&1
+
+expect_rc "serve --extra-disk without a value is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --extra-disk
+expect_rc "serve --extra-disk= (empty) is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --extra-disk=
+expect_rc "serve --extra-disk=:ro (empty path) is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --extra-disk=:ro
+expect_rc "serve --extra-disk with a missing path exits 3" 3 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --extra-disk "$FAKE/missing.img"
+expect_rc "serve --extra-disk with a directory exits 3" 3 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --extra-disk "$FAKE/extra-dir"
+if mkfifo "$FAKE/extra-fifo" 2>/dev/null; then
+  expect_rc "serve --extra-disk with a FIFO exits 3" 3 \
+    "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+    --state-dir "$TMP/serve-state" --name dev --extra-disk "$FAKE/extra-fifo"
+fi
+expect_rc "serve --extra-disk with :ro and a missing path exits 3" 3 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --extra-disk "$FAKE/missing.img:ro"
+
+# M1-2b: compile the pure command-line composer and check the four flag
+# combinations exactly. No VM, no image, no server.
+CMDLINE_SWIFT="$DIR/Sources/sysemble-vm/ServeCommandLine.swift"
+CMDLINE_PROBE="$DIR/tests/cmdline_probe.swift"
+if [ ! -f "$CMDLINE_SWIFT" ] || [ ! -f "$CMDLINE_PROBE" ]; then
+  fail "ServeCommandLine.swift or tests/cmdline_probe.swift is missing"
+elif ! command -v swiftc >/dev/null 2>&1; then
+  skip "serve kernel cmdline combinations (swiftc not available)"
+else
+  mkdir -p "$TMP/swift-module-cache"
+  if swiftc -module-cache-path "$TMP/swift-module-cache" \
+    -o "$TMP/serve-cmdline" "$CMDLINE_SWIFT" "$CMDLINE_PROBE" \
+    >"$TMP/cmdline-build.out" 2>"$TMP/cmdline-build.err"; then
+    CMDLINE_BASE='console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target'
+    EXPECTED_CMDLINES=$(cat <<EOF
+env-repo-on:$CMDLINE_BASE sysemble.mode=env
+env-repo-off:$CMDLINE_BASE sysemble.mode=env sysemble.egress=off
+env-repo-ro-on:$CMDLINE_BASE sysemble.mode=env sysemble.repo=ro
+env-repo-ro-off:$CMDLINE_BASE sysemble.mode=env sysemble.repo=ro sysemble.egress=off
+env-norepo-on:$CMDLINE_BASE sysemble.mode=env sysemble.norepo=1
+env-norepo-off:$CMDLINE_BASE sysemble.mode=env sysemble.norepo=1 sysemble.egress=off
+runner-repo-on:$CMDLINE_BASE sysemble.mode=env sysemble.runner=1
+runner-repo-off:$CMDLINE_BASE sysemble.mode=env sysemble.runner=1
+runner-repo-ro-on:$CMDLINE_BASE sysemble.mode=env sysemble.repo=ro sysemble.runner=1
+runner-repo-ro-off:$CMDLINE_BASE sysemble.mode=env sysemble.repo=ro sysemble.runner=1
+runner-norepo-on:$CMDLINE_BASE sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
+runner-norepo-off:$CMDLINE_BASE sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
+EOF
+)
+    ACTUAL_CMDLINES=$("$TMP/serve-cmdline")
+    if [ "$ACTUAL_CMDLINES" = "$EXPECTED_CMDLINES" ]; then
+      pass "serve kernel cmdline matches for all 12 repo/mode/egress combinations"
+    else
+      fail "serve kernel cmdline mismatch: $(printf '%s' "$ACTUAL_CMDLINES" | tr '\n' ' ')"
+    fi
+  else
+    fail "cannot compile the ServeCommandLine probe: $(head -n 3 "$TMP/cmdline-build.err" | tr '\n' ' ')"
+  fi
+fi
+
+if grep -q 'sysemble.runner=1' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
+    grep -q 'sysemble.norepo=1' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
+    grep -q 'sysemble.repo=ro' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
+    grep -q 'sysemble.egress=off' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
+    grep -q 'repoRO: repo != nil && repoReadOnly' \
+      "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q 'egressOff: egress == .off' "$DIR/Sources/sysemble-vm/VZVM.swift"; then
+  pass "the cmdline composer has repo-ro/egress markers and VZVM derives them"
+else
+  fail "the repo-ro/egress cmdline wiring is incomplete"
+fi
+
+if grep -q 'readOnly: repoReadOnly' "$DIR/Sources/sysemble-vm/VZVM.swift"; then
+  pass "VZVM enforces --repo-ro with a read-only directory share"
+else
+  fail "VZVM does not use a read-only repository share"
+fi
+
+if grep -q 'extraDisks' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q 'readOnly: extra.readOnly' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q 'storageDevices.append' "$DIR/Sources/sysemble-vm/VZVM.swift"; then
+  pass "VZVM attaches --extra-disk images in order with a read-only option"
+else
+  fail "VZVM is missing the --extra-disk block-device wiring"
+fi
+
+if grep -q 'isRegularFileStrict' "$DIR/Sources/sysemble-vm/Serve.swift"; then
+  pass "serve rejects non-regular --extra-disk files (FIFOs, devices)"
+else
+  fail "serve does not check that --extra-disk is a regular file"
+fi
+
+if grep -q 'SYSEMBLE_VM_TEST_EXTRA_CMDLINE' \
+      "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q 'SYSEMBLE_VM_TEST_SERIAL_INPUT' \
+      "$DIR/Sources/sysemble-vm/Serve.swift" &&
+    grep -q 'SYSEMBLE_VM_TEST_EXTRA_CMDLINE' "$DIR/README.md"; then
+  pass "the test-only cmdline/serial hooks are present and documented"
+else
+  fail "the test-only cmdline/serial hooks are missing or undocumented"
+fi
+
+if [ -f "$DIR/Sources/sysemble-vm/Control.swift" ] &&
+    grep -q 'ControlChannel' "$DIR/Sources/sysemble-vm/Serve.swift"; then
+  pass "Serve.swift uses the Control.swift stdin channel"
+else
+  fail "the serve control channel is missing (Control.swift / Serve.swift)"
+fi
+
+if grep -q 'shutdown_graceful' "$DIR/Sources/sysemble-vm/Serve.swift" &&
+    grep -q 'shutdown_ms' "$DIR/Sources/sysemble-vm/Serve.swift" &&
+    grep -q 'stop_reason' "$DIR/Sources/sysemble-vm/Serve.swift" &&
+    grep -q '"paused"' "$DIR/Sources/sysemble-vm/Serve.swift"; then
+  pass "Serve.swift writes the K2 teardown/pause fields to state.json"
+else
+  fail "Serve.swift is missing part of the K2 state.json field set"
+fi
+
+if grep -q 'sysemble-vm serve --image-dir' "$DIR/README.md" 2>/dev/null &&
+    grep -q -- '--control-stdin' "$DIR/README.md" 2>/dev/null; then
+  pass "README documents the K5 serve options"
+else
+  fail "README does not document the K5 serve options"
+fi
+
 SERVE_SWIFT="$DIR/Sources/sysemble-vm/Serve.swift"
 if [ -f "$SERVE_SWIFT" ]; then
   pass "Serve.swift exists"
@@ -392,12 +630,12 @@ else
   fail "a VZVirtioSocketDevice is configured in Sources/sysemble-vm"
 fi
 
-if grep -q 'sysemble.mode=env' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+if grep -q 'sysemble.mode=env' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
     grep -q 'controlTag = "sysemble-control"' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
     grep -q 'repoTag = "sysemble-repo"' "$DIR/Sources/sysemble-vm/VZVM.swift"; then
-  pass "VZVM defines the env cmdline fragment and the repo/control virtiofs tags"
+  pass "ServeCommandLine defines the env cmdline and VZVM the repo/control virtiofs tags"
 else
-  fail "VZVM is missing the env cmdline fragment or the virtiofs tags"
+  fail "the env cmdline fragment or the virtiofs tags are missing"
 fi
 
 if grep -q 'VZMACAddress' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
@@ -733,7 +971,6 @@ done
 # MARK: - Optional E2E (explicit --boot only)
 
 if [ "$BOOT" -eq 1 ]; then
-  IMAGE_DIR=${SYsEMBLE_VM_IMAGE_DIR:-"$REPO/engine/vm/image/build"}
   PLAN=$PLAN_ARG
   if [ -z "$PLAN" ] && [ -n "${SYsEMBLE_VM_PLAN:-}" ]; then
     PLAN=$SYsEMBLE_VM_PLAN
@@ -741,7 +978,7 @@ if [ "$BOOT" -eq 1 ]; then
 
   if [ ! -f "$IMAGE_DIR/disk.img" ] || [ ! -f "$IMAGE_DIR/vmlinuz" ] ||
       [ ! -f "$IMAGE_DIR/initrd.img" ]; then
-    skip "boot: no E3a image under $IMAGE_DIR (build it or set SYsEMBLE_VM_IMAGE_DIR)"
+    skip "boot: no E3a image under $IMAGE_DIR (build it or set SYSEMBLE_VM_IMAGE_DIR)"
   elif [ ! -f "$REPO/engine/vm/guest/minimal-build.sh" ]; then
     skip "boot: E3a guest script engine/vm/guest/minimal-build.sh is not present"
   else
@@ -774,6 +1011,40 @@ if [ "$BOOT" -eq 1 ]; then
       else
         fail "boot: sysemble-vm run failed: $(tail -n 5 "$TMP/boot.err" | tr '\n' ' ')"
       fi
+    fi
+  fi
+fi
+
+# MARK: - Optional real-machine K5 tests (explicit --control only)
+
+if [ "$CONTROL" -eq 1 ]; then
+  if [ ! -f "$IMAGE_DIR/disk.img" ] || [ ! -f "$IMAGE_DIR/vmlinuz" ] ||
+      [ ! -f "$IMAGE_DIR/initrd.img" ]; then
+    skip "control: no image under $IMAGE_DIR (build it or set SYSEMBLE_VM_IMAGE_DIR)"
+  elif ! command -v python3 >/dev/null 2>&1; then
+    skip "control: python3 is required for the control-channel test driver"
+  elif ! command -v ssh >/dev/null 2>&1; then
+    skip "control: ssh is required for the guest checks"
+  else
+    CONTROL_ROOT=$TMP/control
+    mkdir -p "$CONTROL_ROOT"
+    echo
+    echo "== M1-K5 real-machine tests (1 VM at a time, 2048 MiB) =="
+    SYSEMBLE_VM_HELPER="$BIN" \
+      SYSEMBLE_VM_IMAGE_DIR="$IMAGE_DIR" \
+      SYSEMBLE_VM_REPO="$REPO" \
+      SYSEMBLE_VM_TEST_TMP="$CONTROL_ROOT" \
+      python3 "$DIR/tests/control_test.py" 2>&1 | tee "$TMP/control.out"
+    CONTROL_RC=${PIPESTATUS[0]}
+    while IFS= read -r line; do
+      case "$line" in
+        PASS:*) PASS=$((PASS + 1)) ;;
+        FAIL:*) FAIL=$((FAIL + 1)) ;;
+        SKIP:*) SKIP=$((SKIP + 1)) ;;
+      esac
+    done <"$TMP/control.out"
+    if [ "$CONTROL_RC" -ne 0 ] && ! grep -q '^FAIL:' "$TMP/control.out"; then
+      fail "control: the K5 test driver exited $CONTROL_RC without a FAIL line"
     fi
   fi
 fi

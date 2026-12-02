@@ -1,4 +1,4 @@
-# Sysemble macOS VM helper (P1-e3b, P2-a2)
+# Sysemble macOS VM helper (P1-e3b, P2-a2, M1-K5)
 
 `sysemble-vm` is the macOS side of the P1-e3 prototype: a single,
 dependency-free SwiftPM executable that boots the E3a Linux image with
@@ -8,12 +8,14 @@ over virtiofs, and speaks the file-based job protocol frozen in
 2.2 and 2.3.
 
 `run` is one-shot: it boots, runs a job, and exits with the guest's exit code.
-`serve` (P2-a2) is the long-running env runtime: it boots the v3 dev image,
-shares the repository read-write and a control directory read-write, and stays
-in the foreground until SIGTERM/SIGINT so `sysemble env up` can return an SSH
-command. Neither mode is a daemon, an SSH server, or a desktop integration; the
-helper never speaks SSH itself. The Tauri shell and distribution signing are
-P1-e4 work.
+`serve` (P2-a2, M1-K5) is the long-running env runtime: it boots the v3 dev
+image, shares the repository read-write and a control directory read-write, and
+stays in the foreground until it is asked to stop. It also speaks the M1-K5
+stdin control channel (`pause`, `resume`, `stop`, `status`), bounds teardown
+with `--shutdown-timeout`, can attach extra disks, and can start in runner mode.
+Neither mode is a daemon, an SSH server, or a desktop integration; the helper
+never speaks SSH itself. The Tauri shell and distribution signing are P1-e4
+work.
 
 ## Requirements
 
@@ -357,54 +359,151 @@ took 334.1 s and also returned rc=0. Both runs wrote the build log to
 Timeouts stop the VM and preserve `vm-serial.log`, the guest `log`, and any
 partial exports.
 
-## serve (P2-a2)
+## serve (P2-a2, M1-K5)
 
 `serve` is the long-running counterpart of `run`: it boots the v3 dev image and
-keeps the VM up until SIGTERM/SIGINT, so `sysemble env up` can return a
+keeps the VM up until it is asked to stop, so `sysemble env up` can return a
 copy-pasteable SSH command. It runs no job and has **no** SSH client, port
 proxy, or vsock; the host reaches the guest over VZ NAT (`192.168.64.x`).
 
 ```bash
-sysemble-vm serve --image-dir <dir> --repo <dir> --state-dir <dir> --name <env> \
+sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env> \
+                  [--repo <dir> [--repo-ro] | --no-repo] \
                   [--cpus 4] [--memory-mb 4096] [--ready-timeout 180] \
-                  [--mac 02:xx:xx:xx:xx:xx] [--json]
+                  [--mac 02:xx:xx:xx:xx:xx] [--mode env|runner] \
+                  [--egress on|off] [--extra-disk <path>[:ro]]... \
+                  [--control-stdin] [--shutdown-timeout 10] [--json]
 ```
 
-- The kernel cmdline is the frozen `run` cmdline plus `sysemble.mode=env`.
-- virtiofs: `--repo` is shared **read-write** at `/work` (tag `sysemble-repo`);
-  `<state-dir>/control` is shared **read-write** at `/run/sysemble` (tag
-  `sysemble-control`). No `sysemble-out`, `rosetta`, or `sysemble-engine` share
-  is attached, and no `VZVirtioSocketDevice` is configured.
+| Option | Default | Meaning |
+|---|---|---|
+| `--image-dir <dir>` | required | Directory with `disk.img`, `vmlinuz`, `initrd.img`. |
+| `--state-dir <dir>` | required | Helper state: `state.json`, `control/`, `logs/`, `vm-disk.img`. |
+| `--name <env>` | required | Environment name (no `/`). |
+| `--repo <dir>` | required unless `--no-repo` | Shared at `/work` (virtiofs tag `sysemble-repo`), read-write by default. |
+| `--repo-ro` | off | Requires `--repo`; share the repository **read-only** (host-enforced) and append `sysemble.repo=ro`. Mutually exclusive with `--no-repo`; `/run/sysemble` stays writable. |
+| `--no-repo` | off | Attach no repository share, make `--repo` optional, and append `sysemble.norepo=1` to the kernel cmdline. Mutually exclusive with `--repo` and `--repo-ro`. |
+| `--cpus N` | `4` | vCPU count, validated against VZ's range. |
+| `--memory-mb N` | `4096` | Guest memory, validated against VZ's range. |
+| `--ready-timeout N` | `180` | Seconds to wait for the guest's `ready` marker. |
+| `--mac <addr>` | random | Virtio-net MAC (`02:xx:xx:xx:xx:xx`); `env up` persists one per environment. |
+| `--mode env\|runner` | `env` | `runner` keeps `sysemble.mode=env`, applies the stricter K9/K16 closed-runner rules, and appends `sysemble.runner=1` last. |
+| `--egress on\|off` | `on` | `off` appends `sysemble.egress=off` (K16). In runner mode the flag is accepted but the generic marker is not added, because `sysemble.runner=1` already implies stricter rules. |
+| `--extra-disk <path>[:ro]` | off | Repeatable. Attached after the root disk as `/dev/vdb`, `/dev/vdc`, ... in the order given. `:ro` attaches read-only. The path must be an existing regular file. |
+| `--control-stdin` | off | stdin is the K5 JSON command channel; stdout becomes a JSON-lines stream (see below). Without it stdin is never read. |
+| `--shutdown-timeout N` | `10` | Seconds to wait for the guest's graceful shutdown during teardown (stdin EOF, `stop`, SIGTERM/SIGINT) before forcing `stop()`. |
+| `--json` | off | Without `--control-stdin`: print the ready object as pretty JSON instead of `ready: <ip>`. With `--control-stdin`, stdout is already JSON lines. |
+
+- The kernel cmdline is the frozen `run` cmdline plus `sysemble.mode=env`,
+  then the optional markers in this fixed order: `sysemble.repo=ro`
+  (`--repo-ro`), `sysemble.norepo=1` (`--no-repo`), `sysemble.egress=off`
+  (`--egress off`, env mode only), `sysemble.runner=1` (`--mode runner`).
+  `sysemble.mode=env` is always present, so the guest reuses the same one-shot
+  bootstrap (K9). A one-shot bootstrap that sees `sysemble.norepo=1` or
+  `sysemble.runner=1` must not wait for `/work`; `sysemble.egress=off` and
+  `sysemble.runner=1` install the K16 outbound policy.
+- virtiofs: `--repo` is shared at `/work` (tag `sysemble-repo`), read-write by
+  default or read-only with `--repo-ro`; `<state-dir>/control` is always
+  read-write at `/run/sysemble` (tag `sysemble-control`).
+  With `--no-repo` only the control share is attached. No `sysemble-out`,
+  `rosetta`, or `sysemble-engine` share is attached, and no
+  `VZVirtioSocketDevice` is configured.
+- Extra disks are raw images handed to `VZDiskImageStorageDeviceAttachment` in
+  flag order. The root disk remains `/dev/vda`; the first `--extra-disk` is
+  `/dev/vdb`, the second `/dev/vdc`, and so on. Only a literal trailing `:ro`
+  is a mode marker; a host path that itself ends in `:ro` cannot be attached
+  read-write.
 - The disk is `<state-dir>/vm-disk.img`: APFS-cloned from `<image-dir>/disk.img`
   on the first serve (`cp -c`, full-copy fallback) and reused afterwards. The
   serial log is `<state-dir>/logs/serial.log`.
-- `--mac` sets the virtio-net address (`02:xx:xx:xx:xx:xx`); `env up` persists
-  one per environment. Without it the address is random on every boot.
-- `state.json` is written as `state=starting` before the VM is configured, so
-  `env up` can verify a recorded helper pid before the guest is ready.
 - Host inputs (written by `sysemble env up` before launch):
   `<state-dir>/control/authorized_keys` and `uid_gid` (`<uid>:<gid>:<user>`).
 - Guest outputs, atomically renamed: `ready`, `failed`, `ip.txt`,
   `host_ed25519.pub`, `bootstrap.log`.
-- `<state-dir>/state.json` is written atomically:
 
-  ```json
-  {"state":"running","pid":12345,"boot_id":"…","guest_ip":"192.168.64.5",
-   "ssh_port":22,"serial_log":"…","started_at":"…Z","ready":true}
-  ```
+### state.json (M1-K2)
 
-  On a signal it becomes `state=stopped`; a bootstrap failure or timeout writes
-  `state=failed` (with an `error` field) and exits 1 or 4; a VM crash writes
-  `crashed` and exits 1.
+`<state-dir>/state.json` is written atomically (same-directory temp file +
+`rename`) at startup, readiness, every pause/resume, and teardown. The fixed
+K2 fields are always present:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `state` | string | Helper lifecycle: `starting`, `running`, `stopped`, `failed`, `crashed`. Pausing does **not** change it; `paused` carries that bit. |
+| `pid` | number | Helper process id. `pid` + `boot_id` identify one boot. |
+| `boot_id` | string | Fresh UUID per helper start. |
+| `ready` | boolean | The guest wrote `ready` and a valid IP was read. |
+| `paused` | boolean | The VM is paused; written true on `pause`, false on `resume`/teardown. |
+| `stop_reason` | string or null | `null` while alive; at teardown one of `stdin-eof`, `stop-command`, `sigterm`, `sigint`. |
+| `shutdown_graceful` | boolean or null | `null` while alive; `true` when the guest powered off within `--shutdown-timeout`, `false` when the VM had to be force-stopped. |
+| `shutdown_ms` | number or null | `null` while alive; wall time of the whole teardown, including a resume if the VM was paused, in milliseconds. |
+
+The following M0 fields are also written, unchanged, because
+`crates/sysemble-env`'s `HelperState` still reads them until the K10 migration:
+`guest_ip` (string), `ssh_port` (22), `serial_log` (string), `started_at` (UTC
+ISO-8601), and `error` (string, only on failure). They are informational
+extras; the K2 fields above are authoritative. A helper killed with `kill -9`
+cannot write a final record, so `state.json` is left as `state=running` with a
+`pid` that is no longer alive and its `boot_id`; that is the abnormal-exit
+marker (M0-C6/L2).
+
+### Control channel (`--control-stdin`, M1-K5)
+
+The parent starts the helper with the read end of a pipe as stdin and keeps the
+write end open. Commands are one JSON object per line:
+
+```json
+{"cmd":"pause"}   {"cmd":"resume"}   {"cmd":"stop"}   {"cmd":"status"}
+```
+
+Every command gets exactly one reply line. **stdout rule:** with
+`--control-stdin`, every line on stdout is one complete JSON object and carries
+exactly one of:
+
+- `"cmd"` — a reply to a command. Success:
+  `{"ok":true,"cmd":"pause","ms":3,"state":"running","paused":true}`;
+  `status` also carries `"ready":bool`. Failure:
+  `{"ok":false,"cmd":"…","error":"…"}`. `state` is the same helper lifecycle
+  value as `state.json` `state`; `paused` is the VM pause flag; `ms` is the
+  time spent handling the command.
+- `"event"` — a lifecycle event. `{"event":"ready",…}` carries the same fields
+  as the old ready object (`state`, `name`, `pid`, `boot_id`, `guest_ip`,
+  `ssh_port`, `serial_log`, `started_at`). `{"event":"teardown","reason":…,
+  "graceful":…,"ms":…,"state":"stopped","paused":false}` is emitted once after
+  the final `state.json` write.
+
+Nothing else is written to stdout in control mode. stderr remains the
+human-readable log. Without `--control-stdin`, stdout keeps its M0 behavior
+(human `ready: <ip>` or the pretty-printed `--json` object) and stdin is not
+read at all.
+
+Teardown is one path for stdin EOF (the parent exited or was killed), the
+`stop` command, and SIGTERM/SIGINT: if the VM is paused, resume it first;
+`requestStop()` for a normal guest shutdown; wait `--shutdown-timeout` seconds
+(default 10); if the VM is still not stopped, call `stop()`; write `state.json`
+with `stop_reason`/`shutdown_graceful`/`shutdown_ms`; exit 0. A parent that
+closes the helper's stdout pipe does not kill the helper: `SIGPIPE` is ignored
+while the control channel is active, so the final state write still happens.
+
+### Test-only overrides (never used by the product)
+
+- `SYSEMBLE_VM_TEST_EXTRA_CMDLINE`: append the given fragment to the `serve`
+  kernel cmdline after the production markers. T11b uses `init=/bin/sh` to get
+  a guest shell on image 0.3.0 (whose bootstrap does not know
+  `sysemble.norepo=1`) and read `/proc/cmdline`; the production markers and
+  their order are not affected.
+- `SYSEMBLE_VM_TEST_SERIAL_INPUT=<path>`: use that file (or FIFO) as the serial
+  console input instead of `/dev/null`, so a test can type diagnostic commands
+  into the guest. It has no effect when unset.
 
 ### serve exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | SIGTERM/SIGINT: requestStop, 20 s grace, force stop, `state=stopped` |
+| `0` | teardown on stdin EOF, `stop`, SIGTERM, or SIGINT: graceful shutdown or force stop after `--shutdown-timeout`, `state=stopped` |
 | `1` | guest bootstrap failure (`failed`), VM crash, or unexpected stop |
-| `2` | usage error |
-| `3` | image/path error |
+| `2` | usage error (including `--repo` + `--no-repo`, bad `--mode`, bad timeout, bad extra-disk value) |
+| `3` | image/path error (including a missing or non-regular `--extra-disk`) |
 | `4` | VM start failure or `ready` timeout (`state=failed`) |
 
 The v2 (0.2.0) image has no `dev` section and is rejected by
@@ -418,7 +517,7 @@ that the v3 guest bootstrap implements.
 bash engine/vm/macos/tests/vm_test.sh
 ```
 
-The default suite (77 checks on this host) never starts a VM:
+The default suite (121 checks on this host) never starts a VM:
 
 - `probe --json` schema/types, host arch/macOS, self-consistency, exit 0;
 - `probe` `rosetta` field and the forced `installed/notInstalled/notSupported/
@@ -441,15 +540,56 @@ The default suite (77 checks on this host) never starts a VM:
   2, missing image/repo exits 3, `--state-dir /` exits 2, and the source checks
   assert the repo/control tags, the env cmdline fragment, the absence of
   `VZVirtioSocketDevice`, and the control/state/disk contract in `Serve.swift`;
+- `serve` K5 grammar: `--control-stdin`/`--no-repo` take no value,
+  `--shutdown-timeout`/`--mode`/`--extra-disk` reject missing or invalid
+  values, `--repo` and `--no-repo` are mutually exclusive, `--no-repo` removes
+  the `--repo` requirement, and a missing/non-regular `--extra-disk` exits 3;
+  source checks cover the `sysemble.runner=1` marker, ordered read-only extra
+  disks, the stdin channel, and the K2 `state.json` fields;
 - `codesign --verify` and the virtualization entitlement;
 - `bash -n` for the shell scripts, including the Rosetta spike.
 
-`--boot` adds an opt-in E2E smoke test (3 more checks, 62 total when it runs).
+`--boot` adds an opt-in E2E smoke test (3 more checks, 124 total when it runs).
 It is **skipped by default** and only runs when `engine/vm/image/build/` has a
 complete E3a image and the E3a guest script exists:
 
 ```bash
 bash engine/vm/macos/tests/vm_test.sh --boot --plan out/vm/plan.json
+# or against another image directory:
+bash engine/vm/macos/tests/vm_test.sh --boot --plan out/vm/plan.json \
+  --image-dir /tmp/sysemble-m1-image
+```
+
+`--control` adds the opt-in M1-K5 real-machine suite implemented by
+[`tests/control_test.py`](tests/control_test.py). It boots one 2048 MiB, 2-vCPU VM at a
+time with state under `/tmp/sysemble-m1-helper-<random>/` (removed at the end)
+and checks the acceptance rows 1–12 from the M1-2 task: status before/after
+ready, 10 pause/resume round trips with timings and a TCP-22 frozen check,
+`state.json` pause tracking, stdin close and a real parent process exiting
+(3 repetitions each), a parent process being `kill -9`ed and a stdin-writer
+`kill -9` (3 repetitions each), paused-close teardown, a guest unit that
+ignores SIGTERM (force stop at `--shutdown-timeout 5`), the `stop` command,
+read-write and `:ro` extra disks, `--mode runner` `/proc/cmdline`, `--no-repo`,
+and killing the helper itself with `kill -9`; it also checks that SIGTERM and
+SIGINT go through the same teardown path. T11b reads the guest's
+`/proc/cmdline` through a diagnostic `init=/bin/sh` console boot (test-only
+hooks above), so the no-repo marker is checkable even on an image without SSH.
+On the 0.4.0 image the suite also runs the V2-V7 M1-2c checks: `--no-repo`
+boot time and normal networking, closed-runner isolation (external TCP/ICMP
+blocked, nft drop counter, loopback/subnet still working), the K6 static
+`net` address, two read-only extra ext4 disks with known content, runner
+teardown, and the K9 guest tooling. The M1-2d checks add the host-enforced
+`--repo-ro` share (guest writes rejected, host tree unchanged), `--egress off`
+(external TCP/ICMP/DNS blocked, nft counter grows), the two egress
+combinations, and the tightened 0.4.1 runner with a second station VM on the
+same bridge (DNS/active-connect/cross-VM isolation). The suite adds 125
+checks; the full run on the 0.4.1 image was
+`246 passed, 0 failed, 0 skipped`. It never runs in CI:
+
+```bash
+bash engine/vm/macos/tests/vm_test.sh --control
+# or against another image directory:
+bash engine/vm/macos/tests/vm_test.sh --control --image-dir /tmp/sysemble-m1-image
 ```
 
 The suite prints `VM helper tests: N passed, M failed, K skipped` and exits
@@ -511,3 +651,21 @@ signature, and probe still prove V3.
   failures). A very chatty job can fill the host disk.
 - **One VM per process.** Resource limits (CPU/memory ranges) come from
   Virtualization.framework and vary by host.
+- **`--no-repo` needs a marker-aware image.** The helper attaches only the
+  control share and appends `sysemble.norepo=1`; the current 0.4.1 image
+  bootstrap understands it and boots without the 120 s `/work` retry (about
+  5 s to ready on this host). With the older 0.3.0 image the marker was
+  ignored, so the bootstrap waited 120 s and exited 1 with `state=failed`;
+  that historical behavior is what T11/T11b used to record the marker through
+  a diagnostic `init=/bin/sh` boot.
+- **`--extra-disk` paths ending in `:ro`.** The suffix is the only supported
+  mode notation, so a host file whose name literally ends in `:ro` is always
+  attached read-only. The disk itself is passed through unchanged; the helper
+  does not create filesystems or partition tables.
+- **`--control-stdin` owns stdout.** In control mode the helper writes only JSON
+  lines on stdout and ignores `SIGPIPE` on that pipe, because a died parent's
+  read end must not abort the final state write. stderr is the human log.
+- **A helper `kill -9` is not a clean stop.** The process and its VM disappear
+  together (same process), and `state.json` is left at `state=running` with a
+  dead `pid` and the preserved `boot_id`; the next run must treat that as an
+  abnormal exit and expect journal replay on the disk.

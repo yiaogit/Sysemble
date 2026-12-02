@@ -1,38 +1,62 @@
 #!/usr/bin/env bash
-# Sysemble VM guest env-mode bootstrap (P2-a1, v3).
+# Sysemble VM guest env-mode bootstrap (P2-a1, v3; M1-3 / 0.4.0 adds K6 + K9).
 #
 # Contract (frozen): docs/plan/M0-contract.md C3 (the P2-a1 v3 protocol with
-# the M0-1 changes: sudoers drop-in, no CARGO_TARGET_DIR, conflict message).
+# the M0-1 changes: sudoers drop-in, no CARGO_TARGET_DIR, conflict message) and
+# docs/plan/M1-contract.md K6 (static address) and K9 (closed runner).
 #
 # Runs as root inside the Debian trixie arm64 guest, started by
 # sysemble-bootstrap.service (Type=oneshot, RemainAfterExit=yes) only when the
 # kernel command line carries `sysemble.mode=env`:
 #
-#   1. mount the two env-mode virtiofs shares with retry:
+#   1. mount the env-mode virtiofs shares with retry:
 #        tag sysemble-control -> /run/sysemble (rw, control dir)
 #        tag sysemble-repo    -> /work         (rw, the repository)
+#      The repo share is optional when the kernel command line carries
+#      `sysemble.runner=1` (K9) or `sysemble.norepo=1` (K5 `--no-repo`): /work
+#      is skipped entirely, so a missing share never costs the 120 s mount
+#      timeout. `sysemble.norepo=1` only skips the share; it adds no nft rule.
+#      `sysemble.egress=off` (K14/K16) does not affect /work; it adds an
+#      outbound rule that only allows the host gateway (DNS to the host is
+#      dropped). Runner mode uses its own stricter rules instead.
 #   2. delete stale control markers (ready/failed/ip.txt/host_ed25519.pub)
-#   3. read /run/sysemble/uid_gid ("<uid>:<gid>:<user>") and
+#   3. if the control directory contains `net` (K6), validate the three lines
+#      address=/gateway=/dns= and configure that static address on the wired
+#      interface with systemd-networkd (no address request); otherwise remove
+#      a stale static config from a previous boot and keep DHCP (0.3.0
+#      behavior). An invalid `net` writes `failed` and never `ready`.
+#   4. read /run/sysemble/uid_gid ("<uid>:<gid>:<user>") and
 #      /run/sysemble/authorized_keys
-#   4. create the <user> with the numeric uid/gid (idempotent across a second
+#   5. create the <user> with the numeric uid/gid (idempotent across a second
 #      boot of the same clone; a differing uid/gid, or a uid occupied by
 #      another user, fails with the contract's "delete this environment's
 #      cloned disk and run env up again" sentence), home /home/<user>, shell
 #      /bin/bash; install authorized_keys (0600, .ssh 0700)
-#   5. write /etc/sudoers.d/90-sysemble ("<user> ALL=(ALL) NOPASSWD:ALL",
+#   6. write /etc/sudoers.d/90-sysemble ("<user> ALL=(ALL) NOPASSWD:ALL",
 #      mode 0440) and validate it with `visudo -cf`; the user gets passwordless
 #      sudo (contract C3.1)
-#   6. write /etc/ssh/sshd_config.d/sysemble.conf (AllowUsers <user>,
+#   7. write /etc/ssh/sshd_config.d/sysemble.conf (AllowUsers <user>,
 #      password/root auth disabled, pubkey only, PerSourcePenalties off: the
 #      only client is the host gateway, which unauthenticated probes can
 #      otherwise penalise)
-#   7. ssh-keygen -A to generate the SSH host keys on first boot (the image
+#   8. ssh-keygen -A to generate the SSH host keys on first boot (the image
 #      ships no /etc/ssh/ssh_host_*), then copy the ed25519 host public key to
 #      /run/sysemble/host_ed25519.pub
-#   8. detect the guest IPv4 (en* interface, scope global, up to 60 s) and
-#      write /run/sysemble/ip.txt (no /24 suffix)
-#   9. validate the sshd config with `sshd -t`
-#  10. start sshd with `systemctl --no-block start ssh.service` and wait until
+#   9. detect the guest IPv4 (en* interface, scope global, up to 60 s) and
+#      write /run/sysemble/ip.txt (no /24 suffix). With a valid `net` the
+#      address is the static one and the generic DHCP wait is skipped.
+#  10. before sshd starts, apply the firewall for the mode:
+#      - `sysemble.egress=off`: outbound only to the host gateway, except DNS
+#        (UDP/TCP 53) to that host; loopback unaffected; if the host gateway
+#        cannot be determined, load loopback-only rules and write `failed`.
+#      - `sysemble.runner=1`: inbound only host:22 plus loopback; outbound only
+#        established/related replies to the host plus loopback. IPv6 gets no
+#        bypass. If the host gateway is unknown, same strict loopback-only
+#        fallback + `failed`.
+#      - neither: no nft call at all.
+#      `sysemble.norepo=1` alone never adds an outbound rule.
+#  11. validate the sshd config with `sshd -t`
+#  12. start sshd with `systemctl --no-block start ssh.service` and wait until
 #      port 22 is listening (up to 30 s), then write
 #      /run/sysemble/ready ("<UTC ISO8601> ready")
 #
@@ -52,10 +76,26 @@
 #   SYSEMBLE_BOOTSTRAP_REPO_TAG      repo virtiofs tag (default sysemble-repo)
 #   SYSEMBLE_BOOTSTRAP_CONTROL_TAG   control virtiofs tag (default sysemble-control)
 #   SYSEMBLE_BOOTSTRAP_SKIP_MOUNT=1  skip the virtiofs mounts (non-VM test)
+#   SYSEMBLE_BOOTSTRAP_SKIP_CONTROL_MOUNT=1
+#                                    skip only the control mount (runner test)
 #   SYSEMBLE_BOOTSTRAP_SKIP_SYSTEMCTL=1 skip starting sshd + port-22 wait (test)
 #   SYSEMBLE_BOOTSTRAP_IP_PATTERN    interface glob for ip.txt (default "en*")
 #   SYSEMBLE_BOOTSTRAP_IP_WAIT_SECONDS   how long to wait for an address (60)
 #   SYSEMBLE_BOOTSTRAP_SSHD_WAIT_SECONDS how long to wait for port 22 (30)
+#   SYSEMBLE_BOOTSTRAP_CMDLINE_FILE  kernel-cmdline source (default /proc/cmdline)
+#   SYSEMBLE_BOOTSTRAP_MOUNT_TIMEOUT_SECONDS  virtiofs mount retry (120)
+#   SYSEMBLE_BOOTSTRAP_NETWORK_DIR   where the static .network file is written
+#                                    (default /run/systemd/network)
+#   SYSEMBLE_BOOTSTRAP_NETWORK_APPLY=0  write the config but do not reload
+#                                    networkd (non-VM test; the address must
+#                                    already be on the interface)
+#   SYSEMBLE_BOOTSTRAP_STATIC_WAIT_SECONDS  wait for the static address (30)
+#   SYSEMBLE_BOOTSTRAP_RUNNER_NFT_FILE  generated runner ruleset
+#                                    (default /run/sysemble-runner.nft)
+#   SYSEMBLE_BOOTSTRAP_EGRESS_NFT_FILE  generated egress=off ruleset
+#                                    (default /run/sysemble-egress.nft)
+#   SYSEMBLE_BOOTSTRAP_HOST_GATEWAY  test override: a valid IPv4 host gateway,
+#                                    or "none" to force the unknown-host fallback
 #
 # Requires bash 3.2+ (the guest ships trixie bash); no bash 4-only constructs.
 
@@ -66,21 +106,47 @@ WORK_DIR="${SYSEMBLE_BOOTSTRAP_WORK_DIR:-/work}"
 REPO_TAG="${SYSEMBLE_BOOTSTRAP_REPO_TAG:-sysemble-repo}"
 CONTROL_TAG="${SYSEMBLE_BOOTSTRAP_CONTROL_TAG:-sysemble-control}"
 SKIP_MOUNT="${SYSEMBLE_BOOTSTRAP_SKIP_MOUNT:-0}"
+SKIP_CONTROL_MOUNT="${SYSEMBLE_BOOTSTRAP_SKIP_CONTROL_MOUNT:-0}"
 SKIP_SYSTEMCTL="${SYSEMBLE_BOOTSTRAP_SKIP_SYSTEMCTL:-0}"
 IP_PATTERN="${SYSEMBLE_BOOTSTRAP_IP_PATTERN:-en*}"
 IP_WAIT_SECONDS="${SYSEMBLE_BOOTSTRAP_IP_WAIT_SECONDS:-60}"
 SSHD_WAIT_SECONDS="${SYSEMBLE_BOOTSTRAP_SSHD_WAIT_SECONDS:-30}"
+CMDLINE_FILE="${SYSEMBLE_BOOTSTRAP_CMDLINE_FILE:-/proc/cmdline}"
+NETWORK_DIR="${SYSEMBLE_BOOTSTRAP_NETWORK_DIR:-/run/systemd/network}"
+NETWORK_APPLY="${SYSEMBLE_BOOTSTRAP_NETWORK_APPLY:-1}"
+STATIC_WAIT_SECONDS="${SYSEMBLE_BOOTSTRAP_STATIC_WAIT_SECONDS:-30}"
 
 SSHD_CONF_DIR="/etc/ssh/sshd_config.d"
 SSHD_CONF="$SSHD_CONF_DIR/sysemble.conf"
 SUDOERS_DIR="/etc/sudoers.d"
 SUDOERS_FILE="$SUDOERS_DIR/90-sysemble"
-MOUNT_TIMEOUT_SECONDS=120
+MOUNT_TIMEOUT_SECONDS="${SYSEMBLE_BOOTSTRAP_MOUNT_TIMEOUT_SECONDS:-120}"
+STATIC_NETWORK_FILE="$NETWORK_DIR/10-sysemble-static.network"
 
 # Identity read from /run/sysemble/uid_gid.
 IDENT_UID=""
 IDENT_GID=""
 IDENT_USER=""
+
+# Kernel-cmdline modes: runner (K9) and no-repo (K5).
+RUNNER_MODE=0
+NOREPO_MODE=0
+EGRESS_OFF=0
+HOST_GATEWAY=""
+
+# Firewall ruleset files (runtime-only).
+RUNNER_NFT_FILE="${SYSEMBLE_BOOTSTRAP_RUNNER_NFT_FILE:-/run/sysemble-runner.nft}"
+EGRESS_NFT_FILE="${SYSEMBLE_BOOTSTRAP_EGRESS_NFT_FILE:-/run/sysemble-egress.nft}"
+
+# Guest address (set by the static path or by detect_ip).
+GUEST_IP=""
+GUEST_PREFIX=""
+
+# Static net control file values (K6).
+NET_IP=""
+NET_PREFIX=""
+NET_GATEWAY=""
+NET_DNS=""
 
 is_set() {
   [ "${1:-0}" = "1" ]
@@ -159,16 +225,518 @@ mount_share() {
   done
 }
 
+# detect_cmdline_modes -- read sysemble.runner=1 (K9) and sysemble.norepo=1
+# (K5 --no-repo). Either token makes /work optional; only runner adds rules.
+detect_cmdline_modes() {
+  local cmdline=""
+  if [ -r "$CMDLINE_FILE" ]; then
+    cmdline=$(tr '\n' ' ' <"$CMDLINE_FILE" 2>/dev/null || true)
+  fi
+  case " $cmdline " in
+    *" sysemble.runner=1 "*) RUNNER_MODE=1 ;;
+  esac
+  case " $cmdline " in
+    *" sysemble.norepo=1 "*) NOREPO_MODE=1 ;;
+  esac
+  case " $cmdline " in
+    *" sysemble.egress=off "*) EGRESS_OFF=1 ;;
+  esac
+  if is_set "$RUNNER_MODE"; then
+    log "runner mode (sysemble.runner=1): the /work share is optional and outbound traffic will be restricted"
+  elif is_set "$EGRESS_OFF"; then
+    log "egress=off (sysemble.egress=off): only the host gateway is reachable; DNS to the host is dropped"
+  elif is_set "$NOREPO_MODE"; then
+    log "norepo mode (sysemble.norepo=1): the /work share is optional and outbound traffic is unrestricted"
+  else
+    log "env mode: the /work share is required and outbound traffic is unrestricted"
+  fi
+}
+
+# repo_is_optional -- true for runner and for K5 --no-repo.
+repo_is_optional() {
+  is_set "$RUNNER_MODE" || is_set "$NOREPO_MODE"
+}
+
+log_repo_skip() {
+  if is_set "$RUNNER_MODE"; then
+    log "runner mode: skipping the repo share ($WORK_DIR is not mounted)"
+  else
+    log "norepo mode: skipping the repo share ($WORK_DIR is not mounted)"
+  fi
+}
+
 mount_shares() {
   if is_set "$SKIP_MOUNT"; then
     log "SKIP_MOUNT=1: skipping virtiofs mounts (non-VM test)"
     mkdir -p "$CONTROL_DIR" || fail "cannot create control dir $CONTROL_DIR"
     mkdir -p "$WORK_DIR" || fail "cannot create work dir $WORK_DIR"
+    if repo_is_optional; then
+      log_repo_skip
+    fi
     return 0
   fi
   load_virtiofs
-  mount_share "$CONTROL_TAG" "$CONTROL_DIR" ""
+  if is_set "$SKIP_CONTROL_MOUNT"; then
+    log "SKIP_CONTROL_MOUNT=1: skipping the control share mount (non-VM test)"
+    mkdir -p "$CONTROL_DIR" || fail "cannot create control dir $CONTROL_DIR"
+  else
+    mount_share "$CONTROL_TAG" "$CONTROL_DIR" ""
+  fi
+  if repo_is_optional; then
+    # K5/K9/M1-3b: --no-repo and runner both mean no repo share; do not wait
+    # 120 s for a share that will never appear. /work stays a plain directory
+    # (C4's mountpoint test keeps interactive logins in /home/<user>).
+    log_repo_skip
+    mkdir -p "$WORK_DIR" || fail "cannot create work dir $WORK_DIR"
+    return 0
+  fi
   mount_share "$REPO_TAG" "$WORK_DIR" ""
+}
+
+# ---------------------------------------------------------------------------
+# Static address (M1 K6)
+# ---------------------------------------------------------------------------
+
+# is_ipv4 <text> -- strict dotted quad: four decimal octets, no leading zeros.
+is_ipv4() {
+  local ip=$1 part="" count=0 saved_ifs=$IFS
+  case "$ip" in
+    '' | *[!0-9.]*) return 1 ;;
+  esac
+  IFS=.
+  for part in $ip; do
+    count=$((count + 1))
+    case "$part" in
+      '' | *[!0-9]*) IFS=$saved_ifs; return 1 ;;
+      0) ;;
+      0*) IFS=$saved_ifs; return 1 ;;
+    esac
+    if [ "$part" -gt 255 ]; then
+      IFS=$saved_ifs
+      return 1
+    fi
+  done
+  IFS=$saved_ifs
+  [ "$count" -eq 4 ]
+}
+
+# ipv4_to_int <a.b.c.d> -- 32-bit value of a validated address.
+ipv4_to_int() {
+  local a="" b="" c="" d=""
+  IFS=. read -r a b c d <<EOF
+$1
+EOF
+  printf '%s\n' "$(((10#$a << 24) + (10#$b << 16) + (10#$c << 8) + 10#$d))"
+}
+
+# int_to_ipv4 <n> -- dotted quad of a 32-bit value.
+int_to_ipv4() {
+  local n=$1
+  printf '%d.%d.%d.%d\n' \
+    "$(((n >> 24) & 255))" \
+    "$(((n >> 16) & 255))" \
+    "$(((n >> 8) & 255))" \
+    "$((n & 255))"
+}
+
+# prefix_mask <0..32> -- 32-bit netmask.
+prefix_mask() {
+  local prefix=$1 mask=0 i=0
+  while [ "$i" -lt "$prefix" ]; do
+    mask=$(((mask << 1) | 1))
+    i=$((i + 1))
+  done
+  mask=$((mask << (32 - prefix)))
+  printf '%s\n' "$mask"
+}
+
+# same_subnet <ip> <gateway> <prefix>
+same_subnet() {
+  local ip=$1 gateway=$2 prefix=$3 mask=0
+  mask=$(prefix_mask "$prefix")
+  [ "$(( $(ipv4_to_int "$ip") & mask ))" -eq "$(( $(ipv4_to_int "$gateway") & mask ))" ]
+}
+
+# read_net_config -- validate $CONTROL_DIR/net and set NET_IP/NET_PREFIX/…
+# Exactly the three keys address=, gateway= and dns= are accepted, each once.
+# Any missing/duplicate/unknown key, blank line, invalid IPv4, invalid prefix
+# or a gateway outside the address's subnet fails the bootstrap (one line).
+read_net_config() {
+  local file="$CONTROL_DIR/net"
+  local line="" lineno=0 address="" gateway="" dns=""
+  local seen_address=0 seen_gateway=0 seen_dns=0
+
+  [ -f "$file" ] || fail "control file not found: $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    lineno=$((lineno + 1))
+    case "$line" in
+      address=*)
+        [ "$seen_address" -eq 0 ] || fail "invalid net file: duplicate address= on line $lineno"
+        seen_address=1
+        address=${line#address=}
+        ;;
+      gateway=*)
+        [ "$seen_gateway" -eq 0 ] || fail "invalid net file: duplicate gateway= on line $lineno"
+        seen_gateway=1
+        gateway=${line#gateway=}
+        ;;
+      dns=*)
+        [ "$seen_dns" -eq 0 ] || fail "invalid net file: duplicate dns= on line $lineno"
+        seen_dns=1
+        dns=${line#dns=}
+        ;;
+      "")
+        fail "invalid net file: line $lineno is empty (expected address=, gateway= and dns=)"
+        ;;
+      *)
+        fail "invalid net file: unknown key on line $lineno: '$line'"
+        ;;
+    esac
+  done <"$file"
+
+  [ "$seen_address" -eq 1 ] || fail "invalid net file: missing address="
+  [ "$seen_gateway" -eq 1 ] || fail "invalid net file: missing gateway="
+  [ "$seen_dns" -eq 1 ] || fail "invalid net file: missing dns="
+
+  case "$address" in
+    */*/*)
+      fail "invalid net file: address must be IPv4/prefix, got '$address'"
+      ;;
+    */*) ;;
+    *)
+      fail "invalid net file: address must carry a prefix length (IPv4/prefix), got '$address'"
+      ;;
+  esac
+  NET_IP=${address%%/*}
+  NET_PREFIX=${address#*/}
+  is_ipv4 "$NET_IP" ||
+    fail "invalid net file: address '$NET_IP' is not a valid IPv4 address"
+  case "$NET_PREFIX" in
+    '' | *[!0-9]*)
+      fail "invalid net file: prefix '$NET_PREFIX' is not a decimal number"
+      ;;
+  esac
+  if [ "$NET_PREFIX" -gt 32 ]; then
+    fail "invalid net file: prefix /$NET_PREFIX is out of range (0-32)"
+  fi
+  is_ipv4 "$gateway" ||
+    fail "invalid net file: gateway '$gateway' is not a valid IPv4 address"
+  is_ipv4 "$dns" ||
+    fail "invalid net file: dns '$dns' is not a valid IPv4 address"
+  same_subnet "$NET_IP" "$gateway" "$NET_PREFIX" ||
+    fail "invalid net file: gateway $gateway is not in the same subnet as $NET_IP/$NET_PREFIX"
+
+  NET_GATEWAY=$gateway
+  NET_DNS=$dns
+  log "static network: address=$NET_IP/$NET_PREFIX gateway=$NET_GATEWAY dns=$NET_DNS"
+}
+
+# find_wired_interface -- first interface matching IP_PATTERN (en* by default).
+find_wired_interface() {
+  local line="" iface=""
+  while IFS= read -r line; do
+    iface=$(printf '%s\n' "$line" |
+      sed -n 's/^[0-9][0-9]*: *\([^:@ ]*\).*/\1/p')
+    [ -n "$iface" ] || continue
+    case "$iface" in
+      $IP_PATTERN)
+        printf '%s\n' "$iface"
+        return 0
+        ;;
+    esac
+  done <<EOF
+$(ip -o link show 2>/dev/null)
+EOF
+  return 1
+}
+
+# apply_network_config [iface] -- make networkd read the new configuration.
+apply_network_config() {
+  local iface=${1:-}
+  if ! is_set "$NETWORK_APPLY"; then
+    log "NETWORK_APPLY=0: not reloading systemd-networkd (non-VM test)"
+    return 0
+  fi
+  if is_set "$SKIP_SYSTEMCTL"; then
+    log "SKIP_SYSTEMCTL=1: not reloading systemd-networkd (non-VM test)"
+    return 0
+  fi
+  if command -v networkctl >/dev/null 2>&1; then
+    if ! networkctl reload >/dev/null 2>&1; then
+      fail "networkctl reload failed"
+    fi
+    if [ -n "$iface" ]; then
+      if ! networkctl reconfigure "$iface" >/dev/null 2>&1; then
+        fail "networkctl reconfigure $iface failed"
+      fi
+      log "reloaded systemd-networkd and reconfigured $iface"
+    else
+      log "reloaded systemd-networkd"
+    fi
+    return 0
+  fi
+  if ! systemctl restart systemd-networkd.service; then
+    fail "systemctl restart systemd-networkd.service failed"
+  fi
+  log "restarted systemd-networkd"
+}
+
+# write_static_network_config <iface> -- no DHCP, no IPv6 RA: the only
+# addresses are the ones from the control file.
+write_static_network_config() {
+  local iface=$1 tmp="$STATIC_NETWORK_FILE.tmp"
+  mkdir -p "$NETWORK_DIR" || fail "cannot create $NETWORK_DIR"
+  cat >"$tmp" <<EOF
+# Sysemble static address (M1 K6), written by sysemble-bootstrap for this boot.
+[Match]
+Name=$iface
+
+[Network]
+Address=$NET_IP/$NET_PREFIX
+Gateway=$NET_GATEWAY
+DNS=$NET_DNS
+DHCP=no
+IPv6AcceptRA=no
+LinkLocalAddressing=no
+EOF
+  chmod 0644 "$tmp" || fail "cannot chmod $tmp"
+  mv -f "$tmp" "$STATIC_NETWORK_FILE" || fail "cannot install $STATIC_NETWORK_FILE"
+  log "wrote $STATIC_NETWORK_FILE (static $NET_IP/$NET_PREFIX, no address request)"
+}
+
+# remove_static_network_config -- returns 0 when a file was removed.
+remove_static_network_config() {
+  [ -e "$STATIC_NETWORK_FILE" ] || return 1
+  rm -f "$STATIC_NETWORK_FILE" || fail "cannot remove $STATIC_NETWORK_FILE"
+  log "removed the previous static network configuration $STATIC_NETWORK_FILE"
+  return 0
+}
+
+wait_static_address() {
+  local iface=$1 deadline=$((SECONDS + STATIC_WAIT_SECONDS)) out=""
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    out=$(ip -4 -o addr show dev "$iface" 2>/dev/null || true)
+    case "$out" in
+      *"inet $NET_IP/"*)
+        GUEST_IP=$NET_IP
+        GUEST_PREFIX=$NET_PREFIX
+        log "static IPv4 $GUEST_IP/$GUEST_PREFIX is up on $iface"
+        return 0
+        ;;
+    esac
+    sleep 1
+  done
+  fail "static address $NET_IP/$NET_PREFIX did not appear on $iface within ${STATIC_WAIT_SECONDS}s"
+}
+
+# broadcast_static_address <iface> -- send one gratuitous ARP so the host and
+# bridge neighbours update their cache to this NIC. Failure is logged, never
+# fatal (K16). ARP is link-layer, so the nft rules cannot block it.
+broadcast_static_address() {
+  local iface=$1 out="" arping=""
+  log "broadcasting the static address $NET_IP on $iface (gratuitous ARP)"
+  arping=$(command -v arping 2>/dev/null || true)
+  [ -n "$arping" ] || arping=/usr/bin/arping
+  if [ ! -x "$arping" ]; then
+    log "warning: arping not found; skipping the static-address broadcast"
+    return 0
+  fi
+  if ! out=$("$arping" -U -c 1 -w 1 -I "$iface" "$NET_IP" 2>&1); then
+    out=$(printf '%s' "$out" | tr '\n' ' ')
+    log "warning: static-address broadcast failed (ignored): ${out:-unknown error}"
+    return 0
+  fi
+  log "static-address broadcast sent ($NET_IP on $iface)"
+}
+
+# configure_network -- K6: `net` present+valid -> static; absent -> DHCP.
+configure_network() {
+  local net_file="$CONTROL_DIR/net"
+  local iface=""
+
+  if [ ! -f "$net_file" ]; then
+    if remove_static_network_config; then
+      if iface=$(find_wired_interface); then
+        apply_network_config "$iface"
+      else
+        apply_network_config
+      fi
+    fi
+    log "no net control file: keeping the DHCP network configuration (0.3.0 behavior)"
+    return 0
+  fi
+
+  read_net_config
+  if ! iface=$(find_wired_interface); then
+    fail "static net: no wired interface matching '$IP_PATTERN'"
+  fi
+  write_static_network_config "$iface"
+  apply_network_config "$iface"
+  wait_static_address "$iface"
+  broadcast_static_address "$iface"
+}
+
+# ---------------------------------------------------------------------------
+# Firewall rules (M1 K14/K16)
+# ---------------------------------------------------------------------------
+
+# determine_host_gateway -- static `net` gateway first, else the IPv4 default
+# route. Returns non-zero when neither is known; callers must then use the
+# strict loopback-only rules (never fall back to an open policy).
+host_gateway_from_route() {
+  local out="" gw=""
+  out=$(ip -4 route show default 2>/dev/null || true)
+  gw=$(printf '%s\n' "$out" |
+    sed -n 's/^default via \([0-9][0-9.]*\).*/\1/p' | head -n 1)
+  [ -n "$gw" ] || return 1
+  is_ipv4 "$gw" || return 1
+  HOST_GATEWAY=$gw
+  return 0
+}
+
+determine_host_gateway() {
+  local override="${SYSEMBLE_BOOTSTRAP_HOST_GATEWAY:-}"
+  HOST_GATEWAY=""
+  if [ -n "$override" ]; then
+    case "$override" in
+      none | unknown) return 1 ;;
+    esac
+    if is_ipv4 "$override"; then
+      HOST_GATEWAY=$override
+      return 0
+    fi
+    return 1
+  fi
+  if [ -n "$NET_GATEWAY" ] && is_ipv4 "$NET_GATEWAY"; then
+    HOST_GATEWAY=$NET_GATEWAY
+    return 0
+  fi
+  host_gateway_from_route
+}
+
+# write_egress_rules <file> <host-gateway-or-empty>
+# egress=off: outbound only to the host gateway; DNS to that host is dropped.
+# An empty host means the strict fallback: loopback only.
+write_egress_rules() {
+  local file=$1 host=$2 tmp="$1.tmp"
+  mkdir -p "${file%/*}" || fail "cannot create ${file%/*}"
+  {
+    printf '%s\n' \
+      '# Sysemble egress=off (M1-3c/K16): only the host gateway is reachable.' \
+      '# DNS to the host (UDP/TCP 53) is dropped; loopback is unaffected.' \
+      'table inet sysemble_egress {' \
+      '  chain output {' \
+      '    type filter hook output priority filter; policy accept;' \
+      '    oifname "lo" accept'
+    if [ -n "$host" ]; then
+      printf '    ip daddr %s udp dport 53 drop\n' "$host"
+      printf '    ip daddr %s tcp dport 53 drop\n' "$host"
+      printf '    ip daddr %s accept\n' "$host"
+    fi
+    printf '%s\n' \
+      '    counter drop' \
+      '  }' \
+      '}'
+  } >"$tmp" || fail "cannot write $tmp"
+  chmod 0644 "$tmp" || fail "cannot chmod $tmp"
+  mv -f "$tmp" "$file" || fail "cannot install $file"
+  log "wrote $file (egress=off, host gateway ${host:-unknown})"
+}
+
+# write_runner_rules <file> <host-gateway-or-empty>
+# runner: inbound only host:22; outbound only established/related replies to
+# the host; loopback always. An empty host is the strict loopback-only fallback.
+write_runner_rules() {
+  local file=$1 host=$2 tmp="$1.tmp"
+  mkdir -p "${file%/*}" || fail "cannot create ${file%/*}"
+  {
+    printf '%s\n' \
+      '# Sysemble runner (M1-3c/K16): no outbound initiation; inbound host:22 only.' \
+      'table inet sysemble_runner {' \
+      '  chain input {' \
+      '    type filter hook input priority filter; policy accept;' \
+      '    iifname "lo" accept'
+    if [ -n "$host" ]; then
+      printf '    ip saddr %s tcp dport 22 accept\n' "$host"
+    fi
+    printf '%s\n' \
+      '    counter drop' \
+      '  }' \
+      '  chain output {' \
+      '    type filter hook output priority filter; policy accept;' \
+      '    oifname "lo" accept'
+    if [ -n "$host" ]; then
+      printf '    ip daddr %s ct state established,related accept\n' "$host"
+    fi
+    printf '%s\n' \
+      '    counter drop' \
+      '  }' \
+      '}'
+  } >"$tmp" || fail "cannot write $tmp"
+  chmod 0644 "$tmp" || fail "cannot chmod $tmp"
+  mv -f "$tmp" "$file" || fail "cannot install $file"
+  log "wrote $file (runner, host gateway ${host:-unknown})"
+}
+
+# load_ruleset <file> <table> <label> -- syntax-check, replace, load.
+load_ruleset() {
+  local file=$1 table=$2 label=$3 nft="" out=""
+  nft=$(command -v nft 2>/dev/null || true)
+  [ -n "$nft" ] || nft=/usr/sbin/nft
+  [ -x "$nft" ] || fail "$label: nft not found (nftables is missing from the image)"
+  if ! out=$("$nft" -c -f "$file" 2>&1); then
+    out=$(printf '%s' "$out" | tr '\n' ' ')
+    fail "$label: nft -c -f $file failed: ${out:-unknown error}"
+  fi
+  log "$label ruleset passes nft -c -f"
+  "$nft" delete table inet "$table" >/dev/null 2>&1 || true
+  if ! out=$("$nft" -f "$file" 2>&1); then
+    out=$(printf '%s' "$out" | tr '\n' ' ')
+    fail "$label: nft -f $file failed: ${out:-unknown error}"
+  fi
+  log "$label ruleset loaded (table inet $table)"
+}
+
+configure_egress_firewall() {
+  is_set "$EGRESS_OFF" || return 0
+  local reason="" host=""
+  if determine_host_gateway; then
+    host=$HOST_GATEWAY
+  else
+    reason="cannot determine the host gateway from the static net file or the IPv4 default route"
+  fi
+  write_egress_rules "$EGRESS_NFT_FILE" "$host"
+  load_ruleset "$EGRESS_NFT_FILE" sysemble_egress "egress=off"
+  if [ -n "$reason" ]; then
+    fail "egress=off: $reason; loaded strict loopback-only rules"
+  fi
+  log "egress=off active: host $HOST_GATEWAY reachable except DNS; loopback only otherwise"
+}
+
+configure_runner_firewall() {
+  is_set "$RUNNER_MODE" || return 0
+  local reason="" host=""
+  if determine_host_gateway; then
+    host=$HOST_GATEWAY
+  else
+    reason="cannot determine the host gateway from the static net file or the IPv4 default route"
+  fi
+  write_runner_rules "$RUNNER_NFT_FILE" "$host"
+  load_ruleset "$RUNNER_NFT_FILE" sysemble_runner "runner"
+  if [ -n "$reason" ]; then
+    fail "runner: $reason; loaded strict loopback-only rules"
+  fi
+  log "runner active: inbound host($HOST_GATEWAY):22 only; outbound established-to-host only"
+}
+
+configure_firewall() {
+  if is_set "$RUNNER_MODE"; then
+    configure_runner_firewall
+  elif is_set "$EGRESS_OFF"; then
+    configure_egress_firewall
+  else
+    log "no egress restriction requested; no nft rules loaded"
+  fi
 }
 
 # Reads uid_gid into IDENT_UID/IDENT_GID/IDENT_USER after strict validation.
@@ -341,23 +909,27 @@ write_host_pub() {
 
 detect_ip() {
   local deadline=$((SECONDS + IP_WAIT_SECONDS))
-  local line="" iface="" ip=""
+  local line="" iface="" ip="" prefix=""
 
   while [ "$SECONDS" -lt "$deadline" ]; do
     ip=""
     while IFS= read -r line; do
-      iface=$(printf '%s\n' "$line" | awk '{ print $2 }' 2>/dev/null || true)
+      iface=$(printf '%s\n' "$line" |
+        sed -n 's/^[0-9][0-9]*: *\([^:@ ]*\).*/\1/p')
       [ -n "$iface" ] || continue
       case "$iface" in
         $IP_PATTERN) ;;
         *) continue ;;
       esac
       ip=$(printf '%s\n' "$line" | sed -n 's/.*[[:space:]]inet[[:space:]]\([0-9][0-9.]*\)\/.*/\1/p')
+      prefix=$(printf '%s\n' "$line" | sed -n 's/.*[[:space:]]inet[[:space:]][0-9][0-9.]*\/\([0-9][0-9]*\).*/\1/p')
       [ -n "$ip" ] && break
     done <<EOF
 $(ip -4 -o addr show scope global 2>/dev/null)
 EOF
     if [ -n "$ip" ]; then
+      GUEST_IP=$ip
+      GUEST_PREFIX=${prefix:-32}
       write_marker ip.txt "$ip" || fail "cannot write ip.txt"
       log "guest IPv4 $ip on $iface"
       return 0
@@ -416,8 +988,10 @@ write_ready() {
 
 main() {
   log "env-mode bootstrap starting (control=$CONTROL_DIR)"
+  detect_cmdline_modes
   mount_shares
   clear_markers
+  configure_network
   read_identity
   ensure_user "$IDENT_UID" "$IDENT_GID" "$IDENT_USER"
   install_authorized_keys "$IDENT_UID" "$IDENT_GID" "$IDENT_USER"
@@ -425,7 +999,13 @@ main() {
   write_sshd_config "$IDENT_USER"
   generate_host_keys
   write_host_pub
-  detect_ip
+  if [ -n "$GUEST_IP" ]; then
+    write_marker ip.txt "$GUEST_IP" || fail "cannot write ip.txt"
+    log "guest IPv4 $GUEST_IP (static, from the net control file)"
+  else
+    detect_ip
+  fi
+  configure_firewall
   validate_sshd_config
   start_sshd
   wait_sshd_listening

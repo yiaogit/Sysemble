@@ -4,11 +4,13 @@
 // shares (repo read-only, out read-write), virtio-net NAT, virtio entropy, and
 // one virtio console serial port whose output goes to <out>/vm-serial.log.
 //
-// `serve` device set (P2-a2): virtio-blk root disk, virtiofs repo read-write at
-// /work, virtiofs control read-write at /run/sysemble, virtio-net NAT with an
-// optional persistent MAC, virtio entropy, and the serial console. There is no
-// graphics device, no vsock, and
-// no port proxy in either mode; the host reaches the guest over VZ NAT.
+// `serve` device set (P2-a2 + M1-K5): virtio-blk root disk plus any
+// --extra-disk images in flag order, virtiofs repo read-write at /work (absent
+// with --no-repo), virtiofs control read-write at /run/sysemble, virtio-net NAT
+// with an optional persistent MAC, virtio entropy, and the serial console. The
+// kernel cmdline carries sysemble.mode=env and, with --mode runner,
+// sysemble.runner=1. There is no graphics device, no vsock, and no port proxy
+// in either mode; the host reaches the guest over VZ NAT.
 
 import Foundation
 import Virtualization
@@ -16,14 +18,42 @@ import Virtualization
 enum VZVMBuilder {
     /// Kernel command line frozen by the P1-e3 workplan. The E3a image boots a
     /// raw ext4 root on /dev/vda and starts the systemd multi-user target,
-    /// whose sysemble-vm-agent.service handles the file protocol.
-    static let kernelCommandLine =
-        "console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target"
+    /// whose sysemble-vm-agent.service handles the file protocol. The `serve`
+    /// composition lives in ServeCommandLine.swift (pure, unit-testable).
+    static let kernelCommandLine = ServeCommandLine.base
 
-    /// `serve` adds the frozen env-mode marker; the v3 guest keys its bootstrap
-    /// on it (P2-a2 section 2.1).
-    static let envModeFragment = "sysemble.mode=env"
-    static let serveKernelCommandLine = kernelCommandLine + " " + envModeFragment
+    /// Kept as named constants for the existing static checks and readers; the
+    /// authoritative composition is `ServeCommandLine.make(...)`.
+    static let envModeFragment = ServeCommandLine.envModeFragment
+    static let runnerModeFragment = ServeCommandLine.runnerModeFragment
+    static let noRepoFragment = ServeCommandLine.noRepoFragment
+    static let repoROFragment = ServeCommandLine.repoROFragment
+    static let egressOffFragment = ServeCommandLine.egressOffFragment
+    static let serveKernelCommandLine = ServeCommandLine.make(
+        mode: .env, noRepo: false, repoRO: false, egressOff: false
+    )
+
+    static func serveCommandLine(
+        mode: ServeMode,
+        noRepo: Bool,
+        repoRO: Bool = false,
+        egressOff: Bool = false
+    ) -> String {
+        var line = ServeCommandLine.make(
+            mode: mode, noRepo: noRepo, repoRO: repoRO, egressOff: egressOff
+        )
+        // Test-only hook (documented in README): append a diagnostic fragment
+        // such as `init=/bin/sh` so a test can read /proc/cmdline on an image
+        // whose bootstrap does not know the no-repo marker yet. Unset in normal
+        // runs, so the production cmdline is exactly ServeCommandLine's output.
+        if let extra = ProcessInfo.processInfo.environment["SYSEMBLE_VM_TEST_EXTRA_CMDLINE"] {
+            let trimmed = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                line += " " + trimmed
+            }
+        }
+        return line
+    }
 
     static let repoTag = "sysemble-repo"
     static let outTag = "sysemble-out"
@@ -182,17 +212,22 @@ enum VZVMBuilder {
         return configuration
     }
 
-    /// `serve` configuration (P2-a2): the repository is shared read-write at
-    /// `/work`, the control directory read-write at `/run/sysemble`, and the
-    /// kernel cmdline carries `sysemble.mode=env`.
+    /// `serve` configuration (P2-a2 + M1-K5): the repository is shared
+    /// read-write at `/work` unless `--no-repo`, the control directory
+    /// read-write at `/run/sysemble`, and any `--extra-disk` images are attached
+    /// in command-line order as /dev/vdb, /dev/vdc, ...
     ///
     /// There is deliberately no vsock, no port proxy, and no out/rosetta/engine
     /// share here: the host reaches the guest over VZ NAT and `ssh`.
     static func makeServeConfiguration(
         imageDirectory: URL,
         diskImage: URL,
-        repo: URL,
+        repo: URL?,
+        repoReadOnly: Bool,
         control: URL,
+        extraDisks: [ExtraDisk],
+        mode: ServeMode,
+        egress: EgressMode,
         cpus: Int,
         memoryMB: Int,
         mac: String?,
@@ -205,7 +240,12 @@ enum VZVMBuilder {
             kernelURL: imageDirectory.appendingPathComponent("vmlinuz")
         )
         bootLoader.initialRamdiskURL = imageDirectory.appendingPathComponent("initrd.img")
-        bootLoader.commandLine = serveKernelCommandLine
+        bootLoader.commandLine = serveCommandLine(
+            mode: mode,
+            noRepo: repo == nil,
+            repoRO: repo != nil && repoReadOnly,
+            egressOff: egress == .off
+        )
 
         let disk: VZDiskImageStorageDeviceAttachment
         do {
@@ -221,19 +261,45 @@ enum VZVMBuilder {
                     + "whose size is a multiple of 512 bytes."
             )
         }
-        let blockDevice = VZVirtioBlockDeviceConfiguration(attachment: disk)
+        var storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: disk)]
 
-        let repoShare = VZSingleDirectoryShare(
-            directory: VZSharedDirectory(url: repo, readOnly: false)
-        )
-        let repoDevice = VZVirtioFileSystemDeviceConfiguration(tag: repoTag)
-        repoDevice.share = repoShare
+        // Extra disks become the second, third, ... block device in the order
+        // the flags were given. A read-only one is attached read-only at the
+        // Virtualization.framework layer, so guest writes fail.
+        for extra in extraDisks {
+            let attachment: VZDiskImageStorageDeviceAttachment
+            do {
+                attachment = try VZDiskImageStorageDeviceAttachment(
+                    url: extra.url,
+                    readOnly: extra.readOnly,
+                    cachingMode: .cached,
+                    synchronizationMode: .fsync
+                )
+            } catch {
+                throw HelperError.paths(
+                    "cannot attach extra disk \(extra.url.path): \(error). Expected a raw "
+                        + "image whose size is a multiple of 512 bytes."
+                )
+            }
+            storageDevices.append(VZVirtioBlockDeviceConfiguration(attachment: attachment))
+        }
+
+        var directorySharingDevices: [VZDirectorySharingDeviceConfiguration] = []
+        if let repo {
+            let repoShare = VZSingleDirectoryShare(
+                directory: VZSharedDirectory(url: repo, readOnly: repoReadOnly)
+            )
+            let repoDevice = VZVirtioFileSystemDeviceConfiguration(tag: repoTag)
+            repoDevice.share = repoShare
+            directorySharingDevices.append(repoDevice)
+        }
 
         let controlShare = VZSingleDirectoryShare(
             directory: VZSharedDirectory(url: control, readOnly: false)
         )
         let controlDevice = VZVirtioFileSystemDeviceConfiguration(tag: controlTag)
         controlDevice.share = controlShare
+        directorySharingDevices.append(controlDevice)
 
         let network = VZVirtioNetworkDeviceConfiguration()
         network.attachment = VZNATNetworkDeviceAttachment()
@@ -259,8 +325,8 @@ enum VZVMBuilder {
 
         let configuration = VZVirtualMachineConfiguration()
         configuration.bootLoader = bootLoader
-        configuration.storageDevices = [blockDevice]
-        configuration.directorySharingDevices = [repoDevice, controlDevice]
+        configuration.storageDevices = storageDevices
+        configuration.directorySharingDevices = directorySharingDevices
         configuration.networkDevices = [network]
         configuration.entropyDevices = [entropy]
         configuration.serialPorts = [serial]

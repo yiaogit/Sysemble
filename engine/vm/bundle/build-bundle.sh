@@ -188,6 +188,8 @@ initrd = manifest.get("initrd") or {}
 
 print(manifest.get("schema", ""))
 print(manifest.get("version", ""))
+print(manifest.get("name", "sysemble-vm"))
+print(manifest.get("ref", ""))
 print(disk.get("sha256", ""))
 print(disk.get("size_bytes", ""))
 print(kernel.get("sha256", ""))
@@ -219,7 +221,7 @@ PY
 write_bundle_json() {
   python3 - \
     "$OUT_DIR/bundle.json.tmp" \
-    "$VM_VERSION" "$APP_MIN_VERSION" "$DISK_SIZE_BYTES" "$DISK_SHA256" \
+    "$VM_VERSION" "$VM_IMAGE_NAME" "$VM_IMAGE_REF" "$APP_MIN_VERSION" "$DISK_SIZE_BYTES" "$DISK_SHA256" \
     "$SYS_SHA256" "$SYS_SIZE" \
     "$ZST_SHA256" "$ZST_SIZE" \
     "$KERNEL_SHA256" "$KERNEL_SIZE" \
@@ -232,6 +234,8 @@ import sys
 (
     out_path,
     vm_version,
+    image_name,
+    image_ref,
     app_min_version,
     disk_size_bytes,
     disk_sha256,
@@ -252,6 +256,8 @@ import sys
 document = {
     "schema": 1,
     "vm_version": vm_version,
+    "image_name": image_name or "sysemble-vm",
+    "image_ref": image_ref or f"sysemble-vm:{vm_version}",
     "app_min_version": app_min_version,
 }
 if engine_ref:
@@ -427,6 +433,18 @@ if vm_version != manifest.get("version"):
         "vm_version does not match sysemble-vm.json version "
         f"({vm_version!r} != {manifest.get('version')!r})"
     )
+recorded_name = bundle.get("image_name")
+if recorded_name and recorded_name != manifest.get("name"):
+    fail(
+        "image_name does not match sysemble-vm.json name "
+        f"({recorded_name!r} != {manifest.get('name')!r})"
+    )
+recorded_ref = bundle.get("image_ref")
+if recorded_ref and recorded_ref != manifest.get("ref"):
+    fail(
+        "image_ref does not match sysemble-vm.json ref "
+        f"({recorded_ref!r} != {manifest.get('ref')!r})"
+    )
 
 files = bundle.get("files")
 if not isinstance(files, dict):
@@ -569,13 +587,17 @@ build_bundle() {
     die "failed to parse $IMAGE_DIR/$MANIFEST_NAME"
   VM_SCHEMA=$(printf '%s\n' "$manifest_info" | sed -n '1p')
   VM_VERSION=$(printf '%s\n' "$manifest_info" | sed -n '2p')
-  DISK_SHA256=$(printf '%s\n' "$manifest_info" | sed -n '3p')
-  DISK_SIZE_BYTES=$(printf '%s\n' "$manifest_info" | sed -n '4p')
-  KERNEL_SHA256=$(printf '%s\n' "$manifest_info" | sed -n '5p')
-  INITRD_SHA256=$(printf '%s\n' "$manifest_info" | sed -n '6p')
+  VM_IMAGE_NAME=$(printf '%s\n' "$manifest_info" | sed -n '3p')
+  VM_IMAGE_REF=$(printf '%s\n' "$manifest_info" | sed -n '4p')
+  DISK_SHA256=$(printf '%s\n' "$manifest_info" | sed -n '5p')
+  DISK_SIZE_BYTES=$(printf '%s\n' "$manifest_info" | sed -n '6p')
+  KERNEL_SHA256=$(printf '%s\n' "$manifest_info" | sed -n '7p')
+  INITRD_SHA256=$(printf '%s\n' "$manifest_info" | sed -n '8p')
 
   [ "$VM_SCHEMA" = "1" ] || die "unsupported VM manifest schema: $VM_SCHEMA"
   [ -n "$VM_VERSION" ] || die "VM manifest has no version"
+  [ -n "$VM_IMAGE_NAME" ] || VM_IMAGE_NAME="sysemble-vm"
+  [ -n "$VM_IMAGE_REF" ] || VM_IMAGE_REF="$VM_IMAGE_NAME:$VM_VERSION"
   printf '%s' "$DISK_SHA256" | grep -Eq '^[0-9a-f]{64}$' ||
     die "VM manifest disk.sha256 is missing or invalid"
   printf '%s' "$KERNEL_SHA256" | grep -Eq '^[0-9a-f]{64}$' ||

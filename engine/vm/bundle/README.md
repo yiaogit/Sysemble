@@ -26,12 +26,16 @@ engine/vm/bundle/
     initrd.img
     engine-image.tar          # amd64 OCI archive (~114 MiB)
     bundle.json               # frozen size/sha256/version manifest
-  dist/                       # generated; ignored
+  dist/                       # generated; ignored (the packager now defaults to
+                              # apps/desktop/dist)
     Sysemble.app/
       Contents/
         Info.plist
-        MacOS/sysemble                 # cargo release binary
+        MacOS/Sysemble                 # Tauri desktop release binary
+        Helpers/sysemble               # command-line release binary
         Helpers/sysemble-vm            # VZ helper + virtualization entitlement
+        Resources/sysemble-guest       # guest tool (target/guest/aarch64)
+        Resources/skills/sysemble/SKILL.md
         Resources/engine-vm/           # build/ payload, byte-for-byte
 ```
 
@@ -47,6 +51,10 @@ engine/vm/bundle/
   `.tools` directory (the layout used by this checkout).
 - A signed helper at `engine/vm/macos/.build/release/sysemble-vm` (build it
   with `bash engine/vm/macos/build.sh`).
+- `target/guest/aarch64/sysemble-guest` (build it with `bash tools/build-guest.sh`).
+- The entry skill at `skills/sysemble/SKILL.md`.
+- Release binaries: `cargo build --release -p sysemble-cli` and the desktop
+  crate (or pass `--build`).
 
 ## Build the bundle
 
@@ -128,33 +136,35 @@ bash engine/vm/bundle/package-macos.sh --build --out engine/vm/bundle/dist
 ```
 
 Defaults: `--bundle engine/vm/bundle/build`,
-`--out engine/vm/bundle/dist`,
+`--out apps/desktop/dist`,
 `--identity "$SYSEMBLE_CODESIGN_IDENTITY"` or `-` (ad-hoc).
 
 The script verifies the payload bundle, checks `app_min_version` against the
 app version (`0.0.1` from `apps/desktop/src-tauri/tauri.conf.json`), copies the
 cargo binary to `Contents/MacOS/sysemble`, writes `Info.plist`
-(`dev.sysemble.app`, `LSMinimumSystemVersion 13.0`,
+(`tech.sysemble.desktop`, `LSMinimumSystemVersion 14.0`,
 `NSHighResolutionCapable`), copies the payload to
 `Contents/Resources/engine-vm/`, and signs inside-out:
 
-1. `Contents/Helpers/sysemble-vm` with
+1. `Contents/Helpers/sysemble` (the command line)
+2. `Contents/Helpers/sysemble-vm` with
    `--entitlements engine/vm/macos/sysemble-vm.entitlements --options runtime --timestamp`
-2. `Sysemble.app` with `--options runtime --timestamp`
+3. `Sysemble.app` with `--options runtime --timestamp`
 
 `--deep` is never used for signing (only `codesign --verify --deep --strict`).
 Ad-hoc signing may reject `--timestamp` on some macOS releases; the script
 then retries once without it and prints the downgrade. A Developer ID identity
 is never silently downgraded.
 
-Measured app size: **431.9 MiB** (`du -sk`: 442,244 KiB = 452,857,856 B). Breakdown:
+Measured app size for the M1-13 image: **511.9 MiB** (`du -sk`). Breakdown:
 
 | Component | Size |
 |---|---:|
-| `Contents/Resources/engine-vm/` | 419.6 MiB payload |
-| `Contents/MacOS/sysemble` | 12,551,760 B (12.0 MiB) |
-| `Contents/Helpers/sysemble-vm` | 280,064 B (273.5 KiB) |
-| `Contents/_CodeSignature/CodeResources` | 3,939 B |
+| `Contents/Resources/engine-vm/` | 492.3 MiB payload |
+| `Contents/MacOS/Sysemble` | 16,051,184 B (15.3 MiB) |
+| `Contents/Helpers/sysemble` | 2,817,840 B (2.7 MiB) |
+| `Contents/Helpers/sysemble-vm` | 408,256 B (398.7 KiB) |
+| `Contents/Resources/sysemble-guest` | 1,183,920 B (1.1 MiB) |
 
 ## Verify the app
 
@@ -169,6 +179,8 @@ The verifier checks:
 - `Info.plist` executable/identifier/minimum-version/high-resolution keys
 - `Contents/Resources/engine-vm/` contains all six payload files and passes
   `build-bundle.sh --verify` (every recorded sha256/size)
+- the bundled command line prints the skill markers and `version`
+- the bundled helper's `probe --json` reports `supported=true, entitled=true`
 - main binary and helper are executable arm64 Mach-O files
 - app size is printed
 

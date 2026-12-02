@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Assemble, ad-hoc sign, and verify Sysemble.app on macOS (P1-e5c).
+# Assemble, ad-hoc sign, and verify the self-contained Sysemble.app (M1-13).
 #
-# This script deliberately does not use tauri-cli or its bundler. The P1-e5
-# app is a manual assembly of the already-built desktop binary plus the VM
-# helper and the engine-vm payload bundle:
+# The app layout is:
 #
 #   Sysemble.app/Contents/
 #     Info.plist
-#     MacOS/sysemble                  cargo release binary (copied as "sysemble")
-#     Helpers/sysemble-vm             VZ helper (virtualization entitlement)
-#     Resources/engine-vm/            everything from build-bundle.sh
+#     MacOS/Sysemble                 Tauri desktop binary (CFBundleExecutable)
+#     Helpers/sysemble               command line (release build)
+#     Helpers/sysemble-vm            VZ helper with the virtualization entitlement
+#     Resources/sysemble-guest       guest tool delivered into workspaces
+#     Resources/skills/sysemble/SKILL.md
+#     Resources/engine-vm/           bundle.json + kernel + initrd + disk.img.zst
+#                                    + sysemble-vm.json + engine-image.tar
 #
-# Nested code is signed inside-out: the helper first (with --options runtime,
-# --timestamp and the virtualization entitlement), then the app bundle. --deep
-# is never used for signing; it only appears in verification. Ad-hoc identity
-# ("-") is the default, so the app is not notarized and Gatekeeper blocks it on
-# other Macs until the user right-click Opens it or removes quarantine.
+# Nested code is signed inside-out: the CLI and the helper first (the helper
+# with the virtualization entitlement and hardened runtime), then the app
+# bundle. `--deep` is only used for verification, never for signing.
 #
 # Usage:
 #   bash engine/vm/bundle/package-macos.sh --build
-#   bash engine/vm/bundle/package-macos.sh --verify engine/vm/bundle/dist/Sysemble.app
+#   bash engine/vm/bundle/package-macos.sh --verify apps/desktop/dist/Sysemble.app
 #
 # Exit codes: 0 success, 1 packaging/verification failure, 2 usage error.
 set -euo pipefail
@@ -34,48 +34,49 @@ REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd -P)
 TAURI_DIR="$REPO_ROOT/apps/desktop/src-tauri"
 TAURI_CONF="$TAURI_DIR/tauri.conf.json"
 CARGO_TOML="$TAURI_DIR/Cargo.toml"
+DESKTOP_BINARY="$TAURI_DIR/target/release/sysemble-desktop"
+CLI_BINARY="$REPO_ROOT/target/release/sysemble"
 HELPER="$REPO_ROOT/engine/vm/macos/.build/release/sysemble-vm"
+GUEST="$REPO_ROOT/target/guest/aarch64/sysemble-guest"
 ENTITLEMENTS="$REPO_ROOT/engine/vm/macos/sysemble-vm.entitlements"
+SKILL="$REPO_ROOT/skills/sysemble/SKILL.md"
 BUNDLE_DIR="$SCRIPT_DIR/build"
-OUT_DIR="$SCRIPT_DIR/dist"
+OUT_DIR="$REPO_ROOT/apps/desktop/dist"
 IDENTITY="${SYSEMBLE_CODESIGN_IDENTITY:--}"
 DO_BUILD=0
 VERIFY_APP=""
 
 APP_NAME="Sysemble.app"
-APP_EXECUTABLE="sysemble"
+APP_EXECUTABLE="Sysemble"
+CLI_EXECUTABLE="sysemble"
 BUNDLE_IDENTIFIER="tech.sysemble.desktop"
-MIN_MACOS="13.0"
+MIN_MACOS="14.0"
 EXPECTED_BUNDLE_FILES="sysemble-vm.json disk.img.zst vmlinuz initrd.img engine-image.tar bundle.json"
 
 usage() {
   cat <<EOF
 Usage: bash engine/vm/bundle/package-macos.sh [options]
 
-Assemble Sysemble.app from the desktop release binary, the signed sysemble-vm
-helper, and the VM payload bundle produced by build-bundle.sh.
+Assemble Sysemble.app from the desktop + command-line release binaries, the
+signed sysemble-vm helper, sysemble-guest, the entry skill and the VM payload
+bundle produced by build-bundle.sh.
 
 Options:
   --bundle DIR           VM payload bundle (default: engine/vm/bundle/build)
-  --out DIR              output directory (default: engine/vm/bundle/dist)
+  --out DIR              output directory (default: apps/desktop/dist)
   --identity IDENTITY    codesign identity (default: \$SYSEMBLE_CODESIGN_IDENTITY
                          or "-" for ad-hoc)
-  --build                run cargo build --release for apps/desktop/src-tauri
+  --build                build the desktop and command-line release binaries
   --verify APP           verify an existing Sysemble.app instead of building
   -h, --help             show this help and exit 0
 
-Signing: the helper is signed first with
+Signing: the command line and helper are signed first; the helper receives
   --entitlements engine/vm/macos/sysemble-vm.entitlements
   --options runtime --timestamp
-then the app bundle is signed with --options runtime --timestamp. With the
-ad-hoc identity ("-") a rejected --timestamp is retried without it and the
-downgrade is reported. --deep is never used to sign; only to verify.
-
-The output is not notarized. A locally built app runs on this Mac; an app
-copied from another Mac needs right-click Open or
-  xattr -dr com.apple.quarantine Sysemble.app
-and will still be blocked by Gatekeeper until a Developer ID + notarization
-are available. See engine/vm/bundle/README.md.
+then the app bundle is signed. With the ad-hoc identity ("-") a rejected
+--timestamp is retried without it and the downgrade is reported. --deep is
+never used to sign; only to verify. The app is not notarized; a copied app is
+quarantined by Gatekeeper until the user right-click Opens it.
 
 Exit codes: 0 success, 1 failure, 2 usage error.
 EOF
@@ -120,18 +121,11 @@ human_size() {
   }'
 }
 
-# The repository builds its desktop crate in its own Cargo workspace. Keep the
-# toolchain self-contained when the caller has not exported CARGO_HOME/
-# RUSTUP_HOME (agents and CI use <repo>/.tools).
 ensure_cargo() {
   if command -v cargo >/dev/null 2>&1; then
     CARGO_BIN=$(command -v cargo)
     return
   fi
-
-  # This checkout normally lives inside a workspace whose shared toolchain is
-  # in <workspace>/.tools (the repo itself may also carry one). Prefer an
-  # explicitly configured CARGO_HOME first.
   for tools in "$REPO_ROOT/.tools" "$REPO_ROOT/../.tools"; do
     if [ -x "$tools/cargo/bin/cargo" ]; then
       tools=$(cd "$tools" && pwd -P)
@@ -146,61 +140,7 @@ ensure_cargo() {
       return
     fi
   done
-
-  if [ -n "${CARGO_HOME:-}" ] && [ -x "$CARGO_HOME/bin/cargo" ]; then
-    PATH="$CARGO_HOME/bin:$PATH"
-    export PATH
-    CARGO_BIN="$CARGO_HOME/bin/cargo"
-    note "using CARGO_HOME toolchain: $CARGO_BIN"
-    return
-  fi
-  if [ -n "${HOME:-}" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then
-    export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-    if [ -d "$HOME/.rustup" ]; then
-      export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-    fi
-    PATH="$CARGO_HOME/bin:$PATH"
-    export PATH
-    CARGO_BIN="$CARGO_HOME/bin/cargo"
-    note "using user toolchain: $CARGO_BIN"
-    return
-  fi
-
-  die "cargo not found; install the Rust toolchain or run with --build from a configured shell"
-}
-
-cargo_bin_name() {
-  package_name=$(
-    awk '
-      /^\[package\]/ { in_package = 1; next }
-      /^\[/ { in_package = 0 }
-      in_package && /^[[:space:]]*name[[:space:]]*=/ {
-        value = $0
-        sub(/^[^=]*=[[:space:]]*"/, "", value)
-        sub(/".*$/, "", value)
-        print value
-        exit
-      }
-    ' "$CARGO_TOML"
-  )
-  bin_name=$(
-    awk '
-      /^\[\[bin\]\]/ { in_bin = 1; next }
-      /^\[/ { in_bin = 0 }
-      in_bin && /^[[:space:]]*name[[:space:]]*=/ {
-        value = $0
-        sub(/^[^=]*=[[:space:]]*"/, "", value)
-        sub(/".*$/, "", value)
-        print value
-        exit
-      }
-    ' "$CARGO_TOML"
-  )
-  if [ -n "$bin_name" ]; then
-    printf '%s\n' "$bin_name"
-  else
-    printf '%s\n' "$package_name"
-  fi
+  die "cargo not found; run with --build from a configured shell"
 }
 
 app_version() {
@@ -289,9 +229,6 @@ write_info_plist() {
 EOF
 }
 
-# Sign one code object. Ad-hoc signing may reject --timestamp on some macOS
-# releases; in that case retry once without it and report the downgrade.
-# Developer ID identities never silently drop the timestamp.
 sign_code() {
   target=$1
   shift
@@ -312,15 +249,34 @@ sign_code() {
   die "codesign failed for $target with identity $IDENTITY"
 }
 
-build_app() {
+check_inputs() {
   [ -d "$BUNDLE_DIR" ] || die "bundle directory not found: $BUNDLE_DIR"
-  [ -f "$BUNDLE_DIR/bundle.json" ] ||
-    die "missing $BUNDLE_DIR/bundle.json; run build-bundle.sh first"
   for name in $EXPECTED_BUNDLE_FILES; do
     [ -f "$BUNDLE_DIR/$name" ] ||
-      die "bundle is incomplete: missing $BUNDLE_DIR/$name"
+      die "bundle is incomplete: missing $BUNDLE_DIR/$name (run build-bundle.sh)"
   done
+  [ -x "$DESKTOP_BINARY" ] ||
+    die "missing desktop binary: $DESKTOP_BINARY (run with --build)"
+  [ -x "$CLI_BINARY" ] ||
+    die "missing command line: $CLI_BINARY (run with --build, or cargo build --release -p sysemble-cli)"
+  [ -x "$HELPER" ] ||
+    die "missing helper: $HELPER (build it with engine/vm/macos/build.sh)"
+  [ -x "$GUEST" ] ||
+    die "missing guest tool: $GUEST (build it with tools/build-guest.sh)"
+  [ -f "$SKILL" ] || die "missing entry skill: $SKILL"
+  [ -f "$ENTITLEMENTS" ] || die "missing helper entitlements: $ENTITLEMENTS"
+}
 
+build_binaries() {
+  ensure_cargo
+  note "cargo build --release for the desktop app"
+  "$CARGO_BIN" build --release --manifest-path "$CARGO_TOML"
+  note "cargo build --release -p sysemble-cli"
+  "$CARGO_BIN" build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p sysemble-cli
+}
+
+build_app() {
+  check_inputs
   note "verifying source bundle: $BUNDLE_DIR"
   bash "$SCRIPT_DIR/build-bundle.sh" --verify "$BUNDLE_DIR"
 
@@ -328,7 +284,6 @@ build_app() {
   min_version=$(python3 - "$BUNDLE_DIR/bundle.json" <<'PY'
 import json
 import sys
-
 with open(sys.argv[1], "r", encoding="utf-8") as handle:
     print(json.load(handle).get("app_min_version", ""))
 PY
@@ -346,20 +301,9 @@ PY
   fi
 
   if [ "$DO_BUILD" -eq 1 ]; then
-    ensure_cargo
-    note "cargo build --release --manifest-path $CARGO_TOML"
-    "$CARGO_BIN" build --release --manifest-path "$CARGO_TOML"
+    build_binaries
   fi
-
-  CARGO_BIN_NAME=$(cargo_bin_name)
-  [ -n "$CARGO_BIN_NAME" ] || die "cannot determine cargo binary name from $CARGO_TOML"
-  MAIN_BINARY="$TAURI_DIR/target/release/$CARGO_BIN_NAME"
-  [ -x "$MAIN_BINARY" ] ||
-    die "missing desktop binary: $MAIN_BINARY (run with --build)"
-  [ -x "$HELPER" ] ||
-    die "missing helper: $HELPER (build it with engine/vm/macos/build.sh)"
-  [ -f "$ENTITLEMENTS" ] ||
-    die "missing helper entitlements: $ENTITLEMENTS"
+  check_inputs
 
   mkdir -p "$OUT_DIR"
   TMP_PARENT="$OUT_DIR/.package-tmp.$$"
@@ -370,30 +314,40 @@ PY
   rm -rf "$TMP_PARENT"
   mkdir -p "$TMP_DIR/Contents/MacOS" \
     "$TMP_DIR/Contents/Helpers" \
-    "$TMP_DIR/Contents/Resources/engine-vm"
+    "$TMP_DIR/Contents/Resources/engine-vm" \
+    "$TMP_DIR/Contents/Resources/skills/sysemble"
 
-  note "main binary: $MAIN_BINARY ($(basename "$CARGO_BIN_NAME") -> $APP_EXECUTABLE)"
-  cp -f "$MAIN_BINARY" "$TMP_DIR/Contents/MacOS/$APP_EXECUTABLE"
+  note "desktop: $DESKTOP_BINARY -> Contents/MacOS/$APP_EXECUTABLE"
+  cp -f "$DESKTOP_BINARY" "$TMP_DIR/Contents/MacOS/$APP_EXECUTABLE"
   chmod 755 "$TMP_DIR/Contents/MacOS/$APP_EXECUTABLE"
 
-  note "helper: $HELPER"
+  note "command line: $CLI_BINARY -> Contents/Helpers/$CLI_EXECUTABLE"
+  cp -f "$CLI_BINARY" "$TMP_DIR/Contents/Helpers/$CLI_EXECUTABLE"
+  chmod 755 "$TMP_DIR/Contents/Helpers/$CLI_EXECUTABLE"
+
+  note "helper: $HELPER -> Contents/Helpers/sysemble-vm"
   cp -f "$HELPER" "$TMP_DIR/Contents/Helpers/sysemble-vm"
   chmod 755 "$TMP_DIR/Contents/Helpers/sysemble-vm"
 
-  note "resources: $BUNDLE_DIR -> Contents/Resources/engine-vm"
+  note "guest tool: $GUEST -> Contents/Resources/sysemble-guest"
+  cp -f "$GUEST" "$TMP_DIR/Contents/Resources/sysemble-guest"
+  chmod 755 "$TMP_DIR/Contents/Resources/sysemble-guest"
+
+  note "entry skill: $SKILL -> Contents/Resources/skills/sysemble/SKILL.md"
+  cp -f "$SKILL" "$TMP_DIR/Contents/Resources/skills/sysemble/SKILL.md"
+
+  note "payload: $BUNDLE_DIR -> Contents/Resources/engine-vm"
   cp -p "$BUNDLE_DIR"/* "$TMP_DIR/Contents/Resources/engine-vm/"
   write_info_plist "$TMP_DIR/Contents/Info.plist" "$APP_VERSION"
 
-  # Resource forks / quarantine xattrs copied from build products would make
-  # the signature fail strict verification. They carry no data we need.
   if command -v xattr >/dev/null 2>&1; then
     xattr -cr "$TMP_DIR" 2>/dev/null || true
   fi
 
+  note "signing command line (identity: $IDENTITY)"
+  sign_code "$TMP_DIR/Contents/Helpers/$CLI_EXECUTABLE"
   note "signing helper (identity: $IDENTITY)"
-  sign_code "$TMP_DIR/Contents/Helpers/sysemble-vm" \
-    --entitlements "$ENTITLEMENTS"
-
+  sign_code "$TMP_DIR/Contents/Helpers/sysemble-vm" --entitlements "$ENTITLEMENTS"
   note "signing app bundle (identity: $IDENTITY)"
   sign_code "$TMP_DIR"
 
@@ -412,34 +366,51 @@ PY
   rm -rf "$TMP_PARENT"
   trap - EXIT
 
-  app_bytes=$(du -sk "$FINAL_APP" | awk '{print $1 * 1024}')
-  main_bytes=$(stat -f %z "$FINAL_APP/Contents/MacOS/$APP_EXECUTABLE" 2>/dev/null ||
-    stat -c %s "$FINAL_APP/Contents/MacOS/$APP_EXECUTABLE")
-  helper_bytes=$(stat -f %z "$FINAL_APP/Contents/Helpers/sysemble-vm" 2>/dev/null ||
-    stat -c %s "$FINAL_APP/Contents/Helpers/sysemble-vm")
+  report_app "$FINAL_APP" "$APP_VERSION"
+}
 
-  printf '\napp: %s\n' "$FINAL_APP"
-  printf '  version: %s (%s)\n' "$APP_VERSION" "$BUNDLE_IDENTIFIER"
-  printf '  %-32s %12s  (%s)\n' "Contents/MacOS/$APP_EXECUTABLE" "$main_bytes" "$(human_size "$main_bytes")"
-  printf '  %-32s %12s  (%s)\n' "Contents/Helpers/sysemble-vm" "$helper_bytes" "$(human_size "$helper_bytes")"
-  printf '  %-32s %12s  (%s)\n' "total (du -sk)" "$app_bytes" "$(human_size "$app_bytes")"
+report_app() {
+  app=$1
+  version=$2
+  app_bytes=$(du -sk "$app" | awk '{print $1 * 1024}')
+  printf '\napp: %s\n' "$app"
+  printf '  version: %s (%s, min macOS %s)\n' "$version" "$BUNDLE_IDENTIFIER" "$MIN_MACOS"
+  for component in \
+      "Contents/MacOS/$APP_EXECUTABLE" \
+      "Contents/Helpers/$CLI_EXECUTABLE" \
+      "Contents/Helpers/sysemble-vm" \
+      "Contents/Resources/sysemble-guest" \
+      "Contents/Resources/engine-vm/disk.img.zst"; do
+    path="$app/$component"
+    if [ -f "$path" ]; then
+      bytes=$(stat -f %z "$path" 2>/dev/null || stat -c %s "$path")
+      printf '  %-40s %12s  (%s)\n' "$component" "$bytes" "$(human_size "$bytes")"
+    fi
+  done
+  printf '  %-40s %12s  (%s)\n' "total (du -sk)" "$app_bytes" "$(human_size "$app_bytes")"
   printf '  identity: %s\n' "$IDENTITY"
   if [ "$IDENTITY" = "-" ]; then
     printf '  signing: ad-hoc; NOT notarized (Gatekeeper blocks other Macs)\n'
-  else
-    printf '  signing: %s; notarization is a separate step\n' "$IDENTITY"
   fi
-  printf '\nnext: bash engine/vm/bundle/package-macos.sh --verify %s\n' "$FINAL_APP"
+  printf '\nnext: bash engine/vm/bundle/package-macos.sh --verify %s\n' "$app"
 }
 
 verify_app() {
   app=$1
   [ -d "$app" ] || die "app bundle not found: $app"
   [ -f "$app/Contents/Info.plist" ] || die "missing $app/Contents/Info.plist"
-  [ -x "$app/Contents/MacOS/$APP_EXECUTABLE" ] ||
-    die "missing executable: $app/Contents/MacOS/$APP_EXECUTABLE"
-  [ -x "$app/Contents/Helpers/sysemble-vm" ] ||
-    die "missing executable: $app/Contents/Helpers/sysemble-vm"
+  for component in \
+      "Contents/MacOS/$APP_EXECUTABLE" \
+      "Contents/Helpers/$CLI_EXECUTABLE" \
+      "Contents/Helpers/sysemble-vm" \
+      "Contents/Resources/sysemble-guest" \
+      "Contents/Resources/skills/sysemble/SKILL.md"; do
+    [ -e "$app/$component" ] || die "missing $component"
+  done
+  [ -x "$app/Contents/MacOS/$APP_EXECUTABLE" ] || die "desktop binary is not executable"
+  [ -x "$app/Contents/Helpers/$CLI_EXECUTABLE" ] || die "command line is not executable"
+  [ -x "$app/Contents/Helpers/sysemble-vm" ] || die "helper is not executable"
+  [ -x "$app/Contents/Resources/sysemble-guest" ] || die "guest tool is not executable"
 
   executable=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist" 2>/dev/null || true)
   [ "$executable" = "$APP_EXECUTABLE" ] ||
@@ -450,30 +421,17 @@ verify_app() {
   minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist" 2>/dev/null || true)
   [ "$minimum" = "$MIN_MACOS" ] ||
     die "LSMinimumSystemVersion is '$minimum', expected '$MIN_MACOS'"
-  high_res=$(plutil -extract NSHighResolutionCapable raw "$app/Contents/Info.plist" 2>/dev/null || true)
-  [ "$high_res" = "true" ] ||
-    die "NSHighResolutionCapable is '$high_res', expected true"
-  if plutil -lint "$app/Contents/Info.plist" >/dev/null 2>&1; then
-    printf 'PASS Info.plist: %s %s (min macOS %s)\n' "$identifier" \
-      "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist" 2>/dev/null || echo '?')" "$minimum"
-  else
-    die "Info.plist is not a valid property list"
-  fi
+  plutil -lint "$app/Contents/Info.plist" >/dev/null || die "Info.plist is not valid"
 
   printf '\n== codesign --verify --deep --strict ==\n'
-  if ! codesign --verify --deep --strict --verbose=2 "$app"; then
+  codesign --verify --deep --strict --verbose=2 "$app" ||
     die "codesign verification failed for $app"
-  fi
   printf 'PASS codesign --verify --deep --strict\n'
-
-  printf '\n== codesign details ==\n'
-  codesign -dv --verbose=4 "$app" 2>&1 | sed -n '1,12p' || true
 
   printf '\n== helper entitlement ==\n'
   helper_entitlements=$(codesign -d --entitlements - "$app/Contents/Helpers/sysemble-vm" 2>&1 || true)
   case "$helper_entitlements" in
     *com.apple.security.virtualization*)
-      printf '%s\n' "$helper_entitlements" | sed -n '1,20p'
       printf 'PASS helper has com.apple.security.virtualization\n'
       ;;
     *)
@@ -482,41 +440,53 @@ verify_app() {
       ;;
   esac
 
-  printf '\n== bundle payload ==\n'
+  printf '\n== payload ==\n'
   resource_dir="$app/Contents/Resources/engine-vm"
-  [ -d "$resource_dir" ] || die "missing $resource_dir"
   for name in $EXPECTED_BUNDLE_FILES; do
     [ -f "$resource_dir/$name" ] || die "missing resource: engine-vm/$name"
   done
   bash "$SCRIPT_DIR/build-bundle.sh" --verify "$resource_dir"
 
-  printf '\n== binaries ==\n'
-  main_file=$(file "$app/Contents/MacOS/$APP_EXECUTABLE")
-  helper_file=$(file "$app/Contents/Helpers/sysemble-vm")
-  printf 'main:   %s\n' "$main_file"
-  printf 'helper: %s\n' "$helper_file"
-  case "$main_file" in
-    *Mach-O*) ;;
-    *) die "Contents/MacOS/$APP_EXECUTABLE is not a Mach-O executable" ;;
+  printf '\n== command line and helper ==\n'
+  cli_output=$("$app/Contents/Helpers/$CLI_EXECUTABLE" version 2>&1) ||
+    die "bundled command line cannot run"
+  # sed reads to EOF, so the writer never sees SIGPIPE under pipefail.
+  printf '%s\n' "$cli_output" | sed -n '1,2p'
+  skill_output=$("$app/Contents/Helpers/$CLI_EXECUTABLE" skill 2>&1) ||
+    die "bundled command line cannot print the skill guide"
+  first_line=$(printf '%s\n' "$skill_output" | head -n 1)
+  last_line=$(printf '%s\n' "$skill_output" | tail -n 1)
+  case "$first_line" in
+    "sysemble skill v"*) ;;
+    *) die "skill guide first line is '$first_line'" ;;
   esac
-  case "$helper_file" in
-    *Mach-O*) ;;
-    *) die "Contents/Helpers/sysemble-vm is not a Mach-O executable" ;;
-  esac
+  [ "$last_line" = "<!-- sysemble-skill-end -->" ] ||
+    die "skill guide last line is '$last_line'"
+  printf 'PASS skill guide markers\n'
 
-  printf '\n== Gatekeeper ==\n'
-  spctl_log="$TMP_DIR/spctl.$$.log"
-  mkdir -p "$TMP_DIR"
-  if spctl --assess --type execute --verbose=4 "$app" >"$spctl_log" 2>&1; then
-    printf 'PASS spctl --assess --type execute\n'
-  else
-    printf 'WARN spctl rejected the app (expected for ad-hoc / not notarized):\n'
-    sed 's/^/spctl: /' "$spctl_log" >&2
-  fi
+  probe=$("$app/Contents/Helpers/sysemble-vm" probe --json 2>&1) ||
+    die "bundled helper probe failed: $probe"
+  printf '%s\n' "$probe" >"$TMP_DIR/probe.json"
+  python3 - "$TMP_DIR/probe.json" <<'PY'
+import json
+import sys
+
+value = json.load(open(sys.argv[1], encoding="utf-8"))
+if value.get("supported") is not True:
+    raise SystemExit(f"supported is not true: {value!r}")
+if value.get("entitled") is not True:
+    raise SystemExit(f"entitled is not true: {value!r}")
+print(
+    "probe: supported=true entitled=true arch=%s macos=%s"
+    % (value.get("arch"), value.get("macos"))
+)
+PY
+  printf 'PASS helper probe: supported=true, entitled=true\n'
 
   app_bytes=$(du -sk "$app" | awk '{print $1 * 1024}')
+  payload_bytes=$(du -sk "$resource_dir" | awk '{print $1 * 1024}')
   printf '\napp: %s (%s)\n' "$app" "$(human_size "$app_bytes")"
-  printf 'payload: %s\n' "$(du -sh "$resource_dir" | awk '{print $1}')"
+  printf 'payload: %s (%s)\n' "$resource_dir" "$(human_size "$payload_bytes")"
   printf 'verify: OK\n'
 }
 

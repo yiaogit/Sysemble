@@ -18,6 +18,14 @@
 # guest is an SSH target, not a compiler box. Build mode (sysemble-vm-agent) is
 # unchanged.
 #
+# 0.4.0 (M1-3) adds the workstation-within-the-workstation tools: QEMU for
+# x86_64 and aarch64 (TCG, no GUI frontend), both UEFI firmware sets, qemu-utils
+# (qemu-img/qemu-nbd), the filesystem/partition tools and nftables/socat. The
+# manifest grows a `tools` section (QEMU versions + firmware paths) and the
+# `dev` section advertises runner mode and static addressing. The env bootstrap
+# learns the `net` control file (K6) and the `sysemble.runner=1` outbound rule
+# (K9); build mode is unchanged.
+#
 #   in-container-build.sh --out <dir> [--ref <name>] [--rootfs-dir <dir>]
 #
 # Why the rootfs is NOT built under --out (important on macOS):
@@ -58,12 +66,30 @@ DISK_LABEL="sysemble-engine"
 # (build-essential, rustc, cargo) are deliberately gone: M0-1 C2 forbids any
 # language toolchain in the base image. iproute2 (ip/ss), procps (pgrep) and
 # util-linux (mountpoint) are already in the frozen list above.
-GUEST_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs,podman,binfmt-support,file,openssh-server,git,sudo"
+#
+# 0.4.0 (M1-3): the guest is also a test-workstation. QEMU (x86_64 + aarch64,
+# TCG only, no GUI) and both UEFI firmware sets let it boot foreign systems;
+# qemu-utils gives qemu-img/qemu-nbd; the mkfs/partition tools let it read and
+# build disk images. `seabios` is a hard dependency of qemu-system-x86, so it
+# is not listed explicitly; mmdebstrap runs with Recommends disabled (the
+# explicit aptopt pins it), which keeps qemu-system-gui, X11/GTK/SDL and the
+# OpenGL/sPICE modules out of the image. `python3-minimal` is not added here:
+# it was already pulled in by the pre-existing mmdebstrap dependency in 0.3.0
+# and build mode continues to need mmdebstrap (M1-3 report notes this).
+GUEST_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs,podman,binfmt-support,file,openssh-server,git,sudo,qemu-system-x86,qemu-system-arm,qemu-utils,ovmf,qemu-efi-aarch64,dosfstools,mtools,xfsprogs,btrfs-progs,squashfs-tools,erofs-utils,gdisk,parted,fdisk,kpartx,nftables,iputils-ping,iputils-arping,socat"
 AGENT_UNIT="sysemble-vm-agent.service"
 BOOTSTRAP_UNIT="sysemble-bootstrap.service"
 BOOTSTRAP_SCRIPT="sysemble-bootstrap"
 SSH_SERVICE_DROPIN="ssh-service-sysemble.conf"
 WORKDIR_PROFILE="sysemble-workdir.sh"
+
+# 0.4.0 (M1-3) UEFI firmware shipped by ovmf and qemu-efi-aarch64. The paths are
+# resolved against the rootfs (first existing candidate wins) and recorded in
+# the manifest; resolve_firmware() fails the build when none exists.
+FIRMWARE_X86_CODE=""
+FIRMWARE_X86_VARS=""
+FIRMWARE_ARM_CODE=""
+FIRMWARE_ARM_VARS=""
 
 OUT=""
 REF=""
@@ -216,6 +242,45 @@ require_arm64() {
   esac
 }
 
+# pick_rootfs_file <candidate>... -- first candidate that exists in the rootfs.
+pick_rootfs_file() {
+  local candidate=""
+  for candidate in "$@"; do
+    if [ -f "$ROOTFS_DIR$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Resolve the four UEFI firmware files against the built rootfs. Debian trixie
+# ships OVMF_CODE_4M.fd/OVMF_VARS_4M.fd and AAVMF_CODE.no-secboot.fd/
+# AAVMF_VARS.fd; the older 2 MiB OVMF names and the qemu-efi-aarch64 paths are
+# kept as fallbacks so the build keeps working if the packaging moves again.
+resolve_firmware() {
+  FIRMWARE_X86_CODE=$(pick_rootfs_file \
+    /usr/share/OVMF/OVMF_CODE_4M.fd \
+    /usr/share/OVMF/OVMF_CODE.fd \
+    /usr/share/ovmf/OVMF.fd) ||
+    die "x86_64 UEFI firmware not found in the rootfs (ovmf is missing)"
+  FIRMWARE_X86_VARS=$(pick_rootfs_file \
+    /usr/share/OVMF/OVMF_VARS_4M.fd \
+    /usr/share/OVMF/OVMF_VARS.fd) ||
+    die "x86_64 UEFI variable store not found in the rootfs (ovmf is missing)"
+  FIRMWARE_ARM_CODE=$(pick_rootfs_file \
+    /usr/share/AAVMF/AAVMF_CODE.no-secboot.fd \
+    /usr/share/AAVMF/AAVMF_CODE.fd \
+    /usr/share/qemu-efi-aarch64/QEMU_EFI.fd) ||
+    die "aarch64 UEFI firmware not found in the rootfs (qemu-efi-aarch64 is missing)"
+  FIRMWARE_ARM_VARS=$(pick_rootfs_file \
+    /usr/share/AAVMF/AAVMF_VARS.fd \
+    /usr/share/qemu-efi-aarch64/QEMU_VARS.fd) ||
+    die "aarch64 UEFI variable store not found in the rootfs (qemu-efi-aarch64 is missing)"
+  log "firmware: x86_64=$FIRMWARE_X86_CODE + $FIRMWARE_X86_VARS"
+  log "firmware: aarch64=$FIRMWARE_ARM_CODE + $FIRMWARE_ARM_VARS"
+}
+
 install_build_deps() {
   export DEBIAN_FRONTEND=noninteractive
   log "installing build dependencies (mmdebstrap, e2fsprogs, systemd for systemctl --root)"
@@ -249,7 +314,12 @@ prepare_rootfs() {
   log "stage 1/5: mmdebstrap --variant=minbase --include=<guest list> trixie $ROOTFS_DIR"
   rm -rf "$ROOTFS_DIR" || die "cannot clear $ROOTFS_DIR"
   mkdir -p "$ROOTFS_DIR" || die "cannot create $ROOTFS_DIR"
-  if ! mmdebstrap --variant=minbase --include="$GUEST_INCLUDE" trixie "$ROOTFS_DIR"; then
+  # mmdebstrap does not install Recommends by default; pin it explicitly so a
+  # future default change cannot drag in qemu-system-gui/X11/GTK/SDL (0.4.0)
+  # or reintroduce python3-minimal through a new recommendation.
+  if ! mmdebstrap --variant=minbase \
+    --aptopt='Apt::Install-Recommends "false"' \
+    --include="$GUEST_INCLUDE" trixie "$ROOTFS_DIR"; then
     die "mmdebstrap failed to build the trixie arm64 rootfs"
   fi
   [ -f "$ROOTFS_DIR/etc/os-release" ] ||
@@ -368,6 +438,18 @@ disk_absent() {
   local value=""
   value=$(disk_stat "$1") || true
   [ -z "$value" ]
+}
+
+# True when <path> exists as a regular file or a symlink. Symlinks are accepted
+# because Debian installs some of the 0.4.0 tools through an alias
+# (e.g. /usr/sbin/mkfs.vfat).
+disk_present() {
+  local value=""
+  value=$(disk_stat "$1") || true
+  case "$value" in
+    *"Type:"*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # Read the image back through ext4 so the manifest describes a disk that really
@@ -526,6 +608,54 @@ verify_disk() {
     *"Mode:"*"0644"*) log "diskcheck: OK /etc/profile.d/$WORKDIR_PROFILE is 0644" ;;
     *) die "diskcheck failed: /etc/profile.d/$WORKDIR_PROFILE is not mode 0644" ;;
   esac
+
+  # ---- 0.4.0 (M1-3): QEMU, UEFI firmware and disk tooling ------------------
+  local tool_path=""
+  for tool_path in \
+    /usr/bin/qemu-system-x86_64 \
+    /usr/bin/qemu-system-aarch64 \
+    /usr/bin/qemu-img \
+    /usr/bin/qemu-nbd \
+    /usr/sbin/mkfs.vfat \
+    /usr/sbin/mkfs.xfs \
+    /usr/sbin/mkfs.btrfs \
+    /usr/bin/mkfs.erofs \
+    /usr/bin/unsquashfs \
+    /usr/sbin/sgdisk \
+    /usr/sbin/parted \
+    /usr/sbin/fdisk \
+    /usr/sbin/kpartx \
+    /usr/sbin/nft \
+    /usr/bin/socat \
+    /usr/bin/mcopy \
+    /usr/bin/ping \
+    /usr/bin/arping; do
+    if disk_present "$tool_path"; then
+      log "diskcheck: OK $tool_path (M1-3 tool set)"
+    else
+      die "diskcheck failed: $tool_path is missing from $OUT/disk.img (M1-3 tool set)"
+    fi
+  done
+
+  local firmware_path=""
+  for firmware_path in "$FIRMWARE_X86_CODE" "$FIRMWARE_X86_VARS" "$FIRMWARE_ARM_CODE" "$FIRMWARE_ARM_VARS"; do
+    if disk_present "$firmware_path"; then
+      log "diskcheck: OK $firmware_path (UEFI firmware)"
+    else
+      die "diskcheck failed: UEFI firmware file $firmware_path is missing from $OUT/disk.img"
+    fi
+  done
+
+  # No graphical QEMU frontend or X11/GTK/SDL stack may come in through
+  # Recommends (0.4.0: mmdebstrap runs with Recommends disabled). Inspect the
+  # guest dpkg database, not just the binaries.
+  local gui_packages=""
+  gui_packages=$(chroot "$ROOTFS_DIR" dpkg-query -W -f='${Package}\n' 2>/dev/null |
+    grep -E '^(qemu-system-gui|libgtk|libsdl|libx11|libxext|libxcb|libgl1|libegl|libglx|x11-common)' || true)
+  if [ -n "$gui_packages" ]; then
+    die "diskcheck failed: graphical/QEMU frontend packages leaked into the image: $(printf '%s' "$gui_packages" | tr '\n' ' ')"
+  fi
+  log "diskcheck: OK no qemu-system-gui/X11/GTK/SDL packages"
 }
 
 export_kernel() {
@@ -599,11 +729,27 @@ write_manifest() {
   local mmdebstrap_line=""
   local mmdebstrap_version=""
   local epoch=""
+  local qemu_x86_version=""
+  local qemu_arm_version=""
+  local qemu_img_version=""
 
   log "collecting manifest evidence"
   kernel_sha=$(sha256sum "$OUT/vmlinuz" | cut -d ' ' -f 1) || die "sha256sum vmlinuz failed"
   initrd_sha=$(sha256sum "$OUT/initrd.img" | cut -d ' ' -f 1) || die "sha256sum initrd.img failed"
   disk_sha=$(sha256sum "$OUT/disk.img" | cut -d ' ' -f 1) || die "sha256sum disk.img failed"
+
+  # 0.4.0 (M1-3): the QEMU versions and the firmware paths travel in the
+  # manifest so the host can show/probe the guest tool set without mounting the
+  # disk. Measure the binaries inside the rootfs, not the build host.
+  qemu_x86_version=$(chroot "$ROOTFS_DIR" qemu-system-x86_64 --version 2>/dev/null |
+    sed -n '1s/^QEMU emulator version \([^ ]*\).*/\1/p') || qemu_x86_version=""
+  qemu_arm_version=$(chroot "$ROOTFS_DIR" qemu-system-aarch64 --version 2>/dev/null |
+    sed -n '1s/^QEMU emulator version \([^ ]*\).*/\1/p') || qemu_arm_version=""
+  qemu_img_version=$(chroot "$ROOTFS_DIR" qemu-img --version 2>/dev/null |
+    sed -n '1s/^qemu-img version \([^ ]*\).*/\1/p') || qemu_img_version=""
+  [ -n "$qemu_x86_version" ] || die "cannot read the qemu-system-x86_64 version from the rootfs"
+  [ -n "$qemu_arm_version" ] || die "cannot read the qemu-system-aarch64 version from the rootfs"
+  [ -n "$qemu_img_version" ] || die "cannot read the qemu-img version from the rootfs"
 
   packages=$(chroot "$ROOTFS_DIR" dpkg-query -W | wc -l | tr -d '[:space:]') ||
     die "cannot count the guest dpkg packages"
@@ -630,7 +776,9 @@ write_manifest() {
 
   python3 - "$OUT" "$MANIFEST_NAME" "$VERSION" "$REF" "$KERNEL_RELEASE" \
     "$kernel_sha" "$initrd_sha" "$disk_sha" "$packages" "$mmdebstrap_version" \
-    "$epoch" <<'PY'
+    "$epoch" "$qemu_x86_version" "$qemu_arm_version" "$qemu_img_version" \
+    "$FIRMWARE_X86_CODE" "$FIRMWARE_X86_VARS" "$FIRMWARE_ARM_CODE" \
+    "$FIRMWARE_ARM_VARS" <<'PY'
 import datetime
 import json
 import os
@@ -638,7 +786,9 @@ import sys
 import tempfile
 
 (out, manifest_name, version, ref, kernel_release, kernel_sha, initrd_sha,
- disk_sha, packages, mmdebstrap_version, epoch) = sys.argv[1:12]
+ disk_sha, packages, mmdebstrap_version, epoch, qemu_x86_version,
+ qemu_arm_version, qemu_img_version, firmware_x86_code, firmware_x86_vars,
+ firmware_arm_code, firmware_arm_vars) = sys.argv[1:19]
 
 manifest_path = os.path.join(out, manifest_name)
 disk_size = os.path.getsize(os.path.join(out, "disk.img"))
@@ -687,6 +837,26 @@ manifest = {
         "control_tag": "sysemble-control",
         "ssh": {"port": 22, "user": "dev"},
         "sudo": True,
+        "runner": True,
+        "net_static": True,
+        "norepo": True,
+        "egress": True,
+        "rules_version": 2,
+    },
+    "tools": {
+        "qemu-system-x86_64": qemu_x86_version,
+        "qemu-system-aarch64": qemu_arm_version,
+        "qemu-img": qemu_img_version,
+        "firmware": {
+            "x86_64": {
+                "code": firmware_x86_code,
+                "vars": firmware_x86_vars,
+            },
+            "aarch64": {
+                "code": firmware_arm_code,
+                "vars": firmware_arm_vars,
+            },
+        },
     },
     "engine": {
         "image": "sysemble-engine:0.1.0",
@@ -721,6 +891,11 @@ print("vm-image:   disk=%s bytes, sha256=%s" % (disk_size, disk_sha[:12]))
 print("vm-image:   packages=%s mmdebstrap=%s" % (packages, mmdebstrap_version))
 print("vm-image:   guest.build_mode=engine-in-vm engine.image=sysemble-engine:0.1.0")
 print("vm-image:   dev.modes=env dev.bootstrap_unit=sysemble-bootstrap.service dev.sudo=true")
+print("vm-image:   dev.runner=true dev.net_static=true dev.norepo=true dev.egress=true dev.rules_version=2")
+print("vm-image:   tools.qemu-system-x86_64=%s tools.qemu-system-aarch64=%s tools.qemu-img=%s"
+      % (qemu_x86_version, qemu_arm_version, qemu_img_version))
+print("vm-image:   tools.firmware.x86_64=%s + %s" % (firmware_x86_code, firmware_x86_vars))
+print("vm-image:   tools.firmware.aarch64=%s + %s" % (firmware_arm_code, firmware_arm_vars))
 PY
   log "manifest written: $OUT/$MANIFEST_NAME"
 }
@@ -733,6 +908,7 @@ summary() {
   log "artifacts in $OUT:"
   ls -lh "$OUT/disk.img" "$OUT/vmlinuz" "$OUT/initrd.img" "$OUT/$MANIFEST_NAME" || true
   log "disk.img logical=$(stat -c %s "$OUT/disk.img") bytes allocated=$(( ${disk_allocated:-0} * 1024 )) bytes (sparse)"
+  log "tools: qemu-system-x86_64 qemu-system-aarch64 qemu-img qemu-nbd, x86_64 + aarch64 UEFI firmware"
   log "elapsed ${elapsed}s"
   printf 'VM-IMAGE: complete\n'
 }
@@ -744,6 +920,7 @@ main() {
   require_arm64
   install_build_deps
   prepare_rootfs
+  resolve_firmware
   copy_guest_files
   configure_guest
   build_disk

@@ -21,7 +21,9 @@
 # python3 (the container may not be usable afterwards).
 #
 # --verify re-checks an existing manifest: schema/name/version/arch, kernel
-# release, disk size, and the sha256 of kernel/initrd/disk against the files.
+# release, disk size, the sha256 of kernel/initrd/disk, the dev capability
+# section (including 0.4.1 runner/net_static/norepo/egress/rules_version) and the tools section (QEMU
+# versions + UEFI firmware paths).
 #
 # Requires bash 3.2+ (macOS /bin/bash, GitHub ubuntu-*-arm). No bash 4-only
 # constructs (no mapfile, no associative arrays, no ${x,,}).
@@ -84,10 +86,10 @@ usage_error() {
 }
 
 usage() {
-  local help_version="0.3.0"
+  local help_version="0.4.1"
   if [ -f "$VERSION_FILE" ]; then
     help_version=$(tr -d '[:space:]' <"$VERSION_FILE" 2>/dev/null || true)
-    [ -n "$help_version" ] || help_version="0.3.0"
+    [ -n "$help_version" ] || help_version="0.4.1"
   fi
   cat <<EOF
 Usage: engine/vm/image/build-image.sh [options]
@@ -490,6 +492,42 @@ if dev.get("sudo") is not True:
     fail("manifest dev.sudo must be true, got %r" % (dev.get("sudo"),))
 if "toolchain" in dev:
     fail("manifest dev must not contain dev.toolchain (M0-1 removed it)")
+# M1-3: the 0.4.0 image supports runner mode and static addressing.
+if dev.get("runner") is not True:
+    fail("manifest dev.runner must be true, got %r" % (dev.get("runner"),))
+if dev.get("net_static") is not True:
+    fail("manifest dev.net_static must be true, got %r" % (dev.get("net_static"),))
+if dev.get("norepo") is not True:
+    fail("manifest dev.norepo must be true, got %r" % (dev.get("norepo"),))
+if dev.get("egress") is not True:
+    fail("manifest dev.egress must be true, got %r" % (dev.get("egress"),))
+if dev.get("rules_version") != 2:
+    fail("manifest dev.rules_version must be 2, got %r" % (dev.get("rules_version"),))
+
+# M1-3: QEMU versions and UEFI firmware paths. The paths are guest paths; the
+# in-container diskcheck and the artifact tests prove the files exist.
+tools = manifest.get("tools")
+if not isinstance(tools, dict):
+    fail("manifest tools is not an object (0.4.0 must carry the QEMU/tools section)")
+for tool in ("qemu-system-x86_64", "qemu-system-aarch64", "qemu-img"):
+    value = tools.get(tool)
+    if not isinstance(value, str) or not value.strip():
+        fail("manifest tools.%s must be a non-empty version string, got %r"
+             % (tool, value))
+firmware = tools.get("firmware")
+if not isinstance(firmware, dict):
+    fail("manifest tools.firmware is not an object")
+firmware_paths = {}
+for arch in ("x86_64", "aarch64"):
+    entry = firmware.get(arch)
+    if not isinstance(entry, dict):
+        fail("manifest tools.firmware.%s is not an object" % arch)
+    for key in ("code", "vars"):
+        path = entry.get(key)
+        if not isinstance(path, str) or not path.startswith("/"):
+            fail("manifest tools.firmware.%s.%s must be an absolute guest path, got %r"
+                 % (arch, key, path))
+        firmware_paths["%s.%s" % (arch, key)] = path
 
 packages = manifest.get("packages")
 if not isinstance(packages, int) or isinstance(packages, bool) or packages <= 0:
@@ -508,6 +546,12 @@ print("verify: OK  guest.build_mode=%s engine.image=%s engine.archive=%s"
 print("verify: OK  dev.modes=%s dev.bootstrap_unit=%s dev.ssh.port=%d dev.ssh.user=%s dev.sudo=true"
       % (",".join(dev["modes"]), dev["bootstrap_unit"], dev_ssh["port"],
          dev_ssh["user"]))
+print("verify: OK  dev.runner=true dev.net_static=true dev.norepo=true dev.egress=true dev.rules_version=2")
+print("verify: OK  tools qemu-system-x86_64=%s qemu-system-aarch64=%s qemu-img=%s"
+      % (tools["qemu-system-x86_64"], tools["qemu-system-aarch64"],
+         tools["qemu-img"]))
+print("verify: OK  firmware x86_64=%s + %s" % (firmware_paths["x86_64.code"], firmware_paths["x86_64.vars"]))
+print("verify: OK  firmware aarch64=%s + %s" % (firmware_paths["aarch64.code"], firmware_paths["aarch64.vars"]))
 print("verify: OK  packages=%d mmdebstrap=%s" % (packages, manifest["mmdebstrap"]))
 print("verify: manifest valid: %s" % manifest_path)
 PY

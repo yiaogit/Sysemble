@@ -61,8 +61,35 @@ func fileSize(_ path: String) -> UInt64? {
     return size.uint64Value
 }
 
+/// Monotonic milliseconds. Durations in state.json (shutdown_ms) must not be
+/// affected by host wall-clock changes.
+func monotonicMillis() -> Int {
+    Int(DispatchTime.now().uptimeNanoseconds / 1_000_000)
+}
+
+/// Write bytes to a file descriptor, retrying short writes and EINTR and
+/// ignoring hard errors. A closed parent pipe (EPIPE) must never abort a helper
+/// that is in the middle of writing state.json for teardown; callers that need
+/// a closed pipe not to raise SIGPIPE install SIG_IGN first.
+func writeIgnoringErrors(_ data: Data, to fd: Int32) {
+    data.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        var offset = 0
+        while offset < raw.count {
+            let written = write(fd, base.advanced(by: offset), raw.count - offset)
+            if written > 0 {
+                offset += written
+            } else if written < 0 && errno == EINTR {
+                continue
+            } else {
+                return
+            }
+        }
+    }
+}
+
 func writeStderr(_ line: String) {
-    FileHandle.standardError.write(Data((line + "\n").utf8))
+    writeIgnoringErrors(Data((line + "\n").utf8), to: STDERR_FILENO)
 }
 
 /// Emit a deterministic JSON object on stdout. Sorted keys keep the output

@@ -7,9 +7,12 @@
 //   sysemble-vm run --image-dir <dir> --repo <dir> --out <dir> --plan <plan.json>
 //                   [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
 //                   [--timeout 1800] [--no-clone] [--json]
-//   sysemble-vm serve --image-dir <dir> --repo <dir> --state-dir <dir> --name <env>
+//   sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env>
+//                     [--repo <dir> | --no-repo]
 //                     [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
-//                     [--mac <addr>] [--json]
+//                     [--mac <addr>] [--mode env|runner]
+//                     [--extra-disk <path>[:ro]]... [--control-stdin]
+//                     [--shutdown-timeout 10] [--json]
 //
 // No third-party argument parser is used; unknown options, missing values, and
 // invalid numbers all exit 2 before any filesystem or VM work happens.
@@ -18,7 +21,7 @@ import Foundation
 
 enum CLI {
     static let usageText = """
-    sysemble-vm - macOS Virtualization.framework helper for Sysemble (P1-e3, P2-a2)
+    sysemble-vm - macOS Virtualization.framework helper for Sysemble (P1-e3, P2-a2, M1-K5)
 
     Usage:
       sysemble-vm probe [--json] [--image-dir <dir>]
@@ -26,9 +29,12 @@ enum CLI {
                     [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
                     [--timeout 1800] [--no-clone] [--rosetta] [--job <name>]
                     [--engine-image <tar>] [--dry-run] [--json]
-      sysemble-vm serve --image-dir <dir> --repo <dir> --state-dir <dir> --name <env>
+      sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env>
+                    [--repo <dir> [--repo-ro] | --no-repo]
                     [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
-                    [--mac <addr>] [--json]
+                    [--mac <addr>] [--mode env|runner] [--egress on|off]
+                    [--extra-disk <path>[:ro]]... [--control-stdin]
+                    [--shutdown-timeout 10] [--json]
       sysemble-vm --help
 
     probe:
@@ -59,30 +65,63 @@ enum CLI {
 
     serve:
       Boot (or reuse the cloned disk of) a long-running development environment
-      and keep this process in the foreground until SIGTERM/SIGINT.
+      and keep this process in the foreground until it is asked to stop.
       Device set: kernel cmdline = the frozen run cmdline + " sysemble.mode=env",
-      --repo shared read-write at /work (virtiofs tag "sysemble-repo"),
+      then the optional markers sysemble.repo=ro (--repo-ro),
+      sysemble.norepo=1 (--no-repo), sysemble.egress=off (--egress off) and
+      sysemble.runner=1 (--mode runner) in that fixed order. --repo is shared
+      at /work (virtiofs tag "sysemble-repo"), read-write by default and
+      read-only with --repo-ro (host-enforced);
       <state-dir>/control shared read-write at /run/sysemble (tag
       "sysemble-control"), VZ NAT networking, serial log at
       <state-dir>/logs/serial.log. No vsock, no SSH client, no port proxy.
       --mac <addr> sets the virtio-net MAC address (xx:xx:xx:xx:xx:xx); without
       it Virtualization.framework picks a random address. `env up` persists one
       per environment so the guest DHCP lease and IP stay stable.
+      --no-repo attaches no repository share, makes --repo optional, and
+      appends sysemble.norepo=1 to the kernel cmdline; --repo and --no-repo are
+      mutually exclusive, and --repo-ro cannot be combined with --no-repo.
+      --repo-ro requires --repo and shares the repository read-only at /work;
+      the guest cannot write there, while /run/sysemble stays writable. The
+      host-only marker sysemble.repo=ro tells the guest.
+      --mode env|runner selects the kernel marker. "runner" (K9) keeps
+      sysemble.mode=env and appends sysemble.runner=1 last.
+      --egress on|off (default on): "off" appends sysemble.egress=off so the
+      guest drops outbound traffic outside the host/subnet (K16). In runner
+      mode the stricter runner rules already apply: --egress is accepted but
+      the generic sysemble.egress=off marker is not added.
+      Serve cmdline order: the frozen run cmdline, sysemble.mode=env, then
+      [sysemble.repo=ro], [sysemble.norepo=1], [sysemble.egress=off],
+      [sysemble.runner=1].
+      --extra-disk <path>[:ro] may be repeated; the disks become /dev/vdb,
+      /dev/vdc, ... in the order given, and ":ro" attaches one read-only. The
+      path must name an existing regular file.
       Host inputs: <state-dir>/control/authorized_keys.
       Guest outputs (atomically renamed): ready, failed, ip.txt,
       host_ed25519.pub, bootstrap.log.
-      <state-dir>/state.json is written atomically with state running (ready),
-      stopped (signal or clean shutdown), failed (bootstrap/timeout), or crashed.
+      --control-stdin turns stdin into a JSON command channel (pause, resume,
+      stop, status) and stdout into one complete JSON object per line: replies
+      carry "cmd", lifecycle events carry "event" (ready, teardown). Reading a
+      closing stdin starts teardown. Without this flag stdin is not read.
+      Teardown (stdin EOF, `stop`, SIGTERM/SIGINT): resume if paused, request a
+      graceful guest shutdown, wait --shutdown-timeout seconds (default 10),
+      force stop, write state.json, exit 0.
+      <state-dir>/state.json is written atomically with the fixed fields state,
+      pid, boot_id, ready, paused, stop_reason, shutdown_graceful, shutdown_ms
+      (plus the M0 guest_ip/ssh_port/serial_log/started_at/error fields).
+      States: starting, running (ready), stopped (teardown), failed
+      (bootstrap/timeout), crashed (VM error).
       The disk is <state-dir>/vm-disk.img: APFS-cloned from the image on first
       serve and reused afterwards.
 
     Exit codes:
-      0   success (probe: always unless arguments are invalid; serve: SIGTERM/SIGINT)
+      0   success (probe: always unless arguments are invalid; serve: teardown,
+          control EOF/stop, SIGTERM/SIGINT)
       1   serve: guest bootstrap failed (`failed`), VM crash, or unexpected stop
       2   usage error
       3   image/path error
       4   VM start failure or protocol/ready timeout (run and serve)
-      130 interrupted by SIGINT before ready, 143 by SIGTERM before ready
+      130 interrupted by SIGINT before ready, 143 by SIGTERM before ready (run)
       n   the guest's exit code, read from <out>/.sysemble-vm/done (run)
     """
 
@@ -272,11 +311,15 @@ enum CLI {
     }
 
     /// `serve`: boot a long-running env VM. Parsing is identical in spirit to
-    /// `run`: unknown options, missing values, and invalid numbers exit 2 before
-    /// any path is touched.
+    /// `run`: unknown options, missing values, invalid numbers, and invalid
+    /// enum values exit 2 before any path is touched.
     private static func runServe(_ arguments: [String]) throws -> Int32 {
         var values: [String: String] = [:]
+        var extraDiskValues: [String] = []
         var json = false
+        var controlStdin = false
+        var noRepo = false
+        var repoReadOnly = false
 
         var index = 0
         while index < arguments.count {
@@ -290,14 +333,38 @@ enum CLI {
                 }
                 print(usageText)
                 return 0
-            case "--json":
+            case "--json", "--control-stdin", "--no-repo", "--repo-ro":
                 if inlineValue != nil {
-                    throw HelperError.usage("--json does not take a value")
+                    throw HelperError.usage("\(name) does not take a value")
                 }
-                json = true
+                switch name {
+                case "--json": json = true
+                case "--control-stdin": controlStdin = true
+                case "--repo-ro": repoReadOnly = true
+                default: noRepo = true
+                }
                 index += 1
+            case "--extra-disk":
+                if let inlineValue {
+                    guard !inlineValue.isEmpty else {
+                        throw HelperError.usage("--extra-disk requires a non-empty value")
+                    }
+                    extraDiskValues.append(inlineValue)
+                    index += 1
+                } else {
+                    guard index + 1 < arguments.count else {
+                        throw HelperError.usage("--extra-disk requires a value")
+                    }
+                    let value = arguments[index + 1]
+                    guard !value.isEmpty else {
+                        throw HelperError.usage("--extra-disk requires a non-empty value")
+                    }
+                    extraDiskValues.append(value)
+                    index += 2
+                }
             case "--image-dir", "--repo", "--state-dir", "--name",
-                 "--cpus", "--memory-mb", "--ready-timeout", "--mac":
+                 "--cpus", "--memory-mb", "--ready-timeout", "--mac",
+                 "--shutdown-timeout", "--mode", "--egress":
                 if let inlineValue {
                     guard !inlineValue.isEmpty else {
                         throw HelperError.usage("\(name) requires a non-empty value")
@@ -323,9 +390,21 @@ enum CLI {
             }
         }
 
-        for required in ["--image-dir", "--repo", "--state-dir", "--name"]
+        for required in ["--image-dir", "--state-dir", "--name"]
         where values[required] == nil {
             throw HelperError.usage("missing required option \(required)")
+        }
+        if noRepo && values["--repo"] != nil {
+            throw HelperError.usage("--repo and --no-repo are mutually exclusive")
+        }
+        if repoReadOnly && noRepo {
+            throw HelperError.usage("--repo-ro and --no-repo are mutually exclusive")
+        }
+        if repoReadOnly && values["--repo"] == nil {
+            throw HelperError.usage("--repo-ro requires --repo")
+        }
+        if !noRepo && values["--repo"] == nil {
+            throw HelperError.usage("missing required option --repo (or pass --no-repo)")
         }
 
         let envName = values["--name"]!
@@ -346,9 +425,29 @@ enum CLI {
             )
         }
 
+        let modeValue = values["--mode"] ?? ServeMode.env.rawValue
+        guard let mode = ServeMode(rawValue: modeValue) else {
+            throw HelperError.usage(
+                "--mode must be 'env' or 'runner', got '\(modeValue)'"
+            )
+        }
+
+        let egressValue = values["--egress"] ?? EgressMode.on.rawValue
+        guard let egress = EgressMode(rawValue: egressValue) else {
+            throw HelperError.usage(
+                "--egress must be 'on' or 'off', got '\(egressValue)'"
+            )
+        }
+
+        let extraDisks = try extraDiskValues.map { try parseExtraDisk($0) }
+        let repo = noRepo
+            ? nil
+            : URL(fileURLWithPath: absolutePath(values["--repo"]!))
+
         let options = ServeOptions(
             imageDir: URL(fileURLWithPath: absolutePath(values["--image-dir"]!)),
-            repo: URL(fileURLWithPath: absolutePath(values["--repo"]!)),
+            repo: repo,
+            repoReadOnly: repoReadOnly,
             stateDir: URL(fileURLWithPath: stateDir),
             name: envName,
             cpus: try positiveInt(values, "--cpus", default: 4),
@@ -357,12 +456,37 @@ enum CLI {
                 try positiveInt(values, "--ready-timeout", default: 180)
             ),
             mac: values["--mac"],
-            json: json
+            json: json,
+            controlStdin: controlStdin,
+            shutdownTimeout: TimeInterval(
+                try positiveInt(values, "--shutdown-timeout", default: 10)
+            ),
+            mode: mode,
+            egress: egress,
+            extraDisks: extraDisks
         )
         // Keep a strong reference for the whole run: VZ completion handlers
         // capture the runner weakly and must outlive this call.
         let runner = VMServeRunner(options: options)
         return runner.execute()
+    }
+
+    /// Parse one `--extra-disk <path>[:ro]`. Only an exact trailing `:ro` is a
+    /// mode marker; every other colon is part of the host path.
+    private static func parseExtraDisk(_ raw: String) throws -> ExtraDisk {
+        var path = raw
+        var readOnly = false
+        if path.hasSuffix(":ro") {
+            readOnly = true
+            path = String(path.dropLast(3))
+            guard !path.isEmpty else {
+                throw HelperError.usage("--extra-disk requires a path before ':ro'")
+            }
+        }
+        return ExtraDisk(
+            url: URL(fileURLWithPath: absolutePath(path)),
+            readOnly: readOnly
+        )
     }
 
     /// Six colon-separated two-digit hexadecimal groups.
