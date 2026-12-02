@@ -330,3 +330,23 @@
 - T 报的脚本问题：`engine/vm/bundle/package-macos.sh --verify` 末尾 `printf … | head -n 2` 在 pipefail 下偶发 Broken pipe。主脑已做一行机械修正（改为 `sed -n '1,2p'`，bash -n 通过）。
 - M1 的全部实现与验证到此完成，进入提交推送：已给 P 下发逐条命令（六个提交 → 干净 worktree 离线验证 → gh 账号确认 → 推送 main → 盯 CI），报告 target/reports/M1-push.md。
 - 推送后：新 C 会话做 M1 独立验收（docs/acceptance/M1.md）→ 向用户做 M1 汇报。
+
+### 2026-12-02 05:54 UTC —— M1 已提交并推送
+
+- P 的 M1-push：六个提交 eadf152（引擎）、4b4e169（API/运行时/guest/testhost）、517b6f8（CLI/env/skill/示例）、01b8894（桌面 App）、0c7e9e0（e2e/钩子/CI，含 .gitignore 加 __pycache__ 与 *.pyc）、99d6735（文档）。提交 E 前 P 因暂存区出现 .pyc 正确停下，主脑给了修正命令后继续。
+- 干净检出验证（git worktree，离线）：根工作区 fmt/clippy 通过、test 557 通过 / 2 忽略；桌面工作区 fmt/clippy 通过、test 135 通过 / 2 忽略。
+- `gh auth status` 活动账号 yiaogit。pre-push 钩子在真机上跑了完整套件并放行（只有 R45 一项 SKIP；钩子的设计是“有 SKIP 就不写通过记录，下次推送再跑”）。**推送成功：origin/main e203f68 → 99d6735。**推送后无 sysemble-vm 进程。
+- P 正在看 CI（12 个作业，含新增 macOS workspace）。Linux x86_64 并行测试与 macOS 作业是首次实跑。
+- 待办：CI 全绿 → 新 C 会话做 M1 独立验收 → 向用户做 M1 汇报。小改进（M2 开头做）：R45 的 SKIP 导致钩子每次推送都重跑真机 15 分钟——把 R45 自动化，或让钩子把“已登记的已知跳过”视为通过。
+- 本文件此后的改动是未提交的，随下一批提交入库。
+
+### 2026-12-02 06:17 UTC 追加（主脑）
+
+- **CI（run 46819388677，99d6735）：12 个作业 11 个通过**，含首次实跑的 macOS workspace。唯一失败：`Rust workspace`（ubuntu-latest x86_64，并行 cargo test）里 `sysemble-runtime` 的 `encoding_acceptance::exec_events_preserve_invalid_and_split_multibyte_bytes`：`left: 140000, right: 70000`（字节数恰好翻倍）。本机 macOS、本机 arm64 Linux 容器、CI 的 macOS 都通过。
+- 已派 R：M1-R15（hrun-mx5qg76g-3f30a2）查根因（产品在某种读取分块下重复发送/计数 vs 测试依赖 shell 方言），修复并补“所有切分点下拼回逐字节相等”的确定性测试；把容器验证改成贴近 CI 的 ubuntu:24.04 + rustup stable，并行整包连过 3 遍。git 只读。报告 target/reports/M1-R15.md。
+- R15 完成后：主脑给 P 确切命令追加提交（修复 + 本文件）并推送（钩子会再跑约 15 分钟真机）→ CI 全绿 → 新 C 会话做 M1 独立验收。
+
+### 2026-12-02 06:40 UTC 追加（主脑）
+
+- **M1-R15（R）完成并审阅通过**。根因：**测试命令的平台差异，不是运行时重复发送**——测试用 `awk 'printf "%c", 255'` 产生 0xff；Ubuntu 的 awk 是 gawk，CI 的 locale 是 C.UTF-8，gawk 把 255 按 UTF-8 编成两字节（C3 BF），所以是 140000。改为预写文件 + `cat`，断言未变；新增确定性测试 `exec::process::chunk_tests::every_split_point_preserves_bytes`（每个切分点与固定种子随机切分下拼回逐字节相等）。另有一处产品侧小改：`runner/mod.rs::write_helper_wrapper` 改为由子进程写可执行包装（避免多线程 fork 继承写句柄导致 ETXTBSY），内容与行为不变。验证：macOS 并行 558×2；**ubuntu:24.04 + rustup stable 容器**（贴近 CI，今后统一用它）并行 561×3；fmt/clippy 通过。amd64 模拟本机不可用。
+- 已给 P 确切命令：提交 R15 的三个文件 + 本文件 → 干净 worktree 验证 → 推送（钩子会在真机上跑完整套件，顺带验证 runner 包装的改动）→ 看 CI。**P 提交期间不写本文件。**
