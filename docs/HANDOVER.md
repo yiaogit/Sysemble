@@ -54,12 +54,12 @@
 
 - `crates/sysemble-core/src/{model,plan,validate}.rs`
 - `crates/sysemble-cli/src/{main,args,output}.rs`
-- `crates/sysemble-env/src/**`（M0 的 env 库：manager、exec、keys、state）
+- `crates/sysemble-env/src/**`（运行时共享库：envfile、image、network、keys、launcher、process、error）
 - `engine/vm/macos/**`（Swift helper：`probe`/`run`/`serve`）
 - `engine/vm/image/**`、`engine/vm/guest/**`（0.3.0 基础镜像与一次性引导）
 - `builders/debian/{build.sh,lib.sh}`（冻结契约，不要改）
 - `apps/desktop/src-tauri/src/**` + `apps/desktop/ui/**`（当前仍是构建向导）
-- `tools/e2e/env_real.sh`、`tools/hooks/**`（M0 的真机 E2E 和推送前钩子）
+- `tools/e2e/runtime_real.sh`、`tools/hooks/**`（运行时真机 E2E 和推送前钩子）
 - `tests/acceptance/run.sh`、`tools/validate.py`（验收与 schema）
 
 ## 3. 新定位（摘要）
@@ -83,7 +83,7 @@ Sysemble 是给 AI agent 用的 **Linux 系统开发工位和检验台**。agent
 | P1-e4 | 桌面 VM 后端：`kind=vm`、execute 走 helper、取消 | `acceptance/P1-e4.md` |
 | P1-e6a/b | Rosetta for Linux spike；engine-in-VM 真实构建 x86_64 qcow2 | `engine/vm/spikes/**`，ADR 0002 |
 | P1-e5 | VM v2（12 GiB、podman/binfmt/Rosetta）、桌面 x86_64、bundle、首启安装、ad-hoc `.app` | `acceptance/P1-e5.md`，`plan/P1-e5-workplan.md` |
-| **M0** | 契约冻结；0.3.0 瘦身镜像（781 MiB、223 包）；`env up/status/down`；真机 E2E；推送前钩子；README/roadmap/交接更新 | [P2-a 验收](acceptance/P2-a.md)、`env_real.sh` 16/16、`tools/hooks` 91 项、`tests/acceptance` 17/17 |
+| **M0** | 契约冻结；0.3.0 瘦身镜像（781 MiB、223 包）；`env up/status/down`；真机 E2E；推送前钩子；README/roadmap/交接更新 | [P2-a 验收](acceptance/P2-a.md)（历史）、`tools/hooks` 91 项、`tests/acceptance` 17/17；真机脚本已由 `runtime_real.sh` 取代 |
 
 M0 的提交以 `git log` 为准，本文件不抄提交号。
 
@@ -145,8 +145,8 @@ bash engine/vm/macos/tests/vm_test.sh
 "$CARGO_HOME/bin/cargo" run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > /tmp/plan.json
 bash engine/vm/macos/tests/vm_test.sh --boot --plan /tmp/plan.json
 
-# 真机端到端（Apple 芯片 macOS；需要 helper + 0.3.0 镜像）：16/16，61.4 秒
-bash tools/e2e/env_real.sh
+# 真机端到端（Apple 芯片 macOS；需要 helper + 基础镜像）
+bash tools/e2e/runtime_real.sh
 
 # 推送前钩子自身的测试：91 passed / 0 failed（临时仓库 + 假脚本，不启动 VM）
 bash tools/hooks/tests/pre_push_test.sh
@@ -217,7 +217,7 @@ chmod +x /tmp/ghapi.sh
 11. **磁盘/旧环境不自动 GC**：旧 env、安装版本、检查点会累积；M1-14 的 `gc` 处理。
 12. **virtiofs 不能按路径排除** `.git`/`target`/`node_modules`：目前整仓挂载靠工具配置规避；FUSE 不在 M1 范围。
 13. **Intel Mac 不支持 arm64 VZ**；没有实机、硬件直通或 HIL 验证；其他宿主没有验证。
-14. **部分底层单元测试主要用替身**；真实信号/进程行为由 `env_real.sh` 覆盖（PROGRESS 备忘）。
+14. **部分底层单元测试主要用替身**；真实信号/进程行为由 `runtime_real.sh` 覆盖（PROGRESS 备忘）。
 
 ## 10. 当前计划
 
@@ -249,7 +249,7 @@ chmod +x /tmp/ghapi.sh
 1. `cd` 仓库；`git log -1`；`git status` 确认 M0 提交后干净。
 2. 按 §2 顺序读 0004 §0 → 0005 → M-task-plan → M1-contract → PROGRESS → P2-a 验收 → 评审报告。
 3. 确认 `../.tools` 工具链可用；`bash tools/hooks/install.sh` 安装推送前钩子（或确认已装）；`git config --get core.hooksPath` 应为空。
-4. 跑 §7 的根测试（178）、桌面（93 + 2 ignored）、验收（17/17）、VM 镜像（294/373）、helper（77）、`env_real.sh`（16/16）、钩子（91）。
+4. 跑 §7 的根测试、桌面测试、验收、VM 镜像与 helper 测试、`runtime_real.sh`、钩子测试；具体数字以对应报告的当前值为准。
 5. 看一次 CI 的 11 个 job；不要只看绿灯，下载 artifact 抽核对 sha256/日志。
 6. 读 M1-contract K1–K12；按 M-task-plan §5.2 起草 M1 第一波任务书（R/H/A 三条）。
 7. 每条任务书写清：目标、可写目录、验收、测试、不做什么；先契约后任务书。
@@ -310,7 +310,7 @@ chmod +x /tmp/ghapi.sh
 | 最近验收 | `docs/acceptance/P2-a.md`（M0）；历史：`P1-e5.md`、`P1-e2a/b.md`、`P1-e3/e4`、`P0*` |
 | 评审 | `docs/reviews/2026-11-30-opus-architecture-review.md` |
 | 历史定位/计划 | `docs/design/0003-positioning.md`、`docs/plan/P2-env-workplan.md`、`docs/plan/P1-*-workplan.md` |
-| 真机 E2E / 钩子 | `tools/e2e/env_real.sh`、`tools/hooks/{pre-push,install.sh}`、`tools/hooks/tests/pre_push_test.sh` |
+| 真机 E2E / 钩子 | `tools/e2e/runtime_real.sh`、`tools/hooks/{pre-push,install.sh}`、`tools/hooks/tests/pre_push_test.sh` |
 | VM | `engine/vm/{image,guest,macos,bundle,spikes}/**` |
 | 桌面 | `apps/desktop/src-tauri/src/**`、`apps/desktop/ui/**` |
 | 构建器 | `builders/debian/**`（冻结） |

@@ -16,7 +16,7 @@
 | 从 spec 构建 x86_64 Debian 磁盘镜像（GPT/ESP/GRUB/UEFI，qcow2 或 raw），在 QEMU 里做启动断言；CI 验的是 minimal 与 XFCE 桌面。 | Linux CI（需要 root、mmdebstrap、QEMU/OVMF） | [builders/debian/build.sh](builders/debian/build.sh)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`boot-smoke`、`desktop-smoke`）、[docs/acceptance/P0-b.md](docs/acceptance/P0-b.md)、[P0-c.md](docs/acceptance/P0-c.md)、[P0-d1.md](docs/acceptance/P0-d1.md) |
 | 构建 x86_64 live ISO，在 QEMU 里从光盘启动并断言。 | Linux CI（同上） | [.github/workflows/ci.yml](.github/workflows/ci.yml)（`live-smoke`）、[docs/acceptance/P0-d2.md](docs/acceptance/P0-d2.md) |
 | 构建 x86_64 无头安装器（live ISO → 空白磁盘 → 从磁盘启动）；另有 TUI 安装器冒烟（有已知超时抖动）。 | Linux CI（同上） | [.github/workflows/ci.yml](.github/workflows/ci.yml)（`install-smoke`、`tui-install-smoke`）、[docs/acceptance/P0-d3.md](docs/acceptance/P0-d3.md) |
-| `sysemble env up/status/down`：创建、查询、停止一台可 SSH 进入的 Linux 工位；同一时间只支持一台工位（验收实测两台并存会抢同一个地址）；真实启动依赖开发机上的 helper 与镜像。仅在开发树里可用，尚未打进 App。 | Apple 芯片 macOS（Virtualization.framework） | [docs/acceptance/P2-a.md](docs/acceptance/P2-a.md)（独立验收记录）、[tools/e2e/env_real.sh](tools/e2e/env_real.sh)（真实虚拟机端到端脚本，只在 Apple 芯片的开发机上经推送前钩子运行，不在 CI 里运行）、[crates/sysemble-cli/tests/cli.rs](crates/sysemble-cli/tests/cli.rs)、[crates/sysemble-env/src/manager.rs](crates/sysemble-env/src/manager.rs)、[engine/vm/macos/tests/vm_test.sh](engine/vm/macos/tests/vm_test.sh)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`vm-image` 的 `--smoke`；CI 里只有容器内的引导冒烟，不启动虚拟机） |
+| `sysemble env up/status/down`：经 macOS App 的运行时创建、查询、停止可 SSH 进入的 Linux 工位；支持仓库 rw/ro/none、按会话选择工位、任务、检查点/恢复/重置和用户接管；工位数量与内存受运行时预算限制。 | Apple 芯片 macOS（Virtualization.framework） | [tools/e2e/runtime_real.sh](tools/e2e/runtime_real.sh)（真实 helper/镜像/SSH 端到端脚本，由推送前钩子在 Apple 芯片机上运行）、[crates/sysemble-runtime/tests/](crates/sysemble-runtime/tests/)、[crates/sysemble-cli/tests/runtime_cli.rs](crates/sysemble-cli/tests/runtime_cli.rs)、[engine/vm/macos/tests/vm_test.sh](engine/vm/macos/tests/vm_test.sh) |
 | 桌面 App：构建向导——读入 spec、validate/plan、启动/取消构建、看日志、探测引擎并做首启安装。打出的 `.app` 依赖本机源码树，不能直接拿到别的机器上用。 | macOS（Apple 芯片开发机；其他机器未验证） | [apps/desktop/src-tauri/tests/](apps/desktop/src-tauri/tests/)、[.github/workflows/ci.yml](.github/workflows/ci.yml)（`desktop-check`）、[docs/acceptance/P1-a.md](docs/acceptance/P1-a.md)、[P1-e4.md](docs/acceptance/P1-e4.md)、[P1-e5.md](docs/acceptance/P1-e5.md) |
 
 ## 已知限制
@@ -26,8 +26,8 @@
 - **没有正式签名。** `.app` 与 helper 是 ad-hoc 签名，没有 Developer ID，未公证；其他 Mac 上需要手动解除隔离。（[P1-e5 验收](docs/acceptance/P1-e5.md)）
 - **只在虚拟环境里验证过。** Debian 产物在 QEMU 中启动，工位在 Virtualization.framework 中运行；没有实机、硬件直通或 HIL 验证。（[P0-b 验收](docs/acceptance/P0-b.md)、[P1-e5 验收](docs/acceptance/P1-e5.md)）
 - **工位是独立虚拟机，但不构成对恶意代码的隔离保证。** 仓库默认以读写方式挂载，工位内的操作可以改仓库。（[ADR 0004 §9](docs/design/0004-architecture-baseline.md)）
-- **同一时间只能有一台工位。** 两台并存时两个 guest 会拿到同一个地址（`192.168.64.9`），第二台 `up` 失败，随后第一台也 TCP 不可达；计划在 M1 由运行时统一分配地址。（[P2-a 验收 H18](docs/acceptance/P2-a.md)）
-- **guest 新建文件的属组没有正确映射。** guest 在 `/work` 里新建的文件回到宿主后，属主（uid）正确，但属组不是用户的主组，gid 丢失。（[P2-a 验收 非阻塞问题 3](docs/acceptance/P2-a.md)）
+- **工位受数量/内存预算限制。** 超出预算的 `env up` 报 `SYSEMBLE_BUDGET_EXCEEDED`，不会静默超卖。
+- **`/work` 新建文件的属组按宿主目录继承。** macOS 上 guest 新建文件回到宿主后，属主是宿主用户、属组等于仓库目录的属组；这是当前预期行为。
 
 ## 快速开始
 

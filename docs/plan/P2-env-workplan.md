@@ -1,3 +1,5 @@
+> 历史记录：其中的直连命令与环境变量已被 M1 的运行时取代。
+
 # P2 工作分解：Linux 开发环境供给（env up / exec / ports / reset / evidence）
 
 > **历史记录（2026-12-01）：** P2-a 的契约已由 [`M0-contract.md`](M0-contract.md) 修订；P2-b 及以后的部分已被 [`M-task-plan.md`](M-task-plan.md) 取代。本文保留作历史记录。
