@@ -16,7 +16,7 @@ use sysemble_api::{
     JobStatusResult, JobSummary, JobWaitResult,
 };
 
-use crate::exec::{Executor, UnitSpec, WorkspaceAccess};
+use crate::exec::{Executor, UnitResult, UnitSpec, WorkspaceAccess};
 use crate::oplog::now_timestamp;
 use crate::supervisor::write_json_atomic;
 use crate::supervisor::{access_for, Supervisor};
@@ -24,6 +24,22 @@ use crate::supervisor::{access_for, Supervisor};
 use log::CapturedLogs;
 
 pub use log::CappedLog;
+
+fn finish_with_unit_result(manager: &JobManager, job: &str, result: UnitResult) {
+    let success = result.exit_code == 0;
+    manager.update(job, |record| {
+        record.state = if success { "succeeded" } else { "failed" }.to_string();
+        record.exit_code = Some(result.exit_code);
+        record.finished_at = result.finished_at.clone().or_else(|| Some(now_timestamp()));
+        if !success {
+            record.error = Some(ErrorBody::new(
+                ErrorCode::SysembleInternal,
+                format!("command exited with status {}", result.exit_code),
+            ));
+        }
+    });
+    manager.awake.leave();
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobRecord {
@@ -608,19 +624,7 @@ impl JobManager {
             }
         };
         if let Some(result) = unit_result {
-            let success = result.exit_code == 0;
-            self.update(job, |record| {
-                record.state = if success { "succeeded" } else { "failed" }.to_string();
-                record.exit_code = Some(result.exit_code);
-                record.finished_at = result.finished_at.clone().or_else(|| Some(now_timestamp()));
-                if !success {
-                    record.error = Some(ErrorBody::new(
-                        ErrorCode::SysembleInternal,
-                        format!("command exited with status {}", result.exit_code),
-                    ));
-                }
-            });
-            self.awake.leave();
+            finish_with_unit_result(self, job, result);
             return Ok(());
         }
         let status = match self
@@ -632,6 +636,23 @@ impl JobManager {
             Err(_) => return Ok(()),
         };
         if status.running {
+            return Ok(());
+        }
+        // The first read happened before the unit was observed as stopped.
+        // Read the durable file once more now that the unit has definitely
+        // ended; this closes the race where the wrapper writes the result
+        // between the two remote calls.
+        let confirmed = if result_path.is_empty() {
+            None
+        } else {
+            match self.executor.unit_result(&access, result_path) {
+                Ok(result) => result,
+                // A failed confirmation read is not evidence of absence.
+                Err(_) => return Ok(()),
+            }
+        };
+        if let Some(result) = confirmed {
+            finish_with_unit_result(self, job, result);
             return Ok(());
         }
         if let Some(exit_code) = status.exit_code {

@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -386,6 +386,7 @@ pub struct ScriptedExecutor {
     pub inspect_output: Mutex<Option<String>>,
     pub unit_statuses: Mutex<BTreeMap<String, UnitStatus>>,
     pub unit_results: Mutex<BTreeMap<String, UnitResult>>,
+    pub unit_result_sequence: Mutex<VecDeque<Result<Option<UnitResult>, ExecError>>>,
     pub fail_unit_status: std::sync::atomic::AtomicBool,
     pub fail_connect: std::sync::atomic::AtomicBool,
     pub connect_failures_remaining: std::sync::atomic::AtomicUsize,
@@ -398,6 +399,7 @@ impl ScriptedExecutor {
             inspect_output: Mutex::new(None),
             unit_statuses: Mutex::new(BTreeMap::new()),
             unit_results: Mutex::new(BTreeMap::new()),
+            unit_result_sequence: Mutex::new(VecDeque::new()),
             fail_unit_status: std::sync::atomic::AtomicBool::new(false),
             fail_connect: std::sync::atomic::AtomicBool::new(false),
             connect_failures_remaining: std::sync::atomic::AtomicUsize::new(0),
@@ -482,6 +484,14 @@ impl Executor for ScriptedExecutor {
         _access: &WorkspaceAccess,
         path: &str,
     ) -> Result<Option<UnitResult>, ExecError> {
+        if let Some(item) = self
+            .unit_result_sequence
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pop_front()
+        {
+            return item;
+        }
         Ok(self
             .unit_results
             .lock()

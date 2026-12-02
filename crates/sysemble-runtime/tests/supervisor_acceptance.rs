@@ -1403,3 +1403,293 @@ fn command_and_idempotent_up_are_busy_while_helper_status_is_delayed() {
         .unwrap();
     assert_eq!(error_code(&blocked), "SYSEMBLE_BUSY", "{blocked}");
 }
+
+#[test]
+fn up_start_window_mutations_get_busy_not_not_found() {
+    let fixture = Fixture::new("up-window-busy");
+    let mut config = fixture.config();
+    config.up_test_pause = Some(Duration::from_secs(5));
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    let up = client.call(
+        "env.up",
+        json!({"name":"dev","repo":fixture.repo.display().to_string()}),
+    );
+    let job = up["result"]["job"].as_str().unwrap().to_string();
+    // Read-only queries keep their pre-existing behavior in this window: no
+    // record exists yet, so they report NOT_FOUND (unlike helper-unresponsive
+    // queries, which answer from the record).
+    let status = client.call("env.status", json!({"env":"dev"}));
+    assert_eq!(error_code(&status), "SYSEMBLE_NOT_FOUND", "{status}");
+    let list = client.call("env.list", json!({}));
+    assert_eq!(list["result"]["envs"], json!([]), "{list}");
+    for method in ["env.checkpoints", "env.inspect"] {
+        let response = client.call(method, json!({"env":"dev"}));
+        assert_eq!(
+            error_code(&response),
+            "SYSEMBLE_NOT_FOUND",
+            "{method}: {response}"
+        );
+    }
+    for (method, params) in [
+        ("env.down", json!({"env":"dev"})),
+        ("env.rm", json!({"env":"dev"})),
+        ("env.exec", json!({"env":"dev","argv":["true"]})),
+        ("env.run", json!({"env":"dev","script":"true"})),
+        (
+            "env.up",
+            json!({"name":"dev","repo":fixture.repo.display().to_string()}),
+        ),
+        ("env.restore", json!({"env":"dev","checkpoint":"c1"})),
+        ("env.reset", json!({"env":"dev"})),
+        ("env.checkpoint", json!({"env":"dev"})),
+        ("env.diff", json!({"env":"dev"})),
+        ("env.takeover", json!({"env":"dev"})),
+        ("env.handback", json!({"env":"dev"})),
+    ] {
+        let response = if method == "env.exec" {
+            exec_frames(&client, json!(["true"]), json!({"env":"dev"}))
+                .last()
+                .cloned()
+                .unwrap()
+        } else {
+            client.call(method, params)
+        };
+        assert_eq!(
+            error_code(&response),
+            "SYSEMBLE_BUSY",
+            "{method}: {response}"
+        );
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(message.contains(&job), "{method}: {message}");
+        assert!(
+            message.contains(&format!("sysemble job cancel {job}")),
+            "{method}: {message}"
+        );
+    }
+    let finish = client.call("env.finish", json!({}));
+    let outcome = finish["result"]["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|outcome| outcome["env"] == "dev")
+        .expect("finish must include the starting workspace");
+    assert_eq!(outcome["action"], "skipped", "{finish}");
+    let finish_error = outcome["error"].as_str().unwrap();
+    assert!(finish_error.contains(&job), "{finish_error}");
+    assert!(
+        finish_error.contains(&format!("sysemble job cancel {job}")),
+        "{finish_error}"
+    );
+    let never = client.call("env.down", json!({"env":"never-created"}));
+    assert_eq!(error_code(&never), "SYSEMBLE_NOT_FOUND", "{never}");
+    client.call("job.cancel", json!({"job":job}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let mut final_state = String::new();
+    while std::time::Instant::now() < deadline {
+        let status = client.call("job.status", json!({"job":job}));
+        final_state = status["result"]["state"].as_str().unwrap_or("").to_string();
+        if matches!(
+            final_state.as_str(),
+            "cancelled" | "failed" | "succeeded" | "interrupted"
+        ) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(final_state, "cancelled", "job {job} did not cancel");
+    // K16 keeps a failed creation record, so cancellation may leave a
+    // stopped/failed record rather than an unknown name. Wait for the worker
+    // to release the reservation, then accept either contractual outcome.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let after = loop {
+        let response = client.call("env.down", json!({"env":"dev"}));
+        if error_code(&response) != "SYSEMBLE_BUSY" || std::time::Instant::now() >= deadline {
+            break response;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        error_code(&after) == "SYSEMBLE_NOT_FOUND" || after["result"]["state"] == "stopped",
+        "{after}"
+    );
+}
+
+#[test]
+fn up_failure_before_record_removes_pending_name() {
+    let fixture = Fixture::new("up-fail-before-record");
+    let mut config = fixture.config();
+    config.up_test_fail_before_record = true;
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    let up = client.call(
+        "env.up",
+        json!({"name":"dev","repo":fixture.repo.display().to_string()}),
+    );
+    let job = up["result"]["job"].as_str().unwrap().to_string();
+    let failed = client.wait_job(&job, 15);
+    assert_eq!(failed["result"]["state"], "failed", "{failed}");
+    let down = client.call("env.down", json!({"env":"dev"}));
+    assert_eq!(error_code(&down), "SYSEMBLE_NOT_FOUND", "{down}");
+    // Omitted-name resolution must no longer consider `dev` a candidate.
+    let omitted = client.call("env.down", json!({}));
+    assert_eq!(
+        error_code(&omitted),
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "{omitted}"
+    );
+}
+
+#[test]
+fn up_panic_before_record_removes_pending_name() {
+    let fixture = Fixture::new("up-panic-before-record");
+    let mut config = fixture.config();
+    config.up_test_panic_before_record = true;
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    let up = client.call(
+        "env.up",
+        json!({"name":"dev","repo":fixture.repo.display().to_string()}),
+    );
+    assert!(up.get("error").is_none(), "{up}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let omitted = loop {
+        let response = client.call("env.down", json!({}));
+        if error_code(&response) == "SYSEMBLE_INVALID_ARGUMENT"
+            || std::time::Instant::now() >= deadline
+        {
+            break response;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        error_code(&omitted),
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "pending name leaked after panic: {omitted}"
+    );
+    let down = client.call("env.down", json!({"env":"dev"}));
+    assert_eq!(error_code(&down), "SYSEMBLE_NOT_FOUND", "{down}");
+}
+
+#[test]
+fn refresh_reads_result_again_after_the_unit_is_seen_stopped() {
+    use sysemble_runtime::exec::UnitResult;
+    for (exit_code, expected_state) in [(0, "succeeded"), (7, "failed")] {
+        let fixture = Fixture::new(&format!("result-race-{exit_code}"));
+        let scripted = Arc::new(ScriptedExecutor::new());
+        let mut config = fixture.config();
+        config.executor = scripted.clone();
+        let runtime = fixture.start_with(config, true, false, None);
+        let client = Client::new(runtime.socket_path());
+        client.up("dev", &fixture.repo, json!({}));
+        let detach = client.call(
+            "env.exec",
+            json!({"env":"dev","argv":["sh","-c","sleep 30"],"detach":true}),
+        );
+        let job = detach["result"]["job"].as_str().unwrap().to_string();
+        let unit = format!("sysemble-job-{job}");
+        scripted.unit_statuses.lock().unwrap().insert(
+            unit,
+            sysemble_runtime::exec::UnitStatus {
+                state: "gone".to_string(),
+                running: false,
+                exit_code: None,
+                result: "success".to_string(),
+            },
+        );
+        {
+            let mut sequence = scripted.unit_result_sequence.lock().unwrap();
+            sequence.push_back(Ok(None));
+            sequence.push_back(Ok(Some(UnitResult {
+                exit_code,
+                finished_at: Some("2026-12-02T00:00:00Z".to_string()),
+            })));
+        }
+        let status = client.call("job.status", json!({"job":job}));
+        assert_eq!(status["result"]["state"], expected_state, "{status}");
+        assert_eq!(status["result"]["exit_code"], exit_code, "{status}");
+        assert_eq!(
+            status["result"]["finished_at"], "2026-12-02T00:00:00Z",
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn refresh_keeps_running_when_a_result_read_fails() {
+    use sysemble_runtime::exec::UnitResult;
+    let fixture = Fixture::new("result-read-failure");
+    let scripted = Arc::new(ScriptedExecutor::new());
+    let mut config = fixture.config();
+    config.executor = scripted.clone();
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    client.up("dev", &fixture.repo, json!({}));
+    let detach = client.call(
+        "env.exec",
+        json!({"env":"dev","argv":["sh","-c","sleep 30"],"detach":true}),
+    );
+    let job = detach["result"]["job"].as_str().unwrap().to_string();
+    let unit = format!("sysemble-job-{job}");
+    scripted.unit_statuses.lock().unwrap().insert(
+        unit,
+        sysemble_runtime::exec::UnitStatus {
+            state: "gone".to_string(),
+            running: false,
+            exit_code: None,
+            result: "success".to_string(),
+        },
+    );
+    scripted.unit_result_sequence.lock().unwrap().push_back(Err(
+        sysemble_runtime::exec::ExecError::Failed("injected result parse failure".to_string()),
+    ));
+    let status = client.call("job.status", json!({"job":job}));
+    assert_eq!(status["result"]["state"], "running", "{status}");
+    scripted
+        .unit_result_sequence
+        .lock()
+        .unwrap()
+        .push_back(Ok(Some(UnitResult {
+            exit_code: 0,
+            finished_at: Some("2026-12-02T00:00:00Z".to_string()),
+        })));
+    let status = client.call("job.status", json!({"job":job}));
+    assert_eq!(status["result"]["state"], "succeeded", "{status}");
+
+    // The confirmation read after "unit stopped" failing must also keep the
+    // job running instead of turning the absence into interrupted.
+    let detach = client.call(
+        "env.exec",
+        json!({"env":"dev","argv":["sh","-c","sleep 30"],"detach":true}),
+    );
+    let job = detach["result"]["job"].as_str().unwrap().to_string();
+    let unit = format!("sysemble-job-{job}");
+    scripted.unit_statuses.lock().unwrap().insert(
+        unit,
+        sysemble_runtime::exec::UnitStatus {
+            state: "gone".to_string(),
+            running: false,
+            exit_code: None,
+            result: "success".to_string(),
+        },
+    );
+    {
+        let mut sequence = scripted.unit_result_sequence.lock().unwrap();
+        sequence.push_back(Ok(None));
+        sequence.push_back(Err(sysemble_runtime::exec::ExecError::Failed(
+            "injected confirmation read failure".to_string(),
+        )));
+    }
+    let status = client.call("job.status", json!({"job":job}));
+    assert_eq!(status["result"]["state"], "running", "{status}");
+    scripted
+        .unit_result_sequence
+        .lock()
+        .unwrap()
+        .push_back(Ok(Some(UnitResult {
+            exit_code: 0,
+            finished_at: Some("2026-12-02T00:00:00Z".to_string()),
+        })));
+    let status = client.call("job.status", json!({"job":job}));
+    assert_eq!(status["result"]["state"], "succeeded", "{status}");
+}

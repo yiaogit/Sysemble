@@ -47,7 +47,8 @@ pub fn start(
     params: &EnvDiffParams,
     session: &str,
 ) -> Result<EnvDiffResult, ApiError> {
-    let env = supervisor.resolve(params.env.as_deref(), session)?;
+    let env = supervisor.resolve_for_operation(params.env.as_deref(), session)?;
+    let _admission = supervisor.reserve_shared(&env, "env.diff")?;
     if supervisor.guest_tool_path().is_none() {
         return Err(ApiError::new(
             ErrorCode::SysembleInternal,

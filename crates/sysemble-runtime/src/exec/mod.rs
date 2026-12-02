@@ -82,7 +82,7 @@ pub struct UnitSpec {
     pub guest_result: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitResult {
     pub exit_code: i32,
     pub finished_at: Option<String>,

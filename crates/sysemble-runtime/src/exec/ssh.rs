@@ -448,33 +448,9 @@ impl Executor for SshExecutor {
         access: &WorkspaceAccess,
         path: &str,
     ) -> Result<Option<UnitResult>, ExecError> {
-        let quoted = shell_quote(path);
-        let remote = format!("if sudo test -f {quoted}; then sudo cat {quoted}; else exit 44; fi");
+        let remote = unit_result_command(path);
         let captured = self.run_remote(access, &remote)?;
-        if captured.exit_code == 44 {
-            return Ok(None);
-        }
-        if captured.exit_code != 0 {
-            return Err(ExecError::GuestUnreachable(format!(
-                "cannot read job result: {}",
-                String::from_utf8_lossy(&captured.stderr).trim()
-            )));
-        }
-        let value: serde_json::Value = serde_json::from_slice(&captured.stdout)
-            .map_err(|error| ExecError::Failed(format!("invalid job result: {error}")))?;
-        let exit_code = value
-            .get("exit_code")
-            .and_then(serde_json::Value::as_i64)
-            .ok_or_else(|| ExecError::Failed("job result has no exit_code".to_string()))?
-            as i32;
-        let finished_at = value
-            .get("finished_at")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string);
-        Ok(Some(UnitResult {
-            exit_code,
-            finished_at,
-        }))
+        parse_unit_result_capture(captured.exit_code, &captured.stdout, &captured.stderr)
     }
 
     fn unit_status(&self, access: &WorkspaceAccess, unit: &str) -> Result<UnitStatus, ExecError> {
@@ -801,6 +777,46 @@ pub fn is_valid_env_name(name: &str) -> bool {
     sysemble_api::is_env_var_name(name)
 }
 
+/// Build the remote command that distinguishes "result file absent" (exit 44)
+/// from a failed `sudo`/test/read (any other non-zero exit).
+pub(crate) fn unit_result_command(path: &str) -> String {
+    format!(
+        "sudo -n /bin/sh -c 'test -f \"$1\" || exit 44; cat \"$1\"' sh {}",
+        shell_quote(path)
+    )
+}
+
+fn parse_unit_result_capture(
+    exit_code: i32,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<Option<UnitResult>, ExecError> {
+    if exit_code == 44 {
+        return Ok(None);
+    }
+    if exit_code != 0 {
+        return Err(ExecError::GuestUnreachable(format!(
+            "cannot read job result: {}",
+            String::from_utf8_lossy(stderr).trim()
+        )));
+    }
+    let value: serde_json::Value = serde_json::from_slice(stdout)
+        .map_err(|error| ExecError::Failed(format!("invalid job result: {error}")))?;
+    let exit_code = value
+        .get("exit_code")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or_else(|| ExecError::Failed("job result has no exit_code".to_string()))?
+        as i32;
+    let finished_at = value
+        .get("finished_at")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    Ok(Some(UnitResult {
+        exit_code,
+        finished_at,
+    }))
+}
+
 /// The unit name for a job (contract K8).
 pub fn unit_name(job: &str) -> String {
     format!("sysemble-job-{job}")
@@ -819,5 +835,91 @@ mod option_tests {
             ssh_option_value("/tmp/a b\"c#d%e"),
             "\"/tmp/a b\\\"c#d%%e\""
         );
+    }
+}
+
+#[cfg(test)]
+mod result_tests {
+    use super::{parse_unit_result_capture, unit_result_command};
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn absent_and_failed_remote_reads_are_different() {
+        let command = unit_result_command("/var/tmp/sysemble-jobs/j.result");
+        assert!(command.starts_with("sudo -n /bin/sh -c"), "{command}");
+        assert!(command.contains("exit 44"), "{command}");
+        assert!(command.contains("cat"));
+        assert_eq!(parse_unit_result_capture(44, b"", b"").unwrap(), None);
+        assert!(parse_unit_result_capture(1, b"", b"sudo: a password is required").is_err());
+        let parsed = parse_unit_result_capture(0, br#"not json"#, b"");
+        assert!(parsed.is_err());
+        let parsed = parse_unit_result_capture(
+            0,
+            br#"{"exit_code":7,"finished_at":"2026-12-02T00:00:00Z"}"#,
+            b"",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.exit_code, 7);
+    }
+
+    fn write_script(path: &std::path::Path, body: &str) {
+        let mut child = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 700 \"$1\"", "sh"])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn remote_command_separates_absent_from_sudo_failure() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("sysemble-r17-sudo-{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sudo = dir.join("sudo");
+        write_script(
+            &sudo,
+            "#!/bin/sh\n[ \"$1\" = -n ] && shift\nif [ \"$SUDO_FAIL\" = 1 ]; then exit 1; fi\nprog=$1; shift\nexec \"$prog\" \"$@\"\n",
+        );
+        let result = dir.join("missing.result");
+        let command = unit_result_command(&result.display().to_string());
+        let run = |fail: bool| {
+            Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&command)
+                .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+                .env("SUDO_FAIL", if fail { "1" } else { "0" })
+                .output()
+                .unwrap()
+        };
+        let absent = run(false);
+        assert_eq!(absent.status.code(), Some(44), "{absent:?}");
+        let failed_sudo = run(true);
+        assert_ne!(failed_sudo.status.code(), Some(44), "{failed_sudo:?}");
+        assert_ne!(failed_sudo.status.code(), Some(0), "{failed_sudo:?}");
+        std::fs::write(&result, br#"{"exit_code":5,"finished_at":null}"#).unwrap();
+        let present = run(false);
+        assert_eq!(present.status.code(), Some(0), "{present:?}");
+        assert_eq!(
+            parse_unit_result_capture(0, &present.stdout, &present.stderr)
+                .unwrap()
+                .unwrap()
+                .exit_code,
+            5
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

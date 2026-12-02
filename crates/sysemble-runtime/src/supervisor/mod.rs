@@ -82,6 +82,13 @@ pub struct SupervisorConfig {
     pub guest_tool: Option<PathBuf>,
     /// Test hook: stage names appended as the checkpoint advances.
     pub checkpoint_trace: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    /// Test-only pause at the start of the `env.up` host job, after the job
+    /// id has been returned but before the workspace record is written.
+    pub up_test_pause: Option<Duration>,
+    /// Test-only: fail the host job before any workspace record is written.
+    pub up_test_fail_before_record: bool,
+    /// Test-only: panic the host job before any workspace record is written.
+    pub up_test_panic_before_record: bool,
     /// How long the freeze tool may take to print `frozen`.
     pub freeze_timeout: Duration,
     /// Test hook: fail the clone stage.
@@ -119,6 +126,9 @@ impl SupervisorConfig {
             recovery_delay: Duration::ZERO,
             guest_tool: None,
             checkpoint_trace: None,
+            up_test_pause: None,
+            up_test_fail_before_record: false,
+            up_test_panic_before_record: false,
             freeze_timeout: Duration::from_secs(10),
             fail_checkpoint_clone: false,
             fail_checkpoint_meta: false,
@@ -241,11 +251,55 @@ pub struct Supervisor {
     shutdown_lock: std::sync::Mutex<()>,
     /// Serialises ownership transitions with command admission checks.
     ownership_lock: std::sync::Mutex<()>,
+    /// Workspace names whose env.up job has been returned but whose record
+    /// may not be written yet.
+    pending_ups: std::sync::Mutex<BTreeMap<String, String>>,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
     fn owner_of(&self, env: &str) -> Option<Owner> {
         Supervisor::owner_of(self, env)
+    }
+}
+
+/// Owns both the in-memory pending-up entry and the exclusive reservation.
+/// The entry is inserted before the host job is spawned; dropping this guard
+/// removes it, including on errors, panics, or a dropped job closure. The
+/// reservation field drops after `Drop::drop` (field order), so the name is
+/// gone before the reservation is released.
+struct PendingUpGuard {
+    supervisor: Arc<Supervisor>,
+    name: String,
+    _reservation: Reservation,
+}
+
+impl PendingUpGuard {
+    fn new(
+        supervisor: Arc<Supervisor>,
+        name: String,
+        session: String,
+        reservation: Reservation,
+    ) -> Self {
+        supervisor
+            .pending_ups
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(name.clone(), session);
+        Self {
+            supervisor,
+            name,
+            _reservation: reservation,
+        }
+    }
+}
+
+impl Drop for PendingUpGuard {
+    fn drop(&mut self) {
+        self.supervisor
+            .pending_ups
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.name);
     }
 }
 
@@ -275,6 +329,7 @@ impl Supervisor {
             awake: Arc::clone(&config.sleep),
             shutdown_lock: std::sync::Mutex::new(()),
             ownership_lock: std::sync::Mutex::new(()),
+            pending_ups: std::sync::Mutex::new(BTreeMap::new()),
             config,
         }))
     }
@@ -356,6 +411,54 @@ impl Supervisor {
             .collect();
         match candidates.as_slice() {
             [only] => Ok((*only).to_string()),
+            [] => Err(ApiError::invalid(format!(
+                "no workspace belongs to session `{session}`; give a workspace name"
+            ))),
+            many => Err(ApiError::invalid(format!(
+                "several workspaces belong to session `{session}` ({}); give one of them",
+                many.join(", ")
+            ))),
+        }
+    }
+
+    pub(crate) fn resolve_for_operation(
+        &self,
+        name: Option<&str>,
+        session: &str,
+    ) -> Result<String, ApiError> {
+        if let Some(name) = name {
+            if self.records().contains_key(name)
+                || self
+                    .pending_ups
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .contains_key(name)
+            {
+                return Ok(name.to_string());
+            }
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("workspace `{name}` does not exist"),
+            ));
+        }
+        let mut candidates: Vec<String> = self
+            .records()
+            .values()
+            .filter(|record| record.session == session)
+            .map(|record| record.name.clone())
+            .collect();
+        for (name, pending_session) in self
+            .pending_ups
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+        {
+            if pending_session == session && !candidates.iter().any(|item| item == name) {
+                candidates.push(name.clone());
+            }
+        }
+        match candidates.as_slice() {
+            [only] => Ok(only.clone()),
             [] => Err(ApiError::invalid(format!(
                 "no workspace belongs to session `{session}`; give a workspace name"
             ))),
@@ -535,7 +638,9 @@ impl Supervisor {
     /// Test/diagnostic helper for holding a shared command slot without
     /// starting a process. Command admission itself uses `admit_shared`.
     pub fn reserve_shared(&self, env: &str, kind: &str) -> Result<Reservation, ApiError> {
-        self.locks.try_shared(env, kind)
+        self.locks
+            .try_shared(env, kind)
+            .map_err(|error| self.annotate_busy(env, error))
     }
 
     pub fn reserve_workspace(&self, env: &str, wait: Duration) -> Result<Reservation, ApiError> {
@@ -599,22 +704,18 @@ impl Supervisor {
         owner: Owner,
         session: &str,
     ) -> Result<EnvTakeoverResult, ApiError> {
-        if !self.records().contains_key(name) {
-            return Err(ApiError::new(
-                ErrorCode::SysembleNotFound,
-                format!("workspace `{name}` does not exist"),
-            ));
-        }
+        self.resolve_for_operation(Some(name), session)?;
         let _ownership_guard = self
             .ownership_lock
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         if let Some(kind) = self.locks.exclusive_kind(name) {
-            return Err(ApiError::new(
+            let error = ApiError::new(
                 ErrorCode::SysembleBusy,
                 format!("workspace `{name}` is busy with {kind}"),
             )
-            .with_next("wait for the current operation to finish, then retry"));
+            .with_next("wait for the current operation to finish, then retry");
+            return Err(self.annotate_busy(name, error));
         }
         let paths = self.paths(name);
         let mut ownership = paths.read_ownership();
@@ -629,7 +730,7 @@ impl Supervisor {
     }
 
     pub fn down(&self, params: &EnvDownParams, session: &str) -> Result<EnvDownResult, ApiError> {
-        let name = self.resolve(params.env.as_deref(), session)?;
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.down")?;
         self.stop_workspace(&name)?;
         Ok(EnvDownResult {
@@ -639,7 +740,7 @@ impl Supervisor {
     }
 
     pub fn rm(&self, params: &EnvRmParams, session: &str) -> Result<EnvRmResult, ApiError> {
-        let name = self.resolve(params.env.as_deref(), session)?;
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.rm")?;
         self.stop_workspace(&name)?;
         let paths = self.paths(&name);
@@ -668,12 +769,25 @@ impl Supervisor {
         params: &EnvFinishParams,
         session: &str,
     ) -> Result<EnvFinishResult, ApiError> {
-        let names: Vec<String> = self
+        let mut names: Vec<String> = self
             .records()
             .values()
             .filter(|record| record.session == session)
             .map(|record| record.name.clone())
             .collect();
+        let pending: Vec<String> = self
+            .pending_ups
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(_, pending_session)| pending_session.as_str() == session)
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in pending {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
         let mut outcomes = Vec::new();
         for name in names {
             if params.keep.iter().any(|keep| keep == &name) {
@@ -681,6 +795,25 @@ impl Supervisor {
                     env: name,
                     action: FinishAction::Kept,
                     error: None,
+                });
+                continue;
+            }
+            if self
+                .pending_ups
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains_key(&name)
+            {
+                let error = ApiError::new(
+                    ErrorCode::SysembleBusy,
+                    format!("workspace `{name}` is busy with env.up"),
+                )
+                .with_next("wait for the current operation to finish, then retry");
+                let error = self.annotate_busy(&name, error);
+                outcomes.push(FinishOutcome {
+                    env: name,
+                    action: FinishAction::Skipped,
+                    error: Some(format!("workspace is busy: {}", error.message)),
                 });
                 continue;
             }
@@ -1010,12 +1143,20 @@ impl Supervisor {
         )?;
         let name = spec.name.clone();
         let reservation = self.try_exclusive(&name, "env.up")?;
+        let pending = PendingUpGuard::new(
+            Arc::clone(self),
+            name.clone(),
+            session.to_string(),
+            reservation,
+        );
         let supervisor = Arc::clone(self);
-        let session = session.to_string();
         let job = self
             .jobs
-            .spawn_host("env.up", Some(name.clone()), &session, move |job| {
-                let _reservation = reservation;
+            .spawn_host("env.up", Some(name.clone()), session, move |job| {
+                let _pending = pending;
+                if let Some(pause) = supervisor.config.up_test_pause {
+                    std::thread::sleep(pause);
+                }
                 supervisor.run_up(spec, Some(&job))
             })?;
         Ok(EnvUpResult {
@@ -1301,6 +1442,12 @@ impl Supervisor {
         spec: UpSpec,
         job: Option<&crate::jobs::HostJobContext>,
     ) -> Result<Value, ApiError> {
+        if self.config.up_test_panic_before_record {
+            panic!("injected env.up panic before record");
+        }
+        if self.config.up_test_fail_before_record {
+            return Err(ApiError::internal("injected env.up failure before record"));
+        }
         let paths = self.paths(&spec.name);
         paths.ensure().map_err(|error| {
             ApiError::internal(format!("cannot create workspace directory: {error}"))
@@ -1700,7 +1847,7 @@ impl Supervisor {
         actor: Actor,
         events: &EventSink,
     ) -> Result<EnvExecResult, ApiError> {
-        let name = self.resolve(params.env.as_deref(), session)?;
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         if params.detach {
             return self.detach_exec(&name, params, actor);
         }
@@ -1764,7 +1911,7 @@ impl Supervisor {
         actor: Actor,
         events: &EventSink,
     ) -> Result<EnvRunResult, ApiError> {
-        let name = self.resolve(params.env.as_deref(), session)?;
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let _reservation = self.admit_shared(&name, "env.run", actor)?;
         let (record, access) = self.ready_access(&name)?;
         let steps = split_steps(&params.script).map_err(ApiError::invalid)?;
@@ -1959,7 +2106,7 @@ impl Supervisor {
         params: &EnvCheckpointParams,
         session: &str,
     ) -> Result<EnvCheckpointResult, ApiError> {
-        let name = self.resolve(params.env.as_deref(), session)?;
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let _reservation =
             self.reserve_workspace_kind(&name, Duration::from_secs(3), "env.checkpoint")?;
         let mut record = self.records().get(&name).cloned().ok_or_else(|| {
@@ -2217,7 +2364,7 @@ impl Supervisor {
         params: &EnvRestoreParams,
         session: &str,
     ) -> Result<EnvRestoreResult, ApiError> {
-        let name = self.resolve(params.env.as_deref(), session)?;
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         if checkpoint::checkpoint_number(&params.checkpoint).is_none() {
             return Err(ApiError::invalid(format!(
                 "checkpoint id `{}` must be `c` followed by digits",
@@ -2331,7 +2478,7 @@ impl Supervisor {
         params: &EnvResetParams,
         session: &str,
     ) -> Result<EnvResetResult, ApiError> {
-        let name = self.resolve(params.env.as_deref(), session)?;
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.reset")?;
         let mut record = self.records().get(&name).cloned().ok_or_else(|| {
             ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
