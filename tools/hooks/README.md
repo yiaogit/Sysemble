@@ -1,6 +1,6 @@
 # Sysemble pre-push hook
 
-`tools/hooks/pre-push` runs the real-VM end-to-end test (`tools/e2e/env_real.sh`)
+`tools/hooks/pre-push` runs the real-VM end-to-end test (`tools/e2e/runtime_real.sh`)
 before a push, but only when the inputs it covers have changed. It also skips on
 hosts that cannot run Virtualization.framework (or do not have `cargo`/`swift`)
 and never records a pass for those runs.
@@ -29,7 +29,7 @@ toolchain layout that `tests/acceptance/run.sh` also uses.
 
 `SYSEMBLE_E2E_CMD` overrides the end-to-end command and
 `SYSEMBLE_E2E_BUILD_CMD` overrides the build command. They are mainly for
-`tools/hooks/tests/pre_push_test.sh`; the defaults are `bash tools/e2e/env_real.sh`
+`tools/hooks/tests/pre_push_test.sh`; the defaults are `bash tools/e2e/runtime_real.sh`
 and `cargo build -p sysemble-cli` followed by `bash engine/vm/macos/build.sh`.
 
 ## Fingerprint

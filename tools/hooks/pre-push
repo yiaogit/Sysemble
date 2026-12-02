@@ -191,7 +191,7 @@ if [ -n "$host_reason" ]; then
   log "WARNING: run it later on an Apple Silicon Mac with:"
   log "WARNING:   cargo build -p sysemble-cli"
   log "WARNING:   bash engine/vm/macos/build.sh"
-  log "WARNING:   bash tools/e2e/env_real.sh"
+  log "WARNING:   bash tools/e2e/runtime_real.sh"
   log "WARNING: then push again (or run SYSEMBLE_E2E=force git push)."
   log "************************************************************"
   exit 0
@@ -223,7 +223,7 @@ E2E_LOG="$TMP/e2e.log"
 if [ -n "${SYSEMBLE_E2E_CMD:-}" ]; then
   ( cd "$REPO" && bash -c "$SYSEMBLE_E2E_CMD" ) >"$E2E_LOG" 2>&1
 else
-  ( cd "$REPO" && bash tools/e2e/env_real.sh ) >"$E2E_LOG" 2>&1
+  ( cd "$REPO" && bash tools/e2e/runtime_real.sh ) >"$E2E_LOG" 2>&1
 fi
 E2E_RC=$?
 

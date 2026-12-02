@@ -32,6 +32,33 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+  macos:
+    name: macOS workspace
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Root formatting
+        run: cargo fmt --all -- --check
+      - name: Root clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Root tests
+        run: cargo test --workspace
+
+      - name: Desktop formatting
+        working-directory: apps/desktop/src-tauri
+        run: cargo fmt --all -- --check
+      - name: Desktop clippy
+        working-directory: apps/desktop/src-tauri
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Desktop tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
+
   boot-smoke:
     name: Boot smoke (Debian)
     runs-on: ubuntu-latest
