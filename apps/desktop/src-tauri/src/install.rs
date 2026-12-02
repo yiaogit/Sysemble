@@ -2,11 +2,12 @@
 //!
 //! The app ships one frozen bundle (`bundle.json` + five files). On first start
 //! the desktop copies it into
-//! `~/Library/Application Support/Sysemble/engine-vm/<vm_version>/`, expanding
+//! `$SYSEMBLE_HOME/images/<image-name>-<vm_version>/` (K15), expanding
 //! `disk.img.zst` into a sparse `disk.img` and verifying every digest on the
 //! way. The installation is assembled in a sibling `.tmp-*` directory and moved
 //! into place with one `rename`, so a crash or a failed verification can never
-//! leave a half-installed version where the engine probe would trust it.
+//! leave a half-installed version where the runtime image resolver would trust
+//! it.
 //!
 //! This module is deliberately plain Rust (no Tauri types): the IPC layer is a
 //! thin wrapper and the tests below exercise exactly the production code path.
@@ -79,8 +80,14 @@ const CHUNK_SIZE: usize = 1024 * 1024;
 /// Prefix reserved for in-flight installations and the broken-version swap.
 const TEMP_PREFIX: &str = ".tmp-";
 
-/// `bundler` target version; also the directory name under `engine-vm/`.
+/// `bundler` target version.
 const VM_ARCH: &str = "arm64";
+
+/// Image name used when a bundle does not record one (older `bundle.json`).
+const DEFAULT_IMAGE_NAME: &str = "sysemble-vm";
+
+/// Free-space floor for an install, from ADR 0002 §4.
+pub const INSTALL_MIN_FREE_BYTES: u64 = MIN_FREE_SPACE_BYTES;
 
 /// One installation phase, mirrored to the UI event `engine-install-progress`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -173,6 +180,9 @@ impl Default for InstallOptions {
 struct BundleManifest {
     schema: u64,
     vm_version: String,
+    /// Image name, e.g. `sysemble-vm`; older bundles omit it.
+    #[serde(default)]
+    image_name: Option<String>,
     #[serde(alias = "min_app_version")]
     app_min_version: String,
     installed: InstalledImage,
@@ -195,10 +205,27 @@ struct FileSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledRecord {
     pub schema: u64,
+    /// Image name, e.g. `sysemble-vm` (K15 directory name prefix).
+    #[serde(default = "default_image_name")]
+    pub image_name: String,
     pub vm_version: String,
     pub disk_sha256: String,
     pub installed_at: String,
     pub app_version: String,
+}
+
+fn default_image_name() -> String {
+    DEFAULT_IMAGE_NAME.to_string()
+}
+
+/// One validated installation directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledVersion {
+    pub image_name: String,
+    pub version: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub disk_size_bytes: u64,
 }
 
 /// The subset of `sysemble-vm.json` the installer must trust.
@@ -267,7 +294,12 @@ fn install_inner(
     validate_bundle_manifest(&manifest, &options.app_version)?;
     emit(InstallPhase::Verifying, 5);
 
-    let target = root.join(&manifest.vm_version);
+    let image_name = manifest
+        .image_name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| DEFAULT_IMAGE_NAME.to_string());
+    let target = root.join(installed_dir_name(&image_name, &manifest.vm_version));
 
     // Idempotent re-run: a valid installation is returned untouched. This is
     // checked before hashing ~600 MiB, so a second launch is cheap.
@@ -294,7 +326,7 @@ fn install_inner(
     // temporaries so a concurrent install is not disturbed.
     let _ = clean_stale_temp_dirs(root, SystemTime::now(), STALE_TEMP_AGE);
 
-    let temp = TempGuard::create(root, &manifest.vm_version)?;
+    let temp = TempGuard::create(root, &installed_dir_name(&image_name, &manifest.vm_version))?;
     emit(InstallPhase::Installing, 40);
 
     let copy_work: u64 = [VM_MANIFEST_FILE, "vmlinuz", "initrd.img", ENGINE_IMAGE_FILE]
@@ -385,17 +417,14 @@ fn install_inner(
     })
 }
 
-/// Root of the installed images: `$HOME/Library/Application Support/Sysemble/engine-vm`.
+/// Root of the installed images: `$SYSEMBLE_HOME/images` (K15).
 pub fn default_install_root() -> Result<PathBuf, String> {
-    let home = env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| "cannot locate Application Support: HOME is not set".to_string())?;
-    Ok(home
-        .join("Library")
-        .join("Application Support")
-        .join("Sysemble")
-        .join("engine-vm"))
+    Ok(sysemble_runtime::home_from_env().join("images"))
+}
+
+/// Directory name for one image under `$SYSEMBLE_HOME/images/` (K15).
+pub fn installed_dir_name(image_name: &str, version: &str) -> String {
+    format!("{image_name}-{version}")
 }
 
 /// Discover a bundle directory.
@@ -436,12 +465,30 @@ fn discover_bundle_dir_with(
             .map_err(|error| format!("{BUNDLE_DIR_ENV} is unusable: {error}"));
     }
 
+    // A packaged app must prefer its own payload; a repository build is the
+    // development fallback only.
+    let in_app = exe_dir.is_some_and(|dir| {
+        dir.ancestors()
+            .any(|path| path.extension().is_some_and(|ext| ext == "app"))
+    });
+    let repo_candidate =
+        repo_root.map(|repo| repo.join("engine").join("vm").join("bundle").join("build"));
+    let app_candidate = exe_dir.map(|dir| dir.join("..").join("Resources").join("engine-vm"));
     let mut candidates = Vec::new();
-    if let Some(repo) = repo_root {
-        candidates.push(repo.join("engine").join("vm").join("bundle").join("build"));
-    }
-    if let Some(exe_dir) = exe_dir {
-        candidates.push(exe_dir.join("..").join("Resources").join("engine-vm"));
+    if in_app {
+        if let Some(app) = &app_candidate {
+            candidates.push(app.clone());
+        }
+        if let Some(repo) = &repo_candidate {
+            candidates.push(repo.clone());
+        }
+    } else {
+        if let Some(repo) = &repo_candidate {
+            candidates.push(repo.clone());
+        }
+        if let Some(app) = &app_candidate {
+            candidates.push(app.clone());
+        }
     }
     if candidates.is_empty() {
         return Err("no bundle directory candidate is configured".to_string());
@@ -472,10 +519,11 @@ pub fn require_bundle_dir(dir: &Path) -> Result<PathBuf, String> {
     fs::canonicalize(dir).map_err(|error| format!("cannot resolve `{}`: {error}", dir.display()))
 }
 
-/// Inspect `<root>/<version>/` installations without hashing the disk.
+/// Inspect `$SYSEMBLE_HOME/images/` installations without hashing the disk.
 ///
 /// The highest valid version wins so a broken upgrade never hides a working
-/// older version. Broken candidates are reported only when no version is usable.
+/// older version. Broken candidates are reported only when no version is
+/// usable.
 pub fn install_status(root: &Path) -> InstallStatus {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
@@ -491,55 +539,54 @@ pub fn install_status(root: &Path) -> InstallStatus {
         }
     };
 
-    let mut versions: Vec<(String, PathBuf)> = Vec::new();
-    for entry in entries {
-        let Ok(entry) = entry else { continue };
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_dir() {
-            continue;
-        }
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
-        versions.push((name, entry.path()));
-    }
-    if versions.is_empty() {
-        return InstallStatus::NotInstalled;
-    }
-    versions.sort_by(|left, right| {
-        version_key(&right.0)
-            .cmp(&version_key(&left.0))
-            .then_with(|| right.0.cmp(&left.0))
-    });
-
+    let mut valid: Vec<InstalledVersion> = Vec::new();
     let mut first_broken: Option<(String, PathBuf, String)> = None;
-    for (version, path) in versions {
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let display_name = entry.file_name().to_string_lossy().into_owned();
+        if display_name.starts_with('.') {
+            continue;
+        }
         match validate_installation(&path) {
-            Ok(disk_size_bytes) => {
-                return InstallStatus::Installed {
-                    version,
-                    path: path.to_string_lossy().into_owned(),
-                    disk_size_bytes,
-                }
-            }
+            Ok(record) => valid.push(record),
             Err(reason) => {
                 if first_broken.is_none() {
+                    let version = fs::read_to_string(path.join(INSTALLED_FILE))
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<InstalledRecord>(&text).ok())
+                        .map(|record| record.vm_version)
+                        .filter(|version| !version.is_empty())
+                        .unwrap_or(display_name);
                     first_broken = Some((version, path, reason));
                 }
             }
         }
     }
 
-    let (version, path, reason) = first_broken.expect("versions is non-empty");
-    InstallStatus::InstalledBroken {
-        reason,
-        version: Some(version),
-        path: Some(path.to_string_lossy().into_owned()),
+    valid.sort_by(|left, right| {
+        version_key(&right.version)
+            .cmp(&version_key(&left.version))
+            .then_with(|| right.version.cmp(&left.version))
+    });
+    if let Some(found) = valid.into_iter().next() {
+        return InstallStatus::Installed {
+            version: found.version,
+            path: found.path.to_string_lossy().into_owned(),
+            disk_size_bytes: found.disk_size_bytes,
+        };
+    }
+
+    if let Some((version, path, reason)) = first_broken {
+        InstallStatus::InstalledBroken {
+            reason,
+            version: Some(version),
+            path: Some(path.to_string_lossy().into_owned()),
+        }
+    } else {
+        InstallStatus::NotInstalled
     }
 }
 
@@ -577,12 +624,32 @@ pub fn clean_stale_temp_dirs(
     Ok(removed)
 }
 
+/// Remove every in-flight installation directory. Safe at startup: the app is
+/// single-instance, so no other process can be writing one.
+pub fn clean_interrupted_temp_dirs(root: &Path) -> Result<usize, String> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(format!("cannot read `{}`: {error}", root.display())),
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
+            continue;
+        }
+        if remove_path(&entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 /// Startup hook: clean interrupted installations in the default root.
 pub fn cleanup_startup() -> usize {
     let Ok(root) = default_install_root() else {
         return 0;
     };
-    clean_stale_temp_dirs(&root, SystemTime::now(), STALE_TEMP_AGE).unwrap_or(0)
+    clean_interrupted_temp_dirs(&root).unwrap_or(0)
 }
 
 fn load_bundle_manifest(bundle_dir: &Path) -> Result<BundleManifest, String> {
@@ -605,6 +672,17 @@ fn validate_bundle_manifest(manifest: &BundleManifest, app_version: &str) -> Res
         ));
     }
     validate_version_component(&manifest.vm_version)?;
+    if let Some(name) = &manifest.image_name {
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+        {
+            return Err(format!(
+                "`{BUNDLE_MANIFEST_FILE}` has an invalid image_name `{name}`"
+            ));
+        }
+    }
     validate_sha256(&manifest.installed.disk_sha256)?;
     if manifest.installed.disk_size_bytes == 0
         || !manifest.installed.disk_size_bytes.is_multiple_of(512)
@@ -882,6 +960,11 @@ fn write_installed_record(
 ) -> Result<(), String> {
     let record = InstalledRecord {
         schema: INSTALL_SCHEMA,
+        image_name: manifest
+            .image_name
+            .clone()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| DEFAULT_IMAGE_NAME.to_string()),
         vm_version: manifest.vm_version.clone(),
         disk_sha256: manifest.installed.disk_sha256.clone(),
         installed_at: format_rfc3339(now),
@@ -933,15 +1016,15 @@ fn publish(temp: &Path, target: &Path) -> Result<(), String> {
     }
 }
 
-/// Validate one `<version>/` directory without hashing the disk.
-fn validate_installation(dir: &Path) -> Result<u64, String> {
+/// Validate one installed image directory without hashing the disk.
+fn validate_installation(dir: &Path) -> Result<InstalledVersion, String> {
     if !dir.is_dir() {
         return Err(format!("`{}` is not a directory", dir.display()));
     }
-    let version = dir
+    let dir_name = dir
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| format!("`{}` has no UTF-8 version name", dir.display()))?;
+        .ok_or_else(|| format!("`{}` has no UTF-8 directory name", dir.display()))?;
     let record: InstalledRecord = read_json(&dir.join(INSTALLED_FILE))?;
     if record.schema != INSTALL_SCHEMA {
         return Err(format!(
@@ -949,12 +1032,17 @@ fn validate_installation(dir: &Path) -> Result<u64, String> {
             record.schema
         ));
     }
-    if record.vm_version != version {
+    if record.image_name.is_empty() {
+        return Err(format!("`{INSTALLED_FILE}` has no image_name"));
+    }
+    let expected_dir = installed_dir_name(&record.image_name, &record.vm_version);
+    if dir_name != expected_dir {
         return Err(format!(
-            "`{INSTALLED_FILE}` records version `{}`, directory is `{version}`",
-            record.vm_version
+            "`{INSTALLED_FILE}` records image `{}` version `{}`, expected directory `{expected_dir}`, found `{dir_name}`",
+            record.image_name, record.vm_version
         ));
     }
+    validate_version_component(&record.vm_version)?;
     validate_sha256(&record.disk_sha256)?;
     if record.installed_at.trim().is_empty() {
         return Err(format!("`{INSTALLED_FILE}` has no installed_at timestamp"));
@@ -980,12 +1068,13 @@ fn validate_installation(dir: &Path) -> Result<u64, String> {
 
     let document: VmImageDocument = read_json(&dir.join(VM_MANIFEST_FILE))?;
     if document.schema != 1
-        || document.name != "sysemble-vm"
-        || document.version != version
+        || document.name != record.image_name
+        || document.version != record.vm_version
         || document.arch != VM_ARCH
     {
         return Err(format!(
-            "`{VM_MANIFEST_FILE}` is not a matching sysemble-vm/{version}/{VM_ARCH} manifest"
+            "`{VM_MANIFEST_FILE}` is not a matching {}/{}/{VM_ARCH} manifest",
+            record.image_name, record.vm_version
         ));
     }
     if document.kernel.path != "vmlinuz" || document.initrd.path != "initrd.img" {
@@ -1013,7 +1102,13 @@ fn validate_installation(dir: &Path) -> Result<u64, String> {
             ));
         }
     }
-    Ok(disk_size)
+    Ok(InstalledVersion {
+        image_name: record.image_name,
+        version: record.vm_version,
+        name: dir_name.to_string(),
+        path: dir.to_path_buf(),
+        disk_size_bytes: disk_size,
+    })
 }
 
 fn ensure_space(root: &Path, options: &InstallOptions) -> Result<(), String> {
@@ -1503,12 +1598,16 @@ mod tests {
         .expect("synthetic bundle should install");
 
         assert_eq!(report.version, "0.2.0");
-        assert_eq!(Path::new(&report.path), root.join("0.2.0").as_path());
+        assert_eq!(
+            Path::new(&report.path),
+            root.join(installed_dir_name("sysemble-vm", "0.2.0"))
+                .as_path()
+        );
         assert!(!report.reused);
         assert_eq!(report.disk_size_bytes, bundle.disk.len() as u64);
         assert_eq!(report.disk_sha256, bundle.disk_sha256);
 
-        let installed = root.join("0.2.0");
+        let installed = root.join(installed_dir_name("sysemble-vm", "0.2.0"));
         let disk = fs::read(installed.join(DISK_FILE)).expect("installed disk");
         assert_eq!(disk, bundle.disk, "expanded disk bytes must match");
         let metadata = fs::metadata(installed.join(DISK_FILE)).expect("disk metadata");
@@ -1517,6 +1616,7 @@ mod tests {
 
         let record = installed_json(&installed);
         assert_eq!(record["schema"], 1);
+        assert_eq!(record["image_name"], "sysemble-vm");
         assert_eq!(record["vm_version"], "0.2.0");
         assert_eq!(record["disk_sha256"], bundle.disk_sha256);
         assert_eq!(record["app_version"], "0.0.1");
@@ -1559,15 +1659,21 @@ mod tests {
 
         let first = install_from(&bundle.dir, &root, &options, &|_, _| {}).expect("first install");
         assert!(!first.reused);
-        let record_before =
-            fs::read_to_string(root.join("0.2.0").join(INSTALLED_FILE)).expect("record");
+        let record_before = fs::read_to_string(
+            root.join(installed_dir_name("sysemble-vm", "0.2.0"))
+                .join(INSTALLED_FILE),
+        )
+        .expect("record");
         let second =
             install_from(&bundle.dir, &root, &options, &|_, _| {}).expect("second install");
         assert!(second.reused, "a valid installation should be reused");
         assert_eq!(second.version, first.version);
         assert_eq!(second.path, first.path);
-        let record_after =
-            fs::read_to_string(root.join("0.2.0").join(INSTALLED_FILE)).expect("record");
+        let record_after = fs::read_to_string(
+            root.join(installed_dir_name("sysemble-vm", "0.2.0"))
+                .join(INSTALLED_FILE),
+        )
+        .expect("record");
         assert_eq!(record_before, record_after);
         assert_eq!(
             fs::read_dir(&root).expect("root entries").count(),
@@ -1592,7 +1698,9 @@ mod tests {
         })
         .expect_err("a corrupt digest must fail");
         assert!(error.contains("sha256"), "unexpected error: {error}");
-        assert!(!root.join("0.2.0").exists());
+        assert!(!root
+            .join(installed_dir_name("sysemble-vm", "0.2.0"))
+            .exists());
         assert_no_temp_dirs(&root);
         assert_eq!(
             events.into_inner().last(),
@@ -1619,7 +1727,9 @@ mod tests {
             error.contains("bundle.json says"),
             "unexpected error: {error}"
         );
-        assert!(!root.join("0.2.0").exists());
+        assert!(!root
+            .join(installed_dir_name("sysemble-vm", "0.2.0"))
+            .exists());
         assert_no_temp_dirs(&root);
     }
 
@@ -1653,7 +1763,9 @@ mod tests {
             error.contains("requires Sysemble"),
             "unexpected error: {error}"
         );
-        assert!(!root.join("0.2.0").exists());
+        assert!(!root
+            .join(installed_dir_name("sysemble-vm", "0.2.0"))
+            .exists());
     }
 
     #[test]
@@ -1706,7 +1818,9 @@ mod tests {
             error.contains(&format!("`{DISK_FILE}` sha256")),
             "unexpected error: {error}"
         );
-        assert!(!root.join("0.2.0").exists());
+        assert!(!root
+            .join(installed_dir_name("sysemble-vm", "0.2.0"))
+            .exists());
         assert_no_temp_dirs(&root);
         assert!(events
             .into_inner()
@@ -1769,7 +1883,9 @@ mod tests {
         );
 
         // A truncated disk is the classic interrupted-copy symptom.
-        let disk = root.join("0.2.0").join(DISK_FILE);
+        let disk = root
+            .join(installed_dir_name("sysemble-vm", "0.2.0"))
+            .join(DISK_FILE);
         fs::write(&disk, b"truncated").expect("truncate disk");
         match install_status(&root) {
             InstallStatus::InstalledBroken {
@@ -1791,6 +1907,20 @@ mod tests {
             InstallStatus::Installed { .. }
         ));
         assert_no_temp_dirs(&root);
+    }
+
+    #[test]
+    fn startup_cleanup_removes_every_interrupted_install() {
+        let temp = TempDir::new("interrupted-startup");
+        let root = temp.path().join("images");
+        fs::create_dir_all(root.join(".tmp-sysemble-vm-0.2.0-1")).unwrap();
+        fs::create_dir_all(root.join(".tmp-sysemble-vm-0.2.0-2")).unwrap();
+        fs::write(root.join(".tmp-sysemble-vm-0.2.0-1/partial"), b"x").unwrap();
+        fs::create_dir_all(root.join("sysemble-vm-0.2.0")).unwrap();
+        let removed = clean_interrupted_temp_dirs(&root).expect("cleanup");
+        assert_eq!(removed, 2);
+        assert!(!root.join(".tmp-sysemble-vm-0.2.0-1").exists());
+        assert!(root.join("sysemble-vm-0.2.0").is_dir());
     }
 
     #[test]
@@ -1955,6 +2085,19 @@ mod tests {
             report.disk_size_bytes
         );
         assert_eq!(file_sha(&disk), report.disk_sha256);
+        use std::os::unix::fs::MetadataExt;
+        let allocated = fs::metadata(&disk).expect("disk metadata").blocks() * 512;
+        eprintln!(
+            "installed disk logical={} allocated={} ({:.1}%)",
+            report.disk_size_bytes,
+            allocated,
+            100.0 * allocated as f64 / report.disk_size_bytes as f64
+        );
+        assert!(
+            allocated < report.disk_size_bytes / 2,
+            "the installed disk must stay sparse: {allocated} allocated of {}",
+            report.disk_size_bytes
+        );
         for name in INSTALLED_FILES {
             assert!(installed.join(name).is_file(), "{name} should be installed");
         }

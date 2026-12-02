@@ -44,22 +44,12 @@ pub const ENGINE_RUNTIME_ENV: &str = "SYSEMBLE_ENGINE_RUNTIME";
 /// When set, the repository and app-bundle helper candidates are skipped and
 /// only this executable is probed, mirroring [`ENGINE_RUNTIME_ENV`]. Tests use
 /// it to keep the host's real helper out of the container-probe tests.
-pub const VM_HELPER_ENV: &str = "SYSEMBLE_VM_HELPER";
+pub const VM_HELPER_ENV: &str = "SYSEMBLE_TEST_HELPER";
 
-/// Environment override for the macOS VM image directory (P1-e4).
-///
-/// When set, the repository and Application Support candidates are skipped and
-/// only this directory is validated.
-pub const VM_IMAGE_DIR_ENV: &str = "SYSEMBLE_VM_IMAGE_DIR";
-
-/// Environment override for the OCI engine archive used by an engine-in-VM
-/// build (P1-e5).
-///
-/// Unlike the helper/image overrides this candidate is not exclusive: it is
-/// tried first, and an invalid path falls through to the repository and
-/// Application Support candidates (the archive is a build product, so a stale
-/// override must not hide a freshly exported one).
-pub const ENGINE_IMAGE_TAR_ENV: &str = "SYSEMBLE_ENGINE_IMAGE_TAR";
+/// Environment override for the macOS VM image root (the `sysemble-testhost`
+/// name). The root may be a direct image directory or contain
+/// `<name>-<version>` / `<version>` children; it is authoritative.
+pub const VM_IMAGE_DIR_ENV: &str = "SYSEMBLE_TEST_IMAGE_ROOT";
 
 /// Image name used in the frozen `sysemble-vm:<version>` engine reference.
 pub const VM_IMAGE_NAME: &str = "sysemble-vm";
@@ -111,9 +101,9 @@ const VM_HELPER_BUNDLE_PATH: &str = "../Helpers/sysemble-vm";
 /// Development-tree image candidate, relative to the repository root.
 const VM_IMAGE_REPO_PATH: &str = "engine/vm/image/build";
 
-/// Installed image root, relative to `$HOME`. Every subdirectory is a
-/// `<version>/` installation written by the E4c installer.
-const VM_IMAGE_APP_DATA_PATH: &str = "Library/Application Support/Sysemble/engine-vm";
+/// Installed image root under `$SYSEMBLE_HOME` (K15). Subdirectories are
+/// `<name>-<version>/` installations written by the app installer.
+const VM_IMAGE_APP_DATA_PATH: &str = "images";
 
 /// Frozen image manifest file name (P1-e3 workplan §2.1).
 const VM_MANIFEST_FILE: &str = "sysemble-vm.json";
@@ -195,11 +185,11 @@ pub(crate) struct VmEngineHandle {
 pub(crate) struct EngineEnv {
     pub(crate) image: String,
     pub(crate) runtime_override: Option<PathBuf>,
-    /// `SYSEMBLE_VM_HELPER`; exclusive when set.
+    /// `SYSEMBLE_TEST_HELPER`; exclusive when set.
     pub(crate) vm_helper_override: Option<PathBuf>,
-    /// `SYSEMBLE_VM_IMAGE_DIR`; exclusive when set.
+    /// `SYSEMBLE_TEST_IMAGE_ROOT`; exclusive when set.
     pub(crate) vm_image_override: Option<PathBuf>,
-    /// `SYSEMBLE_ENGINE_IMAGE_TAR`; tried first but not exclusive.
+    /// Test-only direct archive override; the environment no longer sets it.
     pub(crate) engine_image_tar_override: Option<PathBuf>,
     /// Repository root used for the development-tree helper/image candidates.
     pub(crate) repo_root: Option<PathBuf>,
@@ -219,14 +209,12 @@ impl EngineEnv {
         let runtime_override = path_override(ENGINE_RUNTIME_ENV);
         let vm_helper_override = path_override(VM_HELPER_ENV);
         let vm_image_override = path_override(VM_IMAGE_DIR_ENV);
-        let engine_image_tar_override = path_override(ENGINE_IMAGE_TAR_ENV);
+        let engine_image_tar_override = None;
         let repo_root = Some(crate::repo_root());
         let exe_dir = env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(Path::to_path_buf));
-        let home = env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from);
+        let home = Some(sysemble_runtime::home_from_env());
 
         Self {
             image,
@@ -684,12 +672,20 @@ fn vm_helper_candidates(env: &EngineEnv) -> Vec<PathBuf> {
 /// `supported == "unknown"` on macOS 13 where the framework does not expose
 /// `VZVirtualMachine.isSupported`; `run` lets `validate()` decide there.
 fn run_vm_helper_probe(helper: &Path, timeout: Duration) -> Result<(), String> {
-    let output = run_probe(helper, &["probe", "--json"], timeout)
-        .map_err(|failure| format!("`{} probe --json` failed: {}", helper.display(), failure.message))?;
+    let output = run_probe(helper, &["probe", "--json"], timeout).map_err(|failure| {
+        format!(
+            "`{} probe --json` failed: {}",
+            helper.display(),
+            failure.message
+        )
+    })?;
 
     let text = output.stdout.trim();
     if text.is_empty() {
-        return Err(format!("`{} probe --json` printed no JSON", helper.display()));
+        return Err(format!(
+            "`{} probe --json` printed no JSON",
+            helper.display()
+        ));
     }
     let json: Value = serde_json::from_str(text).map_err(|error| {
         format!(
@@ -708,7 +704,8 @@ fn run_vm_helper_probe(helper: &Path, timeout: Duration) -> Result<(), String> {
 
     let mut problems: Vec<String> = Vec::new();
     if json.get("entitled").and_then(Value::as_bool) != Some(true) {
-        problems.push("the helper is not signed with com.apple.security.virtualization".to_string());
+        problems
+            .push("the helper is not signed with com.apple.security.virtualization".to_string());
     }
     match json.get("supported") {
         Some(Value::Bool(true)) => {}
@@ -740,6 +737,22 @@ fn run_vm_helper_probe(helper: &Path, timeout: Duration) -> Result<(), String> {
     }
 }
 
+/// Candidate image directories under `dir`: the directory itself, plus one
+/// level of children (the K15 `<name>-<version>` layout and the older
+/// `<version>` layout).
+fn image_dirs_under(dir: &Path) -> Vec<PathBuf> {
+    let mut candidates = vec![dir.to_path_buf()];
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                candidates.push(path);
+            }
+        }
+    }
+    candidates
+}
+
 /// Find the first valid image directory in the frozen candidate order.
 ///
 /// The environment override is exclusive; otherwise the development tree is
@@ -747,9 +760,12 @@ fn run_vm_helper_probe(helper: &Path, timeout: Duration) -> Result<(), String> {
 /// versions are `<version>/` directories, so the highest valid one is chosen.
 fn find_vm_image(env: &EngineEnv) -> Result<(PathBuf, VmManifest), String> {
     if let Some(dir) = &env.vm_image_override {
-        return load_vm_manifest(dir).map_err(|error| {
+        let found = image_dirs_under(dir)
+            .into_iter()
+            .find_map(|candidate| load_vm_manifest(&candidate).ok());
+        return found.ok_or_else(|| {
             format!(
-                "{VM_IMAGE_DIR_ENV} points at `{}`, which is not a usable VM image: {error}",
+                "{VM_IMAGE_DIR_ENV} points at `{}`, which has no usable VM image",
                 dir.display()
             )
         });
@@ -783,8 +799,9 @@ fn find_vm_image(env: &EngineEnv) -> Result<(PathBuf, VmManifest), String> {
 /// Find the first usable OCI engine archive (P1-e5).
 ///
 /// Candidate order is frozen by `docs/plan/P1-e5-workplan.md` §2.3:
-/// `SYSEMBLE_ENGINE_IMAGE_TAR` → `<repo>/engine/image/build/engine-image.tar` →
-/// `~/Library/Application Support/Sysemble/engine-vm/<version>/engine-image.tar`.
+/// test-only direct value → `<repo>/engine/image/build/engine-image.tar` →
+/// `$SYSEMBLE_HOME/images/<name>-<version>/engine-image.tar` →
+/// `Contents/Resources/engine-vm/engine-image.tar`.
 /// The first *valid* candidate wins; an env override that points nowhere falls
 /// through to the build product so a stale override cannot hide it.
 ///
@@ -800,9 +817,25 @@ fn find_engine_image_tar(env: &EngineEnv, version: &str) -> Result<PathBuf, Stri
         candidates.push(repo.join(VM_ENGINE_IMAGE_REPO_PATH));
     }
     if let Some(home) = &env.home {
+        let root = home.join(VM_IMAGE_APP_DATA_PATH);
+        if let Ok(entries) = fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if dir.is_dir() && dir.join(VM_ENGINE_IMAGE_TAR_NAME).is_file() {
+                    let name = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
+                    if name.ends_with(&format!("-{version}")) || name == version {
+                        candidates.push(dir.join(VM_ENGINE_IMAGE_TAR_NAME));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(exe_dir) = &env.exe_dir {
         candidates.push(
-            home.join(VM_IMAGE_APP_DATA_PATH)
-                .join(version)
+            exe_dir
+                .join("..")
+                .join("Resources")
+                .join("engine-vm")
                 .join(VM_ENGINE_IMAGE_TAR_NAME),
         );
     }
@@ -822,8 +855,8 @@ fn find_engine_image_tar(env: &EngineEnv, version: &str) -> Result<PathBuf, Stri
 
 /// Validate one archive path without reading its contents.
 fn validate_engine_image_tar(path: &Path) -> Result<PathBuf, String> {
-    let metadata = fs::metadata(path)
-        .map_err(|error| format!("cannot stat the archive: {error}"))?;
+    let metadata =
+        fs::metadata(path).map_err(|error| format!("cannot stat the archive: {error}"))?;
     if !metadata.is_file() {
         return Err("not a regular file".to_string());
     }
@@ -1041,9 +1074,9 @@ fn is_safe_repo_relative_script(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
         && !path.contains('\\')
-        && path.chars().all(|ch| {
-            ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-')
-        })
+        && path
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-'))
         && path
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..")
@@ -1102,9 +1135,10 @@ fn newest_installed_vm_image(root: &Path) -> Result<Option<(PathBuf, VmManifest)
         let Ok((found_dir, manifest)) = load_vm_manifest(&installed) else {
             continue;
         };
-        // The installer keys each directory by the manifest version; anything
-        // else is not a trustworthy installation.
-        if manifest.version != dir_version {
+        // K15 installs `images/<name>-<version>/`; accept the bare version
+        // directory too for older development trees, but nothing else.
+        let expected = format!("{VM_MANIFEST_NAME}-{}", manifest.version);
+        if manifest.version != dir_version && dir_version != expected {
             continue;
         }
         let newer = match &best {
@@ -1129,7 +1163,10 @@ fn version_is_newer(candidate: &str, current: &str) -> bool {
 }
 
 fn version_rank(version: &str) -> Option<Vec<u64>> {
-    version.split('.').map(|part| part.parse::<u64>().ok()).collect()
+    version
+        .split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect()
 }
 
 fn display_paths(paths: &[PathBuf]) -> String {
@@ -1457,6 +1494,15 @@ fn human_duration(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Parsing/classification tests do not exercise the product latency
+    /// budget. `PROBE_TIMEOUT` is deliberately short (4 s) so the UI is not
+    /// blocked by a hung helper; under build/CI load spawning `/bin/sh` three
+    /// times can take longer than that, which made
+    /// `probe_rejects_unsigned_unsupported_and_foreign_helpers` fail for a
+    /// reason unrelated to what it checks. Timeout behaviour keeps its own
+    /// test with an explicit 250 ms bound.
+    const CLASSIFICATION_TIMEOUT: Duration = Duration::from_secs(60);
     use std::fs;
 
     fn image() -> &'static str {
@@ -1708,7 +1754,10 @@ mod tests {
             }
             "vm" => {
                 assert!(info.available, "a reported vm engine must be available");
-                assert!(info.runtime.is_none(), "a vm engine has no container runtime");
+                assert!(
+                    info.runtime.is_none(),
+                    "a vm engine has no container runtime"
+                );
                 assert!(
                     info.image
                         .as_deref()
@@ -1929,7 +1978,7 @@ mod tests {
             runtime_override: Some(runtime_path.clone()),
             ..container_env("sysemble-engine:test")
         };
-        let probe = probe_engine_with("macos", &env, PROBE_TIMEOUT);
+        let probe = probe_engine_with("macos", &env, CLASSIFICATION_TIMEOUT);
 
         assert_eq!(probe.info.kind, "container");
         assert!(probe.info.available);
@@ -1958,7 +2007,7 @@ mod tests {
             runtime_override: Some(runtime_path),
             ..container_env(image())
         };
-        let probe = probe_engine_with("macos", &env, PROBE_TIMEOUT);
+        let probe = probe_engine_with("macos", &env, CLASSIFICATION_TIMEOUT);
 
         assert_eq!(probe.info.kind, "container");
         assert!(!probe.info.available);
@@ -1998,7 +2047,7 @@ esac
             runtime_override: Some(runtime_path),
             ..container_env(image())
         };
-        let probe = probe_engine_with("macos", &env, PROBE_TIMEOUT);
+        let probe = probe_engine_with("macos", &env, CLASSIFICATION_TIMEOUT);
 
         assert_eq!(probe.info.runtime.as_deref(), Some("podman"));
         assert!(probe.info.available, "reason: {}", probe.info.reason);
@@ -2128,7 +2177,10 @@ esac
         assert_eq!(probe.info.kind, "none");
         assert!(!probe.info.available);
         assert!(
-            probe.info.reason.contains("vm: no sysemble-vm helper found"),
+            probe
+                .info
+                .reason
+                .contains("vm: no sysemble-vm helper found"),
             "reason should carry the helper note: {}",
             probe.info.reason
         );
@@ -2151,7 +2203,7 @@ printf '%s\n' '{"supported":"unknown","entitled":true,"arch":"arm64","macos":"13
 "#,
         );
 
-        run_vm_helper_probe(&helper, PROBE_TIMEOUT)
+        run_vm_helper_probe(&helper, CLASSIFICATION_TIMEOUT)
             .expect("macOS 13 unknown support stays usable when the helper is entitled");
     }
 
@@ -2167,7 +2219,7 @@ printf '%s\n' '{"supported":"unknown","entitled":true,"arch":"arm64","macos":"13
 printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2","cpus":10,"reason":"validate() rejected this executable: missing entitlement"}'
 "#,
         );
-        let error = run_vm_helper_probe(&unsigned, PROBE_TIMEOUT)
+        let error = run_vm_helper_probe(&unsigned, CLASSIFICATION_TIMEOUT)
             .expect_err("an unsigned helper must be rejected");
         assert!(
             error.contains("com.apple.security.virtualization"),
@@ -2181,7 +2233,7 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
 printf '%s\n' '{"supported":false,"entitled":true,"arch":"arm64","macos":"26.6.2","cpus":10,"reason":"VZVirtualMachine.isSupported is false"}'
 "#,
         );
-        let error = run_vm_helper_probe(&unsupported, PROBE_TIMEOUT)
+        let error = run_vm_helper_probe(&unsupported, CLASSIFICATION_TIMEOUT)
             .expect_err("an unsupported host must be rejected");
         assert!(
             error.contains("not supported"),
@@ -2195,8 +2247,8 @@ printf '%s\n' '{"supported":false,"entitled":true,"arch":"arm64","macos":"26.6.2
 printf '%s\n' '{"supported":true,"entitled":true,"arch":"x86_64","macos":"13.6","cpus":8,"reason":"ok"}'
 "#,
         );
-        let error =
-            run_vm_helper_probe(&intel, PROBE_TIMEOUT).expect_err("an Intel host must be rejected");
+        let error = run_vm_helper_probe(&intel, CLASSIFICATION_TIMEOUT)
+            .expect_err("an Intel host must be rejected");
         assert!(
             error.contains("arm64-only"),
             "error should explain the architecture: {error}"
@@ -2234,8 +2286,12 @@ printf '%s\n' '{"supported":true,"entitled":true,"arch":"x86_64","macos":"13.6",
 
         // The repository helper is first in the frozen order but unsigned.
         let repo_helper = repo.join(VM_HELPER_REPO_PATH);
-        fs::create_dir_all(repo_helper.parent().expect("helper path should have a parent"))
-            .expect("helper directory should be creatable");
+        fs::create_dir_all(
+            repo_helper
+                .parent()
+                .expect("helper path should have a parent"),
+        )
+        .expect("helper directory should be creatable");
         write_script(
             &repo_helper,
             r#"#!/bin/sh
@@ -2262,7 +2318,7 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
             exe_dir: Some(exe_dir),
             ..container_env(image())
         };
-        let VmProbe::Available(available) = probe_vm(&env, PROBE_TIMEOUT) else {
+        let VmProbe::Available(available) = probe_vm(&env, CLASSIFICATION_TIMEOUT) else {
             panic!("the second helper should make the vm available");
         };
 
@@ -2302,11 +2358,13 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
             repo_root: Some(repo),
             ..container_env(image())
         };
-        match probe_vm(&env, PROBE_TIMEOUT) {
+        match probe_vm(&env, CLASSIFICATION_TIMEOUT) {
             VmProbe::Unavailable(unavailable) => {
                 assert!(unavailable.helper.is_some());
                 assert!(
-                    unavailable.reason.contains("com.apple.security.virtualization"),
+                    unavailable
+                        .reason
+                        .contains("com.apple.security.virtualization"),
                     "reason: {}",
                     unavailable.reason
                 );
@@ -2385,13 +2443,13 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
         let temp = TempDir::new("vm-image-appdata");
         let home = temp.path.join("home");
         let root = home.join(VM_IMAGE_APP_DATA_PATH);
-        write_vm_image(&root.join("0.1.0"), "0.1.0");
-        write_vm_image(&root.join("0.2.0"), "0.2.0");
-        write_vm_image(&root.join("0.10.0"), "0.10.0");
+        write_vm_image(&root.join("sysemble-vm-0.1.0"), "0.1.0");
+        write_vm_image(&root.join("sysemble-vm-0.2.0"), "0.2.0");
+        write_vm_image(&root.join("sysemble-vm-0.10.0"), "0.10.0");
         // A manifest version that disagrees with its directory is not trusted.
-        write_vm_image(&root.join("9.0.0"), "0.3.0");
+        write_vm_image(&root.join("sysemble-vm-9.0.0"), "0.3.0");
         // A declared-size mismatch (truncated copy) is skipped as invalid.
-        let truncated = write_vm_image(&root.join("0.11.0"), "0.11.0");
+        let truncated = write_vm_image(&root.join("sysemble-vm-0.11.0"), "0.11.0");
         fs::write(truncated.join("disk.img"), vec![0u8; 512])
             .expect("truncated disk should be writable");
 
@@ -2402,7 +2460,7 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
         let (dir, manifest) = find_vm_image(&env).expect("the installed image should be used");
 
         assert_eq!(manifest.version, "0.10.0", "0.10.0 must sort above 0.2.0");
-        assert_eq!(dir, repo_abs(&root.join("0.10.0")));
+        assert_eq!(dir, repo_abs(&root.join("sysemble-vm-0.10.0")));
     }
 
     #[test]
@@ -2573,7 +2631,7 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
                 .path
                 .join("home")
                 .join(VM_IMAGE_APP_DATA_PATH)
-                .join("0.2.0")
+                .join("sysemble-vm-0.2.0")
                 .join(VM_ENGINE_IMAGE_TAR_NAME),
         );
 
@@ -2594,7 +2652,8 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
     fn engine_tar_discovery_falls_through_an_invalid_override() {
         let temp = TempDir::new("engine-tar-fallthrough");
         let missing_override = temp.path.join("missing/engine-image.tar");
-        let repo_tar = write_engine_tar(&temp.path.join("repo/engine/image/build/engine-image.tar"));
+        let repo_tar =
+            write_engine_tar(&temp.path.join("repo/engine/image/build/engine-image.tar"));
         // Too small: the first candidate is invalid, so the repo archive wins.
         let small_override = temp.path.join("small/engine-image.tar");
         fs::create_dir_all(small_override.parent().expect("path should have a parent"))
@@ -2627,8 +2686,9 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
         let temp = TempDir::new("engine-tar-installed");
         let home = temp.path.join("home");
         let installed = write_engine_tar(
-            &home.join(VM_IMAGE_APP_DATA_PATH)
-                .join("0.2.0")
+            &home
+                .join(VM_IMAGE_APP_DATA_PATH)
+                .join("sysemble-vm-0.2.0")
                 .join(VM_ENGINE_IMAGE_TAR_NAME),
         );
 
@@ -2641,8 +2701,10 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
             find_engine_image_tar(&env, "0.2.0").expect("the installed archive should be used");
         assert_eq!(found, repo_abs(&installed));
         assert!(
-            found.components().any(|part| part.as_os_str() == "0.2.0"),
-            "the installed path must be keyed by the manifest version: {}",
+            found
+                .components()
+                .any(|part| part.as_os_str() == "sysemble-vm-0.2.0"),
+            "the installed path must be the K15 <name>-<version> directory: {}",
             found.display()
         );
     }
@@ -2706,7 +2768,7 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
             repo_root: Some(repo.clone()),
             ..container_env(image())
         };
-        let VmProbe::Available(available) = probe_vm(&env, PROBE_TIMEOUT) else {
+        let VmProbe::Available(available) = probe_vm(&env, CLASSIFICATION_TIMEOUT) else {
             panic!("the engine-in-vm image and archive should be available");
         };
 
@@ -2740,7 +2802,7 @@ printf '%s\n' '{"supported":true,"entitled":false,"arch":"arm64","macos":"26.6.2
             repo_root: Some(repo),
             ..container_env(image())
         };
-        let unavailable = match probe_vm(&env, PROBE_TIMEOUT) {
+        let unavailable = match probe_vm(&env, CLASSIFICATION_TIMEOUT) {
             VmProbe::Unavailable(unavailable) => unavailable,
             other => panic!("a missing archive must make the vm unavailable, got {other:?}"),
         };

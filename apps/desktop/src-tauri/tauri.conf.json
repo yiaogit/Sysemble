@@ -8,18 +8,6 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "label": "main",
-        "title": "Sysemble",
-        "width": 1100,
-        "height": 860,
-        "minWidth": 900,
-        "minHeight": 640,
-        "resizable": true,
-        "center": true
-      }
-    ],
     "security": {
       "csp": null
     }

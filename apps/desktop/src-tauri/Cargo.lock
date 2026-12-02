@@ -3237,6 +3237,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sysemble-api"
+version = "0.0.1"
+dependencies = [
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sysemble-core"
 version = "0.0.1"
 dependencies = [
@@ -3253,10 +3262,38 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sysemble-api",
  "sysemble-core",
+ "sysemble-env",
+ "sysemble-runtime",
  "tauri",
  "tauri-build",
  "zstd",
+]
+
+[[package]]
+name = "sysemble-env"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "sysemble-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sysemble-runtime"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysemble-api",
+ "sysemble-env",
 ]
 
 [[package]]

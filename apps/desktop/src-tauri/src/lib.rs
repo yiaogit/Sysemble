@@ -12,8 +12,10 @@ use tauri::Emitter;
 
 pub mod build;
 pub mod engine;
+pub mod host;
 pub mod inspect;
 pub mod install;
+pub mod shell;
 
 use build::{BuildManager, BuildStarted, BuildStatus};
 use engine::EngineInfo;
@@ -252,31 +254,59 @@ fn cancel_build(manager: tauri::State<'_, BuildManager>, id: String) -> Result<(
 }
 
 /// Start the desktop application.
+///
+/// The runtime is assembled before Tauri starts so that a second instance can
+/// exit without creating a Dock icon or a window, and so the socket exists
+/// even while the window is still loading. The window shell is
+/// [`shell::run`]; all runtime logic lives in [`host`].
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .manage(BuildManager::new())
-        .setup(|_app| {
-            // Reclaim `.tmp-*` directories left by an interrupted first-run
-            // install; older installed versions are never touched.
-            let _ = install::cleanup_startup();
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            read_spec,
-            validate,
-            plan,
-            inspect,
-            engine_info,
-            engine_install,
-            engine_install_status,
-            start_build,
-            get_build,
-            get_build_log,
-            cancel_build
-        ])
-        .run(tauri::generate_context!())
-        .expect("failed to run the Sysemble desktop window");
+    let background =
+        host::options::background_intent(std::env::args().skip(1), |key| std::env::var(key).ok());
+    let options = host::options::HostOptions::from_process(background);
+
+    // Test/CI probe: resolve the exact paths this process will use and exit
+    // before starting the runtime or Tauri. The smoke scripts set this through
+    // the app bundle's LSEnvironment so they can prove LaunchServices delivered
+    // the temporary HOME/SYSEMBLE_* overrides.
+    if std::env::var("SYSEMBLE_TEST_PRINT_PATHS").as_deref() == Ok("1") {
+        let socket = sysemble_runtime::HomeLayout::new(&options.home).socket_path();
+        let provision = options.provision.as_ref();
+        let value = serde_json::json!({
+            "home": options.home.display().to_string(),
+            "user_home": options.user_home.display().to_string(),
+            "socket": socket.display().to_string(),
+            "resource_dir": options.resource_dir.as_ref().map(|p| p.display().to_string()),
+            "bundle_dir": options.bundle_dir.as_ref().map(|p| p.display().to_string()),
+            "cli_path": provision.map(|p| p.cli_path.display().to_string()),
+            "skill_source": provision.map(|p| p.skill_source.display().to_string()),
+            "home_env": std::env::var("HOME").ok(),
+            "background": options.background,
+        });
+        let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string());
+        println!("{text}");
+        if let Some(path) = std::env::var_os("SYSEMBLE_TEST_PATHS_OUT") {
+            let _ = std::fs::write(path, format!("{text}\n"));
+        }
+        return;
+    }
+
+    match host::DesktopApp::start(options) {
+        Ok(host::StartOutcome::Running(app)) => shell::run(*app),
+        Ok(second) => {
+            // Another process owns the runtime. Ask it to show its window
+            // (unless this was a `--background` launch), then leave without
+            // touching the socket or the runtime.
+            if let Err(error) = second.activate_existing() {
+                eprintln!("sysemble-desktop: cannot activate the running app: {error}");
+            }
+            std::process::exit(0);
+        }
+        Err(error) => {
+            eprintln!("sysemble-desktop: cannot start the runtime host: {error}");
+            std::process::exit(1);
+        }
+    }
 }
 
 #[cfg(test)]

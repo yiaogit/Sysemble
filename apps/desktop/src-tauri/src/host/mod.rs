@@ -1,0 +1,679 @@
+//! The desktop app as the runtime host (contracts K3, K10).
+//!
+//! This module is deliberately free of Tauri types: it can be started by the
+//! window shell or by an integration test. It owns the in-process runtime, the
+//! component report, the dashboard snapshot and the quit decision.
+
+pub mod activation;
+pub mod components;
+pub mod dashboard;
+pub mod options;
+pub mod provision;
+pub mod quit;
+pub mod setup;
+
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use sysemble_api::{ApiError, EnvListItem, JobSummary};
+use sysemble_runtime::exec::local::LocalExecutor;
+use sysemble_runtime::supervisor::{
+    AwakeState, BudgetLimits, NoAddressProbe, PlatformSleepGuard, StaticKeyProvider,
+};
+use sysemble_runtime::InProcessIdentity;
+use sysemble_runtime::{
+    home::HomeLayout, start_runtime, RuntimeConfig, RuntimeError, RuntimeHandle, SupervisorConfig,
+};
+
+use self::components::{
+    expected_image_ref, image_root, resolve_components, ComponentKind, ComponentStatus, Components,
+};
+use self::dashboard::{
+    build_dashboard, DashboardSnapshot, InProcessCaller, QuitView, RuntimeView, UiError,
+};
+use self::options::HostOptions;
+use self::quit::{QuitAction, QuitMachine, QuitPlan};
+use self::setup::{ImageInstallStatus, SetupState};
+
+/// Result of assembling the host.
+pub enum StartOutcome {
+    /// This process owns the runtime.
+    Running(Box<DesktopApp>),
+    /// Another process already runs the runtime for this home. The caller may
+    /// activate it (unless this was a `--background` launch) and exit 0.
+    SecondInstance {
+        home: PathBuf,
+        socket: PathBuf,
+        background: bool,
+    },
+}
+
+impl StartOutcome {
+    pub fn is_running(&self) -> bool {
+        matches!(self, StartOutcome::Running(_))
+    }
+
+    /// Ask the first instance to show its window. Returns whether a request
+    /// was written; a `--background` second launch does nothing at all.
+    pub fn activate_existing(&self) -> std::io::Result<bool> {
+        match self {
+            StartOutcome::Running(_) => Ok(false),
+            StartOutcome::SecondInstance {
+                home, background, ..
+            } => {
+                if *background {
+                    return Ok(false);
+                }
+                activation::request_activation(home)?;
+                Ok(true)
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum StartError {
+    Runtime(RuntimeError),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::Runtime(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
+/// The UI envelope for one action. Runtime errors keep their stable code.
+#[derive(Debug, Clone, Serialize)]
+pub struct ActionResult {
+    pub ok: bool,
+    pub data: Option<Value>,
+    pub error: Option<UiError>,
+}
+
+impl ActionResult {
+    fn ok(data: Value) -> Self {
+        Self {
+            ok: true,
+            data: Some(data),
+            error: None,
+        }
+    }
+
+    fn err(error: UiError) -> Self {
+        Self {
+            ok: false,
+            data: None,
+            error: Some(error),
+        }
+    }
+}
+
+/// The running desktop host.
+pub struct DesktopApp {
+    runtime: RuntimeHandle,
+    home: PathBuf,
+    socket: PathBuf,
+    components: Components,
+    background: bool,
+    app_version: String,
+    image_ref: String,
+    setup: Arc<SetupState>,
+    started: Instant,
+    quit: Mutex<QuitMachine>,
+    /// Serialises shutdown: concurrent callers wait for the first one instead
+    /// of returning while helpers are still stopping.
+    shutdown_lock: Mutex<()>,
+    shutdown_done: AtomicBool,
+}
+
+impl DesktopApp {
+    /// Resolve components, start the runtime and return the host.
+    ///
+    /// A second instance is detected before any component work: if the socket
+    /// accepts a connection, another process owns the home. The runtime's
+    /// `run/app.lock` remains the only lock; the app never takes its own.
+    pub fn start(options: HostOptions) -> Result<StartOutcome, StartError> {
+        let layout = HomeLayout::new(options.home.clone());
+        let socket = layout.socket_path();
+        if UnixStream::connect(&socket).is_ok() {
+            return Ok(StartOutcome::SecondInstance {
+                home: options.home.clone(),
+                socket,
+                background: options.background,
+            });
+        }
+
+        let components = resolve_components(
+            options.resource_dir.as_deref(),
+            options.repo_root.as_deref(),
+            &options.overrides,
+        );
+        let (image_ref, _image_source) = expected_image_ref(
+            &options.home,
+            options.resource_dir.as_deref(),
+            options.repo_root.as_deref(),
+            &options.overrides,
+        );
+        let mut config = RuntimeConfig::new(options.home.clone())
+            .with_ready(false)
+            .with_recovery(true)
+            .with_supervisor(supervisor_config(&options, &components, &image_ref));
+        config.app_version = options.app_version.clone();
+        config.shutdown_grace = options.shutdown_grace;
+
+        let runtime = match start_runtime(config) {
+            Ok(runtime) => runtime,
+            Err(RuntimeError::AlreadyRunning { home, .. }) => {
+                return Ok(StartOutcome::SecondInstance {
+                    home,
+                    socket,
+                    background: options.background,
+                })
+            }
+            Err(error) => return Err(StartError::Runtime(error)),
+        };
+
+        // Remove half-written image directories from a previous crash before
+        // starting this run's installer (single instance: nothing else writes).
+        let _ = crate::install::clean_interrupted_temp_dirs(&options.home.join("images"));
+        let setup = SetupState::new(
+            options.home.clone(),
+            options.bundle_dir.clone(),
+            options.app_version.clone(),
+            options.install_min_free_bytes,
+        );
+        let app = Self {
+            runtime,
+            home: options.home,
+            socket,
+            components,
+            background: options.background,
+            app_version: options.app_version,
+            image_ref,
+            setup: Arc::clone(&setup),
+            started: Instant::now(),
+            quit: Mutex::new(QuitMachine::default()),
+            shutdown_lock: Mutex::new(()),
+            shutdown_done: AtomicBool::new(false),
+        };
+        if let Some(supervisor) = app.runtime.runtime().supervisor() {
+            setup.start_image_install(supervisor, options.provision.clone());
+        }
+        app.trace("runtime started");
+        Ok(StartOutcome::Running(Box::new(app)))
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub fn socket_path(&self) -> &Path {
+        &self.socket
+    }
+
+    pub fn background(&self) -> bool {
+        self.background
+    }
+
+    pub fn components(&self) -> &Components {
+        &self.components
+    }
+
+    pub fn runtime_ready(&self) -> bool {
+        self.runtime.ready()
+    }
+
+    /// The runtime marks itself ready after its recovery inventory; the app
+    /// never sets this flag itself (contract K3 / task rule).
+    pub fn wait_ready(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if self.runtime.ready() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.runtime.ready()
+    }
+
+    pub fn call(&self, method: &str, params: Value) -> Result<Value, ApiError> {
+        self.runtime
+            .call_in_process(method, params, InProcessIdentity::User)
+    }
+
+    pub fn runtime_view(&self) -> RuntimeView {
+        let statuses = self.component_statuses();
+        RuntimeView {
+            ready: self.runtime_ready(),
+            socket: self.socket.display().to_string(),
+            home: self.home.display().to_string(),
+            app_version: self.app_version.clone(),
+            background: self.background,
+            started_ms: self.started.elapsed().as_millis() as u64,
+            missing: statuses
+                .iter()
+                .filter(|component| !component.found)
+                .cloned()
+                .collect(),
+            components: statuses,
+        }
+    }
+
+    /// The runtime's own view of the helper/image/guest (K15), with the
+    /// installer state folded into a missing image's detail.
+    fn component_statuses(&self) -> Vec<ComponentStatus> {
+        let supervisor = self.runtime.runtime().supervisor();
+        let mut statuses = Vec::new();
+
+        if let Some(supervisor) = supervisor {
+            let settings = supervisor.settings();
+            statuses.push(path_status(
+                ComponentKind::Helper,
+                &settings.helper_program,
+                "runtime settings",
+                "sysemble-vm helper not found; build it or install the app bundle",
+            ));
+        } else {
+            statuses.push(self.components.helper.clone());
+        }
+
+        let image_status =
+            match supervisor.and_then(|supervisor| supervisor.resolve_image(None).ok()) {
+                Some(image) => {
+                    let mut status = ComponentStatus {
+                        kind: ComponentKind::BaseImage,
+                        path: image.dir.display().to_string(),
+                        found: true,
+                        source: "runtime resolver".to_string(),
+                        detail: format!("image {} at {}", image.reference, image.dir.display()),
+                    };
+                    if let Some(install) = self.setup.view().image {
+                        if install.status == ImageInstallStatus::Installing {
+                            status.detail.push_str(&format!(
+                                " (installation in progress: {}% {})",
+                                install.percent, install.phase
+                            ));
+                        }
+                    }
+                    status
+                }
+                None => self.missing_image_status(supervisor.is_some()),
+            };
+        statuses.push(image_status);
+
+        if let Some(supervisor) = supervisor {
+            match supervisor.guest_tool_path() {
+                Some(path) => statuses.push(path_status(
+                    ComponentKind::GuestTool,
+                    &path,
+                    "runtime resolver",
+                    "sysemble-guest not found; build it with tools/build-guest.sh",
+                )),
+                None => {
+                    let mut status = self.components.guest_tool.clone();
+                    status.source = "runtime resolver".to_string();
+                    statuses.push(status);
+                }
+            }
+        } else {
+            statuses.push(self.components.guest_tool.clone());
+        }
+        statuses
+    }
+
+    fn missing_image_status(&self, has_supervisor: bool) -> ComponentStatus {
+        let setup = self.setup.view();
+        let install = setup.image;
+        let mut detail = if has_supervisor {
+            match self
+                .runtime
+                .runtime()
+                .supervisor()
+                .and_then(|supervisor| supervisor.resolve_image(None).err())
+            {
+                Some(error) => error.message,
+                None => format!("image `{}` is not available", self.image_ref),
+            }
+        } else {
+            "the runtime has no supervisor".to_string()
+        };
+        if let Some(install) = &install {
+            match install.status {
+                ImageInstallStatus::Installing => {
+                    detail = format!(
+                        "the base image is being installed ({}%, {}); {detail}",
+                        install.percent, install.phase
+                    );
+                }
+                ImageInstallStatus::Failed | ImageInstallStatus::Unavailable => {
+                    if let Some(error) = &install.error {
+                        detail = format!("image installation failed: {error}; {detail}");
+                    }
+                }
+                ImageInstallStatus::Installed | ImageInstallStatus::Ready => {
+                    if let Some(error) = &install.error {
+                        detail = format!("{detail}; installer note: {error}");
+                    }
+                }
+            }
+        }
+        let path = install
+            .as_ref()
+            .and_then(|view| view.path.clone())
+            .unwrap_or_else(|| self.home.join("images").display().to_string());
+        ComponentStatus {
+            kind: ComponentKind::BaseImage,
+            path,
+            found: false,
+            source: "runtime resolver".to_string(),
+            detail,
+        }
+    }
+
+    /// Build the window data from in-process calls as `user`.
+    pub fn snapshot(&self) -> DashboardSnapshot {
+        let mut snapshot = build_dashboard(self, self.runtime_view());
+        snapshot.quit = self.quit_view();
+        snapshot.setup = self.setup.view();
+        snapshot
+    }
+
+    pub fn setup_view(&self) -> self::setup::SetupView {
+        self.setup.view()
+    }
+
+    pub fn wait_for_image_setup(&self, timeout: Duration) -> Option<self::setup::ImageInstallView> {
+        self.setup.wait_for_install(timeout)
+    }
+
+    pub fn wait_for_provision(&self, timeout: Duration) -> self::provision::ProvisionView {
+        self.setup.wait_for_provision(timeout)
+    }
+
+    pub fn takeover(&self, env: &str) -> ActionResult {
+        self.action("env.takeover", json!({ "env": env }))
+    }
+
+    pub fn handback(&self, env: &str) -> ActionResult {
+        self.action("env.handback", json!({ "env": env }))
+    }
+
+    pub fn down(&self, env: &str) -> ActionResult {
+        self.action("env.down", json!({ "env": env }))
+    }
+
+    pub fn cancel_job(&self, job: &str) -> ActionResult {
+        self.action("job.cancel", json!({ "job": job }))
+    }
+
+    /// Dispatch one window action. Unknown actions are a local argument error,
+    /// so the UI still gets the same `{code, message}` shape.
+    pub fn station_action(&self, env: &str, action: &str) -> ActionResult {
+        match action {
+            "takeover" => self.takeover(env),
+            "handback" => self.handback(env),
+            "down" => self.down(env),
+            other => ActionResult::err(UiError {
+                method: "station_action".to_string(),
+                code: sysemble_api::ErrorCode::SysembleInvalidArgument
+                    .as_str()
+                    .to_string(),
+                message: format!("unknown station action `{other}`"),
+                retryable: false,
+                next: Some("use takeover, handback or down".to_string()),
+            }),
+        }
+    }
+
+    fn action(&self, method: &str, params: Value) -> ActionResult {
+        let started = Instant::now();
+        let result = self.call(method, params);
+        self.trace(&format!(
+            "{method} -> {} ({} ms)",
+            match &result {
+                Ok(_) => "ok".to_string(),
+                Err(error) => error.code.as_str().to_string(),
+            },
+            started.elapsed().as_millis()
+        ));
+        match result {
+            Ok(data) => ActionResult::ok(data),
+            Err(error) => ActionResult::err(UiError::from_api(method, error)),
+        }
+    }
+
+    pub fn quit_state(&self) -> self::quit::QuitState {
+        self.quit
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .state()
+    }
+
+    pub fn quit_view(&self) -> QuitView {
+        let machine = self
+            .quit
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        QuitView {
+            state: machine.state(),
+            plan: machine.plan().cloned(),
+        }
+    }
+
+    /// Compute the plan and advance the quit state machine.
+    pub fn request_quit(&self) -> QuitAction {
+        if self.quit_state() == self::quit::QuitState::Quitting {
+            return QuitAction::AlreadyQuitting;
+        }
+        let (stations, station_error) = self.list_stations();
+        let (jobs, job_error) = self.list_jobs();
+        let plan = QuitPlan::evaluate(&stations, &jobs, station_error.as_ref(), job_error.as_ref());
+        let action = self
+            .quit
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .request(plan);
+        self.trace(&format!("quit requested -> {action:?}"));
+        action
+    }
+
+    /// Skip the confirmation (OS signal / forced exit); still does the
+    /// graceful runtime shutdown when the caller follows up with
+    /// [`Self::shutdown`].
+    pub fn force_quit(&self) -> bool {
+        let forced = self
+            .quit
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .force();
+        if forced {
+            self.trace("quit forced");
+        }
+        forced
+    }
+
+    pub fn cancel_quit(&self) -> bool {
+        let cancelled = self
+            .quit
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .cancel();
+        if cancelled {
+            self.trace("quit cancelled");
+        }
+        cancelled
+    }
+
+    /// Confirm the pending plan. The caller must then call [`Self::shutdown`].
+    pub fn confirm_quit(&self) -> bool {
+        let confirmed = self
+            .quit
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .confirm();
+        if confirmed.is_some() {
+            self.trace("quit confirmed");
+        }
+        confirmed.is_some()
+    }
+
+    /// Stop accepting requests, wait a bounded time for in-flight ones, then
+    /// stop every helper (the virtual machines shut down normally). Idempotent.
+    pub fn shutdown(&self) {
+        let _guard = self
+            .shutdown_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.shutdown_done.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.trace("runtime shutdown begin");
+        self.runtime.shutdown();
+        self.trace("runtime shutdown end");
+    }
+
+    pub fn trace(&self, event: &str) {
+        let path = self.home.join("run/app.log");
+        let _ = std::fs::create_dir_all(self.home.join("run"));
+        let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
+            return;
+        };
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0);
+        let _ = writeln!(file, "{stamp} {} {event}", std::process::id());
+    }
+
+    fn list_stations(&self) -> (Vec<EnvListItem>, Option<UiError>) {
+        match self.call("env.list", json!({})) {
+            Ok(value) => match serde_json::from_value::<sysemble_api::EnvListResult>(value) {
+                Ok(result) => (result.envs, None),
+                Err(error) => (
+                    Vec::new(),
+                    Some(UiError::internal(
+                        "env.list",
+                        format!("unexpected result shape: {error}"),
+                    )),
+                ),
+            },
+            Err(error) => (Vec::new(), Some(UiError::from_api("env.list", error))),
+        }
+    }
+
+    fn list_jobs(&self) -> (Vec<JobSummary>, Option<UiError>) {
+        match self.call("job.list", json!({})) {
+            Ok(value) => match serde_json::from_value::<sysemble_api::JobListResult>(value) {
+                Ok(result) => (result.jobs, None),
+                Err(error) => (
+                    Vec::new(),
+                    Some(UiError::internal(
+                        "job.list",
+                        format!("unexpected result shape: {error}"),
+                    )),
+                ),
+            },
+            Err(error) => (Vec::new(), Some(UiError::from_api("job.list", error))),
+        }
+    }
+}
+
+impl InProcessCaller for DesktopApp {
+    fn call_in_process(&self, method: &str, params: Value) -> Result<Value, ApiError> {
+        self.call(method, params)
+    }
+}
+
+impl std::fmt::Debug for DesktopApp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesktopApp")
+            .field("home", &self.home)
+            .field("socket", &self.socket)
+            .field("background", &self.background)
+            .field("ready", &self.runtime.ready())
+            .finish()
+    }
+}
+
+fn path_status(kind: ComponentKind, path: &Path, source: &str, missing: &str) -> ComponentStatus {
+    let found = if kind == ComponentKind::Helper {
+        path.is_file()
+            && std::fs::metadata(path)
+                .map(|metadata| {
+                    use std::os::unix::fs::PermissionsExt;
+                    metadata.permissions().mode() & 0o111 != 0
+                })
+                .unwrap_or(false)
+    } else {
+        path.is_file()
+    };
+    ComponentStatus {
+        kind,
+        path: path.display().to_string(),
+        found,
+        source: source.to_string(),
+        detail: if found {
+            format!("{} found", kind.label())
+        } else {
+            missing.to_string()
+        },
+    }
+}
+
+fn supervisor_config(
+    options: &HostOptions,
+    components: &Components,
+    image_ref: &str,
+) -> SupervisorConfig {
+    let mut config = SupervisorConfig::new(options.home.clone());
+    config.helper_program = PathBuf::from(&components.helper.path);
+    config.image_root = image_root(&options.home, &options.overrides);
+    config.default_image_ref = image_ref.to_string();
+    config.guest_tool = Some(PathBuf::from(&components.guest_tool.path));
+    config.app_resources = options.resource_dir.clone();
+    config.repo_image_build = if options.resource_dir.is_some() {
+        None
+    } else {
+        options
+            .repo_root
+            .as_ref()
+            .map(|repo| repo.join("engine/vm/image/build"))
+            .filter(|path| path.is_dir())
+    };
+    config.helper_shutdown_timeout = options.helper_shutdown_timeout;
+
+    if options.test_local_exec {
+        config.executor = Arc::new(LocalExecutor::new());
+        config.keys = Arc::new(StaticKeyProvider);
+        config.probe = Arc::new(NoAddressProbe);
+        config.sleep = Arc::new(AwakeState::new(Box::new(PlatformSleepGuard)));
+    }
+    if options.no_address_probe {
+        config.probe = Arc::new(NoAddressProbe);
+    }
+    if options.budget_max_count.is_some() || options.budget_max_memory_mb.is_some() {
+        let mut limits = BudgetLimits::default();
+        if let Some(count) = options.budget_max_count {
+            limits.max_count = count;
+        }
+        if let Some(memory) = options.budget_max_memory_mb {
+            limits.max_memory_mb = memory;
+        }
+        config.limits = limits;
+    }
+    if let Some(delay) = options.recovery_delay {
+        config.recovery_delay = delay;
+    }
+    config
+}

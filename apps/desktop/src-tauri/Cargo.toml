@@ -20,7 +20,10 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+sysemble-api = { path = "../../../crates/sysemble-api" }
 sysemble-core = { path = "../../../crates/sysemble-core" }
+sysemble-env = { path = "../../../crates/sysemble-env" }
+sysemble-runtime = { path = "../../../crates/sysemble-runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Used only on Unix to signal the builder's process group when cancelling.
@@ -28,6 +31,12 @@ libc = "0.2"
 # P1-e5c first-run installer: streaming sha256 verification and zstd decoding.
 sha2 = "0.10"
 zstd = "0.13"
+
+# The tray icon is a macOS product feature. Keeping the feature off on other
+# hosts keeps the Ubuntu desktop-check CI job from needing libappindicator; the
+# Tauri shell falls back to a normal window there.
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
 
 [profile.dev]
 # Keeping debug symbols out of the WebView stack keeps the first cold build

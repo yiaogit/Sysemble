@@ -419,10 +419,7 @@ impl BuildManager {
 
         // Engine-in-VM jobs are a desktop artifact, not a helper default: write
         // the frozen command atomically before any process starts.
-        if let Some(engine) = vm_handle
-            .as_ref()
-            .and_then(|handle| handle.engine.as_ref())
-        {
+        if let Some(engine) = vm_handle.as_ref().and_then(|handle| handle.engine.as_ref()) {
             let job_path = out_abs.join(VM_JOB_FILE);
             let job = vm_engine_job(engine);
             write_atomic(&job_path, job.as_bytes()).map_err(|error| {
@@ -521,7 +518,10 @@ impl BuildManager {
                     vm.helper.display()
                 );
             }
-            format!("cannot start builder `{}` with bash: {error}", builder.display())
+            format!(
+                "cannot start builder `{}` with bash: {error}",
+                builder.display()
+            )
         })?;
         let pid = child.id();
         let started_at = now_iso8601();
@@ -1244,7 +1244,8 @@ mod tests {
     /// A fixed `vm` probe that carries the engine-in-VM archive and script.
     fn vm_engine_probe(helper: &Path, image_dir: &Path, image_tar: &Path) -> EngineProbe {
         let mut probe = vm_probe(helper, image_dir);
-        probe.info.reason = "vm engine: sysemble-vm 0.2.0 · helper signed · image arm64 · engine-in-vm".to_string();
+        probe.info.reason =
+            "vm engine: sysemble-vm 0.2.0 · helper signed · image arm64 · engine-in-vm".to_string();
         probe.info.image = Some("sysemble-vm:0.2.0".to_string());
         probe.vm = Some(VmHandle {
             helper: helper.to_path_buf(),
@@ -1585,7 +1586,11 @@ mod tests {
     #[test]
     fn vm_argv_matches_the_frozen_contract() {
         let temp = TempDir::new("vm-argv");
-        let helper = temp.path.join("helper dir").join("中文").join("sysemble-vm");
+        let helper = temp
+            .path
+            .join("helper dir")
+            .join("中文")
+            .join("sysemble-vm");
         let image_dir = temp.path.join("image dir 中文");
         let repo = temp.path.join("repo with space").join("sysemble 仓库");
         let out = temp.path.join("out with space").join("构建");
@@ -1594,13 +1599,10 @@ mod tests {
         }
         fs::create_dir_all(helper.parent().expect("helper path should have a parent"))
             .expect("helper directory should be creatable");
-        let helper_abs = fs::canonicalize(
-            helper
-                .parent()
-                .expect("helper path should have a parent"),
-        )
-        .expect("helper directory should resolve")
-        .join("sysemble-vm");
+        let helper_abs =
+            fs::canonicalize(helper.parent().expect("helper path should have a parent"))
+                .expect("helper directory should resolve")
+                .join("sysemble-vm");
         let image_abs = fs::canonicalize(&image_dir).expect("image directory should resolve");
         let repo_abs = fs::canonicalize(&repo).expect("repository should resolve");
         let out_abs = fs::canonicalize(&out).expect("output directory should resolve");

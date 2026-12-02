@@ -44,6 +44,29 @@
     buildExit: document.getElementById("build-exit"),
     buildMeta: document.getElementById("build-meta"),
     buildLog: document.getElementById("build-log"),
+    runtimePill: document.getElementById("runtime-pill"),
+    runtimeFacts: document.getElementById("runtime-facts"),
+    runtimeMeta: document.getElementById("runtime-meta"),
+    runtimeProblems: document.getElementById("runtime-problems"),
+    stations: document.getElementById("stations"),
+    stationsMeta: document.getElementById("stations-meta"),
+    takeoverBanner: document.getElementById("takeover-banner"),
+    jobs: document.getElementById("jobs"),
+    jobsMeta: document.getElementById("jobs-meta"),
+    history: document.getElementById("history"),
+    historyMeta: document.getElementById("history-meta"),
+    setup: document.getElementById("setup"),
+    setupMeta: document.getElementById("setup-meta"),
+    actionError: document.getElementById("action-error"),
+    tabStations: document.getElementById("tab-stations"),
+    tabBuilder: document.getElementById("tab-builder"),
+    pageStations: document.getElementById("page-stations"),
+    pageBuilder: document.getElementById("page-builder"),
+    quitModal: document.getElementById("quit-modal"),
+    quitMessage: document.getElementById("quit-message"),
+    quitCancel: document.getElementById("quit-cancel"),
+    quitConfirm: document.getElementById("quit-confirm"),
+    quitStopping: document.getElementById("quit-stopping"),
   };
 
   const BUILD_LOG_TAIL_LINES = 400;
@@ -861,6 +884,584 @@
     }
   }
 
+
+  /* ------------------------------------------------------------ runtime host */
+
+  const OWNER_LABELS = { agent: "Agent", user: "You", agent_to_user: "Handing over" };
+  const POLL_INTERVAL_MS = 1500;
+
+  let dashboardBusy = false;
+  let dashboardTimer = null;
+  let quitListening = false;
+
+  function stateLabel(state) {
+    return String(state || "unknown").replace(/_/g, " ");
+  }
+
+  function ownerLabel(owner) {
+    return OWNER_LABELS[owner] || String(owner || "unknown");
+  }
+
+  function isActiveState(state) {
+    return state !== "stopped" && state !== "failed";
+  }
+
+  function formatTimestamp(value) {
+    if (!value) return "—";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${date.toLocaleTimeString([], { hour12: false })}`;
+  }
+
+  function dataTable(headers, rows) {
+    const node = el("table", "data-table");
+    const head = el("thead");
+    const headRow = el("tr");
+    for (const header of headers) headRow.append(el("th", null, header));
+    head.append(headRow);
+    node.append(head);
+    const body = el("tbody");
+    for (const row of rows) {
+      const bodyRow = el("tr");
+      for (const cell of row) {
+        bodyRow.append(cell instanceof Node ? cell : el("td", null, cell));
+      }
+      body.append(bodyRow);
+    }
+    node.append(body);
+    return node;
+  }
+
+  function actionButton(label, env, action, disabled, title) {
+    const button = el("button", "button small", label);
+    button.type = "button";
+    button.dataset.env = env;
+    button.dataset.action = action;
+    button.disabled = Boolean(disabled);
+    if (title) button.title = title;
+    return button;
+  }
+
+  function ownerBadge(owner) {
+    const badge = el("span", `owner-badge ${owner || "agent"}`, ownerLabel(owner));
+    if (owner === "user") {
+      badge.title = "You control this workspace; agent requests get SYSEMBLE_USER_IN_CONTROL";
+    }
+    return badge;
+  }
+
+  function stateBadge(state, paused) {
+    const badge = el("span", `state-badge ${state || "unknown"}`, stateLabel(state));
+    if (paused) badge.append(el("span", "state-extra", "paused"));
+    return badge;
+  }
+
+  function showActionError(error) {
+    if (!error) return;
+    const code = typeof error === "object" && error.code ? error.code : "";
+    const message =
+      typeof error === "string"
+        ? error
+        : error && typeof error.message === "string"
+          ? error.message
+          : JSON.stringify(error);
+    const next =
+      typeof error === "object" && error && typeof error.next === "string" ? error.next : "";
+    els.actionError.textContent = code ? `${code}: ${message}` : message;
+    els.actionError.title = next;
+    els.actionError.hidden = false;
+  }
+
+  function clearActionError() {
+    els.actionError.hidden = true;
+    els.actionError.textContent = "";
+  }
+
+  function renderRuntime(runtime, snapshot) {
+    const missing = Array.isArray(runtime.missing) ? runtime.missing : [];
+    const ready = runtime.ready === true;
+    if (!ready) {
+      els.runtimePill.textContent = "Runtime: starting — restoring the inventory";
+      els.runtimePill.className = "runtime-pill pending";
+    } else if (missing.length > 0) {
+      els.runtimePill.textContent = `Runtime: ready — ${missing.length} component(s) missing`;
+      els.runtimePill.className = "runtime-pill warn";
+    } else {
+      els.runtimePill.textContent = "Runtime: ready";
+      els.runtimePill.className = "runtime-pill ok";
+    }
+    els.runtimePill.title = runtime.socket || "";
+
+    const facts = els.runtimeFacts;
+    facts.replaceChildren();
+    appendFact(facts, "Ready", ready ? "yes" : "no (recovery inventory)");
+    appendFact(facts, "Socket", runtime.socket || "—");
+    appendFact(facts, "Home", runtime.home || "—");
+    appendFact(facts, "Version", runtime.app_version || "—");
+    appendFact(facts, "Launch", runtime.background ? "background (menu bar only)" : "window");
+    els.runtimeMeta.textContent = ready ? "ready" : "starting";
+
+    const problems = [];
+    const components = Array.isArray(runtime.components) ? runtime.components : [];
+    for (const component of components) {
+      const row = el("div", `component ${component.found ? "found" : "missing"}`);
+      row.append(
+        el("span", "component-name", component.found ? "✓" : "✗"),
+        el("span", "component-kind", String(component.kind || "component")),
+        el("code", "component-path", component.path || "—"),
+      );
+      row.title = component.detail || "";
+      if (!component.found) {
+        const detail = el("div", "component-detail", component.detail || "not found");
+        row.append(detail);
+      }
+      problems.push(row);
+    }
+    const seen = new Set();
+    for (const error of Array.isArray(snapshot.errors) ? snapshot.errors : []) {
+      const key = `${error.method}|${error.code}|${error.message}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const row = el("div", "component error");
+      row.append(
+        el("span", "component-kind", `${error.method || "runtime"}: ${error.code || "error"}`),
+        el("span", "component-detail", error.message || ""),
+      );
+      if (error.next) row.title = error.next;
+      problems.push(row);
+    }
+    els.runtimeProblems.replaceChildren(...problems);
+    els.runtimeProblems.hidden = problems.length === 0;
+  }
+
+  function renderSetup(snapshot) {
+    const setup = snapshot.setup || {};
+    const image = setup.image || null;
+    const provision = setup.provision || {};
+    const rows = [];
+    let needsAttention = false;
+
+    if (image) {
+      const row = el("div", "setup-row");
+      const status = String(image.status || "unknown");
+      row.append(el("span", "setup-label", "Base image"));
+      const badge = el("span", `state-badge ${status === "failed" || status === "unavailable" ? "failed" : status === "installing" ? "running" : "ready"}`, status);
+      row.append(badge);
+      const detail = el("span", "setup-detail", "");
+      if (image.status === "installing") {
+        detail.textContent = `${image.phase || "installing"} · ${image.percent || 0}%`;
+      } else if (image.status === "ready" || image.status === "installed") {
+        detail.textContent = image.path || image.version || "";
+      } else {
+        detail.textContent = image.error || "not available";
+        needsAttention = true;
+      }
+      row.append(detail);
+      if (image.status === "installing") {
+        const progress = el("progress", "setup-progress");
+        progress.max = 100;
+        progress.value = image.percent || 0;
+        row.append(progress);
+      }
+      rows.push(row);
+      if (image.status === "installing") {
+        els.runtimePill.textContent = `Runtime: ready — installing the base image (${image.percent || 0}%)`;
+        els.runtimePill.className = "runtime-pill warn";
+      }
+    } else {
+      rows.push(el("p", "empty", "No image installer state yet."));
+    }
+
+    if (provision.cli_link) {
+      const link = provision.cli_link;
+      const row = el("div", "setup-row");
+      row.append(el("span", "setup-label", "CLI link"));
+      const ok = link.status === "created" || link.status === "updated" || link.status === "unchanged";
+      row.append(el("span", `state-badge ${ok ? "ready" : link.status === "user_owned" ? "stopped" : "failed"}`, link.status));
+      row.append(el("span", "setup-detail", link.path || ""));
+      if (link.message) row.title = link.message;
+      rows.push(row);
+      if (link.status === "user_owned" || link.status === "error") needsAttention = true;
+    }
+
+    for (const skill of Array.isArray(provision.skills) ? provision.skills : []) {
+      const row = el("div", "setup-row");
+      row.append(el("span", "setup-label", `Skill · ${skill.id}`));
+      const ok = skill.status === "installed" || skill.status === "updated" || skill.status === "unchanged";
+      row.append(el("span", `state-badge ${ok ? "ready" : skill.status === "user_owned" || skill.status === "missing_parent" ? "stopped" : "failed"}`, skill.status));
+      row.append(el("span", "setup-detail", skill.target || ""));
+      if (skill.message) row.title = skill.message;
+      rows.push(row);
+      if (!ok && skill.status !== "missing_parent") needsAttention = true;
+    }
+
+    if (provision.path_hint) {
+      const hint = el("div", "setup-hint");
+      hint.append(el("span", "setup-label", "PATH"));
+      hint.append(el("code", null, provision.path_hint));
+      rows.push(hint);
+    }
+    if (provision.error) {
+      rows.push(el("div", "component error", provision.error));
+      needsAttention = true;
+    }
+
+    if (setup.bundle) {
+      rows.push(el("div", "setup-detail", `installer payload: ${setup.bundle}`));
+    }
+    if (rows.length === 0) rows.push(el("p", "empty", "No setup work published yet."));
+    els.setup.replaceChildren(...rows);
+    els.setupMeta.textContent = needsAttention ? "needs attention" : "ok";
+  }
+
+  function renderStations(snapshot) {
+    const stations = Array.isArray(snapshot.stations) ? snapshot.stations : [];
+    els.stations.replaceChildren();
+    if (stations.length === 0) {
+      els.stations.append(
+        el(
+          "p",
+          "empty",
+          "No workspaces. Agents create them with `sysemble env up`; the list refreshes every 1.5 s.",
+        ),
+      );
+      els.stationsMeta.textContent = "none";
+    } else {
+      const rows = stations.map((view) => {
+        const item = view.list || {};
+        const status = view.status || null;
+        const paused = Boolean(status && status.helper && status.helper.paused);
+        const address = item.address || (status && status.address) || "—";
+        const control = el("td");
+        control.append(ownerBadge(item.owner));
+        if (view.status_error) {
+          const error = el(
+            "div",
+            "cell-error",
+            `${view.status_error.code || "error"}: ${view.status_error.message || ""}`,
+          );
+          if (view.status_error.next) error.title = view.status_error.next;
+          control.append(error);
+        }
+        if (status && Array.isArray(status.warnings)) {
+          for (const warning of status.warnings) {
+            control.append(el("div", "cell-warning", warning));
+          }
+        }
+        const actions = el("td", "actions-cell");
+        actions.append(
+          actionButton(
+            "Take over",
+            item.name,
+            "takeover",
+            item.owner === "user",
+            "Use the workspace as the user; agent commands are rejected until you hand back",
+          ),
+          actionButton(
+            "Hand back",
+            item.name,
+            "handback",
+            item.owner === "agent",
+            "Return control to the agent",
+          ),
+          actionButton(
+            "Stop",
+            item.name,
+            "down",
+            !isActiveState(item.state),
+            "Shut the workspace down (normal guest shutdown)",
+          ),
+        );
+        return [
+          el("td", "mono", item.name || "—"),
+          el("td", null, ""),
+          el("td", "mono", address),
+          el("td", null, `${item.memory_mb || 0} MiB`),
+          el("td", "mono", item.session || "—"),
+          control,
+          actions,
+        ].map((cell, index) => {
+          if (index === 1) {
+            cell.append(stateBadge(item.state, paused));
+          }
+          return cell;
+        });
+      });
+      els.stations.append(
+        dataTable(
+          ["Name", "State", "Address", "Memory", "Session", "Control", "Actions"],
+          rows,
+        ),
+      );
+      els.stationsMeta.textContent = `${stations.length} workspace(s)`;
+    }
+
+    const stationWarnings = Array.isArray(snapshot.station_warnings)
+      ? snapshot.station_warnings
+      : [];
+    if (stationWarnings.length > 0) {
+      const warningBox = el("div", "plan-warnings");
+      warningBox.append(el("h3", null, "Runtime warnings"));
+      for (const warning of stationWarnings) warningBox.append(el("p", null, warning));
+      els.stations.append(warningBox);
+    }
+
+    const controlled = stations.filter(
+      (view) => view.list && (view.list.owner === "user" || view.list.owner === "agent_to_user"),
+    );
+    if (controlled.length === 0) {
+      els.takeoverBanner.hidden = true;
+      els.takeoverBanner.textContent = "";
+    } else {
+      const names = controlled.map((view) => view.list.name).join(", ");
+      els.takeoverBanner.textContent = `You are in control of ${names}. Agent requests on those workspaces are rejected with SYSEMBLE_USER_IN_CONTROL until you hand control back.`;
+      els.takeoverBanner.hidden = false;
+    }
+  }
+
+  function renderJobs(snapshot) {
+    const jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+    els.jobs.replaceChildren();
+    if (jobs.length === 0) {
+      els.jobs.append(el("p", "empty", "No background jobs."));
+      els.jobsMeta.textContent = "none";
+      return;
+    }
+    const rows = jobs.map((job) => {
+      const actions = el("td", "actions-cell");
+      if (job.state === "queued" || job.state === "running") {
+        const button = el("button", "button small danger", "Cancel");
+        button.type = "button";
+        button.dataset.job = job.job;
+        actions.append(button);
+      }
+      const state = el("td");
+      state.append(el("span", `state-badge ${job.state || "unknown"}`, stateLabel(job.state)));
+      return [
+        el("td", "mono", job.job || "—"),
+        el("td", "mono", job.env || "—"),
+        el("td", null, job.kind || "—"),
+        state,
+        el("td", null, formatTimestamp(job.created_at)),
+        actions,
+      ];
+    });
+    els.jobs.append(dataTable(["Job", "Workspace", "Kind", "State", "Created", ""], rows));
+    els.jobsMeta.textContent = `${jobs.length} job(s)`;
+  }
+
+  function renderHistory(snapshot) {
+    const records = Array.isArray(snapshot.history) ? snapshot.history.slice().reverse() : [];
+    els.history.replaceChildren();
+    if (records.length === 0) {
+      els.history.append(el("p", "empty", "No operations recorded yet."));
+      els.historyMeta.textContent = "none";
+      return;
+    }
+    const rows = records.map((record) => {
+      const result = el("td");
+      const ok = record.result === "ok";
+      result.append(el("span", `state-badge ${ok ? "ready" : "failed"}`, record.result || "—"));
+      const summary = el("td", "summary-cell", record.summary || "");
+      summary.title = record.summary || "";
+      return [
+        el("td", null, formatTimestamp(record.ts)),
+        el("td", null, record.actor || "—"),
+        el("td", "mono", record.method || "—"),
+        el("td", "mono", record.target || "—"),
+        result,
+        el("td", null, `${record.duration_ms || 0} ms`),
+        summary,
+      ];
+    });
+    els.history.append(
+      dataTable(["Time", "Who", "Method", "Target", "Result", "Duration", "Summary"], rows),
+    );
+    els.historyMeta.textContent = `${records.length} record(s), newest first`;
+  }
+
+  function renderQuit(quit) {
+    if (!quit) return;
+    if (quit.state === "quitting") {
+      els.quitModal.hidden = true;
+      els.quitStopping.hidden = false;
+      return;
+    }
+    els.quitStopping.hidden = true;
+    if (quit.state === "confirming" && quit.plan) {
+      els.quitMessage.textContent = quit.plan.message || "";
+      els.quitModal.hidden = false;
+    } else {
+      els.quitModal.hidden = true;
+    }
+  }
+
+  function renderSnapshot(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") return;
+    renderRuntime(snapshot.runtime || {}, snapshot);
+    renderSetup(snapshot);
+    renderStations(snapshot);
+    renderJobs(snapshot);
+    renderHistory(snapshot);
+    renderQuit(snapshot.quit);
+  }
+
+  async function refreshDashboard() {
+    if (!invoke || dashboardBusy) return;
+    dashboardBusy = true;
+    try {
+      const snapshot = await invoke("runtime_snapshot");
+      renderSnapshot(snapshot);
+    } catch (error) {
+      els.runtimePill.textContent = "Runtime: status unavailable";
+      els.runtimePill.className = "runtime-pill error";
+      showActionError(error);
+    } finally {
+      dashboardBusy = false;
+    }
+  }
+
+  function startDashboard() {
+    if (!invoke) {
+      els.runtimePill.textContent = "Runtime: Tauri IPC unavailable";
+      els.runtimePill.className = "runtime-pill error";
+      return;
+    }
+    refreshDashboard();
+    if (dashboardTimer) clearInterval(dashboardTimer);
+    dashboardTimer = setInterval(refreshDashboard, POLL_INTERVAL_MS);
+    if (!listen || quitListening) return;
+    quitListening = true;
+    listen("quit-requested", (event) => {
+      if (event && event.payload) renderQuit({ state: "confirming", plan: event.payload });
+    }).catch(() => {});
+    listen("quit-stopping", () => {
+      els.quitModal.hidden = true;
+      els.quitStopping.hidden = false;
+    }).catch(() => {});
+  }
+
+  function stopDashboard() {
+    if (dashboardTimer) clearInterval(dashboardTimer);
+    dashboardTimer = null;
+  }
+
+  let builderStarted = false;
+
+  function ensureBuilderStarted() {
+    if (builderStarted || !invoke) return;
+    builderStarted = true;
+    refreshHostState();
+    action(inspectSpec);
+  }
+
+  function selectPage(name) {
+    const builder = name === "builder";
+    els.pageStations.hidden = builder;
+    els.pageBuilder.hidden = !builder;
+    els.tabStations.classList.toggle("active", !builder);
+    els.tabBuilder.classList.toggle("active", builder);
+    els.tabStations.setAttribute("aria-selected", String(!builder));
+    els.tabBuilder.setAttribute("aria-selected", String(builder));
+    if (builder) ensureBuilderStarted();
+  }
+
+  async function runStationAction(env, action) {
+    if (!invoke) return;
+    clearActionError();
+    const verbs = { takeover: "Taking over", handback: "Handing back", down: "Stopping" };
+    setStatus(`${verbs[action] || action} ${env}…`, "busy");
+    try {
+      const result = await invoke("station_action", { env, action });
+      if (!result || result.ok !== true) {
+        showActionError((result && result.error) || "the runtime rejected the request");
+        setStatus(`${verbs[action] || action} ${env} failed`, "error");
+      } else {
+        setStatus(`${verbs[action] || action} ${env}`, "ok");
+      }
+    } catch (error) {
+      showActionError(error);
+      setStatus(`${verbs[action] || action} ${env} failed`, "error");
+    } finally {
+      await refreshDashboard();
+    }
+  }
+
+  async function cancelJob(job) {
+    if (!invoke) return;
+    clearActionError();
+    setStatus(`Cancelling ${job}…`, "busy");
+    try {
+      const result = await invoke("job_cancel", { job });
+      if (!result || result.ok !== true) {
+        showActionError((result && result.error) || "the runtime rejected the cancellation");
+        setStatus(`Cancel ${job} failed`, "error");
+      } else {
+        setStatus(`Cancelled ${job}`, "ok");
+      }
+    } catch (error) {
+      showActionError(error);
+      setStatus(`Cancel ${job} failed`, "error");
+    } finally {
+      await refreshDashboard();
+    }
+  }
+
+  async function confirmQuit() {
+    if (!invoke) return;
+    els.quitConfirm.disabled = true;
+    els.quitCancel.disabled = true;
+    try {
+      const quitting = await invoke("confirm_quit");
+      if (quitting) {
+        els.quitModal.hidden = true;
+        els.quitStopping.hidden = false;
+      } else {
+        els.quitModal.hidden = true;
+        els.quitConfirm.disabled = false;
+        els.quitCancel.disabled = false;
+      }
+      await refreshDashboard();
+    } catch (error) {
+      showActionError(error);
+      els.quitConfirm.disabled = false;
+      els.quitCancel.disabled = false;
+    }
+  }
+
+  async function cancelQuit() {
+    if (!invoke) return;
+    try {
+      await invoke("cancel_quit");
+    } catch (error) {
+      showActionError(error);
+    }
+    els.quitModal.hidden = true;
+    els.quitConfirm.disabled = false;
+    els.quitCancel.disabled = false;
+    setStatus("Quit cancelled", "warn");
+    await refreshDashboard();
+  }
+
+  els.tabStations.addEventListener("click", () => selectPage("stations"));
+  els.tabBuilder.addEventListener("click", () => selectPage("builder"));
+  els.quitCancel.addEventListener("click", cancelQuit);
+  els.quitConfirm.addEventListener("click", confirmQuit);
+
+  els.stations.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button || button.disabled) return;
+    runStationAction(button.dataset.env, button.dataset.action);
+  });
+
+  els.jobs.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-job]");
+    if (!button || button.disabled) return;
+    cancelJob(button.dataset.job);
+  });
+
+  window.addEventListener("beforeunload", stopDashboard);
+
   /* ----------------------------------------------------------------- actions */
 
   async function action(run) {
@@ -930,6 +1531,8 @@
 
   window.addEventListener("beforeunload", stopPolling);
 
+  selectPage("stations");
+
   if (!invoke) {
     els.bridgeWarning.hidden = false;
     engineAvailable = false;
@@ -937,20 +1540,30 @@
     els.engine.textContent = `Engine unavailable — ${engineReason}`;
     els.engine.className = "engine error";
     els.engine.title = engineReason;
+    els.runtimePill.textContent = "Runtime: preview mode";
+    els.runtimePill.className = "runtime-pill warn";
+    els.stations.replaceChildren(el("p", "empty", "Preview mode — launch the app to see workspaces."));
+    els.jobs.replaceChildren(el("p", "empty", "Preview mode."));
+    els.history.replaceChildren(el("p", "empty", "Preview mode."));
     setBusy(false);
     setStatus("Browser preview — Tauri IPC unavailable", "warn");
   } else {
     setBusy(false);
     setStatus("Ready", "idle");
-    refreshHostState();
+    startDashboard();
   }
 
   setBuildBadge("idle", null);
   setBuildMeta(null);
 
   if (invoke) {
-    // The layer canvas is the primary view, so derive it for the default spec
-    // immediately instead of showing an empty left pane.
-    action(inspectSpec);
+    // The Reference builder is a secondary view. Its first action reads the
+    // repository spec and probes the host engine, so defer both until the tab
+    // is opened: a background launch must not block on a file read (macOS can
+    // hold an app launched by LaunchServices on a Documents/Desktop privacy
+    // prompt, which would also block the quit path on the main thread).
+    els.engine.textContent = "Engine: open the Reference builder to check";
+    els.engine.className = "engine pending";
+    els.engine.title = "Engine detection runs when the Reference builder tab is opened";
   }
 })();

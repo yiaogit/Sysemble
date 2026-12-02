@@ -138,7 +138,10 @@ fn assert_run_artifacts(out: &Path, run: usize) {
 
     let artifact = read_json(&out.join("artifact-vm.json"));
     assert_eq!(artifact["schema"], 1, "run {run}: artifact schema");
-    assert_eq!(artifact["name"], "sysemble-vm-build", "run {run}: artifact name");
+    assert_eq!(
+        artifact["name"], "sysemble-vm-build",
+        "run {run}: artifact name"
+    );
     assert_eq!(artifact["arch"], "arm64", "run {run}: artifact arch");
     assert_eq!(
         artifact["builder_dry_run"], "pass",
@@ -168,16 +171,24 @@ fn assert_run_artifacts(out: &Path, run: usize) {
 
     // The guest also writes rootfs.tar.gz.sha256; all three digests must agree.
     let sha_file = out.join("rootfs.tar.gz.sha256");
-    assert!(sha_file.is_file(), "run {run}: missing {}", sha_file.display());
+    assert!(
+        sha_file.is_file(),
+        "run {run}: missing {}",
+        sha_file.display()
+    );
     let listed = fs::read_to_string(&sha_file)
         .unwrap_or_else(|error| panic!("run {run}: cannot read {}: {error}", sha_file.display()))
         .split_whitespace()
         .next()
         .map(str::to_string)
         .unwrap_or_default();
-    assert_eq!(listed, computed, "run {run}: rootfs.tar.gz.sha256 disagrees");
+    assert_eq!(
+        listed, computed,
+        "run {run}: rootfs.tar.gz.sha256 disagrees"
+    );
 
-    let build_log = fs::read_to_string(out.join("build.log")).expect("build.log should be readable");
+    let build_log =
+        fs::read_to_string(out.join("build.log")).expect("build.log should be readable");
     assert!(
         !build_log.trim().is_empty(),
         "run {run}: build.log must not be empty"
@@ -273,7 +284,8 @@ fn assert_engine_run_artifacts(out: &Path, run: usize) {
         "run {run}: artifact size_mb must match the exported qcow2"
     );
 
-    let build_log = fs::read_to_string(out.join("build.log")).expect("build.log should be readable");
+    let build_log =
+        fs::read_to_string(out.join("build.log")).expect("build.log should be readable");
     assert!(
         build_log.contains("\"rc\"") && build_log.contains("\"elapsed_seconds\""),
         "run {run}: the helper JSON result should be in build.log:\n{}",
@@ -414,7 +426,11 @@ fn real_vm_build_manager_executes_twice() {
 
     eprintln!(
         "real_vm: {} run(s) passed; elapsed = {}; artifacts under {} were removed",
-        if engine_mode { "engine-in-vm" } else { "minimal" },
+        if engine_mode {
+            "engine-in-vm"
+        } else {
+            "minimal"
+        },
         runs.iter()
             .map(|elapsed| format!("{:.1}s", elapsed.as_secs_f64()))
             .collect::<Vec<_>>()

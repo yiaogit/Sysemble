@@ -1,0 +1,329 @@
+//! Integration tests for the desktop runtime host (task items 1–8).
+//!
+//! The host is assembled exactly as the app assembles it, on a temporary
+//! `SYSEMBLE_HOME`, with the fake helper and the local executor from
+//! `sysemble-testhost`. No virtual machine is started.
+
+mod support;
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use serde_json::json;
+use sysemble_desktop_lib::host::{DesktopApp, StartOutcome};
+
+fn repo_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .expect("repository root")
+}
+
+#[test]
+fn app_assembly_starts_a_runtime_the_cli_can_see() {
+    let fixture = support::Fixture::new("cli");
+    let host = fixture.start();
+    assert!(
+        support::wait_until(Duration::from_secs(15), || fixture.socket().exists()),
+        "the socket did not appear at {}",
+        fixture.socket().display()
+    );
+    assert!(support::wait_ready(&host), "the runtime never became ready");
+
+    let hello = support::socket_frame(&fixture.socket(), "hello", json!({}), "agent");
+    assert_eq!(hello["result"]["ready"], true, "hello: {hello}");
+    assert_eq!(hello["result"]["protocol"], 1);
+
+    let cli = repo_root().join("target/debug/sysemble");
+    if !cli.is_file() {
+        // The desktop workspace is its own Cargo workspace; CI's desktop job
+        // does not build the root workspace. The check still runs on a
+        // developer machine and in the root workspace job.
+        eprintln!(
+            "skipping the CLI check: {} has not been built",
+            cli.display()
+        );
+    } else {
+        let output = Command::new(&cli)
+            .arg("version")
+            .env("SYSEMBLE_HOME", fixture.home())
+            .env("SYSEMBLE_NO_AUTOSTART", "1")
+            .output()
+            .expect("run the repository command line");
+        assert!(
+            output.status.success(),
+            "sysemble version failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("runtime:"), "CLI output:\n{stdout}");
+        assert!(stdout.contains("(ready)"), "CLI output:\n{stdout}");
+    }
+
+    host.shutdown();
+}
+
+#[test]
+fn in_process_calls_are_user_and_socket_calls_are_agent() {
+    let fixture = support::Fixture::new("control");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    support::up(&host, "dev", &fixture.repo);
+
+    // The app's own calls act as the user.
+    let takeover = host.takeover("dev");
+    assert!(takeover.ok, "{:?}", takeover.error);
+    assert_eq!(takeover.data.unwrap()["owner"], "user");
+
+    // A socket request that claims `actor: user` is still an agent (revised
+    // K3): the runtime does not trust the declared actor.
+    let blocked = support::socket_frame(
+        &fixture.socket(),
+        "env.exec",
+        json!({"env": "dev", "argv": ["true"]}),
+        "user",
+    );
+    assert_eq!(
+        support::socket_error_code(&blocked),
+        "SYSEMBLE_USER_IN_CONTROL",
+        "blocked frame: {blocked}"
+    );
+
+    let handback = host.handback("dev");
+    assert!(handback.ok, "{:?}", handback.error);
+    assert_eq!(handback.data.unwrap()["owner"], "agent");
+
+    // Control is really back: the same socket call now runs.
+    let allowed = support::socket_frame(
+        &fixture.socket(),
+        "env.exec",
+        json!({"env": "dev", "argv": ["true"]}),
+        "agent",
+    );
+    assert_eq!(
+        allowed["result"]["exit_code"], 0,
+        "allowed frame: {allowed}"
+    );
+
+    host.shutdown();
+}
+
+#[test]
+fn a_socket_takeover_is_rejected() {
+    let fixture = support::Fixture::new("socket-takeover");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    support::up(&host, "dev", &fixture.repo);
+
+    let rejected = support::socket_frame(
+        &fixture.socket(),
+        "env.takeover",
+        json!({"env": "dev"}),
+        "user",
+    );
+    assert_eq!(
+        support::socket_error_code(&rejected),
+        "SYSEMBLE_USER_IN_CONTROL",
+        "rejected frame: {rejected}"
+    );
+
+    // The workspace is still owned by the agent.
+    let list = host.call("env.list", json!({})).expect("env.list");
+    assert_eq!(list["envs"][0]["owner"], "agent");
+
+    host.shutdown();
+}
+
+#[test]
+fn a_second_instance_does_not_start_a_second_runtime() {
+    let fixture = support::Fixture::new("second");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+
+    let lock_before = fs::read_to_string(fixture.home().join("run/app.lock"))
+        .expect("the runtime writes its lock");
+    let activation = fixture.home().join("run/app.activate");
+
+    // A normal second launch asks the running instance for its window.
+    let second = DesktopApp::start(fixture.options()).expect("second start");
+    assert!(
+        matches!(second, StartOutcome::SecondInstance { .. }),
+        "the second instance must not own a runtime"
+    );
+    assert!(second.activate_existing().expect("activation request"));
+    assert!(
+        activation.exists(),
+        "the activation request was not written"
+    );
+    fs::remove_file(&activation).unwrap();
+
+    // A background second launch does nothing at all.
+    let mut background = fixture.options();
+    background.background = true;
+    let second = DesktopApp::start(background).expect("background second start");
+    assert!(matches!(second, StartOutcome::SecondInstance { .. }));
+    assert!(!second.activate_existing().unwrap());
+    assert!(
+        !activation.exists(),
+        "a background launch must not activate"
+    );
+
+    // The first runtime is untouched and still answers.
+    let lock_after =
+        fs::read_to_string(fixture.home().join("run/app.lock")).expect("the lock still exists");
+    assert_eq!(lock_before, lock_after);
+    let hello = support::socket_frame(&fixture.socket(), "hello", json!({}), "agent");
+    assert_eq!(hello["result"]["ready"], true, "hello: {hello}");
+
+    host.shutdown();
+}
+
+#[test]
+fn missing_components_are_reported_and_errors_are_clear() {
+    // --- helper missing ---------------------------------------------------
+    let helper_fixture = support::Fixture::new("missing-helper");
+    let mut options = helper_fixture.options();
+    let missing_helper = helper_fixture.home().join("no-such-helper");
+    options.overrides.helper = Some(missing_helper.clone());
+    let host = match DesktopApp::start(options).expect("assembly must not fail") {
+        StartOutcome::Running(host) => *host,
+        other => panic!("expected a running host, got {}", other.is_running()),
+    };
+    assert!(support::wait_ready(&host));
+    let snapshot = serde_json::to_value(host.snapshot()).unwrap();
+    assert!(
+        support::missing_component_kinds(&snapshot).contains(&"helper".to_string()),
+        "snapshot: {snapshot}"
+    );
+    let up = host
+        .call(
+            "env.up",
+            json!({"name": "broken", "repo": helper_fixture.repo.display().to_string()}),
+        )
+        .expect("env.up is accepted");
+    let job = up["job"].as_str().unwrap().to_string();
+    let waited = host
+        .call("job.wait", json!({"job": job, "timeout_s": 20}))
+        .expect("job.wait");
+    assert_eq!(waited["state"], "failed", "job: {waited}");
+    let message = waited["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("no-such-helper") || message.contains("No such file"),
+        "the helper failure should name the program: {waited}"
+    );
+    host.shutdown();
+
+    // --- base image missing ----------------------------------------------
+    let image_fixture = support::Fixture::new("missing-image");
+    // The fixture starts with a valid image in the temp home; remove it so the
+    // explicit missing root really leaves no image anywhere.
+    fs::remove_dir_all(&image_fixture.image_root).expect("remove fixture image");
+    let mut options = image_fixture.options();
+    options.overrides.image_root = Some(image_fixture.home().join("no-images"));
+    let host = match DesktopApp::start(options).expect("assembly must not fail") {
+        StartOutcome::Running(host) => *host,
+        _ => panic!("expected a running host"),
+    };
+    assert!(support::wait_ready(&host));
+    let snapshot = serde_json::to_value(host.snapshot()).unwrap();
+    assert!(support::missing_component_kinds(&snapshot).contains(&"base_image".to_string()));
+    let error = host
+        .call(
+            "env.up",
+            json!({"name": "broken", "repo": image_fixture.repo.display().to_string()}),
+        )
+        .expect_err("env.up must reject a missing image");
+    assert_eq!(error.code.as_str(), "SYSEMBLE_HOST_UNSUPPORTED");
+    assert!(
+        error.message.contains("image") || error.message.contains("no-images"),
+        "message: {}",
+        error.message
+    );
+    host.shutdown();
+
+    // --- sysemble-guest missing ------------------------------------------
+    let guest_fixture = support::Fixture::new("missing-guest");
+    let mut options = guest_fixture.options();
+    options.overrides.guest_tool = Some(guest_fixture.home().join("no-such-guest"));
+    let host = match DesktopApp::start(options).expect("assembly must not fail") {
+        StartOutcome::Running(host) => *host,
+        _ => panic!("expected a running host"),
+    };
+    assert!(support::wait_ready(&host));
+    let snapshot = serde_json::to_value(host.snapshot()).unwrap();
+    assert!(support::missing_component_kinds(&snapshot).contains(&"guest_tool".to_string()));
+    // `env.up` does not need the guest tool and still works.
+    support::up(&host, "dev", &guest_fixture.repo);
+    let error = host
+        .call("env.checkpoint", json!({"env": "dev"}))
+        .expect_err("checkpoint needs sysemble-guest");
+    assert_eq!(error.code.as_str(), "SYSEMBLE_INTERNAL");
+    assert!(
+        error.message.contains("sysemble-guest"),
+        "message: {}",
+        error.message
+    );
+    host.shutdown();
+}
+
+#[test]
+fn the_dashboard_keeps_runtime_fields_and_shows_action_errors() {
+    let fixture = support::Fixture::new("dashboard");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    let status = support::up(&host, "dev", &fixture.repo);
+
+    let list = host.call("env.list", json!({})).expect("env.list");
+    let item = list["envs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "dev")
+        .cloned()
+        .expect("dev in env.list");
+    let jobs = host.call("job.list", json!({})).expect("job.list");
+    let history = host
+        .call("history.query", json!({"limit": 50}))
+        .expect("history.query");
+
+    let snapshot = serde_json::to_value(host.snapshot()).unwrap();
+    let station = snapshot["stations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|view| view["list"]["name"] == "dev")
+        .expect("dev row");
+    assert_eq!(station["list"], item, "the env.list row lost no fields");
+    assert_eq!(
+        station["status"], status,
+        "the env.status result lost no fields"
+    );
+    assert_eq!(
+        snapshot["jobs"].as_array().unwrap().len(),
+        jobs["jobs"].as_array().unwrap().len()
+    );
+    assert_eq!(
+        snapshot["history"].as_array().unwrap().len(),
+        history["records"].as_array().unwrap().len()
+    );
+    assert!(
+        history["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|record| record["method"] == "env.up"),
+        "the env.up job should be in the operation log: {history}"
+    );
+
+    // A runtime error reaches the window data with its code and message.
+    let error = host.takeover("no-such-workspace");
+    assert!(!error.ok);
+    let ui_error = error.error.expect("an error object");
+    assert_eq!(ui_error.code, "SYSEMBLE_NOT_FOUND");
+    assert!(!ui_error.message.is_empty());
+    assert_eq!(ui_error.method, "env.takeover");
+
+    host.shutdown();
+}

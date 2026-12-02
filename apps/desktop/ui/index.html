@@ -7,178 +7,283 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header class="toolbar">
-      <div class="toolbar-row brand-row">
-        <div class="brand">
-          <span class="logo" aria-hidden="true"></span>
-          <div class="brand-text">
-            <h1>Sysemble</h1>
-            <p>Desktop shell &middot; spec &rarr; plan &rarr; build</p>
-          </div>
-        </div>
-        <div class="brand-status">
-          <div id="engine" class="engine pending" role="status" aria-live="polite">
-            Engine: checking&hellip;
-          </div>
-          <div id="status" class="status" role="status" aria-live="polite">Ready</div>
+    <header class="appbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>Sysemble</h1>
+          <p>Runtime host &middot; workspaces for agents</p>
         </div>
       </div>
 
-      <div class="toolbar-row path-row">
-        <label class="path-field" for="spec-path">
-          <span class="path-label">spec</span>
-          <input
-            id="spec-path"
-            type="text"
-            value="examples/debian-xfce.yaml"
-            spellcheck="false"
-            autocomplete="off"
-            autocapitalize="off"
-          />
-        </label>
-        <div class="actions">
-          <button id="load-btn" class="button" type="button">Load</button>
-          <button id="validate-btn" class="button" type="button">Validate</button>
-          <button id="plan-btn" class="button" type="button">Plan</button>
-          <button
-            id="inspect-btn"
-            class="button primary"
-            type="button"
-            title="Derive the six declared layers and the resolved diff"
-          >
-            Inspect
-          </button>
+      <div class="appbar-right">
+        <div id="engine" class="engine pending" role="status" aria-live="polite">
+          Engine: checking&hellip;
         </div>
-      </div>
-
-      <div class="toolbar-row build-row">
-        <label class="path-field out-field" for="out-dir">
-          <span class="path-label">out</span>
-          <input
-            id="out-dir"
-            type="text"
-            value="out"
-            spellcheck="false"
-            autocomplete="off"
-            autocapitalize="off"
-          />
-        </label>
-        <div class="actions">
+        <div id="runtime-pill" class="runtime-pill pending" role="status" aria-live="polite">
+          Runtime: starting&hellip;
+        </div>
+        <div id="status" class="status" role="status" aria-live="polite">Ready</div>
+        <nav class="tabs" role="tablist" aria-label="Views">
           <button
-            id="dry-run-btn"
-            class="button"
+            id="tab-stations"
+            class="tab active"
             type="button"
-            title="Run the builder with --dry-run (safe on any host)"
+            role="tab"
+            aria-selected="true"
+            aria-controls="page-stations"
           >
-            Dry run
+            Stations
           </button>
           <button
-            id="build-btn"
-            class="button primary"
+            id="tab-builder"
+            class="tab"
             type="button"
-            title="Checking engine availability…"
-            disabled
+            role="tab"
+            aria-selected="false"
+            aria-controls="page-builder"
           >
-            Build
+            Reference builder
           </button>
-          <button id="cancel-btn" class="button danger" type="button" disabled>
-            Cancel
-          </button>
-        </div>
-        <div class="build-state" aria-live="polite">
-          <span id="build-badge" class="build-badge idle">idle</span>
-          <span id="build-exit" class="build-exit"></span>
-        </div>
+        </nav>
       </div>
     </header>
 
-    <div
-      id="engine-install"
-      class="banner install-banner pending"
-      role="status"
-      aria-live="polite"
-      hidden
-    >
-      <span id="engine-install-state" class="install-state">
-        Checking engine installation&hellip;
-      </span>
-      <progress
-        id="engine-install-progress"
-        class="install-progress"
-        max="100"
-        value="0"
-        hidden
-      ></progress>
-      <span id="engine-install-percent" class="install-percent" hidden></span>
-      <button id="engine-install-btn" class="button primary install-button" type="button">
-        Install engine
-      </button>
-    </div>
+    <section id="page-stations" class="page" role="tabpanel" aria-labelledby="tab-stations">
+      <div class="dashboard-grid">
+        <section class="card" id="runtime-card">
+          <div class="card-head">
+            <h2>Runtime</h2>
+            <span id="runtime-meta" class="meta">starting</span>
+          </div>
+          <dl id="runtime-facts" class="facts"></dl>
+          <div id="runtime-problems" class="stack" hidden></div>
+        </section>
 
-    <div id="bridge-warning" class="banner" hidden>
-      <strong>Browser preview.</strong> <code>window.__TAURI__</code> is missing, so
-      <strong>Load</strong>, <strong>Validate</strong>, <strong>Plan</strong>,
-      <strong>Inspect</strong>, and the build controls are disabled. Launch the desktop
-      window with <code>cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml</code>
-      from the repository root, or with <code>cargo tauri dev</code>.
-    </div>
+        <section class="card">
+          <div class="card-head">
+            <h2>Workspaces</h2>
+            <span id="stations-meta" class="meta">loading&hellip;</span>
+          </div>
+          <div id="takeover-banner" class="banner takeover-banner" role="status" hidden></div>
+          <div id="stations" class="table-wrap">
+            <p class="empty">Loading workspaces&hellip;</p>
+          </div>
+        </section>
+      </div>
 
-    <main class="panes">
-      <section class="pane layers-pane" aria-labelledby="layers-heading">
-        <div class="pane-head">
-          <h2 id="layers-heading">Layers</h2>
-          <span class="view-badge">declared view</span>
-          <span id="layers-meta" class="meta">not inspected</span>
+      <section class="card" id="setup-card">
+        <div class="card-head">
+          <h2>Setup</h2>
+          <span id="setup-meta" class="meta">checking&hellip;</span>
         </div>
-        <div class="layers-body">
-          <div id="layers" class="layers">
+        <div id="setup" class="stack">
+          <p class="empty">Checking the first-run image, command line and skills&hellip;</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Jobs</h2>
+          <span id="jobs-meta" class="meta">loading&hellip;</span>
+        </div>
+        <div id="jobs" class="table-wrap">
+          <p class="empty">Loading jobs&hellip;</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Recent operations</h2>
+          <span id="history-meta" class="meta">loading&hellip;</span>
+        </div>
+        <div id="history" class="table-wrap">
+          <p class="empty">Loading the operation log&hellip;</p>
+        </div>
+      </section>
+    </section>
+
+    <section id="page-builder" class="page builder-page" role="tabpanel" aria-labelledby="tab-builder" hidden>
+      <header class="toolbar">
+        <div class="toolbar-row path-row">
+          <label class="path-field" for="spec-path">
+            <span class="path-label">spec</span>
+            <input
+              id="spec-path"
+              type="text"
+              value="examples/debian-xfce.yaml"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+            />
+          </label>
+          <div class="actions">
+            <button id="load-btn" class="button" type="button">Load</button>
+            <button id="validate-btn" class="button" type="button">Validate</button>
+            <button id="plan-btn" class="button" type="button">Plan</button>
+            <button
+              id="inspect-btn"
+              class="button primary"
+              type="button"
+              title="Derive the six declared layers and the resolved diff"
+            >
+              Inspect
+            </button>
+          </div>
+        </div>
+
+        <div class="toolbar-row build-row">
+          <label class="path-field out-field" for="out-dir">
+            <span class="path-label">out</span>
+            <input
+              id="out-dir"
+              type="text"
+              value="out"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+            />
+          </label>
+          <div class="actions">
+            <button
+              id="dry-run-btn"
+              class="button"
+              type="button"
+              title="Run the builder with --dry-run (safe on any host)"
+            >
+              Dry run
+            </button>
+            <button
+              id="build-btn"
+              class="button primary"
+              type="button"
+              title="Checking engine availability…"
+              disabled
+            >
+              Build
+            </button>
+            <button id="cancel-btn" class="button danger" type="button" disabled>
+              Cancel
+            </button>
+          </div>
+          <div class="build-state" aria-live="polite">
+            <span id="build-badge" class="build-badge idle">idle</span>
+            <span id="build-exit" class="build-exit"></span>
+          </div>
+        </div>
+      </header>
+
+      <div
+        id="engine-install"
+        class="banner install-banner pending"
+        role="status"
+        aria-live="polite"
+        hidden
+      >
+        <span id="engine-install-state" class="install-state">
+          Checking engine installation&hellip;
+        </span>
+        <progress
+          id="engine-install-progress"
+          class="install-progress"
+          max="100"
+          value="0"
+          hidden
+        ></progress>
+        <span id="engine-install-percent" class="install-percent" hidden></span>
+        <button id="engine-install-btn" class="button primary install-button" type="button">
+          Install engine
+        </button>
+      </div>
+
+      <div id="bridge-warning" class="banner" hidden>
+        <strong>Browser preview.</strong> <code>window.__TAURI__</code> is missing, so
+        <strong>Load</strong>, <strong>Validate</strong>, <strong>Plan</strong>,
+        <strong>Inspect</strong>, and the build controls are disabled. Launch the desktop
+        window with <code>cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml</code>
+        from the repository root, or with <code>cargo tauri dev</code>.
+      </div>
+
+      <main class="panes">
+        <section class="pane layers-pane" aria-labelledby="layers-heading">
+          <div class="pane-head">
+            <h2 id="layers-heading">Layers</h2>
+            <span class="view-badge">declared view</span>
+            <span id="layers-meta" class="meta">not inspected</span>
+          </div>
+          <div class="layers-body">
+            <div id="layers" class="layers">
+              <p class="empty">
+                Load a spec or press <strong>Inspect</strong> to derive the six layers.
+              </p>
+            </div>
+            <details id="raw-spec" class="raw-spec" hidden>
+              <summary>Raw spec <span id="spec-meta" class="meta">not loaded</span></summary>
+              <pre id="spec-source" class="source">Load a spec to see its YAML here.</pre>
+            </details>
+          </div>
+        </section>
+
+        <aside class="pane detail-pane" aria-label="Validation, plan, and resolved diff">
+          <div class="pane-head">
+            <h2>Diagnostics</h2>
+            <span id="diagnostics-meta" class="meta">not run</span>
+          </div>
+          <div id="diagnostics" class="stack">
+            <p class="empty">Run <strong>Validate</strong> to check the spec.</p>
+          </div>
+
+          <div class="pane-head section-gap">
+            <h2>Plan</h2>
+            <span id="plan-meta" class="meta">not run</span>
+          </div>
+          <div id="plan" class="stack">
+            <p class="empty">Run <strong>Plan</strong> to resolve packages and estimates.</p>
+          </div>
+
+          <div class="pane-head section-gap">
+            <h2>Declared &rarr; resolved</h2>
+            <span id="diff-meta" class="meta">not inspected</span>
+          </div>
+          <div id="diff" class="stack">
             <p class="empty">
-              Load a spec or press <strong>Inspect</strong> to derive the six layers.
+              Press <strong>Inspect</strong> to compare declared fields with resolved modules.
             </p>
           </div>
-          <details id="raw-spec" class="raw-spec" hidden>
-            <summary>Raw spec <span id="spec-meta" class="meta">not loaded</span></summary>
-            <pre id="spec-source" class="source">Load a spec to see its YAML here.</pre>
-          </details>
-        </div>
-      </section>
+        </aside>
 
-      <aside class="pane detail-pane" aria-label="Validation, plan, and resolved diff">
-        <div class="pane-head">
-          <h2>Diagnostics</h2>
-          <span id="diagnostics-meta" class="meta">not run</span>
-        </div>
-        <div id="diagnostics" class="stack">
-          <p class="empty">Run <strong>Validate</strong> to check the spec.</p>
-        </div>
+        <section class="pane build-pane" aria-labelledby="build-heading">
+          <div class="pane-head">
+            <h2 id="build-heading">Build log</h2>
+            <span id="build-meta" class="meta">no build yet</span>
+          </div>
+          <pre id="build-log" class="build-log">Start a dry run to see the builder output here.</pre>
+        </section>
+      </main>
+    </section>
 
-        <div class="pane-head section-gap">
-          <h2>Plan</h2>
-          <span id="plan-meta" class="meta">not run</span>
-        </div>
-        <div id="plan" class="stack">
-          <p class="empty">Run <strong>Plan</strong> to resolve packages and estimates.</p>
-        </div>
+    <div id="action-error" class="banner error action-error" role="alert" hidden></div>
 
-        <div class="pane-head section-gap">
-          <h2>Declared &rarr; resolved</h2>
-          <span id="diff-meta" class="meta">not inspected</span>
+    <div id="quit-modal" class="modal" hidden>
+      <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="quit-heading">
+        <h2 id="quit-heading">Stop running workspaces and quit?</h2>
+        <pre id="quit-message" class="quit-message"></pre>
+        <div class="modal-actions">
+          <button id="quit-cancel" class="button" type="button">Keep running</button>
+          <button id="quit-confirm" class="button danger" type="button">Stop and quit</button>
         </div>
-        <div id="diff" class="stack">
-          <p class="empty">
-            Press <strong>Inspect</strong> to compare declared fields with resolved modules.
-          </p>
-        </div>
-      </aside>
+      </div>
+    </div>
 
-      <section class="pane build-pane" aria-labelledby="build-heading">
-        <div class="pane-head">
-          <h2 id="build-heading">Build log</h2>
-          <span id="build-meta" class="meta">no build yet</span>
-        </div>
-        <pre id="build-log" class="build-log">Start a dry run to see the builder output here.</pre>
-      </section>
-    </main>
+    <div id="quit-stopping" class="modal" hidden>
+      <div class="modal-box" role="alertdialog" aria-modal="true">
+        <h2>Stopping workspaces&hellip;</h2>
+        <p>
+          The runtime is shutting each virtual machine down normally. The app exits when it
+          is done.
+        </p>
+      </div>
+    </div>
 
     <script src="app.js"></script>
   </body>
