@@ -350,3 +350,106 @@
 
 - **M1-R15（R）完成并审阅通过**。根因：**测试命令的平台差异，不是运行时重复发送**——测试用 `awk 'printf "%c", 255'` 产生 0xff；Ubuntu 的 awk 是 gawk，CI 的 locale 是 C.UTF-8，gawk 把 255 按 UTF-8 编成两字节（C3 BF），所以是 140000。改为预写文件 + `cat`，断言未变；新增确定性测试 `exec::process::chunk_tests::every_split_point_preserves_bytes`（每个切分点与固定种子随机切分下拼回逐字节相等）。另有一处产品侧小改：`runner/mod.rs::write_helper_wrapper` 改为由子进程写可执行包装（避免多线程 fork 继承写句柄导致 ETXTBSY），内容与行为不变。验证：macOS 并行 558×2；**ubuntu:24.04 + rustup stable 容器**（贴近 CI，今后统一用它）并行 561×3；fmt/clippy 通过。amd64 模拟本机不可用。
 - 已给 P 确切命令：提交 R15 的三个文件 + 本文件 → 干净 worktree 验证 → 推送（钩子会在真机上跑完整套件，顺带验证 runner 包装的改动）→ 看 CI。**P 提交期间不写本文件。**
+
+### 2026-12-02 07:12 UTC —— M1 已在 origin/main，CI 12/12 全绿
+
+- P 的第二次推送：ee9eeb8（编码测试不再依赖 awk/locale + 分块确定性测试 + runner 包装写入）、331992a（进度日志）。干净检出验证：根工作区 558 通过 / 2 忽略，桌面 135 通过 / 2 忽略。活动账号 yiaogit。钩子在真机上跑了完整套件并放行（仅 R45 SKIP）。**origin/main = 331992a。**
+- **CI run 46828777615：12 个作业全部成功**（含 Rust workspace 的 Linux x86_64 并行测试与 macOS workspace）。https://github.com/yiaogit/Sysemble/actions/runs/46828777615
+- 已派新 C 会话做 M1 独立验收（产出 docs/acceptance/M1.md；真机归 C 独占）。
+- 验收后：向用户做 M1 汇报；把 docs/acceptance/M1.md 与本文件提交推送；进入 M2（契约前先做 S7、S8、S2 三个验证项）。M2 开头的小事项：R45 自动化或让钩子识别“已登记的已知跳过”；`env status` 的 warnings 在 CLI 人读输出里的呈现复查；Docker 容器 agitated_cannon / streaming_productor 归属问用户。
+- 07:12 UTC：C 会话已建：session-64c78de4-37b7-4584-a149-2907f16ae3d9（run hrun-mx5sf87t-aa245c），真机归 C。
+
+### 2026-12-02 07:23 UTC —— 用户要求暂停（“先暂停任务稍后继续”）
+
+- 已删除巡检定时任务；**不再派发、不再排巡检**，等用户说“继续”。
+- C 会话（session-64c78de4-37b7-4584-a149-2907f16ae3d9）已按暂停通知安全收尾：停掉自己启动的完整套件（停在 R21，32 PASS / 0 FAIL），无 sysemble-vm / testhost / App 残留；`docs/acceptance/M1.md` 顶部有“暂停时的状态”一节，**没有最终结论**。已完成：五组定向真机复现（检查点/diff/恢复、90 秒任务、接管、镜像守卫、并行取消）；九条里第 3、4 条通过，第 6 条命令行侧通过。未完成：完整套件、R52、两条已知限制的手工核对、App 人眼清单、其余各条。证据在 `/tmp/acc-m1/`。真机现在空闲。
+- 仓库状态：origin/main = 331992a，CI 12/12 全绿。未提交：本文件、`docs/acceptance/M1.md`（半成品，验收完成前不提交）。
+- **恢复步骤**：1) 在 C 会话里发“接着做”（从“暂停时的状态”一节继续，先查残留进程）；2) 读完整的 M1.md → 阻塞级问题按归属分发（R/K/T/D）并复核，其余记入 M2 开头待办；3) 验收通过后写结论到本文件，给 P 确切命令提交 M1.md + 本文件并推送，看 CI；4) 向用户做 M1 汇报；5) 进入 M2（先做 S7、S8、S2）。
+
+### 2026-12-02 恢复（用户说“确定继续”）
+
+- 设备曾短暂离线，现已连上。仓库与暂停时一致（HEAD=origin/main=331992a；未提交：本文件、docs/acceptance/M1.md）。
+- 已在 C 会话（session-64c78de4-37b7-4584-a149-2907f16ae3d9）发“接着做”：先查残留 → 重跑完整套件（证据 /tmp/acc-m1/full2）→ 补 R52、两条已知限制核对、九条逐条状态 → 写完 §8–§12 与结论 → 文末 `真机验证已结束`。真机归 C。
+- C 结束后的步骤见上一节“恢复步骤”第 2–5 条。
+- 07:41 UTC：C 的续跑 run = hrun-mx5thoyv-e30d20。已排 25 分钟后巡检。
+
+### 2026-12-02 08:12 UTC —— 独立验收结论：有条件通过（主脑已复核报告）
+
+- C 完成 `docs/acceptance/M1.md`（357 行）。完整套件 full2：**65 PASS / 0 FAIL / 1 SKIP（R45）**，用的是当前 HEAD 的二进制。九条：2、3、7、8、9 亲手通过；4 的 90 秒版亲手通过、20 分钟版为引用；5、6 命令行/测试宿主侧通过，App 界面部分与第 1 条需用户亲手核对（§9 清单）。7 条关键不变式代码核对全部成立。运行时没有阻塞级缺陷。
+- **阻塞 B1（文档）**：`docs/HANDOVER.md` 仍把 M0 当现状（我核实属实：顶部写“下一步是 M1”、CI 11 个任务、钩子未安装、0.3.0 资产）；README“方向”仍列 M1。违反 K10 补充第 8 条。
+- **应修**：S1 R36 的占用者断言近乎恒真（`grep -q 'a'`）；S2 20 分钟任务的原始证据目录已被删（今后规则：报告引用的证据保留到独立验收结束）；S3 `runtime_real.sh` 看门狗泄漏孤儿 `sleep`，命令替换最多卡 120 秒（钩子也被拖长）；S4 `sysemble skill` 的使用约定引用了 M1 不存在的 `wait`/`input`/`ui`。
+- **建议**：A1 R22/R26/R50 断言可加强；A2 README 桌面 App 行过时；A3 `sysemble help` 与 `--help` 入口不一致、`env --help` 缺 `env checkpoint list`；A4 M1-15i 的最后一遍真机跑在 R15 之前（full2 已覆盖最终二进制）。
+- 另一处事实更正：同大小同 mtime 的改写**默认 diff 就能发现**（比较 ctime）；只有 ctime 也不变才需要 `--full`。文档里按旧说法写的要改。
+- **我的决定：现在就修，不留到 M2**（都小，且 S3 直接拖长每次推送）。分发：**K**（session-cbf1919d-afac-4a13-839b-4dbb2e7f12d9）做 B1 + A2 + S4 + A3 + 限制措辞，报告 `target/reports/M1-16k.md`；**D**（session-2d9c3883-4969-4ced-926a-67b3625af292）做 S1 + S3 + A1，真机归 D，报告 `target/reports/M1-16d.md`。两者文件不重叠，并行。
+- 之后：C 在工作树上复核 B1/S1/S3/S4 并亲手跑一次 20 分钟任务（补 S2），更新 M1.md 结论 → P 一次提交全部并推送（钩子跑完整套件）→ CI → 向用户做 M1 汇报 → M2。
+- 08:10 UTC：已派发 M1-16k（K，run hrun-mx5uj0hn-295faa）与 M1-16d（D，run hrun-mx5uj1fb-878e42，真机归 D）。已排 20 分钟后巡检。两者都完成并审阅后：给 C 发复核（B1/S1/S3/S4 + 亲手跑 20 分钟任务 `--long --only R01,R04,R51`，更新 M1.md 结论）→ P 一次提交推送。
+- 08:22 UTC：K、D 第一轮都已交回，我审阅后各发回一轮修改：
+  - **D**（run hrun-mx5uxzx9-7dd65b）：S3（公共 `timeout_guard.sh`，R21 段从约 6 分钟降到 5.3 秒，无孤儿 sleep）、S1（按名字解析占用者）、R26（被拒命令有副作用标记且未产生）、R50（实测 88 秒）**通过**。R22 失败是**我的任务书写错**：要求 `clone_ms > 0`，但写时复制克隆不到 1 毫秒，取整为 0。已更正为：`clone_ms` 非负、`freeze_ms > 0`、列表 +5 且编号唯一、（可定位时）宿主上有检查点磁盘文件；让 D 重跑 `--only R22,R23,R24`。另问了报告里的 PID 746/75218 是什么（只看不动）；提醒证据目录保留到验收结束。
+  - **K**（run hrun-mx5uy0pe-2fbee8）：README、帮助入口（`help` = `--help`，`env --help` 列全 14 个方法）、示例**通过**；测试 561×2、桌面 135。发回七处：约定第 3 条标题恢复为设计原文“等条件，不等时间”（旧断言恢复）；第 2 条正文不再提截图；指南测试要能抓住不带 `sysemble ` 前缀的反引号命令；HANDOVER 的怪标题、“封闭检验机已落地”的不准确说法、§10 遗留项更新、未核实的版本号与指向 target/ 的链接。
+- 两者都回来并通过后：发 C 复核（含亲手跑 20 分钟任务）。
+- 08:36 UTC：**K、D 第二轮都通过审阅。**
+  - D：R22 按更正通过（`freeze_ms>0`、列表 +5、编号唯一、宿主上检查点磁盘文件 >0）；selftest 30/30；`--only R22,R23,R24` 7 PASS。证据目录 `/tmp/sysemble-runtime-real.hpxilW`、`…0a6c5a` 保留。我读过 `timeout_guard.sh`、`assertions.sh` 与 diff，没有放宽任何断言。
+  - 记录一件事：我让 D 查两个 PID，D 的沙箱拒绝 `ps`，它申请了一次**只读**提权执行 `ps`（未写未删任何东西；两个 PID 已不存在）。规则禁止的是提权写/删，这次没有越界，但起因是我的要求不当——今后不让会话查看别人的进程。汇报时告诉用户。
+  - K：七处全部改完。约定标题恢复为设计原文、旧断言恢复；指南命令写全称，测试对约定里每个反引号片段做“完整命令/选项/白名单”检查，并用临时写回 `wait --text` 证明会失败；HANDOVER 的几处不准确已改。`cargo test --workspace` 并行两遍 561 通过 / 2 忽略；桌面 135 通过 / 2 忽略。
+- 下一步：发 C 复核（工作树上，含亲手跑 20 分钟任务）。
+- 08:36 UTC：C 的复核 run = hrun-mx5vff10-4d8adb（复核 B1/S1/S3/S4/A1–A3 + 完整套件 full3 + 亲手 20 分钟任务；真机归 C）。预计约 45 分钟，已排巡检。C 完成且无新阻塞 → 写结论 → P 提交推送（三次提交：K 的文件 / tools/e2e / docs/acceptance/M1.md + 本文件）→ CI → 向用户做 M1 汇报 → M2。
+
+### 2026-12-02 08:45 UTC —— 用户新规则：提交不带任何 AI 工具署名
+
+- 用户明确要求：GitHub 仓库里不要出现相关工具/厂商的标识。**从现在起，所有提交信息不加任何署名行（不加 `Co-Authored-By`、不加会话链接），提交信息正文也不提及模型或工具名；PR 描述同理。** 给 P 的命令里要加一步：提交后 `git log -3 --format=%B` 确认没有这类行。
+- 用户的两个决定：已推送的 13 个带署名的提交（7a26f09…331992a）**不改历史**；仓库文件内容（协作文档、`~/.claude/skills` 安装功能等）**不动**。
+- 旧的巡检定时任务（提示里含署名行）已删除，重排了不含署名的版本。
+
+### 2026-12-02 09:20 UTC —— C 复核完成：原有问题全部消除，新增两条应修
+
+- C 复核（`docs/acceptance/M1.md` §13，508 行）：B1、S1、S2、S3、S4、A1、A2、A3 **已消除**；A4 仍为建议（报告指纹，已在验收文档注明）。结论：**有条件通过，条件仅剩 §9 用户亲手核对的 App 清单**。
+- full3（修好的脚本 + 工作树二进制）：**65 PASS / 0 FAIL / 1 SKIP（R45）**，总时长 9m45s（之前 15m21s）；R21 段 5.3 秒；无孤儿进程。关键耗时：up 7.8 s、down 0.84 s、短命令中位 17 ms、检查点中位 257 ms、恢复 6.7 s、reset 7.9 s、diff 10.4 s。
+- **20 分钟后台任务由 C 亲手通过**：创建 08:51:14Z、结束 09:11:14Z，正好 20 分 00 秒，退出码 0，日志 `long-done`。§5.3 第 4 条不再是引用。证据 `/tmp/acc-m1/long1`。
+- C 的测试：根工作区单独跑 561 通过 / 2 忽略；桌面 135 通过 / 2 忽略；fmt、clippy 通过。
+- **新问题**：
+  - **N1（应修，运行时）**：`env.up` 的任务已 running、工位记录还没登记的窗口里，`env down` 返回 `SYSEMBLE_NOT_FOUND` 而不是契约（K10 补充）要求的 `SYSEMBLE_BUSY`。根工作区与桌面测试同时跑（高负载）时 `supervisor_acceptance::busy_during_up_names_the_job_and_cancel_command` 失败一次；单独 3/3、加负载 10/10 通过。
+  - **N5（应修，文档）**：`examples/env-basic/README.md` 仍写 `env status --name dev`、`env down --name dev`（当前命令行以 64 拒绝，应为位置参数），down 段还是 M0 的描述。注意：K 上一轮报告说“已核对这些选项存在”，**这句不实**——以后示例里的命令要求实际执行过。
+  - N2（建议）HANDOVER 四处交叉引用/数字不准；N3（建议）`--long` 路径没有时长断言；N4（建议）指南测试的两个小空档。
+- **我的决定：N1、N5、N2、N3 都在提交前修**（N1 是真实的契约偏差且会让 CI 偶发失败；其余很小）。N4 只修“`help foo` 前缀匹配”那一半，纯散文里的命令无法机械识别，接受。分发：**R**（session-40b6673a-cf2d-4c5d-9ed7-01a81ccf6889）修 N1，报告 `target/reports/M1-R16.md`；**K** 修 N5 + N2 + N4 半条 + HANDOVER 顶部那句过头的话；**D** 修 N3（不重跑 20 分钟，用 C 保留的真实任务记录做自检）。三者文件不重叠，并行；本轮没人需要真机。
+- 之后：C 复核 N1/N5/N2/N3 → P 提交推送（不带署名）→ CI → **T 用最终 HEAD 重新打包 App**（用户要用它做亲手核对清单；现有包早于 R13–R16 的运行时改动）→ 向用户做 M1 汇报。
+- 09:21 UTC：已派发 R（run hrun-mx5x1ocu-632063，N1，报告 target/reports/M1-R16.md）、K（run hrun-mx5x1p70-1dcdff，N5+N2+N4 半条，报告 M1-16k.md 第三轮）、D（run hrun-mx5x1prl-8e3fc6，N3，报告 M1-16d.md 第三轮）。本轮无人用真机。已排 25 分钟后巡检。
+- 09:55 UTC：**K 第三轮通过**（examples 改为位置参数且三条命令实际执行过、down 一节按现状重写、HANDOVER 交叉引用 13 行核对表、`help foo` 守卫；CLI 157 通过，整包 562 通过 / 2 忽略；顺带改了 `examples/env-basic/env.yaml` 的一行注释 0.3.0→当前默认镜像，我看过 diff，接受）。**D 第三轮通过**（`--long` 1150–1350 秒断言，用 C 的真实记录自检 1199 秒通过、5 秒与 2000 秒判失败；selftest 33/33；没起真机、没提权）。D 另列了几处“没断言时长”的候选（R21 的短 sleep、R24 的运行任务），不改，记为以后可选。
+- **R 仍在跑**（run hrun-mx5x1ocu-632063）。我已读它当前的 diff：用 `pending_ups` 表登记“up 任务已返回、记录未写”的名字，`down/rm/exec/run/checkpoint/restore/reset` 改用 `resolve_for_operation`（认 pending 名字）后走到保留检查得到 BUSY；测试钩子 `up_test_pause` 只在配置里显式设置时生效。R 结束后要发回的审阅意见：(1) pending 表的移除要用**守卫对象在 drop 时移除**，现在 `run_up` 若 panic 会让名字永久留在表里；(2) 说明窗口内 `env.status`/`env.list`/`takeover`/`inspect`/`diff` 的现状（它们仍用 `resolve`，新名字会得到 NOT_FOUND）——只读查询先不扩大改动，记入 M2 开头待办；(3) 核对报告里的四组测试结果。
+- 已排 12 分钟后巡检；R 通过后按 09:21 那条巡检提示的第 3 步起继续（C 二次复核 → P → T 重打包 → 汇报）。
+- 10:06 UTC：**R 第一轮基本通过**。根因确认：`down` 等操作在取保留前先用只查记录的 `resolve()`，`up` 返回任务号后记录由任务里的 `run_up` 才写。修法：`pending_ups` 登记表 + `resolve_for_operation()`；修复前确定性测试失败输出已贴；新测试 `up_start_window_mutations_get_busy_not_not_found` 覆盖 down/rm/exec/run/up/restore/reset/checkpoint 全部得到带任务号与取消命令的 BUSY。结果：macOS 并行两遍 562 通过 / 2 忽略；与桌面同时跑 562 + 135 全过；`supervisor_acceptance` 20/20；ubuntu:24.04 非 root 三遍各 565 通过。窗口内只读查询保持 NOT_FOUND/空列表（R 判断与契约不冲突，我同意）→ **记入 M2 开头待办：`env up` 不带 `--wait` 后立刻 `env status` 可能得到 NOT_FOUND，考虑在 up 返回前先写入“启动中”的记录**。
+- 发回一处补强（run hrun-mx5ynb0d-2eb81e）：登记表的移除改为守卫对象 drop 时执行（现在 `run_up` panic 或闭包未执行会让名字永久残留），并加“up 在写记录前失败/ panic 后名字不残留”的测试。预计 10–15 分钟。之后发 C 二次复核。
+- 10:22–11:07 UTC：设备离线，三次巡检都连不上，按规则停止自动重试。11:35 UTC 用户说“继续”，设备已连上。
+- 11:36 UTC：R 的第二轮 run（hrun-mx5ynb0d-2eb81e）在离线期间以 TRANSPORT 失败；代码已写好（`PendingUpGuard` + `impl Drop`、两个测试钩子、两个“名字不残留”的测试），验收没跑完、报告没写“第二轮”。会话里还挂着一个卡在容器装依赖的后台任务。已在同会话发“接着做”（run hrun-mx61um5h-cdf871，改为注入当前回合后开始运行）。已排 15 分钟后巡检；R 通过后发 C 二次复核。
+- 11:47 UTC：**R 第二轮通过**。`PendingUpGuard` 同时持有登记表项与独占保留，drop 时先移除名字、再释放保留；旧的手工移除已删；两个测试钩子默认关闭；新增 `up_failure_before_record_removes_pending_name`、`up_panic_before_record_removes_pending_name`；两个既有 BUSY 测试断言未动。macOS 并行整包两遍各 564 通过；`supervisor_acceptance` 10/10；ubuntu:24.04 非 root 567 通过；fmt/clippy 通过。我读过守卫与 `up()` 的代码，接受。
+- 已发 C 二次复核（run hrun-mx629pg9-e800d5）：N1–N5 逐条、根工作区与桌面测试同时并行两轮、完整真机套件 full4；真机归 C。预计 25–30 分钟，已排巡检。之后：P 四次提交并推送（不带署名）→ CI → T 核实/重打包 App → 向用户做 M1 汇报 → M2。
+
+### 2026-12-02 12:20 UTC —— C 二次复核：N1–N5 消除，但真机套件抓到一个真实缺陷（N7，阻塞）
+
+- C 二次复核（`docs/acceptance/M1.md` §14）：N1（已改的八个方法）、N2、N3、N5 已消除，N4 按约定部分消除。测试：根工作区与桌面同时并行两轮，各 564 通过 / 2 忽略、135 通过 / 2 忽略；`supervisor_acceptance` 循环 10 遍全过；fmt/clippy 通过。
+- **full4：64 PASS / 1 FAIL / 1 SKIP**，9m45s。**R50 失败**：90 秒任务跑满后被判 `interrupted`（`unit state gone, systemd result success, no durable result file`，任务 j3ic71jlgcg，created 11:57:49Z、finished 11:59:19Z）；单独重跑 3/3 通过。证据 `/tmp/acc-m1/full4`。
+- **N7（阻塞，运行时）我读代码确认是真实竞态**：`jobs/mod.rs::refresh_guest` 先读结果文件（当时任务还在跑 → 不存在），再查 systemd 单元（此时任务刚好结束、临时单元已被回收、没有退出码）→ 判为 interrupted。两次查询之间任务完成就会中招。这是 R12 修复留下的口子（查的顺序有空隙），违反“终态只由确凿证据判定”。另：`exec/ssh.rs::unit_result` 把“文件不存在”和“sudo/test 失败”都当成不存在。
+- **N6（应修）**：`env.diff`、`env.takeover`、`env.handback`、`env.finish` 在 up 启动窗口里仍按 NOT_FOUND 处理，R16 没覆盖全。
+- **决定**：两条都交 R 现在修（R17）。N7 修法方向：看到单元已不在运行后**再读一次结果文件**（结果文件在命令退出前写好，所以这第二次读是确凿的），仍没有才判 interrupted；区分“不存在”与“读取失败”；必须有修复前必然失败的确定性测试。修好后 C 三次复核：读修法 + 完整套件 + 把后台任务相关检查循环多遍做压力验证。
+- 12:19 UTC：已派 R 做 M1-R17（run hrun-mx63el05-04aca1，报告 target/reports/M1-R17.md）：A=N7 终态判定竞态（确定性测试先行；单元不在后再读一次结果文件；区分不存在与查询失败），B=N6（按方法登记表列全表，diff/takeover/handback/finish 等在启动窗口返回 BUSY，finish 报跳过）。已排 30 分钟后巡检。R 通过后发 C 三次复核：读修法 + 完整套件 full5 + 后台任务检查循环（`--only R01,R04,R21` 连跑 15 遍、`--only R01,R04,R50` 3 遍）做压力验证。
+- 12:52 UTC：**R17 通过我的审阅**。N7：`refresh_guest` 在确认单元不再运行后再读一次结果文件，读到按真实退出码落终态，第二次读失败保持 running，仍无结果且无退出码才 interrupted；`unit_result` 远程命令改为 `sudo -n /bin/sh -c 'test -f "$1" || exit 44; cat "$1"'`，只有 44 表示不存在。N6：`env.diff`/`takeover`/`handback` 在启动窗口返回 BUSY，`env.finish` 报跳过；窗口测试已扩展。新测试 `refresh_reads_result_again_after_the_unit_is_seen_stopped`（修复前失败输出已贴）、`refresh_keeps_running_when_a_result_read_fails`、`remote_command_separates_absent_from_sudo_failure`。结果：macOS 并行两遍各 568 通过；与桌面同时跑 568 + 135；`supervisor_acceptance` 10/10；ubuntu:24.04 非 root 两遍各 571 通过。我读过 jobs 与 ssh 的 diff，接受。
+- 已发 C 三次复核（run hrun-mx64l70u-8e7a32）：N7 判定顺序推演、N6 方法表、测试、完整套件 full5、**压力验证**（`--only R01,R04,R21` 15 遍 + `--only R01,R04,R50` 3 遍，扫所有任务记录有无误判）。真机归 C。预计 40 分钟，已排巡检。
+
+### 2026-12-02 13:30 UTC —— M1 独立验收结论：有条件通过，条件仅剩用户亲手核对的 App 清单
+
+- C 三次复核（`docs/acceptance/M1.md` §15）：**N7、N6 已消除**；无阻塞项，无未消除的应修项。
+  - N7：C 独立推演 `refresh_guest` 的判定顺序（读结果 → 查单元 → 单元停止后再读一次），未发现剩余空隙；三个新测试通过。
+  - N6：对照方法表，`env.diff`/`takeover`/`handback` 在启动窗口返回 BUSY，`env.finish` 报跳过；只读的 status/list/检查点列表/inspect 在窗口内仍是 NOT_FOUND（按约定接受）。
+  - 测试：根工作区 568 通过 / 2 忽略；桌面 135 通过 / 2 忽略；fmt、clippy 通过；selftest 33/33。
+  - **full5：65 PASS / 0 FAIL / 1 SKIP（R45）**，10m12s。up 7.9 s、R21 段 5.4 s、检查点中位 261 ms、恢复 7.5 s、diff 9.9 s。
+  - **压力验证 18/18 全过**（R21 ×15、R50 ×3，共 90 PASS）；扫全部任务记录：15 cancelled + 15 failed + 51 succeeded，**没有误判的 interrupted**。
+- 验收全程小结（同一天内四轮）：首轮发现 1 阻塞（文档）+ 4 应修 + 4 建议；复核新增 N1（启动窗口返回 NOT_FOUND）、N5（示例命令过期）等；二次复核的完整套件抓到 **N7（成功的后台任务被判 interrupted，真实竞态）**；全部修复并经验收方复核。完整真机套件共跑 full2–full5 四遍 + 推送钩子。
+- **§5.3 九条**：2、3、4（90 秒与 20 分钟都由验收方亲手通过）、7、8、9 通过；5、6 命令行/测试宿主侧通过；1 与 5、6 的 App 界面部分待用户按 `docs/acceptance/M1.md` §9 亲手核对。
+- **M2 开头待办**（不阻塞 M1）：
+  1. R45（冻结中强杀运行时）自动化，或让推送钩子识别已登记的已知跳过（现在每次推送都重跑完整套件）。
+  2. `env up` 不带 `--wait` 后立刻 `env status`，在记录写入前的极短窗口会得到 NOT_FOUND；考虑在 up 返回前先写入“启动中”的记录。
+  3. `env status` 的 warnings 在命令行人读输出里的呈现复查。
+  4. D 列出的几处“任务跑了多久”未断言的检查（R21 的短 sleep、R24 的运行任务）。
+  5. 指南守卫测试无法识别纯散文里不带反引号的命令（接受，写指南时命令一律用反引号全称）。
+  6. A4：`M1-15i.md` 的二进制指纹早于最终代码（验收文档已注明，以 full5 为准）。
+- 流程规则更新：报告引用的证据目录保留到独立验收结束；会话遇到沙箱拒绝直接报告“做不到”，不提权（含只读）；示例与文档里的命令必须实际执行过。
+- **下一步**：P 做第三次推送（四个提交，**不带任何署名行**）→ CI → T 核实并在需要时用最终 HEAD 重新打包 App → 向用户做 M1 汇报 → M2（先做 S7、S8、S2）。**P 提交期间不写本文件**；推送与 CI 的结果记在下一次进度提交里。
