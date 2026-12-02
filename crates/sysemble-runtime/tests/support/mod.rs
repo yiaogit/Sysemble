@@ -1,0 +1,520 @@
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use sysemble_runtime::exec::local::LocalExecutor;
+use sysemble_runtime::exec::{
+    ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step, StepResult, UnitLogs,
+    UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
+};
+use sysemble_runtime::server::event::EventSink;
+use sysemble_runtime::supervisor::{
+    AwakeState, BudgetLimits, HostNetwork, NoAddressProbe, SleepAssertion, SleepGuard,
+    StaticKeyProvider, SupervisorConfig,
+};
+use sysemble_runtime::{start_runtime, RuntimeConfig, RuntimeHandle};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub struct TempHome(PathBuf);
+
+impl TempHome {
+    pub fn new(tag: &str) -> Self {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let path =
+            PathBuf::from("/tmp").join(format!("sysemble-sup-{}-{n}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub struct Fixture {
+    pub home: TempHome,
+    pub repo: PathBuf,
+    pub image_root: PathBuf,
+    pub helper: PathBuf,
+    pub executor: Arc<LocalExecutor>,
+}
+
+impl Fixture {
+    pub fn new(tag: &str) -> Self {
+        let home = TempHome::new(tag);
+        let repo = home.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let image_root = home.path().join("images");
+        image(&image_root);
+        let helper = helper(home.path());
+        Self {
+            home,
+            repo,
+            image_root,
+            helper,
+            executor: Arc::new(LocalExecutor::new()),
+        }
+    }
+
+    pub fn set_mode(&self, mode: &str) {
+        fs::write(self.repo.join("fake-mode"), mode).unwrap();
+    }
+
+    pub fn config(&self) -> SupervisorConfig {
+        let mut config = SupervisorConfig::new(self.home.path());
+        config.helper_program = self.helper.clone();
+        config.image_root = self.image_root.clone();
+        config.executor = self.executor.clone();
+        config.keys = Arc::new(StaticKeyProvider);
+        config.guest_tool = Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-guest-tool.sh"),
+        );
+        config.probe = Arc::new(NoAddressProbe);
+        config.network = HostNetwork::default();
+        config.limits = BudgetLimits {
+            max_count: 10,
+            max_memory_mb: 100_000,
+        };
+        config.ready_timeout = Duration::from_secs(30);
+        config.helper_shutdown_timeout = 1;
+        config
+    }
+
+    pub fn start(&self) -> RuntimeHandle {
+        self.start_with(self.config(), true, false, None)
+    }
+
+    pub fn start_with(
+        &self,
+        config: SupervisorConfig,
+        ready: bool,
+        recover: bool,
+        sleep: Option<Arc<AwakeState>>,
+    ) -> RuntimeHandle {
+        let mut config = config;
+        if let Some(sleep) = sleep {
+            config.sleep = sleep;
+        }
+        start_runtime(
+            RuntimeConfig::new(self.home.path())
+                .with_ready(ready)
+                .with_recovery(recover)
+                .with_supervisor(config)
+                .with_trust_client_actor(true),
+        )
+        .expect("start runtime")
+    }
+}
+
+pub fn image(root: &Path) -> PathBuf {
+    let version = sysemble_runtime::DEFAULT_IMAGE_REF
+        .split_once(':')
+        .map(|(_, version)| version)
+        .unwrap_or("0.4.1");
+    let dir = root.join(version);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("vmlinuz"), b"kernel").unwrap();
+    fs::write(dir.join("initrd.img"), b"initrd").unwrap();
+    fs::write(dir.join("disk.img"), b"disk").unwrap();
+    fs::write(
+        dir.join("sysemble-vm.json"),
+        r#"{"schema":1,"name":"sysemble-vm","version":"0.4.1","ref":"sysemble-vm:0.4.1","arch":"arm64","disk":{"path":"disk.img","sha256":"abc","size_bytes":4},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}"#,
+    )
+    .unwrap();
+    dir
+}
+
+pub fn write_executable(path: &Path, bytes: &[u8]) {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg("cat > \"$1\" && chmod 755 \"$1\"")
+        .arg("sh")
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn executable writer");
+    child
+        .stdin
+        .take()
+        .expect("writer stdin")
+        .write_all(bytes)
+        .expect("write executable");
+    let status = child.wait().expect("wait executable writer");
+    assert!(
+        status.success(),
+        "cannot write executable {}",
+        path.display()
+    );
+}
+pub fn write_executable_from(path: &Path, source: &Path) {
+    write_executable(path, &fs::read(source).unwrap());
+}
+
+fn helper(home: &Path) -> PathBuf {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-helper.sh");
+    let target = home.join("fake-helper.sh");
+    write_executable_from(&target, &source);
+    target
+}
+
+pub struct Client {
+    pub socket: PathBuf,
+}
+
+impl Client {
+    pub fn new(socket: &Path) -> Self {
+        Self {
+            socket: socket.to_path_buf(),
+        }
+    }
+
+    pub fn frames(&self, method: &str, params: Value, session: &str, actor: &str) -> Vec<Value> {
+        let mut stream = UnixStream::connect(&self.socket).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let request = json!({
+            "v":1,"id":format!("r{id}"),"method":method,"params":params,
+            "client":{"cli":"test","session":session,"agent":"test","cwd":"/tmp","actor":actor}
+        });
+        stream
+            .write_all(serde_json::to_string(&request).unwrap().as_bytes())
+            .unwrap();
+        stream.write_all(b"\n").unwrap();
+        stream.flush().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut frames = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(!line.is_empty(), "connection closed before final frame");
+            let frame: Value = serde_json::from_str(&line)
+                .unwrap_or_else(|error| panic!("bad frame {error}: {line:?}"));
+            let done = frame.get("result").is_some() || frame.get("error").is_some();
+            frames.push(frame);
+            if done {
+                return frames;
+            }
+        }
+    }
+
+    pub fn call(&self, method: &str, params: Value) -> Value {
+        self.frames(method, params, "s-test", "user")
+            .last()
+            .unwrap()
+            .clone()
+    }
+
+    pub fn call_as(&self, method: &str, params: Value, actor: &str) -> Value {
+        self.frames(method, params, "s-test", actor)
+            .last()
+            .unwrap()
+            .clone()
+    }
+
+    pub fn up(&self, name: &str, repo: &Path, extra: Value) -> Value {
+        self.up_in_session(name, repo, extra, "s-test")
+    }
+
+    pub fn up_in_session(&self, name: &str, repo: &Path, extra: Value, session: &str) -> Value {
+        let mut params = json!({"name": name, "repo": repo.display().to_string()});
+        if let Value::Object(extra) = extra {
+            for (key, value) in extra {
+                params[key] = value;
+            }
+        }
+        let up = self
+            .frames("env.up", params, session, "user")
+            .last()
+            .unwrap()
+            .clone();
+        let job = up["result"]["job"].as_str().expect("job id").to_string();
+        self.call("job.wait", json!({"job": job, "timeout_s": 20}))
+    }
+
+    pub fn wait_job(&self, job: &str, timeout: u64) -> Value {
+        self.call("job.wait", json!({"job": job, "timeout_s": timeout}))
+    }
+}
+
+pub fn result(frame: &Value) -> &Value {
+    frame
+        .get("result")
+        .unwrap_or_else(|| panic!("expected result, got {frame}"))
+}
+
+pub fn error_code(frame: &Value) -> &str {
+    frame
+        .get("error")
+        .and_then(|error| error["code"].as_str())
+        .unwrap_or("")
+}
+
+pub fn error_message(frame: &Value) -> &str {
+    frame
+        .get("error")
+        .and_then(|error| error["message"].as_str())
+        .unwrap_or("")
+}
+
+pub fn leases(home: &Path) -> Value {
+    fs::read_to_string(home.join("net/leases.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({"leases": {}}))
+}
+
+pub fn oplog(home: &Path) -> Vec<Value> {
+    let mut files: Vec<PathBuf> = fs::read_dir(home.join("oplog"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("jsonl"))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    let mut records = Vec::new();
+    for file in files {
+        for line in fs::read_to_string(file).unwrap_or_default().lines() {
+            if let Ok(record) = serde_json::from_str(line) {
+                records.push(record);
+            }
+        }
+    }
+    records
+}
+
+pub fn pid_alive(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// Identity string (start time + command) used to distinguish a recycled PID
+/// from the process the test actually started.
+pub fn process_identity(pid: i32) -> Option<String> {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+pub fn pid_alive_with_identity(pid: i32, identity: &Option<String>) -> bool {
+    if !pid_alive(pid) {
+        return false;
+    }
+    match identity {
+        Some(expected) => process_identity(pid).as_deref() == Some(expected.as_str()),
+        None => true,
+    }
+}
+
+pub fn wait_until(timeout: Duration, mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    check()
+}
+
+#[derive(Clone, Default)]
+pub struct SleepCounters {
+    pub active: Arc<AtomicUsize>,
+    pub acquired: Arc<AtomicUsize>,
+}
+
+pub struct CountingSleep {
+    counters: SleepCounters,
+}
+
+impl CountingSleep {
+    pub fn new(counters: SleepCounters) -> Self {
+        Self { counters }
+    }
+}
+
+struct CountAssertion {
+    active: Arc<AtomicUsize>,
+}
+impl SleepAssertion for CountAssertion {}
+impl Drop for CountAssertion {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl SleepGuard for CountingSleep {
+    fn acquire(&self) -> Result<Box<dyn SleepAssertion>, String> {
+        self.counters.active.fetch_add(1, Ordering::SeqCst);
+        self.counters.acquired.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(CountAssertion {
+            active: Arc::clone(&self.counters.active),
+        }))
+    }
+}
+
+/// Executor wrapper used to script inspect output and guest-job recovery.
+pub struct ScriptedExecutor {
+    pub inner: LocalExecutor,
+    pub inspect_output: Mutex<Option<String>>,
+    pub unit_statuses: Mutex<BTreeMap<String, UnitStatus>>,
+    pub unit_results: Mutex<BTreeMap<String, UnitResult>>,
+    pub fail_unit_status: std::sync::atomic::AtomicBool,
+    pub fail_connect: std::sync::atomic::AtomicBool,
+    pub connect_failures_remaining: std::sync::atomic::AtomicUsize,
+}
+
+impl ScriptedExecutor {
+    pub fn new() -> Self {
+        Self {
+            inner: LocalExecutor::new(),
+            inspect_output: Mutex::new(None),
+            unit_statuses: Mutex::new(BTreeMap::new()),
+            unit_results: Mutex::new(BTreeMap::new()),
+            fail_unit_status: std::sync::atomic::AtomicBool::new(false),
+            fail_connect: std::sync::atomic::AtomicBool::new(false),
+            connect_failures_remaining: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Executor for ScriptedExecutor {
+    fn connect(&self, access: &WorkspaceAccess) -> Result<(), ExecError> {
+        if self.fail_connect.load(Ordering::SeqCst)
+            || self
+                .connect_failures_remaining
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+                    remaining.checked_sub(1)
+                })
+                .is_ok()
+        {
+            return Err(ExecError::GuestUnreachable(
+                "injected connect failure".to_string(),
+            ));
+        }
+        self.inner.connect(access)
+    }
+    fn exec(
+        &self,
+        access: &WorkspaceAccess,
+        request: &ExecRequest,
+        events: &EventSink,
+    ) -> Result<ExecResult, ExecError> {
+        self.inner.exec(access, request, events)
+    }
+    fn run_steps(
+        &self,
+        access: &WorkspaceAccess,
+        steps: &[Step],
+        subdir: &str,
+        events: &sysemble_runtime::server::event::EventSink,
+    ) -> Result<Vec<StepResult>, ExecError> {
+        self.inner.run_steps(access, steps, subdir, events)
+    }
+    fn inspect(
+        &self,
+        access: &WorkspaceAccess,
+        script: &str,
+        events: &sysemble_runtime::server::event::EventSink,
+    ) -> Result<String, ExecError> {
+        if let Some(output) = self
+            .inspect_output
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+        {
+            return Ok(output);
+        }
+        self.inner.inspect(access, script, events)
+    }
+    fn sync_clock(&self, access: &WorkspaceAccess) -> Result<(), ExecError> {
+        self.inner.sync_clock(access)
+    }
+    fn start_unit(&self, access: &WorkspaceAccess, spec: &UnitSpec) -> Result<(), ExecError> {
+        self.inner.start_unit(access, spec)
+    }
+    fn unit_status(&self, access: &WorkspaceAccess, unit: &str) -> Result<UnitStatus, ExecError> {
+        if self.fail_unit_status.load(Ordering::SeqCst) {
+            return Err(ExecError::GuestUnreachable(
+                "injected unit status query failure".to_string(),
+            ));
+        }
+        if let Some(status) = self
+            .unit_statuses
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(unit)
+            .cloned()
+        {
+            return Ok(status);
+        }
+        self.inner.unit_status(access, unit)
+    }
+    fn unit_result(
+        &self,
+        _access: &WorkspaceAccess,
+        path: &str,
+    ) -> Result<Option<UnitResult>, ExecError> {
+        Ok(self
+            .unit_results
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(path)
+            .cloned())
+    }
+    fn cancel_unit(&self, access: &WorkspaceAccess, unit: &str) -> Result<(), ExecError> {
+        self.inner.cancel_unit(access, unit)
+    }
+    fn unit_logs(
+        &self,
+        access: &WorkspaceAccess,
+        unit: &str,
+        paths: &sysemble_runtime::exec::UnitLogPaths,
+        tail: Option<u32>,
+    ) -> Result<UnitLogs, ExecError> {
+        self.inner.unit_logs(access, unit, paths, tail)
+    }
+    fn deliver_tool(
+        &self,
+        access: &WorkspaceAccess,
+        local_tool: &std::path::Path,
+        guest_path: &str,
+    ) -> Result<bool, ExecError> {
+        self.inner.deliver_tool(access, local_tool, guest_path)
+    }
+    fn start_freeze(
+        &self,
+        access: &WorkspaceAccess,
+        guest_tool: &str,
+        thaw_ms: u64,
+    ) -> Result<Box<dyn FreezeSession>, ExecError> {
+        self.inner.start_freeze(access, guest_tool, thaw_ms)
+    }
+}

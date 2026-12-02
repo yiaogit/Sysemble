@@ -1,0 +1,17 @@
+[package]
+name = "sysemble-runtime"
+description = "Sysemble runtime kernel: local socket service, dispatch, operation log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sysemble-api = { path = "../sysemble-api" }
+sysemble-env = { path = "../sysemble-env" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

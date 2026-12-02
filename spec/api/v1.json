@@ -1,0 +1,3930 @@
+{
+  "api_version": "v1",
+  "app_version": "0.0.1",
+  "envelope": {
+    "error": {
+      "additionalProperties": false,
+      "description": "The final error frame. Exactly one per failed request.\n\n`id` is `null` only when the request line could not be parsed far enough to recover an id.",
+      "properties": {
+        "error": {
+          "additionalProperties": false,
+          "description": "The `error` object of a reply (contract K3).",
+          "properties": {
+            "code": {
+              "description": "One stable error code. The string form is the wire value; it never changes.",
+              "oneOf": [
+                {
+                  "description": "The request parameters are malformed or contradictory (0005 §4.5).",
+                  "enum": [
+                    "SYSEMBLE_INVALID_ARGUMENT"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "The app is not running and could not be started.",
+                  "enum": [
+                    "SYSEMBLE_APP_NOT_RUNNING"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "A human has taken control; agents are hard-stopped.",
+                  "enum": [
+                    "SYSEMBLE_USER_IN_CONTROL"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "A human approval is required before the request may run.",
+                  "enum": [
+                    "SYSEMBLE_APPROVAL_REQUIRED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "A human denied the request.",
+                  "enum": [
+                    "SYSEMBLE_APPROVAL_DENIED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "The workspace, target, job or checkpoint does not exist.",
+                  "enum": [
+                    "SYSEMBLE_NOT_FOUND"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "A count or memory budget would be exceeded.",
+                  "enum": [
+                    "SYSEMBLE_BUDGET_EXCEEDED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "A bounded wait expired.",
+                  "enum": [
+                    "SYSEMBLE_TIMEOUT"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "The host cannot satisfy the request.",
+                  "enum": [
+                    "SYSEMBLE_HOST_UNSUPPORTED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "The virtual machine did not respond.",
+                  "enum": [
+                    "SYSEMBLE_GUEST_UNREACHABLE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "Client and runtime speak different protocol versions.",
+                  "enum": [
+                    "SYSEMBLE_VERSION_MISMATCH"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "A digest of an image, checkpoint or evidence does not match.",
+                  "enum": [
+                    "SYSEMBLE_INTEGRITY"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "The object is busy with another operation.",
+                  "enum": [
+                    "SYSEMBLE_BUSY"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "The object is protected and may not be modified.",
+                  "enum": [
+                    "SYSEMBLE_PROTECTED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "An error in Sysemble itself.",
+                  "enum": [
+                    "SYSEMBLE_INTERNAL"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "The runtime has not finished restoring its inventory (contract K3).",
+                  "enum": [
+                    "SYSEMBLE_NOT_READY"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "description": "A job was cancelled or interrupted (contract K16).",
+                  "enum": [
+                    "SYSEMBLE_CANCELLED"
+                  ],
+                  "type": "string"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "next": {
+              "description": "What the caller should do next. Always present on the wire; `null` when there is nothing useful to say. `SYSEMBLE_VERSION_MISMATCH` must put both protocol versions here (contract K3).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "event": {
+      "additionalProperties": false,
+      "description": "One event frame. `data` is raw output; a single frame is at most [`crate::EVENT_DATA_MAX_BYTES`] bytes and never splits a UTF-8 character.",
+      "properties": {
+        "data": {
+          "description": "UTF-8 payload when the whole chunk is valid UTF-8.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data_b64": {
+          "description": "Standard padded base64 when the chunk is not valid UTF-8.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "event": {
+          "description": "Event kinds. `progress` is reserved for progress lines; output uses `stdout`/`stderr` (contract K3, K7).",
+          "enum": [
+            "stdout",
+            "stderr",
+            "progress"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "id"
+      ],
+      "type": "object"
+    },
+    "request": {
+      "additionalProperties": false,
+      "description": "One request line.",
+      "properties": {
+        "client": {
+          "additionalProperties": false,
+          "description": "Caller information.",
+          "properties": {
+            "actor": {
+              "anyOf": [
+                {
+                  "description": "Who caused a request. The contract's control rules and the operation log both need this; it rides along in the request's `client` object.",
+                  "oneOf": [
+                    {
+                      "description": "An AI agent (the default when the field is absent).",
+                      "enum": [
+                        "agent"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The human, usually through the app's own interface.",
+                      "enum": [
+                        "user"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Sysemble itself (recovery, scheduled work).",
+                      "enum": [
+                        "system"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who is calling. **Contract extension**: K3's `client` has no `actor` field, but K4's control rules and K11's operation log both use one. Absent means [`Actor::Agent`]."
+            },
+            "agent": {
+              "description": "Name of the calling agent.",
+              "type": "string"
+            },
+            "cli": {
+              "description": "Command-line version, e.g. the app version.",
+              "type": "string"
+            },
+            "cwd": {
+              "description": "Caller's working directory (a host path, for diagnostics).",
+              "type": "string"
+            },
+            "session": {
+              "description": "Task identifier from `SYSEMBLE_SESSION`, or `default`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "cli",
+            "cwd",
+            "session"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "description": "Caller-generated id, echoed on every reply frame.",
+          "type": "string"
+        },
+        "method": {
+          "description": "Registered method name.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Method parameters; missing means an empty object."
+        },
+        "v": {
+          "description": "Protocol version. The runtime accepts exactly [`PROTOCOL_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "client",
+        "id",
+        "method",
+        "v"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "description": "The final result frame. Exactly one per request, after any events.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "result": true
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "type": "object"
+    }
+  },
+  "error_codes": {
+    "SYSEMBLE_APPROVAL_DENIED": {
+      "description": "人拒绝了请求",
+      "exit_code": 67,
+      "retryable": false
+    },
+    "SYSEMBLE_APPROVAL_REQUIRED": {
+      "description": "需要人批准",
+      "exit_code": 67,
+      "retryable": false
+    },
+    "SYSEMBLE_APP_NOT_RUNNING": {
+      "description": "App 没运行且拉不起来",
+      "exit_code": 65,
+      "retryable": true
+    },
+    "SYSEMBLE_BUDGET_EXCEEDED": {
+      "description": "超过数量或内存预算",
+      "exit_code": 69,
+      "retryable": false
+    },
+    "SYSEMBLE_BUSY": {
+      "description": "对象正在做别的事",
+      "exit_code": 75,
+      "retryable": true
+    },
+    "SYSEMBLE_CANCELLED": {
+      "description": "任务被取消或因运行时重启而中断",
+      "exit_code": 77,
+      "retryable": false
+    },
+    "SYSEMBLE_GUEST_UNREACHABLE": {
+      "description": "虚拟机没响应",
+      "exit_code": 72,
+      "retryable": true
+    },
+    "SYSEMBLE_HOST_UNSUPPORTED": {
+      "description": "宿主条件不满足",
+      "exit_code": 71,
+      "retryable": false
+    },
+    "SYSEMBLE_INTEGRITY": {
+      "description": "镜像、检查点或证据的摘要对不上",
+      "exit_code": 74,
+      "retryable": false
+    },
+    "SYSEMBLE_INTERNAL": {
+      "description": "工具自己的错误",
+      "exit_code": 79,
+      "retryable": false
+    },
+    "SYSEMBLE_INVALID_ARGUMENT": {
+      "description": "参数不对",
+      "exit_code": 64,
+      "retryable": false
+    },
+    "SYSEMBLE_NOT_FOUND": {
+      "description": "工位、被测机、任务或检查点不存在",
+      "exit_code": 68,
+      "retryable": false
+    },
+    "SYSEMBLE_NOT_READY": {
+      "description": "运行时还没就绪（恢复清单未完成）",
+      "exit_code": 65,
+      "retryable": true
+    },
+    "SYSEMBLE_PROTECTED": {
+      "description": "试图改动受保护的对象",
+      "exit_code": 76,
+      "retryable": false
+    },
+    "SYSEMBLE_TIMEOUT": {
+      "description": "等待超时",
+      "exit_code": 70,
+      "retryable": true
+    },
+    "SYSEMBLE_USER_IN_CONTROL": {
+      "description": "用户已接管（硬停）",
+      "exit_code": 66,
+      "retryable": false
+    },
+    "SYSEMBLE_VERSION_MISMATCH": {
+      "description": "命令行与 App 的协议版本不配",
+      "exit_code": 73,
+      "retryable": false
+    }
+  },
+  "methods": {
+    "doctor": {
+      "cli": "doctor",
+      "cli_args": [],
+      "description": "本地部分由命令行自己跑；运行时在的话再问它要另一半。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `doctor` (empty).",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of the runtime half of `doctor`. The command line runs its local checks itself and appends these (contract K4).",
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One runtime-side check.",
+              "properties": {
+                "detail": {
+                  "description": "人可读的细节；正常时也可以为空字符串。",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "detail",
+                "name",
+                "ok"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "自检：返回运行时这一半的检查结果。",
+      "target_param": null
+    },
+    "env.checkpoint": {
+      "cli": "env checkpoint",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "label",
+          "help": "检查点的说明文字",
+          "key_value": false,
+          "kind": "string",
+          "option": "--label",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "L"
+        }
+      ],
+      "description": "冻结文件系统、暂停虚拟机、克隆磁盘、恢复运行、解冻；返回编号、耗时和父检查点。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.checkpoint`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "description": "可选的说明文字。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.checkpoint`.",
+        "properties": {
+          "checkpoint": {
+            "description": "检查点编号，`c` 加递增整数（contract K8）。",
+            "type": "string"
+          },
+          "clone_ms": {
+            "description": "克隆阶段耗时，毫秒。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "duration_ms": {
+            "description": "总耗时，毫秒。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "freeze_ms": {
+            "description": "冻结阶段耗时，毫秒。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parent": {
+            "description": "父检查点编号；第一个检查点为 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pause_ms": {
+            "description": "暂停阶段耗时，毫秒。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "thaw_ms": {
+            "description": "解冻（关闭冻结工具 stdin 并等它退出）阶段耗时，毫秒。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checkpoint",
+          "clone_ms",
+          "duration_ms",
+          "freeze_ms",
+          "pause_ms",
+          "thaw_ms"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "给工位做一个检查点。",
+      "target_param": "env"
+    },
+    "env.checkpoints": {
+      "cli": "env checkpoint list",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "返回按创建时间排列的扁平列表；每项带 `parent`，调用方据此画出树。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.checkpoints` (CLI: `env checkpoint list`).",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.checkpoints`. The flat list carries `parent`, so callers can render the tree; `checkpoints` is ordered by creation time.",
+        "properties": {
+          "checkpoints": {
+            "items": {
+              "additionalProperties": false,
+              "description": "Checkpoint metadata (contract K8 `meta.json`, plus the parent link).",
+              "properties": {
+                "created_at": {
+                  "description": "创建时间，UTC，毫秒精度。",
+                  "type": "string"
+                },
+                "disk_bytes": {
+                  "description": "disk.img 的实占字节数。",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "head": {
+                  "description": "是否是当前的头（最近一次做或恢复到的检查点）。",
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "编号：`c` 加递增整数。",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "可选的说明。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parent": {
+                  "description": "父检查点编号；树根为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "created_at",
+                "disk_bytes",
+                "head",
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checkpoints"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出一个工位的检查点树。",
+      "target_param": "env"
+    },
+    "env.diff": {
+      "cli": "env diff",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "from",
+          "help": "作为比较基准的检查点；省略时先做临时检查点",
+          "key_value": false,
+          "kind": "string",
+          "option": "--from",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "编号"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "field": "full",
+          "help": "全量计算文件摘要",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--full",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        }
+      ],
+      "description": "在封闭检验机里比较文件、软件包、服务和账户；不带宽时先做临时检查点。耗时操作，返回任务号，差异内容在任务结果里。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.diff`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "作为比较基准的检查点（命令行 `--from`）；省略时先做一个临时检查点。",
+            "pattern": "^c[0-9]+$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full": {
+            "default": false,
+            "description": "`--full`：全量计算摘要。",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.diff`: a job id; the diff payload is the job's result.",
+        "properties": {
+          "from": {
+            "description": "较早的检查点（命令行 `--from`）；基准是头或基础镜像时为 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job": {
+            "type": "string"
+          },
+          "to": {
+            "description": "较晚的一侧。运行时为这次差异做的临时快照不占检查点编号，因此这里 是 `null`；差异结果里的 `baseline` 说明实际比较的基准。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "比较两个检查点之间的变化。",
+      "target_param": "env"
+    },
+    "env.down": {
+      "cli": "env down",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "已停止时直接返回当前状态；磁盘和检查点保留。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.down`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.down` (idempotent).",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "state": {
+            "description": "Workspace state machine (design 0005 §3.4).",
+            "enum": [
+              "creating",
+              "starting",
+              "ready",
+              "stopping",
+              "stopped",
+              "failed",
+              "checkpointing"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "env",
+          "state"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "正常停止一个工位（幂等）。",
+      "target_param": "env"
+    },
+    "env.exec": {
+      "cli": "env exec",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "timeout_s",
+          "help": "超时秒数；到点由运行时计时",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--timeout",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "秒"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "env_vars",
+          "help": "额外环境变量，可重复；键必须是合法环境变量名",
+          "key_value": true,
+          "kind": "map",
+          "option": "--env",
+          "repeatable": true,
+          "required": false,
+          "trailing": false,
+          "value_name": "K=V"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "field": "detach",
+          "help": "创建后台任务并立刻返回任务号",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--detach",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "argv",
+          "help": "写在 -- 之后的命令和参数",
+          "key_value": false,
+          "kind": "strings",
+          "option": null,
+          "repeatable": true,
+          "required": true,
+          "trailing": true,
+          "value_name": "ARG"
+        }
+      ],
+      "description": "stdout 和 stderr 分成两种事件，最后一条结果给出远端退出码和耗时。不转发标准输入；`detach` 时创建任务并返回任务号。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.exec`.",
+        "properties": {
+          "argv": {
+            "description": "要执行的命令和参数。命令行写在 `--` 之后，但运行时只看到这个数组。",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "detach": {
+            "default": false,
+            "description": "`--detach`：创建任务并立刻返回任务号，而不是随连接结束。",
+            "type": "boolean"
+          },
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "额外环境变量。命令行 `--env K=V` 在这里是一个映射，不是键值对列表。",
+            "type": "object"
+          },
+          "timeout_s": {
+            "description": "超时秒数；到点后由运行时计时并返回 `SYSEMBLE_TIMEOUT`。",
+            "format": "uint64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "argv"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.exec`. Output is delivered as `stdout`/`stderr` events (contract K3, K7); the result carries the exit status.",
+        "properties": {
+          "duration_ms": {
+            "description": "执行耗时，毫秒。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "exit_code": {
+            "description": "远端命令的退出码；`detach` 时为 `null`。",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "job": {
+            "description": "`detach` 时创建的任务号；否则为 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "duration_ms"
+        ],
+        "type": "object"
+      },
+      "streaming": true,
+      "summary": "在工位里执行一条命令，流式返回两路输出。",
+      "target_param": "env"
+    },
+    "env.finish": {
+      "cli": "env finish",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "keep",
+          "help": "要保留的工位名，可重复",
+          "key_value": false,
+          "kind": "strings",
+          "option": "--keep",
+          "repeatable": true,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "返回每个工位的处理结果（保留、停止、删除或失败）。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.finish`.",
+        "properties": {
+          "keep": {
+            "default": [],
+            "description": "要保留的工位名；其余本会话创建的工位会被关掉。",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.finish`.",
+        "properties": {
+          "outcomes": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One outcome of `env.finish`.",
+              "properties": {
+                "action": {
+                  "description": "What `env.finish` did to one workspace.",
+                  "enum": [
+                    "kept",
+                    "stopped",
+                    "removed",
+                    "skipped",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "env": {
+                  "type": "string"
+                },
+                "error": {
+                  "description": "失败时的错误信息；其他情况为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "action",
+                "env"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "outcomes"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "收尾：关掉本会话创建的、不在 --keep 里的工位。",
+      "target_param": null
+    },
+    "env.handback": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。交还后控制权回到 agent。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.takeover`.",
+        "properties": {
+          "env": {
+            "description": "工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "env"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.takeover` / `env.handback`.",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "owner": {
+            "description": "A workspace's control state (`ownership.json`, contract K2).",
+            "oneOf": [
+              {
+                "description": "The agent owns the workspace.",
+                "enum": [
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The human has taken over; agents are hard-stopped.",
+                "enum": [
+                  "user"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The agent handed control to the human.",
+                "enum": [
+                  "agent_to_user"
+                ],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "env",
+          "owner"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "人把工位交还给 agent。",
+      "target_param": "env"
+    },
+    "env.inspect": {
+      "cli": "env inspect",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "一次远采集：系统与架构、运行时长、失败的单元、监听端口、磁盘与内存、被测机及其启动阶段、最近一次断言结果。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.inspect`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.inspect` (the fixed structure from design 0004 §5).",
+        "properties": {
+          "collected_at": {
+            "type": "string"
+          },
+          "disks": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One mounted filesystem.",
+              "properties": {
+                "available_bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mount": {
+                  "type": "string"
+                },
+                "total_bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "available_bytes",
+                "mount",
+                "total_bytes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "failed_units": {
+            "description": "Units in a failed state; empty when the guest has no systemd or none failed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "last_assertion": {
+            "additionalProperties": false,
+            "description": "The most recent assertion result.",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "summary": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "ok",
+              "summary"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "listening": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One listening socket.",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "port": {
+                  "format": "uint16",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "process": {
+                  "description": "Owning process when the guest can tell; otherwise `null`.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "address",
+                "port"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memory": {
+            "additionalProperties": false,
+            "description": "Memory summary.",
+            "properties": {
+              "available_mb": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_mb": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "available_mb",
+              "total_mb"
+            ],
+            "type": "object"
+          },
+          "system": {
+            "additionalProperties": false,
+            "description": "System and architecture part of `env.inspect`.",
+            "properties": {
+              "arch": {
+                "type": "string"
+              },
+              "hostname": {
+                "type": "string"
+              },
+              "kernel": {
+                "type": "string"
+              },
+              "os": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "arch",
+              "hostname",
+              "kernel",
+              "os"
+            ],
+            "type": "object"
+          },
+          "targets": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A target machine and its boot stage.",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "stage": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "stage"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "uptime_s": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collected_at",
+          "disks",
+          "failed_units",
+          "listening",
+          "memory",
+          "system",
+          "targets",
+          "uptime_s"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "对工位做一次结构化观察。",
+      "target_param": "env"
+    },
+    "env.list": {
+      "cli": "env list",
+      "cli_args": [],
+      "description": "每项给出名字、状态、地址、控制权、创建者会话和内存。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.list`.",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.list`.",
+        "properties": {
+          "envs": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One row of `env.list` (contract K4: name, state, address, control, creating session, memory).",
+              "properties": {
+                "address": {
+                  "description": "固定网卡地址；未分配时为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "memory_mb": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "owner": {
+                  "description": "A workspace's control state (`ownership.json`, contract K2).",
+                  "oneOf": [
+                    {
+                      "description": "The agent owns the workspace.",
+                      "enum": [
+                        "agent"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The human has taken over; agents are hard-stopped.",
+                      "enum": [
+                        "user"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The agent handed control to the human.",
+                      "enum": [
+                        "agent_to_user"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "session": {
+                  "description": "创建它的会话标识。",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "Workspace state machine (design 0005 §3.4).",
+                  "enum": [
+                    "creating",
+                    "starting",
+                    "ready",
+                    "stopping",
+                    "stopped",
+                    "failed",
+                    "checkpointing"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "memory_mb",
+                "name",
+                "owner",
+                "session",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "只读查询遇到 helper 暂时无响应时的说明；状态来自最近一次记录。",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "envs"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出本机的工位。",
+      "target_param": null
+    },
+    "env.reset": {
+      "cli": "env reset",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "删除磁盘、从基础镜像重新克隆；保留 workspace.json，检查点保留。等同于恢复到一个创建时的隐含检查点。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.reset`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.reset`.",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "state": {
+            "description": "Workspace state machine (design 0005 §3.4).",
+            "enum": [
+              "creating",
+              "starting",
+              "ready",
+              "stopping",
+              "stopped",
+              "failed",
+              "checkpointing"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "env",
+          "state"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把工位恢复到创建时的状态。",
+      "target_param": "env"
+    },
+    "env.restore": {
+      "cli": "env restore",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "checkpoint",
+          "help": "检查点编号：c 加递增整数",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "编号"
+        }
+      ],
+      "description": "会重启工位；内存状态不保留，恢复后进程和运行中的服务都不会继续。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.restore`.",
+        "properties": {
+          "checkpoint": {
+            "description": "要恢复到的检查点编号。",
+            "pattern": "^c[0-9]+$",
+            "type": "string"
+          },
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "checkpoint"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.restore`.",
+        "properties": {
+          "checkpoint": {
+            "type": "string"
+          },
+          "env": {
+            "type": "string"
+          },
+          "memory_preserved": {
+            "description": "恒为 `false`：恢复不保存内存，进程和运行中的服务都不会继续。",
+            "type": "boolean"
+          },
+          "note": {
+            "description": "给人和 agent 看的一句话，命令行原样输出。",
+            "type": "string"
+          },
+          "state": {
+            "description": "Workspace state machine (design 0005 §3.4).",
+            "enum": [
+              "creating",
+              "starting",
+              "ready",
+              "stopping",
+              "stopped",
+              "failed",
+              "checkpointing"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkpoint",
+          "env",
+          "memory_preserved",
+          "note",
+          "state"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把一个工位恢复到某个检查点。",
+      "target_param": "env"
+    },
+    "env.rm": {
+      "cli": "env rm",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "只对已停止或失败的工位有效；否则先停再删。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.rm`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.rm`.",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "env",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "删除一个工位。",
+      "target_param": "env"
+    },
+    "env.run": {
+      "cli": "env run",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "script",
+          "help": "读取该文件（- 表示标准输入）作为 script 内容，并把来源写进 origin",
+          "key_value": false,
+          "kind": "file_or_stdin",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "脚本文件|-"
+        }
+      ],
+      "description": "脚本用 `#@step <名字>` 标记分步；每步给出退出码、截断后的两路输出和耗时；某步失败即停。不发明新的脚本语言。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.run`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "description": "脚本来源，仅用于记录和报错：宿主路径或 `-`（标准输入）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "script": {
+            "description": "脚本内容。命令行读取文件或标准输入后把内容放在这里。 空脚本合法，结果是零步。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "script"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.run`. Steps run in order and stop at the first failure.",
+        "properties": {
+          "failed": {
+            "description": "是否有一步失败；为真时后面的步骤没有执行。",
+            "type": "boolean"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One step of an `env.run` script.",
+              "properties": {
+                "duration_ms": {
+                  "description": "耗时，毫秒。",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "exit_code": {
+                  "description": "这一步的退出码。",
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "name": {
+                  "description": "`#@step <名字>` 里的名字。",
+                  "type": "string"
+                },
+                "stderr": {
+                  "description": "标准错误的尾部（有上限）。",
+                  "type": "string"
+                },
+                "stderr_b64": {
+                  "description": "原始标准错误不是合法 UTF-8 时，截断后那一段的 base64。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "stderr_dropped_bytes": {
+                  "description": "标准错误被截掉的字节数。",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "stdout": {
+                  "description": "标准输出的尾部（有上限）。",
+                  "type": "string"
+                },
+                "stdout_b64": {
+                  "description": "原始标准输出不是合法 UTF-8 时，截断后那一段的 base64。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "stdout_dropped_bytes": {
+                  "description": "标准输出被截掉的字节数。",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "duration_ms",
+                "exit_code",
+                "name",
+                "stderr",
+                "stderr_dropped_bytes",
+                "stdout",
+                "stdout_dropped_bytes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "failed",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把一段脚本送进工位执行，按步返回结果。",
+      "target_param": "env"
+    },
+    "env.status": {
+      "cli": "env status",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "M0 的 `env.json`/`state.json` 字段，加上 K2 的地址、通道、创建者会话、创建时间和控制权。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Workspace selector: omitted means \"this session's only workspace\".",
+        "properties": {
+          "env": {
+            "description": "工位名；省略时如果本会话只有一个工位就用它，否则报参数错误并列出候选。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.status`: M0 `env.json`/`state.json` fields plus the K2 workspace fields (`address`, `channels`, `session`, `created_at`, `owner`).",
+        "properties": {
+          "address": {
+            "description": "固定网卡地址；未分配时为 `null`（contract K6）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "additionalProperties": false,
+            "description": "The base image a workspace disk was cloned from (M0).",
+            "properties": {
+              "disk_sha256": {
+                "description": "SHA-256 of the base disk.",
+                "type": "string"
+              },
+              "ref": {
+                "description": "Manifest reference, e.g. `sysemble-vm:0.3.0`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "disk_sha256",
+              "ref"
+            ],
+            "type": "object"
+          },
+          "channels": {
+            "additionalProperties": false,
+            "description": "The three channels of a workspace (design 0005 §6.2).",
+            "properties": {
+              "credentials": {
+                "description": "Credential sharing mode. M1 fixes this to `none` (contract K2).",
+                "enum": [
+                  "none"
+                ],
+                "type": "string"
+              },
+              "network": {
+                "description": "Network mode (design 0005 §6.2).",
+                "enum": [
+                  "on",
+                  "off"
+                ],
+                "type": "string"
+              },
+              "repo": {
+                "description": "Repository sharing mode (design 0005 §6.2).",
+                "enum": [
+                  "rw",
+                  "ro",
+                  "none"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "credentials",
+              "network",
+              "repo"
+            ],
+            "type": "object"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "helper": {
+            "additionalProperties": false,
+            "description": "Fields of the helper-written `state.json` (contract K2).",
+            "properties": {
+              "boot_id": {
+                "type": "string"
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "pid": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "ready": {
+                "type": "boolean"
+              },
+              "shutdown_graceful": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "shutdown_ms": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": "string"
+              },
+              "stop_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "boot_id",
+              "paused",
+              "pid",
+              "ready",
+              "state"
+            ],
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "image_dir": {
+            "type": "string"
+          },
+          "mac": {
+            "type": "string"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "description": "A workspace's control state (`ownership.json`, contract K2).",
+            "oneOf": [
+              {
+                "description": "The agent owns the workspace.",
+                "enum": [
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The human has taken over; agents are hard-stopped.",
+                "enum": [
+                  "user"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The agent handed control to the human.",
+                "enum": [
+                  "agent_to_user"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "repo": {
+            "additionalProperties": false,
+            "description": "Repository share as reported in `workspace.json` (contract K2).",
+            "properties": {
+              "access": {
+                "description": "Access mode.",
+                "enum": [
+                  "rw",
+                  "ro",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "guest": {
+                "description": "Guest mount point.",
+                "type": "string"
+              },
+              "host": {
+                "description": "Host path.",
+                "type": "string"
+              },
+              "host_gid": {
+                "description": "Host gid used for the share.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "host_uid": {
+                "description": "Host uid used for the share.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "access",
+              "guest",
+              "host",
+              "host_gid",
+              "host_uid"
+            ],
+            "type": "object"
+          },
+          "session": {
+            "type": "string"
+          },
+          "ssh": {
+            "additionalProperties": false,
+            "description": "SSH access information (M0 `env.json`).",
+            "properties": {
+              "command": {
+                "description": "Ready-to-run `ssh` command.",
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "key": {
+                "description": "Host path of the private key.",
+                "type": "string"
+              },
+              "known_hosts": {
+                "description": "Host path of `known_hosts`.",
+                "type": "string"
+              },
+              "port": {
+                "format": "uint16",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "host",
+              "key",
+              "known_hosts",
+              "port",
+              "user"
+            ],
+            "type": "object"
+          },
+          "state": {
+            "description": "Workspace state machine (design 0005 §3.4).",
+            "enum": [
+              "creating",
+              "starting",
+              "ready",
+              "stopping",
+              "stopped",
+              "failed",
+              "checkpointing"
+            ],
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "base",
+          "channels",
+          "cpus",
+          "helper",
+          "id",
+          "image",
+          "image_dir",
+          "mac",
+          "memory_mb",
+          "name",
+          "owner",
+          "ready",
+          "repo",
+          "session",
+          "ssh",
+          "state",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "查看一个工位的详细状态。",
+      "target_param": "env"
+    },
+    "env.takeover": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）；接管后来自 agent 的非只读请求一律返回 SYSEMBLE_USER_IN_CONTROL。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.takeover`.",
+        "properties": {
+          "env": {
+            "description": "工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "env"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.takeover` / `env.handback`.",
+        "properties": {
+          "env": {
+            "type": "string"
+          },
+          "owner": {
+            "description": "A workspace's control state (`ownership.json`, contract K2).",
+            "oneOf": [
+              {
+                "description": "The agent owns the workspace.",
+                "enum": [
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The human has taken over; agents are hard-stopped.",
+                "enum": [
+                  "user"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The agent handed control to the human.",
+                "enum": [
+                  "agent_to_user"
+                ],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "env",
+          "owner"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "人接管一个工位（硬停）。",
+      "target_param": "env"
+    },
+    "env.up": {
+      "cli": "env up",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "工位名；省略时取仓库目录名规范化后的结果",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "repo",
+          "help": "挂载进工位的仓库目录（宿主路径）",
+          "key_value": false,
+          "kind": "path",
+          "option": "--repo",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "DIR"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "file",
+          "help": "可选的 env.yaml 路径",
+          "key_value": false,
+          "kind": "path",
+          "option": "--file",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "env.yaml"
+        },
+        {
+          "choices": [],
+          "default": "4",
+          "field": "cpus",
+          "help": "vCPU 数，1–8",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--cpus",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": "4096",
+          "field": "memory_mb",
+          "help": "内存，单位 MiB，2048–16384",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--memory-mb",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "MB"
+        },
+        {
+          "choices": [
+            "rw",
+            "ro",
+            "none"
+          ],
+          "default": "rw",
+          "field": "repo_mode",
+          "help": "仓库通道：读写、只读或不挂载",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--repo-mode",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "MODE"
+        },
+        {
+          "choices": [
+            "on",
+            "off"
+          ],
+          "default": "on",
+          "field": "network",
+          "help": "网络通道：可出网或断网",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--network",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "MODE"
+        }
+      ],
+      "description": "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.up`.",
+        "properties": {
+          "cpus": {
+            "description": "vCPU 数。省略时依次取 `env.yaml`、内置默认 4。",
+            "format": "uint32",
+            "maximum": 8,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "file": {
+            "description": "可选的 `env.yaml` 路径。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory_mb": {
+            "description": "内存，单位 MiB。省略时依次取 `env.yaml`、内置默认 4096。",
+            "format": "uint64",
+            "maximum": 16384,
+            "minimum": 2048,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "工位名。省略时运行时从 `repo`（没给就用 `client.cwd`）的目录名规范化得到。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "network": {
+            "description": "网络通道。省略时依次取 `env.yaml`、内置默认 `on`。",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "description": "要挂载进工位的仓库目录（宿主路径）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo_mode": {
+            "description": "仓库通道。省略时依次取 `env.yaml`、内置默认 `rw`。",
+            "enum": [
+              "rw",
+              "ro",
+              "none"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.up`.",
+        "properties": {
+          "job": {
+            "description": "耗时操作的任务号；命令行 `--wait` 通过 `job.wait` 等待它。",
+            "type": "string"
+          },
+          "name": {
+            "description": "工位名；名字留给运行时推导时可能是 `null`，以任务结果为准。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "创建并启动一个工位（幂等）。",
+      "target_param": "name"
+    },
+    "gc": {
+      "cli": "gc",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": "false",
+          "field": "dry_run",
+          "help": "只列出会删什么，不真的删",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--dry-run",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        }
+      ],
+      "description": "`dry_run` 只列出会删什么。证据和操作记录不自动删。",
+      "errors": [
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `gc` (design 0005 §11.3).",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "description": "只列出会删什么，不真的删。",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `gc`.",
+        "properties": {
+          "bytes_freed": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "removed": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One reclaimed (or reclaimable) object.",
+              "properties": {
+                "bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "description": "对象标识（目录名、任务号或摘要）。",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "What kind of object `gc` reclaimed.",
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "runner",
+                        "job",
+                        "checkpoint",
+                        "artifact"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "An entry removed from `net/leases.json`.",
+                      "enum": [
+                        "lease"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A temporary file or directory left by an interrupted operation.",
+                      "enum": [
+                        "temp"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A `workspaces/<name>/` directory without `workspace.json`.",
+                      "enum": [
+                        "workspace_dir"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A stale SSH control socket.",
+                      "enum": [
+                        "socket"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "path": {
+                  "description": "被删除（或将被删除）的路径；`--dry-run` 时也给出。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "bytes",
+                "id",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "default": [],
+            "description": "Objects that looked reclaimable but were left alone, with the reason.",
+            "items": {
+              "additionalProperties": false,
+              "description": "Something `gc` deliberately left alone.",
+              "properties": {
+                "id": {
+                  "description": "Object identifier (workspace name, runner id, ...).",
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "Why it was not touched.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "bytes_freed",
+          "dry_run",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "回收不再需要的残留、日志、检查点和产物。",
+      "target_param": null
+    },
+    "hello": {
+      "cli": null,
+      "cli_args": [],
+      "description": "任何连接的第一条请求都可以用它探测运行时；未就绪时它是唯一仍被处理的方法。",
+      "errors": [
+        "SYSEMBLE_INTERNAL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `hello` (empty).",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `hello`. `ready` is false until the recovery inventory is done; every other method then returns `SYSEMBLE_NOT_READY` (contract K3).",
+        "properties": {
+          "app_version": {
+            "description": "运行时版本。",
+            "type": "string"
+          },
+          "protocol": {
+            "description": "协议版本；当前为 1。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ready": {
+            "description": "是否已经恢复完清单，可以处理 `hello` 以外的方法。",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "app_version",
+          "protocol",
+          "ready"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "握手：返回协议版本、运行时版本和是否就绪。",
+      "target_param": null
+    },
+    "history.query": {
+      "cli": "history",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "只看某个工位的记录",
+          "key_value": false,
+          "kind": "string",
+          "option": "--env",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "method",
+          "help": "只看某个方法的记录，例如 env.exec",
+          "key_value": false,
+          "kind": "string",
+          "option": "--method",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "M"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "since",
+          "help": "UTC 时间戳、日期或相对时长（90s、15m、2h、7d）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--since",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "T"
+        },
+        {
+          "choices": [],
+          "default": "100",
+          "field": "limit",
+          "help": "最多返回多少条（1–1000，默认 100）",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--limit",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "K"
+        }
+      ],
+      "description": "按工位、方法、时间筛选；默认返回最近 100 条（上限 1000），按时间升序。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `history.query`.",
+        "properties": {
+          "env": {
+            "description": "只看某个工位的记录（匹配记录的 `target`）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "default": 100,
+            "description": "最多返回多少条（最近的在前，结果按时间升序排列）。默认 100，上限 1000。",
+            "format": "uint32",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "method": {
+            "description": "只看某个方法的记录，例如 `env.exec`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "description": "只看这个时间之后的记录。接受 UTC 时间戳（`2026-12-01T00:00:00Z`）、 日期（`2026-12-01`）或相对时长（`90s`、`15m`、`2h`、`7d`）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `history.query`.",
+        "properties": {
+          "matched": {
+            "description": "满足筛选条件的总数。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "records": {
+            "description": "匹配的记录，按 `seq` 升序。",
+            "items": {
+              "additionalProperties": false,
+              "description": "One operation-log line (contract K11).",
+              "properties": {
+                "actor": {
+                  "description": "Who caused a request. The contract's control rules and the operation log both need this; it rides along in the request's `client` object.",
+                  "oneOf": [
+                    {
+                      "description": "An AI agent (the default when the field is absent).",
+                      "enum": [
+                        "agent"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The human, usually through the app's own interface.",
+                      "enum": [
+                        "user"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Sysemble itself (recovery, scheduled work).",
+                      "enum": [
+                        "system"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "duration_ms": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "hash": {
+                  "description": "本行去掉 `hash` 后按字典序、无多余空白的 JSON 的 SHA-256。",
+                  "type": "string"
+                },
+                "job": {
+                  "description": "请求返回的任务号；没有则为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "method": {
+                  "type": "string"
+                },
+                "params_sha256": {
+                  "description": "参数规范化 JSON 的 SHA-256。",
+                  "type": "string"
+                },
+                "prev": {
+                  "description": "上一行的 `hash`；链首为 64 个 `0`。",
+                  "type": "string"
+                },
+                "result": {
+                  "description": "`ok` 或错误码。",
+                  "type": "string"
+                },
+                "seq": {
+                  "description": "全局递增序号。",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "session": {
+                  "type": "string"
+                },
+                "summary": {
+                  "description": "不含敏感内容的一句话。",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "受影响的工位名；没有则为空字符串。",
+                  "type": "string"
+                },
+                "ts": {
+                  "description": "UTC 时间戳，毫秒精度。",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "actor",
+                "duration_ms",
+                "hash",
+                "method",
+                "params_sha256",
+                "prev",
+                "result",
+                "seq",
+                "session",
+                "summary",
+                "target",
+                "ts"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "returned": {
+            "description": "实际返回的条数。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "是否因为 `limit` 截掉了较早的记录。",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "matched",
+          "records",
+          "returned",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "查询操作记录。",
+      "target_param": null
+    },
+    "history.verify": {
+      "cli": "history verify",
+      "cli_args": [],
+      "description": "逐行重算摘要并检查 prev 衔接（含跨月文件）；报告第一处断点的文件、行号和原因。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `history.verify`.",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `history.verify`; the first break is reported, not every break.",
+        "properties": {
+          "files": {
+            "description": "扫描的文件数。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first_break": {
+            "additionalProperties": false,
+            "description": "第一处断点；链完好时为 `null`。",
+            "properties": {
+              "file": {
+                "description": "操作记录文件名，例如 `2026-12.jsonl`。",
+                "type": "string"
+              },
+              "line": {
+                "description": "行号，从 1 开始。",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "description": "人类可读的原因。",
+                "type": "string"
+              }
+            },
+            "required": [
+              "file",
+              "line",
+              "reason"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "lines": {
+            "description": "验证通过的行数（遇到断点则为断点之前的行数）。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "lines",
+          "ok"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "核对整条操作记录链。",
+      "target_param": null
+    },
+    "job.cancel": {
+      "cli": "job cancel",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "job",
+          "help": "任务号：j 加 10 个小写字母或数字",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "JOB"
+        }
+      ],
+      "description": "停止承载任务的系统服务单元。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `job.cancel`.",
+        "properties": {
+          "job": {
+            "description": "任务号。",
+            "pattern": "^j[a-z0-9]{10}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `job.cancel`.",
+        "properties": {
+          "job": {
+            "type": "string"
+          },
+          "state": {
+            "description": "Job lifecycle state. Host-side jobs become `interrupted` after a runtime restart (contract K8).",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "取消一个后台任务。",
+      "target_param": null
+    },
+    "job.list": {
+      "cli": "job list",
+      "cli_args": [],
+      "description": "每项给出任务号、种类、状态、所属工位和创建时间。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `job.list`.",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `job.list`.",
+        "properties": {
+          "jobs": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One row of `job.list`.",
+              "properties": {
+                "created_at": {
+                  "type": "string"
+                },
+                "env": {
+                  "description": "Owning workspace, when the job belongs to one.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "job": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "Job kind, e.g. `env.up` or `env.exec --detach`.",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "Job lifecycle state. Host-side jobs become `interrupted` after a runtime restart (contract K8).",
+                  "enum": [
+                    "queued",
+                    "running",
+                    "succeeded",
+                    "failed",
+                    "cancelled",
+                    "interrupted"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "created_at",
+                "job",
+                "kind",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出后台任务。",
+      "target_param": null
+    },
+    "job.logs": {
+      "cli": "job logs",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "job",
+          "help": "任务号：j 加 10 个小写字母或数字",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "JOB"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "tail",
+          "help": "每路输出保留的最后行数",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--tail",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "行数"
+        }
+      ],
+      "description": "`tail` 指定每路保留的最后多少行；结果分别给出 stdout 和 stderr，以及各自截掉的字节数。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `job.logs`.",
+        "properties": {
+          "job": {
+            "description": "任务号。",
+            "pattern": "^j[a-z0-9]{10}$",
+            "type": "string"
+          },
+          "tail": {
+            "description": "每路输出保留的最后多少行；省略时用运行时默认上限。",
+            "format": "uint32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `job.logs`. Both streams are always returned separately.",
+        "properties": {
+          "job": {
+            "type": "string"
+          },
+          "stderr": {
+            "description": "标准错误的尾部（非法 UTF-8 用替换字符呈现）。",
+            "type": "string"
+          },
+          "stderr_b64": {
+            "description": "原始 stderr 不是合法 UTF-8 时，尾部那一段的 base64。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_dropped_bytes": {
+            "description": "标准错误被截掉的字节数。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stdout": {
+            "description": "标准输出的尾部（非法 UTF-8 用替换字符呈现）。",
+            "type": "string"
+          },
+          "stdout_b64": {
+            "description": "原始 stdout 不是合法 UTF-8 时，尾部那一段的 base64。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout_dropped_bytes": {
+            "description": "标准输出被截掉的字节数。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job",
+          "stderr",
+          "stderr_dropped_bytes",
+          "stdout",
+          "stdout_dropped_bytes"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "读取一个后台任务的两路日志尾部。",
+      "target_param": null
+    },
+    "job.status": {
+      "cli": "job status",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "job",
+          "help": "任务号：j 加 10 个小写字母或数字",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "JOB"
+        }
+      ],
+      "description": "包括起止时间、退出码、任务结果和日志位置。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `job.status`.",
+        "properties": {
+          "job": {
+            "description": "任务号。",
+            "pattern": "^j[a-z0-9]{10}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `job.status` (`job.list` rows plus timings, result and logs).",
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "additionalProperties": false,
+            "description": "Structured failure when the job failed or was cancelled/interrupted. Command jobs that exit non-zero also carry `exit_code`.",
+            "properties": {
+              "code": {
+                "description": "One stable error code. The string form is the wire value; it never changes.",
+                "oneOf": [
+                  {
+                    "description": "The request parameters are malformed or contradictory (0005 §4.5).",
+                    "enum": [
+                      "SYSEMBLE_INVALID_ARGUMENT"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The app is not running and could not be started.",
+                    "enum": [
+                      "SYSEMBLE_APP_NOT_RUNNING"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A human has taken control; agents are hard-stopped.",
+                    "enum": [
+                      "SYSEMBLE_USER_IN_CONTROL"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A human approval is required before the request may run.",
+                    "enum": [
+                      "SYSEMBLE_APPROVAL_REQUIRED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A human denied the request.",
+                    "enum": [
+                      "SYSEMBLE_APPROVAL_DENIED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The workspace, target, job or checkpoint does not exist.",
+                    "enum": [
+                      "SYSEMBLE_NOT_FOUND"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A count or memory budget would be exceeded.",
+                    "enum": [
+                      "SYSEMBLE_BUDGET_EXCEEDED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A bounded wait expired.",
+                    "enum": [
+                      "SYSEMBLE_TIMEOUT"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The host cannot satisfy the request.",
+                    "enum": [
+                      "SYSEMBLE_HOST_UNSUPPORTED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The virtual machine did not respond.",
+                    "enum": [
+                      "SYSEMBLE_GUEST_UNREACHABLE"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "Client and runtime speak different protocol versions.",
+                    "enum": [
+                      "SYSEMBLE_VERSION_MISMATCH"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A digest of an image, checkpoint or evidence does not match.",
+                    "enum": [
+                      "SYSEMBLE_INTEGRITY"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The object is busy with another operation.",
+                    "enum": [
+                      "SYSEMBLE_BUSY"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The object is protected and may not be modified.",
+                    "enum": [
+                      "SYSEMBLE_PROTECTED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "An error in Sysemble itself.",
+                    "enum": [
+                      "SYSEMBLE_INTERNAL"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The runtime has not finished restoring its inventory (contract K3).",
+                    "enum": [
+                      "SYSEMBLE_NOT_READY"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A job was cancelled or interrupted (contract K16).",
+                    "enum": [
+                      "SYSEMBLE_CANCELLED"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "next": {
+                "description": "What the caller should do next. Always present on the wire; `null` when there is nothing useful to say. `SYSEMBLE_VERSION_MISMATCH` must put both protocol versions here (contract K3).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "retryable"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "exit_code": {
+            "description": "Command exit code once a command job finished; `null` otherwise. A failed command has `exit_code: Some(n)` plus an `error` whose message names the status; a tool failure has no exit code. Clients can therefore distinguish a normally finished non-zero command from a tool error.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "logs": {
+            "additionalProperties": false,
+            "description": "Guest-side log locations for a job (contract K8).",
+            "properties": {
+              "stderr": {
+                "type": "string"
+              },
+              "stdout": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "stderr",
+              "stdout"
+            ],
+            "type": "object"
+          },
+          "result": {
+            "description": "Opaque job payload (for example the diff object produced by `env.diff`)."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "Job lifecycle state. Host-side jobs become `interrupted` after a runtime restart (contract K8).",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "job",
+          "kind",
+          "logs",
+          "state"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "查看一个后台任务的状态。",
+      "target_param": null
+    },
+    "job.wait": {
+      "cli": "job wait",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "job",
+          "help": "任务号：j 加 10 个小写字母或数字",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "JOB"
+        },
+        {
+          "choices": [],
+          "default": "60",
+          "field": "timeout_s",
+          "help": "最多等多少秒；超时不取消任务",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--timeout",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "秒"
+        }
+      ],
+      "description": "任务已结束时立即返回；仍在运行时最多等到超时并返回 SYSEMBLE_TIMEOUT；超时不取消任务。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `job.wait`.",
+        "properties": {
+          "job": {
+            "description": "任务号。",
+            "pattern": "^j[a-z0-9]{10}$",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "description": "最多等多少秒；超时不取消任务（contract K8）。",
+            "format": "uint64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `job.wait`.",
+        "properties": {
+          "error": {
+            "additionalProperties": false,
+            "description": "失败、取消或中断时的错误对象；命令型任务另有 `exit_code`。",
+            "properties": {
+              "code": {
+                "description": "One stable error code. The string form is the wire value; it never changes.",
+                "oneOf": [
+                  {
+                    "description": "The request parameters are malformed or contradictory (0005 §4.5).",
+                    "enum": [
+                      "SYSEMBLE_INVALID_ARGUMENT"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The app is not running and could not be started.",
+                    "enum": [
+                      "SYSEMBLE_APP_NOT_RUNNING"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A human has taken control; agents are hard-stopped.",
+                    "enum": [
+                      "SYSEMBLE_USER_IN_CONTROL"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A human approval is required before the request may run.",
+                    "enum": [
+                      "SYSEMBLE_APPROVAL_REQUIRED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A human denied the request.",
+                    "enum": [
+                      "SYSEMBLE_APPROVAL_DENIED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The workspace, target, job or checkpoint does not exist.",
+                    "enum": [
+                      "SYSEMBLE_NOT_FOUND"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A count or memory budget would be exceeded.",
+                    "enum": [
+                      "SYSEMBLE_BUDGET_EXCEEDED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A bounded wait expired.",
+                    "enum": [
+                      "SYSEMBLE_TIMEOUT"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The host cannot satisfy the request.",
+                    "enum": [
+                      "SYSEMBLE_HOST_UNSUPPORTED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The virtual machine did not respond.",
+                    "enum": [
+                      "SYSEMBLE_GUEST_UNREACHABLE"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "Client and runtime speak different protocol versions.",
+                    "enum": [
+                      "SYSEMBLE_VERSION_MISMATCH"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A digest of an image, checkpoint or evidence does not match.",
+                    "enum": [
+                      "SYSEMBLE_INTEGRITY"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The object is busy with another operation.",
+                    "enum": [
+                      "SYSEMBLE_BUSY"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The object is protected and may not be modified.",
+                    "enum": [
+                      "SYSEMBLE_PROTECTED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "An error in Sysemble itself.",
+                    "enum": [
+                      "SYSEMBLE_INTERNAL"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The runtime has not finished restoring its inventory (contract K3).",
+                    "enum": [
+                      "SYSEMBLE_NOT_READY"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A job was cancelled or interrupted (contract K16).",
+                    "enum": [
+                      "SYSEMBLE_CANCELLED"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "next": {
+                "description": "What the caller should do next. Always present on the wire; `null` when there is nothing useful to say. `SYSEMBLE_VERSION_MISMATCH` must put both protocol versions here (contract K3).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "retryable"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "job": {
+            "type": "string"
+          },
+          "result": {
+            "description": "任务自己的结果对象；种类不同，内容不同。"
+          },
+          "state": {
+            "description": "Job lifecycle state. Host-side jobs become `interrupted` after a runtime restart (contract K8).",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "state"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "等待一个后台任务结束，最多等 timeout_s 秒。",
+      "target_param": null
+    }
+  },
+  "protocol_version": 1
+}

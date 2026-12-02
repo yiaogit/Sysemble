@@ -1,0 +1,85 @@
+# Default exclusion list for `sysemble-guest diff` (data, not code).
+#
+# This file is compiled into the binary. `--exclude-file <FILE>` replaces it
+# entirely. A project can copy this file and edit it.
+#
+# Syntax, one rule per line, whole-line comments start with `#`:
+#   /path/exact          matches exactly that path
+#   /path/dir/**         matches the directory itself and everything below it
+#   /path/*/file         `*` and `?` never cross `/`
+#   /a/**/b              `**` crosses `/`
+#
+# Paths are absolute inside the checkpoint (the mount point is not part of the
+# path). Excluded paths are not reported and not descended into; `stats` counts
+# how many exclusion boundaries were skipped. Excluded paths are not compared
+# at all, including their contents.
+#
+# Rule of thumb: exclude only what every boot re-creates or what is a cache.
+# Never exclude package databases, account files, or anything else that can
+# hold state a user or an agent intentionally changed.
+
+# Pseudo filesystems: not guest state, even if an image happens to contain them.
+/proc/**
+/sys/**
+/dev/**
+
+# Runtime state, re-created at every boot.
+/run/**
+/var/run/**
+/tmp/**
+/var/tmp/**
+
+# Logs and journals (see the report for the noise-vs-evidence trade-off).
+/var/log/**
+
+# Caches that can be rebuilt; /etc/ld.so.cache is rewritten by ldconfig after
+# every package installation.
+/etc/ld.so.cache
+/var/cache/**
+/root/.cache/**
+/home/*/.cache/**
+
+# systemd first-boot / per-boot identity, clocks, timer stamps and random seed.
+/etc/machine-id
+/var/lib/dbus/machine-id
+/var/lib/systemd/random-seed
+/var/lib/systemd/clock
+/var/lib/systemd/timers/**
+/var/lib/systemd/catalog/database
+
+# DNS configuration is rewritten by the network manager at boot.
+/etc/resolv.conf
+
+# Package-manager caches and indexes. The package databases themselves are
+# deliberately NOT excluded: the package adapter needs them.
+/var/lib/apt/lists/**
+/var/cache/apt/**
+/var/cache/debconf/**
+/var/cache/apk/**
+/var/cache/pacman/**
+/var/cache/dnf/**
+
+# Shell history written by interactive use.
+/root/.bash_history
+/root/.zsh_history
+/root/.python_history
+/home/*/.bash_history
+/home/*/.zsh_history
+
+# Cloud-init / DHCP / NetworkManager runtime state.
+/var/lib/cloud/**
+/var/lib/dhcp/**
+/var/lib/NetworkManager/**
+
+# systemd's private journal files (the journal directory is under /var/log on
+# most systems, but keep this for images that use the private location).
+/var/lib/private/systemd/journal-*/**
+
+# sysemble's own bootstrap inputs: the helper re-creates these from the
+# workspace control directory on every boot. A plain stop/start leaves the
+# content identical and only bumps the mtime, which is boot noise rather than
+# a change the agent made. They cannot hold persistent user state because the
+# next boot overwrites them; editing them is not part of a workspace diff.
+/etc/ssh/sshd_config.d/sysemble.conf
+/etc/sudoers.d/90-sysemble
+/home/dev/.ssh/authorized_keys

@@ -1,0 +1,215 @@
+{
+  "files": {
+    "added": [
+      {
+        "path": "/etc/new.conf",
+        "kind": "file",
+        "mode": "0644",
+        "uid": 501,
+        "gid": 0,
+        "size": 9
+      }
+    ],
+    "removed": [],
+    "modified": [
+      {
+        "path": "/etc/greeting.txt",
+        "kind": "file",
+        "reasons": [
+          "size",
+          "mtime",
+          "content"
+        ],
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_old": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+        "sha256_new": "71573b922a87abc3fd1a957f2cfa09d9e16998567dd878a85e12166112751806",
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 501,
+          "gid": 0,
+          "size": 6,
+          "mtime": 1796106676,
+          "mtime_ns": 104927330,
+          "ctime": 1796106676,
+          "ctime_ns": 104927330,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 501,
+          "gid": 0,
+          "size": 8,
+          "mtime": 1796106676,
+          "mtime_ns": 104998246,
+          "ctime": 1796106676,
+          "ctime_ns": 104998246,
+          "nlink": 1
+        },
+        "diff": {
+          "lines": [
+            {
+              "op": "-",
+              "text": "hello"
+            },
+            {
+              "op": "+",
+              "text": "goodbye"
+            }
+          ],
+          "omitted_lines": 0,
+          "truncated": false
+        }
+      },
+      {
+        "path": "/etc/tool.conf",
+        "kind": "file",
+        "reasons": [
+          "size",
+          "mtime",
+          "content"
+        ],
+        "content_changed": true,
+        "trigger": "size",
+        "sha256_old": "c23ec81b6f4e2beab5213807cea4566c834fe3c6f249d273c28bd9233c6e3bd0",
+        "sha256_new": "60ef50a8b508a3dbc965a53d89dad195a3aa9064168831ac03d85a60dc801c3f",
+        "before": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 501,
+          "gid": 0,
+          "size": 8,
+          "mtime": 1796106676,
+          "mtime_ns": 97426241,
+          "ctime": 1796106676,
+          "ctime_ns": 97426241,
+          "nlink": 1
+        },
+        "after": {
+          "kind": "file",
+          "mode": "0644",
+          "uid": 501,
+          "gid": 0,
+          "size": 15,
+          "mtime": 1796106676,
+          "mtime_ns": 97494991,
+          "ctime": 1796106676,
+          "ctime_ns": 97494991,
+          "nlink": 1
+        },
+        "diff": {
+          "lines": [
+            {
+              "op": "-",
+              "text": "conf v1"
+            },
+            {
+              "op": "+",
+              "text": "conf v2 longer"
+            }
+          ],
+          "omitted_lines": 0,
+          "truncated": false
+        }
+      }
+    ]
+  },
+  "packages": {
+    "manager": "dpkg",
+    "status": "ok",
+    "detail": "1 -> 2 packages",
+    "installed": [
+      {
+        "name": "tree",
+        "version": "2.2.1-1",
+        "arch": "arm64",
+        "files_known": 1,
+        "files_folded": 1
+      }
+    ],
+    "removed": [],
+    "changed": [
+      {
+        "name": "tool",
+        "from": "1.0-1",
+        "to": "2.0-1",
+        "files_known": 2,
+        "files_folded": 1
+      }
+    ]
+  },
+  "services": {
+    "manager": "systemd",
+    "status": "ok",
+    "detail": "0 enabled link(s) before, 1 after",
+    "enabled": [
+      {
+        "manager": "systemd",
+        "scope": "multi-user.target",
+        "unit": "sshd.service"
+      }
+    ],
+    "disabled": []
+  },
+  "accounts": {
+    "status": "ok",
+    "detail": "2 users, 2 groups compared",
+    "users_added": [
+      {
+        "name": "alice",
+        "uid": "1000",
+        "gid": "1000",
+        "home": "/home/alice",
+        "shell": "/bin/sh"
+      }
+    ],
+    "users_removed": [],
+    "users_modified": [
+      {
+        "name": "root",
+        "fields": [
+          "password"
+        ]
+      }
+    ],
+    "groups_added": [
+      {
+        "name": "alice",
+        "gid": "1000",
+        "members": ""
+      }
+    ],
+    "groups_removed": [],
+    "groups_modified": [],
+    "id_ranges": []
+  },
+  "skipped": [],
+  "stats": {
+    "old_entries": 18,
+    "new_entries": 25,
+    "unchanged_entries": 10,
+    "excluded_entries": 0,
+    "skipped_entries": 0,
+    "files_digested": 8,
+    "digests_computed": 16,
+    "digest_bytes": 591,
+    "files_folded": 2,
+    "package_state_files_suppressed": 3,
+    "service_links_suppressed": 1,
+    "account_files_suppressed": 3,
+    "content_diffs": 3,
+    "timings_ms": {
+      "total": 1.931,
+      "scan_old": 0.443,
+      "scan_new": 0.569,
+      "compare": 0.538,
+      "digest": 0.503,
+      "packages": 0.239,
+      "services": 0.101,
+      "accounts": 0.208,
+      "content": 0.114
+    }
+  }
+}

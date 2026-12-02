@@ -1,0 +1,1346 @@
+//! The method registry: one entry per method in contract K4.
+//!
+//! This table is the single index used by the runtime's dispatcher, the JSON
+//! export (`spec/api/v1.json`), the generated skill guide and the tests. Adding
+//! a method means adding types in [`crate::methods`], an entry here, and a
+//! handler in the runtime; a registry-wide test fails if any of the three is
+//! missing.
+//!
+//! The table also carries the two flags the runtime derives from one
+//! "read-only" set (control exemption and operation-log recording), the params
+//! field that names the target workspace, and enough command-line metadata for
+//! the thin client to generate its parser and help without a second list.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CliValueKind {
+    /// A bare flag with no value.
+    Bool,
+    /// A string value.
+    String,
+    /// An integer value.
+    Integer,
+    /// A host path.
+    Path,
+    /// One value out of [`CliArg::choices`].
+    Enum,
+    /// Repeated `KEY=VALUE` pairs collected into an object.
+    Map,
+    /// A repeated list of strings.
+    Strings,
+    /// A script path, or `-` for standard input; the client reads the content
+    /// into `field` and records the source in `origin`.
+    FileOrStdin,
+}
+
+/// One command-line argument in the method registry.
+///
+/// `option: None` means a positional argument. `trailing` marks arguments that
+/// must appear after `--`. `key_value` marks repeated `KEY=VALUE` arguments.
+/// The runtime sees only the typed params object; this struct is for the thin
+/// client and for the exported contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct CliArg {
+    /// Parameter field filled by this argument.
+    pub field: &'static str,
+    /// Long option such as `--name`; `None` for a positional argument.
+    pub option: Option<&'static str>,
+    /// Value name shown in help, e.g. `N` or `K=V`.
+    pub value_name: Option<&'static str>,
+    /// How the client parses the value.
+    pub kind: CliValueKind,
+    /// Whether the argument is required on the command line.
+    pub required: bool,
+    /// Whether the argument may be repeated.
+    pub repeatable: bool,
+    /// Whether the argument belongs after `--`.
+    pub trailing: bool,
+    /// Whether the argument is a repeated `KEY=VALUE` pair.
+    pub key_value: bool,
+    /// Default for help text only. The client must not send a value the user
+    /// did not give; the runtime applies the built-in default.
+    pub default: Option<&'static str>,
+    /// Allowed values for [`CliValueKind::Enum`].
+    pub choices: &'static [&'static str],
+    /// One-line help text.
+    pub help: &'static str,
+}
+
+const ENV_POSITIONAL: CliArg = CliArg {
+    field: "env",
+    option: None,
+    value_name: Some("N"),
+    kind: CliValueKind::String,
+    required: false,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "工位名；省略时如果本会话只有一个工位就用它",
+};
+
+const JOB_POSITIONAL: CliArg = CliArg {
+    field: "job",
+    option: None,
+    value_name: Some("JOB"),
+    kind: CliValueKind::String,
+    required: true,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "任务号：j 加 10 个小写字母或数字",
+};
+
+const CHECKPOINT_REQUIRED: CliArg = CliArg {
+    field: "checkpoint",
+    option: None,
+    value_name: Some("编号"),
+    kind: CliValueKind::String,
+    required: true,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "检查点编号：c 加递增整数",
+};
+
+const SCRIPT_POSITIONAL: CliArg = CliArg {
+    field: "script",
+    option: None,
+    value_name: Some("脚本文件|-"),
+    kind: CliValueKind::FileOrStdin,
+    required: true,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "读取该文件（- 表示标准输入）作为 script 内容，并把来源写进 origin",
+};
+
+const ARGV_TRAILING: CliArg = CliArg {
+    field: "argv",
+    option: None,
+    value_name: Some("ARG"),
+    kind: CliValueKind::Strings,
+    required: true,
+    repeatable: true,
+    trailing: true,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "写在 -- 之后的命令和参数",
+};
+
+const CLI_NONE: &[CliArg] = &[];
+const CLI_ENV_POSITIONAL_ONLY: &[CliArg] = &[ENV_POSITIONAL];
+
+const CLI_ENV_UP: &[CliArg] = &[
+    CliArg {
+        field: "name",
+        option: Some("--name"),
+        value_name: Some("N"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "工位名；省略时取仓库目录名规范化后的结果",
+    },
+    CliArg {
+        field: "repo",
+        option: Some("--repo"),
+        value_name: Some("DIR"),
+        kind: CliValueKind::Path,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "挂载进工位的仓库目录（宿主路径）",
+    },
+    CliArg {
+        field: "file",
+        option: Some("--file"),
+        value_name: Some("env.yaml"),
+        kind: CliValueKind::Path,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "可选的 env.yaml 路径",
+    },
+    CliArg {
+        field: "cpus",
+        option: Some("--cpus"),
+        value_name: Some("N"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("4"),
+        choices: &[],
+        help: "vCPU 数，1–8",
+    },
+    CliArg {
+        field: "memory_mb",
+        option: Some("--memory-mb"),
+        value_name: Some("MB"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("4096"),
+        choices: &[],
+        help: "内存，单位 MiB，2048–16384",
+    },
+    CliArg {
+        field: "repo_mode",
+        option: Some("--repo-mode"),
+        value_name: Some("MODE"),
+        kind: CliValueKind::Enum,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("rw"),
+        choices: &["rw", "ro", "none"],
+        help: "仓库通道：读写、只读或不挂载",
+    },
+    CliArg {
+        field: "network",
+        option: Some("--network"),
+        value_name: Some("MODE"),
+        kind: CliValueKind::Enum,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("on"),
+        choices: &["on", "off"],
+        help: "网络通道：可出网或断网",
+    },
+];
+
+const CLI_ENV_EXEC: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "timeout_s",
+        option: Some("--timeout"),
+        value_name: Some("秒"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "超时秒数；到点由运行时计时",
+    },
+    CliArg {
+        field: "env_vars",
+        option: Some("--env"),
+        value_name: Some("K=V"),
+        kind: CliValueKind::Map,
+        required: false,
+        repeatable: true,
+        trailing: false,
+        key_value: true,
+        default: None,
+        choices: &[],
+        help: "额外环境变量，可重复；键必须是合法环境变量名",
+    },
+    CliArg {
+        field: "detach",
+        option: Some("--detach"),
+        value_name: None,
+        kind: CliValueKind::Bool,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("false"),
+        choices: &[],
+        help: "创建后台任务并立刻返回任务号",
+    },
+    ARGV_TRAILING,
+];
+
+const CLI_ENV_RUN: &[CliArg] = &[ENV_POSITIONAL, SCRIPT_POSITIONAL];
+
+const CLI_ENV_CHECKPOINT: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "label",
+        option: Some("--label"),
+        value_name: Some("L"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "检查点的说明文字",
+    },
+];
+
+const CLI_ENV_RESTORE: &[CliArg] = &[ENV_POSITIONAL, CHECKPOINT_REQUIRED];
+
+const CLI_ENV_DIFF: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "from",
+        option: Some("--from"),
+        value_name: Some("编号"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "作为比较基准的检查点；省略时先做临时检查点",
+    },
+    CliArg {
+        field: "full",
+        option: Some("--full"),
+        value_name: None,
+        kind: CliValueKind::Bool,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("false"),
+        choices: &[],
+        help: "全量计算文件摘要",
+    },
+];
+
+const CLI_ENV_FINISH: &[CliArg] = &[CliArg {
+    field: "keep",
+    option: Some("--keep"),
+    value_name: Some("N"),
+    kind: CliValueKind::Strings,
+    required: false,
+    repeatable: true,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "要保留的工位名，可重复",
+}];
+
+const CLI_JOB_STATUS: &[CliArg] = &[JOB_POSITIONAL];
+
+const CLI_JOB_LOGS: &[CliArg] = &[
+    JOB_POSITIONAL,
+    CliArg {
+        field: "tail",
+        option: Some("--tail"),
+        value_name: Some("行数"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "每路输出保留的最后行数",
+    },
+];
+
+const CLI_JOB_WAIT: &[CliArg] = &[
+    JOB_POSITIONAL,
+    CliArg {
+        field: "timeout_s",
+        option: Some("--timeout"),
+        value_name: Some("秒"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("60"),
+        choices: &[],
+        help: "最多等多少秒；超时不取消任务",
+    },
+];
+
+const CLI_JOB_CANCEL: &[CliArg] = &[JOB_POSITIONAL];
+
+const CLI_HISTORY_QUERY: &[CliArg] = &[
+    CliArg {
+        field: "env",
+        option: Some("--env"),
+        value_name: Some("N"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "只看某个工位的记录",
+    },
+    CliArg {
+        field: "method",
+        option: Some("--method"),
+        value_name: Some("M"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "只看某个方法的记录，例如 env.exec",
+    },
+    CliArg {
+        field: "since",
+        option: Some("--since"),
+        value_name: Some("T"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "UTC 时间戳、日期或相对时长（90s、15m、2h、7d）",
+    },
+    CliArg {
+        field: "limit",
+        option: Some("--limit"),
+        value_name: Some("K"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("100"),
+        choices: &[],
+        help: "最多返回多少条（1–1000，默认 100）",
+    },
+];
+
+const CLI_GC: &[CliArg] = &[CliArg {
+    field: "dry_run",
+    option: Some("--dry-run"),
+    value_name: None,
+    kind: CliValueKind::Bool,
+    required: false,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: Some("false"),
+    choices: &[],
+    help: "只列出会删什么，不真的删",
+}];
+
+/// One method's metadata.
+use schemars::{gen::SchemaSettings, JsonSchema};
+use serde_json::{Map, Value};
+
+use crate::error::ErrorCode;
+use crate::methods::*;
+
+/// One method's metadata.
+pub struct MethodSpec {
+    /// Wire method name, e.g. `env.checkpoint`.
+    pub name: &'static str,
+    /// Command-line path, e.g. `env checkpoint`. `None` means the method is
+    /// only reachable from the app's own interface.
+    pub cli: Option<&'static str>,
+    /// One-sentence summary (used by the guide).
+    pub summary: &'static str,
+    /// Longer description (used by the export and guide).
+    pub description: &'static str,
+    /// Whether the method emits events before its final result.
+    pub streaming: bool,
+    /// Whether the method returns a job id immediately (contract K4).
+    pub long_running: bool,
+    /// The single read-only set from revised K4: read-only methods are not
+    /// blocked by the control hook and are not written to the operation log.
+    pub read_only: bool,
+    /// Params field that names the workspace this method targets, if any.
+    pub target_param: Option<&'static str>,
+    /// Whether the caller's actor must be `user`.
+    pub requires_user: bool,
+    /// Method-specific error codes. `SYSEMBLE_NOT_READY` and (for non-exempt
+    /// methods) `SYSEMBLE_USER_IN_CONTROL` are added by
+    /// [`possible_errors`].
+    pub errors: &'static [ErrorCode],
+    /// JSON Schema of the params object, with documented defaults injected.
+    pub params_schema: fn() -> Value,
+    /// Extra checks that the generated schema cannot express.
+    pub params_semantic_check: fn(&Value) -> Vec<String>,
+    /// A small valid params object, used by the registry-wide dispatch test.
+    pub example_params: fn() -> Value,
+    /// JSON Schema of the result object.
+    pub result_schema: fn() -> Value,
+    /// Command-line arguments, for the thin client's parser and help.
+    pub cli_args: &'static [CliArg],
+}
+
+impl MethodSpec {
+    /// Every error the method may return, in table order, including the two
+    /// computed codes.
+    pub fn possible_errors(&self) -> Vec<ErrorCode> {
+        possible_errors(self)
+    }
+}
+
+/// Registry-wide errors: `SYSEMBLE_NOT_READY` applies to everything except
+/// `hello`; `SYSEMBLE_USER_IN_CONTROL` applies to every non-read-only method.
+pub fn possible_errors(spec: &MethodSpec) -> Vec<ErrorCode> {
+    let mut codes = spec.errors.to_vec();
+    if spec.name != "hello" {
+        codes.push(ErrorCode::SysembleNotReady);
+    }
+    if !spec.read_only {
+        codes.push(ErrorCode::SysembleUserInControl);
+    }
+    let mut unique = Vec::with_capacity(codes.len());
+    for code in codes {
+        if !unique.contains(&code) {
+            unique.push(code);
+        }
+    }
+    unique
+}
+
+/// Look up a method by its wire name.
+pub fn find(name: &str) -> Option<&'static MethodSpec> {
+    METHODS.iter().find(|spec| spec.name == name)
+}
+
+fn no_checks(_params: &Value) -> Vec<String> {
+    Vec::new()
+}
+
+pub(crate) fn schema_of<T: JsonSchema>() -> Value {
+    let settings = SchemaSettings::draft07().with(|settings| settings.inline_subschemas = true);
+    let root = settings.into_generator().into_root_schema_for::<T>();
+    let mut value = serde_json::to_value(root).expect("generated JSON Schema serializes");
+    normalize_numbers(&mut value);
+    if let Some(object) = value.as_object_mut() {
+        // Descriptive only; dropping them keeps the export stable and small.
+        object.remove("$schema");
+        object.remove("title");
+        if object
+            .get("definitions")
+            .is_some_and(|defs| defs == &Value::Object(Map::new()))
+        {
+            object.remove("definitions");
+        }
+    }
+    value
+}
+
+/// `schemars` writes numeric bounds as floats (`8.0`). Whole numbers are
+/// rewritten as JSON integers so the export, the guide and hand-written
+/// examples agree on their spelling.
+fn normalize_numbers(value: &mut Value) {
+    match value {
+        Value::Number(number) => {
+            if number.is_f64() {
+                if let Some(float) = number.as_f64() {
+                    if float.fract() == 0.0 && float >= i64::MIN as f64 && float <= i64::MAX as f64
+                    {
+                        *number = serde_json::Number::from(float as i64);
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                normalize_numbers(item);
+            }
+        }
+        Value::Object(object) => {
+            for item in object.values_mut() {
+                normalize_numbers(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn params_schema<T: MethodParams>() -> Value {
+    let mut schema = schema_of::<T>();
+    inject_defaults(&mut schema, &T::defaults());
+    schema
+}
+
+fn inject_defaults(schema: &mut Value, defaults: &Value) {
+    let (Some(schema), Some(defaults)) = (schema.as_object_mut(), defaults.as_object()) else {
+        return;
+    };
+    let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (name, value) in defaults {
+        if let Some(property) = properties.get_mut(name).and_then(Value::as_object_mut) {
+            property.insert("default".to_string(), value.clone());
+        }
+    }
+}
+
+fn result_schema<T: JsonSchema>() -> Value {
+    schema_of::<T>()
+}
+
+fn example_params<T: MethodParams>() -> Value {
+    T::example()
+}
+
+fn semantic_checks<T: MethodParams>(params: &Value) -> Vec<String> {
+    T::semantic_checks(params)
+}
+
+/// Every M1 method, in contract K4 order.
+pub static METHODS: &[MethodSpec] = &[
+
+    MethodSpec {
+        name: "hello",
+        cli: None,
+        summary: "握手：返回协议版本、运行时版本和是否就绪。",
+        description: "任何连接的第一条请求都可以用它探测运行时；未就绪时它是唯一仍被处理的方法。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[ErrorCode::SysembleInternal],
+        params_schema: params_schema::<HelloParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<HelloParams>,
+        result_schema: result_schema::<HelloResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "env.up",
+        cli: Some("env up"),
+        summary: "创建并启动一个工位（幂等）。",
+        description: "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
+        streaming: false,
+        long_running: true,
+        read_only: false,
+        target_param: Some("name"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleHostUnsupported,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvUpParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvUpParams>,
+        result_schema: result_schema::<EnvUpResult>,
+        cli_args: CLI_ENV_UP,
+    },
+    MethodSpec {
+        name: "env.list",
+        cli: Some("env list"),
+        summary: "列出本机的工位。",
+        description: "每项给出名字、状态、地址、控制权、创建者会话和内存。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[ErrorCode::SysembleInternal],
+        params_schema: params_schema::<EnvListParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvListParams>,
+        result_schema: result_schema::<EnvListResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "env.status",
+        cli: Some("env status"),
+        summary: "查看一个工位的详细状态。",
+        description: "M0 的 `env.json`/`state.json` 字段，加上 K2 的地址、通道、创建者会话、创建时间和控制权。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvStatusParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvStatusParams>,
+        result_schema: result_schema::<EnvStatusResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "env.inspect",
+        cli: Some("env inspect"),
+        summary: "对工位做一次结构化观察。",
+        description: "一次远采集：系统与架构、运行时长、失败的单元、监听端口、磁盘与内存、被测机及其启动阶段、最近一次断言结果。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvInspectParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvInspectParams>,
+        result_schema: result_schema::<EnvInspectResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "env.exec",
+        cli: Some("env exec"),
+        summary: "在工位里执行一条命令，流式返回两路输出。",
+        description: "stdout 和 stderr 分成两种事件，最后一条结果给出远端退出码和耗时。不转发标准输入；`detach` 时创建任务并返回任务号。",
+        streaming: true,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvExecParams>,
+        params_semantic_check: semantic_checks::<EnvExecParams>,
+        example_params: example_params::<EnvExecParams>,
+        result_schema: result_schema::<EnvExecResult>,
+        cli_args: CLI_ENV_EXEC,
+    },
+    MethodSpec {
+        name: "env.run",
+        cli: Some("env run"),
+        summary: "把一段脚本送进工位执行，按步返回结果。",
+        description: "脚本用 `#@step <名字>` 标记分步；每步给出退出码、截断后的两路输出和耗时；某步失败即停。不发明新的脚本语言。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvRunParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvRunParams>,
+        result_schema: result_schema::<EnvRunResult>,
+        cli_args: CLI_ENV_RUN,
+    },
+    MethodSpec {
+        name: "env.checkpoint",
+        cli: Some("env checkpoint"),
+        summary: "给工位做一个检查点。",
+        description: "冻结文件系统、暂停虚拟机、克隆磁盘、恢复运行、解冻；返回编号、耗时和父检查点。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvCheckpointParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvCheckpointParams>,
+        result_schema: result_schema::<EnvCheckpointResult>,
+        cli_args: CLI_ENV_CHECKPOINT,
+    },
+    MethodSpec {
+        name: "env.checkpoints",
+        cli: Some("env checkpoint list"),
+        summary: "列出一个工位的检查点树。",
+        description: "返回按创建时间排列的扁平列表；每项带 `parent`，调用方据此画出树。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvCheckpointsParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvCheckpointsParams>,
+        result_schema: result_schema::<EnvCheckpointsResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "env.restore",
+        cli: Some("env restore"),
+        summary: "把一个工位恢复到某个检查点。",
+        description: "会重启工位；内存状态不保留，恢复后进程和运行中的服务都不会继续。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvRestoreParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvRestoreParams>,
+        result_schema: result_schema::<EnvRestoreResult>,
+        cli_args: CLI_ENV_RESTORE,
+    },
+    MethodSpec {
+        name: "env.reset",
+        cli: Some("env reset"),
+        summary: "把工位恢复到创建时的状态。",
+        description: "删除磁盘、从基础镜像重新克隆；保留 workspace.json，检查点保留。等同于恢复到一个创建时的隐含检查点。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvResetParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvResetParams>,
+        result_schema: result_schema::<EnvResetResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "env.diff",
+        cli: Some("env diff"),
+        summary: "比较两个检查点之间的变化。",
+        description: "在封闭检验机里比较文件、软件包、服务和账户；不带宽时先做临时检查点。耗时操作，返回任务号，差异内容在任务结果里。",
+        streaming: false,
+        long_running: true,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvDiffParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvDiffParams>,
+        result_schema: result_schema::<EnvDiffResult>,
+        cli_args: CLI_ENV_DIFF,
+    },
+    MethodSpec {
+        name: "env.down",
+        cli: Some("env down"),
+        summary: "正常停止一个工位（幂等）。",
+        description: "已停止时直接返回当前状态；磁盘和检查点保留。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvDownParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvDownParams>,
+        result_schema: result_schema::<EnvDownResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "env.rm",
+        cli: Some("env rm"),
+        summary: "删除一个工位。",
+        description: "只对已停止或失败的工位有效；否则先停再删。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvRmParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvRmParams>,
+        result_schema: result_schema::<EnvRmResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "env.finish",
+        cli: Some("env finish"),
+        summary: "收尾：关掉本会话创建的、不在 --keep 里的工位。",
+        description: "返回每个工位的处理结果（保留、停止、删除或失败）。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvFinishParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvFinishParams>,
+        result_schema: result_schema::<EnvFinishResult>,
+        cli_args: CLI_ENV_FINISH,
+    },
+    MethodSpec {
+        name: "env.takeover",
+        cli: None,
+        summary: "人接管一个工位（硬停）。",
+        description: "只能由 `actor: user` 调用（App 界面）；接管后来自 agent 的非只读请求一律返回 SYSEMBLE_USER_IN_CONTROL。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: true,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvTakeoverParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvTakeoverParams>,
+        result_schema: result_schema::<EnvTakeoverResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "env.handback",
+        cli: None,
+        summary: "人把工位交还给 agent。",
+        description: "只能由 `actor: user` 调用（App 界面）。交还后控制权回到 agent。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: true,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvHandbackParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvHandbackParams>,
+        result_schema: result_schema::<EnvHandbackResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "job.list",
+        cli: Some("job list"),
+        summary: "列出后台任务。",
+        description: "每项给出任务号、种类、状态、所属工位和创建时间。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[ErrorCode::SysembleInternal],
+        params_schema: params_schema::<JobListParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<JobListParams>,
+        result_schema: result_schema::<JobListResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "job.status",
+        cli: Some("job status"),
+        summary: "查看一个后台任务的状态。",
+        description: "包括起止时间、退出码、任务结果和日志位置。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<JobStatusParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<JobStatusParams>,
+        result_schema: result_schema::<JobStatusResult>,
+        cli_args: CLI_JOB_STATUS,
+    },
+    MethodSpec {
+        name: "job.logs",
+        cli: Some("job logs"),
+        summary: "读取一个后台任务的两路日志尾部。",
+        description: "`tail` 指定每路保留的最后多少行；结果分别给出 stdout 和 stderr，以及各自截掉的字节数。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<JobLogsParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<JobLogsParams>,
+        result_schema: result_schema::<JobLogsResult>,
+        cli_args: CLI_JOB_LOGS,
+    },
+    MethodSpec {
+        name: "job.wait",
+        cli: Some("job wait"),
+        summary: "等待一个后台任务结束，最多等 timeout_s 秒。",
+        description: "任务已结束时立即返回；仍在运行时最多等到超时并返回 SYSEMBLE_TIMEOUT；超时不取消任务。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<JobWaitParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<JobWaitParams>,
+        result_schema: result_schema::<JobWaitResult>,
+        cli_args: CLI_JOB_WAIT,
+    },
+    MethodSpec {
+        name: "job.cancel",
+        cli: Some("job cancel"),
+        summary: "取消一个后台任务。",
+        description: "停止承载任务的系统服务单元。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<JobCancelParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<JobCancelParams>,
+        result_schema: result_schema::<JobCancelResult>,
+        cli_args: CLI_JOB_CANCEL,
+    },
+    MethodSpec {
+        name: "history.query",
+        cli: Some("history"),
+        summary: "查询操作记录。",
+        description: "按工位、方法、时间筛选；默认返回最近 100 条（上限 1000），按时间升序。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<HistoryQueryParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<HistoryQueryParams>,
+        result_schema: result_schema::<HistoryQueryResult>,
+        cli_args: CLI_HISTORY_QUERY,
+    },
+    MethodSpec {
+        name: "history.verify",
+        cli: Some("history verify"),
+        summary: "核对整条操作记录链。",
+        description: "逐行重算摘要并检查 prev 衔接（含跨月文件）；报告第一处断点的文件、行号和原因。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[ErrorCode::SysembleInternal],
+        params_schema: params_schema::<HistoryVerifyParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<HistoryVerifyParams>,
+        result_schema: result_schema::<HistoryVerifyResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "gc",
+        cli: Some("gc"),
+        summary: "回收不再需要的残留、日志、检查点和产物。",
+        description: "`dry_run` 只列出会删什么。证据和操作记录不自动删。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<GcParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<GcParams>,
+        result_schema: result_schema::<GcResult>,
+        cli_args: CLI_GC,
+    },
+    MethodSpec {
+        name: "doctor",
+        cli: Some("doctor"),
+        summary: "自检：返回运行时这一半的检查结果。",
+        description: "本地部分由命令行自己跑；运行时在的话再问它要另一半。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[ErrorCode::SysembleInternal],
+        params_schema: params_schema::<DoctorParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<DoctorParams>,
+        result_schema: result_schema::<DoctorResult>,
+        cli_args: CLI_NONE,
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_names_are_unique_and_findable() {
+        let mut names: Vec<&str> = METHODS.iter().map(|spec| spec.name).collect();
+        let count = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count);
+        for spec in METHODS {
+            assert!(find(spec.name).is_some(), "{} is not findable", spec.name);
+        }
+        assert_eq!(count, 26, "contract K4 has 26 methods");
+    }
+
+    #[test]
+    fn every_method_has_an_example_that_validates() {
+        for spec in METHODS {
+            let example = (spec.example_params)();
+            let problems = crate::validate::check_params(spec, &example);
+            assert!(
+                problems.is_empty(),
+                "{} example {example} is invalid: {problems:?}",
+                spec.name
+            );
+        }
+    }
+
+    #[test]
+    fn cli_paths_are_unique() {
+        let mut paths: Vec<&str> = METHODS.iter().filter_map(|spec| spec.cli).collect();
+        let count = paths.len();
+        paths.sort_unstable();
+        paths.dedup();
+        assert_eq!(paths.len(), count);
+    }
+
+    #[test]
+    fn computed_errors_follow_control_rules() {
+        for spec in METHODS {
+            let errors = possible_errors(spec);
+            assert_eq!(
+                errors.contains(&ErrorCode::SysembleUserInControl),
+                !spec.read_only,
+                "{}: USER_IN_CONTROL must follow read_only",
+                spec.name
+            );
+            assert_eq!(
+                errors.contains(&ErrorCode::SysembleNotReady),
+                spec.name != "hello"
+            );
+        }
+        assert!(find("env.takeover").unwrap().requires_user);
+    }
+
+    /// Pins revised K4's read-only set. Tests 12 and 14 themselves are driven
+    /// by the registry; this test only protects the set from silent drift.
+    #[test]
+    fn read_only_methods_are_the_revised_contract_set() {
+        let mut actual: Vec<&str> = METHODS
+            .iter()
+            .filter(|spec| spec.read_only)
+            .map(|spec| spec.name)
+            .collect();
+        actual.sort_unstable();
+        let mut expected = vec![
+            "doctor",
+            "env.checkpoints",
+            "env.inspect",
+            "env.list",
+            "env.status",
+            "hello",
+            "history.query",
+            "history.verify",
+            "job.list",
+            "job.logs",
+            "job.status",
+            "job.wait",
+        ];
+        expected.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn cli_metadata_matches_the_params_schemas() {
+        for spec in METHODS {
+            let schema = (spec.params_schema)();
+            let properties = schema
+                .get("properties")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let mut seen = Vec::new();
+            for arg in spec.cli_args {
+                assert!(
+                    properties.contains_key(arg.field),
+                    "{}: cli arg field `{}` is not a params field",
+                    spec.name,
+                    arg.field
+                );
+                assert!(
+                    !seen.contains(&arg.field),
+                    "{}: duplicate cli arg field",
+                    spec.name
+                );
+                seen.push(arg.field);
+                assert!(
+                    arg.option.is_none_or(|option| option.starts_with("--")),
+                    "{}: option must start with --",
+                    spec.name
+                );
+                if arg.kind == CliValueKind::Bool {
+                    assert!(
+                        arg.value_name.is_none(),
+                        "{}: flags take no value",
+                        spec.name
+                    );
+                } else {
+                    assert!(
+                        arg.value_name.is_some(),
+                        "{}: value name is required",
+                        spec.name
+                    );
+                }
+                if arg.kind == CliValueKind::Enum {
+                    assert!(!arg.choices.is_empty(), "{}: enum needs choices", spec.name);
+                }
+                if arg.key_value {
+                    assert_eq!(arg.kind, CliValueKind::Map);
+                    assert!(arg.repeatable);
+                }
+                if arg.trailing {
+                    assert!(
+                        arg.repeatable,
+                        "{}: trailing args are repeatable",
+                        spec.name
+                    );
+                }
+            }
+            if spec.cli.is_some() {
+                for field in properties.keys() {
+                    // env.run's origin is derived from the script argument.
+                    if field == "origin" {
+                        continue;
+                    }
+                    assert!(
+                        spec.cli_args.iter().any(|arg| arg.field == field),
+                        "{}: params field `{field}` has no cli arg",
+                        spec.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_method_with_a_cli_path_has_a_full_path() {
+        for spec in METHODS {
+            if let Some(cli) = spec.cli {
+                assert!(!cli.is_empty());
+                assert!(!cli.ends_with(' '));
+                assert!(!cli.starts_with("sysemble "));
+            }
+        }
+    }
+}

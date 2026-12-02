@@ -1,0 +1,702 @@
+//! Request dispatch: envelope checks, readiness gate, control hook, parameter
+//! validation, the handler table, and operation-log recording.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use sysemble_api::envelope::{check_protocol_version, Actor, Client, Request};
+use sysemble_api::{
+    find, ApiError, DoctorParams, EnvCheckpointParams, EnvCheckpointsParams, EnvDownParams,
+    EnvExecParams, EnvFinishParams, EnvInspectParams, EnvListParams, EnvResetParams,
+    EnvRestoreParams, EnvRmParams, EnvRunParams, EnvStatusParams, EnvTakeoverParams, EnvUpParams,
+    ErrorCode, GcParams, HelloParams, HelloResult, HistoryQueryParams, HistoryQueryResult,
+    HistoryVerifyParams, JobCancelParams, JobListParams, JobLogsParams, JobStatusParams,
+    JobWaitParams, MethodParams, MethodSpec, METHODS, PROTOCOL_VERSION,
+};
+
+use super::event::EventSink;
+use super::Runtime;
+use crate::control::check_control;
+use crate::oplog::{params_sha256, since_to_millis, OplogEntry, QueryFilters};
+
+/// A typed handler. It receives a context with typed parameter access, the
+/// caller information and an event sink, and returns a typed result.
+pub(crate) type Handler = fn(&mut RequestContext<'_>) -> Result<Value, ApiError>;
+
+/// Everything a handler may use.
+pub(crate) struct RequestContext<'a> {
+    pub runtime: &'a Runtime,
+    pub method: &'static str,
+    pub params: Value,
+    #[allow(dead_code)]
+    pub client: &'a Client,
+    #[allow(dead_code)]
+    pub actor: Actor,
+    #[allow(dead_code)]
+    pub events: EventSink,
+}
+
+impl RequestContext<'_> {
+    /// Parse the already-validated params into the method's typed struct.
+    fn parse_params<T: MethodParams>(&self) -> Result<T, ApiError> {
+        serde_json::from_value(self.params.clone()).map_err(|error| {
+            ApiError::internal(format!(
+                "params passed validation but did not deserialize: {error}"
+            ))
+        })
+    }
+}
+
+fn encode<T: Serialize>(value: T) -> Result<Value, ApiError> {
+    serde_json::to_value(value)
+        .map_err(|error| ApiError::internal(format!("cannot encode result: {error}")))
+}
+
+/// Build the method-name → handler table from the API registry. Every
+/// registered method gets a handler, so the table and the registry cannot
+/// drift apart silently.
+pub(crate) fn build_handlers() -> BTreeMap<&'static str, Handler> {
+    let mut handlers = BTreeMap::new();
+    for spec in METHODS {
+        handlers.insert(spec.name, select_handler(spec.name));
+    }
+    handlers
+}
+
+fn select_handler(name: &'static str) -> Handler {
+    match name {
+        "hello" => handle_hello,
+        "env.up" => handle_env_up,
+        "env.list" => handle_env_list,
+        "env.status" => handle_env_status,
+        "env.inspect" => handle_env_inspect,
+        "env.exec" => handle_env_exec,
+        "env.run" => handle_env_run,
+        "env.checkpoint" => handle_env_checkpoint,
+        "env.checkpoints" => handle_env_checkpoints,
+        "env.diff" => handle_env_diff,
+        "env.restore" => handle_env_restore,
+        "env.reset" => handle_env_reset,
+        "env.down" => handle_env_down,
+        "env.rm" => handle_env_rm,
+        "env.finish" => handle_env_finish,
+        "env.takeover" => handle_env_takeover,
+        "env.handback" => handle_env_handback,
+        "job.list" => handle_job_list,
+        "job.status" => handle_job_status,
+        "job.logs" => handle_job_logs,
+        "job.wait" => handle_job_wait,
+        "job.cancel" => handle_job_cancel,
+        "history.query" => handle_history_query,
+        "history.verify" => handle_history_verify,
+        "doctor" => handle_doctor,
+        "gc" => handle_gc,
+        _ => handle_unimplemented,
+    }
+}
+
+fn handle_hello(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: HelloParams = context.parse_params()?;
+    encode(HelloResult {
+        protocol: PROTOCOL_VERSION,
+        app_version: context.runtime.app_version().to_string(),
+        ready: context.runtime.ready(),
+    })
+}
+
+fn handle_history_query(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: HistoryQueryParams = context.parse_params()?;
+    let since_ms = match params.since.as_deref() {
+        Some(text) => Some(since_to_millis(text).map_err(ApiError::invalid)?),
+        None => None,
+    };
+    let outcome = context
+        .runtime
+        .oplog()
+        .query(&QueryFilters {
+            env: params.env,
+            method: params.method,
+            since_ms,
+            limit: params.limit as usize,
+        })
+        .map_err(|error| ApiError::internal(format!("cannot read the operation log: {error}")))?;
+    let returned = outcome.records.len() as u64;
+    encode(HistoryQueryResult {
+        records: outcome.records,
+        matched: outcome.matched,
+        returned,
+        truncated: outcome.matched > returned,
+    })
+}
+
+fn handle_history_verify(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: HistoryVerifyParams = context.parse_params()?;
+    let report =
+        context.runtime.oplog().verify().map_err(|error| {
+            ApiError::internal(format!("cannot verify the operation log: {error}"))
+        })?;
+    encode(report)
+}
+
+fn supervisor<'a>(
+    context: &'a RequestContext<'_>,
+) -> Result<&'a std::sync::Arc<crate::supervisor::Supervisor>, ApiError> {
+    context.runtime.supervisor().ok_or_else(|| {
+        ApiError::internal("the workspace supervisor is not configured in this runtime")
+    })
+}
+
+fn handle_env_up(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvUpParams = context.parse_params()?;
+    let supervisor = supervisor(context)?;
+    encode(supervisor.up(params, &context.client.session, &context.client.cwd)?)
+}
+
+fn handle_env_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: EnvListParams = context.parse_params()?;
+    encode(supervisor(context)?.list())
+}
+
+fn handle_env_status(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvStatusParams = context.parse_params()?;
+    encode(supervisor(context)?.status(&params, &context.client.session)?)
+}
+
+fn handle_env_inspect(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvInspectParams = context.parse_params()?;
+    encode(supervisor(context)?.inspect(
+        &params,
+        &context.client.session,
+        context.actor,
+        &context.events,
+    )?)
+}
+
+fn handle_env_exec(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvExecParams = context.parse_params()?;
+    encode(supervisor(context)?.exec(
+        &params,
+        &context.client.session,
+        context.actor,
+        &context.events,
+    )?)
+}
+
+fn handle_env_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvRunParams = context.parse_params()?;
+    encode(supervisor(context)?.run(
+        &params,
+        &context.client.session,
+        context.actor,
+        &context.events,
+    )?)
+}
+
+fn handle_env_checkpoint(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvCheckpointParams = context.parse_params()?;
+    encode(supervisor(context)?.checkpoint(&params, &context.client.session)?)
+}
+
+fn handle_env_diff(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EnvDiffParams = context.parse_params()?;
+    encode(crate::diff::start(
+        supervisor(context)?,
+        &params,
+        &context.client.session,
+    )?)
+}
+
+fn handle_env_checkpoints(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvCheckpointsParams = context.parse_params()?;
+    encode(supervisor(context)?.checkpoints(&params, &context.client.session)?)
+}
+
+fn handle_env_restore(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvRestoreParams = context.parse_params()?;
+    encode(supervisor(context)?.restore(&params, &context.client.session)?)
+}
+
+fn handle_env_reset(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvResetParams = context.parse_params()?;
+    encode(supervisor(context)?.reset(&params, &context.client.session)?)
+}
+
+fn handle_env_down(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvDownParams = context.parse_params()?;
+    encode(supervisor(context)?.down(&params, &context.client.session)?)
+}
+
+fn handle_env_rm(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvRmParams = context.parse_params()?;
+    encode(supervisor(context)?.rm(&params, &context.client.session)?)
+}
+
+fn handle_env_finish(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvFinishParams = context.parse_params()?;
+    encode(supervisor(context)?.finish(&params, &context.client.session)?)
+}
+
+fn handle_env_takeover(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvTakeoverParams = context.parse_params()?;
+    encode(supervisor(context)?.takeover(&params, &context.client.session)?)
+}
+
+fn handle_env_handback(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: EnvTakeoverParams = context.parse_params()?;
+    encode(supervisor(context)?.handback(&params, &context.client.session)?)
+}
+
+fn handle_job_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: JobListParams = context.parse_params()?;
+    let supervisor = supervisor(context)?;
+    encode(supervisor.jobs.list(None))
+}
+
+fn handle_job_status(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: JobStatusParams = context.parse_params()?;
+    let supervisor = supervisor(context)?;
+    let _reservation = supervisor.job_shared(&params.job, "job.status")?;
+    encode(supervisor.jobs.status(&params.job, supervisor)?)
+}
+
+fn handle_job_logs(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: JobLogsParams = context.parse_params()?;
+    let supervisor = supervisor(context)?;
+    let _reservation = supervisor.job_shared(&params.job, "job.logs")?;
+    encode(supervisor.jobs.logs(&params.job, params.tail, supervisor)?)
+}
+
+fn handle_job_wait(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: JobWaitParams = context.parse_params()?;
+    let supervisor = supervisor(context)?;
+    let _reservation = supervisor.job_shared(&params.job, "job.wait")?;
+    encode(supervisor.jobs.wait(
+        &params.job,
+        std::time::Duration::from_secs(params.timeout_s),
+        supervisor,
+    )?)
+}
+
+fn handle_job_cancel(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: JobCancelParams = context.parse_params()?;
+    let supervisor = supervisor(context)?;
+    encode(supervisor.cancel_job(&params.job)?)
+}
+
+fn handle_doctor(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: DoctorParams = context.parse_params()?;
+    let supervisor = context.runtime.supervisor().cloned();
+    encode(crate::doctor::run(
+        context.runtime.home(),
+        supervisor,
+        crate::doctor::DoctorOptions::default(),
+    ))
+}
+
+fn handle_gc(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: GcParams = context.parse_params()?;
+    encode(crate::gc::run(context.runtime, params)?)
+}
+
+fn handle_unimplemented(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    // Params were already validated by the dispatcher; do not touch them.
+    Err(ApiError::internal(format!(
+        "not implemented in this build: {}",
+        context.method
+    )))
+}
+
+/// Whether a request is written to the operation log. Revised K4/K11 derive
+/// this from the single read-only set in the registry; unknown methods are
+/// recorded (they at least reached dispatch).
+pub(crate) fn should_record(method: &str) -> bool {
+    find(method).is_none_or(|spec| !spec.read_only)
+}
+
+/// The workspace a request targets, used by the control hook. The params field
+/// comes from the registry (`target_param`); methods without one, such as the
+/// job methods, need the supervisor to resolve a target and are left to a
+/// later round.
+fn control_target(spec: &MethodSpec, params: &Value) -> Option<String> {
+    spec.target_param
+        .and_then(|field| params.get(field))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+/// Resolve every workspace a non-read-only method can affect. The handler
+/// still does its own resolution; this is only the control-hook target set.
+fn control_targets(
+    spec: &MethodSpec,
+    params: &Value,
+    session: &str,
+    cwd: &str,
+    runtime: &Runtime,
+) -> Vec<String> {
+    if spec.name == "job.cancel" {
+        return params
+            .get("job")
+            .and_then(Value::as_str)
+            .and_then(|job| runtime.supervisor().and_then(|s| s.job_env(job)))
+            .into_iter()
+            .collect();
+    }
+    // `env.finish` is the documented exception (K16): it evaluates each
+    // workspace itself and reports `skipped` for user-controlled ones.
+    if spec.name == "env.finish" {
+        return Vec::new();
+    }
+    let Some(field) = spec.target_param else {
+        return Vec::new();
+    };
+    if let Some(target) = params.get(field).and_then(Value::as_str) {
+        return vec![target.to_string()];
+    }
+    if spec.name == "env.up" {
+        let repo = params
+            .get("repo")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                let name = params.get("name").and_then(Value::as_str);
+                name.map(|_| cwd.to_string())
+            })
+            .unwrap_or_else(|| cwd.to_string());
+        return vec![crate::names::resolve_name(
+            None,
+            std::path::Path::new(&repo),
+        )];
+    }
+    runtime
+        .supervisor()
+        .and_then(|supervisor| supervisor.resolve(None, session).ok())
+        .into_iter()
+        .collect()
+}
+
+fn record_target(spec: Option<&MethodSpec>, params: &Value) -> String {
+    let from_spec = spec.and_then(|spec| control_target(spec, params));
+    let from_unknown = if spec.is_none() {
+        params
+            .get("env")
+            .or_else(|| params.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    } else {
+        None
+    };
+    from_spec
+        .or(from_unknown)
+        .or_else(|| {
+            params
+                .get("job")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+/// A one-line, non-sensitive summary. Command output is never included and
+/// script content is never included. Truncated to 200 characters (K11).
+pub(crate) fn summarize(method: &str, params: &Value) -> String {
+    let short = method.rsplit('.').next().unwrap_or(method);
+    let detail = match method {
+        "env.up" => params
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| params.get("repo").and_then(Value::as_str))
+            .map(str::to_string),
+        "env.exec" => params.get("argv").and_then(Value::as_array).map(|argv| {
+            argv.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" ")
+        }),
+        "env.run" => params
+            .get("origin")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        "env.checkpoint" => params
+            .get("label")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        "env.restore" => params
+            .get("checkpoint")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        "env.diff" => params
+            .get("from")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        "env.finish" => params.get("keep").and_then(Value::as_array).map(|keep| {
+            keep.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(",")
+        }),
+        "history.query" => {
+            let env = params.get("env").and_then(Value::as_str);
+            let method = params.get("method").and_then(Value::as_str);
+            match (env, method) {
+                (Some(env), Some(method)) => Some(format!("env={env} method={method}")),
+                (Some(env), None) => Some(format!("env={env}")),
+                (None, Some(method)) => Some(format!("method={method}")),
+                (None, None) => None,
+            }
+        }
+        _ => params
+            .get("env")
+            .and_then(Value::as_str)
+            .or_else(|| params.get("job").and_then(Value::as_str))
+            .map(str::to_string),
+    };
+    let text = match detail {
+        Some(detail) if !detail.is_empty() => format!("{short}: {detail}"),
+        _ => short.to_string(),
+    };
+    text.chars().take(200).collect()
+}
+
+fn job_of(outcome: &Result<Value, ApiError>) -> Option<String> {
+    outcome
+        .as_ref()
+        .ok()
+        .and_then(|value| value.get("job"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn normalize_params(params: &Value) -> Result<Value, ApiError> {
+    match params {
+        Value::Null => Ok(json!({})),
+        Value::Object(_) => Ok(params.clone()),
+        other => Err(ApiError::invalid(format!(
+            "params: expected a JSON object, found {}",
+            json_type(other)
+        ))),
+    }
+}
+
+fn json_type(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// Dispatch one raw request. Returns the request id (when recoverable) and
+/// the typed result or error. Events are written through `events`.
+pub(crate) fn dispatch(
+    runtime: &Runtime,
+    raw: Value,
+    events: EventSink,
+) -> (Option<String>, Result<Value, ApiError>) {
+    let id = raw.get("id").and_then(Value::as_str).map(str::to_string);
+
+    if let Err(error) = check_protocol_version(&raw) {
+        return (id, Err(error));
+    }
+
+    let request: Request = match serde_json::from_value(raw) {
+        Ok(request) => request,
+        Err(error) => return (id, Err(ApiError::invalid(format!("request: {error}")))),
+    };
+    let actor = runtime.socket_actor(&request.client);
+    dispatch_request(runtime, request, actor, events)
+}
+
+/// The shared dispatch path after envelope parsing. The socket calls it with
+/// the actor derived from the trust setting; the in-process entry calls it with
+/// an explicit `user`/`system` identity.
+pub(crate) fn dispatch_request(
+    runtime: &Runtime,
+    request: Request,
+    actor: Actor,
+    events: EventSink,
+) -> (Option<String>, Result<Value, ApiError>) {
+    let id = Some(request.id.clone());
+    let started = Instant::now();
+    let params = request.params.clone();
+    let spec = find(&request.method);
+
+    let outcome: Result<Value, ApiError> = (|| {
+        let Some(spec) = spec else {
+            return Err(ApiError::invalid(format!(
+                "unknown method `{}`; known methods: {}",
+                request.method,
+                METHODS
+                    .iter()
+                    .map(|method| method.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        };
+
+        // Readiness gate (contract K3): only `hello` works before the
+        // recovery inventory has finished.
+        if spec.name != "hello" && !runtime.ready() {
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotReady,
+                "runtime is not ready: the recovery inventory has not finished",
+            )
+            .with_next("poll `hello` until `ready` is true, then retry"));
+        }
+
+        let params = normalize_params(&params)?;
+
+        // K16: resolve the workspace target before the control hook, so an
+        // omitted selector cannot bypass `SYSEMBLE_USER_IN_CONTROL`.
+        let targets = control_targets(
+            spec,
+            &params,
+            &request.client.session,
+            &request.client.cwd,
+            runtime,
+        );
+        if targets.is_empty() {
+            if let Some(error) = check_control(spec, actor, None, runtime.ownership()) {
+                return Err(error.into());
+            }
+        } else {
+            for target in &targets {
+                if let Some(error) = check_control(spec, actor, Some(target), runtime.ownership()) {
+                    return Err(error.into());
+                }
+            }
+        }
+
+        let problems = sysemble_api::validate::check_params(spec, &params);
+        if !problems.is_empty() {
+            return Err(ApiError::invalid(problems.join("; ")));
+        }
+
+        let Some(handler) = runtime.handler(spec.name) else {
+            return Err(ApiError::internal(format!(
+                "no handler registered for method `{}`",
+                spec.name
+            )));
+        };
+
+        let mut context = RequestContext {
+            runtime,
+            method: spec.name,
+            params,
+            client: &request.client,
+            actor,
+            events,
+        };
+        handler(&mut context)
+    })();
+
+    let duration = started.elapsed();
+    let mut summary = summarize(&request.method, &params);
+    if let Ok(value) = &outcome {
+        if request.method == "gc" {
+            summary = crate::gc::summary(value);
+        } else if let Some(checkpoint) = value.get("checkpoint").and_then(Value::as_str) {
+            summary = format!("{summary} -> {checkpoint}");
+        }
+    }
+    let params_for_record = match &params {
+        Value::Null => json!({}),
+        other => other.clone(),
+    };
+    if should_record(&request.method) {
+        let entry = OplogEntry {
+            session: request.client.session.clone(),
+            actor,
+            method: request.method.clone(),
+            target: record_target(spec, &params_for_record),
+            params_sha256: params_sha256(&params_for_record),
+            summary,
+            result: match &outcome {
+                Ok(_) => "ok".to_string(),
+                Err(error) => error.code.as_str().to_string(),
+            },
+            duration_ms: duration.as_millis() as u64,
+            job: job_of(&outcome),
+        };
+        if let Err(error) = runtime.oplog().append(entry) {
+            eprintln!("sysemble-runtime: cannot append to the operation log: {error}");
+            return (
+                id,
+                Err(ApiError::internal(format!(
+                    "cannot append to the operation log before replying: {error}"
+                ))),
+            );
+        }
+    }
+
+    (id, outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exempt_methods_are_not_recorded() {
+        for spec in METHODS {
+            assert_eq!(
+                should_record(spec.name),
+                !spec.read_only,
+                "{}: recording must follow read_only",
+                spec.name
+            );
+        }
+        assert!(should_record("unknown.method"));
+    }
+
+    #[test]
+    fn summaries_do_not_include_script_or_output() {
+        let params = json!({
+            "env": "dev",
+            "script": "#!/bin/sh\necho secret\n",
+            "origin": "script.sh"
+        });
+        let summary = summarize("env.run", &params);
+        assert_eq!(summary, "run: script.sh");
+        assert!(!summary.contains("secret"));
+
+        let long = json!({"argv": (0..300).map(|index| format!("arg{index}")).collect::<Vec<_>>()});
+        let summary = summarize("env.exec", &long);
+        assert_eq!(summary.chars().count(), 200);
+    }
+
+    #[test]
+    fn control_target_reads_the_registry_selector() {
+        let up = find("env.up").unwrap();
+        assert_eq!(
+            control_target(up, &json!({"name": "dev"})),
+            Some("dev".to_string())
+        );
+        let exec = find("env.exec").unwrap();
+        assert_eq!(
+            control_target(exec, &json!({"env": "dev"})),
+            Some("dev".to_string())
+        );
+        let list = find("env.list").unwrap();
+        assert_eq!(control_target(list, &json!({})), None);
+        let cancel = find("job.cancel").unwrap();
+        assert_eq!(control_target(cancel, &json!({"job": "j0123456789"})), None);
+    }
+
+    #[test]
+    fn every_registered_method_has_a_handler() {
+        let handlers = build_handlers();
+        for spec in METHODS {
+            assert!(
+                handlers.contains_key(spec.name),
+                "{} has no handler",
+                spec.name
+            );
+        }
+        assert_eq!(handlers.len(), METHODS.len());
+    }
+}

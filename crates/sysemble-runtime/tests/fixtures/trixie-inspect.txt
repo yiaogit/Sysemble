@@ -1,0 +1,8 @@
+os	Debian GNU/Linux 13 (trixie)
+kernel	6.12.54-linuxkit
+arch	aarch64
+hostname	0b462aae2c90
+uptime_s	27287
+mem	3919	3268
+disk	/	134681202688	98538745856
+collected_at	2026-12-01T04:45:38.000Z

@@ -1,0 +1,184 @@
+//! `sysemble-testhost`: run the Sysemble runtime headless.
+//!
+//! ```text
+//! sysemble-testhost --home <dir> [--not-ready] [--trust-client-actor]
+//! ```
+//!
+//! Prints `ready <socket path>` once the socket is accepting connections.
+//! `--not-ready` leaves the protocol's readiness gate closed and prints
+//! `listening <socket path>` instead: `hello` reports `ready: false` and every
+//! other method returns `SYSEMBLE_NOT_READY`.
+//!
+//! `--trust-client-actor` makes the runtime believe the `client.actor` field
+//! on socket requests. It exists only so tests can exercise the `user`
+//! behaviour; production hosts never set it (revised K3).
+//!
+//! This binary links no GUI framework (no AppKit, WebKit or Tauri); it is the
+//! K12 "protocol and kernel" test host.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use sysemble_runtime::exec::local::LocalExecutor;
+use sysemble_runtime::supervisor::{
+    AwakeState, BudgetLimits, NoAddressProbe, PlatformSleepGuard, StaticKeyProvider,
+    SupervisorConfig,
+};
+use sysemble_runtime::{start_runtime, RuntimeConfig};
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn request_stop(_signal: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+fn install_signal_handlers() {
+    // SAFETY: the handler only performs an atomic store, which is
+    // async-signal-safe. `signal` is the portable Unix entry point.
+    unsafe {
+        libc::signal(
+            libc::SIGTERM,
+            request_stop as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGINT,
+            request_stop as *const () as libc::sighandler_t,
+        );
+    }
+}
+
+struct Arguments {
+    home: PathBuf,
+    not_ready: bool,
+    trust_client_actor: bool,
+}
+
+fn usage() -> &'static str {
+    "usage: sysemble-testhost --home <dir> [--not-ready] [--trust-client-actor]"
+}
+
+fn parse_arguments() -> Result<Arguments, String> {
+    let mut home: Option<PathBuf> = None;
+    let mut not_ready = false;
+    let mut trust_client_actor = false;
+    let mut args = std::env::args().skip(1);
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--home" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--home needs a directory".to_string())?;
+                home = Some(PathBuf::from(value));
+            }
+            "--not-ready" => not_ready = true,
+            "--trust-client-actor" => trust_client_actor = true,
+            "--help" | "-h" => {
+                println!("{}", usage());
+                std::process::exit(0);
+            }
+            other if other.starts_with("--home=") => {
+                home = Some(PathBuf::from(&other["--home=".len()..]));
+            }
+            other => return Err(format!("unknown argument `{other}`; {}", usage())),
+        }
+    }
+    let home = home.ok_or_else(|| format!("--home is required; {}", usage()))?;
+    Ok(Arguments {
+        home,
+        not_ready,
+        trust_client_actor,
+    })
+}
+
+fn main() -> ExitCode {
+    let arguments = match parse_arguments() {
+        Ok(arguments) => arguments,
+        Err(message) => {
+            eprintln!("sysemble-testhost: {message}");
+            return ExitCode::from(2);
+        }
+    };
+
+    install_signal_handlers();
+
+    let home = arguments.home.clone();
+    let mut supervisor = SupervisorConfig::new(&home);
+    if let Ok(helper) = std::env::var("SYSEMBLE_TEST_HELPER") {
+        supervisor.helper_program = PathBuf::from(helper);
+    }
+    if let Ok(root) = std::env::var("SYSEMBLE_TEST_IMAGE_ROOT") {
+        supervisor.image_root = PathBuf::from(root);
+    }
+    if let Ok(image) = std::env::var("SYSEMBLE_TEST_DEFAULT_IMAGE") {
+        supervisor.default_image_ref = image;
+    }
+    if std::env::var("SYSEMBLE_TEST_LOCAL_EXEC").as_deref() == Ok("1") {
+        supervisor.executor = Arc::new(LocalExecutor::new());
+        supervisor.keys = Arc::new(StaticKeyProvider);
+        supervisor.probe = Arc::new(NoAddressProbe);
+        supervisor.sleep = Arc::new(AwakeState::new(Box::new(PlatformSleepGuard)));
+    }
+    if std::env::var("SYSEMBLE_TEST_NO_PROBE").as_deref() == Ok("1") {
+        supervisor.probe = Arc::new(NoAddressProbe);
+    }
+    let mut limits = BudgetLimits::default();
+    if let Ok(value) = std::env::var("SYSEMBLE_TEST_BUDGET_COUNT") {
+        if let Ok(value) = value.parse() {
+            limits.max_count = value;
+        }
+    }
+    if let Ok(value) = std::env::var("SYSEMBLE_TEST_BUDGET_MEMORY_MB") {
+        if let Ok(value) = value.parse() {
+            limits.max_memory_mb = value;
+        }
+    }
+    supervisor.limits = limits;
+    if let Ok(value) = std::env::var("SYSEMBLE_TEST_RECOVERY_DELAY_MS") {
+        if let Ok(value) = value.parse::<u64>() {
+            supervisor.recovery_delay = Duration::from_millis(value);
+        }
+    }
+    let config = RuntimeConfig::new(home)
+        .with_ready(false)
+        .with_recovery(!arguments.not_ready)
+        .with_supervisor(supervisor)
+        .with_trust_client_actor(arguments.trust_client_actor);
+    let handle = match start_runtime(config) {
+        Ok(handle) => handle,
+        Err(error) => {
+            eprintln!("sysemble-testhost: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // The kernel's readiness entry point. This round has no recovery work, so
+    // a normal start is ready immediately; `--not-ready` exercises the gate and
+    // uses a different startup word so tests cannot confuse the two states.
+    if arguments.not_ready {
+        println!("listening {}", handle.socket_path().display());
+    } else {
+        // The recovery inventory runs in the runtime; only print `ready` once
+        // the kernel says it is usable.
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !handle.ready() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !handle.ready() {
+            eprintln!("sysemble-testhost: runtime did not become ready within 60s");
+            return ExitCode::FAILURE;
+        }
+        println!("ready {}", handle.socket_path().display());
+    }
+    let _ = std::io::stdout().flush();
+
+    while !STOP.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    handle.shutdown();
+    ExitCode::SUCCESS
+}

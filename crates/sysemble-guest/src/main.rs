@@ -1,0 +1,81 @@
+//! sysemble-guest: the small tool that Sysemble copies into a guest.
+//!
+//! It has two jobs, both of which must run inside the virtual machine:
+//!
+//! * `freeze` -- freeze a filesystem so that the host can clone a clean disk
+//!   for a checkpoint, then thaw it again (the host pauses the VM in between);
+//! * `diff` -- compare two root filesystems (two block devices mounted
+//!   read-only, or two ordinary directory trees) and report what changed.
+//!
+//! The binary is built for aarch64 Linux (musl, fully static) so it runs on any
+//! distribution. This crate is also a normal workspace member: on macOS the
+//! directory diff works unchanged and the Linux-only subcommands report that
+//! they need Linux with a non-zero exit code.
+
+mod diff;
+mod exit;
+mod freeze;
+mod util;
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    let Some(first) = args.next() else {
+        eprintln!("error: missing command");
+        eprintln!("{}", global_help());
+        return ExitCode::from(exit::USAGE);
+    };
+    let rest: Vec<OsString> = args.collect();
+    let code = match first.to_str() {
+        Some("--version") | Some("-V") => {
+            println!("sysemble-guest {VERSION}");
+            exit::OK
+        }
+        Some("--help") | Some("-h") => {
+            println!("{}", global_help());
+            exit::OK
+        }
+        Some("freeze") => freeze::main(rest),
+        Some("diff") => diff::cli(rest),
+        Some(other) => {
+            if other.starts_with('-') {
+                eprintln!("error: unknown option: {other}");
+            } else {
+                eprintln!("error: unknown command: {other}");
+            }
+            eprintln!("{}", global_help());
+            exit::USAGE
+        }
+        None => {
+            eprintln!("error: command name is not valid UTF-8");
+            exit::USAGE
+        }
+    };
+    ExitCode::from(code)
+}
+
+fn global_help() -> String {
+    format!(
+        "sysemble-guest {VERSION} -- in-guest helper for Sysemble
+
+usage:
+  sysemble-guest freeze --thaw-after-ms <N> [--path <MOUNTPOINT>]
+  sysemble-guest diff --old <DEVICE|DIR> --new <DEVICE|DIR> [--json] [--full]
+                      [--exclude-file <FILE>]
+  sysemble-guest --help | --version
+
+commands:
+  freeze   Freeze a filesystem for a checkpoint, hold it for N milliseconds,
+           then thaw it and exit. Linux only.
+  diff     Compare two root filesystems and report added/removed/modified
+           files, package changes, service enablement and account changes.
+           Block devices are mounted read-only without journal replay (Linux
+           only); directories are compared in place on any platform.
+
+Run `sysemble-guest <command> --help` for the options of one command."
+    )
+}

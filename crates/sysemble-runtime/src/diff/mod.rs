@@ -1,0 +1,462 @@
+//! `env.diff`: compare two states of a workspace inside a closed validation
+//! machine (contract K9, design §6.5/§8).
+//!
+//! The host-side job:
+//!   1. picks the baseline disk (the `--from` checkpoint, else the workspace
+//!      head checkpoint, else the base image);
+//!   2. makes a temporary, crash-consistent snapshot of the workspace disk
+//!      (freeze → clone → thaw) without adding a checkpoint, moving the head or
+//!      taking a checkpoint number;
+//!   3. starts a validation machine with the two disks read-only;
+//!   4. delivers `sysemble-guest` and runs
+//!      `sysemble-guest diff --old /dev/vdb --new /dev/vdc --json`;
+//!   5. destroys the machine, removes the temporary snapshot and returns the
+//!      tool's JSON plus `baseline` and `timings_ms`.
+//!
+//! The workspace is reserved only for the freeze+clone step; the rest runs in
+//! the validation machine while the agent can keep using the workspace.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use sysemble_api::{ApiError, EnvDiffParams, EnvDiffResult, ErrorCode};
+
+use crate::jobs::HostJobContext;
+use crate::runner::{guest_disk, guest_tool_path, Runner, RunnerConfig, RunnerSpec};
+use crate::server::event::EventSink;
+use crate::supervisor::{access_for, GUEST_TOOL};
+
+fn check_overall(started: Instant, limit: Duration) -> Result<(), ApiError> {
+    if started.elapsed() > limit {
+        return Err(ApiError::new(
+            ErrorCode::SysembleTimeout,
+            format!("the diff did not finish within {limit:?}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Start `env.diff`: returns immediately with the host job id.
+pub fn start(
+    supervisor: &Arc<crate::supervisor::Supervisor>,
+    params: &EnvDiffParams,
+    session: &str,
+) -> Result<EnvDiffResult, ApiError> {
+    let env = supervisor.resolve(params.env.as_deref(), session)?;
+    if supervisor.guest_tool_path().is_none() {
+        return Err(ApiError::new(
+            ErrorCode::SysembleInternal,
+            "sysemble-guest is missing; build it with tools/build-guest.sh \
+             (or set SYSEMBLE_GUEST_TOOL / install it in the app bundle)"
+                .to_string(),
+        ));
+    }
+    if let Some(from) = &params.from {
+        if supervisor.checkpoint_disk_path(&env, from).is_none() {
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("checkpoint `{from}` does not exist in workspace `{env}`"),
+            ));
+        }
+    }
+    let supervisor = Arc::clone(supervisor);
+    let job_supervisor = Arc::clone(&supervisor);
+    let from = params.from.clone();
+    let full = params.full;
+    let job_env = env.clone();
+    let job = supervisor
+        .jobs
+        .spawn_host("env.diff", Some(env.clone()), session, move |job| {
+            let job = Arc::new(job);
+            run(&job_supervisor, &job_env, from.as_deref(), full, &job)
+        })?;
+    Ok(EnvDiffResult {
+        job,
+        from: params.from.clone(),
+        to: None,
+    })
+}
+
+fn check_cancelled(job: &HostJobContext) -> Result<(), ApiError> {
+    if job.cancelled() {
+        Err(ApiError::new(
+            ErrorCode::SysembleCancelled,
+            "the diff job was cancelled",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn run(
+    supervisor: &Arc<crate::supervisor::Supervisor>,
+    env: &str,
+    from: Option<&str>,
+    full: bool,
+    job: &Arc<HostJobContext>,
+) -> Result<Value, ApiError> {
+    let total_started = Instant::now();
+    check_cancelled(job)?;
+    let record = supervisor
+        .record(env)
+        .ok_or_else(|| ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{env}`")))?;
+
+    // 1. Baseline disk.
+    let baseline = resolve_baseline(supervisor, env, from, &record)?;
+    let runner_config = RunnerConfig::default();
+    let command_timeout = runner_config.command_timeout;
+    let overall = runner_config.overall_timeout;
+    check_cancelled(job)?;
+
+    // 2. Temporary snapshot of the current workspace disk, outside the
+    //    checkpoint tree. A running guest is frozen for the clone; a stopped
+    //    workspace's disk is already clean.
+    job.progress("temporary checkpoint")?;
+    let snapshot_started = Instant::now();
+    let mut snapshot = TemporarySnapshot::new(supervisor, &job.job)?;
+    // Same reservation as `env.checkpoint`/`env.restore`/`env.reset`: a
+    // concurrent checkpoint may wait for us (and we wait up to 3 s for it),
+    // but two FIFREEZE calls must never overlap. The lock covers only the
+    // freeze/clone/thaw, not the validation machine or the comparison.
+    let reservation = supervisor.reserve_workspace(env, Duration::from_secs(3))?;
+    snapshot.create(supervisor, env, &record)?;
+    drop(reservation);
+    let temporary_checkpoint_ms = snapshot_started.elapsed().as_millis() as u64;
+    check_cancelled(job)?;
+    check_overall(total_started, overall)?;
+
+    // 3. Validation machine with the two disks read-only.
+    job.progress("starting validation machine")?;
+    let runner_started = Instant::now();
+    let spec = RunnerSpec {
+        extra_disks: vec![baseline.disk.clone(), snapshot.disk.clone()],
+        config: runner_config,
+    };
+    let runner = Runner::start(supervisor, spec)?;
+    let runner_start_ms = runner_started.elapsed().as_millis() as u64;
+    check_cancelled(job)?;
+    check_overall(total_started, overall)?;
+
+    // 4. Deliver the comparison tool and run it.
+    job.progress("delivering sysemble-guest")?;
+    let deliver_started = Instant::now();
+    let access = runner
+        .access()
+        .ok_or_else(|| ApiError::internal("the validation machine is not ready"))?;
+    supervisor.deliver_guest_tool(access).map_err(|_| {
+        ApiError::new(
+            ErrorCode::SysembleInternal,
+            "cannot deliver sysemble-guest into the validation machine",
+        )
+    })?;
+    let deliver_ms = deliver_started.elapsed().as_millis() as u64;
+    check_cancelled(job)?;
+    check_overall(total_started, overall)?;
+
+    job.progress("comparing")?;
+    let compare_started = Instant::now();
+    let mut argv = vec![
+        "sudo".to_string(),
+        guest_tool_path().to_string(),
+        "diff".to_string(),
+        "--old".to_string(),
+        guest_disk(0).expect("first disk"),
+        "--new".to_string(),
+        guest_disk(1).expect("second disk"),
+        "--json".to_string(),
+    ];
+    if full {
+        argv.push("--full".to_string());
+    }
+    let events = EventSink::discard(format!("diff-{}", job.job));
+    let stop_watch = Arc::new(AtomicBool::new(false));
+    let watcher = spawn_cancel_watcher(Arc::clone(job), events.clone(), Arc::clone(&stop_watch));
+    let remaining = overall
+        .checked_sub(total_started.elapsed())
+        .unwrap_or(Duration::from_secs(1));
+    let output = runner.run(&argv, command_timeout.min(remaining), &events);
+    stop_watch.store(true, Ordering::SeqCst);
+    let _ = watcher.join();
+    let output = output?;
+    let compare_ms = compare_started.elapsed().as_millis() as u64;
+    check_cancelled(job)?;
+    check_overall(total_started, overall)?;
+
+    if output.exit_code != 0 {
+        let summary = summarize(&output.stderr);
+        return Err(ApiError::new(
+            ErrorCode::SysembleInternal,
+            format!(
+                "sysemble-guest diff exited {} in the validation machine: {summary}",
+                output.exit_code
+            ),
+        ));
+    }
+    let mut payload: Value = serde_json::from_str(&output.stdout).map_err(|error| {
+        ApiError::new(
+            ErrorCode::SysembleInternal,
+            format!("sysemble-guest diff returned invalid JSON: {error}"),
+        )
+    })?;
+    if !payload.is_object() {
+        return Err(ApiError::new(
+            ErrorCode::SysembleInternal,
+            "sysemble-guest diff returned a JSON value that is not an object",
+        ));
+    }
+
+    // 5. Destroy the machine and remove the snapshot.
+    job.progress("destroying validation machine")?;
+    let destroy_started = Instant::now();
+    runner.destroy();
+    snapshot.remove();
+    let destroy_ms = destroy_started.elapsed().as_millis() as u64;
+    check_cancelled(job)?;
+
+    let total_ms = total_started.elapsed().as_millis() as u64;
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("baseline".to_string(), baseline.describe);
+        object.insert(
+            "timings_ms".to_string(),
+            json!({
+                "temporary_checkpoint": temporary_checkpoint_ms,
+                "runner_start": runner_start_ms,
+                "deliver": deliver_ms,
+                "compare": compare_ms,
+                "destroy": destroy_ms,
+                "total": total_ms,
+            }),
+        );
+    }
+    let _ = job.progress(&format!("done in {total_ms} ms"));
+    Ok(payload)
+}
+
+fn spawn_cancel_watcher(
+    job: Arc<HostJobContext>,
+    events: EventSink,
+    stop: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("sysemble-diff-cancel".to_string())
+        .spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                if job.cancelled() {
+                    // The executor polls the event sink; closing it stops the
+                    // local/remote process group of the running command.
+                    events.close();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+        .expect("spawn diff cancel watcher")
+}
+
+struct Baseline {
+    disk: PathBuf,
+    describe: Value,
+}
+
+fn resolve_baseline(
+    supervisor: &Arc<crate::supervisor::Supervisor>,
+    env: &str,
+    from: Option<&str>,
+    record: &crate::supervisor::WorkspaceRecord,
+) -> Result<Baseline, ApiError> {
+    if let Some(from) = from {
+        let disk = supervisor.checkpoint_disk_path(env, from).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("checkpoint `{from}` does not exist in workspace `{env}`"),
+            )
+        })?;
+        return Ok(Baseline {
+            disk,
+            describe: json!({"kind": "checkpoint", "checkpoint": from}),
+        });
+    }
+    if let Some(head) = &record.head {
+        let disk = supervisor.checkpoint_disk_path(env, head).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::SysembleInternal,
+                format!(
+                    "the workspace head `{head}` has no disk; \
+                     the checkpoint record and disk disagree"
+                ),
+            )
+        })?;
+        return Ok(Baseline {
+            disk,
+            describe: json!({"kind": "head", "checkpoint": head}),
+        });
+    }
+    let reference = if record.image.reference.is_empty() {
+        None
+    } else {
+        Some(record.image.reference.as_str())
+    };
+    let image = supervisor.resolve_image(reference)?;
+    let disk = image.dir.join("disk.img");
+    if !disk.is_file() {
+        return Err(ApiError::new(
+            ErrorCode::SysembleInternal,
+            format!("the base image disk {} is missing", disk.display()),
+        ));
+    }
+    Ok(Baseline {
+        disk,
+        describe: json!({"kind": "base_image", "image": image.reference}),
+    })
+}
+
+/// A temporary snapshot of the workspace disk. It is not a checkpoint: it has
+/// no id, it is not under `checkpoints/`, it does not move the head and it does
+/// not consume a checkpoint number.
+struct TemporarySnapshot {
+    dir: PathBuf,
+    disk: PathBuf,
+    removed: bool,
+}
+
+impl TemporarySnapshot {
+    fn new(supervisor: &Arc<crate::supervisor::Supervisor>, job: &str) -> Result<Self, ApiError> {
+        let dir = supervisor
+            .home()
+            .join("runners")
+            .join(format!(".diff-{job}-{}", std::process::id()));
+        fs::create_dir_all(&dir).map_err(|error| {
+            ApiError::internal(format!(
+                "cannot create the temporary snapshot directory: {error}"
+            ))
+        })?;
+        Ok(Self {
+            disk: dir.join("snapshot.img"),
+            dir,
+            removed: false,
+        })
+    }
+
+    fn create(
+        &self,
+        supervisor: &Arc<crate::supervisor::Supervisor>,
+        env: &str,
+        record: &crate::supervisor::WorkspaceRecord,
+    ) -> Result<(), ApiError> {
+        let source = supervisor.paths(env).helper_disk();
+        if !source.is_file() {
+            return Err(ApiError::internal(
+                "the workspace disk is missing; cannot take a temporary snapshot",
+            ));
+        }
+        if record.state == "ready" {
+            let access = access_for(supervisor.home(), record);
+            supervisor.deliver_guest_tool(&access).map_err(|_| {
+                ApiError::new(
+                    ErrorCode::SysembleGuestUnreachable,
+                    "cannot deliver sysemble-guest to the workspace for the temporary checkpoint",
+                )
+            })?;
+            let mut freeze = supervisor
+                .executor()
+                .start_freeze(&access, GUEST_TOOL, 30_000)
+                .map_err(|error| {
+                    ApiError::new(
+                        ErrorCode::SysembleGuestUnreachable,
+                        format!(
+                            "cannot freeze the workspace for the temporary checkpoint: {error}"
+                        ),
+                    )
+                })?;
+            freeze
+                .wait_frozen(Duration::from_secs(10))
+                .map_err(|error| {
+                    ApiError::new(
+                        ErrorCode::SysembleGuestUnreachable,
+                        format!("the workspace freeze tool failed: {error}"),
+                    )
+                })?;
+            let cloned = clone_disk(&source, &self.disk);
+            freeze.close_stdin();
+            cloned.map_err(|error| {
+                ApiError::internal(format!("cannot clone the workspace disk: {error}"))
+            })?;
+        } else {
+            clone_disk(&source, &self.disk).map_err(|error| {
+                ApiError::internal(format!("cannot clone the workspace disk: {error}"))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self) {
+        if self.removed {
+            return;
+        }
+        self.removed = true;
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Drop for TemporarySnapshot {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+fn summarize(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .unwrap_or("");
+    let mut summary: String = line.chars().take(500).collect();
+    if line.chars().count() > 500 {
+        summary.push('…');
+    }
+    if summary.is_empty() {
+        "no error output".to_string()
+    } else {
+        summary
+    }
+}
+
+/// Clone one file. macOS uses `clonefile(2)`; other hosts copy.
+fn clone_disk(source: &Path, destination: &Path) -> io::Result<()> {
+    if destination.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("destination {} already exists", destination.display()),
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CString;
+        if let (Ok(src), Ok(dst)) = (
+            CString::new(source.as_os_str().as_encoded_bytes()),
+            CString::new(destination.as_os_str().as_encoded_bytes()),
+        ) {
+            // SAFETY: both paths are valid NUL-terminated C strings.
+            let result = unsafe { clonefile(src.as_ptr(), dst.as_ptr(), 0) };
+            if result == 0 {
+                return Ok(());
+            }
+        }
+    }
+    fs::copy(source, destination)?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn clonefile(
+        src: *const std::os::raw::c_char,
+        dst: *const std::os::raw::c_char,
+        flags: i32,
+    ) -> i32;
+}

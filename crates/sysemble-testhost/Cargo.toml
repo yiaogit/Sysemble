@@ -1,0 +1,21 @@
+[package]
+name = "sysemble-testhost"
+description = "Headless host used to run the Sysemble runtime in tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "sysemble-testhost"
+path = "src/main.rs"
+
+[dependencies]
+sysemble-api = { path = "../sysemble-api" }
+sysemble-runtime = { path = "../sysemble-runtime" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+serde_json = "1"

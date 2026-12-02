@@ -1,0 +1,2789 @@
+//! Workspace supervision: definitions, helper lifecycle, addresses, budget,
+//! recovery, ownership and per-workspace serialisation.
+
+mod awake;
+mod budget;
+mod checkpoint;
+mod helper;
+
+pub use checkpoint::{CheckpointMeta, CheckpointMs, GUEST_TOOL};
+mod keys;
+mod leases;
+mod locks;
+mod record;
+
+pub use awake::{AwakeState, PlatformSleepGuard, SleepAssertion, SleepGuard};
+pub use budget::BudgetLimits;
+pub use helper::{
+    default_helper_program, default_helper_program_with_origin, helper_for_executable, Helper,
+    HelperError, HelperReady, HelperReply, HelperSpec,
+};
+pub use keys::{KeyProvider, SshKeygenProvider, StaticKeyProvider, WorkspaceKey};
+pub use leases::{AddressProbe, HostNetwork, LeaseTable, NoAddressProbe, TcpAddressProbe};
+pub use locks::{Reservation, WorkspaceLocks};
+pub use record::{
+    read_json, write_bytes_atomic, write_json_atomic, write_record, HelperStateRecord, ImageRecord,
+    OwnershipRecord, RepoConfig, SshRecord, WorkspacePaths, WorkspaceRecord,
+};
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use sysemble_api::{
+    Actor, ApiError, BaseImageRef, Channels, CheckpointInfo, CredentialsMode, EnvCheckpointParams,
+    EnvCheckpointResult, EnvCheckpointsParams, EnvCheckpointsResult, EnvDownParams, EnvDownResult,
+    EnvExecParams, EnvExecResult, EnvFinishParams, EnvFinishResult, EnvInspectParams,
+    EnvInspectResult, EnvListItem, EnvListResult, EnvResetParams, EnvResetResult, EnvRestoreParams,
+    EnvRestoreResult, EnvRmParams, EnvRmResult, EnvRunParams, EnvRunResult, EnvState,
+    EnvStatusParams, EnvStatusResult, EnvTakeoverParams, EnvTakeoverResult, EnvUpParams,
+    EnvUpResult, ErrorCode, FinishAction, FinishOutcome, HelperStatus, NetworkMode, Owner,
+    RepoMode, RepoStatus, RunStep, SshAccess,
+};
+use sysemble_env::{is_image_path, load_image_dir, ImageSource, ResolvedImage};
+
+use crate::exec::{
+    split_steps, ExecError, ExecRequest, Executor, FreezeSession, StepResult, WorkspaceAccess,
+};
+use crate::jobs::JobManager;
+use crate::names::resolve_name;
+use crate::oplog::now_timestamp;
+use crate::server::event::EventSink;
+
+pub struct SupervisorConfig {
+    pub home: PathBuf,
+    pub helper_program: PathBuf,
+    /// Whether `SYSEMBLE_VM_HELPER` supplied the helper path.
+    pub helper_from_development_override: bool,
+    pub default_image_ref: String,
+    pub executor: Arc<dyn Executor>,
+    pub keys: Arc<dyn KeyProvider>,
+    pub probe: Arc<dyn AddressProbe>,
+    pub network: HostNetwork,
+    pub sleep: Arc<AwakeState>,
+    pub limits: BudgetLimits,
+    pub ready_timeout: Duration,
+    pub helper_shutdown_timeout: u64,
+    pub recovery_delay: Duration,
+    /// Explicit image root (test host / development): either a direct image
+    /// directory or a root containing `<version>/`.
+    pub image_root: PathBuf,
+    /// `SYSEMBLE_VM_IMAGE_DIR`, read once when the config is built.
+    pub development_image_dir: Option<PathBuf>,
+    /// App package resources directory (K15 level 3).
+    pub app_resources: Option<PathBuf>,
+    /// Repo build directory (K15 level 4); only used when its manifest ref matches.
+    pub repo_image_build: Option<PathBuf>,
+    /// `sysemble-guest` binary; `None` searches the K14 order.
+    pub guest_tool: Option<PathBuf>,
+    /// Test hook: stage names appended as the checkpoint advances.
+    pub checkpoint_trace: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    /// How long the freeze tool may take to print `frozen`.
+    pub freeze_timeout: Duration,
+    /// Test hook: fail the clone stage.
+    pub fail_checkpoint_clone: bool,
+    /// Test hook: fail the meta.json stage.
+    pub fail_checkpoint_meta: bool,
+    /// Test hook: fail restore's clone before replacing the disk.
+    pub fail_restore_clone: bool,
+}
+
+impl SupervisorConfig {
+    pub fn new(home: impl Into<PathBuf>) -> Self {
+        let home = home.into();
+        let (helper_program, helper_from_development_override) =
+            helper::default_helper_program_with_origin(None);
+        Self {
+            home,
+            helper_program,
+            helper_from_development_override,
+            image_root: sysemble_env::default_engine_vm_root(),
+            development_image_dir: std::env::var_os("SYSEMBLE_VM_IMAGE_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+            app_resources: None,
+            repo_image_build: None,
+            default_image_ref: crate::DEFAULT_IMAGE_REF.to_string(),
+            executor: Arc::new(crate::exec::ssh::SshExecutor),
+            keys: Arc::new(SshKeygenProvider),
+            probe: Arc::new(TcpAddressProbe::default()),
+            network: HostNetwork::from_env(),
+            sleep: Arc::new(AwakeState::new(Box::new(PlatformSleepGuard))),
+            limits: BudgetLimits::default(),
+            ready_timeout: Duration::from_secs(180),
+            helper_shutdown_timeout: 10,
+            recovery_delay: Duration::ZERO,
+            guest_tool: None,
+            checkpoint_trace: None,
+            freeze_timeout: Duration::from_secs(10),
+            fail_checkpoint_clone: false,
+            fail_checkpoint_meta: false,
+            fail_restore_clone: false,
+        }
+    }
+
+    pub fn with_executor(mut self, executor: Arc<dyn Executor>) -> Self {
+        self.executor = executor;
+        self
+    }
+
+    pub fn with_keys(mut self, keys: Arc<dyn KeyProvider>) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    pub fn with_helper(mut self, program: impl Into<PathBuf>) -> Self {
+        self.helper_program = program.into();
+        self
+    }
+
+    pub fn with_image_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.image_root = root.into();
+        self
+    }
+
+    pub fn with_probe(mut self, probe: Arc<dyn AddressProbe>) -> Self {
+        self.probe = probe;
+        self
+    }
+
+    pub fn with_limits(mut self, limits: BudgetLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    pub fn with_ready_timeout(mut self, timeout: Duration) -> Self {
+        self.ready_timeout = timeout;
+        self
+    }
+
+    pub fn with_helper_shutdown_timeout(mut self, seconds: u64) -> Self {
+        self.helper_shutdown_timeout = seconds;
+        self
+    }
+
+    pub fn with_recovery_delay(mut self, delay: Duration) -> Self {
+        self.recovery_delay = delay;
+        self
+    }
+}
+
+struct UpSpec {
+    name: String,
+    cpus: u32,
+    memory_mb: u64,
+    repo: Option<PathBuf>,
+    repo_mode: RepoMode,
+    network: NetworkMode,
+    image_reference: String,
+    image_dir: PathBuf,
+    base_ref: String,
+    disk_sha256: String,
+    ssh_user: String,
+    ssh_port: u16,
+    session: String,
+    warnings: Vec<String>,
+    allow_host_key_change: bool,
+}
+
+/// State paths for a validation-machine instance (`runners/<id>/`).
+#[derive(Debug, Clone)]
+pub struct RunnerPaths {
+    pub id: String,
+    pub dir: PathBuf,
+    pub control: PathBuf,
+    pub ssh: PathBuf,
+    pub logs: PathBuf,
+}
+
+impl RunnerPaths {
+    pub fn ensure(&self) -> std::io::Result<()> {
+        for directory in [&self.dir, &self.control, &self.ssh, &self.logs] {
+            fs::create_dir_all(directory)?;
+        }
+        Ok(())
+    }
+}
+
+/// Read-only supervisor settings for `doctor`, `gc`, and the app (K15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SupervisorSettings {
+    /// The helper binary the supervisor launches.
+    pub helper_program: PathBuf,
+    /// Whether `SYSEMBLE_VM_HELPER` supplied the helper path.
+    pub helper_from_development_override: bool,
+    /// The default image ref, e.g. `sysemble-vm:0.4.1`.
+    pub default_image_ref: String,
+    /// Maximum number of active workspaces.
+    pub max_workspaces: usize,
+    /// Maximum total guest memory in MiB.
+    pub max_memory_mb: u64,
+}
+
+enum HelperLiveness {
+    Alive,
+    Gone(String),
+    Unresponsive(String),
+}
+
+pub struct Supervisor {
+    config: SupervisorConfig,
+    workspaces: std::sync::Mutex<BTreeMap<String, WorkspaceRecord>>,
+    helpers: std::sync::Mutex<BTreeMap<String, Helper>>,
+    locks: Arc<WorkspaceLocks>,
+    leases: std::sync::Mutex<LeaseTable>,
+    pub jobs: Arc<JobManager>,
+    awake: Arc<AwakeState>,
+    shutdown_lock: std::sync::Mutex<()>,
+    /// Serialises ownership transitions with command admission checks.
+    ownership_lock: std::sync::Mutex<()>,
+}
+
+impl crate::control::OwnershipLookup for Supervisor {
+    fn owner_of(&self, env: &str) -> Option<Owner> {
+        Supervisor::owner_of(self, env)
+    }
+}
+
+impl Supervisor {
+    pub fn new(config: SupervisorConfig) -> Result<Arc<Self>, ApiError> {
+        for directory in [
+            config.home.join("workspaces"),
+            config.home.join("net"),
+            config.home.join("runners"),
+        ] {
+            fs::create_dir_all(&directory).map_err(|error| {
+                ApiError::internal(format!("cannot create {}: {error}", directory.display()))
+            })?;
+        }
+        let sleeps = Arc::clone(&config.sleep);
+        let executor = Arc::clone(&config.executor);
+        let leases = LeaseTable::open(&config.home, config.network)
+            .map_err(|error| ApiError::internal(format!("cannot read net/leases.json: {error}")))?;
+        let workspaces = load_workspaces(&config.home);
+        let jobs = JobManager::new(config.home.join("jobs"), executor, sleeps)?;
+        Ok(Arc::new(Self {
+            workspaces: std::sync::Mutex::new(workspaces),
+            helpers: std::sync::Mutex::new(BTreeMap::new()),
+            locks: Arc::new(WorkspaceLocks::default()),
+            leases: std::sync::Mutex::new(leases),
+            jobs,
+            awake: Arc::clone(&config.sleep),
+            shutdown_lock: std::sync::Mutex::new(()),
+            ownership_lock: std::sync::Mutex::new(()),
+            config,
+        }))
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.config.home
+    }
+
+    pub fn executor(&self) -> &Arc<dyn Executor> {
+        &self.config.executor
+    }
+
+    pub fn sleep_state(&self) -> &Arc<AwakeState> {
+        &self.awake
+    }
+
+    pub fn paths(&self, name: &str) -> WorkspacePaths {
+        WorkspacePaths::new(&self.config.home, name)
+    }
+
+    fn records(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, WorkspaceRecord>> {
+        self.workspaces
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn list(&self) -> EnvListResult {
+        let names: Vec<String> = self.records().keys().cloned().collect();
+        let mut warnings = Vec::new();
+        for name in &names {
+            if let Err(error) = self.observe_helper(name) {
+                if error.code == ErrorCode::SysembleBusy {
+                    warnings.push(format!("workspace `{name}`: {}", error.message));
+                }
+            }
+        }
+        let records = self.records();
+        let mut envs: Vec<EnvListItem> = records
+            .values()
+            .map(|record| {
+                let ownership = self.paths(&record.name).read_ownership();
+                EnvListItem {
+                    name: record.name.clone(),
+                    state: record.state(),
+                    address: record.address.clone(),
+                    owner: ownership.owner(),
+                    session: record.session.clone(),
+                    memory_mb: record.memory_mb,
+                }
+            })
+            .collect();
+        envs.sort_by(|left, right| left.name.cmp(&right.name));
+        EnvListResult { envs, warnings }
+    }
+
+    pub fn workspaces_for_session(&self, session: &str) -> Vec<String> {
+        self.records()
+            .values()
+            .filter(|record| record.session == session)
+            .map(|record| record.name.clone())
+            .collect()
+    }
+
+    pub fn resolve(&self, name: Option<&str>, session: &str) -> Result<String, ApiError> {
+        if let Some(name) = name {
+            if self.records().contains_key(name) {
+                return Ok(name.to_string());
+            }
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("workspace `{name}` does not exist"),
+            ));
+        }
+        let records = self.records();
+        let candidates: Vec<&str> = records
+            .values()
+            .filter(|record| record.session == session)
+            .map(|record| record.name.as_str())
+            .collect();
+        match candidates.as_slice() {
+            [only] => Ok((*only).to_string()),
+            [] => Err(ApiError::invalid(format!(
+                "no workspace belongs to session `{session}`; give a workspace name"
+            ))),
+            many => Err(ApiError::invalid(format!(
+                "several workspaces belong to session `{session}` ({}); give one of them",
+                many.join(", ")
+            ))),
+        }
+    }
+
+    pub fn status(
+        &self,
+        params: &EnvStatusParams,
+        session: &str,
+    ) -> Result<EnvStatusResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let warning = match self.observe_helper(&name) {
+            Ok(_) => None,
+            Err(error) if error.code == ErrorCode::SysembleBusy => Some(error.message),
+            Err(error) => return Err(error),
+        };
+        let record = self.records().get(&name).cloned().ok_or_else(|| {
+            ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
+        })?;
+        let mut status = self.status_of(&record);
+        if let Some(warning) = warning {
+            status.warnings.push(warning);
+        }
+        Ok(status)
+    }
+
+    /// K16: a claimed-ready workspace whose helper is gone becomes `failed`
+    /// before status/list answer. This is the only record repair performed by
+    /// a read-only method.
+    fn observe_helper(&self, name: &str) -> Result<bool, ApiError> {
+        let record = match self.records().get(name).cloned() {
+            Some(record) => record,
+            None => return Ok(false),
+        };
+        if record.state != "ready" {
+            return Ok(true);
+        }
+        match self.helper_liveness(name) {
+            HelperLiveness::Alive => Ok(true),
+            HelperLiveness::Unresponsive(message) => Err(ApiError::new(
+                ErrorCode::SysembleBusy,
+                format!("workspace `{name}` helper is temporarily unresponsive: {message}"),
+            )
+            .with_next("retry shortly; the workspace state was not changed")),
+            HelperLiveness::Gone(reason) => {
+                let identity = record
+                    .helper
+                    .as_ref()
+                    .map(|helper| format!("pid {}, boot_id {}", helper.pid, helper.boot_id))
+                    .unwrap_or_else(|| "no helper identity".to_string());
+                let reason = format!("helper exited unexpectedly ({identity}): {reason}");
+                let mut failed = record;
+                failed.state = "failed".to_string();
+                failed.helper = None;
+                if !failed.warnings.iter().any(|warning| warning == &reason) {
+                    failed.warnings.push(reason);
+                }
+                write_record(&self.paths(name), &failed).map_err(|error| {
+                    ApiError::internal(format!("cannot write workspace.json: {error}"))
+                })?;
+                self.helpers
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(name);
+                self.records().insert(name.to_string(), failed);
+                Ok(false)
+            }
+        }
+    }
+
+    fn status_of(&self, record: &WorkspaceRecord) -> EnvStatusResult {
+        let paths = self.paths(&record.name);
+        let state = paths.read_state();
+        let ownership = paths.read_ownership();
+        let repo_mode = match record.repo.mode.as_str() {
+            "ro" => RepoMode::Ro,
+            "none" => RepoMode::None,
+            _ => RepoMode::Rw,
+        };
+        let network = if record.network == "off" {
+            NetworkMode::Off
+        } else {
+            NetworkMode::On
+        };
+        let address = record.address.clone().unwrap_or_default();
+        EnvStatusResult {
+            name: record.name.clone(),
+            id: record.id.clone(),
+            state: record.state(),
+            ready: record.state == "ready",
+            address: record.address.clone(),
+            owner: ownership.owner(),
+            session: record.session.clone(),
+            created_at: Some(record.created_at.clone()),
+            cpus: record.cpus,
+            memory_mb: record.memory_mb,
+            repo: RepoStatus {
+                host: record.repo.host.clone(),
+                guest: record.repo.guest.clone(),
+                access: repo_mode,
+                host_uid: sysemble_env::uid(),
+                host_gid: sysemble_env::gid(),
+            },
+            channels: Channels {
+                repo: repo_mode,
+                network,
+                credentials: CredentialsMode::None,
+            },
+            image: record.image.reference.clone(),
+            image_dir: record.image.dir.clone(),
+            mac: record.mac.clone(),
+            base: BaseImageRef {
+                image_ref: record.image.base_ref.clone(),
+                disk_sha256: record.image.disk_sha256.clone(),
+            },
+            ssh: SshAccess {
+                host: address,
+                port: record.ssh.port,
+                user: record.ssh.user.clone(),
+                key: record.ssh.key.clone(),
+                known_hosts: record.ssh.known_hosts.clone(),
+                command: record.ssh.command.clone(),
+            },
+            helper: HelperStatus {
+                state: if matches!(record.state.as_str(), "stopped" | "failed")
+                    || state.state.is_empty()
+                {
+                    record.state.clone()
+                } else {
+                    state.state.clone()
+                },
+                pid: state.pid,
+                boot_id: state.boot_id.clone(),
+                ready: state.ready,
+                paused: state.paused,
+                stop_reason: state.stop_reason.clone(),
+                shutdown_graceful: state.shutdown_graceful,
+                shutdown_ms: state.shutdown_ms,
+            },
+            warnings: record.warnings.clone(),
+        }
+    }
+
+    fn annotate_busy(&self, env: &str, mut error: ApiError) -> ApiError {
+        if error.code == ErrorCode::SysembleBusy {
+            if let Some(job) = self.jobs.active_up_job(env) {
+                error.message = format!(
+                    "{}; holder job `{job}` can be cancelled with `sysemble job cancel {job}`",
+                    error.message
+                );
+                error.next = Some(format!(
+                    "wait for the job or cancel it with `sysemble job cancel {job}`"
+                ));
+            }
+        }
+        error
+    }
+
+    fn try_exclusive(&self, env: &str, kind: &str) -> Result<Reservation, ApiError> {
+        let _guard = self
+            .ownership_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        self.locks
+            .try_reserve_kind(env, kind)
+            .map_err(|error| self.annotate_busy(env, error))
+    }
+
+    /// Acquire the same per-workspace reservation used by `env.checkpoint`.
+    /// Polls briefly so two internal snapshots can serialize instead of one
+    /// failing with a raw FIFREEZE EBUSY.
+    /// Test/diagnostic helper for holding a shared command slot without
+    /// starting a process. Command admission itself uses `admit_shared`.
+    pub fn reserve_shared(&self, env: &str, kind: &str) -> Result<Reservation, ApiError> {
+        self.locks.try_shared(env, kind)
+    }
+
+    pub fn reserve_workspace(&self, env: &str, wait: Duration) -> Result<Reservation, ApiError> {
+        self.reserve_workspace_kind(env, wait, "workspace operation")
+    }
+
+    pub fn reserve_workspace_kind(
+        &self,
+        env: &str,
+        wait: Duration,
+        kind: &str,
+    ) -> Result<Reservation, ApiError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            let attempt = {
+                let _guard = self
+                    .ownership_lock
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                self.locks.try_reserve_kind(env, kind)
+            };
+            match attempt {
+                Ok(reservation) => return Ok(reservation),
+                Err(error)
+                    if error.code == ErrorCode::SysembleBusy && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => return Err(self.annotate_busy(env, error)),
+            }
+        }
+    }
+
+    pub fn owner_of(&self, name: &str) -> Option<Owner> {
+        let exists = self.records().contains_key(name);
+        if !exists {
+            return None;
+        }
+        Some(self.paths(name).read_ownership().owner())
+    }
+
+    pub fn takeover(
+        &self,
+        params: &EnvTakeoverParams,
+        session: &str,
+    ) -> Result<EnvTakeoverResult, ApiError> {
+        self.set_owner(&params.env, Owner::User, session)
+    }
+
+    pub fn handback(
+        &self,
+        params: &EnvTakeoverParams,
+        session: &str,
+    ) -> Result<EnvTakeoverResult, ApiError> {
+        self.set_owner(&params.env, Owner::Agent, session)
+    }
+
+    fn set_owner(
+        &self,
+        name: &str,
+        owner: Owner,
+        session: &str,
+    ) -> Result<EnvTakeoverResult, ApiError> {
+        if !self.records().contains_key(name) {
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("workspace `{name}` does not exist"),
+            ));
+        }
+        let _ownership_guard = self
+            .ownership_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(kind) = self.locks.exclusive_kind(name) {
+            return Err(ApiError::new(
+                ErrorCode::SysembleBusy,
+                format!("workspace `{name}` is busy with {kind}"),
+            )
+            .with_next("wait for the current operation to finish, then retry"));
+        }
+        let paths = self.paths(name);
+        let mut ownership = paths.read_ownership();
+        ownership.set(owner, session);
+        paths
+            .write_ownership(&ownership)
+            .map_err(|error| ApiError::internal(format!("cannot write ownership.json: {error}")))?;
+        Ok(EnvTakeoverResult {
+            env: name.to_string(),
+            owner: ownership.owner(),
+        })
+    }
+
+    pub fn down(&self, params: &EnvDownParams, session: &str) -> Result<EnvDownResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let _reservation = self.try_exclusive(&name, "env.down")?;
+        self.stop_workspace(&name)?;
+        Ok(EnvDownResult {
+            env: name.clone(),
+            state: EnvState::Stopped,
+        })
+    }
+
+    pub fn rm(&self, params: &EnvRmParams, session: &str) -> Result<EnvRmResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let _reservation = self.try_exclusive(&name, "env.rm")?;
+        self.stop_workspace(&name)?;
+        let paths = self.paths(&name);
+        if paths.dir.exists() {
+            fs::remove_dir_all(&paths.dir).map_err(|error| {
+                ApiError::internal(format!("cannot remove {}: {error}", paths.dir.display()))
+            })?;
+        }
+        self.records().remove(&name);
+        self.helpers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&name);
+        self.leases
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .release(&name)?;
+        Ok(EnvRmResult {
+            env: name,
+            removed: true,
+        })
+    }
+
+    pub fn finish(
+        &self,
+        params: &EnvFinishParams,
+        session: &str,
+    ) -> Result<EnvFinishResult, ApiError> {
+        let names: Vec<String> = self
+            .records()
+            .values()
+            .filter(|record| record.session == session)
+            .map(|record| record.name.clone())
+            .collect();
+        let mut outcomes = Vec::new();
+        for name in names {
+            if params.keep.iter().any(|keep| keep == &name) {
+                outcomes.push(FinishOutcome {
+                    env: name,
+                    action: FinishAction::Kept,
+                    error: None,
+                });
+                continue;
+            }
+            let owner = self.paths(&name).read_ownership().owner();
+            if matches!(owner, Owner::User | Owner::AgentToUser) {
+                outcomes.push(FinishOutcome {
+                    env: name,
+                    action: FinishAction::Skipped,
+                    error: Some("user is in control".to_string()),
+                });
+                continue;
+            }
+            match self.try_exclusive(&name, "env.finish") {
+                Ok(_reservation) => match self.stop_workspace(&name) {
+                    Ok(()) => outcomes.push(FinishOutcome {
+                        env: name,
+                        action: FinishAction::Stopped,
+                        error: None,
+                    }),
+                    Err(error) => outcomes.push(FinishOutcome {
+                        env: name,
+                        action: FinishAction::Failed,
+                        error: Some(error.message),
+                    }),
+                },
+                Err(error) if error.code == ErrorCode::SysembleBusy => {
+                    outcomes.push(FinishOutcome {
+                        env: name,
+                        action: FinishAction::Skipped,
+                        error: Some(format!("workspace is busy: {}", error.message)),
+                    })
+                }
+                Err(error) => outcomes.push(FinishOutcome {
+                    env: name,
+                    action: FinishAction::Failed,
+                    error: Some(error.message),
+                }),
+            }
+        }
+        Ok(EnvFinishResult { outcomes })
+    }
+
+    fn stop_workspace(&self, name: &str) -> Result<(), ApiError> {
+        let access_cleanup = self.records().get(name).map(|record| self.access(record));
+        let mut helper = self
+            .helpers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(name);
+        if let Some(helper) = helper.as_mut() {
+            let _ = helper.stop(self.config.helper_shutdown_timeout);
+        } else {
+            // After a restart there is no control channel; use signals.
+            let record = self.records().get(name).cloned();
+            if let Some(record) = record {
+                if let Some(identity) = record.helper {
+                    if sysemble_env::alive(identity.pid) {
+                        let _ = sysemble_env::terminate(identity.pid);
+                        if !sysemble_env::wait_gone(identity.pid, Duration::from_secs(10)) {
+                            let _ = sysemble_env::force_stop(identity.pid);
+                            let _ = sysemble_env::wait_gone(identity.pid, Duration::from_secs(2));
+                        }
+                    }
+                }
+            }
+        }
+        let paths = self.paths(name);
+        let mut record = self.records().get(name).cloned();
+        if let Some(record) = record.as_mut() {
+            record.state = "stopped".to_string();
+            record.helper = None;
+            write_record(&paths, record).map_err(|error| {
+                ApiError::internal(format!("cannot write workspace.json: {error}"))
+            })?;
+            self.records().insert(name.to_string(), record.clone());
+        }
+        if let Some(access) = access_cleanup {
+            crate::exec::ssh::remove_control_socket(&access);
+        }
+        Ok(())
+    }
+
+    pub fn job_env(&self, job: &str) -> Option<String> {
+        self.jobs.job_env(job)
+    }
+
+    /// Paths for a validation-machine instance. The runner owns the directory
+    /// layout; this helper only centralizes `runners/<id>/`.
+    pub fn runner_paths(&self, id: &str) -> RunnerPaths {
+        let dir = self.config.home.join("runners").join(id);
+        RunnerPaths {
+            id: id.to_string(),
+            control: dir.join("control"),
+            ssh: dir.join("ssh"),
+            logs: dir.join("logs"),
+            dir,
+        }
+    }
+
+    /// Rotating address allocation for a validation machine.
+    pub fn allocate_guest_address(&self, id: &str) -> Result<String, ApiError> {
+        let leases = self.leases.lock().unwrap_or_else(|p| p.into_inner());
+        leases
+            .allocate(id, self.config.probe.as_ref())
+            .map(|address| address.to_string())
+    }
+
+    pub fn release_guest_address(&self, id: &str) -> Result<(), ApiError> {
+        self.leases
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .release(id)
+    }
+
+    /// Deliver and verify the guest tool for an arbitrary access record (also
+    /// used by the runner).
+    pub fn deliver_guest_tool(&self, access: &WorkspaceAccess) -> Result<PathBuf, ApiError> {
+        let tool = self.guest_tool()?;
+        self.config
+            .executor
+            .deliver_tool(access, &tool, GUEST_TOOL)
+            .map_err(|error| {
+                ApiError::new(
+                    ErrorCode::SysembleGuestUnreachable,
+                    format!("cannot deliver sysemble-guest: {error}"),
+                )
+            })?;
+        Ok(PathBuf::from(GUEST_TOOL))
+    }
+
+    /// Write the runner's authorized key into its control directory.
+    pub fn write_runner_authorized_key(
+        &self,
+        paths: &RunnerPaths,
+        public_key: &str,
+    ) -> Result<(), ApiError> {
+        paths.ensure().map_err(|error| {
+            ApiError::internal(format!("cannot create {}: {error}", paths.dir.display()))
+        })?;
+        write_bytes_atomic(
+            &paths.control.join("authorized_keys"),
+            format!("{}\n", public_key.trim()).as_bytes(),
+        )
+        .map_err(|error| ApiError::internal(format!("cannot write authorized_keys: {error}")))
+    }
+
+    /// Disk path of one checkpoint; the runner can clone this path.
+    pub fn checkpoint_disk_path(&self, env: &str, checkpoint: &str) -> Option<PathBuf> {
+        let path = self
+            .paths(env)
+            .dir
+            .join("checkpoints")
+            .join(checkpoint)
+            .join("disk.img");
+        path.is_file().then_some(path)
+    }
+
+    /// Make a checkpoint for a workspace the runner created.
+    pub fn temporary_checkpoint(&self, env: &str, label: Option<&str>) -> Result<String, ApiError> {
+        let params = EnvCheckpointParams {
+            env: Some(env.to_string()),
+            label: label.map(str::to_string),
+        };
+        Ok(self.checkpoint(&params, "runner")?.checkpoint)
+    }
+
+    /// K15 read-only settings.
+    pub fn settings(&self) -> SupervisorSettings {
+        SupervisorSettings {
+            helper_program: self.config.helper_program.clone(),
+            helper_from_development_override: self.config.helper_from_development_override,
+            default_image_ref: self.config.default_image_ref.clone(),
+            max_workspaces: self.config.limits.max_count,
+            max_memory_mb: self.config.limits.max_memory_mb,
+        }
+    }
+
+    /// Whether an operation currently holds this workspace's reservation.
+    pub fn workspace_busy(&self, name: &str) -> bool {
+        self.locks.is_reserved(name)
+    }
+
+    /// Remove leases for names that have no workspace directory (K15). Names
+    /// whose directory still exists are skipped. Returns the number removed.
+    pub fn remove_stale_leases<S: AsRef<str>>(&self, names: &[S]) -> usize {
+        let ids: Vec<String> = names
+            .iter()
+            .filter(|name| {
+                !self
+                    .config
+                    .home
+                    .join("workspaces")
+                    .join(name.as_ref())
+                    .is_dir()
+            })
+            .map(|name| name.as_ref().to_string())
+            .collect();
+        if ids.is_empty() {
+            return 0;
+        }
+        let removed = {
+            let leases = self.leases.lock().unwrap_or_else(|p| p.into_inner());
+            leases.remove_many(&ids)
+        };
+        match removed {
+            Ok(count) => count,
+            Err(error) => {
+                eprintln!("sysemble-runtime: cannot remove stale leases: {error}");
+                0
+            }
+        }
+    }
+
+    /// K15 image resolution. Search order: explicit config/env, `$SYSEMBLE_HOME/
+    /// images/<name>-<version>/`, the app resources, then the repo build dir
+    /// (only when its manifest ref matches).
+    pub fn resolve_image(&self, reference: Option<&str>) -> Result<ResolvedImage, ApiError> {
+        resolve_image_with_config(&self.config, reference)
+    }
+
+    /// Like [`resolve_image`](Self::resolve_image), also telling `doctor`
+    /// whether the development override supplied the image.
+    pub fn resolve_image_with_origin(
+        &self,
+        reference: Option<&str>,
+    ) -> Result<(ResolvedImage, bool), ApiError> {
+        Ok((
+            resolve_image_with_config(&self.config, reference)?,
+            self.config.development_image_dir.is_some(),
+        ))
+    }
+
+    pub(crate) fn record(&self, name: &str) -> Option<WorkspaceRecord> {
+        self.records().get(name).cloned()
+    }
+
+    /// Internal helper controls used by the checkpoint round (M1-8).
+    pub fn pause(&self, name: &str) -> Result<helper::HelperReply, ApiError> {
+        self.helper_command(name, "pause")
+    }
+
+    pub fn resume(&self, name: &str) -> Result<helper::HelperReply, ApiError> {
+        let reply = self.helper_command(name, "resume")?;
+        if let Ok((_, access)) = self.ready_access(name) {
+            let _ = self.config.executor.sync_clock(&access);
+        }
+        Ok(reply)
+    }
+
+    pub fn helper_status(&self, name: &str) -> Result<helper::HelperReply, ApiError> {
+        self.helper_command(name, "status")
+    }
+
+    fn helper_command(&self, name: &str, command: &str) -> Result<helper::HelperReply, ApiError> {
+        let mut helpers = self.helpers.lock().unwrap_or_else(|p| p.into_inner());
+        let helper = helpers.get_mut(name).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("workspace `{name}` has no live helper"),
+            )
+        })?;
+        helper
+            .send(command, Duration::from_secs(5))
+            .map_err(|error| ApiError::internal(error.to_string()))
+    }
+
+    /// Shared reservation for a guest job status/logs/wait operation.
+    pub fn job_shared(&self, job: &str, kind: &str) -> Result<Option<Reservation>, ApiError> {
+        if self.jobs.is_guest(job) {
+            if let Some(env) = self.jobs.job_env(job) {
+                return Ok(Some(self.locks.try_shared(&env, kind)?));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn cancel_job(&self, job: &str) -> Result<sysemble_api::JobCancelResult, ApiError> {
+        if self.jobs.is_guest(job) {
+            if let Some(env) = self.jobs.job_env(job) {
+                let _reservation = self.locks.try_shared(&env, "job.cancel")?;
+            }
+        }
+        self.jobs.cancel(job, self)
+    }
+
+    // ---- up ---------------------------------------------------------------
+
+    pub fn up(
+        self: &Arc<Self>,
+        params: EnvUpParams,
+        session: &str,
+        cwd: &str,
+    ) -> Result<EnvUpResult, ApiError> {
+        let spec = self.resolve_up(&params, session, cwd)?;
+        if let Some(existing) = self.records().get(&spec.name).cloned() {
+            if existing.state != "ready" {
+                self.ensure_image_matches(&existing, &spec)?;
+            }
+        }
+        if let Some(existing) = self.records().get(&spec.name).cloned() {
+            let candidate = self.record_for(&spec);
+            if existing.state == "ready" {
+                let diff = existing.config_diff(&candidate);
+                if !diff.is_empty() {
+                    return Err(ApiError::invalid(format!(
+                        "workspace `{}` is already running with a different configuration: {}",
+                        spec.name,
+                        diff.join("; ")
+                    )));
+                }
+            }
+        }
+        // Budget is checked synchronously so `env up` can answer immediately.
+        let active: Vec<(String, u64)> = self
+            .records()
+            .values()
+            .filter(|record| record.is_active() && record.name != spec.name)
+            .map(|record| (record.name.clone(), record.memory_mb))
+            .collect();
+        budget::check(
+            self.config.limits,
+            &active
+                .iter()
+                .map(|(name, memory)| (name.as_str(), *memory))
+                .collect::<Vec<_>>(),
+            spec.memory_mb,
+        )?;
+        let name = spec.name.clone();
+        let reservation = self.try_exclusive(&name, "env.up")?;
+        let supervisor = Arc::clone(self);
+        let session = session.to_string();
+        let job = self
+            .jobs
+            .spawn_host("env.up", Some(name.clone()), &session, move |job| {
+                let _reservation = reservation;
+                supervisor.run_up(spec, Some(&job))
+            })?;
+        Ok(EnvUpResult {
+            job,
+            name: Some(name),
+        })
+    }
+
+    fn connect_with_retry(
+        &self,
+        access: &WorkspaceAccess,
+        job: Option<&crate::jobs::HostJobContext>,
+    ) -> Result<(), ApiError> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if job.is_some_and(|job| job.cancelled()) {
+                return Err(ApiError::internal("cancelled by job.cancel"));
+            }
+            match self.config.executor.connect(access) {
+                Ok(()) => return Ok(()),
+                Err(ExecError::GuestUnreachable(message)) if Instant::now() < deadline => {
+                    let _ = message;
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                Err(ExecError::GuestUnreachable(message)) => {
+                    return Err(ApiError::new(ErrorCode::SysembleGuestUnreachable, message))
+                }
+                Err(error) => return Err(ApiError::internal(error.to_string())),
+            }
+        }
+    }
+
+    /// Confirm a record that claims `ready` still has a live helper. A status
+    /// timeout is *not* evidence of exit: the process may be busy. Only a real
+    /// child exit, a boot-id mismatch, or a closed control channel is "Gone".
+    fn helper_liveness(&self, name: &str) -> HelperLiveness {
+        let record = match self.records().get(name).cloned() {
+            Some(record) => record,
+            None => return HelperLiveness::Gone("workspace record is missing".to_string()),
+        };
+        let expected_boot = record
+            .helper
+            .as_ref()
+            .map(|helper| helper.boot_id.clone())
+            .unwrap_or_default();
+        if expected_boot.is_empty() {
+            return HelperLiveness::Gone("workspace has no helper identity".to_string());
+        }
+        let state = self.paths(name).read_state();
+        if !state.boot_id.is_empty() && state.boot_id != expected_boot {
+            return HelperLiveness::Gone("state.json boot_id no longer matches".to_string());
+        }
+        let mut helpers = self.helpers.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(helper) = helpers.get_mut(name) else {
+            let alive = record.helper.as_ref().is_some_and(|identity| {
+                sysemble_env::alive(identity.pid)
+                    && sysemble_env::command_line(identity.pid)
+                        .is_some_and(|line| line.contains(name))
+            });
+            return if alive {
+                HelperLiveness::Unresponsive(
+                    "helper process is alive but its control channel is not attached yet"
+                        .to_string(),
+                )
+            } else {
+                HelperLiveness::Gone("helper process is not attached and is not alive".to_string())
+            };
+        };
+        if !helper.is_running() {
+            return HelperLiveness::Gone("helper process exited".to_string());
+        }
+        if helper.boot_id != expected_boot {
+            return HelperLiveness::Gone("helper boot_id no longer matches".to_string());
+        }
+        match helper.send("status", Duration::from_secs(2)) {
+            Ok(reply) if reply.state == "running" => HelperLiveness::Alive,
+            Ok(reply) => HelperLiveness::Gone(format!("helper reported state `{}`", reply.state)),
+            Err(HelperError::Timeout(_)) => HelperLiveness::Unresponsive(
+                "no status reply within 2 seconds; retry may succeed".to_string(),
+            ),
+            Err(error) => {
+                if !helper.is_running() {
+                    HelperLiveness::Gone(format!("helper process exited: {error}"))
+                } else {
+                    HelperLiveness::Unresponsive(error.to_string())
+                }
+            }
+        }
+    }
+
+    fn discard_helper(&self, name: &str) {
+        if let Some(mut helper) = self
+            .helpers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(name)
+        {
+            let _ = helper.stop(self.config.helper_shutdown_timeout);
+        }
+    }
+
+    fn ensure_image_matches(
+        &self,
+        existing: &WorkspaceRecord,
+        spec: &UpSpec,
+    ) -> Result<(), ApiError> {
+        let old = existing.image.disk_sha256.as_str();
+        if old.is_empty() || spec.disk_sha256.is_empty() || old == spec.disk_sha256 {
+            return Ok(());
+        }
+        Err(ApiError::invalid(format!(
+            "workspace `{}` was created from base image `{}` with disk sha256 `{old}`, but the current image `{}` resolves to disk sha256 `{}`. Use `sysemble env reset {}` to rebuild the workspace disk from the current image, or `sysemble env rm {}` to remove it.",
+            spec.name, existing.image.reference, spec.image_reference, spec.disk_sha256, spec.name, spec.name
+        )))
+    }
+
+    fn resolve_up(
+        &self,
+        params: &EnvUpParams,
+        session: &str,
+        cwd: &str,
+    ) -> Result<UpSpec, ApiError> {
+        let name = params.name.clone();
+        let mut repo = params.repo.clone().map(PathBuf::from);
+        let mut file_cpus = None;
+        let mut file_memory_mb = None;
+        let mut image_override = None;
+        let mut warnings = Vec::new();
+        if let Some(file) = &params.file {
+            let path = PathBuf::from(file);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                PathBuf::from(cwd).join(path)
+            };
+            let loaded = sysemble_env::load_and_validate(&path)
+                .map_err(|error| ApiError::invalid(format!("cannot read env.yaml: {error}")))?;
+            if loaded.has_errors() {
+                return Err(ApiError::invalid(format!(
+                    "env.yaml has errors: {}",
+                    sysemble_env::render_diagnostics(&loaded.diagnostics)
+                )));
+            }
+            warnings.extend(loaded.warnings());
+            // K14: the name is derived from repo (or client.cwd), not env.yaml.
+            if repo.is_none() {
+                repo = Some(loaded.repo_path());
+            }
+            file_cpus = Some(loaded.file.resources.cpus);
+            file_memory_mb = Some(u64::from(loaded.file.resources.memory_mb));
+            image_override = loaded.file.image.clone();
+        }
+        let repo_path = repo.unwrap_or_else(|| PathBuf::from(cwd));
+        let cpus = params.cpus.or(file_cpus).unwrap_or(4);
+        let memory_mb = params.memory_mb.or(file_memory_mb).unwrap_or(4096);
+        let repo_mode = params.repo_mode.unwrap_or(RepoMode::Rw);
+        let network = params.network.unwrap_or(NetworkMode::On);
+        let name = match name {
+            Some(name) => name,
+            None => resolve_name(None, &repo_path),
+        };
+        if !sysemble_api::is_env_name(&name) {
+            return Err(ApiError::invalid(format!(
+                "workspace name `{name}` does not match ^[a-z][a-z0-9-]{{0,31}}$"
+            )));
+        }
+        let image = match image_override {
+            Some(image) if is_image_path(&image) => {
+                let directory = PathBuf::from(&image);
+                let directory = if directory.is_absolute() {
+                    directory
+                } else {
+                    PathBuf::from(cwd).join(directory)
+                };
+                load_image_dir(&directory, ImageSource::EnvDir, None)
+                    .map_err(|error| ApiError::invalid(error.to_string()))?
+            }
+            Some(image) => self.resolve_image(Some(&image))?,
+            None => self.resolve_image(None)?,
+        };
+        if !image
+            .manifest
+            .dev
+            .as_ref()
+            .is_some_and(|dev| dev.supports_env())
+        {
+            return Err(ApiError::invalid(format!(
+                "image `{}` does not support the env runtime mode",
+                image.reference
+            )));
+        }
+        let ssh = image.manifest.dev.as_ref().and_then(|dev| dev.ssh.clone());
+        Ok(UpSpec {
+            name,
+            cpus,
+            memory_mb,
+            repo: if repo_mode == RepoMode::None {
+                None
+            } else {
+                Some(repo_path)
+            },
+            repo_mode,
+            network,
+            image_reference: image.reference.clone(),
+            image_dir: image.dir.clone(),
+            base_ref: image.manifest.image_ref.clone(),
+            disk_sha256: image
+                .manifest
+                .disk
+                .as_ref()
+                .map(|disk| disk.sha256.clone())
+                .unwrap_or_default(),
+            ssh_user: ssh
+                .as_ref()
+                .map(|ssh| ssh.user.clone())
+                .filter(|user| !user.is_empty())
+                .unwrap_or_else(|| "dev".to_string()),
+            ssh_port: ssh
+                .as_ref()
+                .map(|ssh| ssh.port)
+                .filter(|port| *port != 0)
+                .unwrap_or(22),
+            session: session.to_string(),
+            warnings,
+            allow_host_key_change: false,
+        })
+    }
+
+    fn record_for(&self, spec: &UpSpec) -> WorkspaceRecord {
+        WorkspaceRecord {
+            name: spec.name.clone(),
+            id: String::new(),
+            state: "ready".to_string(),
+            address: None,
+            mac: String::new(),
+            cpus: spec.cpus,
+            memory_mb: spec.memory_mb,
+            repo: RepoConfig {
+                host: spec
+                    .repo
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+                guest: "/work".to_string(),
+                mode: match spec.repo_mode {
+                    RepoMode::Rw => "rw",
+                    RepoMode::Ro => "ro",
+                    RepoMode::None => "none",
+                }
+                .to_string(),
+            },
+            network: match spec.network {
+                NetworkMode::On => "on",
+                NetworkMode::Off => "off",
+            }
+            .to_string(),
+            credentials: "none".to_string(),
+            session: spec.session.clone(),
+            created_at: String::new(),
+            image: ImageRecord {
+                reference: spec.image_reference.clone(),
+                dir: spec.image_dir.display().to_string(),
+                base_ref: spec.base_ref.clone(),
+                disk_sha256: spec.disk_sha256.clone(),
+            },
+            ssh: SshRecord {
+                user: spec.ssh_user.clone(),
+                port: spec.ssh_port,
+                key: String::new(),
+                known_hosts: String::new(),
+                command: String::new(),
+            },
+            helper: None,
+            host_public_key: None,
+            head: None,
+            checkpoint_seq: 0,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn run_up(
+        &self,
+        spec: UpSpec,
+        job: Option<&crate::jobs::HostJobContext>,
+    ) -> Result<Value, ApiError> {
+        let paths = self.paths(&spec.name);
+        paths.ensure().map_err(|error| {
+            ApiError::internal(format!("cannot create workspace directory: {error}"))
+        })?;
+        let existing = paths.read_record();
+        if let Some(existing) = &existing {
+            if existing.state != "ready" {
+                self.ensure_image_matches(existing, &spec)?;
+            }
+            if existing.state == "ready" {
+                let candidate = self.record_for(&spec);
+                let diff = existing.config_diff(&candidate);
+                if !diff.is_empty() {
+                    return Err(ApiError::invalid(format!(
+                        "workspace `{}` is already running with a different configuration: {}",
+                        spec.name,
+                        diff.join("; ")
+                    )));
+                }
+                match self.helper_liveness(&spec.name) {
+                    HelperLiveness::Alive => {
+                        if existing.image.disk_sha256.is_empty() && !spec.disk_sha256.is_empty() {
+                            let mut updated = existing.clone();
+                            updated.image.reference = spec.image_reference.clone();
+                            updated.image.dir = spec.image_dir.display().to_string();
+                            updated.image.base_ref = spec.base_ref.clone();
+                            updated.image.disk_sha256 = spec.disk_sha256.clone();
+                            let _ = write_record(&paths, &updated);
+                            self.records().insert(spec.name.clone(), updated.clone());
+                        }
+                        let mut status =
+                            serde_json::to_value(self.status_of(existing)).unwrap_or(Value::Null);
+                        if let Some(object) = status.as_object_mut() {
+                            object.insert("state".to_string(), json!("ready"));
+                        }
+                        return Ok(status);
+                    }
+                    HelperLiveness::Unresponsive(message) => {
+                        return Err(ApiError::new(
+                            ErrorCode::SysembleBusy,
+                            format!(
+                                "workspace `{}` helper is temporarily unresponsive: {message}",
+                                spec.name
+                            ),
+                        )
+                        .with_next("retry shortly; the workspace state was not changed"));
+                    }
+                    HelperLiveness::Gone(_) => {
+                        self.ensure_image_matches(existing, &spec)?;
+                    }
+                }
+                // The record says ready but the helper is gone.
+                self.discard_helper(&spec.name);
+                let mut stopped = existing.clone();
+                stopped.state = "stopped".to_string();
+                stopped.helper = None;
+                let _ = write_record(&paths, &stopped);
+                self.records().insert(spec.name.clone(), stopped);
+            }
+        }
+        let created_at = existing
+            .as_ref()
+            .map(|record| record.created_at.clone())
+            .unwrap_or_else(now_timestamp);
+        let id = existing
+            .as_ref()
+            .map(|record| record.id.clone())
+            .unwrap_or_else(|| short_id(&spec.name, &created_at));
+        let mac = existing
+            .as_ref()
+            .map(|record| record.mac.clone())
+            .filter(|mac| !mac.is_empty())
+            .unwrap_or_else(|| mac_for(&spec.name, &created_at));
+        let mut record = self.record_for(&spec);
+        record.id = id.clone();
+        record.created_at = created_at;
+        record.mac = mac;
+        record.warnings = spec.warnings.clone();
+        if let Some(existing) = &existing {
+            record.head = existing.head.clone();
+            record.checkpoint_seq = existing.checkpoint_seq;
+        }
+        record.state = "creating".to_string();
+        write_record(&paths, &record)
+            .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
+        self.records().insert(spec.name.clone(), record.clone());
+        if !paths.ownership_json().exists() {
+            paths
+                .write_ownership(&OwnershipRecord {
+                    owner: "agent".to_string(),
+                    since: now_timestamp(),
+                    session: spec.session.clone(),
+                })
+                .map_err(|error| {
+                    ApiError::internal(format!("cannot write ownership.json: {error}"))
+                })?;
+        }
+        if let Some(job) = job {
+            job.progress("resolving address")?;
+        }
+        let address = {
+            let leases = self.leases.lock().unwrap_or_else(|p| p.into_inner());
+            leases.allocate(&spec.name, self.config.probe.as_ref())?
+        };
+        record.address = Some(address.to_string());
+        record.state = "starting".to_string();
+        write_record(&paths, &record)
+            .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
+        self.records().insert(spec.name.clone(), record.clone());
+
+        let cleanup = |error: ApiError| {
+            // K16/M1-15 §4.6: a failed creation keeps its lease for this name
+            // so the visible failed record can be retried without moving.
+            if let Some(mut helper) = self
+                .helpers
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&spec.name)
+            {
+                let _ = helper.stop(self.config.helper_shutdown_timeout);
+            }
+            if let Some(record) = self.records().get(&spec.name).cloned() {
+                crate::exec::ssh::remove_control_socket(&self.access(&record));
+            }
+            let mut failed = self
+                .records()
+                .get(&spec.name)
+                .cloned()
+                .unwrap_or_else(|| self.record_for(&spec));
+            failed.state = "failed".to_string();
+            if !failed
+                .warnings
+                .iter()
+                .any(|warning| warning == &error.message)
+            {
+                failed.warnings.push(error.message.clone());
+            }
+            let _ = write_record(&paths, &failed);
+            self.records().insert(spec.name.clone(), failed);
+            error
+        };
+
+        let key = match self
+            .config
+            .keys
+            .ensure(&paths.dir, &paths.ssh(), &spec.name)
+        {
+            Ok(key) => key,
+            Err(error) => return Err(cleanup(ApiError::internal(error))),
+        };
+        record.ssh.key = key.private.display().to_string();
+        record.ssh.known_hosts = paths.ssh().join("known_hosts").display().to_string();
+        record.ssh.command = format!(
+            "ssh -i {} -p {} {}@{}",
+            key.private.display(),
+            spec.ssh_port,
+            spec.ssh_user,
+            address
+        );
+        if let Err(error) = self.write_control_inputs(&paths, &record, &key, address) {
+            return Err(cleanup(error));
+        }
+        let helper_spec = HelperSpec {
+            program: self.config.helper_program.clone(),
+            image_dir: spec.image_dir.clone(),
+            state_dir: paths.dir.clone(),
+            control_dir: paths.control(),
+            name: spec.name.clone(),
+            cpus: spec.cpus,
+            memory_mb: spec.memory_mb,
+            mac: record.mac.clone(),
+            repo: spec.repo.clone(),
+            repo_ro: spec.repo_mode == RepoMode::Ro,
+            mode: None,
+            extra_disk: None,
+            egress_off: spec.network == NetworkMode::Off,
+            shutdown_timeout: self.config.helper_shutdown_timeout,
+            log_path: paths.helper_log(),
+        };
+        if job.is_some_and(|job| job.cancelled()) {
+            return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
+        }
+        if let Some(job) = job {
+            job.progress("starting helper")?;
+        }
+        let mut helper = match Helper::launch(&helper_spec) {
+            Ok(helper) => helper,
+            Err(error) => return Err(cleanup(ApiError::internal(error.to_string()))),
+        };
+        let ready = match helper.wait_ready(self.config.ready_timeout) {
+            Ok(ready) => ready,
+            Err(error) => {
+                let _ = helper.stop(self.config.helper_shutdown_timeout);
+                return Err(cleanup(ApiError::new(
+                    ErrorCode::SysembleGuestUnreachable,
+                    error.to_string(),
+                )));
+            }
+        };
+        if job.is_some_and(|job| job.cancelled()) {
+            let _ = helper.stop(self.config.helper_shutdown_timeout);
+            return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
+        }
+        let guest_ip = if ready.guest_ip.is_empty() {
+            read_trimmed(&paths.control().join("ip.txt"))
+        } else {
+            ready.guest_ip.clone()
+        };
+        if guest_ip != address.to_string() {
+            let _ = helper.stop(self.config.helper_shutdown_timeout);
+            return Err(cleanup(ApiError::new(
+                ErrorCode::SysembleGuestUnreachable,
+                format!("guest reported address `{guest_ip}` but the lease is {address}"),
+            )));
+        }
+        if let Some(job) = job {
+            job.progress("checking host key")?;
+        }
+        let host_key = match read_trimmed(&paths.control().join("host_ed25519.pub")) {
+            key if key.starts_with("ssh-ed25519 ") => key,
+            _ => {
+                let _ = helper.stop(self.config.helper_shutdown_timeout);
+                return Err(cleanup(ApiError::new(
+                    ErrorCode::SysembleGuestUnreachable,
+                    "guest host key is missing or malformed",
+                )));
+            }
+        };
+        if let Some(expected) = &record.host_public_key {
+            if expected != &host_key && !spec.allow_host_key_change {
+                let _ = helper.stop(self.config.helper_shutdown_timeout);
+                return Err(cleanup(ApiError::new(
+                    ErrorCode::SysembleGuestUnreachable,
+                    "guest host key does not match the key recorded for this workspace",
+                )));
+            }
+        }
+        if job.is_some_and(|job| job.cancelled()) {
+            let _ = helper.stop(self.config.helper_shutdown_timeout);
+            return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
+        }
+        record.host_public_key = Some(host_key.clone());
+        record.helper = Some(record::HelperIdentity {
+            pid: ready.pid,
+            boot_id: ready.boot_id.clone(),
+            started_at: ready.started_at.clone(),
+        });
+        record.ssh.known_hosts = paths.ssh().join("known_hosts").display().to_string();
+        let known_hosts = format!("{address} {host_key}\n");
+        if let Err(error) =
+            write_bytes_atomic(Path::new(&record.ssh.known_hosts), known_hosts.as_bytes())
+        {
+            let _ = helper.stop(self.config.helper_shutdown_timeout);
+            return Err(cleanup(ApiError::internal(format!(
+                "cannot write known_hosts: {error}"
+            ))));
+        }
+        let access = self.access(&record);
+        if job.is_some_and(|job| job.cancelled()) {
+            let _ = helper.stop(self.config.helper_shutdown_timeout);
+            return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
+        }
+        if let Some(job) = job {
+            job.progress("connecting")?;
+        }
+        if let Err(error) = self.connect_with_retry(&access, job) {
+            let _ = helper.stop(self.config.helper_shutdown_timeout);
+            return Err(cleanup(ApiError::new(
+                error.code,
+                format!(
+                    "cannot establish the SSH master connection: {}",
+                    error.message
+                ),
+            )));
+        }
+        let _ = self.config.executor.sync_clock(&access);
+        record.state = "ready".to_string();
+        // Make the in-memory handle and the ready record visible together:
+        // status/list must never observe ready-before-handle.
+        let mut helpers = self.helpers.lock().unwrap_or_else(|p| p.into_inner());
+        helpers.insert(spec.name.clone(), helper);
+        let written = write_record(&paths, &record);
+        if written.is_err() {
+            if let Some(mut helper) = helpers.remove(&spec.name) {
+                let _ = helper.stop(self.config.helper_shutdown_timeout);
+            }
+            drop(helpers);
+            written.map_err(|error| {
+                ApiError::internal(format!("cannot write workspace.json: {error}"))
+            })?
+        } else {
+            drop(helpers);
+        }
+        self.records().insert(spec.name.clone(), record.clone());
+        serde_json::to_value(self.status_of(&record))
+            .map_err(|error| ApiError::internal(format!("cannot encode status: {error}")))
+    }
+
+    fn write_control_inputs(
+        &self,
+        paths: &WorkspacePaths,
+        record: &WorkspaceRecord,
+        key: &WorkspaceKey,
+        address: Ipv4Addr,
+    ) -> Result<(), ApiError> {
+        let control = paths.control();
+        for marker in ["ready", "failed", "ip.txt", "host_ed25519.pub"] {
+            let _ = fs::remove_file(control.join(marker));
+        }
+        write_bytes_atomic(
+            &control.join("authorized_keys"),
+            format!("{}\n", key.public_text).as_bytes(),
+        )
+        .map_err(|error| ApiError::internal(format!("cannot write authorized_keys: {error}")))?;
+        let uid_gid = format!(
+            "{}:{}:{}\n",
+            sysemble_env::uid(),
+            sysemble_env::gid(),
+            record.ssh.user
+        );
+        write_bytes_atomic(&control.join("uid_gid"), uid_gid.as_bytes())
+            .map_err(|error| ApiError::internal(format!("cannot write uid_gid: {error}")))?;
+        let network = self.config.network;
+        write_bytes_atomic(&control.join("net"), network.net_line(address).as_bytes())
+            .map_err(|error| ApiError::internal(format!("cannot write net: {error}")))?;
+        Ok(())
+    }
+
+    fn access(&self, record: &WorkspaceRecord) -> WorkspaceAccess {
+        WorkspaceAccess {
+            name: record.name.clone(),
+            address: record.address.clone().unwrap_or_default(),
+            user: record.ssh.user.clone(),
+            port: record.ssh.port,
+            key: PathBuf::from(&record.ssh.key),
+            known_hosts: PathBuf::from(&record.ssh.known_hosts),
+            control_dir: self.paths(&record.name).control(),
+            logs_dir: self.paths(&record.name).logs(),
+        }
+    }
+
+    fn ready_access(&self, name: &str) -> Result<(WorkspaceRecord, WorkspaceAccess), ApiError> {
+        // A command that will change/observe the guest must not proceed while
+        // the helper control channel is temporarily unresponsive.
+        self.observe_helper(name)?;
+        let record = self.records().get(name).cloned().ok_or_else(|| {
+            ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
+        })?;
+        if record.state != "ready" {
+            return Err(ApiError::new(
+                ErrorCode::SysembleBusy,
+                format!("workspace `{name}` is not ready (state {})", record.state),
+            )
+            .with_next("start or restore the workspace, then retry"));
+        }
+        let control_key = read_trimmed(&self.paths(name).control().join("host_ed25519.pub"));
+        let expected = record.host_public_key.clone().unwrap_or_default();
+        if control_key.is_empty() || (!expected.is_empty() && control_key != expected) {
+            return Err(ApiError::new(
+                ErrorCode::SysembleGuestUnreachable,
+                "guest host key is missing or does not match the recorded key",
+            ));
+        }
+        Ok((record.clone(), self.access(&record)))
+    }
+
+    // ---- exec / run / inspect ---------------------------------------------
+
+    /// Atomically re-check ownership and take a shared command slot. This
+    /// closes the window between the dispatch control hook and the handler.
+    fn admit_shared(&self, name: &str, kind: &str, actor: Actor) -> Result<Reservation, ApiError> {
+        let _guard = self
+            .ownership_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if matches!(actor, Actor::Agent) {
+            let owner = self.paths(name).read_ownership().owner();
+            if matches!(owner, Owner::User | Owner::AgentToUser) {
+                return Err(ApiError::new(
+                    ErrorCode::SysembleUserInControl,
+                    format!("workspace `{name}` is controlled by the user"),
+                )
+                .with_next(format!(
+                    "the user controls `{name}`. Do not retry or work around it; wait until the user hands control back."
+                )));
+            }
+        }
+        self.locks
+            .try_shared(name, kind)
+            .map_err(|error| self.annotate_busy(name, error))
+    }
+
+    pub fn exec(
+        &self,
+        params: &EnvExecParams,
+        session: &str,
+        actor: Actor,
+        events: &EventSink,
+    ) -> Result<EnvExecResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        if params.detach {
+            return self.detach_exec(&name, params, actor);
+        }
+        let _reservation = self.admit_shared(&name, "env.exec", actor)?;
+        let (record, access) = self.ready_access(&name)?;
+        let request = ExecRequest {
+            argv: params.argv.clone(),
+            env: params.env_vars.clone(),
+            timeout: params.timeout_s.map(Duration::from_secs),
+        };
+        self.awake.enter().map_err(ApiError::internal)?;
+        let result = self.config.executor.exec(&access, &request, events);
+        self.awake.leave();
+        let _ = record;
+        match result {
+            Ok(result) => Ok(EnvExecResult {
+                exit_code: Some(result.exit_code),
+                duration_ms: result.duration_ms,
+                job: None,
+            }),
+            Err(ExecError::Timeout) => Err(ApiError::new(
+                ErrorCode::SysembleTimeout,
+                "command timed out",
+            )),
+            Err(ExecError::Cancelled) => Err(ApiError::internal("client disconnected")),
+            Err(ExecError::GuestUnreachable(message)) => {
+                Err(ApiError::new(ErrorCode::SysembleGuestUnreachable, message))
+            }
+            Err(ExecError::Failed(message)) => Err(ApiError::internal(message)),
+        }
+    }
+
+    fn detach_exec(
+        &self,
+        name: &str,
+        params: &EnvExecParams,
+        actor: Actor,
+    ) -> Result<EnvExecResult, ApiError> {
+        let _reservation = self.admit_shared(name, "env.exec --detach", actor)?;
+        let (record, _access) = self.ready_access(name)?;
+        let _ = record;
+        let job = self.jobs.start_guest_job(
+            name,
+            &params.argv,
+            &params.env_vars,
+            &self.paths(name).logs(),
+            self.config.executor.as_ref(),
+            self.access(&self.records()[name]),
+        )?;
+        Ok(EnvExecResult {
+            exit_code: None,
+            duration_ms: 0,
+            job: Some(job),
+        })
+    }
+
+    pub fn run(
+        &self,
+        params: &EnvRunParams,
+        session: &str,
+        actor: Actor,
+        events: &EventSink,
+    ) -> Result<EnvRunResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let _reservation = self.admit_shared(&name, "env.run", actor)?;
+        let (record, access) = self.ready_access(&name)?;
+        let steps = split_steps(&params.script).map_err(ApiError::invalid)?;
+        if steps.is_empty() {
+            return Ok(EnvRunResult {
+                steps: Vec::new(),
+                failed: false,
+            });
+        }
+        self.awake.enter().map_err(ApiError::internal)?;
+        static RUN_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let subdir = format!(
+            "run-{}-{}",
+            std::process::id(),
+            RUN_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        );
+        let results = self
+            .config
+            .executor
+            .run_steps(&access, &steps, &subdir, events);
+        self.awake.leave();
+        let _ = record;
+        let results = results.map_err(exec_error)?;
+        let failed = results.iter().any(|step| step.exit_code != 0);
+        Ok(EnvRunResult {
+            steps: results
+                .into_iter()
+                .map(
+                    |StepResult {
+                         name,
+                         exit_code,
+                         duration_ms,
+                         stdout,
+                         stderr,
+                         stdout_raw,
+                         stderr_raw,
+                         stdout_dropped_bytes,
+                         stderr_dropped_bytes,
+                     }| RunStep {
+                        stdout_b64: std::str::from_utf8(&stdout_raw)
+                            .is_err()
+                            .then(|| sysemble_api::base64_encode(&stdout_raw)),
+                        stderr_b64: std::str::from_utf8(&stderr_raw)
+                            .is_err()
+                            .then(|| sysemble_api::base64_encode(&stderr_raw)),
+                        name,
+                        exit_code,
+                        duration_ms,
+                        stdout,
+                        stderr,
+                        stdout_dropped_bytes,
+                        stderr_dropped_bytes,
+                    },
+                )
+                .collect(),
+            failed,
+        })
+    }
+
+    pub fn inspect(
+        &self,
+        params: &EnvInspectParams,
+        session: &str,
+        actor: Actor,
+        events: &EventSink,
+    ) -> Result<EnvInspectResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let _reservation = self.admit_shared(&name, "env.inspect", actor)?;
+        let (_, access) = self.ready_access(&name)?;
+        let script = crate::inspect::COLLECTOR;
+        let output = self
+            .config
+            .executor
+            .inspect(&access, script, events)
+            .map_err(exec_error)?;
+        crate::inspect::parse(&output)
+    }
+
+    // ---- checkpoints, restore, reset ---------------------------------------
+
+    fn trace(&self, stage: &str) {
+        if let Some(trace) = &self.config.checkpoint_trace {
+            trace
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(stage.to_string());
+        }
+    }
+
+    /// K15/K14 guest tool lookup. Returns `None` when every location is
+    /// missing; the caller decides how to report the missing tool.
+    pub fn guest_tool_path(&self) -> Option<PathBuf> {
+        let mut candidates = Vec::new();
+        if let Some(tool) = &self.config.guest_tool {
+            candidates.push(tool.clone());
+        }
+        if let Some(tool) = std::env::var_os("SYSEMBLE_GUEST_TOOL") {
+            candidates.push(PathBuf::from(tool));
+        }
+        if let Ok(executable) = std::env::current_exe() {
+            candidates.push(
+                executable
+                    .parent()
+                    .unwrap_or(Path::new("."))
+                    .join("../Resources/sysemble-guest"),
+            );
+        }
+        candidates.push(
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join("target/guest/aarch64/sysemble-guest"),
+        );
+        candidates.into_iter().find(|candidate| candidate.is_file())
+    }
+
+    fn guest_tool(&self) -> Result<PathBuf, ApiError> {
+        if let Some(tool) = self.guest_tool_path() {
+            return Ok(tool);
+        }
+        let configured = self
+            .config
+            .guest_tool
+            .as_ref()
+            .map(|path| format!("configured path `{}`; ", path.display()))
+            .unwrap_or_default();
+        Err(ApiError::internal(format!(
+            "sysemble-guest not found ({configured}looked for $SYSEMBLE_GUEST_TOOL, the app resources, and target/guest/aarch64/sysemble-guest); build it with tools/build-guest.sh"
+        )))
+    }
+
+    fn ensure_guest_tool(&self, access: &WorkspaceAccess) -> Result<(), ApiError> {
+        let tool = self.guest_tool()?;
+        self.config
+            .executor
+            .deliver_tool(access, &tool, checkpoint::GUEST_TOOL)
+            .map_err(|error| {
+                ApiError::new(
+                    ErrorCode::SysembleGuestUnreachable,
+                    format!("cannot deliver sysemble-guest: {error}"),
+                )
+            })?;
+        Ok(())
+    }
+
+    fn checkpoint_paths(&self, name: &str) -> PathBuf {
+        self.paths(name).dir.join("checkpoints")
+    }
+
+    pub fn checkpoints(
+        &self,
+        params: &EnvCheckpointsParams,
+        session: &str,
+    ) -> Result<EnvCheckpointsResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let record = self.records().get(&name).cloned().ok_or_else(|| {
+            ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
+        })?;
+        let directory = self.checkpoint_paths(&name);
+        let mut checkpoints = Vec::new();
+        if let Ok(entries) = fs::read_dir(&directory) {
+            for entry in entries.flatten() {
+                let meta_path = entry.path().join("meta.json");
+                let Ok(bytes) = fs::read(&meta_path) else {
+                    continue;
+                };
+                let Ok(meta) = serde_json::from_slice::<checkpoint::CheckpointMeta>(&bytes) else {
+                    continue;
+                };
+                let disk = entry.path().join("disk.img");
+                let disk_bytes = fs::metadata(&disk)
+                    .map(|metadata| {
+                        use std::os::unix::fs::MetadataExt;
+                        metadata.blocks() * 512
+                    })
+                    .unwrap_or(0);
+                checkpoints.push(CheckpointInfo {
+                    id: meta.id.clone(),
+                    label: meta.label,
+                    parent: meta.parent,
+                    created_at: meta.created_at,
+                    head: record.head.as_deref() == Some(meta.id.as_str()),
+                    disk_bytes,
+                });
+            }
+        }
+        checkpoints.sort_by_key(|info| checkpoint::checkpoint_number(&info.id));
+        Ok(EnvCheckpointsResult { checkpoints })
+    }
+
+    pub fn checkpoint(
+        &self,
+        params: &EnvCheckpointParams,
+        session: &str,
+    ) -> Result<EnvCheckpointResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let _reservation =
+            self.reserve_workspace_kind(&name, Duration::from_secs(3), "env.checkpoint")?;
+        let mut record = self.records().get(&name).cloned().ok_or_else(|| {
+            ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
+        })?;
+        let paths = self.paths(&name);
+        let running = record.state == "ready";
+        let id = format!("c{}", record.checkpoint_seq.saturating_add(1));
+        let directory = self.checkpoint_paths(&name);
+        fs::create_dir_all(&directory).map_err(|error| {
+            ApiError::internal(format!("cannot create checkpoints directory: {error}"))
+        })?;
+        static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let temp = directory.join(format!(
+            ".tmp-{id}-{}-{}",
+            std::process::id(),
+            TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        if temp.exists() {
+            let _ = fs::remove_dir_all(&temp);
+        }
+        fs::create_dir_all(&temp).map_err(|error| {
+            ApiError::internal(format!("cannot create checkpoint temp directory: {error}"))
+        })?;
+        let parent = record.head.clone();
+        let started = Instant::now();
+        self.trace("start");
+        let mut freeze_ms = 0u64;
+        let mut pause_ms = 0u64;
+        let mut clone_ms = 0u64;
+        let mut thaw_ms = 0u64;
+        let mut freeze: Option<Box<dyn FreezeSession>> = None;
+        let mut paused = false;
+        let access = self.access(&record);
+        let outcome: Result<(), ApiError> = (|| {
+            if running {
+                let freeze_started = Instant::now();
+                self.ensure_guest_tool(&access)?;
+                let mut session = self
+                    .config
+                    .executor
+                    .start_freeze(&access, checkpoint::GUEST_TOOL, 3000)
+                    .map_err(|error| {
+                        ApiError::new(
+                            ErrorCode::SysembleGuestUnreachable,
+                            format!("cannot start the freeze tool: {error}"),
+                        )
+                    })?;
+                session
+                    .wait_frozen(self.config.freeze_timeout)
+                    .map_err(|error| match error {
+                        ExecError::Timeout => ApiError::new(
+                            ErrorCode::SysembleTimeout,
+                            format!(
+                                "freeze tool did not print `frozen` within {:?}",
+                                self.config.freeze_timeout
+                            ),
+                        ),
+                        other => ApiError::new(
+                            ErrorCode::SysembleGuestUnreachable,
+                            format!("freeze tool failed: {other}"),
+                        ),
+                    })?;
+                freeze = Some(session);
+                freeze_ms = freeze_started.elapsed().as_millis() as u64;
+                self.trace("freeze");
+                let pause_started = Instant::now();
+                self.helper_command(&name, "pause").map_err(|error| {
+                    ApiError::new(
+                        ErrorCode::SysembleGuestUnreachable,
+                        format!("helper pause failed: {error}"),
+                    )
+                })?;
+                paused = true;
+                pause_ms = pause_started.elapsed().as_millis() as u64;
+                self.trace("pause");
+            }
+            if self.config.fail_checkpoint_clone {
+                return Err(ApiError::internal(
+                    "checkpoint clone failed (injected test failure)",
+                ));
+            }
+            let clone_started = Instant::now();
+            checkpoint::clone_disk(&paths.helper_disk(), &temp.join("disk.img")).map_err(
+                |error| {
+                    ApiError::internal(format!(
+                        "checkpoint clone failed from {}: {error}",
+                        paths.helper_disk().display()
+                    ))
+                },
+            )?;
+            clone_ms = clone_started.elapsed().as_millis() as u64;
+            self.trace("clone");
+            if self.config.fail_checkpoint_meta {
+                return Err(ApiError::internal(
+                    "checkpoint meta.json write failed (injected test failure)",
+                ));
+            }
+            let meta = checkpoint::CheckpointMeta {
+                id: id.clone(),
+                label: params.label.clone(),
+                parent: record.head.clone(),
+                created_at: now_timestamp(),
+                base: BaseImageRef {
+                    image_ref: record.image.base_ref.clone(),
+                    disk_sha256: record.image.disk_sha256.clone(),
+                },
+                clean: true,
+                ms: checkpoint::CheckpointMs {
+                    freeze: freeze_ms,
+                    pause: pause_ms,
+                    clone: clone_ms,
+                    thaw: thaw_ms,
+                    total: started.elapsed().as_millis() as u64,
+                },
+            };
+            write_json_atomic(&temp.join("meta.json"), &meta).map_err(|error| {
+                ApiError::internal(format!("cannot write checkpoint meta.json: {error}"))
+            })?;
+            self.trace("meta");
+            if running {
+                self.helper_command(&name, "resume").map_err(|error| {
+                    ApiError::new(
+                        ErrorCode::SysembleGuestUnreachable,
+                        format!("helper resume failed: {error}"),
+                    )
+                })?;
+                paused = false;
+                self.trace("resume");
+                if let Some(mut session) = freeze.take() {
+                    let thaw_started = Instant::now();
+                    session.finish_thaw().map_err(|error| {
+                        ApiError::new(
+                            ErrorCode::SysembleGuestUnreachable,
+                            format!("freeze tool did not thaw cleanly: {error}"),
+                        )
+                    })?;
+                    thaw_ms = thaw_started.elapsed().as_millis() as u64;
+                }
+                self.trace("close-stdin");
+                self.config.executor.sync_clock(&access).map_err(|error| {
+                    ApiError::new(
+                        ErrorCode::SysembleGuestUnreachable,
+                        format!("clock sync after checkpoint failed: {error}"),
+                    )
+                })?;
+                self.trace("sync-clock");
+            }
+            let total = started.elapsed().as_millis() as u64;
+            let mut meta = meta;
+            meta.ms.thaw = thaw_ms;
+            meta.ms.total = total;
+            write_json_atomic(&temp.join("meta.json"), &meta).map_err(|error| {
+                ApiError::internal(format!("cannot update checkpoint meta.json: {error}"))
+            })?;
+            Ok(())
+        })();
+
+        if let Err(error) = outcome {
+            if paused {
+                let _ = self.helper_command(&name, "resume");
+            }
+            if let Some(mut session) = freeze.take() {
+                session.close_stdin();
+            }
+            let _ = fs::remove_dir_all(&temp);
+            record.state = if running {
+                "ready".to_string()
+            } else {
+                "stopped".to_string()
+            };
+            record.helper = if running { record.helper.clone() } else { None };
+            let _ = write_record(&paths, &record);
+            self.records().insert(name.clone(), record);
+            return Err(ApiError::new(
+                error.code,
+                format!("checkpoint failed and was cleaned up: {}", error.message),
+            ));
+        }
+
+        let final_dir = directory.join(&id);
+        fs::rename(&temp, &final_dir).map_err(|error| {
+            let _ = fs::remove_dir_all(&temp);
+            ApiError::internal(format!(
+                "cannot publish checkpoint {}: {error}",
+                final_dir.display()
+            ))
+        })?;
+        record.head = Some(id.clone());
+        record.checkpoint_seq = record.checkpoint_seq.saturating_add(1);
+        record.state = if running {
+            "ready".to_string()
+        } else {
+            "stopped".to_string()
+        };
+        write_record(&paths, &record)
+            .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
+        self.records().insert(name.clone(), record.clone());
+        Ok(EnvCheckpointResult {
+            checkpoint: id,
+            duration_ms: started.elapsed().as_millis() as u64,
+            freeze_ms,
+            pause_ms,
+            clone_ms,
+            thaw_ms,
+            parent,
+        })
+    }
+
+    fn spec_from_record(
+        &self,
+        record: &WorkspaceRecord,
+        allow_host_key_change: bool,
+    ) -> Result<UpSpec, ApiError> {
+        let repo_mode = match record.repo.mode.as_str() {
+            "ro" => RepoMode::Ro,
+            "none" => RepoMode::None,
+            _ => RepoMode::Rw,
+        };
+        let network = if record.network == "off" {
+            NetworkMode::Off
+        } else {
+            NetworkMode::On
+        };
+        if record.image.dir.is_empty() {
+            return Err(ApiError::internal(
+                "workspace record has no image directory; cannot restart it",
+            ));
+        }
+        Ok(UpSpec {
+            name: record.name.clone(),
+            cpus: record.cpus,
+            memory_mb: record.memory_mb,
+            repo: if repo_mode == RepoMode::None {
+                None
+            } else {
+                Some(PathBuf::from(&record.repo.host))
+            },
+            repo_mode,
+            network,
+            image_reference: record.image.reference.clone(),
+            image_dir: PathBuf::from(&record.image.dir),
+            base_ref: record.image.base_ref.clone(),
+            disk_sha256: record.image.disk_sha256.clone(),
+            ssh_user: record.ssh.user.clone(),
+            ssh_port: record.ssh.port,
+            session: record.session.clone(),
+            warnings: Vec::new(),
+            allow_host_key_change,
+        })
+    }
+
+    pub fn restore(
+        &self,
+        params: &EnvRestoreParams,
+        session: &str,
+    ) -> Result<EnvRestoreResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        if checkpoint::checkpoint_number(&params.checkpoint).is_none() {
+            return Err(ApiError::invalid(format!(
+                "checkpoint id `{}` must be `c` followed by digits",
+                params.checkpoint
+            )));
+        }
+        let _reservation = self.try_exclusive(&name, "env.restore")?;
+        let mut record = self.records().get(&name).cloned().ok_or_else(|| {
+            ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
+        })?;
+        let paths = self.paths(&name);
+        let source = self
+            .checkpoint_paths(&name)
+            .join(&params.checkpoint)
+            .join("disk.img");
+        if !source.is_file() {
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("checkpoint `{}` does not exist", params.checkpoint),
+            ));
+        }
+        let resolved = self.resolve_image(Some(&record.image.reference))?;
+        let current_sha = resolved
+            .manifest
+            .disk
+            .as_ref()
+            .map(|disk| disk.sha256.clone())
+            .unwrap_or_default();
+        let spec = UpSpec {
+            name: name.clone(),
+            cpus: record.cpus,
+            memory_mb: record.memory_mb,
+            repo: Some(PathBuf::from(&record.repo.host)),
+            repo_mode: RepoMode::Rw,
+            network: NetworkMode::On,
+            image_reference: resolved.reference.clone(),
+            image_dir: resolved.dir.clone(),
+            base_ref: resolved.reference.clone(),
+            disk_sha256: current_sha,
+            ssh_user: record.ssh.user.clone(),
+            ssh_port: record.ssh.port,
+            session: record.session.clone(),
+            warnings: Vec::new(),
+            allow_host_key_change: true,
+        };
+        self.ensure_image_matches(&record, &spec)?;
+        let was_ready = record.state == "ready";
+        if was_ready || record.helper.is_some() {
+            self.stop_workspace(&name)?;
+        }
+        if self.config.fail_restore_clone {
+            return Err(ApiError::internal(
+                "restore clone failed (injected test failure); the original vm-disk.img is unchanged",
+            ));
+        }
+        let temp = paths.dir.join(format!(
+            ".vm-disk.restore-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        if let Err(error) = checkpoint::clone_disk(&source, &temp) {
+            let _ = fs::remove_file(&temp);
+            return Err(ApiError::internal(format!(
+                "cannot clone checkpoint disk: {error}; the original vm-disk.img is unchanged"
+            )));
+        }
+        if let Err(error) = fs::rename(&temp, paths.helper_disk()) {
+            let _ = fs::remove_file(&temp);
+            return Err(ApiError::internal(format!(
+                "cannot replace vm-disk.img: {error}; the original disk is unchanged"
+            )));
+        }
+        record.head = Some(params.checkpoint.clone());
+        record.host_public_key = None;
+        if was_ready {
+            let spec = self.spec_from_record(&record, true)?;
+            self.run_up(spec, None)?;
+            record = self.records().get(&name).cloned().unwrap_or(record);
+            record.head = Some(params.checkpoint.clone());
+            record.state = "ready".to_string();
+        } else {
+            record.state = "stopped".to_string();
+            record.helper = None;
+        }
+        write_record(&paths, &record)
+            .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
+        self.records().insert(name.clone(), record);
+        let _ = self.jobs.interrupt_env(&name, "restore");
+        Ok(EnvRestoreResult {
+            env: name,
+            checkpoint: params.checkpoint.clone(),
+            state: if was_ready {
+                EnvState::Ready
+            } else {
+                EnvState::Stopped
+            },
+            memory_preserved: false,
+            note: if was_ready {
+                "内存状态不保留，工位已重启。".to_string()
+            } else {
+                "内存状态不保留，工位原本已停止，只替换了磁盘。".to_string()
+            },
+        })
+    }
+
+    pub fn reset(
+        &self,
+        params: &EnvResetParams,
+        session: &str,
+    ) -> Result<EnvResetResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let _reservation = self.try_exclusive(&name, "env.reset")?;
+        let mut record = self.records().get(&name).cloned().ok_or_else(|| {
+            ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
+        })?;
+        let paths = self.paths(&name);
+        let resolved = self.resolve_image(Some(&record.image.reference))?;
+        record.image.reference = resolved.reference.clone();
+        record.image.dir = resolved.dir.display().to_string();
+        record.image.base_ref = resolved.reference.clone();
+        record.image.disk_sha256 = resolved
+            .disk_sha256()
+            .map(str::to_string)
+            .unwrap_or_else(|_| record.image.disk_sha256.clone());
+        let resolved = self.resolve_image(Some(&record.image.reference))?;
+        let current_sha = resolved
+            .manifest
+            .disk
+            .as_ref()
+            .map(|disk| disk.sha256.clone())
+            .unwrap_or_default();
+        let spec = UpSpec {
+            name: name.clone(),
+            cpus: record.cpus,
+            memory_mb: record.memory_mb,
+            repo: Some(PathBuf::from(&record.repo.host)),
+            repo_mode: RepoMode::Rw,
+            network: NetworkMode::On,
+            image_reference: resolved.reference.clone(),
+            image_dir: resolved.dir.clone(),
+            base_ref: resolved.reference.clone(),
+            disk_sha256: current_sha,
+            ssh_user: record.ssh.user.clone(),
+            ssh_port: record.ssh.port,
+            session: record.session.clone(),
+            warnings: Vec::new(),
+            allow_host_key_change: true,
+        };
+        self.ensure_image_matches(&record, &spec)?;
+        let was_ready = record.state == "ready";
+        if was_ready || record.helper.is_some() {
+            self.stop_workspace(&name)?;
+        }
+        let base_disk = resolved.dir.join("disk.img");
+        let temp = paths.dir.join(format!(
+            ".vm-disk.reset-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        if let Err(error) = checkpoint::clone_disk(&base_disk, &temp) {
+            let _ = fs::remove_file(&temp);
+            return Err(ApiError::internal(format!(
+                "cannot clone the base disk {}: {error}",
+                base_disk.display()
+            )));
+        }
+        if let Err(error) = fs::rename(&temp, paths.helper_disk()) {
+            let _ = fs::remove_file(&temp);
+            return Err(ApiError::internal(format!(
+                "cannot replace vm-disk.img: {error}"
+            )));
+        }
+        record.head = None;
+        record.host_public_key = None;
+        record.state = "stopped".to_string();
+        record.helper = None;
+        write_record(&paths, &record)
+            .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
+        self.records().insert(name.clone(), record.clone());
+        if was_ready {
+            let spec = self.spec_from_record(&record, true)?;
+            self.run_up(spec, None)?;
+            record = self.records().get(&name).cloned().unwrap_or(record);
+            record.head = None;
+            record.state = "ready".to_string();
+        } else {
+            record.state = "stopped".to_string();
+            record.helper = None;
+        }
+        write_record(&paths, &record)
+            .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
+        self.records().insert(name.clone(), record);
+        let _ = self.jobs.interrupt_env(&name, "reset");
+        Ok(EnvResetResult {
+            env: name,
+            state: if was_ready {
+                EnvState::Ready
+            } else {
+                EnvState::Stopped
+            },
+        })
+    }
+
+    // ---- recovery and shutdown --------------------------------------------
+
+    pub fn recover(&self) -> Result<(), ApiError> {
+        if !self.config.recovery_delay.is_zero() {
+            std::thread::sleep(self.config.recovery_delay);
+        }
+        if let Ok(entries) = fs::read_dir(self.config.home.join("runners")) {
+            for entry in entries.flatten() {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        let names: Vec<String> = self.records().keys().cloned().collect();
+        for name in names {
+            let paths = self.paths(&name);
+            let mut record = match self.records().get(&name).cloned() {
+                Some(record) => record,
+                None => continue,
+            };
+            let state = paths.read_state();
+            let was_active =
+                record.is_active() || state.state == "running" || state.state == "starting";
+            if was_active {
+                let pid = if state.pid > 0 {
+                    state.pid
+                } else {
+                    record.helper.as_ref().map(|h| h.pid).unwrap_or(0)
+                };
+                let boot_id = if !state.boot_id.is_empty() {
+                    state.boot_id.clone()
+                } else {
+                    record
+                        .helper
+                        .as_ref()
+                        .map(|helper| helper.boot_id.clone())
+                        .unwrap_or_default()
+                };
+                let expected = record
+                    .helper
+                    .as_ref()
+                    .map(|h| h.boot_id.clone())
+                    .unwrap_or_default();
+                let command = sysemble_env::command_line(pid).unwrap_or_default();
+                let boot_matches = expected.is_empty() || expected == boot_id;
+                let command_matches = command.contains(&name);
+                if sysemble_env::alive(pid) && boot_matches && command_matches {
+                    let _ = sysemble_env::terminate(pid);
+                    if !sysemble_env::wait_gone(pid, Duration::from_secs(12)) {
+                        let _ = sysemble_env::force_stop(pid);
+                        let _ = sysemble_env::wait_gone(pid, Duration::from_secs(2));
+                    }
+                }
+                record.state = "stopped".to_string();
+                record.helper = None;
+                let _ = write_record(&paths, &record);
+                self.records().insert(name.clone(), record);
+            }
+        }
+        self.jobs.recover(self)
+    }
+
+    pub fn shutdown(&self) {
+        // K15: concurrent callers wait for the same stop pass.
+        let _shutdown = self
+            .shutdown_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let names: Vec<String> = self
+            .helpers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        for name in names {
+            let _ = self.stop_workspace(&name);
+        }
+    }
+}
+
+fn load_workspaces(home: &Path) -> BTreeMap<String, WorkspaceRecord> {
+    let mut records = BTreeMap::new();
+    let Ok(entries) = fs::read_dir(home.join("workspaces")) else {
+        return records;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let record_path = path.join("workspace.json");
+        let record = fs::read(&record_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<WorkspaceRecord>(&bytes).ok());
+        if let Some(record) = record {
+            records.insert(record.name.clone(), record);
+        } else {
+            let state: HelperStateRecord = fs::read(path.join("state.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            let record = WorkspaceRecord {
+                name: name.to_string(),
+                id: String::new(),
+                state: if state.state.is_empty() {
+                    "stopped".to_string()
+                } else {
+                    state.state.clone()
+                },
+                address: None,
+                mac: String::new(),
+                cpus: 4,
+                memory_mb: 4096,
+                repo: RepoConfig {
+                    host: String::new(),
+                    guest: "/work".to_string(),
+                    mode: "none".to_string(),
+                },
+                network: "on".to_string(),
+                credentials: "none".to_string(),
+                session: String::new(),
+                created_at: now_timestamp(),
+                image: ImageRecord {
+                    reference: String::new(),
+                    dir: String::new(),
+                    base_ref: String::new(),
+                    disk_sha256: String::new(),
+                },
+                ssh: SshRecord {
+                    user: "dev".to_string(),
+                    port: 22,
+                    key: String::new(),
+                    known_hosts: String::new(),
+                    command: String::new(),
+                },
+                helper: if state.pid > 0 {
+                    Some(record::HelperIdentity {
+                        pid: state.pid,
+                        boot_id: state.boot_id.clone(),
+                        started_at: String::new(),
+                    })
+                } else {
+                    None
+                },
+                host_public_key: None,
+                head: None,
+                checkpoint_seq: 0,
+                warnings: vec!["workspace.json was rebuilt from state.json".to_string()],
+            };
+            records.insert(record.name.clone(), record);
+        }
+    }
+    records
+}
+
+fn read_trimmed(path: &Path) -> String {
+    fs::read_to_string(path)
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn short_id(name: &str, created_at: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{name}\0{created_at}").as_bytes());
+    digest[..4]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn mac_for(name: &str, created_at: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{name}\0{created_at}\0mac").as_bytes());
+    format!(
+        "02:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+        digest[0], digest[1], digest[2], digest[3], digest[4]
+    )
+}
+
+fn exec_error(error: ExecError) -> ApiError {
+    match error {
+        ExecError::Timeout => ApiError::new(ErrorCode::SysembleTimeout, "command timed out"),
+        ExecError::Cancelled => ApiError::internal("client disconnected"),
+        ExecError::GuestUnreachable(message) => {
+            ApiError::new(ErrorCode::SysembleGuestUnreachable, message)
+        }
+        ExecError::Failed(message) => ApiError::internal(message),
+    }
+}
+
+/// Used by the job manager for a workspace's guest access.
+pub(crate) fn access_for(home: &Path, record: &WorkspaceRecord) -> WorkspaceAccess {
+    WorkspaceAccess {
+        name: record.name.clone(),
+        address: record.address.clone().unwrap_or_default(),
+        user: record.ssh.user.clone(),
+        port: record.ssh.port,
+        key: PathBuf::from(&record.ssh.key),
+        known_hosts: PathBuf::from(&record.ssh.known_hosts),
+        control_dir: WorkspacePaths::new(home, &record.name).control(),
+        logs_dir: WorkspacePaths::new(home, &record.name).logs(),
+    }
+}
+
+/// Resolve the default image for a home without constructing a full runtime.
+/// Used by the CLI doctor's local half so it shares the runtime's K15 search
+/// order instead of copying it.
+pub struct ResolvedDefaultImage {
+    pub image: ResolvedImage,
+    pub development_override: bool,
+}
+
+pub fn resolve_default_image(home: &Path) -> Result<ResolvedDefaultImage, ApiError> {
+    let config = SupervisorConfig::new(home);
+    Ok(ResolvedDefaultImage {
+        image: resolve_image_with_config(&config, None)?,
+        development_override: config.development_image_dir.is_some(),
+    })
+}
+
+fn resolve_image_with_config(
+    config: &SupervisorConfig,
+    reference: Option<&str>,
+) -> Result<ResolvedImage, ApiError> {
+    let reference = reference
+        .map(str::to_string)
+        .unwrap_or_else(|| config.default_image_ref.clone());
+    if !sysemble_env::is_image_ref(&reference) {
+        return Err(ApiError::invalid(format!(
+            "image `{reference}` is not a `name:x.y.z` ref"
+        )));
+    }
+    let (name, version) = reference
+        .split_once(':')
+        .ok_or_else(|| ApiError::invalid("image ref has no version"))?;
+    let directory_name = format!("{name}-{version}");
+    let mut searched: Vec<String> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+
+    let try_dir = |directory: &Path,
+                   source: ImageSource,
+                   searched: &mut Vec<String>,
+                   failures: &mut Vec<String>| {
+        searched.push(directory.display().to_string());
+        match load_image_dir(directory, source, Some(&reference)) {
+            Ok(image) => Some(image),
+            Err(error) => {
+                failures.push(format!("{}: {error}", directory.display()));
+                None
+            }
+        }
+    };
+
+    if let Some(path) = config.development_image_dir.clone() {
+        if let Some(image) = try_dir(&path, ImageSource::CliDir, &mut searched, &mut failures) {
+            return Ok(image);
+        }
+        let named = path.join(&directory_name);
+        if let Some(image) = try_dir(&named, ImageSource::CliDir, &mut searched, &mut failures) {
+            return Ok(image);
+        }
+        let sub = path.join(version);
+        if sub != path && sub != named {
+            if let Some(image) = try_dir(&sub, ImageSource::CliDir, &mut searched, &mut failures) {
+                return Ok(image);
+            }
+        }
+    }
+    // The built-in config path is the old engine-vm root; K15 only treats
+    // a *configured* root as explicit. The app's installed image lives
+    // under $SYSEMBLE_HOME/images and is checked next.
+    if config.image_root != sysemble_env::default_engine_vm_root() {
+        let mut explicit = vec![
+            config.image_root.join(&directory_name),
+            config.image_root.join(version),
+        ];
+        explicit.insert(0, config.image_root.clone());
+        for directory in explicit {
+            if let Some(image) = try_dir(
+                &directory,
+                ImageSource::CliDir,
+                &mut searched,
+                &mut failures,
+            ) {
+                return Ok(image);
+            }
+        }
+    }
+    let home = std::env::var_os("SYSEMBLE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config.home.clone());
+    if let Some(image) = try_dir(
+        &home.join("images").join(&directory_name),
+        ImageSource::Default,
+        &mut searched,
+        &mut failures,
+    ) {
+        return Ok(image);
+    }
+    if let Some(resources) = config.app_resources.clone().or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|parent| parent.join("../Resources")))
+    }) {
+        for directory in [
+            resources.join("images").join(&directory_name),
+            resources.join(&directory_name),
+        ] {
+            if let Some(image) = try_dir(
+                &directory,
+                ImageSource::CliDir,
+                &mut searched,
+                &mut failures,
+            ) {
+                return Ok(image);
+            }
+        }
+    }
+    let build = config.repo_image_build.clone().or_else(|| {
+        std::env::current_dir()
+            .ok()
+            .map(|cwd| cwd.join("engine/vm/image/build"))
+    });
+    if let Some(build) = build {
+        if let Some(image) = try_dir(&build, ImageSource::CliDir, &mut searched, &mut failures) {
+            return Ok(image);
+        }
+    }
+    // The desktop installer builds an image in a sibling `.tmp-*`
+    // directory before one atomic rename. Treat that as a retryable busy
+    // state instead of "image missing".
+    let images = home.join("images");
+    let install_prefix = format!("{}{directory_name}-", crate::IMAGE_INSTALL_TEMP_PREFIX);
+    if let Ok(entries) = fs::read_dir(&images) {
+        if entries.flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&install_prefix)
+        }) {
+            return Err(ApiError::new(
+                ErrorCode::SysembleBusy,
+                "基础镜像正在安装，通常一分钟内完成，稍后重试",
+            )
+            .with_next("retry the same command shortly (for example `sysemble env up --wait`)"));
+        }
+    }
+    Err(ApiError::new(
+            ErrorCode::SysembleHostUnsupported,
+            format!(
+                "image `{reference}` not found; searched: {}; reasons: {}",
+                searched.join(", "),
+                failures.join("; ")
+            ),
+        )
+        .with_next("install the image under $SYSEMBLE_HOME/images/<name>-<version>/ or set SYSEMBLE_VM_IMAGE_DIR"))
+}
