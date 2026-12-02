@@ -6,9 +6,7 @@
 //! the IPC commands the page calls.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-#[cfg(target_os = "macos")]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -38,10 +36,60 @@ pub struct ShellState {
     exiting: AtomicBool,
     /// Diagnostic: the window's page reached the IPC handler at least once.
     page_polled: AtomicBool,
+    /// The language the shell menus use. Set by the page via `set_language`;
+    /// never persisted by the backend.
+    language: Mutex<Language>,
     #[cfg(target_os = "macos")]
     tray: Mutex<Option<TrayIcon>>,
     #[cfg(target_os = "macos")]
     tray_signature: Mutex<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    Zh,
+    En,
+}
+
+impl Language {
+    /// `LANG` or `LC_ALL` starting with `zh` selects Chinese; everything else
+    /// is English. No system API or extra dependency is involved.
+    fn from_environment() -> Self {
+        let lang = std::env::var("LANG").ok();
+        let lc_all = std::env::var("LC_ALL").ok();
+        Self::from_locale_values(lang.as_deref(), lc_all.as_deref())
+    }
+
+    fn from_locale_values(lang: Option<&str>, lc_all: Option<&str>) -> Self {
+        for value in [lang, lc_all].into_iter().flatten() {
+            if value.to_ascii_lowercase().starts_with("zh") {
+                return Self::Zh;
+            }
+        }
+        Self::En
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "zh" => Some(Self::Zh),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+
+    fn open_label(self) -> &'static str {
+        match self {
+            Self::Zh => "打开 Sysemble",
+            Self::En => "Open Sysemble",
+        }
+    }
+
+    fn quit_label(self) -> &'static str {
+        match self {
+            Self::Zh => "退出 Sysemble",
+            Self::En => "Quit Sysemble",
+        }
+    }
 }
 
 impl ShellState {
@@ -51,11 +99,26 @@ impl ShellState {
             stop: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
             page_polled: AtomicBool::new(false),
+            language: Mutex::new(Language::from_environment()),
             #[cfg(target_os = "macos")]
             tray: Mutex::new(None),
             #[cfg(target_os = "macos")]
             tray_signature: Mutex::new(String::new()),
         }
+    }
+
+    fn language(&self) -> Language {
+        *self
+            .language
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn set_language(&self, language: Language) {
+        *self
+            .language
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = language;
     }
 }
 
@@ -65,13 +128,14 @@ pub fn run(host: DesktopApp) {
     let state = Arc::new(ShellState::new(Arc::new(host)));
 
     let menu_event_state = Arc::clone(&state);
+    let menu_state = Arc::clone(&state);
     let setup_state = Arc::clone(&state);
     let event_state = Arc::clone(&state);
     let built = tauri::Builder::default()
         .enable_macos_default_menu(false)
         .manage(Arc::clone(&state))
         .manage(crate::build::BuildManager::new())
-        .menu(build_app_menu)
+        .menu(move |app| build_app_menu(app, menu_state.language()))
         .on_menu_event(move |app, event| {
             handle_menu_event(app, &menu_event_state, event.id().as_ref());
         })
@@ -94,6 +158,7 @@ pub fn run(host: DesktopApp) {
             runtime_snapshot,
             station_action,
             job_cancel,
+            set_language,
             request_quit,
             cancel_quit,
             confirm_quit,
@@ -117,18 +182,21 @@ pub fn run(host: DesktopApp) {
 
 // ---------------------------------------------------------------- app menu
 
-fn build_app_menu<R: tauri::Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<Menu<R>> {
+fn build_app_menu<R: tauri::Runtime, M: Manager<R>>(
+    manager: &M,
+    language: Language,
+) -> tauri::Result<Menu<R>> {
     let show = MenuItem::with_id(
         manager,
         "app-show",
-        "Show Sysemble",
+        language.open_label(),
         true,
         Some("CmdOrCtrl+Shift+O"),
     )?;
     let quit = MenuItem::with_id(
         manager,
         "app-quit",
-        "Quit Sysemble",
+        language.quit_label(),
         true,
         Some("CmdOrCtrl+Q"),
     )?;
@@ -164,11 +232,41 @@ fn handle_menu_event(app: &AppHandle, state: &Arc<ShellState>, id: &str) {
     match id {
         "app-quit" | "tray-quit" => dispatch_quit(app, state),
         "app-show" | "tray-show" => spawn_show_window(app.clone(), Arc::clone(state)),
-        other if other.starts_with("tray-env:") => {
-            spawn_show_window(app.clone(), Arc::clone(state));
+        other if other.starts_with("tray-takeover:") => {
+            let name = other.trim_start_matches("tray-takeover:").to_string();
+            spawn_tray_action(app, state, name, "takeover");
+        }
+        other if other.starts_with("tray-handback:") => {
+            let name = other.trim_start_matches("tray-handback:").to_string();
+            spawn_tray_action(app, state, name, "handback");
         }
         _ => {}
     }
+}
+
+/// Tray actions run as the user, in a worker so the menu event loop is never
+/// blocked by a helper wait. A failure keeps the message in the trace and
+/// brings the window forward; success stays quiet.
+fn spawn_tray_action(app: &AppHandle, state: &Arc<ShellState>, name: String, action: &'static str) {
+    let app = app.clone();
+    let state = Arc::clone(state);
+    std::thread::Builder::new()
+        .name(format!("sysemble-tray-{action}"))
+        .spawn(move || {
+            let result = state.host.station_action(&name, action);
+            if !result.ok {
+                let detail = result
+                    .error
+                    .as_ref()
+                    .map(|error| format!("{}: {}", error.code, error.message))
+                    .unwrap_or_else(|| "unknown error".to_string());
+                state
+                    .host
+                    .trace(&format!("tray {action} {name} failed: {detail}"));
+                spawn_show_window(app, state);
+            }
+        })
+        .ok();
 }
 
 // ------------------------------------------------------------------- setup
@@ -288,6 +386,149 @@ fn spawn_show_window(app: AppHandle, state: Arc<ShellState>) {
         .ok();
 }
 
+// ------------------------------------------------------------- tray model
+
+use sysemble_api::{EnvListItem, EnvState, Owner};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrayItemKind {
+    Status,
+    Station,
+    Separator,
+    Open,
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TrayItem {
+    kind: TrayItemKind,
+    id: String,
+    text: String,
+    enabled: bool,
+}
+
+impl TrayItem {
+    fn new(
+        kind: TrayItemKind,
+        id: impl Into<String>,
+        text: impl Into<String>,
+        enabled: bool,
+    ) -> Self {
+        Self {
+            kind,
+            id: id.into(),
+            text: text.into(),
+            enabled,
+        }
+    }
+}
+
+fn live_station(station: &EnvListItem) -> bool {
+    !matches!(station.state, EnvState::Stopped | EnvState::Failed)
+}
+
+fn state_text(state: EnvState, language: Language) -> &'static str {
+    match (state, language) {
+        (EnvState::Creating, Language::Zh) => "正在创建",
+        (EnvState::Starting, Language::Zh) => "正在启动",
+        (EnvState::Stopping, Language::Zh) => "正在停止",
+        (EnvState::Checkpointing, Language::Zh) => "正在创建检查点",
+        (EnvState::Creating, Language::En) => "Creating",
+        (EnvState::Starting, Language::En) => "Starting",
+        (EnvState::Stopping, Language::En) => "Stopping",
+        (EnvState::Checkpointing, Language::En) => "Saving a checkpoint",
+        // Ready stations are action rows, not state rows; these are only a
+        // defensive fallback if a future state reaches here.
+        (EnvState::Ready, Language::Zh) => "运行中",
+        (EnvState::Ready, Language::En) => "ready",
+        (EnvState::Stopped, Language::Zh) => "已停止",
+        (EnvState::Stopped, Language::En) => "stopped",
+        (EnvState::Failed, Language::Zh) => "出了问题",
+        (EnvState::Failed, Language::En) => "failed",
+    }
+}
+
+/// Pure menu model: the ordered entries the tray should contain. The Tauri
+/// wrapper below only turns these entries into real menu items.
+fn tray_menu_model(stations: &[EnvListItem], language: Language) -> Vec<TrayItem> {
+    let mut live: Vec<&EnvListItem> = stations
+        .iter()
+        .filter(|station| live_station(station))
+        .collect();
+    live.sort_by(|a, b| a.name.cmp(&b.name));
+    let count = live.len();
+    let status = match (count, language) {
+        (0, Language::Zh) => "没有工位在运行".to_string(),
+        (0, Language::En) => "Nothing running".to_string(),
+        (n, Language::Zh) => format!("{n} 台工位在运行"),
+        (n, Language::En) => format!("{n} running"),
+    };
+    let mut items = vec![TrayItem::new(
+        TrayItemKind::Status,
+        "tray-status",
+        status,
+        false,
+    )];
+    for station in live {
+        let name = &station.name;
+        match (station.state, station.owner) {
+            (EnvState::Ready, Owner::Agent) => items.push(TrayItem::new(
+                TrayItemKind::Station,
+                format!("tray-takeover:{name}"),
+                match language {
+                    Language::Zh => format!("接管 {name}"),
+                    Language::En => format!("Take over {name}"),
+                },
+                true,
+            )),
+            (EnvState::Ready, Owner::User | Owner::AgentToUser) => items.push(TrayItem::new(
+                TrayItemKind::Station,
+                format!("tray-handback:{name}"),
+                match language {
+                    Language::Zh => format!("交还 {name}"),
+                    Language::En => format!("Hand back {name}"),
+                },
+                true,
+            )),
+            (state, _) => items.push(TrayItem::new(
+                TrayItemKind::Station,
+                format!("tray-state:{name}"),
+                format!("{name} · {}", state_text(state, language)),
+                false,
+            )),
+        }
+    }
+    items.push(TrayItem::new(
+        TrayItemKind::Separator,
+        "tray-separator-1",
+        "",
+        false,
+    ));
+    items.push(TrayItem::new(
+        TrayItemKind::Open,
+        "tray-show",
+        language.open_label(),
+        true,
+    ));
+    items.push(TrayItem::new(
+        TrayItemKind::Separator,
+        "tray-separator-2",
+        "",
+        false,
+    ));
+    items.push(TrayItem::new(
+        TrayItemKind::Quit,
+        "tray-quit",
+        language.quit_label(),
+        true,
+    ));
+    items
+}
+
+fn tray_title(count: usize) -> Option<String> {
+    (count > 0).then(|| count.to_string())
+}
+
 // -------------------------------------------------------------------- tray
 
 #[cfg(target_os = "macos")]
@@ -296,7 +537,8 @@ fn create_tray(
     state: &Arc<ShellState>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let snapshot = state.host.snapshot();
-    let menu = build_tray_menu(app.handle(), &snapshot)?;
+    let language = state.language();
+    let menu = build_tray_menu(app.handle(), &snapshot, language)?;
     let tray_state = Arc::clone(state);
     let tray = TrayIconBuilder::with_id("sysemble-tray")
         .icon(tray_icon())
@@ -308,7 +550,7 @@ fn create_tray(
         })
         .build(app)?;
     update_tray_labels(&tray, &snapshot);
-    let signature = tray_signature(&snapshot);
+    let signature = tray_signature(&snapshot, language);
     *state
         .tray
         .lock()
@@ -324,7 +566,8 @@ fn create_tray(
 fn refresh_tray(app: AppHandle, state: Arc<ShellState>) {
     while !state.stop.load(Ordering::SeqCst) {
         let snapshot = state.host.snapshot();
-        let signature = tray_signature(&snapshot);
+        let language = state.language();
+        let signature = tray_signature(&snapshot, language);
         let changed = {
             let current = state
                 .tray_signature
@@ -339,7 +582,7 @@ fn refresh_tray(app: AppHandle, state: Arc<ShellState>) {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone()
             {
-                match build_tray_menu(&app, &snapshot) {
+                match build_tray_menu(&app, &snapshot, language) {
                     Ok(menu) => {
                         if let Err(error) = tray.set_menu(Some(menu)) {
                             eprintln!("sysemble-desktop: cannot update the tray menu: {error}");
@@ -364,46 +607,30 @@ fn refresh_tray(app: AppHandle, state: Arc<ShellState>) {
 fn build_tray_menu<R: tauri::Runtime>(
     app: &AppHandle<R>,
     snapshot: &DashboardSnapshot,
+    language: Language,
 ) -> tauri::Result<Menu<R>> {
-    let show = MenuItem::with_id(app, "tray-show", "Open window", true, None::<&str>)?;
-    let mut items: Vec<MenuItem<R>> = Vec::new();
-    if snapshot.stations.is_empty() {
-        items.push(MenuItem::with_id(
-            app,
-            "tray-none",
-            "No workspaces",
-            false,
-            None::<&str>,
-        )?);
-    } else {
-        for station in &snapshot.stations {
-            let label = format!(
-                "{} · {} · {}",
-                station.list.name,
-                state_label(station.list.state),
-                owner_label(station.list.owner)
-            );
-            items.push(MenuItem::with_id(
+    let lists: Vec<EnvListItem> = snapshot
+        .stations
+        .iter()
+        .map(|station| station.list.clone())
+        .collect();
+    let model = tray_menu_model(&lists, language);
+    let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<R>>> = Vec::new();
+    for entry in model {
+        if entry.kind == TrayItemKind::Separator {
+            items.push(Box::new(PredefinedMenuItem::separator(app)?));
+        } else {
+            items.push(Box::new(MenuItem::with_id(
                 app,
-                format!("tray-env:{}", station.list.name),
-                label,
-                true,
+                entry.id,
+                entry.text,
+                entry.enabled,
                 None::<&str>,
-            )?);
+            )?));
         }
     }
-    let first_separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "tray-quit", "Quit Sysemble", true, None::<&str>)?;
-
-    let mut refs: Vec<&dyn tauri::menu::IsMenuItem<R>> = Vec::new();
-    refs.push(&show);
-    let second_separator = PredefinedMenuItem::separator(app)?;
-    refs.push(&second_separator);
-    for item in &items {
-        refs.push(item);
-    }
-    refs.push(&first_separator);
-    refs.push(&quit);
+    let refs: Vec<&dyn tauri::menu::IsMenuItem<R>> =
+        items.iter().map(|item| item.as_ref()).collect();
     Menu::with_items(app, &refs)
 }
 
@@ -412,56 +639,28 @@ fn update_tray_labels(tray: &TrayIcon, snapshot: &DashboardSnapshot) {
     let count = snapshot
         .stations
         .iter()
-        .filter(|station| {
-            !matches!(
-                station.list.state,
-                sysemble_api::EnvState::Stopped | sysemble_api::EnvState::Failed
-            )
-        })
+        .filter(|station| live_station(&station.list))
         .count();
-    // The number next to the icon is the running-workspace count required by
-    // the task; it stays visible (as `0`) when nothing is running.
-    if let Err(error) = tray.set_title(Some(count.to_string())) {
+    // `set_title(None)` clears the title in Tauri's tray API; passing `Some`
+    // shows the count, so zero is genuinely absent rather than "0".
+    let title = tray_title(count);
+    if let Err(error) = tray.set_title(title) {
         eprintln!("sysemble-desktop: cannot set the tray title: {error}");
     }
 }
 
 #[cfg(target_os = "macos")]
-fn tray_signature(snapshot: &DashboardSnapshot) -> String {
-    let mut signature = String::new();
-    for station in &snapshot.stations {
-        signature.push_str(&format!(
-            "{}:{}:{:?};",
-            station.list.name,
-            state_label(station.list.state),
-            station.list.owner
-        ));
-    }
-    signature
+fn tray_signature(snapshot: &DashboardSnapshot, language: Language) -> String {
+    let lists: Vec<EnvListItem> = snapshot
+        .stations
+        .iter()
+        .map(|station| station.list.clone())
+        .collect();
+    tray_signature_for(&lists, language)
 }
 
-#[cfg(target_os = "macos")]
-fn state_label(state: sysemble_api::EnvState) -> &'static str {
-    use sysemble_api::EnvState;
-    match state {
-        EnvState::Creating => "creating",
-        EnvState::Starting => "starting",
-        EnvState::Ready => "ready",
-        EnvState::Stopping => "stopping",
-        EnvState::Stopped => "stopped",
-        EnvState::Failed => "failed",
-        EnvState::Checkpointing => "checkpointing",
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn owner_label(owner: sysemble_api::Owner) -> &'static str {
-    use sysemble_api::Owner;
-    match owner {
-        Owner::Agent => "agent",
-        Owner::User => "you",
-        Owner::AgentToUser => "handing over",
-    }
+fn tray_signature_for(stations: &[EnvListItem], language: Language) -> String {
+    format!("{language:?}|{:?}", tray_menu_model(stations, language))
 }
 
 /// 22x22 template image (a rounded frame plus a dot), drawn in memory so the
@@ -639,18 +838,343 @@ fn quit_status(state: tauri::State<'_, Arc<ShellState>>) -> QuitView {
     state.host.quit_view()
 }
 
-#[cfg(all(test, target_os = "macos"))]
+/// Pure validation/transition used by the Tauri command. `None` means the
+/// requested language is already active: no trace, no menu rebuild.
+fn language_change(current: Language, requested: &str) -> Result<Option<Language>, String> {
+    let language = Language::parse(requested)
+        .ok_or_else(|| format!("language must be `zh` or `en`, got `{requested}`"))?;
+    if language == current {
+        return Ok(None);
+    }
+    Ok(Some(language))
+}
+
+#[tauri::command]
+fn set_language(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<ShellState>>,
+    lang: String,
+) -> Result<(), String> {
+    let Some(language) = language_change(state.language(), &lang)? else {
+        return Ok(());
+    };
+    state.set_language(language);
+    state.host.trace(&format!(
+        "set_language applied: {}",
+        if language == Language::Zh { "zh" } else { "en" }
+    ));
+    if let Err(error) =
+        app.set_menu(build_app_menu(&app, language).map_err(|error| error.to_string())?)
+    {
+        return Err(format!("cannot update the application menu: {error}"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(tray) = state
+            .tray
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            let snapshot = state.host.snapshot();
+            let menu = build_tray_menu(&app, &snapshot, language)
+                .map_err(|error| format!("cannot build the tray menu: {error}"))?;
+            tray.set_menu(Some(menu))
+                .map_err(|error| format!("cannot update the tray menu: {error}"))?;
+            update_tray_labels(&tray, &snapshot);
+            *state
+                .tray_signature
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                tray_signature(&snapshot, language);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "macos")]
+    fn station(name: &str, state: EnvState, owner: Owner) -> EnvListItem {
+        EnvListItem {
+            name: name.to_string(),
+            state,
+            address: None,
+            owner,
+            session: "s".to_string(),
+            memory_mb: 2048,
+        }
+    }
+
+    fn item<'a>(model: &'a [TrayItem], id: &str) -> &'a TrayItem {
+        model.iter().find(|item| item.id == id).unwrap()
+    }
+
+    #[test]
+    fn no_stations_has_nothing_running_and_no_takeover_rows() {
+        let model = tray_menu_model(&[], Language::Zh);
+        assert_eq!(model[0].text, "没有工位在运行");
+        assert!(!model[0].enabled);
+        assert_eq!(
+            model
+                .iter()
+                .filter(|item| item.kind == TrayItemKind::Station)
+                .count(),
+            0
+        );
+        assert_eq!(item(&model, "tray-show").text, "打开 Sysemble");
+        assert_eq!(item(&model, "tray-quit").text, "退出 Sysemble");
+        assert_eq!(tray_title(0), None);
+    }
+
+    #[test]
+    fn ready_agent_is_take_over_and_ready_user_is_hand_back() {
+        let agent = tray_menu_model(
+            &[station("dev", EnvState::Ready, Owner::Agent)],
+            Language::Zh,
+        );
+        let take = item(&agent, "tray-takeover:dev");
+        assert_eq!(take.text, "接管 dev");
+        assert!(take.enabled);
+        assert_eq!(agent[0].text, "1 台工位在运行");
+        assert_eq!(tray_title(1), Some("1".to_string()));
+
+        let user = tray_menu_model(
+            &[station("dev", EnvState::Ready, Owner::User)],
+            Language::En,
+        );
+        let hand = item(&user, "tray-handback:dev");
+        assert_eq!(hand.text, "Hand back dev");
+        assert!(hand.enabled);
+        assert_eq!(user[0].text, "1 running");
+    }
+
+    #[test]
+    fn agent_to_user_is_also_hand_back() {
+        let model = tray_menu_model(
+            &[station("dev", EnvState::Ready, Owner::AgentToUser)],
+            Language::Zh,
+        );
+        assert_eq!(item(&model, "tray-handback:dev").text, "交还 dev");
+        assert!(!model
+            .iter()
+            .any(|item| item.id.starts_with("tray-takeover:")));
+    }
+
+    #[test]
+    fn busy_states_are_disabled_and_localized() {
+        let zh = tray_menu_model(
+            &[station("dev", EnvState::Starting, Owner::Agent)],
+            Language::Zh,
+        );
+        let starting = item(&zh, "tray-state:dev");
+        assert_eq!(starting.text, "dev · 正在启动");
+        assert!(!starting.enabled);
+
+        let en = tray_menu_model(
+            &[station("dev", EnvState::Checkpointing, Owner::Agent)],
+            Language::En,
+        );
+        assert_eq!(
+            item(&en, "tray-state:dev").text,
+            "dev · Saving a checkpoint"
+        );
+        assert!(!item(&en, "tray-state:dev").enabled);
+    }
+
+    #[test]
+    fn stopped_and_failed_are_not_listed() {
+        let model = tray_menu_model(
+            &[
+                station("a", EnvState::Stopped, Owner::Agent),
+                station("b", EnvState::Failed, Owner::Agent),
+            ],
+            Language::En,
+        );
+        assert_eq!(model[0].text, "Nothing running");
+        assert!(!model.iter().any(|item| item.kind == TrayItemKind::Station));
+    }
+
+    #[test]
+    fn multiple_stations_are_sorted_by_name() {
+        let model = tray_menu_model(
+            &[
+                station("zeta", EnvState::Ready, Owner::Agent),
+                station("alpha", EnvState::Ready, Owner::User),
+                station("middle", EnvState::Starting, Owner::Agent),
+            ],
+            Language::En,
+        );
+        let names: Vec<&str> = model
+            .iter()
+            .filter(|item| item.kind == TrayItemKind::Station)
+            .map(|item| item.id.split(':').nth(1).unwrap())
+            .collect();
+        assert_eq!(names, ["alpha", "middle", "zeta"]);
+        assert_eq!(model[0].text, "3 running");
+        assert!(model.iter().any(|item| item.id == "tray-show"));
+        assert_eq!(
+            model
+                .iter()
+                .filter(|item| item.kind == TrayItemKind::Separator)
+                .count(),
+            2
+        );
+    }
+
     #[test]
     fn state_and_owner_labels_are_human_readable() {
-        assert_eq!(state_label(sysemble_api::EnvState::Ready), "ready");
-        assert_eq!(owner_label(sysemble_api::Owner::User), "you");
-        assert_eq!(
-            owner_label(sysemble_api::Owner::AgentToUser),
-            "handing over"
+        assert_eq!(state_text(EnvState::Ready, Language::En), "ready");
+        assert_eq!(state_text(EnvState::Starting, Language::Zh), "正在启动");
+        let model = tray_menu_model(
+            &[station("dev", EnvState::Ready, Owner::User)],
+            Language::En,
         );
+        assert_eq!(model[0].text, "1 running");
+        assert_eq!(item(&model, "tray-handback:dev").text, "Hand back dev");
+    }
+
+    #[test]
+    fn default_language_comes_from_lang_or_lc_all() {
+        assert_eq!(
+            Language::from_locale_values(Some("zh_CN.UTF-8"), None),
+            Language::Zh
+        );
+        assert_eq!(
+            Language::from_locale_values(None, Some("zh_TW")),
+            Language::Zh
+        );
+        assert_eq!(
+            Language::from_locale_values(Some("en_US.UTF-8"), Some("zh_CN")),
+            Language::Zh
+        );
+        assert_eq!(
+            Language::from_locale_values(Some("en_US.UTF-8"), None),
+            Language::En
+        );
+        assert_eq!(Language::from_locale_values(None, None), Language::En);
+    }
+
+    #[test]
+    fn set_language_validation_accepts_only_zh_and_en() {
+        assert_eq!(Language::parse("zh"), Some(Language::Zh));
+        assert_eq!(Language::parse("en"), Some(Language::En));
+        assert_eq!(Language::parse("fr"), None);
+        assert_eq!(Language::parse("ZH"), None);
+        assert_eq!(Language::parse(""), None);
+        assert_eq!(Language::Zh.open_label(), "打开 Sysemble");
+        assert_eq!(Language::En.quit_label(), "Quit Sysemble");
+    }
+    #[test]
+    fn full_menu_order_and_labels_in_both_languages() {
+        let stations = [
+            station("beta", EnvState::Ready, Owner::User),
+            station("alpha", EnvState::Ready, Owner::Agent),
+        ];
+        for (language, texts) in [
+            (
+                Language::Zh,
+                [
+                    "2 台工位在运行",
+                    "接管 alpha",
+                    "交还 beta",
+                    "",
+                    "打开 Sysemble",
+                    "",
+                    "退出 Sysemble",
+                ],
+            ),
+            (
+                Language::En,
+                [
+                    "2 running",
+                    "Take over alpha",
+                    "Hand back beta",
+                    "",
+                    "Open Sysemble",
+                    "",
+                    "Quit Sysemble",
+                ],
+            ),
+        ] {
+            let model = tray_menu_model(&stations, language);
+            let ids: Vec<&str> = model.iter().map(|item| item.id.as_str()).collect();
+            assert_eq!(
+                ids,
+                [
+                    "tray-status",
+                    "tray-takeover:alpha",
+                    "tray-handback:beta",
+                    "tray-separator-1",
+                    "tray-show",
+                    "tray-separator-2",
+                    "tray-quit",
+                ]
+            );
+            let actual: Vec<&str> = model.iter().map(|item| item.text.as_str()).collect();
+            assert_eq!(actual, texts);
+            let enabled: Vec<bool> = model.iter().map(|item| item.enabled).collect();
+            assert_eq!(enabled, [false, true, true, false, true, false, true]);
+        }
+    }
+
+    #[test]
+    fn set_language_core_accepts_known_values_and_leaves_state_on_error() {
+        assert_eq!(language_change(Language::En, "zh"), Ok(Some(Language::Zh)));
+        assert_eq!(language_change(Language::Zh, "en"), Ok(Some(Language::En)));
+        assert_eq!(language_change(Language::En, "en"), Ok(None));
+        assert_eq!(language_change(Language::Zh, "zh"), Ok(None));
+
+        let mut current = Language::En;
+        for invalid in ["", "ZH", "zh-CN", "fr"] {
+            let before = current;
+            let error = language_change(current, invalid);
+            assert!(error.is_err(), "{invalid} should be rejected");
+            current = before;
+            assert_eq!(current, Language::En);
+        }
+    }
+
+    #[test]
+    fn state_text_has_a_nonempty_label_for_every_state_in_both_languages() {
+        let cases = [
+            (EnvState::Creating, "正在创建", "Creating"),
+            (EnvState::Starting, "正在启动", "Starting"),
+            (EnvState::Ready, "运行中", "ready"),
+            (EnvState::Stopping, "正在停止", "Stopping"),
+            (EnvState::Stopped, "已停止", "stopped"),
+            (EnvState::Failed, "出了问题", "failed"),
+            (
+                EnvState::Checkpointing,
+                "正在创建检查点",
+                "Saving a checkpoint",
+            ),
+        ];
+        for (state, zh, en) in cases {
+            assert_eq!(state_text(state, Language::Zh), zh);
+            assert_eq!(state_text(state, Language::En), en);
+            assert!(!state_text(state, Language::Zh).is_empty());
+            assert!(!state_text(state, Language::En).is_empty());
+        }
+    }
+
+    #[test]
+    fn tray_title_is_absent_at_zero_and_shows_positive_counts() {
+        assert_eq!(tray_title(0), None);
+        assert_eq!(tray_title(1), Some("1".to_string()));
+        assert_eq!(tray_title(12), Some("12".to_string()));
+    }
+
+    #[test]
+    fn menu_signature_includes_language_and_owner() {
+        let stations = [station("dev", EnvState::Ready, Owner::Agent)];
+        let zh = tray_signature_for(&stations, Language::Zh);
+        let en = tray_signature_for(&stations, Language::En);
+        assert_ne!(zh, en);
+
+        let user = [station("dev", EnvState::Ready, Owner::User)];
+        let user_zh = tray_signature_for(&user, Language::Zh);
+        assert_ne!(zh, user_zh);
     }
 }
