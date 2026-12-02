@@ -387,9 +387,15 @@ fn spawn_show_window(app: AppHandle, state: Arc<ShellState>) {
 }
 
 // ------------------------------------------------------------- tray model
+//
+// What the menu-bar menu contains is decided here, without the window toolkit,
+// so it can be tested on every platform. Only macOS has a menu-bar extra to
+// draw it with; elsewhere the model is compiled and tested but not called,
+// which is why its items allow dead code off macOS.
 
 use sysemble_api::{EnvListItem, EnvState, Owner};
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayItemKind {
     Status,
@@ -399,6 +405,7 @@ enum TrayItemKind {
     Quit,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TrayItem {
     kind: TrayItemKind,
@@ -407,6 +414,7 @@ struct TrayItem {
     enabled: bool,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl TrayItem {
     fn new(
         kind: TrayItemKind,
@@ -423,10 +431,12 @@ impl TrayItem {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn live_station(station: &EnvListItem) -> bool {
     !matches!(station.state, EnvState::Stopped | EnvState::Failed)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn state_text(state: EnvState, language: Language) -> &'static str {
     match (state, language) {
         (EnvState::Creating, Language::Zh) => "正在创建",
@@ -450,6 +460,7 @@ fn state_text(state: EnvState, language: Language) -> &'static str {
 
 /// Pure menu model: the ordered entries the tray should contain. The Tauri
 /// wrapper below only turns these entries into real menu items.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn tray_menu_model(stations: &[EnvListItem], language: Language) -> Vec<TrayItem> {
     let mut live: Vec<&EnvListItem> = stations
         .iter()
@@ -525,6 +536,7 @@ fn tray_menu_model(stations: &[EnvListItem], language: Language) -> Vec<TrayItem
     items
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn tray_title(count: usize) -> Option<String> {
     (count > 0).then(|| count.to_string())
 }
@@ -659,6 +671,7 @@ fn tray_signature(snapshot: &DashboardSnapshot, language: Language) -> String {
     tray_signature_for(&lists, language)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn tray_signature_for(stations: &[EnvListItem], language: Language) -> String {
     format!("{language:?}|{:?}", tray_menu_model(stations, language))
 }
