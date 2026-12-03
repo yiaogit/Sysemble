@@ -1,0 +1,25 @@
+HA256:mTb/j+jj0XiSy7UqGfMomYHBnAkyIi3HJHqVA8P/Jg4 root@tb-mixed (ECDSA)
+<14>Dec  3 14:45:04 cloud-init: 256 SHA256:K00aVDO3/BhH24RsBwEldlT2BJ11bZAYlh11LADcg9g root@tb-mixed (ED25519)
+<14>Dec  3 14:45:04 cloud-init: 3072 SHA256:s1slExcoli2yJnV2cRGI0MZ/o6Y7bIo6r54etNK/BLI root@tb-mixed (RSA)
+<14>Dec  3 14:45:04 cloud-init: -----END SSH HOST KEY FINGERPRINTS-----
+<14>Dec  3 14:45:04 cloud-init: #############################################################
+-----BEGIN SSH HOST KEY KEYS-----
+ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGbpBrfyFcCdADbbVkXBQDjIPYlvykuI+azi4uB1RDNnt9aCIiMUDnmq9AwWyFSKaOJ/DQNEIR7P8g/PEmgzoFk= root@tb-mixed
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINxLPfETkdLQCLU5RQzHJSsp/H5Ty9Or8FqPS68J1ZwK root@tb-mixed
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDFKOpUFlPsMHMiiLOILz23e9vuyPolig8Yps8w4KfEWQbb+bRmgCT+J7PCrXNslHpeZ4r0M7aE6F+Qpn7fCvXCG2VbzVeBM6n6jfASmcaFf/B/WpUMUvs8ybcR6x87B9skBYJ2XmcC+0oTwXuDCPF9Bff1ktPh4hz/RYa9Rqoba0SwxRyMM5ZdHzl1JYaEhY+DQlEinK40cwh3UDcCFJWcno21oHVmSc/ySRNd1S+SRQW+CT+AZhkdoU/mxeyCjxCFLH6FOgOpITwBggTP9EFTIssh6mzup506ZYRCiKibJT5GZZIRfe8YzlDJVm1M6HWI9Hur7NOo9sATv2UAFzrN54xgLXht8Ftcd99GF+iCzzIv0XD6Uxi3QkiNryqreLkw/aso+PIv+ZZb6CRG92BnJW/J2wBjTJEUcbikyxODo7ts8JAsEPk7ZknjKykGJXuAw8GrZn+Q2y2TRtmGHG0WoC7iYv5sSTYlHC+52C+Z9vTvVhNwxDtcvkEdtuiPE/c= root@tb-mixed
+-----END SSH HOST KEY KEYS-----
+[  140.654995] cloud-init[400]: Cloud-init v. 22.4.2 finished at Thu, 03 Dec 2026 14:45:04 +0000. Datasource DataSourceNoCloud [seed=/dev/vdb][dsmode=net].  Up 140.63 seconds
+[[0;32m  OK  [0m] Finished [0;1;39mcloud-final.servi… Execute cloud user/final scripts.
+[[0;32m  OK  [0m] Reached target [0;1;39mcloud-init.target[0m - Cloud-init target.
+
+0O 1lI | ( ) [ ] { }
+/var/lib/dpkg/info/libc6_2.36-9.list
+6.1.0-57-cloud-amd64
+# command line starts here
+$ second command line
+NAME     SIZE     STATUS
+alpha     12      OK
+beta       7      FAIL
+ALLCAPS TEXT 123
+0123456789 .,;:!?@#$%^&*()
+tb-mixed login: 

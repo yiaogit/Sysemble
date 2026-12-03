@@ -1,0 +1,7 @@
+disk: APFS clone /Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/image/build/disk.img -> /tmp/s2-coexist/vm-disk.img
+vm: serve s2-coexist: 2 vCPU, 2048 MiB, mode env, repo none (--no-repo), control /tmp/s2-coexist/control, mac random, extra disks [none], serial /tmp/s2-coexist/logs/serial.log
+vm: started; waiting up to 180s for /tmp/s2-coexist/control/ready / /tmp/s2-coexist/control/failed
+sysemble-vm: received signal 15; stopping VM
+sysemble-vm: teardown: sigterm; requesting a graceful guest shutdown (timeout 10s)
+sysemble-vm: teardown done: graceful=true ms=713 state=stopped reason=sigterm
+ready: 192.168.64.12

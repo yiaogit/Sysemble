@@ -1,0 +1,13 @@
+#cloud-config
+users:
+  - name: debian
+    groups: [sudo, adm]
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: false
+chpasswd:
+  list: |
+    debian:s7test
+  expire: false
+ssh_pwauth: true
+disable_root: false

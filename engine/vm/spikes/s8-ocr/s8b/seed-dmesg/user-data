@@ -1,0 +1,40 @@
+#cloud-config
+hostname: tb-dmesg
+manage_etc_hosts: true
+users:
+  - name: debian
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: false
+chpasswd:
+  list: |
+    debian:s8btest
+  expire: false
+ssh_pwauth: true
+disable_root: false
+write_files:
+  - path: /etc/issue
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [    1.369519] systemd[1]: modprobe@efi_pstore.service: Deactivated successfully
+      [    1.369625] systemd[1]: Finished modprobe@efi_pstore.service - Load Kernel Mo
+      [    1.371154] systemd[1]: Finished systemd-udev-load-credentials.service - Load
+      [    1.371259] systemd[1]: systemd-pstore.service - Platform Persistent Storage 
+      [    1.371344] systemd-journald[251]: Collecting audit messages is disabled.
+      [    1.373547] systemd[1]: Finished systemd-sysctl.service - Apply Kernel Variab
+      [    1.389698] systemd[1]: Started systemd-journald.service - Journal Service.
+      [    1.412612] systemd-journald[251]: Received client request to flush runtime j
+      [    1.696928] random: crng init done
+      [    2.448973] cfg80211: Loading compiled-in X.509 certificates for regulatory d
+      [    2.451983] Loaded X.509 cert 'benh@debian.org: 577e021cb980e0e820821ba7b54b4
+      [    2.452062] Loaded X.509 cert 'romain.perier@gmail.com: 3abbc6ec146e09d1b6016
+      [    2.452140] Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'
+      [    2.452211] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600
+      [    2.452244] platform regulatory.0: firmware: failed to load regulatory.db (-2
+      [    2.452267] platform regulatory.0: firmware: failed to load regulatory.db (-2
+      [    2.452288] platform regulatory.0: firmware: failed to load regulatory.db (-2
+      [    2.452303] platform regulatory.0: Direct firmware load for regulatory.db fai
+      [    2.452335] cfg80211: failed to load regulatory.db
+      [    5.682966] systemd-journald[251]: Time jumped backwards, rotating.

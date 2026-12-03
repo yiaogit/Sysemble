@@ -1,0 +1,955 @@
+[H[J[1;1H[H[J[1;1H  Booting `Debian GNU/Linux'
+
+Loading Linux 6.1.0-57-cloud-amd64 ...
+Loading initial ramdisk ...
+[    0.000000] Linux version 6.1.0-57-cloud-amd64 (debian-kernel@lists.debian.org) (gcc-12 (Debian 12.2.0-14+deb12u1) 12.2.0, GNU ld (GNU Binutils for Debian) 2.40) #1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-26)
+[    0.000000] Command line: BOOT_IMAGE=/boot/vmlinuz-6.1.0-57-cloud-amd64 root=PARTUUID=ac88b5c7-1369-472b-91cc-222e70165e86 ro console=tty0 console=ttyS0,115200 earlyprintk=ttyS0,115200 consoleblank=0
+[    0.000000] BIOS-provided physical RAM map:
+[    0.000000] BIOS-e820: [mem 0x0000000000000000-0x000000000009fbff] usable
+[    0.000000] BIOS-e820: [mem 0x000000000009fc00-0x000000000009ffff] reserved
+[    0.000000] BIOS-e820: [mem 0x00000000000f0000-0x00000000000fffff] reserved
+[    0.000000] BIOS-e820: [mem 0x0000000000100000-0x000000003ffd9fff] usable
+[    0.000000] BIOS-e820: [mem 0x000000003ffda000-0x000000003fffffff] reserved
+[    0.000000] BIOS-e820: [mem 0x00000000fffc0000-0x00000000ffffffff] reserved
+[    0.000000] BIOS-e820: [mem 0x000000fd00000000-0x000000ffffffffff] reserved
+[    0.000000] printk: bootconsole [earlyser0] enabled
+[    0.000000] NX (Execute Disable) protection: active
+[    0.000000] SMBIOS 2.8 present.
+[    0.000000] DMI: QEMU Standard PC (i440FX + PIIX, 1996), BIOS 1.16.3-debian-1.16.3-2 04/01/2014
+[    0.000000] tsc: Fast TSC calibration using PIT
+[    0.000000] tsc: Detected 999.979 MHz processor
+[    0.007337] last_pfn = 0x3ffda max_arch_pfn = 0x400000000
+[    0.007940] x86/PAT: Configuration [0-7]: WB  WC  UC- UC  WB  WP  UC- WT  
+Memory KASLR using RDTSC...
+[    0.011470] RAMDISK: [mem 0x3641d000-0x37205fff]
+[    0.011766] ACPI: Early table checksum verification disabled
+[    0.012045] ACPI: RSDP 0x00000000000F52A0 000014 (v00 BOCHS )
+[    0.012284] ACPI: RSDT 0x000000003FFE239C 000034 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.012705] ACPI: FACP 0x000000003FFE2248 000074 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.013125] ACPI: DSDT 0x000000003FFE0040 002208 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.013243] ACPI: FACS 0x000000003FFE0000 000040
+[    0.013326] ACPI: APIC 0x000000003FFE22BC 000080 (v03 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.013415] ACPI: HPET 0x000000003FFE233C 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.013499] ACPI: WAET 0x000000003FFE2374 000028 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.013612] ACPI: Reserving FACP table memory at [mem 0x3ffe2248-0x3ffe22bb]
+[    0.013688] ACPI: Reserving DSDT table memory at [mem 0x3ffe0040-0x3ffe2247]
+[    0.013750] ACPI: Reserving FACS table memory at [mem 0x3ffe0000-0x3ffe003f]
+[    0.013811] ACPI: Reserving APIC table memory at [mem 0x3ffe22bc-0x3ffe233b]
+[    0.013873] ACPI: Reserving HPET table memory at [mem 0x3ffe233c-0x3ffe2373]
+[    0.013934] ACPI: Reserving WAET table memory at [mem 0x3ffe2374-0x3ffe239b]
+[    0.015427] No NUMA configuration found
+[    0.015476] Faking a node at [mem 0x0000000000000000-0x000000003ffd9fff]
+[    0.016073] NODE_DATA(0) allocated [mem 0x3ffaf000-0x3ffd9fff]
+[    0.023150] Zone ranges:
+[    0.023205]   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+[    0.023305]   DMA32    [mem 0x0000000001000000-0x000000003ffd9fff]
+[    0.023366]   Normal   empty
+[    0.023407]   Device   empty
+[    0.023444] Movable zone start for each node
+[    0.023507] Early memory node ranges
+[    0.023558]   node   0: [mem 0x0000000000001000-0x000000000009efff]
+[    0.023683]   node   0: [mem 0x0000000000100000-0x000000003ffd9fff]
+[    0.023888] Initmem setup node 0 [mem 0x0000000000001000-0x000000003ffd9fff]
+[    0.024481] On node 0, zone DMA: 1 pages in unavailable ranges
+[    0.024695] On node 0, zone DMA: 97 pages in unavailable ranges
+[    0.027238] On node 0, zone DMA32: 38 pages in unavailable ranges
+[    0.027499] ACPI: PM-Timer IO Port: 0x608
+[    0.027866] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])
+[    0.028132] IOAPIC[0]: apic_id 0, version 32, address 0xfec00000, GSI 0-23
+[    0.028258] ACPI: INT_SRC_OVR (bus 0 bus_irq 0 global_irq 2 dfl dfl)
+[    0.028465] ACPI: INT_SRC_OVR (bus 0 bus_irq 5 global_irq 5 high level)
+[    0.028547] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)
+[    0.028653] ACPI: INT_SRC_OVR (bus 0 bus_irq 10 global_irq 10 high level)
+[    0.028712] ACPI: INT_SRC_OVR (bus 0 bus_irq 11 global_irq 11 high level)
+[    0.028879] ACPI: Using ACPI (MADT) for SMP configuration information
+[    0.028969] ACPI: HPET id: 0x8086a201 base: 0xfed00000
+[    0.029166] smpboot: Allowing 2 CPUs, 0 hotplug CPUs
+[    0.029733] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.029814] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.029940] [mem 0x40000000-0xfffbffff] available for PCI devices
+[    0.030009] Booting paravirtualized kernel on bare hardware
+[    0.030182] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645519600211568 ns
+[    0.037094] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1
+[    0.044766] percpu: Embedded 61 pages/cpu s212992 r8192 d28672 u1048576
+[    0.045947] Fallback order for Node 0: 0 
+[    0.046096] Built 1 zonelists, mobility grouping on.  Total pages: 257754
+[    0.046192] Policy zone: DMA32
+[    0.046320] Kernel command line: BOOT_IMAGE=/boot/vmlinuz-6.1.0-57-cloud-amd64 root=PARTUUID=ac88b5c7-1369-472b-91cc-222e70165e86 ro console=tty0 console=ttyS0,115200 earlyprintk=ttyS0,115200 consoleblank=0
+[    0.062878] Dentry cache hash table entries: 131072 (order: 8, 1048576 bytes, linear)
+[    0.088170] Inode-cache hash table entries: 65536 (order: 7, 524288 bytes, linear)
+[    0.089244] mem auto-init: stack:all(zero), heap alloc:on, heap free:off
+[    0.100058] Memory: 260860K/1048032K available (14343K kernel code, 2327K rwdata, 8348K rodata, 2612K init, 5436K bss, 74536K reserved, 0K cma-reserved)
+[    0.104200] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=2, Nodes=1
+Poking KASLR using RDTSC...
+[    0.105474] ftrace: allocating 37697 entries in 148 pages
+[    0.126618] ftrace: allocated 148 pages with 3 groups
+[    0.132426] Dynamic Preempt: voluntary
+[    0.134068] rcu: Preemptible hierarchical RCU implementation.
+[    0.134142] rcu: 	RCU restricting CPUs from NR_CPUS=8192 to nr_cpu_ids=2.
+[    0.134265] 	Trampoline variant of Tasks RCU enabled.
+[    0.134314] 	Rude variant of Tasks RCU enabled.
+[    0.134360] 	Tracing variant of Tasks RCU enabled.
+[    0.134467] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.134547] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=2
+[    0.157394] NR_IRQS: 524544, nr_irqs: 440, preallocated irqs: 16
+[    0.160836] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.164374] Console: colour VGA+ 80x25
+[    0.167265] printk: console [tty0] enabled
+[    0.168135] printk: console [ttyS0] enabled
+[    0.168135] printk: console [ttyS0] enabled
+[    0.168413] printk: bootconsole [earlyser0] disabled
+[    0.168413] printk: bootconsole [earlyser0] disabled
+[    0.169143] ACPI: Core revision 20220331
+[    0.172266] clocksource: hpet: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604467 ns
+[    0.174821] APIC: Switch to symmetric I/O mode setup
+[    0.176928] ..TIMER: vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1
+[    0.197718] tsc: Marking TSC unstable due to TSCs unsynchronized
+[    0.198050] Calibrating delay loop (skipped), value calculated using timer frequency.. 1999.95 BogoMIPS (lpj=3999916)
+[    0.198887] process: using AMD E400 aware idle routine
+[    0.199047] Last level iTLB entries: 4KB 512, 2MB 255, 4MB 127
+[    0.199136] Last level dTLB entries: 4KB 512, 2MB 255, 4MB 127, 1GB 0
+[    0.199373] Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
+[    0.199560] Spectre V2 : Mitigation: Retpolines
+[    0.199636] Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT
+[    0.200207] x86/fpu: x87 FPU will use FXSAVE
+[    0.278500] Freeing SMP alternatives memory: 36K
+[    0.279023] pid_max: default: 32768 minimum: 301
+[    0.284013] LSM: Security Framework initializing
+[    0.284780] landlock: Up and running.
+[    0.284851] Yama: disabled by default; enable with sysctl kernel.yama.*
+[    0.287642] AppArmor: AppArmor initialized
+[    0.287726] TOMOYO Linux initialized
+[    0.288174] LSM support for eBPF active
+[    0.289745] Mount-cache hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.289888] Mountpoint-cache hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.414388] smpboot: CPU0: AMD QEMU Virtual CPU version 2.5+ (family: 0xf, model: 0x6b, stepping: 0x1)
+[    0.417854] cblist_init_generic: Setting adjustable number of callback queues.
+[    0.417854] cblist_init_generic: Setting shift to 1 and lim to 1 rcu_task_cpu_ids=2.
+[    0.417992] cblist_init_generic: Setting adjustable number of callback queues.
+[    0.418085] cblist_init_generic: Setting shift to 1 and lim to 1 rcu_task_cpu_ids=2.
+[    0.418534] cblist_init_generic: Setting adjustable number of callback queues.
+[    0.418629] cblist_init_generic: Setting shift to 1 and lim to 1 rcu_task_cpu_ids=2.
+[    0.418849] Performance Events: PMU not available due to virtualization, using software events only.
+[    0.419534] signal: max sigframe size: 1440
+[    0.419995] rcu: Hierarchical SRCU implementation.
+[    0.420076] rcu: 	Max phase no-delay instances is 1000.
+[    0.422800] NMI watchdog: Perf NMI watchdog permanently disabled
+[    0.424216] smp: Bringing up secondary CPUs ...
+[    0.426886] x86: Booting SMP configuration:
+[    0.426976] .... node  #0, CPUs:      #1
+[    0.511093] smp: Brought up 1 node, 2 CPUs
+[    0.511299] smpboot: Max logical packages: 1
+[    0.511389] smpboot: Total of 2 processors activated (4000.36 BogoMIPS)
+[    0.526020] node 0 deferred pages initialised in 12ms
+[    0.531676] devtmpfs: initialized
+[    0.534366] x86/mm: Memory block size: 128MB
+[    0.536819] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.538055] futex hash table entries: 512 (order: 3, 32768 bytes, linear)
+[    0.546867] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.549486] DMA: preallocated 128 KiB GFP_KERNEL pool for atomic allocations
+[    0.549887] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+[    0.550049] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
+[    0.550293] audit: initializing netlink subsys (disabled)
+[    0.550563] audit: type=2000 audit(1796296337.376:1): state=initialized audit_enabled=0 res=1
+[    0.552383] thermal_sys: Registered thermal governor 'fair_share'
+[    0.552400] thermal_sys: Registered thermal governor 'bang_bang'
+[    0.552486] thermal_sys: Registered thermal governor 'step_wise'
+[    0.552561] thermal_sys: Registered thermal governor 'user_space'
+[    0.552635] thermal_sys: Registered thermal governor 'power_allocator'
+[    0.552889] cpuidle: using governor ladder
+[    0.553877] cpuidle: using governor menu
+[    0.554602] acpiphp: ACPI Hot Plug PCI Controller Driver version: 0.5
+[    0.555980] PCI: Using configuration type 1 for base access
+[    0.556853] mtrr: your CPUs had inconsistent fixed MTRR settings
+[    0.556949] mtrr: your CPUs had inconsistent variable MTRR settings
+[    0.557029] mtrr: your CPUs had inconsistent MTRRdefType settings
+[    0.557105] mtrr: probably your BIOS does not setup all CPUs.
+[    0.557179] mtrr: corrected configuration.
+[    0.561838] kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible.
+[    0.594287] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+[    0.594384] HugeTLB: 28 KiB vmemmap can be freed for a 2.00 MiB page
+[    0.599209] ACPI: Added _OSI(Module Device)
+[    0.599491] ACPI: Added _OSI(Processor Device)
+[    0.599742] ACPI: Added _OSI(Processor Aggregator Device)
+[    0.608881] ACPI: 1 ACPI AML tables successfully acquired and loaded
+[    0.618015] ACPI: Interpreter enabled
+[    0.618797] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.619056] ACPI: Using IOAPIC for interrupt routing
+[    0.619400] PCI: Using host bridge windows from ACPI; if necessary, use "pci=nocrs" and report a bug
+[    0.619515] PCI: Using E820 reservations for host bridge windows
+[    0.620265] ACPI: Enabled 2 GPEs in block 00 to 0F
+[    0.636544] ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00-ff])
+[    0.637426] acpi PNP0A03:00: _OSC: OS supports [ASPM ClockPM Segments MSI HPX-Type3]
+[    0.637736] acpi PNP0A03:00: _OSC: not requesting OS control; OS requires [ExtendedConfig ASPM ClockPM MSI]
+[    0.638232] acpi PNP0A03:00: fail to add MMCONFIG information, can't access extended PCI configuration space under this bridge.
+[    0.641750] acpiphp: Slot [3] registered
+[    0.641937] acpiphp: Slot [4] registered
+[    0.642188] acpiphp: Slot [5] registered
+[    0.642437] acpiphp: Slot [6] registered
+[    0.642687] acpiphp: Slot [7] registered
+[    0.642955] acpiphp: Slot [8] registered
+[    0.643182] acpiphp: Slot [9] registered
+[    0.643258] acpiphp: Slot [10] registered
+[    0.643335] acpiphp: Slot [11] registered
+[    0.643410] acpiphp: Slot [12] registered
+[    0.643487] acpiphp: Slot [13] registered
+[    0.643576] acpiphp: Slot [14] registered
+[    0.643984] acpiphp: Slot [15] registered
+[    0.644056] acpiphp: Slot [16] registered
+[    0.644131] acpiphp: Slot [17] registered
+[    0.644205] acpiphp: Slot [18] registered
+[    0.644281] acpiphp: Slot [19] registered
+[    0.644357] acpiphp: Slot [20] registered
+[    0.644438] acpiphp: Slot [21] registered
+[    0.644598] acpiphp: Slot [22] registered
+[    0.644680] acpiphp: Slot [23] registered
+[    0.644765] acpiphp: Slot [24] registered
+[    0.644882] acpiphp: Slot [25] registered
+[    0.644965] acpiphp: Slot [26] registered
+[    0.645047] acpiphp: Slot [27] registered
+[    0.645139] acpiphp: Slot [28] registered
+[    0.645222] acpiphp: Slot [29] registered
+[    0.645305] acpiphp: Slot [30] registered
+[    0.645387] acpiphp: Slot [31] registered
+[    0.645570] PCI host bridge to bus 0000:00
+[    0.645905] pci_bus 0000:00: root bus resource [io  0x0000-0x0cf7 window]
+[    0.646076] pci_bus 0000:00: root bus resource [io  0x0d00-0xffff window]
+[    0.646153] pci_bus 0000:00: root bus resource [mem 0x000a0000-0x000bffff window]
+[    0.646266] pci_bus 0000:00: root bus resource [mem 0x40000000-0xfebfffff window]
+[    0.646359] pci_bus 0000:00: root bus resource [mem 0x100000000-0x17fffffff window]
+[    0.646525] pci_bus 0000:00: root bus resource [bus 00-ff]
+[    0.647264] pci 0000:00:00.0: [8086:1237] type 00 class 0x060000
+[    0.649380] pci 0000:00:01.0: [8086:7000] type 00 class 0x060100
+[    0.649721] pci 0000:00:01.1: [8086:7010] type 00 class 0x010180
+[    0.651095] pci 0000:00:01.1: BAR 4 [io  0xc140-0xc14f]
+[    0.651838] pci 0000:00:01.1: BAR 0 [io  0x01f0-0x01f7]: legacy IDE quirk
+[    0.651938] pci 0000:00:01.1: BAR 1 [io  0x03f6]: legacy IDE quirk
+[    0.652029] pci 0000:00:01.1: BAR 2 [io  0x0170-0x0177]: legacy IDE quirk
+[    0.652113] pci 0000:00:01.1: BAR 3 [io  0x0376]: legacy IDE quirk
+[    0.652493] pci 0000:00:01.3: [8086:7113] type 00 class 0x068000
+[    0.652759] pci 0000:00:01.3: quirk: [io  0x0600-0x063f] claimed by PIIX4 ACPI
+[    0.652920] pci 0000:00:01.3: quirk: [io  0x0700-0x070f] claimed by PIIX4 SMB
+[    0.653220] pci 0000:00:02.0: [1234:1111] type 00 class 0x030000
+[    0.653866] pci 0000:00:02.0: BAR 0 [mem 0xfd000000-0xfdffffff pref]
+[    0.655038] pci 0000:00:02.0: BAR 2 [mem 0xfebf0000-0xfebf0fff]
+[    0.657202] pci 0000:00:02.0: ROM [mem 0xfebe0000-0xfebeffff pref]
+[    0.657384] pci 0000:00:02.0: Video device with shadowed ROM at [mem 0x000c0000-0x000dffff]
+[    0.657939] pci 0000:00:03.0: [8086:100e] type 00 class 0x020000
+[    0.658378] pci 0000:00:03.0: BAR 0 [mem 0xfebc0000-0xfebdffff]
+[    0.658828] pci 0000:00:03.0: BAR 1 [io  0xc100-0xc13f]
+[    0.660797] pci 0000:00:03.0: ROM [mem 0xfeb80000-0xfebbffff pref]
+[    0.662828] pci 0000:00:04.0: [1af4:1001] type 00 class 0x010000
+[    0.663678] pci 0000:00:04.0: BAR 0 [io  0xc000-0xc07f]
+[    0.664419] pci 0000:00:04.0: BAR 1 [mem 0xfebf1000-0xfebf1fff]
+[    0.666578] pci 0000:00:04.0: BAR 4 [mem 0xfe000000-0xfe003fff 64bit pref]
+[    0.669305] pci 0000:00:05.0: [1af4:1001] type 00 class 0x010000
+[    0.670084] pci 0000:00:05.0: BAR 0 [io  0xc080-0xc0ff]
+[    0.670619] pci 0000:00:05.0: BAR 1 [mem 0xfebf2000-0xfebf2fff]
+[    0.672080] pci 0000:00:05.0: BAR 4 [mem 0xfe004000-0xfe007fff 64bit pref]
+[    0.675752] ACPI: PCI: Interrupt link LNKA configured for IRQ 10
+[    0.676086] ACPI: PCI: Interrupt link LNKB configured for IRQ 10
+[    0.676306] ACPI: PCI: Interrupt link LNKC configured for IRQ 11
+[    0.676529] ACPI: PCI: Interrupt link LNKD configured for IRQ 11
+[    0.676674] ACPI: PCI: Interrupt link LNKS configured for IRQ 9
+[    0.678850] iommu: Default domain type: Translated 
+[    0.678850] iommu: DMA domain TLB invalidation policy: lazy mode 
+[    0.678850] pps_core: LinuxPPS API ver. 1 registered
+[    0.678850] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    0.678900] PTP clock support registered
+[    0.685094] NetLabel: Initializing
+[    0.685160] NetLabel:  domain hash size = 128
+[    0.685222] NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO
+[    0.685685] NetLabel:  unlabeled traffic allowed by default
+[    0.685877] PCI: Using ACPI for IRQ routing
+[    0.686975] pci 0000:00:02.0: vgaarb: setting as boot VGA device
+[    0.686975] pci 0000:00:02.0: vgaarb: bridge control possible
+[    0.686975] pci 0000:00:02.0: vgaarb: VGA device added: decodes=io+mem,owns=io+mem,locks=none
+[    0.686975] vgaarb: loaded
+[    0.686975] hpet: 3 channels of 0 reserved for per-cpu timers
+[    0.686979] hpet0: at MMIO 0xfed00000, IRQs 2, 8, 0
+[    0.687077] hpet0: 3 comparators, 64-bit 100.000000 MHz counter
+[    0.689854] clocksource: Switched to clocksource hpet
+[    0.725031] VFS: Disk quotas dquot_6.6.0
+[    0.725227] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+[    0.727655] AppArmor: AppArmor Filesystem Enabled
+[    0.727865] pnp: PnP ACPI init
+[    0.729877] pnp: PnP ACPI: found 6 devices
+[    0.743465] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    0.744071] NET: Registered PF_INET protocol family
+[    0.744770] IP idents hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[    0.749717] tcp_listen_portaddr_hash hash table entries: 512 (order: 1, 8192 bytes, linear)
+[    0.749910] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.750043] TCP established hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.750274] TCP bind hash table entries: 8192 (order: 6, 262144 bytes, linear)
+[    0.750476] TCP: Hash tables configured (established 8192 bind 8192)
+[    0.751301] MPTCP token hash table entries: 1024 (order: 3, 24576 bytes, linear)
+[    0.751522] UDP hash table entries: 512 (order: 2, 16384 bytes, linear)
+[    0.751709] UDP-Lite hash table entries: 512 (order: 2, 16384 bytes, linear)
+[    0.752464] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.752756] NET: Registered PF_XDP protocol family
+[    0.753306] pci_bus 0000:00: resource 4 [io  0x0000-0x0cf7 window]
+[    0.753397] pci_bus 0000:00: resource 5 [io  0x0d00-0xffff window]
+[    0.753476] pci_bus 0000:00: resource 6 [mem 0x000a0000-0x000bffff window]
+[    0.753558] pci_bus 0000:00: resource 7 [mem 0x40000000-0xfebfffff window]
+[    0.753638] pci_bus 0000:00: resource 8 [mem 0x100000000-0x17fffffff window]
+[    0.753974] pci 0000:00:01.0: PIIX3: Enabling Passive Release
+[    0.754100] pci 0000:00:00.0: Limiting direct PCI/PCI transfers
+[    0.754257] PCI: CLS 0 bytes, default 64
+[    0.756548] Initialise system trusted keyrings
+[    0.756831] Trying to unpack rootfs image as initramfs...
+[    0.757940] Key type blacklist registered
+[    0.758375] workingset: timestamp_bits=36 max_order=18 bucket_order=0
+[    0.766621] integrity: Platform Keyring initialized
+[    0.766891] integrity: Machine keyring initialized
+[    0.766988] Key type asymmetric registered
+[    0.767076] Asymmetric key parser 'x509' registered
+[    1.110174] Freeing initrd memory: 14244K
+[    1.179122] alg: self-tests for CTR-KDF (hmac(sha256)) passed
+[    1.179431] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 249)
+[    1.179939] io scheduler mq-deadline registered
+[    1.188013] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled
+[    1.189148] 00:04: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16550A
+[    1.194676] i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU] at 0x60,0x64 irq 1,12
+[    1.196904] serio: i8042 KBD port at 0x60,0x64 irq 1
+[    1.197244] serio: i8042 AUX port at 0x60,0x64 irq 12
+[    1.198270] rtc_cmos 00:05: RTC can wake from S4
+[    1.199540] input: AT Translated Set 2 keyboard as /devices/platform/i8042/serio0/input/input0
+[    1.202647] rtc_cmos 00:05: registered as rtc0
+[    1.203029] rtc_cmos 00:05: setting system clock to 2026-12-03T11:12:18 UTC (1796296338)
+[    1.203342] rtc_cmos 00:05: alarms up to one day, y3k, 242 bytes nvram, hpet irqs
+[    1.203749] ledtrig-cpu: registered to indicate activity on CPUs
+[    1.233400] NET: Registered PF_INET6 protocol family
+[    1.255279] Segment Routing with IPv6
+[    1.255496] In-situ OAM (IOAM) with IPv6
+[    1.255743] mip6: Mobile IPv6
+[    1.256036] NET: Registered PF_PACKET protocol family
+[    1.256619] IPI shorthand broadcast: enabled
+[    1.257833] registered taskstats version 1
+[    1.258015] Loading compiled-in X.509 certificates
+[    1.297562] Loaded X.509 cert 'Build time autogenerated kernel key: 8d02af3b9f75dd230deaf4e6abfbf08bd6558ab1'
+[    1.298224] Key type .fscrypt registered
+[    1.298291] Key type fscrypt-provisioning registered
+[    1.318528] Key type encrypted registered
+[    1.318646] AppArmor: AppArmor sha1 policy hashing enabled
+[    1.318959] ima: No TPM chip found, activating TPM-bypass!
+[    1.319053] ima: Allocated hash algorithm: sha256
+[    1.319981] ima: No architecture policies found
+[    1.320270] evm: Initialising EVM extended attributes:
+[    1.320338] evm: security.selinux
+[    1.320394] evm: security.SMACK64 (disabled)
+[    1.320455] evm: security.SMACK64EXEC (disabled)
+[    1.320512] evm: security.SMACK64TRANSMUTE (disabled)
+[    1.320576] evm: security.SMACK64MMAP (disabled)
+[    1.320632] evm: security.apparmor
+[    1.320754] evm: security.ima
+[    1.320799] evm: security.capability
+[    1.320854] evm: HMAC attrs: 0x1
+[    1.497678] Unstable clock detected, switching default tracing clock to "global"
+[    1.497678] If you want to keep using the local clock, then add:
+[    1.497678]   "trace_clock=local"
+[    1.497678] on the kernel command line
+[    1.506094] Freeing unused decrypted memory: 2036K
+[    1.553524] Freeing unused kernel image (initmem) memory: 2612K
+[    1.553664] Write protecting the kernel read-only data: 26624k
+[    1.556190] Freeing unused kernel image (text/rodata gap) memory: 2040K
+[    1.557580] Freeing unused kernel image (rodata/data gap) memory: 1892K
+[    1.561405] x86/mm: Checked W+X mappings: passed, no W+X pages found.
+[    1.561601] Run /init as init process
+Loading, please wait...
+Starting systemd-udevd version 252.39-1~deb12u2
+[    1.935829] ACPI: \_SB_.LNKD: Enabled at IRQ 11
+[    1.945938] SCSI subsystem initialized
+[    1.948524] ACPI: \_SB_.LNKA: Enabled at IRQ 10
+[    1.977499] virtio_blk virtio0: 2/0/0 default/read/poll queues
+[    1.988469] virtio_blk virtio0: [vda] 6291456 512-byte logical blocks (3.22 GB/3.00 GiB)
+[    1.998942]  vda: vda1 vda14 vda15
+[    2.004694] virtio_blk virtio1: 2/0/0 default/read/poll queues
+[    2.006427] virtio_blk virtio1: [vdb] 732 512-byte logical blocks (375 kB/366 KiB)
+[    2.043032] scsi host0: ata_piix
+[    2.048872] scsi host1: ata_piix
+[    2.049411] ata1: PATA max MWDMA2 cmd 0x1f0 ctl 0x3f6 bmdma 0xc140 irq 14
+[    2.049510] ata2: PATA max MWDMA2 cmd 0x170 ctl 0x376 bmdma 0xc148 irq 15
+[    2.233779] ata2: found unknown device (class 0)
+[    2.239269] ata2.00: ATAPI: QEMU DVD-ROM, 2.5+, max UDMA/100
+[    2.247866] scsi 1:0:0:0: CD-ROM            QEMU     QEMU DVD-ROM     2.5+ PQ: 0 ANSI: 5
+[    2.371258] sr 1:0:0:0: [sr0] scsi3-mmc drive: 4x/4x cd/rw xa/form2 tray
+[    2.457735] cdrom: Uniform CD-ROM driver Revision: 3.20
+Begin: Loading essential drivers ... done.
+Begin: Running /scripts/init-premount ... done.
+Begin: Mounting root file system ... Begin: Running /scripts/local-top ... done.
+Begin: Running /scripts/local-premount ... done.
+Warning: fsck not present, so skipping root file system
+[    3.230108] EXT4-fs (vda1): mounted filesystem with ordered data mode. Quota mode: none.
+done.
+Begin: Running /scripts/local-bottom ... GROWROOT: NOCHANGE: partition 1 could only be grown by 2015 [fudge=2048]
+done.
+Begin: Running /scripts/init-bottom ... done.
+[    3.425454] Not activating Mandatory Access Control as /sbin/tomoyo-init does not exist.
+[    3.625771] systemd[1]: Inserted module 'autofs4'
+[    3.707583] systemd[1]: systemd 252.39-1~deb12u2 running in system mode (+PAM +AUDIT +SELINUX +APPARMOR +IMA +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBFDISK +PCRE2 -PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD -BPF_FRAMEWORK -XKBCOMMON +UTMP +SYSVINIT default-hierarchy=unified)
+[    3.708008] systemd[1]: Detected virtualization qemu.
+[    3.708169] systemd[1]: Detected architecture x86-64.
+
+Welcome to [1mDebian GNU/Linux 12 (bookworm)[0m!
+
+[    3.712447] systemd[1]: No hostname configured, using default hostname.
+[    3.713093] systemd[1]: Hostname set to <localhost>.
+[    3.717166] systemd[1]: Initializing machine ID from random generator.
+[    3.718075] systemd[1]: Installed transient /etc/machine-id file.
+[    4.692260] systemd[1]: Condition check resulted in system.slice - System Slice being skipped.
+[    4.697755] systemd[1]: Queued start job for default target graphical.target.
+[    4.731969] systemd[1]: Created slice system-getty.slice - Slice /system/getty.
+[[0;32m  OK  [0m] Created slice [0;1;39msystem-getty.slice[0m - Slice /system/getty.
+[    4.735242] systemd[1]: Created slice system-modprobe.slice - Slice /system/modprobe.
+[[0;32m  OK  [0m] Created slice [0;1;39msystem-modpr…lice[0m - Slice /system/modprobe.
+[    4.737154] systemd[1]: Created slice system-serial\x2dgetty.slice - Slice /system/serial-getty.
+[[0;32m  OK  [0m] Created slice [0;1;39msystem-seria…[0m - Slice /system/serial-getty.
+[    4.738902] systemd[1]: Created slice system-systemd\x2dgrowfs.slice - Slice /system/systemd-growfs.
+[[0;32m  OK  [0m] Created slice [0;1;39msystem-syste…0m - Slice /system/systemd-growfs.
+[    4.740263] systemd[1]: Created slice user.slice - User and Session Slice.
+[[0;32m  OK  [0m] Created slice [0;1;39muser.slice[0m - User and Session Slice.
+[    4.741625] systemd[1]: Started systemd-ask-password-console.path - Dispatch Password Requests to Console Directory Watch.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-ask-passwo…quests to Console Directory Watch.
+[    4.742426] systemd[1]: Started systemd-ask-password-wall.path - Forward Password Requests to Wall Directory Watch.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-ask-passwo… Requests to Wall Directory Watch.
+[    4.744864] systemd[1]: Set up automount proc-sys-fs-binfmt_misc.automount - Arbitrary Executable File Formats File System Automount Point.
+[[0;32m  OK  [0m] Set up automount [0;1;39mproc-sys-…rmats File System Automount Point.
+[    4.745895] systemd[1]: Expecting device dev-disk-by\x2dpartuuid-e5387f73\x2d5861\x2d471b\x2d94bd\x2d26a786b7cb2c.device - /dev/disk/by-partuuid/e5387f73-5861-471b-94bd-26a786b7cb2c...
+         Expecting device [0;1;39mdev-disk-…f73-5861-471b-94bd-26a786b7cb2c...
+[    4.746472] systemd[1]: Expecting device dev-ttyS0.device - /dev/ttyS0...
+         Expecting device [0;1;39mdev-ttyS0.device[0m - /dev/ttyS0...
+[    4.746995] systemd[1]: Reached target cryptsetup.target - Local Encrypted Volumes.
+[[0;32m  OK  [0m] Reached target [0;1;39mcryptsetup.…get[0m - Local Encrypted Volumes.
+[    4.747458] systemd[1]: Reached target integritysetup.target - Local Integrity Protected Volumes.
+[[0;32m  OK  [0m] Reached target [0;1;39mintegrityse…Local Integrity Protected Volumes.
+[    4.748051] systemd[1]: Reached target paths.target - Path Units.
+[[0;32m  OK  [0m] Reached target [0;1;39mpaths.target[0m - Path Units.
+[    4.748476] systemd[1]: Reached target remote-fs.target - Remote File Systems.
+[[0;32m  OK  [0m] Reached target [0;1;39mremote-fs.target[0m - Remote File Systems.
+[    4.748896] systemd[1]: Reached target slices.target - Slice Units.
+[[0;32m  OK  [0m] Reached target [0;1;39mslices.target[0m - Slice Units.
+[    4.749253] systemd[1]: Reached target swap.target - Swaps.
+[[0;32m  OK  [0m] Reached target [0;1;39mswap.target[0m - Swaps.
+[    4.749609] systemd[1]: Reached target veritysetup.target - Local Verity Protected Volumes.
+[[0;32m  OK  [0m] Reached target [0;1;39mveritysetup… - Local Verity Protected Volumes.
+[    4.755283] systemd[1]: Listening on systemd-fsckd.socket - fsck to fsckd communication Socket.
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-fsckd…sck to fsckd communication Socket.
+[    4.756413] systemd[1]: Listening on systemd-initctl.socket - initctl Compatibility Named Pipe.
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-initc… initctl Compatibility Named Pipe.
+[    4.759028] systemd[1]: Listening on systemd-journald-audit.socket - Journal Audit Socket.
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-journ…socket[0m - Journal Audit Socket.
+[    4.760220] systemd[1]: Listening on systemd-journald-dev-log.socket - Journal Socket (/dev/log).
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-journ…t[0m - Journal Socket (/dev/log).
+[    4.761189] systemd[1]: Listening on systemd-journald.socket - Journal Socket.
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-journald.socket[0m - Journal Socket.
+[    4.762223] systemd[1]: Listening on systemd-networkd.socket - Network Service Netlink Socket.
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-netwo… - Network Service Netlink Socket.
+[    4.763274] systemd[1]: Listening on systemd-udevd-control.socket - udev Control Socket.
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-udevd….socket[0m - udev Control Socket.
+[    4.764062] systemd[1]: Listening on systemd-udevd-kernel.socket - udev Kernel Socket.
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-udevd…l.socket[0m - udev Kernel Socket.
+[    4.790120] systemd[1]: Mounting dev-hugepages.mount - Huge Pages File System...
+         Mounting [0;1;39mdev-hugepages.mount[0m - Huge Pages File System...
+[    4.795613] systemd[1]: Mounting dev-mqueue.mount - POSIX Message Queue File System...
+         Mounting [0;1;39mdev-mqueue.mount…POSIX Message Queue File System...
+[    4.802857] systemd[1]: Mounting sys-kernel-debug.mount - Kernel Debug File System...
+         Mounting [0;1;39msys-kernel-debug.…[0m - Kernel Debug File System...
+[    4.807932] systemd[1]: Mounting sys-kernel-tracing.mount - Kernel Trace File System...
+         Mounting [0;1;39msys-kernel-tracin…[0m - Kernel Trace File System...
+[    4.816250] systemd[1]: Starting kmod-static-nodes.service - Create List of Static Device Nodes...
+         Starting [0;1;39mkmod-static-nodes…ate List of Static Device Nodes...
+[    4.830199] systemd[1]: Starting modprobe@configfs.service - Load Kernel Module configfs...
+         Starting [0;1;39mmodprobe@configfs…m - Load Kernel Module configfs...
+[    4.838644] systemd[1]: Starting modprobe@dm_mod.service - Load Kernel Module dm_mod...
+         Starting [0;1;39mmodprobe@dm_mod.s…[0m - Load Kernel Module dm_mod...
+[    4.844404] systemd[1]: Starting modprobe@drm.service - Load Kernel Module drm...
+         Starting [0;1;39mmodprobe@drm.service[0m - Load Kernel Module drm...
+[    4.859328] systemd[1]: Starting modprobe@efi_pstore.service - Load Kernel Module efi_pstore...
+         Starting [0;1;39mmodprobe@efi_psto…- Load Kernel Module efi_pstore...
+[    4.875069] systemd[1]: Starting modprobe@fuse.service - Load Kernel Module fuse...
+         Starting [0;1;39mmodprobe@fuse.ser…e[0m - Load Kernel Module fuse...
+[    4.881406] systemd[1]: Starting modprobe@loop.service - Load Kernel Module loop...
+         Starting [0;1;39mmodprobe@loop.ser…e[0m - Load Kernel Module loop...
+[    4.882262] systemd[1]: netplan-ovs-cleanup.service - OpenVSwitch configuration for cleanup was skipped because of an unmet condition check (ConditionFileIsExecutable=/usr/bin/ovs-vsctl).
+[    4.886907] systemd[1]: Starting systemd-fsck-root.service - File System Check on Root Device...
+         Starting [0;1;39msystemd-fsck-root…ile System Check on Root Device...
+[    4.910258] systemd[1]: Starting systemd-journald.service - Journal Service...
+[    4.914620] device-mapper: core: CONFIG_IMA_DISABLE_HTABLE is disabled. Duplicate IMA measurements will not be recorded in the IMA log.
+         Starting [0;1;39msystemd-journald.service[0m - Journal Service...
+[    4.925313] device-mapper: uevent: version 1.0.3
+[    4.933959] systemd[1]: Starting systemd-modules-load.service - Load Kernel Modules...
+         Starting [0;1;39msystemd-modules-l…rvice[0m - Load Kernel Modules...
+[    4.940896] device-mapper: ioctl: 4.47.0-ioctl (2022-07-28) initialised: dm-devel@redhat.com
+[    4.955894] systemd[1]: Starting systemd-network-generator.service - Generate network units from Kernel command line...
+         Starting [0;1;39msystemd-network-g… units from Kernel command line...
+[    4.956762] fuse: init (API version 7.38)
+[    4.958270] loop: module loaded
+[    4.973819] systemd[1]: Starting systemd-udev-trigger.service - Coldplug All udev Devices...
+         Starting [0;1;39msystemd-udev-trig…[0m - Coldplug All udev Devices...
+[    5.013478] systemd[1]: Mounted dev-hugepages.mount - Huge Pages File System.
+[[0;32m  OK  [0m] Mounted [0;1;39mdev-hugepages.mount[0m - Huge Pages File System.
+[    5.014808] systemd[1]: Mounted dev-mqueue.mount - POSIX Message Queue File System.
+[[0;32m  OK  [0m] Mounted [0;1;39mdev-mqueue.mount[…- POSIX Message Queue File System.
+[    5.016563] systemd[1]: Mounted sys-kernel-debug.mount - Kernel Debug File System.
+[[0;32m  OK  [0m] Mounted [0;1;39msys-kernel-debug.m…nt[0m - Kernel Debug File System.
+[    5.017509] systemd[1]: Mounted sys-kernel-tracing.mount - Kernel Trace File System.
+[[0;32m  OK  [0m] Mounted [0;1;39msys-kernel-tracing…nt[0m - Kernel Trace File System.
+[    5.039482] systemd[1]: Finished kmod-static-nodes.service - Create List of Static Device Nodes.
+[[0;32m  OK  [0m] Finished [0;1;39mkmod-static-nodes…reate List of Static Device Nodes.
+[    5.043977] systemd[1]: modprobe@configfs.service: Deactivated successfully.
+[    5.048387] systemd[1]: Finished modprobe@configfs.service - Load Kernel Module configfs.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@configfs…[0m - Load Kernel Module configfs.
+[    5.061076] systemd[1]: modprobe@dm_mod.service: Deactivated successfully.
+[    5.061861] systemd[1]: Finished modprobe@dm_mod.service - Load Kernel Module dm_mod.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@dm_mod.s…e[0m - Load Kernel Module dm_mod.
+[    5.063471] systemd[1]: modprobe@drm.service: Deactivated successfully.
+[    5.064126] systemd[1]: Finished modprobe@drm.service - Load Kernel Module drm.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@drm.service[0m - Load Kernel Module drm.
+[    5.070399] systemd[1]: modprobe@efi_pstore.service: Deactivated successfully.
+[    5.071131] systemd[1]: Finished modprobe@efi_pstore.service - Load Kernel Module efi_pstore.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@efi_psto…m - Load Kernel Module efi_pstore.
+[    5.072761] systemd[1]: modprobe@fuse.service: Deactivated successfully.
+[    5.073385] systemd[1]: Finished modprobe@fuse.service - Load Kernel Module fuse.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@fuse.service[0m - Load Kernel Module fuse.
+[    5.078919] systemd[1]: modprobe@loop.service: Deactivated successfully.
+[    5.079619] systemd[1]: Finished modprobe@loop.service - Load Kernel Module loop.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@loop.service[0m - Load Kernel Module loop.
+[    5.085254] systemd[1]: Finished systemd-fsck-root.service - File System Check on Root Device.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-fsck-root… File System Check on Root Device.
+[    5.086718] systemd[1]: Finished systemd-modules-load.service - Load Kernel Modules.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-modules-l…service[0m - Load Kernel Modules.
+[    5.094421] systemd[1]: Finished systemd-network-generator.service - Generate network units from Kernel command line.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-network-g…rk units from Kernel command line.
+[    5.117616] systemd[1]: Mounting sys-fs-fuse-connections.mount - FUSE Control File System...
+         Mounting [0;1;39msys-fs-fuse-conne…[0m - FUSE Control File System...
+[    5.133229] systemd[1]: Mounting sys-kernel-config.mount - Kernel Configuration File System...
+         Mounting [0;1;39msys-kernel-config…ernel Configuration File System...
+[    5.154234] systemd[1]: Started systemd-fsckd.service - File System Check Daemon to report status.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-fsckd.serv…tem Check Daemon to report status.
+[    5.161970] systemd[1]: Starting systemd-remount-fs.service - Remount Root and Kernel File Systems...
+         Starting [0;1;39msystemd-remount-f…nt Root and Kernel File Systems...
+[    5.169352] systemd[1]: systemd-repart.service - Repartition Root Disk was skipped because no trigger condition checks were met.
+[    5.177540] systemd[1]: Starting systemd-sysctl.service - Apply Kernel Variables...
+         Starting [0;1;39msystemd-sysctl.se…ce[0m - Apply Kernel Variables...
+[    5.211516] systemd[1]: Mounted sys-fs-fuse-connections.mount - FUSE Control File System.
+[[0;32m  OK  [0m] Mounted [0;1;39msys-fs-fuse-connec…nt[0m - FUSE Control File System.
+[    5.212851] systemd[1]: Mounted sys-kernel-config.mount - Kernel Configuration File System.
+[[0;32m  OK  [0m] Mounted [0;1;39msys-kernel-config.… Kernel Configuration File System.
+[    5.265235] EXT4-fs (vda1): re-mounted. Quota mode: none.
+[    5.271668] systemd[1]: Started systemd-journald.service - Journal Service.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-journald.service[0m - Journal Service.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-remount-f…ount Root and Kernel File Systems.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-sysctl.service[0m - Apply Kernel Variables.
+         Starting [0;1;39mcloud-init-local.…cloud-init job (pre-networking)...
+         Starting [0;1;39msystemd-growfs@-.…ice[0m - Grow File System on /...
+         Starting [0;1;39msystemd-journal-f…h Journal to Persistent Storage...
+         Starting [0;1;39msystemd-random-se…ice[0m - Load/Save Random Seed...
+         Starting [0;1;39msystemd-sysusers.…rvice[0m - Create System Users...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-udev-trig…e[0m - Coldplug All udev Devices.
+[    5.411813] systemd-journald[217]: Received client request to flush runtime journal.
+[    5.431309] EXT4-fs (vda1): resizing filesystem from 753408 to 753408 blocks
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-growfs@-.…rvice[0m - Grow File System on /.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-sysusers.service[0m - Create System Users.
+         Starting [0;1;39msystemd-tmpfiles-…ate Static Device Nodes in /dev...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-journal-f…ush Journal to Persistent Storage.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-tmpfiles-…reate Static Device Nodes in /dev.
+[[0;32m  OK  [0m] Reached target [0;1;39mlocal-fs-pr…reparation for Local File Systems.
+         Starting [0;1;39msystemd-udevd.ser…ger for Device Events and Files...
+[[0;32m  OK  [0m] Started [0;1;39msystemd-udevd.serv…nager for Device Events and Files.
+[    6.121159] sr 1:0:0:0: Attached scsi generic sg0 type 5
+[    6.298734] input: Power Button as /devices/LNXSYSTM:00/LNXPWRBN:00/input/input2
+[    6.319100] ACPI: button: Power Button [PWRF]
+[[0;32m  OK  [0m] Found device [0;1;39mdev-ttyS0.device[0m - /dev/ttyS0.
+[[0;32m  OK  [0m] Found device [0;1;39mdev-disk-by\x…87f73-5861-471b-94bd-26a786b7cb2c.
+[    6.628892] random: crng init done
+         Mounting [0;1;39mboot-efi.mount[0m - /boot/efi...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-random-se…rvice[0m - Load/Save Random Seed.
+[    6.825388] kvm: Nested Virtualization enabled
+[    6.826945] SVM: kvm: Nested Paging disabled
+[    6.827139] SVM: PMU virtualization is disabled
+[    6.877738] powernow_k8: Power state transitions not supported
+[    6.879238] powernow_k8: Power state transitions not supported
+[[0;32m  OK  [0m] Mounted [0;1;39mboot-efi.mount[0m - /boot/efi.
+[[0;32m  OK  [0m] Reached target [0;1;39mlocal-fs.target[0m - Local File Systems.
+         Starting [0;1;39mapparmor.service[0m - Load AppArmor profiles...
+         Starting [0;1;39msystemd-binfmt.se…et Up Additional Binary Formats...
+         Starting [0;1;39msystemd-machine-i… a transient machine-id on disk...
+         Starting [0;1;39msystemd-tmpfiles-…te System Files and Directories...
+         Mounting [0;1;39mproc-sys-fs-binfm…utable File Formats File System...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-machine-i…it a transient machine-id on disk.
+[[0;32m  OK  [0m] Mounted [0;1;39mproc-sys-fs-binfmt…ecutable File Formats File System.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-binfmt.se… Set Up Additional Binary Formats.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-tmpfiles-…eate System Files and Directories.
+         Starting [0;1;39msystemd-resolved.…e[0m - Network Name Resolution...
+         Starting [0;1;39msystemd-timesyncd… - Network Time Synchronization...
+         Starting [0;1;39msystemd-update-ut…rd System Boot/Shutdown in UTMP...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-update-ut…cord System Boot/Shutdown in UTMP.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-timesyncd.…0m - Network Time Synchronization.
+[[0;32m  OK  [0m] Reached target [0;1;39mtime-set.target[0m - System Time Set.
+[    8.160188] audit: type=1400 audit(1796296345.452:2): apparmor="STATUS" operation="profile_load" profile="unconfined" name="lsb_release" pid=275 comm="apparmor_parser"
+[    8.235067] audit: type=1400 audit(1796296345.528:3): apparmor="STATUS" operation="profile_load" profile="unconfined" name="nvidia_modprobe" pid=276 comm="apparmor_parser"
+[    8.239065] audit: type=1400 audit(1796296345.532:4): apparmor="STATUS" operation="profile_load" profile="unconfined" name="nvidia_modprobe//kmod" pid=276 comm="apparmor_parser"
+[[0;32m  OK  [0m] Started [0;1;39msystemd-resolved.s…ice[0m - Network Name Resolution.
+[[0;32m  OK  [0m] Reached target [0;1;39mnss-lookup.…m - Host and Network Name Lookups.
+[    9.169759] audit: type=1400 audit(1796296346.464:5): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/usr/bin/man" pid=282 comm="apparmor_parser"
+[    9.173903] audit: type=1400 audit(1796296346.468:6): apparmor="STATUS" operation="profile_load" profile="unconfined" name="man_filter" pid=282 comm="apparmor_parser"
+[    9.181277] audit: type=1400 audit(1796296346.476:7): apparmor="STATUS" operation="profile_load" profile="unconfined" name="man_groff" pid=282 comm="apparmor_parser"
+[   10.170856] audit: type=1400 audit(1796296347.464:8): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/usr/lib/NetworkManager/nm-dhcp-client.action" pid=281 comm="apparmor_parser"
+[   10.177480] audit: type=1400 audit(1796296347.472:9): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/usr/lib/NetworkManager/nm-dhcp-helper" pid=281 comm="apparmor_parser"
+[   10.181937] audit: type=1400 audit(1796296347.476:10): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/usr/lib/connman/scripts/dhclient-script" pid=281 comm="apparmor_parser"
+[   10.194689] audit: type=1400 audit(1796296347.488:11): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/{,usr/}sbin/dhclient" pid=281 comm="apparmor_parser"
+[[0;32m  OK  [0m] Finished [0;1;39mapparmor.service[0m - Load AppArmor profiles.
+[   10.342479] cloud-init[287]: Cloud-init v. 22.4.2 running 'init-local' at Thu, 03 Dec 2026 11:12:27 +0000. Up 10.26 seconds.
+[[0;32m  OK  [0m] Finished [0;1;39mcloud-init-local.…l cloud-init job (pre-networking).
+[[0;32m  OK  [0m] Reached target [0;1;39mnetwork-pre…get[0m - Preparation for Network.
+         Starting [0;1;39msystemd-networkd.…ice[0m - Network Configuration...
+[[0;32m  OK  [0m] Started [0;1;39msystemd-networkd.service[0m - Network Configuration.
+[[0;32m  OK  [0m] Reached target [0;1;39mnetwork.target[0m - Network.
+         Starting [0;1;39msystemd-networkd-…it for Network to be Configured...
+[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (31s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (31s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…ice/start running (32s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (32s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (33s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…ice/start running (33s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…ice/start running (34s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (34s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (35s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (35s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (36s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (36s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…ice/start running (37s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…ice/start running (37s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (38s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (38s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…ice/start running (39s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (39s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (40s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…ice/start running (40s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…ice/start running (41s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (41s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (42s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (42s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (43s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (43s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…ice/start running (44s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…ice/start running (44s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (45s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (45s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…ice/start running (46s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (46s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (47s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…ice/start running (47s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…ice/start running (48s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (48s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (49s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (49s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (50s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (50s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…ice/start running (51s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…ice/start running (51s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (52s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (52s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…ice/start running (53s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (53s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (54s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…ice/start running (54s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…ice/start running (55s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (55s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (56s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (56s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (57s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ice/start running (57s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…ice/start running (58s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…ice/start running (58s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…ice/start running (59s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ice/start running (59s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…ce/start running (1min / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…ce/start running (1min / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…start running (1min 1s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…start running (1min 1s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…start running (1min 2s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…start running (1min 2s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…start running (1min 3s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…start running (1min 3s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…start running (1min 4s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…start running (1min 4s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…start running (1min 5s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…start running (1min 5s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…start running (1min 6s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…start running (1min 6s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…start running (1min 7s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…start running (1min 7s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…start running (1min 8s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…start running (1min 8s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…start running (1min 9s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…start running (1min 9s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 10s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 10s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 11s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 11s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 12s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 12s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 13s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 13s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…tart running (1min 14s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 14s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 15s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 15s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 16s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 16s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 17s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 17s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 18s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 18s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 19s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 19s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 20s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 20s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…tart running (1min 21s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 21s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 22s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 22s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 23s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 23s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 24s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 24s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 25s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 25s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 26s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 26s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 27s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 27s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…tart running (1min 28s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 28s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 29s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 29s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 30s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 30s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 31s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 31s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 32s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 32s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 33s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 33s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 34s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 34s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…tart running (1min 35s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 35s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 36s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 36s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 37s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 37s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 38s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 38s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 39s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 39s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 40s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 40s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 41s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 41s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…tart running (1min 42s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 42s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 43s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 43s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 44s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 44s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 45s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 45s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 46s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 46s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 47s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 47s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 48s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 48s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…tart running (1min 49s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 49s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 50s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 50s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 51s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 51s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 52s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 52s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 53s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 53s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 54s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 54s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 55s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 55s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…tart running (1min 56s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…tart running (1min 56s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…tart running (1min 57s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…tart running (1min 57s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…tart running (1min 58s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 58s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 59s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…tart running (1min 59s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…ce/start running (2min / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…ce/start running (2min / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…start running (2min 1s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…start running (2min 1s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…start running (2min 2s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…start running (2min 2s / no limit)
+M[K[[0m[0;31m*     [0m] Job systemd-networkd-wait-online.se…start running (2min 3s / no limit)
+M[K[[0;1;31m*[0m[0;31m*    [0m] Job systemd-networkd-wait-online.se…start running (2min 3s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] Job systemd-networkd-wait-online.se…start running (2min 4s / no limit)
+M[K[ [0;31m*[0;1;31m*[0m[0;31m*  [0m] Job systemd-networkd-wait-online.se…start running (2min 4s / no limit)
+M[K[  [0;31m*[0;1;31m*[0m[0;31m* [0m] Job systemd-networkd-wait-online.se…start running (2min 5s / no limit)
+M[K[   [0;31m*[0;1;31m*[0m[0;31m*[0m] Job systemd-networkd-wait-online.se…start running (2min 5s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…start running (2min 6s / no limit)
+M[K[     [0;31m*[0m] Job systemd-networkd-wait-online.se…start running (2min 6s / no limit)
+M[K[    [0;31m*[0;1;31m*[0m] Job systemd-networkd-wait-online.se…start running (2min 7s / no limit)
+M[K[[0;1;31mFAILED[0m] Failed to start [0;1;39msystemd-ne…Wait for Network to be Configured.
+[KSee 'systemctl status systemd-networkd-wait-online.service' for details.
+         Starting [0;1;39mcloud-init.servic… job (metadata service crawler)...
+[  133.211809] cloud-init[305]: Cloud-init v. 22.4.2 running 'init' at Thu, 03 Dec 2026 11:14:30 +0000. Up 133.12 seconds.
+[  133.270378] cloud-init[305]: ci-info: +++++++++++++++++++++++Net device info++++++++++++++++++++++++
+[  133.271330] cloud-init[305]: ci-info: +--------+------+-----------+-----------+-------+------------+
+[  133.272874] cloud-init[305]: ci-info: | Device |  Up  |  Address  |    Mask   | Scope | Hw-Address |
+[  133.273736] cloud-init[305]: ci-info: +--------+------+-----------+-----------+-------+------------+
+[  133.274480] cloud-init[305]: ci-info: |   lo   | True | 127.0.0.1 | 255.0.0.0 |  host |     .      |
+[  133.275284] cloud-init[305]: ci-info: |   lo   | True |  ::1/128  |     .     |  host |     .      |
+[  133.275624] cloud-init[305]: ci-info: +--------+------+-----------+-----------+-------+------------+
+[  133.276933] cloud-init[305]: ci-info: +++++++++++++++++++Route IPv6 info+++++++++++++++++++
+[  133.277407] cloud-init[305]: ci-info: +-------+-------------+---------+-----------+-------+
+[  133.277728] cloud-init[305]: ci-info: | Route | Destination | Gateway | Interface | Flags |
+[  133.278306] cloud-init[305]: ci-info: +-------+-------------+---------+-----------+-------+
+[  133.279447] cloud-init[305]: ci-info: +-------+-------------+---------+-----------+-------+
+[  133.529662] cloud-init[305]: 2026-12-03 11:14:30,838 - schema.py[WARNING]: Deprecated cloud-config provided:
+[  133.530595] cloud-init[305]: chpasswd.list: DEPRECATED: List of ``username:password`` pairs. Each user will have the corresponding password set. A password can be randomly generated by specifying ``RANDOM`` or ``R`` as a user's password. A hashed password, created by a tool like ``mkpasswd``, can be specified. A regex (``r'\$(1|2a|2y|5|6)(\$.+){2}'``) is used to determine if a password value should be treated as a hash.
+[  133.532169] cloud-init[305]: Use of a multiline string for this field is DEPRECATED and will result in an error in a future version of cloud-init.
+[  137.418939] cloud-init[305]: Generating public/private rsa key pair.
+[  137.419772] cloud-init[305]: Your identification has been saved in /etc/ssh/ssh_host_rsa_key
+[  137.420612] cloud-init[305]: Your public key has been saved in /etc/ssh/ssh_host_rsa_key.pub
+[  137.421411] cloud-init[305]: The key fingerprint is:
+[  137.421930] cloud-init[305]: SHA256:hvgLp9P6SGR4rGKhYUgl+TM+ZpsgPoe1JsAd7CROy3Q root@s7-test
+[  137.422503] cloud-init[305]: The key's randomart image is:
+[  137.422867] cloud-init[305]: +---[RSA 3072]----+
+[  137.423458] cloud-init[305]: | ...             |
+[  137.423982] cloud-init[305]: | .o              |
+[  137.424524] cloud-init[305]: | .o              |
+[  137.424866] cloud-init[305]: |o+ E . .         |
+[  137.425422] cloud-init[305]: |OoX X . S        |
+[  137.425841] cloud-init[305]: |=B.& . .         |
+[  137.426170] cloud-init[305]: |*.B B.o          |
+[  137.426602] cloud-init[305]: |.* B.=..         |
+[  137.426970] cloud-init[305]: |  = ++o          |
+[  137.427276] cloud-init[305]: +----[SHA256]-----+
+[  137.427586] cloud-init[305]: Generating public/private dsa key pair.
+[  137.428188] cloud-init[305]: Your identification has been saved in /etc/ssh/ssh_host_dsa_key
+[  137.428532] cloud-init[305]: Your public key has been saved in /etc/ssh/ssh_host_dsa_key.pub
+[  137.428871] cloud-init[305]: The key fingerprint is:
+[  137.429157] cloud-init[305]: SHA256:w2UKq8HJqX9QlTepQAT+VbxKlQzsKAfK5ZZYVU3AUnc root@s7-test
+[  137.430579] cloud-init[305]: The key's randomart image is:
+[  137.430952] cloud-init[305]: +---[DSA 1024]----+
+[  137.431466] cloud-init[305]: |    .=+==O+oE    |
+[  137.431778] cloud-init[305]: |   .+ o =oX.     |
+[  137.432190] cloud-init[305]: | . *.o.*.+oo     |
+[  137.433337] cloud-init[305]: |  +o=++=++.      |
+[  137.433686] cloud-init[305]: |   .*+o.S.       |
+[  137.434153] cloud-init[305]: |   ..o  ..       |
+[  137.434546] cloud-init[305]: |  . ..           |
+[  137.435010] cloud-init[305]: |   .  .          |
+[  137.435443] cloud-init[305]: |    ..           |
+[  137.435820] cloud-init[305]: +----[SHA256]-----+
+[  137.436504] cloud-init[305]: Generating public/private ecdsa key pair.
+[  137.436859] cloud-init[305]: Your identification has been saved in /etc/ssh/ssh_host_ecdsa_key
+[  137.437238] cloud-init[305]: Your public key has been saved in /etc/ssh/ssh_host_ecdsa_key.pub
+[  137.438459] cloud-init[305]: The key fingerprint is:
+[  137.438799] cloud-init[305]: SHA256:VVxhhFpPcOud7zWur37MRqGpZcf+lXeSVau/vLMIOBE root@s7-test
+[  137.439412] cloud-init[305]: The key's randomart image is:
+[  137.439707] cloud-init[305]: +---[ECDSA 256]---+
+[  137.440003] cloud-init[305]: |           .o=*. |
+[  137.441142] cloud-init[305]: |           .+o.. |
+[  137.441873] cloud-init[305]: |         E.o o. .|
+[  137.442186] cloud-init[305]: |         .o  ..o+|
+[  137.443146] cloud-init[305]: |        S.    =o+|
+[  137.443721] cloud-init[305]: |          o  =.*o|
+[  137.444514] cloud-init[305]: |         o .+.Oo*|
+[  137.445153] cloud-init[305]: |          ... =X*|
+[  137.445581] cloud-init[305]: |            .=*OO|
+[  137.446154] cloud-init[305]: +----[SHA256]-----+
+[  137.450640] cloud-init[305]: Generating public/private ed25519 key pair.
+[  137.451579] cloud-init[305]: Your identification has been saved in /etc/ssh/ssh_host_ed25519_key
+[  137.452072] cloud-init[305]: Your public key has been saved in /etc/ssh/ssh_host_ed25519_key.pub
+[  137.452469] cloud-init[305]: The key fingerprint is:
+[  137.452800] cloud-init[305]: SHA256:5KaV8N++C+LQ+u6YEMrAIflcp42F+Gjv6vekMeExFeM root@s7-test
+[  137.456418] cloud-init[305]: The key's randomart image is:
+[  137.457078] cloud-init[305]: +--[ED25519 256]--+
+[  137.457434] cloud-init[305]: |      o          |
+[  137.457729] cloud-init[305]: | . . o o         |
+[  137.458033] cloud-init[305]: |o.. o E .        |
+[  137.459509] cloud-init[305]: |oo.+ B = .       |
+[  137.460303] cloud-init[305]: |..= O . S        |
+[  137.460646] cloud-init[305]: | + + = = . .     |
+[  137.460951] cloud-init[305]: |  o * + o o .    |
+[  137.461231] cloud-init[305]: |   ..* * . o     |
+[  137.461526] cloud-init[305]: | .ooo.=+=   +o   |
+[  137.461806] cloud-init[305]: +----[SHA256]-----+
+[[0;32m  OK  [0m] Finished [0;1;39mcloud-init.servic…it job (metadata service crawler).
+[[0;32m  OK  [0m] Reached target [0;1;39mcloud-confi…t[0m - Cloud-config availability.
+[[0;32m  OK  [0m] Reached target [0;1;39mnetwork-online.target[0m - Network is Online.
+[[0;32m  OK  [0m] Reached target [0;1;39msysinit.target[0m - System Initialization.
+[[0;32m  OK  [0m] Started [0;1;39mapt-daily.timer[0m - Daily apt download activities.
+[[0;32m  OK  [0m] Started [0;1;39mapt-daily-upgrade.… apt upgrade and clean activities.
+[[0;32m  OK  [0m] Started [0;1;39mdpkg-db-backup.tim… Daily dpkg database backup timer.
+[[0;32m  OK  [0m] Started [0;1;39me2scrub_all.timer…etadata Check for All Filesystems.
+[[0;32m  OK  [0m] Started [0;1;39mfstrim.timer[0m - Discard unused blocks once a week.
+[[0;32m  OK  [0m] Started [0;1;39mman-db.timer[0m - Daily man-db regeneration.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-tmpfiles-c… Cleanup of Temporary Directories.
+[[0;32m  OK  [0m] Reached target [0;1;39mtimers.target[0m - Timer Units.
+[[0;32m  OK  [0m] Listening on [0;1;39mcloud-init-ho… - cloud-init hotplug hook socket.
+[[0;32m  OK  [0m] Listening on [0;1;39mdbus.socket[…- D-Bus System Message Bus Socket.
+[[0;32m  OK  [0m] Listening on [0;1;39muuidd.socket…m - UUID daemon activation socket.
+[[0;32m  OK  [0m] Reached target [0;1;39msockets.target[0m - Socket Units.
+[[0;32m  OK  [0m] Reached target [0;1;39mbasic.target[0m - Basic System.
+         Starting [0;1;39mcloud-config.serv…tings specified in cloud-config...
+         Starting [0;1;39mdbus.service[0m - D-Bus System Message Bus...
+         Starting [0;1;39me2scrub_reap.serv…e ext4 Metadata Check Snapshots...
+         Starting [0;1;39mssh.service[0m - OpenBSD Secure Shell server...
+         Starting [0;1;39msystemd-logind.se…ice[0m - User Login Management...
+         Starting [0;1;39msystemd-user-sess…vice[0m - Permit User Sessions...
+[[0;32m  OK  [0m] Started [0;1;39mdbus.service[0m - D-Bus System Message Bus.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-user-sess…ervice[0m - Permit User Sessions.
+[[0;32m  OK  [0m] Started [0;1;39mgetty@tty1.service[0m - Getty on tty1.
+[[0;32m  OK  [0m] Started [0;1;39mserial-getty@ttyS0…rvice[0m - Serial Getty on ttyS0.
+[[0;32m  OK  [0m] Reached target [0;1;39mgetty.target[0m - Login Prompts.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-logind.service[0m - User Login Management.
+[[0;32m  OK  [0m] Started [0;1;39munattended-upgrade…0m - Unattended Upgrades Shutdown.
+[[0;32m  OK  [0m] Started [0;1;39mssh.service[0m - OpenBSD Secure Shell server.
+[[0;32m  OK  [0m] Finished [0;1;39me2scrub_reap.serv…ine ext4 Metadata Check Snapshots.
+[[0;32m  OK  [0m] Reached target [0;1;39mmulti-user.target[0m - Multi-User System.
+[[0;32m  OK  [0m] Reached target [0;1;39mgraphical.target[0m - Graphical Interface.
+         Starting [0;1;39msystemd-update-ut… Record Runlevel Change in UTMP...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-update-ut… - Record Runlevel Change in UTMP.
+[  139.145677] cloud-init[365]: Cloud-init v. 22.4.2 running 'modules:config' at Thu, 03 Dec 2026 11:14:36 +0000. Up 139.00 seconds.
+[  139.268716] cloud-init[365]: 2026-12-03 11:14:36,577 - cc_set_passwords.py[WARNING]: DEPRECATION: key 'lists' is now deprecated. Use 'users'.
+[  139.269939] cloud-init[365]: 2026-12-03 11:14:36,578 - cc_set_passwords.py[WARNING]: DEPRECATION: The chpasswd multiline string format is deprecated and will be removed from a future version of cloud-init. Use the list format instead.
+         Stopping [0;1;39mssh.service[0m - OpenBSD Secure Shell server...
+[[0;32m  OK  [0m] Stopped [0;1;39mssh.service[0m - OpenBSD Secure Shell server.
+         Starting [0;1;39mssh.service[0m - OpenBSD Secure Shell server...
+[[0;32m  OK  [0m] Started [0;1;39mssh.service[0m - OpenBSD Secure Shell server.
+[[0;32m  OK  [0m] Finished [0;1;39mcloud-config.serv…ettings specified in cloud-config.
+         Starting [0;1;39mcloud-final.servi…xecute cloud user/final scripts...
+[  141.721698] cloud-init[397]: Cloud-init v. 22.4.2 running 'modules:final' at Thu, 03 Dec 2026 11:14:38 +0000. Up 141.57 seconds.
+ci-info: no authorized SSH keys fingerprints found for user debian.
+<14>Dec  3 11:14:39 cloud-init: #############################################################
+<14>Dec  3 11:14:39 cloud-init: -----BEGIN SSH HOST KEY FINGERPRINTS-----
+<14>Dec  3 11:14:39 cloud-init: 1024 SHA256:w2UKq8HJqX9QlTepQAT+VbxKlQzsKAfK5ZZYVU3AUnc root@s7-test (DSA)
+<14>Dec  3 11:14:39 cloud-init: 256 SHA256:VVxhhFpPcOud7zWur37MRqGpZcf+lXeSVau/vLMIOBE root@s7-test (ECDSA)
+<14>Dec  3 11:14:39 cloud-init: 256 SHA256:5KaV8N++C+LQ+u6YEMrAIflcp42F+Gjv6vekMeExFeM root@s7-test (ED25519)
+<14>Dec  3 11:14:39 cloud-init: 3072 SHA256:hvgLp9P6SGR4rGKhYUgl+TM+ZpsgPoe1JsAd7CROy3Q root@s7-test (RSA)
+<14>Dec  3 11:14:39 cloud-init: -----END SSH HOST KEY FINGERPRINTS-----
+<14>Dec  3 11:14:39 cloud-init: #############################################################
+-----BEGIN SSH HOST KEY KEYS-----
+ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBL8JDZtRl8O3tyg0/Ur02Iiwjwz3PPfOWY1CIKLiquccGCUx8BxMmTcGHyEj0DI83V9C+1G6KY8fqAuPu18K3mk= root@s7-test
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINJc0+y01RRcl1kuVdy2UBJePrV5xqdoqaEq4bWw0py9 root@s7-test
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC4HCGJNVEkAkSGOz1dutNZgQFJcN5N/KIlIEy4kK5Abb+gy4mFfNEhYB2HREGQIxfEWG2m5i47oFkz1b5bBO8rMGDo0yZhkjsNg+SGPIFrhPdoqFft1GFULdkxiljoDfoEEfk2nhrX+lSSDw8qM1WkbC4ZEM8Q7DJ2HNgkFxYNyypwuUrRrBuwdK5F7DPB0Y1fMNdCRvie+bfRJH98eUdjwm/8fmlP9A/67NtWo2Ihn1EiuhDDm9lLKTuwh7Z3RYRfBR9E5hKOUQh1m5ohf5t1d31S4O6GLF42PwO/7CP4dvcXPB9HrYGdApWY1yHhm2XrfG8zqu0Cg7Wbp6Xdm5dXQq9jt70rR4d6zPIy19JD/ETSEsJrdZu2mLoKMa6AbgHM3G9zakCtjEvDjSlCCF1SrIYXcTJ9K49roiYx4TA0ZcQk6JMy1SZroh3S5i/7G7uD7/wbPzU9S0bjXCgJNHUtbtznzUzzDheeICdzAD49OqyJviKdWLNdFp37fZcF00k= root@s7-test
+-----END SSH HOST KEY KEYS-----
+[  142.134999] cloud-init[397]: Cloud-init v. 22.4.2 finished at Thu, 03 Dec 2026 11:14:39 +0000. Datasource DataSourceNoCloud [seed=/dev/vdb][dsmode=net].  Up 142.11 seconds
+[[0;32m  OK  [0m] Finished [0;1;39mcloud-final.servi… Execute cloud user/final scripts.
+[[0;32m  OK  [0m] Reached target [0;1;39mcloud-init.target[0m - Cloud-init target.
+
+Debian GNU/Linux 12 s7-test ttyS0
+
+s7-test login: 

@@ -1,0 +1,462 @@
+[
+  {
+    "tag": "mixed",
+    "leading_blank_rows": 1,
+    "decoded_lines": [
+      "0O 1lI | ( ) [ ] { }",
+      "/var/lib/dpkg/info/libc6_2.36-9.list",
+      "6.1.0-57-cloud-amd64",
+      "# command line starts here",
+      "$ second command line",
+      "NAME     SIZE     STATUS",
+      "alpha     12      OK",
+      "beta       7      FAIL",
+      "ALLCAPS TEXT 123",
+      "0123456789 .,;:!?@#$%^&*()",
+      "tb-mixed login:"
+    ],
+    "truth_lines": [
+      "0O 1lI | ( ) [ ] { }",
+      "/var/lib/dpkg/info/libc6_2.36-9.list",
+      "6.1.0-57-cloud-amd64",
+      "# command line starts here",
+      "$ second command line",
+      "NAME     SIZE     STATUS",
+      "alpha     12      OK",
+      "beta       7      FAIL",
+      "ALLCAPS TEXT 123",
+      "0123456789 .,;:!?@#$%^&*()",
+      "tb-mixed login:"
+    ],
+    "direct_mismatches": [],
+    "ocr_lines": [
+      "o0 111 i ( › [ ] 1 }",
+      "/var/lib/dpkg/info/libc6_2.36-9.list",
+      "6.1.0-57-cloud-amd64",
+      "command line starts here",
+      "second command line",
+      "NAME SIZE STATUS",
+      "alpha 12 OK",
+      "beta 7 FAIL",
+      "ALLCAPS TEXT 123",
+      "0123456789 •,;:!?e#Ş%^&*()",
+      "tb-mixed login:"
+    ],
+    "ocr_mismatches": [
+      {
+        "line": 1,
+        "truth": "0O 1lI | ( ) [ ] { }",
+        "ocr": "o0 111 i ( › [ ] 1 }"
+      },
+      {
+        "line": 4,
+        "truth": "# command line starts here",
+        "ocr": "command line starts here"
+      },
+      {
+        "line": 5,
+        "truth": "$ second command line",
+        "ocr": "second command line"
+      },
+      {
+        "line": 6,
+        "truth": "NAME     SIZE     STATUS",
+        "ocr": "NAME SIZE STATUS"
+      },
+      {
+        "line": 7,
+        "truth": "alpha     12      OK",
+        "ocr": "alpha 12 OK"
+      },
+      {
+        "line": 8,
+        "truth": "beta       7      FAIL",
+        "ocr": "beta 7 FAIL"
+      },
+      {
+        "line": 10,
+        "truth": "0123456789 .,;:!?@#$%^&*()",
+        "ocr": "0123456789 •,;:!?e#Ş%^&*()"
+      }
+    ],
+    "direct_cer_spaces": 0.0,
+    "direct_cer_collapsed": 0.0,
+    "ocr_cer_spaces": 0.1640625,
+    "ocr_cer_collapsed": 0.06140350877192982,
+    "ocr_elapsed_ms": 222,
+    "screen_size": [
+      720,
+      400
+    ]
+  },
+  {
+    "tag": "ls",
+    "leading_blank_rows": 1,
+    "decoded_lines": [
+      "total 592",
+      "drwxr-xr-x 58 root root    4096 Dec  3 14:35 .",
+      "drwxr-xr-x 19 root root    4096 Dec  3 14:35 ..",
+      "-rw-------  1 root root       0 Dec  1 07:05 .pwd.lock",
+      "-rw-r--r--  1 root root     222 Dec  1 07:04 .resolv.conf.systemd-resolved.bak",
+      "-rw-r--r--  1 root root     208 Dec  1 07:04 .updated",
+      "drwxr-xr-x  3 root root    4096 Dec  1 07:06 X11",
+      "-rw-r--r--  1 root root    3981 May  6  2025 adduser.conf",
+      "drwxr-xr-x  2 root root    4096 Dec  1 07:06 alternatives",
+      "drwxr-xr-x  8 root root    4096 Dec  1 07:05 apt",
+      "-rw-r--r--  1 root root    1997 Jul 12 16:58 bash.bashrc",
+      "drwxr-xr-x  2 root root    4096 Dec  1 07:07 bash_completion.d",
+      "-rw-r--r--  1 root root     367 Oct 10 17:56 bindresvport.blacklist",
+      "drwxr-xr-x  2 root root    4096 Apr 13  2026 binfmt.d",
+      "drwxr-xr-x  3 root root    4096 Dec  1 07:05 ca-certificates",
+      "-rw-r--r--  1 root root    6349 Dec  1 07:06 ca-certificates.conf",
+      "drwxr-xr-x  3 root root    4096 Dec  1 07:06 cni",
+      "drwxr-xr-x  4 root root    4096 Dec  1 07:06 containers",
+      "drwx------  2 root root    4096 Apr 13  2026 credstore",
+      "drwx------  2 root root    4096 Apr 13  2026 credstore.encrypted",
+      "tb-ls login:"
+    ],
+    "truth_lines": [
+      "total 592",
+      "drwxr-xr-x 58 root root    4096 Dec  3 14:35 .",
+      "drwxr-xr-x 19 root root    4096 Dec  3 14:35 ..",
+      "-rw-------  1 root root       0 Dec  1 07:05 .pwd.lock",
+      "-rw-r--r--  1 root root     222 Dec  1 07:04 .resolv.conf.systemd-resolved.bak",
+      "-rw-r--r--  1 root root     208 Dec  1 07:04 .updated",
+      "drwxr-xr-x  3 root root    4096 Dec  1 07:06 X11",
+      "-rw-r--r--  1 root root    3981 May  6  2025 adduser.conf",
+      "drwxr-xr-x  2 root root    4096 Dec  1 07:06 alternatives",
+      "drwxr-xr-x  8 root root    4096 Dec  1 07:05 apt",
+      "-rw-r--r--  1 root root    1997 Jul 12 16:58 bash.bashrc",
+      "drwxr-xr-x  2 root root    4096 Dec  1 07:07 bash_completion.d",
+      "-rw-r--r--  1 root root     367 Oct 10 17:56 bindresvport.blacklist",
+      "drwxr-xr-x  2 root root    4096 Apr 13  2026 binfmt.d",
+      "drwxr-xr-x  3 root root    4096 Dec  1 07:05 ca-certificates",
+      "-rw-r--r--  1 root root    6349 Dec  1 07:06 ca-certificates.conf",
+      "drwxr-xr-x  3 root root    4096 Dec  1 07:06 cni",
+      "drwxr-xr-x  4 root root    4096 Dec  1 07:06 containers",
+      "drwx------  2 root root    4096 Apr 13  2026 credstore",
+      "drwx------  2 root root    4096 Apr 13  2026 credstore.encrypted",
+      "tb-ls login:"
+    ],
+    "direct_mismatches": [],
+    "ocr_lines": [
+      "total 592",
+      "drwxr-xr-x 58 root root 4096 Dec 14:35",
+      "drwxr-xr-x 19 root root 4096 Dec 14:35",
+      "-|L=====— root root Dec 1 07:05 •pwd.lock",
+      "-rw-r--r-- root root 222 Dec 1 07:04 .resolv.conf.systemd-resolved.bak",
+      "-rw-r--r-- root root 208 Dec 07:04 •updated",
+      "drwxr-xr-x root root 4096 Dec 07:06 X11",
+      "-rw-r--r-- root root 3981 May 2025 adduser.conf",
+      "drwxr-xr-x root root 4096 Dec 07:06 alternatives",
+      "drwxr-xr-x root root 4096 Dec 07:05 apt",
+      "-rw-r--r-- root root 1997 Jul 12 16:58 bash.bashrc",
+      "drwxr-xr-x root root 4096 Dec 07: 07 bash_completion.d",
+      "-rw-r--r-- root root 367 Uct 10 17:56 bindresuport.blacklist",
+      "drwxr-xr-x root root 4096 Apr 13 2026 binfmt.d",
+      "drwxr-xr-x root root 4096 Dec 07:05 ca-certificates",
+      "-rw-r--r-- root root 6349 Dec 07:06 ca-certificates.conf",
+      "drwxr-xr-x root root 4096 Dec 07:06 cni",
+      "drwxr-xr-x root root 4096 Dec 07:06 containers",
+      "drwx------ root root 4096 Apr 13 2026 credstore",
+      "drwx- root root 4096 Apr 13 2026 credstore encrypted",
+      "tb-ls login:"
+    ],
+    "ocr_mismatches": [
+      {
+        "line": 2,
+        "truth": "drwxr-xr-x 58 root root    4096 Dec  3 14:35 .",
+        "ocr": "drwxr-xr-x 58 root root 4096 Dec 14:35"
+      },
+      {
+        "line": 3,
+        "truth": "drwxr-xr-x 19 root root    4096 Dec  3 14:35 ..",
+        "ocr": "drwxr-xr-x 19 root root 4096 Dec 14:35"
+      },
+      {
+        "line": 4,
+        "truth": "-rw-------  1 root root       0 Dec  1 07:05 .pwd.lock",
+        "ocr": "-|L=====— root root Dec 1 07:05 •pwd.lock"
+      },
+      {
+        "line": 5,
+        "truth": "-rw-r--r--  1 root root     222 Dec  1 07:04 .resolv.conf.systemd-resolved.bak",
+        "ocr": "-rw-r--r-- root root 222 Dec 1 07:04 .resolv.conf.systemd-resolved.bak"
+      },
+      {
+        "line": 6,
+        "truth": "-rw-r--r--  1 root root     208 Dec  1 07:04 .updated",
+        "ocr": "-rw-r--r-- root root 208 Dec 07:04 •updated"
+      },
+      {
+        "line": 7,
+        "truth": "drwxr-xr-x  3 root root    4096 Dec  1 07:06 X11",
+        "ocr": "drwxr-xr-x root root 4096 Dec 07:06 X11"
+      },
+      {
+        "line": 8,
+        "truth": "-rw-r--r--  1 root root    3981 May  6  2025 adduser.conf",
+        "ocr": "-rw-r--r-- root root 3981 May 2025 adduser.conf"
+      },
+      {
+        "line": 9,
+        "truth": "drwxr-xr-x  2 root root    4096 Dec  1 07:06 alternatives",
+        "ocr": "drwxr-xr-x root root 4096 Dec 07:06 alternatives"
+      },
+      {
+        "line": 10,
+        "truth": "drwxr-xr-x  8 root root    4096 Dec  1 07:05 apt",
+        "ocr": "drwxr-xr-x root root 4096 Dec 07:05 apt"
+      },
+      {
+        "line": 11,
+        "truth": "-rw-r--r--  1 root root    1997 Jul 12 16:58 bash.bashrc",
+        "ocr": "-rw-r--r-- root root 1997 Jul 12 16:58 bash.bashrc"
+      },
+      {
+        "line": 12,
+        "truth": "drwxr-xr-x  2 root root    4096 Dec  1 07:07 bash_completion.d",
+        "ocr": "drwxr-xr-x root root 4096 Dec 07: 07 bash_completion.d"
+      },
+      {
+        "line": 13,
+        "truth": "-rw-r--r--  1 root root     367 Oct 10 17:56 bindresvport.blacklist",
+        "ocr": "-rw-r--r-- root root 367 Uct 10 17:56 bindresuport.blacklist"
+      },
+      {
+        "line": 14,
+        "truth": "drwxr-xr-x  2 root root    4096 Apr 13  2026 binfmt.d",
+        "ocr": "drwxr-xr-x root root 4096 Apr 13 2026 binfmt.d"
+      },
+      {
+        "line": 15,
+        "truth": "drwxr-xr-x  3 root root    4096 Dec  1 07:05 ca-certificates",
+        "ocr": "drwxr-xr-x root root 4096 Dec 07:05 ca-certificates"
+      },
+      {
+        "line": 16,
+        "truth": "-rw-r--r--  1 root root    6349 Dec  1 07:06 ca-certificates.conf",
+        "ocr": "-rw-r--r-- root root 6349 Dec 07:06 ca-certificates.conf"
+      },
+      {
+        "line": 17,
+        "truth": "drwxr-xr-x  3 root root    4096 Dec  1 07:06 cni",
+        "ocr": "drwxr-xr-x root root 4096 Dec 07:06 cni"
+      },
+      {
+        "line": 18,
+        "truth": "drwxr-xr-x  4 root root    4096 Dec  1 07:06 containers",
+        "ocr": "drwxr-xr-x root root 4096 Dec 07:06 containers"
+      },
+      {
+        "line": 19,
+        "truth": "drwx------  2 root root    4096 Apr 13  2026 credstore",
+        "ocr": "drwx------ root root 4096 Apr 13 2026 credstore"
+      },
+      {
+        "line": 20,
+        "truth": "drwx------  2 root root    4096 Apr 13  2026 credstore.encrypted",
+        "ocr": "drwx- root root 4096 Apr 13 2026 credstore encrypted"
+      }
+    ],
+    "direct_cer_spaces": 0.0,
+    "direct_cer_collapsed": 0.0,
+    "ocr_cer_spaces": 0.16442048517520216,
+    "ocr_cer_collapsed": 0.08374384236453201,
+    "ocr_elapsed_ms": 267,
+    "screen_size": [
+      720,
+      400
+    ]
+  },
+  {
+    "tag": "dmesg",
+    "leading_blank_rows": 1,
+    "decoded_lines": [
+      "[    1.369519] systemd[1]: modprobe@efi_pstore.service: Deactivated successfully",
+      "[    1.369625] systemd[1]: Finished modprobe@efi_pstore.service - Load Kernel Mo",
+      "[    1.371154] systemd[1]: Finished systemd-udev-load-credentials.service - Load",
+      "[    1.371259] systemd[1]: systemd-pstore.service - Platform Persistent Storage",
+      "[    1.371344] systemd-journald[251]: Collecting audit messages is disabled.",
+      "[    1.373547] systemd[1]: Finished systemd-sysctl.service - Apply Kernel Variab",
+      "[    1.389698] systemd[1]: Started systemd-journald.service - Journal Service.",
+      "[    1.412612] systemd-journald[251]: Received client request to flush runtime j",
+      "[    1.696928] random: crng init done",
+      "[    2.448973] cfg80211: Loading compiled-in X.509 certificates for regulatory d",
+      "[    2.451983] Loaded X.509 cert 'benh@debian.org: 577e021cb980e0e820821ba7b54b4",
+      "[    2.452062] Loaded X.509 cert 'romain.perier@gmail.com: 3abbc6ec146e09d1b6016",
+      "[    2.452140] Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'",
+      "[    2.452211] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600",
+      "[    2.452244] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "[    2.452267] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "[    2.452288] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "[    2.452303] platform regulatory.0: Direct firmware load for regulatory.db fai",
+      "[    2.452335] cfg80211: failed to load regulatory.db",
+      "[    5.682966] systemd-journald[251]: Time jumped backwards, rotating.",
+      "tb-dmesg login:"
+    ],
+    "truth_lines": [
+      "[    1.369519] systemd[1]: modprobe@efi_pstore.service: Deactivated successfully",
+      "[    1.369625] systemd[1]: Finished modprobe@efi_pstore.service - Load Kernel Mo",
+      "[    1.371154] systemd[1]: Finished systemd-udev-load-credentials.service - Load",
+      "[    1.371259] systemd[1]: systemd-pstore.service - Platform Persistent Storage",
+      "[    1.371344] systemd-journald[251]: Collecting audit messages is disabled.",
+      "[    1.373547] systemd[1]: Finished systemd-sysctl.service - Apply Kernel Variab",
+      "[    1.389698] systemd[1]: Started systemd-journald.service - Journal Service.",
+      "[    1.412612] systemd-journald[251]: Received client request to flush runtime j",
+      "[    1.696928] random: crng init done",
+      "[    2.448973] cfg80211: Loading compiled-in X.509 certificates for regulatory d",
+      "[    2.451983] Loaded X.509 cert 'benh@debian.org: 577e021cb980e0e820821ba7b54b4",
+      "[    2.452062] Loaded X.509 cert 'romain.perier@gmail.com: 3abbc6ec146e09d1b6016",
+      "[    2.452140] Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'",
+      "[    2.452211] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600",
+      "[    2.452244] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "[    2.452267] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "[    2.452288] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "[    2.452303] platform regulatory.0: Direct firmware load for regulatory.db fai",
+      "[    2.452335] cfg80211: failed to load regulatory.db",
+      "[    5.682966] systemd-journald[251]: Time jumped backwards, rotating.",
+      "tb-dmesg login:"
+    ],
+    "direct_mismatches": [],
+    "ocr_lines": [
+      "1.3695191 systemd[1]: modprobe@efi_pstore.service: Deactivated successfully",
+      "1.3696251 systemdl1]: Finished modprobe@efi_pstore.service - Load Kernel Mo",
+      "1.3711541 systemd[1]: Finished systemd-udev-load-credentials.service - Load",
+      "1.3712591 systemd[1]: systemd-pstore.service - Platform Persistent Storage",
+      "1.3713441 systemd-journaldl251]: Collecting audit messages is disabled.",
+      "1.3735471 systemdl1]: Finished systemd-sysctl.service - Apply Kernel Variab",
+      "1.3896981 systemdl1]: Started systemd-journald.service - Journal Service.",
+      "1.4126121 systemd-journaldlZ51]: Received client request to flush runtime",
+      "1.6969281 random: crng init done",
+      "2.4489731 cfg80211: Loading compiled-in X.509 certificates for regulatory d",
+      "2.4519831 Loaded x.509 cert 'benhedebian.org: 577e021cb980e0e820821ba?b54b4",
+      "2.452062] Loaded x.509 cert 'romain.perier@gmail.com: Зabbc6ес146e09d1b6016",
+      "2.4521401 Loaded x.509 cert 'sforshee: 00b28ddf47aef9cea?'",
+      "2.452211] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600",
+      "2.4522441 platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "2.4522671 platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "2.4522881 platform regulatory.0: firmware: failed to load regulatory.db (-2",
+      "2.452303] platform regulatory.0: Direct firmware load for regulatory.db fai fai",
+      "2.4523351 cfg80211: failed to load regulatory.db",
+      "5.6829661 systemd-journald[251]: Time jumped backwards, rotating.",
+      "tb-dmesg login: -"
+    ],
+    "ocr_mismatches": [
+      {
+        "line": 1,
+        "truth": "[    1.369519] systemd[1]: modprobe@efi_pstore.service: Deactivated successfully",
+        "ocr": "1.3695191 systemd[1]: modprobe@efi_pstore.service: Deactivated successfully"
+      },
+      {
+        "line": 2,
+        "truth": "[    1.369625] systemd[1]: Finished modprobe@efi_pstore.service - Load Kernel Mo",
+        "ocr": "1.3696251 systemdl1]: Finished modprobe@efi_pstore.service - Load Kernel Mo"
+      },
+      {
+        "line": 3,
+        "truth": "[    1.371154] systemd[1]: Finished systemd-udev-load-credentials.service - Load",
+        "ocr": "1.3711541 systemd[1]: Finished systemd-udev-load-credentials.service - Load"
+      },
+      {
+        "line": 4,
+        "truth": "[    1.371259] systemd[1]: systemd-pstore.service - Platform Persistent Storage",
+        "ocr": "1.3712591 systemd[1]: systemd-pstore.service - Platform Persistent Storage"
+      },
+      {
+        "line": 5,
+        "truth": "[    1.371344] systemd-journald[251]: Collecting audit messages is disabled.",
+        "ocr": "1.3713441 systemd-journaldl251]: Collecting audit messages is disabled."
+      },
+      {
+        "line": 6,
+        "truth": "[    1.373547] systemd[1]: Finished systemd-sysctl.service - Apply Kernel Variab",
+        "ocr": "1.3735471 systemdl1]: Finished systemd-sysctl.service - Apply Kernel Variab"
+      },
+      {
+        "line": 7,
+        "truth": "[    1.389698] systemd[1]: Started systemd-journald.service - Journal Service.",
+        "ocr": "1.3896981 systemdl1]: Started systemd-journald.service - Journal Service."
+      },
+      {
+        "line": 8,
+        "truth": "[    1.412612] systemd-journald[251]: Received client request to flush runtime j",
+        "ocr": "1.4126121 systemd-journaldlZ51]: Received client request to flush runtime"
+      },
+      {
+        "line": 9,
+        "truth": "[    1.696928] random: crng init done",
+        "ocr": "1.6969281 random: crng init done"
+      },
+      {
+        "line": 10,
+        "truth": "[    2.448973] cfg80211: Loading compiled-in X.509 certificates for regulatory d",
+        "ocr": "2.4489731 cfg80211: Loading compiled-in X.509 certificates for regulatory d"
+      },
+      {
+        "line": 11,
+        "truth": "[    2.451983] Loaded X.509 cert 'benh@debian.org: 577e021cb980e0e820821ba7b54b4",
+        "ocr": "2.4519831 Loaded x.509 cert 'benhedebian.org: 577e021cb980e0e820821ba?b54b4"
+      },
+      {
+        "line": 12,
+        "truth": "[    2.452062] Loaded X.509 cert 'romain.perier@gmail.com: 3abbc6ec146e09d1b6016",
+        "ocr": "2.452062] Loaded x.509 cert 'romain.perier@gmail.com: Зabbc6ес146e09d1b6016"
+      },
+      {
+        "line": 13,
+        "truth": "[    2.452140] Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'",
+        "ocr": "2.4521401 Loaded x.509 cert 'sforshee: 00b28ddf47aef9cea?'"
+      },
+      {
+        "line": 14,
+        "truth": "[    2.452211] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600",
+        "ocr": "2.452211] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600"
+      },
+      {
+        "line": 15,
+        "truth": "[    2.452244] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+        "ocr": "2.4522441 platform regulatory.0: firmware: failed to load regulatory.db (-2"
+      },
+      {
+        "line": 16,
+        "truth": "[    2.452267] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+        "ocr": "2.4522671 platform regulatory.0: firmware: failed to load regulatory.db (-2"
+      },
+      {
+        "line": 17,
+        "truth": "[    2.452288] platform regulatory.0: firmware: failed to load regulatory.db (-2",
+        "ocr": "2.4522881 platform regulatory.0: firmware: failed to load regulatory.db (-2"
+      },
+      {
+        "line": 18,
+        "truth": "[    2.452303] platform regulatory.0: Direct firmware load for regulatory.db fai",
+        "ocr": "2.452303] platform regulatory.0: Direct firmware load for regulatory.db fai fai"
+      },
+      {
+        "line": 19,
+        "truth": "[    2.452335] cfg80211: failed to load regulatory.db",
+        "ocr": "2.4523351 cfg80211: failed to load regulatory.db"
+      },
+      {
+        "line": 20,
+        "truth": "[    5.682966] systemd-journald[251]: Time jumped backwards, rotating.",
+        "ocr": "5.6829661 systemd-journald[251]: Time jumped backwards, rotating."
+      },
+      {
+        "line": 21,
+        "truth": "tb-dmesg login:",
+        "ocr": "tb-dmesg login: -"
+      }
+    ],
+    "direct_cer_spaces": 0.0,
+    "direct_cer_collapsed": 0.0,
+    "ocr_cer_spaces": 0.08948399738732854,
+    "ocr_cer_collapsed": 0.053704962610469066,
+    "ocr_elapsed_ms": 293,
+    "screen_size": [
+      720,
+      400
+    ]
+  }
+]

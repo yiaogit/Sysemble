@@ -1,0 +1,839 @@
+[
+  {
+    "letter": "C1",
+    "ws_mem": 4096,
+    "val": "s7-val2",
+    "val_mem": 2048,
+    "test_mem": 1024,
+    "start_utc": "2026-12-03T11:57:15Z",
+    "up_footprint": {
+      "ws": {
+        "new_pids": [
+          49639
+        ],
+        "before": [
+          69900,
+          73210
+        ],
+        "after": [
+          49639,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 49639,
+            "footprint_bytes": 439960752,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 420 MB    2912 KB          0 B       4181    TOTAL\n\nAuxiliary data:\n    phys_footprint: 420 MB\n    phys_footprint_peak: 429 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      },
+      "val": {
+        "new_pids": [
+          49676
+        ],
+        "before": [
+          49639,
+          69900,
+          73210
+        ],
+        "after": [
+          49639,
+          49676,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 49676,
+            "footprint_bytes": 291308624,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 278 MB    2912 KB      2288 KB       4166    TOTAL\n\nAuxiliary data:\n    phys_footprint: 278 MB\n    phys_footprint_peak: 288 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      }
+    },
+    "before": {
+      "time_utc": "2026-12-03T11:57:29Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3287.19M  free = 808.81M  (encrypted)",
+      "level": "2",
+      "free_pct": 44,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     4483.\nPages active:                                 225245.\nPages inactive:                               223331.\nPages speculative:                              1189.\nPages throttled:                                   0.\nPages wired down:                             153770.\nPages purgeable:                                   2.\n\"Translation faults\":                     4609538623.\nPages copy-on-write:                       331753728.\nPages zero filled:                        2519644244.\nPages reactivated:                         498562668.\nPages purged:                               60929488.\nFile-backed pages:                            143336.\nAnonymous pages:                              306429.\nPages stored in compressor:                  1251577.\nPages occupied by compressor:                 400798.\nDecompressions:                            420366982.\nCompressions:                              494397749.\nPageins:                                   444422060.\nPageouts:                                    5646344.\nSwapins:                                      995248.\nSwapouts:                                    1684599.\n",
+      "vm_stat_values": {
+        "Pageouts": 5646344,
+        "Swapins": 995248,
+        "Swapouts": 1684599,
+        "compressor": 400798
+      }
+    },
+    "guest_free_before": "               total        used        free      shared  buff/cache   available\nMem:            1972         160        1807           0          67        1811\nSwap:              0           0           0\n",
+    "boots": [
+      {
+        "tag": "c1-1",
+        "memory_mb": 1024,
+        "boot_seconds": 152.494,
+        "mode": "timing-only"
+      },
+      {
+        "tag": "c1-2",
+        "memory_mb": 1024,
+        "boot_seconds": 152.412,
+        "mode": "timing-only"
+      },
+      {
+        "tag": "c1-3",
+        "memory_mb": 1024,
+        "boot_seconds": 152.895,
+        "mode": "timing-only"
+      }
+    ],
+    "after_boot_footprint": [
+      {
+        "pid": 49639,
+        "footprint_bytes": 440026312,
+        "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 420 MB    2848 KB          0 B       4178    TOTAL\n\nAuxiliary data:\n    phys_footprint: 420 MB\n    phys_footprint_peak: 429 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      },
+      {
+        "pid": 49676,
+        "footprint_bytes": 1171687656,
+        "footprint_stdout": "          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n1117 MB    2848 KB          0 B       4162    TOTAL\n\nAuxiliary data:\n    phys_footprint: 1117 MB\n    phys_footprint_peak: 1117 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      }
+    ],
+    "after": {
+      "time_utc": "2026-12-03T12:05:07Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3384.62M  free = 711.38M  (encrypted)",
+      "level": "1",
+      "free_pct": 52,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                    13147.\nPages active:                                 260846.\nPages inactive:                               257770.\nPages speculative:                              2101.\nPages throttled:                                   0.\nPages wired down:                             146828.\nPages purgeable:                               20397.\n\"Translation faults\":                     4612789084.\nPages copy-on-write:                       331835441.\nPages zero filled:                        2521084186.\nPages reactivated:                         499561783.\nPages purged:                               61150886.\nFile-backed pages:                            150718.\nAnonymous pages:                              369999.\nPages stored in compressor:                  1154447.\nPages occupied by compressor:                 328093.\nDecompressions:                            421563317.\nCompressions:                              495668890.\nPageins:                                   444537746.\nPageouts:                                    5647954.\nSwapins:                                      996100.\nSwapouts:                                    1691347.\n",
+      "vm_stat_values": {
+        "Pageouts": 5647954,
+        "Swapins": 996100,
+        "Swapouts": 1691347,
+        "compressor": 328093
+      }
+    },
+    "guest_free_after": "               total        used        free      shared  buff/cache   available\nMem:            1972         158        1687           0         190        1814\nSwap:              0           0           0\n",
+    "oom_dmesg": "",
+    "short": {
+      "values": [
+        18,
+        17,
+        17,
+        15,
+        17,
+        18,
+        17,
+        15,
+        19,
+        19,
+        19,
+        19,
+        16,
+        18,
+        17,
+        19,
+        18,
+        18,
+        18,
+        16,
+        17,
+        18,
+        17,
+        18,
+        17,
+        19,
+        19,
+        19,
+        17,
+        19
+      ],
+      "median": 18.0,
+      "n": 30
+    },
+    "end_utc": "2026-12-03T12:05:08Z"
+  },
+  {
+    "letter": "F",
+    "ws_mem": 4096,
+    "val": "s7-val2",
+    "val_mem": 2048,
+    "test_mem": 2048,
+    "start_utc": "2026-12-03T12:06:10Z",
+    "up_footprint": {
+      "ws": {
+        "new_pids": [
+          50592
+        ],
+        "before": [
+          69900,
+          73210
+        ],
+        "after": [
+          50592,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 50592,
+            "footprint_bytes": 479134968,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 457 MB    2912 KB        16 KB       4183    TOTAL\n\nAuxiliary data:\n    phys_footprint: 457 MB\n    phys_footprint_peak: 457 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      },
+      "val": {
+        "new_pids": [
+          50618
+        ],
+        "before": [
+          50592,
+          69900,
+          73210
+        ],
+        "after": [
+          50592,
+          50618,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 50618,
+            "footprint_bytes": 334660664,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 319 MB    2912 KB          0 B       4168    TOTAL\n\nAuxiliary data:\n    phys_footprint: 319 MB\n    phys_footprint_peak: 319 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      }
+    },
+    "before": {
+      "time_utc": "2026-12-03T12:06:23Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3320.62M  free = 775.38M  (encrypted)",
+      "level": "1",
+      "free_pct": 54,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     9064.\nPages active:                                 270142.\nPages inactive:                               267187.\nPages speculative:                              4387.\nPages throttled:                                   0.\nPages wired down:                             153690.\nPages purgeable:                                8726.\n\"Translation faults\":                     4613341116.\nPages copy-on-write:                       331852493.\nPages zero filled:                        2521609469.\nPages reactivated:                         499674323.\nPages purged:                               61159439.\nFile-backed pages:                            174605.\nAnonymous pages:                              367111.\nPages stored in compressor:                  1112356.\nPages occupied by compressor:                 304367.\nDecompressions:                            421647287.\nCompressions:                              495775250.\nPageins:                                   444595150.\nPageouts:                                    5648373.\nSwapins:                                     1000296.\nSwapouts:                                    1691347.\n",
+      "vm_stat_values": {
+        "Pageouts": 5648373,
+        "Swapins": 1000296,
+        "Swapouts": 1691347,
+        "compressor": 304367
+      }
+    },
+    "guest_free_before": "               total        used        free      shared  buff/cache   available\nMem:            1972         195        1769           0          71        1777\nSwap:              0           0           0\n",
+    "boots": [
+      {
+        "error": "driver failed rc=1",
+        "stdout": "",
+        "stderr": "Traceback (most recent call last):\n  File \"/work/qemu/driver.py\", line 64, in <module>\n    boot_shot = shot('boot-menu')\n  File \"/work/qemu/driver.py\", line 47, in shot\n    ms.sendall(f'screendump {path}\\n'.encode()); time.sleep(0.3)\n    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nBrokenPipeError: [Errno 32] Broken pipe\n"
+      },
+      {
+        "error": "driver failed rc=1",
+        "stdout": "",
+        "stderr": "Traceback (most recent call last):\n  File \"/work/qemu/driver.py\", line 41, in <module>\n    ms = connect(mon)\n  File \"/work/qemu/driver.py\", line 39, in connect\n    raise RuntimeError(f'cannot connect {path}')\nRuntimeError: cannot connect /var/tmp/s7-f-2-mon.sock\n"
+      },
+      {
+        "error": "driver failed rc=1",
+        "stdout": "",
+        "stderr": "Traceback (most recent call last):\n  File \"/work/qemu/driver.py\", line 41, in <module>\n    ms = connect(mon)\n  File \"/work/qemu/driver.py\", line 39, in connect\n    raise RuntimeError(f'cannot connect {path}')\nRuntimeError: cannot connect /var/tmp/s7-f-3-mon.sock\n"
+      }
+    ],
+    "after_boot_footprint": [
+      {
+        "pid": 50592,
+        "footprint_bytes": 479151352,
+        "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 457 MB    2912 KB        16 KB       4180    TOTAL\n\nAuxiliary data:\n    phys_footprint: 457 MB\n    phys_footprint_peak: 457 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      },
+      {
+        "pid": 50618,
+        "footprint_bytes": 393905304,
+        "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 376 MB    2912 KB        16 KB       4163    TOTAL\n\nAuxiliary data:\n    phys_footprint: 376 MB\n    phys_footprint_peak: 376 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      }
+    ],
+    "after": {
+      "time_utc": "2026-12-03T12:07:25Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3312.62M  free = 783.38M  (encrypted)",
+      "level": "1",
+      "free_pct": 53,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                    10425.\nPages active:                                 267896.\nPages inactive:                               263479.\nPages speculative:                              3458.\nPages throttled:                                   0.\nPages wired down:                             136546.\nPages purgeable:                                5593.\n\"Translation faults\":                     4613702763.\nPages copy-on-write:                       331860552.\nPages zero filled:                        2521972755.\nPages reactivated:                         499810809.\nPages purged:                               61167004.\nFile-backed pages:                            180829.\nAnonymous pages:                              354004.\nPages stored in compressor:                  1136422.\nPages occupied by compressor:                 327716.\nDecompressions:                            421723432.\nCompressions:                              495886536.\nPageins:                                   444623096.\nPageouts:                                    5648639.\nSwapins:                                     1000634.\nSwapouts:                                    1691347.\n",
+      "vm_stat_values": {
+        "Pageouts": 5648639,
+        "Swapins": 1000634,
+        "Swapouts": 1691347,
+        "compressor": 327716
+      }
+    },
+    "guest_free_after": "               total        used        free      shared  buff/cache   available\nMem:            1972         146        1776           0         113        1825\nSwap:              0           0           0\n",
+    "oom_dmesg": "",
+    "short": {
+      "values": [
+        16,
+        15,
+        19,
+        15,
+        16,
+        19,
+        17,
+        19,
+        16,
+        15,
+        16,
+        16,
+        18,
+        19,
+        19,
+        18,
+        15,
+        19,
+        16,
+        16,
+        19,
+        19,
+        17,
+        17,
+        17,
+        15,
+        17,
+        15,
+        16,
+        15
+      ],
+      "median": 16.5,
+      "n": 30
+    },
+    "end_utc": "2026-12-03T12:07:26Z"
+  },
+  {
+    "letter": "G",
+    "ws_mem": 4096,
+    "val": "s7-val3",
+    "val_mem": 3072,
+    "test_mem": 2048,
+    "start_utc": "2026-12-03T12:08:28Z",
+    "up_footprint": {
+      "ws": {
+        "new_pids": [
+          50972
+        ],
+        "before": [
+          69900,
+          73210
+        ],
+        "after": [
+          50972,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 50972,
+            "footprint_bytes": 480658680,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 458 MB    2912 KB        32 KB       4184    TOTAL\n\nAuxiliary data:\n    phys_footprint: 458 MB\n    phys_footprint_peak: 458 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      },
+      "val": {
+        "new_pids": [
+          51003
+        ],
+        "before": [
+          50972,
+          69900,
+          73210
+        ],
+        "after": [
+          50972,
+          51003,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 51003,
+            "footprint_bytes": 468681976,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 447 MB    2912 KB          0 B       4177    TOTAL\n\nAuxiliary data:\n    phys_footprint: 447 MB\n    phys_footprint_peak: 447 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      }
+    },
+    "before": {
+      "time_utc": "2026-12-03T12:08:42Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3312.62M  free = 783.38M  (encrypted)",
+      "level": "1",
+      "free_pct": 59,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     6227.\nPages active:                                 298324.\nPages inactive:                               293255.\nPages speculative:                              4348.\nPages throttled:                                   0.\nPages wired down:                             133597.\nPages purgeable:                                4150.\n\"Translation faults\":                     4614079994.\nPages copy-on-write:                       331875543.\nPages zero filled:                        2522091748.\nPages reactivated:                         499872157.\nPages purged:                               61167396.\nFile-backed pages:                            171303.\nAnonymous pages:                              424624.\nPages stored in compressor:                  1072242.\nPages occupied by compressor:                 273786.\nDecompressions:                            421791255.\nCompressions:                              495905680.\nPageins:                                   444627575.\nPageouts:                                    5648670.\nSwapins:                                     1000698.\nSwapouts:                                    1691347.\n",
+      "vm_stat_values": {
+        "Pageouts": 5648670,
+        "Swapins": 1000698,
+        "Swapouts": 1691347,
+        "compressor": 273786
+      }
+    },
+    "guest_free_before": "               total        used        free      shared  buff/cache   available\nMem:            2912         233        2712           0          71        2679\nSwap:              0           0           0\n",
+    "boots": [
+      {
+        "tag": "g-1",
+        "memory_mb": 2048,
+        "boot_seconds": 149.556,
+        "mode": "timing-only"
+      },
+      {
+        "tag": "g-2",
+        "memory_mb": 2048,
+        "boot_seconds": 147.868,
+        "mode": "timing-only"
+      },
+      {
+        "tag": "g-3",
+        "memory_mb": 2048,
+        "boot_seconds": 155.774,
+        "mode": "timing-only"
+      }
+    ],
+    "after_boot_footprint": [
+      {
+        "pid": 50972,
+        "footprint_bytes": 480642296,
+        "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 458 MB    2912 KB          0 B       4178    TOTAL\n\nAuxiliary data:\n    phys_footprint: 458 MB\n    phys_footprint_peak: 458 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      },
+      {
+        "pid": 51003,
+        "footprint_bytes": 1331300680,
+        "footprint_stdout": "          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n1270 MB    2912 KB          0 B       4172    TOTAL\n\nAuxiliary data:\n    phys_footprint: 1270 MB\n    phys_footprint_peak: 1270 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      }
+    ],
+    "after": {
+      "time_utc": "2026-12-03T12:16:15Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3304.62M  free = 791.38M  (encrypted)",
+      "level": "1",
+      "free_pct": 49,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     4131.\nPages active:                                 251426.\nPages inactive:                               248307.\nPages speculative:                              2086.\nPages throttled:                                   0.\nPages wired down:                             142718.\nPages purgeable:                               14092.\n\"Translation faults\":                     4615347185.\nPages copy-on-write:                       331900743.\nPages zero filled:                        2522791414.\nPages reactivated:                         500293917.\nPages purged:                               61185855.\nFile-backed pages:                            174640.\nAnonymous pages:                              327179.\nPages stored in compressor:                  1231583.\nPages occupied by compressor:                 360160.\nDecompressions:                            422200112.\nCompressions:                              496507271.\nPageins:                                   444668629.\nPageouts:                                    5649322.\nSwapins:                                     1000794.\nSwapouts:                                    1691347.\n",
+      "vm_stat_values": {
+        "Pageouts": 5649322,
+        "Swapins": 1000794,
+        "Swapouts": 1691347,
+        "compressor": 360160
+      }
+    },
+    "guest_free_after": "               total        used        free      shared  buff/cache   available\nMem:            2912         232        2613           0         194        2680\nSwap:              0           0           0\n",
+    "oom_dmesg": "",
+    "short": {
+      "values": [
+        18,
+        19,
+        16,
+        16,
+        18,
+        18,
+        18,
+        18,
+        18,
+        19,
+        19,
+        17,
+        19,
+        18,
+        18,
+        19,
+        18,
+        18,
+        19,
+        18,
+        17,
+        17,
+        17,
+        16,
+        17,
+        17,
+        19,
+        18,
+        17,
+        17
+      ],
+      "median": 18.0,
+      "n": 30
+    },
+    "end_utc": "2026-12-03T12:16:17Z"
+  },
+  {
+    "letter": "B-load",
+    "ws_mem": 4096,
+    "val": "s7-val",
+    "val_mem": 4096,
+    "test_mem": 2048,
+    "start_utc": "2026-12-03T12:17:18Z",
+    "up_footprint": {
+      "ws": {
+        "new_pids": [
+          51450
+        ],
+        "before": [
+          69900,
+          73210
+        ],
+        "after": [
+          51450,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 51450,
+            "footprint_bytes": 480560400,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 458 MB    2912 KB        16 KB       4181    TOTAL\n\nAuxiliary data:\n    phys_footprint: 458 MB\n    phys_footprint_peak: 458 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      },
+      "val": {
+        "new_pids": [
+          51475
+        ],
+        "before": [
+          51450,
+          69900,
+          73210
+        ],
+        "after": [
+          51450,
+          51475,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 51475,
+            "footprint_bytes": 488932624,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 466 MB    2912 KB        32 KB       4186    TOTAL\n\nAuxiliary data:\n    phys_footprint: 466 MB\n    phys_footprint_peak: 466 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      }
+    },
+    "before": {
+      "time_utc": "2026-12-03T12:17:32Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3304.62M  free = 791.38M  (encrypted)",
+      "level": "1",
+      "free_pct": 57,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     4720.\nPages active:                                 290328.\nPages inactive:                               279889.\nPages speculative:                              9961.\nPages throttled:                                   0.\nPages wired down:                             131956.\nPages purgeable:                               10228.\n\"Translation faults\":                     4615671585.\nPages copy-on-write:                       331913953.\nPages zero filled:                        2522916005.\nPages reactivated:                         500315852.\nPages purged:                               61189203.\nFile-backed pages:                            183908.\nAnonymous pages:                              396270.\nPages stored in compressor:                  1096860.\nPages occupied by compressor:                 292182.\nDecompressions:                            422266516.\nCompressions:                              496512161.\nPageins:                                   444671169.\nPageouts:                                    5649330.\nSwapins:                                     1000802.\nSwapouts:                                    1691347.\n",
+      "vm_stat_values": {
+        "Pageouts": 5649330,
+        "Swapins": 1000802,
+        "Swapouts": 1691347,
+        "compressor": 292182
+      }
+    },
+    "guest_free_before": "               total        used        free      shared  buff/cache   available\nMem:            3918         237        3718           0          71        3681\nSwap:              0           0           0\n",
+    "boots": [
+      {
+        "tag": "b-load-1",
+        "memory_mb": 2048,
+        "boot_seconds": 156.241,
+        "mode": "timing-only"
+      },
+      {
+        "tag": "b-load-2",
+        "memory_mb": 2048,
+        "boot_seconds": 154.726,
+        "mode": "timing-only"
+      },
+      {
+        "tag": "b-load-3",
+        "memory_mb": 2048,
+        "boot_seconds": 159.645,
+        "mode": "timing-only"
+      }
+    ],
+    "after_boot_footprint": [
+      {
+        "pid": 51450,
+        "footprint_bytes": 448611576,
+        "footprint_stdout": " B          7    mapped file\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    0 B        0 B          0 B          3    __LINKEDIT\n    ---        ---          ---        ---    ---\n 428 MB    1472 KB          0 B       4176    TOTAL\n\nAuxiliary data:\n    phys_footprint: 428 MB\n    phys_footprint_peak: 466 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      },
+      {
+        "pid": 51475,
+        "footprint_bytes": 1401211376,
+        "footprint_stdout": "          7    mapped file\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    0 B        0 B          0 B          3    __LINKEDIT\n    ---        ---          ---        ---    ---\n1336 MB    1488 KB          0 B       4180    TOTAL\n\nAuxiliary data:\n    phys_footprint: 1336 MB\n    phys_footprint_peak: 1336 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      }
+    ],
+    "after": {
+      "time_utc": "2026-12-03T12:25:23Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3507.88M  free = 588.12M  (encrypted)",
+      "level": "2",
+      "free_pct": 39,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     5061.\nPages active:                                 197108.\nPages inactive:                               195659.\nPages speculative:                              1375.\nPages throttled:                                   0.\nPages wired down:                             194929.\nPages purgeable:                                5789.\n\"Translation faults\":                     4618714020.\nPages copy-on-write:                       331949882.\nPages zero filled:                        2524752796.\nPages reactivated:                         501437762.\nPages purged:                               61257987.\nFile-backed pages:                            115459.\nAnonymous pages:                              278683.\nPages stored in compressor:                  1370191.\nPages occupied by compressor:                 414994.\nDecompressions:                            423208801.\nCompressions:                              497827054.\nPageins:                                   444756691.\nPageouts:                                    5651132.\nSwapins:                                     1002229.\nSwapouts:                                    1705379.\n",
+      "vm_stat_values": {
+        "Pageouts": 5651132,
+        "Swapins": 1002229,
+        "Swapouts": 1705379,
+        "compressor": 414994
+      }
+    },
+    "guest_free_after": "               total        used        free      shared  buff/cache   available\nMem:            3918         245        3610           0         194        3673\nSwap:              0           0           0\n",
+    "oom_dmesg": "",
+    "short": {
+      "values": [
+        18,
+        19,
+        19,
+        19,
+        17,
+        19,
+        17,
+        19,
+        19,
+        16,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        19,
+        16,
+        19,
+        19
+      ],
+      "median": 19.0,
+      "n": 30
+    },
+    "end_utc": "2026-12-03T12:25:24Z"
+  },
+  {
+    "letter": "C2",
+    "ws_mem": 4096,
+    "val": "s7-val2",
+    "val_mem": 2048,
+    "test_mem": 1024,
+    "start_utc": "2026-12-03T12:26:26Z",
+    "up_footprint": {
+      "ws": {
+        "new_pids": [
+          51881
+        ],
+        "before": [
+          69900,
+          73210
+        ],
+        "after": [
+          51881,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 51881,
+            "footprint_bytes": 438813896,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 418 MB    2912 KB          0 B       4179    TOTAL\n\nAuxiliary data:\n    phys_footprint: 419 MB\n    phys_footprint_peak: 432 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      },
+      "val": {
+        "new_pids": [
+          51903
+        ],
+        "before": [
+          51881,
+          69900,
+          73210
+        ],
+        "after": [
+          51881,
+          51903,
+          69900,
+          73210
+        ],
+        "measures": [
+          {
+            "pid": 51903,
+            "footprint_bytes": 291062840,
+            "footprint_stdout": " B          7    mapped file\n    0 B      32 KB          0 B          3    __LINKEDIT\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    ---        ---          ---        ---    ---\n 278 MB    2912 KB        48 KB       4168    TOTAL\n\nAuxiliary data:\n    phys_footprint: 278 MB\n    phys_footprint_peak: 293 MB\n\n",
+            "footprint_stderr": "",
+            "ps_stdout": "",
+            "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+            "ps_rc": null
+          }
+        ]
+      }
+    },
+    "before": {
+      "time_utc": "2026-12-03T12:26:40Z",
+      "swap": "vm.swapusage: total = 4096.00M  used = 3507.88M  free = 588.12M  (encrypted)",
+      "level": "2",
+      "free_pct": 41,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     4516.\nPages active:                                 208549.\nPages inactive:                               206474.\nPages speculative:                              1251.\nPages throttled:                                   0.\nPages wired down:                             205817.\nPages purgeable:                                   2.\n\"Translation faults\":                     4619968906.\nPages copy-on-write:                       331967746.\nPages zero filled:                        2525424322.\nPages reactivated:                         501726212.\nPages purged:                               61326039.\nFile-backed pages:                            137124.\nAnonymous pages:                              279150.\nPages stored in compressor:                  1264766.\nPages occupied by compressor:                 382828.\nDecompressions:                            423560729.\nCompressions:                              498193458.\nPageins:                                   444797897.\nPageouts:                                    5651574.\nSwapins:                                     1002344.\nSwapouts:                                    1705379.\n",
+      "vm_stat_values": {
+        "Pageouts": 5651574,
+        "Swapins": 1002344,
+        "Swapouts": 1705379,
+        "compressor": 382828
+      }
+    },
+    "guest_free_before": "               total        used        free      shared  buff/cache   available\nMem:            1972         159        1808           0          67        1812\nSwap:              0           0           0\n",
+    "boots": [
+      {
+        "tag": "c2-1",
+        "memory_mb": 1024,
+        "boot_seconds": 153.951,
+        "mode": "timing-only"
+      },
+      {
+        "tag": "c2-2",
+        "memory_mb": 1024,
+        "boot_seconds": 156.214,
+        "mode": "timing-only"
+      },
+      {
+        "tag": "c2-3",
+        "memory_mb": 1024,
+        "boot_seconds": 154.0,
+        "mode": "timing-only"
+      }
+    ],
+    "after_boot_footprint": [
+      {
+        "pid": 51881,
+        "footprint_bytes": 438813896,
+        "footprint_stdout": " B          7    mapped file\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    0 B        0 B          0 B          3    __LINKEDIT\n    ---        ---          ---        ---    ---\n 418 MB    1344 KB          0 B       4177    TOTAL\n\nAuxiliary data:\n    phys_footprint: 419 MB\n    phys_footprint_peak: 432 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      },
+      {
+        "pid": 51903,
+        "footprint_bytes": 1187727640,
+        "footprint_stdout": "          7    mapped file\n    0 B        0 B          0 B          1    __CTF\n    0 B        0 B          0 B          1    dyld private memory\n    0 B        0 B          0 B        510    __AUTH_CONST\n    0 B        0 B          0 B          1    __FONT_DATA\n    0 B        0 B          0 B          3    __LINKEDIT\n    ---        ---          ---        ---    ---\n1133 MB    1472 KB          0 B       4164    TOTAL\n\nAuxiliary data:\n    phys_footprint: 1133 MB\n    phys_footprint_peak: 1133 MB\n\n",
+        "footprint_stderr": "",
+        "ps_stdout": "",
+        "ps_stderr": "PermissionError: [Errno 1] Operation not permitted: 'ps'",
+        "ps_rc": null
+      }
+    ],
+    "after": {
+      "time_utc": "2026-12-03T12:34:24Z",
+      "swap": "vm.swapusage: total = 5120.00M  used = 4068.06M  free = 1051.94M  (encrypted)",
+      "level": "2",
+      "free_pct": 40,
+      "vm_stat": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     3851.\nPages active:                                 205272.\nPages inactive:                               203239.\nPages speculative:                              1260.\nPages throttled:                                   0.\nPages wired down:                             197221.\nPages purgeable:                                   2.\n\"Translation faults\":                     4628075487.\nPages copy-on-write:                       332011199.\nPages zero filled:                        2530461907.\nPages reactivated:                         504081522.\nPages purged:                               61735556.\nFile-backed pages:                            118472.\nAnonymous pages:                              291299.\nPages stored in compressor:                  1366330.\nPages occupied by compressor:                 397973.\nDecompressions:                            426042555.\nCompressions:                              500970232.\nPageins:                                   444999150.\nPageouts:                                    5654643.\nSwapins:                                     1004483.\nSwapouts:                                    1743279.\n",
+      "vm_stat_values": {
+        "Pageouts": 5654643,
+        "Swapins": 1004483,
+        "Swapouts": 1743279,
+        "compressor": 397973
+      }
+    },
+    "guest_free_after": "               total        used        free      shared  buff/cache   available\nMem:            1972         161        1683           0         191        1810\nSwap:              0           0           0\n",
+    "oom_dmesg": "",
+    "short": {
+      "values": [
+        17,
+        18,
+        18,
+        15,
+        16,
+        16,
+        18,
+        17,
+        15,
+        18,
+        18,
+        19,
+        15,
+        16,
+        16,
+        18,
+        16,
+        19,
+        19,
+        17,
+        16,
+        19,
+        18,
+        18,
+        17,
+        15,
+        17,
+        16,
+        16,
+        16
+      ],
+      "median": 17.0,
+      "n": 30
+    },
+    "end_utc": "2026-12-03T12:34:26Z"
+  }
+]

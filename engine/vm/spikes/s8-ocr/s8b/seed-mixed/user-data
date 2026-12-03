@@ -1,0 +1,30 @@
+#cloud-config
+hostname: tb-mixed
+manage_etc_hosts: true
+users:
+  - name: debian
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: false
+chpasswd:
+  list: |
+    debian:s8btest
+  expire: false
+ssh_pwauth: true
+disable_root: false
+write_files:
+  - path: /etc/issue
+    owner: root:root
+    permissions: '0644'
+    content: |
+      0O 1lI | ( ) [ ] { }
+      /var/lib/dpkg/info/libc6_2.36-9.list
+      6.1.0-57-cloud-amd64
+      # command line starts here
+      $ second command line
+      NAME     SIZE     STATUS
+      alpha     12      OK
+      beta       7      FAIL
+      ALLCAPS TEXT 123
+      0123456789 .,;:!?@#$%^&*()

@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/work/qemu/driver.py", line 64, in <module>
+    boot_shot = shot('boot-menu')
+  File "/work/qemu/driver.py", line 47, in shot
+    ms.sendall(f'screendump {path}\n'.encode()); time.sleep(0.3)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+BrokenPipeError: [Errno 32] Broken pipe

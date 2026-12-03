@@ -1,0 +1,61 @@
+# class|kind|phrase
+login|pos|Debian GNU/Linux
+login|pos|tty1
+login|pos|login:
+login|pos|sysemble-vm
+login|pos|s7-test
+login|pos|Debian GNU
+login|pos|GNU/Linux
+login|pos|login: dev
+login|pos|Password:
+login|pos|Linux 13
+login|neg|Iogin:
+login|neg|GNU GRUB
+login|neg|Debian GNU/Linux 14
+login|neg|Password: root
+login|neg|s7-test login: root
+login|neg|Login: root
+login|neg|tty2
+login|neg|root@
+login|neg|sysemble-vm login: root
+login|neg|Ubuntu
+terminal|pos|0O 1lI
+terminal|pos|libc6_2.36-9.list
+terminal|pos|6.1.0-57-cloud-amd64
+terminal|pos|# command line starts here
+terminal|pos|$ second command line
+terminal|pos|NAME     SIZE     STATUS
+terminal|pos|ALLCAPS TEXT 123
+terminal|pos|0123456789
+terminal|pos|/usr/lib/x86_64-linux-gnu/libc.so.6
+terminal|pos|version 2.36-9+deb12u10
+terminal|neg|libc6_2.35-9.list
+terminal|neg|6.2.0-57-cloud-amd64
+terminal|neg|# command line start here
+terminal|neg|$ second command line X
+terminal|neg|ALLCAPS TEXT 124
+terminal|neg|version 2.36-9+deb12u11
+terminal|neg|gamma
+terminal|neg|COLUMN4
+terminal|neg|0O 1lI X
+terminal|neg|0123456789 .;:!?
+boot|pos|GNU GRUB
+boot|pos|Advanced options for Debian
+boot|pos|Debian GNU/Linux
+boot|pos|recovery mode
+boot|pos|Use the up and down keys
+boot|pos|Press enter to boot
+boot|pos|Memory test
+boot|pos|e to edit
+boot|pos|c to command line
+boot|pos|Booting in 5 seconds
+boot|neg|GNU GRUB version 3
+boot|neg|Advanced options for Ubuntu
+boot|neg|Windows Boot Manager
+boot|neg|rescue mode
+boot|neg|Use the left and right keys
+boot|neg|Press escape to boot
+boot|neg|Memory check
+boot|neg|e to exit
+boot|neg|c to cancel
+boot|neg|Booting in 9 seconds

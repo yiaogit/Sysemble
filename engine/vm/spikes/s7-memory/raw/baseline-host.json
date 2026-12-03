@@ -1,0 +1,5 @@
+{
+  "memory_pressure_free_pct": 52,
+  "sysctl": "1\ntotal = 3072.00M  used = 2021.25M  free = 1050.75M  (encrypted)\n17179869184",
+  "vms": {}
+}

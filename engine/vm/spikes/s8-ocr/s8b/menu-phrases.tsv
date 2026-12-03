@@ -1,0 +1,21 @@
+# class|kind|phrase
+menu|pos|Install
+menu|pos|Advanced
+menu|pos|options
+menu|pos|Accessible
+menu|pos|dark
+menu|pos|contrast
+menu|pos|installer
+menu|pos|menu
+menu|pos|Advanced options
+menu|pos|Accessible dark contrast installer menu
+menu|neg|Graphical install
+menu|neg|Expert install
+menu|neg|Rescue mode
+menu|neg|GNU GRUB version 3
+menu|neg|Ubuntu
+menu|neg|Windows Boot Manager
+menu|neg|Booting in 5 seconds
+menu|neg|Accessible high contrast installer menu
+menu|neg|Back..
+menu|neg|Memory test

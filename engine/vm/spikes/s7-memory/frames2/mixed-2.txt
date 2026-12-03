@@ -1,0 +1,9 @@
+O0 Il1 |/\\
+/usr/lib/x86_64-linux-gnu/libc.so.6
+version 2.36-9+deb12u10
+# hash command
+$ dollar command
+COLUMN1  COLUMN2  COLUMN3
+one       two      three
+ABCDEFGHIJKLMNOP
+1234567890 !@#$%^&*()

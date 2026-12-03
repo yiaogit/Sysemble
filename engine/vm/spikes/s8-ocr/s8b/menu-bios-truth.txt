@@ -1,0 +1,6 @@
+# 对照标题取自镜像 isolinux/menu.cfg、txt.cfg 的 menu title 与 menu label，去掉 ^ 快捷键标记。屏幕底部的操作提示没有可抄来源，不计入标题。
+Debian GNU/Linux installer menu (BIOS mode)
+Install
+Advanced options
+Accessible dark contrast installer menu
+Help

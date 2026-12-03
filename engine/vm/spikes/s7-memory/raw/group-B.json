@@ -1,0 +1,329 @@
+{
+  "letter": "B",
+  "ws_mem": 4096,
+  "val": "s7-val",
+  "val_mem": 4096,
+  "test_mem": 2048,
+  "host_before": {
+    "memory_pressure_free_pct": 51,
+    "sysctl": "1\ntotal = 3072.00M  used = 2013.25M  free = 1058.75M  (encrypted)\n17179869184",
+    "vms": {
+      "s7-ws": {
+        "pid": 42995,
+        "footprint_bytes": 9929352,
+        "record": {
+          "name": "s7-ws",
+          "id": "5a82f59b",
+          "state": "ready",
+          "address": "192.168.64.200",
+          "mac": "02:bd:eb:a5:67:9e",
+          "cpus": 2,
+          "memory_mb": 4096,
+          "repo": {
+            "host": "/tmp/s7/repo-ws",
+            "guest": "/work",
+            "mode": "rw"
+          },
+          "network": "on",
+          "credentials": "none",
+          "session": "s7",
+          "created_at": "2026-12-03T10:02:02.813Z",
+          "image": {
+            "reference": "sysemble-vm:0.4.1",
+            "dir": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/image/build",
+            "base_ref": "sysemble-vm:0.4.1",
+            "disk_sha256": "3995eab07b8c4bb7e54a35203378b4e5199607f2ac3b58b1c115409504c35832"
+          },
+          "ssh": {
+            "user": "dev",
+            "port": 22,
+            "key": "/tmp/s7/home/workspaces/s7-ws/ssh/id_ed25519",
+            "known_hosts": "/tmp/s7/home/workspaces/s7-ws/ssh/known_hosts",
+            "command": "ssh -i /tmp/s7/home/workspaces/s7-ws/ssh/id_ed25519 -p 22 dev@192.168.64.200"
+          },
+          "helper": {
+            "pid": 42995,
+            "boot_id": "F822AF24-4236-498D-BDBC-4E14249DE661",
+            "started_at": "2026-12-03T10:29:09Z"
+          },
+          "host_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIABhGiVm3MS1PIk6fvr1jT7ZEy+ab+mD5CPVjZbBysku root@sysemble-vm",
+          "head": null,
+          "checkpoint_seq": 0,
+          "warnings": []
+        }
+      },
+      "s7-val": {
+        "pid": 43016,
+        "footprint_bytes": 9929376,
+        "record": {
+          "name": "s7-val",
+          "id": "a78f4640",
+          "state": "ready",
+          "address": "192.168.64.201",
+          "mac": "02:2e:cc:55:93:e1",
+          "cpus": 2,
+          "memory_mb": 4096,
+          "repo": {
+            "host": "/tmp/s7/repo-val4",
+            "guest": "/work",
+            "mode": "rw"
+          },
+          "network": "on",
+          "credentials": "none",
+          "session": "s7",
+          "created_at": "2026-12-03T10:02:13.506Z",
+          "image": {
+            "reference": "sysemble-vm:0.4.1",
+            "dir": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/image/build",
+            "base_ref": "sysemble-vm:0.4.1",
+            "disk_sha256": "3995eab07b8c4bb7e54a35203378b4e5199607f2ac3b58b1c115409504c35832"
+          },
+          "ssh": {
+            "user": "dev",
+            "port": 22,
+            "key": "/tmp/s7/home/workspaces/s7-val/ssh/id_ed25519",
+            "known_hosts": "/tmp/s7/home/workspaces/s7-val/ssh/known_hosts",
+            "command": "ssh -i /tmp/s7/home/workspaces/s7-val/ssh/id_ed25519 -p 22 dev@192.168.64.201"
+          },
+          "helper": {
+            "pid": 43016,
+            "boot_id": "0B36019A-56A4-4D3E-90CB-0DD223CFBA0A",
+            "started_at": "2026-12-03T10:29:14Z"
+          },
+          "host_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFBlKuo0L05DONm393rKep6LUtWlV6145gfhdIeQ1oQv root@sysemble-vm",
+          "head": null,
+          "checkpoint_seq": 0,
+          "warnings": []
+        }
+      }
+    }
+  },
+  "host_after": {
+    "memory_pressure_free_pct": 44,
+    "sysctl": "2\ntotal = 3072.00M  used = 2013.25M  free = 1058.75M  (encrypted)\n17179869184",
+    "vms": {
+      "s7-ws": {
+        "pid": 42995,
+        "footprint_bytes": 8995464,
+        "record": {
+          "name": "s7-ws",
+          "id": "5a82f59b",
+          "state": "ready",
+          "address": "192.168.64.200",
+          "mac": "02:bd:eb:a5:67:9e",
+          "cpus": 2,
+          "memory_mb": 4096,
+          "repo": {
+            "host": "/tmp/s7/repo-ws",
+            "guest": "/work",
+            "mode": "rw"
+          },
+          "network": "on",
+          "credentials": "none",
+          "session": "s7",
+          "created_at": "2026-12-03T10:02:02.813Z",
+          "image": {
+            "reference": "sysemble-vm:0.4.1",
+            "dir": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/image/build",
+            "base_ref": "sysemble-vm:0.4.1",
+            "disk_sha256": "3995eab07b8c4bb7e54a35203378b4e5199607f2ac3b58b1c115409504c35832"
+          },
+          "ssh": {
+            "user": "dev",
+            "port": 22,
+            "key": "/tmp/s7/home/workspaces/s7-ws/ssh/id_ed25519",
+            "known_hosts": "/tmp/s7/home/workspaces/s7-ws/ssh/known_hosts",
+            "command": "ssh -i /tmp/s7/home/workspaces/s7-ws/ssh/id_ed25519 -p 22 dev@192.168.64.200"
+          },
+          "helper": {
+            "pid": 42995,
+            "boot_id": "F822AF24-4236-498D-BDBC-4E14249DE661",
+            "started_at": "2026-12-03T10:29:09Z"
+          },
+          "host_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIABhGiVm3MS1PIk6fvr1jT7ZEy+ab+mD5CPVjZbBysku root@sysemble-vm",
+          "head": null,
+          "checkpoint_seq": 0,
+          "warnings": []
+        }
+      },
+      "s7-val": {
+        "pid": 43016,
+        "footprint_bytes": 9110176,
+        "record": {
+          "name": "s7-val",
+          "id": "a78f4640",
+          "state": "ready",
+          "address": "192.168.64.201",
+          "mac": "02:2e:cc:55:93:e1",
+          "cpus": 2,
+          "memory_mb": 4096,
+          "repo": {
+            "host": "/tmp/s7/repo-val4",
+            "guest": "/work",
+            "mode": "rw"
+          },
+          "network": "on",
+          "credentials": "none",
+          "session": "s7",
+          "created_at": "2026-12-03T10:02:13.506Z",
+          "image": {
+            "reference": "sysemble-vm:0.4.1",
+            "dir": "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/image/build",
+            "base_ref": "sysemble-vm:0.4.1",
+            "disk_sha256": "3995eab07b8c4bb7e54a35203378b4e5199607f2ac3b58b1c115409504c35832"
+          },
+          "ssh": {
+            "user": "dev",
+            "port": 22,
+            "key": "/tmp/s7/home/workspaces/s7-val/ssh/id_ed25519",
+            "known_hosts": "/tmp/s7/home/workspaces/s7-val/ssh/known_hosts",
+            "command": "ssh -i /tmp/s7/home/workspaces/s7-val/ssh/id_ed25519 -p 22 dev@192.168.64.201"
+          },
+          "helper": {
+            "pid": 43016,
+            "boot_id": "0B36019A-56A4-4D3E-90CB-0DD223CFBA0A",
+            "started_at": "2026-12-03T10:29:14Z"
+          },
+          "host_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFBlKuo0L05DONm393rKep6LUtWlV6145gfhdIeQ1oQv root@sysemble-vm",
+          "head": null,
+          "checkpoint_seq": 0,
+          "warnings": []
+        }
+      }
+    }
+  },
+  "free_before_qemu": {
+    "data": {
+      "duration_ms": 18,
+      "exit_code": 0,
+      "stderr": "",
+      "stderr_dropped_bytes": 0,
+      "stdout": "               total        used        free      shared  buff/cache   available\nMem:            3918         220        3735           0          71        3698\nSwap:              0           0           0\n",
+      "stdout_dropped_bytes": 0
+    },
+    "job": null,
+    "ok": true,
+    "warnings": []
+  },
+  "boots": [
+    {
+      "tag": "b-boot1",
+      "memory_mb": 2048,
+      "boot_seconds": 152.007,
+      "ls_output": "total 592\ndrwxr-xr-x 58 root root    4096 Dec  3 10:02 .\ndrwxr-xr-x 19 root root    4096 Dec  3 10:02 ..\n-rw-------  1 root root       0 Dec  1 07:05 .pwd.lock\n-rw-r--r--  1 root root     222 Dec  1 07:04 .resolv.conf.systemd-resolved.bak\n-rw-r--r--  1 root root     208 Dec  1 07:04 .updated\ndrwxr-xr-x  3 root root    4096 Dec  1 07:06 X11\n-rw-r--r--  1 root root    3981 May  6  2025 adduser.conf\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 alternatives\ndrwxr-xr-x  8 root root    4096 Dec  1 07:05 apt\n-rw-r--r--  1 root root    1997 Jul 12 16:58 bash.bashrc\ndrwxr-xr-x  2 root root    4096 Dec  1 07:07 bash_completion.d\n-rw-r--r--  1 root root     367 Oct 10 17:56 bindresvport.blacklist\ndrwxr-xr-x  2 root root    4096 Apr 13  2026 binfmt.d\ndrwxr-xr-x  3 root root    4096 Dec  1 07:05 ca-certificates\n-rw-r--r--  1 root root    6349 Dec  1 07:06 ca-certificates.conf\ndrwxr-xr-x  3 root root    4096 Dec  1 07:06 cni\ndrwxr-xr-x  4 root root    4096 Dec  1 07:06 containers\ndrwx------  2 root root    4096 Apr 13  2026 credstore\ndrwx------  2 root root    4096 Apr 13  2026 credstore.encrypted\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 cron.d\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 cron.daily\ndrwxr-xr-x  4 root root    4096 Dec  1 07:05 dbus-1\n-rw-r--r--  1 root root    2967 Mar 10  2025 debconf.conf\n-rw-r--r--  1 root root       5 Nov  8 20:20 debian_version\ndrwxr-xr-x  2 root root    4096 Dec  1 07:07 default\n-rw-r--r--  1 root root    1706 May  6  2025 deluser.conf\ndrwxr-xr-x  2 root root    4096 Apr 25  2025 depmod.d\ndrwxr-xr-x  4 root root    4096 Dec  1 07:04 dpkg\n-rw-r--r--  1 root root     685 Jul 12 18:01 e2scrub.conf",
+      "dmesg_output": "dmesg: read kernel buffer failed: Operation not permitted",
+      "free_m": "total        used        free      shared  buff/cache   available\nMem:            3918         952        2888           1         211        2966\nSwap:              0           0           0",
+      "qemu_rss_kb": 728884,
+      "qemu_pid": 526,
+      "boot_shot": "/var/tmp/s7-shots/b-boot1-boot-menu.ppm",
+      "login_shot": "/var/tmp/s7-shots/b-boot1-login.ppm",
+      "ls_shot": "/var/tmp/s7-shots/b-boot1-terminal-ls.ppm",
+      "dmesg_shot": "/var/tmp/s7-shots/b-boot1-terminal-dmesg.ppm",
+      "serial_tail": "gD03W214DGb6yaaMOl1vQUn+2OCjZEO0aKOm5lwoWHkw1I4C3bLG5f/iWnZmqDvFzwEd+BvDRb09mzvp8XUC2WXcaLnku6rH2fV2kEKCkHR49UrBWu0DUQEXjQLgv6idXG/Xt5UWmqY3ldDhUM1E83EJcDa7HYaeoZBfneji21fRnuopq0Cbn9MT6CkVrOukqRXwA9jS82CESSPq5NpGe3BhmDdWi6l2Lh30NX+kn/2KjPizAyKTU8l4tqwC+66/tD5PWeu56ucBH7u0X6WP0PkbdnuGMEZeFicQMhX+PqoU= root@s7-test\r\n-----END SSH HOST KEY KEYS-----\r\n[  143.312238] cloud-init[409]: Cloud-init v. 22.4.2 finished at Thu, 03 Dec 2026 10:31:52 +0000. Datasource DataSourceNoCloud [seed=/dev/vdb][dsmode=net].  Up 143.29 seconds\r\n[\u001b[0;32m  OK  \u001b[0m] Finished \u001b[0;1;39mcloud-final.servi… Execute cloud user/final scripts.\r\r\n[\u001b[0;32m  OK  \u001b[0m] Reached target \u001b[0;1;39mcloud-init.target\u001b[0m - Cloud-init target.\r\r\n\r\r\nDebian GNU/Linux 12 s7-test ttyS0\r\n\r\ns7-test login: debian\r\r\nPassword: \r\nLinux s7-test 6.1.0-57-cloud-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-26) x86_64\r\n\r\nThe programs included with the Debian GNU/Linux system are free software;\r\nthe exact distribution terms for each program are described in the\r\nindividual files in /usr/share/doc/*/copyright.\r\n\r\nDebian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent\r\npermitted by applicable law.\r\n\u001b[?2004hdebian@s7-test:~$ "
+    },
+    {
+      "tag": "b-boot2",
+      "memory_mb": 2048,
+      "boot_seconds": 149.564,
+      "ls_output": "total 592\ndrwxr-xr-x 58 root root    4096 Dec  3 10:02 .\ndrwxr-xr-x 19 root root    4096 Dec  3 10:02 ..\n-rw-------  1 root root       0 Dec  1 07:05 .pwd.lock\n-rw-r--r--  1 root root     222 Dec  1 07:04 .resolv.conf.systemd-resolved.bak\n-rw-r--r--  1 root root     208 Dec  1 07:04 .updated\ndrwxr-xr-x  3 root root    4096 Dec  1 07:06 X11\n-rw-r--r--  1 root root    3981 May  6  2025 adduser.conf\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 alternatives\ndrwxr-xr-x  8 root root    4096 Dec  1 07:05 apt\n-rw-r--r--  1 root root    1997 Jul 12 16:58 bash.bashrc\ndrwxr-xr-x  2 root root    4096 Dec  1 07:07 bash_completion.d\n-rw-r--r--  1 root root     367 Oct 10 17:56 bindresvport.blacklist\ndrwxr-xr-x  2 root root    4096 Apr 13  2026 binfmt.d\ndrwxr-xr-x  3 root root    4096 Dec  1 07:05 ca-certificates\n-rw-r--r--  1 root root    6349 Dec  1 07:06 ca-certificates.conf\ndrwxr-xr-x  3 root root    4096 Dec  1 07:06 cni\ndrwxr-xr-x  4 root root    4096 Dec  1 07:06 containers\ndrwx------  2 root root    4096 Apr 13  2026 credstore\ndrwx------  2 root root    4096 Apr 13  2026 credstore.encrypted\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 cron.d\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 cron.daily\ndrwxr-xr-x  4 root root    4096 Dec  1 07:05 dbus-1\n-rw-r--r--  1 root root    2967 Mar 10  2025 debconf.conf\n-rw-r--r--  1 root root       5 Nov  8 20:20 debian_version\ndrwxr-xr-x  2 root root    4096 Dec  1 07:07 default\n-rw-r--r--  1 root root    1706 May  6  2025 deluser.conf\ndrwxr-xr-x  2 root root    4096 Apr 25  2025 depmod.d\ndrwxr-xr-x  4 root root    4096 Dec  1 07:04 dpkg\n-rw-r--r--  1 root root     685 Jul 12 18:01 e2scrub.conf",
+      "dmesg_output": "dmesg: read kernel buffer failed: Operation not permitted",
+      "free_m": "total        used        free      shared  buff/cache   available\nMem:            3918         935        2900           1         215        2983\nSwap:              0           0           0",
+      "qemu_rss_kb": 718060,
+      "qemu_pid": 571,
+      "boot_shot": "/var/tmp/s7-shots/b-boot2-boot-menu.ppm",
+      "login_shot": "/var/tmp/s7-shots/b-boot2-login.ppm",
+      "ls_shot": "/var/tmp/s7-shots/b-boot2-terminal-ls.ppm",
+      "dmesg_shot": "/var/tmp/s7-shots/b-boot2-terminal-dmesg.ppm",
+      "serial_tail": "eNBzgDSHwn+HJl2wMOY1kddabMdf3P1sw77+GlvJ1HeKqyI8SF5/nsQOautzikNzDaa2ZaApgdweVmiofZyKC+i1FncGFInmEvjR3R6Jepk1PuV9jo94r+y0n+nJRiRpKtZYmVqDaNY73RUS4JHg2BksjOlTw4Mt07nhqsUj0fb3Nnh0WQNcRWWq53GmEEAhdahFKKSA0NpkVpiiMVPsgmxr92pmcntnxPdhvLQx+Ufu4imA2KnHChVGVcPyfiZ/A7+hdtlUpSGtCTnb8VbCOlUB+23I2J3Pf00yMawqCBGM= root@s7-test\r\n-----END SSH HOST KEY KEYS-----\r\n[  142.405187] cloud-init[408]: Cloud-init v. 22.4.2 finished at Thu, 03 Dec 2026 10:34:26 +0000. Datasource DataSourceNoCloud [seed=/dev/vdb][dsmode=net].  Up 142.38 seconds\r\n[\u001b[0;32m  OK  \u001b[0m] Finished \u001b[0;1;39mcloud-final.servi… Execute cloud user/final scripts.\r\r\n[\u001b[0;32m  OK  \u001b[0m] Reached target \u001b[0;1;39mcloud-init.target\u001b[0m - Cloud-init target.\r\r\n\r\r\nDebian GNU/Linux 12 s7-test ttyS0\r\n\r\ns7-test login: debian\r\r\nPassword: \r\nLinux s7-test 6.1.0-57-cloud-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-26) x86_64\r\n\r\nThe programs included with the Debian GNU/Linux system are free software;\r\nthe exact distribution terms for each program are described in the\r\nindividual files in /usr/share/doc/*/copyright.\r\n\r\nDebian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent\r\npermitted by applicable law.\r\n\u001b[?2004hdebian@s7-test:~$ "
+    },
+    {
+      "tag": "b-boot3",
+      "memory_mb": 2048,
+      "boot_seconds": 159.505,
+      "ls_output": "total 592\ndrwxr-xr-x 58 root root    4096 Dec  3 10:02 .\ndrwxr-xr-x 19 root root    4096 Dec  3 10:02 ..\n-rw-------  1 root root       0 Dec  1 07:05 .pwd.lock\n-rw-r--r--  1 root root     222 Dec  1 07:04 .resolv.conf.systemd-resolved.bak\n-rw-r--r--  1 root root     208 Dec  1 07:04 .updated\ndrwxr-xr-x  3 root root    4096 Dec  1 07:06 X11\n-rw-r--r--  1 root root    3981 May  6  2025 adduser.conf\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 alternatives\ndrwxr-xr-x  8 root root    4096 Dec  1 07:05 apt\n-rw-r--r--  1 root root    1997 Jul 12 16:58 bash.bashrc\ndrwxr-xr-x  2 root root    4096 Dec  1 07:07 bash_completion.d\n-rw-r--r--  1 root root     367 Oct 10 17:56 bindresvport.blacklist\ndrwxr-xr-x  2 root root    4096 Apr 13  2026 binfmt.d\ndrwxr-xr-x  3 root root    4096 Dec  1 07:05 ca-certificates\n-rw-r--r--  1 root root    6349 Dec  1 07:06 ca-certificates.conf\ndrwxr-xr-x  3 root root    4096 Dec  1 07:06 cni\ndrwxr-xr-x  4 root root    4096 Dec  1 07:06 containers\ndrwx------  2 root root    4096 Apr 13  2026 credstore\ndrwx------  2 root root    4096 Apr 13  2026 credstore.encrypted\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 cron.d\ndrwxr-xr-x  2 root root    4096 Dec  1 07:06 cron.daily\ndrwxr-xr-x  4 root root    4096 Dec  1 07:05 dbus-1\n-rw-r--r--  1 root root    2967 Mar 10  2025 debconf.conf\n-rw-r--r--  1 root root       5 Nov  8 20:20 debian_version\ndrwxr-xr-x  2 root root    4096 Dec  1 07:07 default\n-rw-r--r--  1 root root    1706 May  6  2025 deluser.conf\ndrwxr-xr-x  2 root root    4096 Apr 25  2025 depmod.d\ndrwxr-xr-x  4 root root    4096 Dec  1 07:04 dpkg\n-rw-r--r--  1 root root     685 Jul 12 18:01 e2scrub.conf",
+      "dmesg_output": "[    1.339270] systemd[1]: Finished kmod-static-nodes.service - Create List of Static Device Nodes.\n[    1.339738] systemd[1]: modprobe@fuse.service: Deactivated successfully.\n[    1.344448] systemd-journald[252]: Collecting audit messages is disabled.\n[    1.354832] systemd[1]: Finished modprobe@fuse.service - Load Kernel Module fuse.\n[    1.356276] systemd[1]: modprobe@configfs.service: Deactivated successfully.\n[    1.356497] systemd[1]: Finished modprobe@configfs.service - Load Kernel Module configfs.\n[    1.356687] systemd[1]: Started systemd-journald.service - Journal Service.\n[    1.379915] systemd-journald[252]: Received client request to flush runtime journal.\n[    1.766615] random: crng init done\n[    2.437407] cfg80211: Loading compiled-in X.509 certificates for regulatory database\n[    2.440260] Loaded X.509 cert 'benh@debian.org: 577e021cb980e0e820821ba7b54b4961b8b4fadf'\n[    2.440344] Loaded X.509 cert 'romain.perier@gmail.com: 3abbc6ec146e09d1b6016ab9d6cf71dd233f0328'\n[    2.440432] Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'\n[    2.440523] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'\n[    2.440563] platform regulatory.0: firmware: failed to load regulatory.db (-2)\n[    2.440597] platform regulatory.0: firmware: failed to load regulatory.db (-2)\n[    2.440623] platform regulatory.0: firmware: failed to load regulatory.db (-2)\n[    2.440655] platform regulatory.0: Direct firmware load for regulatory.db failed with error -2\n[    2.440680] cfg80211: failed to load regulatory.db\n[    5.055698] systemd-journald[252]: Time jumped backwards, rotating.",
+      "free_m": "total        used        free      shared  buff/cache   available\nMem:            3918         941        2891           1         219        2977\nSwap:              0           0           0",
+      "qemu_rss_kb": 720676,
+      "qemu_pid": 605,
+      "boot_shot": "/var/tmp/s7-shots/b-boot3-boot-menu.ppm",
+      "login_shot": "/var/tmp/s7-shots/b-boot3-login.ppm",
+      "ls_shot": "/var/tmp/s7-shots/b-boot3-terminal-ls.ppm",
+      "dmesg_shot": "/var/tmp/s7-shots/b-boot3-terminal-dmesg.ppm",
+      "serial_tail": "sKi2nEGtHyji7hIrflqExwXLHyux/a7ST2p+nqMhvDGj9Y3wbZgDlcQLofDVue1ZN0vNor7aeLbM2isG2LtyVE/0pau7xsRGrH+W0TeEap0RuCfM/HNx6GJ0UChfVofQk6cbtkPNtVOzt47bwkD8CYgtkdncA0E/lIdPChVpRuxn7aipUtKBAe8tpe7TSfev3LpIZKruhdj9KZq1j55fNBjYjrzIBY2fiEyCD1hirXwJ7XvHUkMeJ8UuxpJDmz+bejP6ISRNZsreQ4ryg72ClZkIRs5B+M7brroDU2tYLmkJWewceYn75eHvWch2C5t7I3SP6HWwvl2nS0XPvbQCNR5EYCxDz0lbDRVSSr8Kb4l20ldiz/AcahAypqhhmLBXGx7gkkggv8crPbRvYyJEM0ckz/qfLKMnWTLawepQE1SFidwEzAQAwRktnBs7zmX7ZLA5ieNsv84kViZ6d4Co8qfIsAAVGAW1pTSk= root@s7-test\r\n-----END SSH HOST KEY KEYS-----\r\n[  152.202435] cloud-init[409]: Cloud-init v. 22.4.2 finished at Thu, 03 Dec 2026 10:37:09 +0000. Datasource DataSourceNoCloud [seed=/dev/vdb][dsmode=net].  Up 152.17 seconds\r\n\r\r\nDebian GNU/Linux 12 s7-test ttyS0\r\n\r\ns7-test login: debian\r\r\nPassword: \r\nLinux s7-test 6.1.0-57-cloud-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-26) x86_64\r\n\r\nThe programs included with the Debian GNU/Linux system are free software;\r\nthe exact distribution terms for each program are described in the\r\nindividual files in /usr/share/doc/*/copyright.\r\n\r\nDebian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent\r\npermitted by applicable law.\r\n\u001b[?2004hdebian@s7-test:~$ "
+    }
+  ],
+  "short_idle": {
+    "n": 30,
+    "values": [
+      15.0,
+      19.0,
+      16.0,
+      19.0,
+      19.0,
+      16.0,
+      18.0,
+      17.0,
+      18.0,
+      17.0,
+      18.0,
+      19.0,
+      17.0,
+      16.0,
+      17.0,
+      18.0,
+      15.0,
+      19.0,
+      15.0,
+      19.0,
+      17.0,
+      16.0,
+      18.0,
+      19.0,
+      17.0,
+      17.0,
+      18.0,
+      17.0,
+      19.0,
+      19.0
+    ],
+    "median_ms": 17.5,
+    "errors": 0
+  },
+  "short_load": {
+    "n": 30,
+    "values": [
+      15.0,
+      18.0,
+      17.0,
+      17.0,
+      19.0,
+      17.0,
+      19.0,
+      19.0,
+      19.0,
+      16.0,
+      19.0,
+      19.0,
+      19.0,
+      16.0,
+      17.0,
+      19.0,
+      16.0,
+      19.0,
+      18.0,
+      19.0,
+      16.0,
+      19.0,
+      19.0,
+      18.0,
+      16.0,
+      19.0,
+      16.0,
+      17.0,
+      16.0,
+      17.0
+    ],
+    "median_ms": 18.0,
+    "errors": 0
+  }
+}

@@ -1,0 +1,201 @@
+2026-12-03T13:23:26Z responder=Optional(VZVirtualMachineView) acceptsFirstResponder=true
+2026-12-03T13:23:26Z activationPolicy=1 windowVisible=true appActive=false keyWindow=false windowMode=offscreen frame=(-20000.0, -20000.0, 1024.0, 768.0) alpha=0.0 onActiveSpace=true
+2026-12-03T13:23:26Z starting vm
+2026-12-03T13:23:27Z vm started
+2026-12-03T13:23:29Z view inWindow=true windowVisible=true appActive=false keyWindow=false frame=(-20000.0, -20000.0, 1024.0, 768.0) alpha=0.0
+2026-12-03T13:23:29Z will inject after login prompt
+2026-12-03T13:23:29Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:29Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:29Z capture login.png bytes=43768 frames=1 interval=-1.0 visible=true active=false
+2026-12-03T13:23:29Z pixels nonzero_samples=9354
+2026-12-03T13:23:36Z login prompt observed; injection scheduled
+2026-12-03T13:23:36Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:36Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:36Z capture frame-1.png bytes=11716 frames=2 interval=7.199781060218811 visible=true active=false
+2026-12-03T13:23:36Z pixels nonzero_samples=8149
+2026-12-03T13:23:36Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:36Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:36Z capture frame-2.png bytes=11716 frames=3 interval=0.08965003490447998 visible=true active=false
+2026-12-03T13:23:36Z pixels nonzero_samples=8149
+2026-12-03T13:23:36Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:36Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:36Z capture frame-3.png bytes=11735 frames=4 interval=0.09906589984893799 visible=true active=false
+2026-12-03T13:23:36Z pixels nonzero_samples=8149
+2026-12-03T13:23:36Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:36Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:36Z capture frame-4.png bytes=11735 frames=5 interval=0.09673202037811279 visible=true active=false
+2026-12-03T13:23:36Z pixels nonzero_samples=8149
+2026-12-03T13:23:36Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:36Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:36Z capture frame-5.png bytes=11716 frames=6 interval=0.09194004535675049 visible=true active=false
+2026-12-03T13:23:36Z pixels nonzero_samples=8149
+2026-12-03T13:23:36Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:36Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:36Z capture frame-6.png bytes=11716 frames=7 interval=0.11471199989318848 visible=true active=false
+2026-12-03T13:23:36Z pixels nonzero_samples=8149
+2026-12-03T13:23:36Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:36Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-7.png bytes=11735 frames=8 interval=0.09749102592468262 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-8.png bytes=11735 frames=9 interval=0.09879100322723389 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-9.png bytes=11735 frames=10 interval=0.10087299346923828 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-10.png bytes=11716 frames=11 interval=0.0996239185333252 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-11.png bytes=11716 frames=12 interval=0.09757709503173828 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-12.png bytes=11735 frames=13 interval=0.10127890110015869 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-13.png bytes=11735 frames=14 interval=0.10026907920837402 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-14.png bytes=11716 frames=15 interval=0.09997093677520752 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-15.png bytes=11716 frames=16 interval=0.10053002834320068 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:37Z capture frame-16.png bytes=11735 frames=17 interval=0.09890198707580566 visible=true active=false
+2026-12-03T13:23:37Z pixels nonzero_samples=8149
+2026-12-03T13:23:37Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:37Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-17.png bytes=11735 frames=18 interval=0.10060000419616699 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8149
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-18.png bytes=11716 frames=19 interval=0.10036396980285645 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8149
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-19.png bytes=11716 frames=20 interval=0.10037505626678467 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8149
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-20.png bytes=11735 frames=21 interval=0.10017001628875732 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8149
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-21.png bytes=11735 frames=22 interval=0.10003900527954102 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8149
+2026-12-03T13:23:38Z injected 4 key(s)
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-22.png bytes=11716 frames=23 interval=0.09978795051574707 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8149
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-23.png bytes=12083 frames=24 interval=0.09913206100463867 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8160
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-24.png bytes=12059 frames=25 interval=0.09876799583435059 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8159
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-25.png bytes=12059 frames=26 interval=0.10135793685913086 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8159
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:38Z capture frame-26.png bytes=12083 frames=27 interval=0.10027098655700684 visible=true active=false
+2026-12-03T13:23:38Z pixels nonzero_samples=8160
+2026-12-03T13:23:38Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:38Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-27.png bytes=12083 frames=28 interval=0.09895503520965576 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8160
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-28.png bytes=12059 frames=29 interval=0.10075294971466064 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8159
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-29.png bytes=12059 frames=30 interval=0.10029900074005127 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8159
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-30.png bytes=12083 frames=31 interval=0.09921300411224365 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8160
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-31.png bytes=12083 frames=32 interval=0.10128700733184814 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8160
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-32.png bytes=12059 frames=33 interval=0.10003900527954102 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8159
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-33.png bytes=12059 frames=34 interval=0.09888803958892822 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8159
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-34.png bytes=12083 frames=35 interval=0.10075700283050537 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8160
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-35.png bytes=12083 frames=36 interval=0.0997689962387085 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8160
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:39Z capture frame-36.png bytes=12059 frames=37 interval=0.09203195571899414 visible=true active=false
+2026-12-03T13:23:39Z pixels nonzero_samples=8159
+2026-12-03T13:23:39Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:39Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-37.png bytes=12059 frames=38 interval=0.10798108577728271 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8159
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-38.png bytes=12083 frames=39 interval=0.10341191291809082 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8160
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-39.png bytes=12083 frames=40 interval=0.08775198459625244 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8160
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-40.png bytes=12059 frames=41 interval=0.09836208820343018 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8159
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-41.png bytes=12059 frames=42 interval=0.09912097454071045 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8159
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-42.png bytes=12083 frames=43 interval=0.10610103607177734 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8160
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-43.png bytes=12083 frames=44 interval=0.1032940149307251 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8160
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-44.png bytes=12059 frames=45 interval=0.10219597816467285 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8159
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-45.png bytes=12059 frames=46 interval=0.10119593143463135 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8159
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:40Z capture frame-46.png bytes=12083 frames=47 interval=0.09938299655914307 visible=true active=false
+2026-12-03T13:23:40Z pixels nonzero_samples=8160
+2026-12-03T13:23:40Z surface width=1024 height=768 bpr=4096 fmt=1111970369 alloc=3145728
+2026-12-03T13:23:40Z capture source=IOSurface raw size=1024x768
+2026-12-03T13:23:41Z capture frame-47.png bytes=12083 frames=48 interval=0.09933698177337646 visible=true active=false
+2026-12-03T13:23:41Z pixels nonzero_samples=8160
+2026-12-03T13:23:41Z vm stopped

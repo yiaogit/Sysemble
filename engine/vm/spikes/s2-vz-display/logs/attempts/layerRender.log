@@ -1,0 +1,328 @@
+2026-12-03T13:19:05Z activationPolicy=1 windowVisible=true appActive=false windowMode=offscreen frame=(-20000.0, -20000.0, 1024.0, 768.0) alpha=0.0 onActiveSpace=true
+2026-12-03T13:19:05Z starting vm
+2026-12-03T13:19:05Z vm started
+2026-12-03T13:19:07Z view inWindow=true windowVisible=true appActive=false keyWindow=false frame=(-20000.0, -20000.0, 1024.0, 768.0) alpha=0.0
+2026-12-03T13:19:07Z will inject after login prompt
+2026-12-03T13:19:07Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:07Z capture login.png bytes=15497 frames=1 interval=-1.0 visible=true active=false
+2026-12-03T13:19:07Z pixels nonzero_samples=8107
+2026-12-03T13:19:14Z injected 4 key(s)
+2026-12-03T13:19:14Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:14Z capture frame-1.png bytes=15497 frames=2 interval=7.301844000816345 visible=true active=false
+2026-12-03T13:19:14Z pixels nonzero_samples=8107
+2026-12-03T13:19:14Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:14Z capture frame-2.png bytes=15497 frames=3 interval=0.10153400897979736 visible=true active=false
+2026-12-03T13:19:14Z pixels nonzero_samples=8107
+2026-12-03T13:19:14Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:14Z capture frame-3.png bytes=15497 frames=4 interval=0.09831297397613525 visible=true active=false
+2026-12-03T13:19:14Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-4.png bytes=15497 frames=5 interval=0.09786903858184814 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-5.png bytes=15497 frames=6 interval=0.10042703151702881 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-6.png bytes=15497 frames=7 interval=0.09303689002990723 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-7.png bytes=15497 frames=8 interval=0.09827601909637451 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-8.png bytes=15497 frames=9 interval=0.10232102870941162 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-9.png bytes=15497 frames=10 interval=0.10260796546936035 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-10.png bytes=15497 frames=11 interval=0.0997920036315918 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-11.png bytes=15497 frames=12 interval=0.10548007488250732 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-12.png bytes=15497 frames=13 interval=0.09336400032043457 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:15Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:15Z capture frame-13.png bytes=15497 frames=14 interval=0.09572792053222656 visible=true active=false
+2026-12-03T13:19:15Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-14.png bytes=15497 frames=15 interval=0.09903609752655029 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-15.png bytes=15497 frames=16 interval=0.0998009443283081 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-16.png bytes=15497 frames=17 interval=0.10468196868896484 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-17.png bytes=15497 frames=18 interval=0.10642397403717041 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-18.png bytes=15497 frames=19 interval=0.0894460678100586 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-19.png bytes=15497 frames=20 interval=0.10563802719116211 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-20.png bytes=15497 frames=21 interval=0.09389197826385498 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-21.png bytes=15497 frames=22 interval=0.10142302513122559 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-22.png bytes=15497 frames=23 interval=0.10521590709686279 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:16Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:16Z capture frame-23.png bytes=15497 frames=24 interval=0.09663510322570801 visible=true active=false
+2026-12-03T13:19:16Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-24.png bytes=15497 frames=25 interval=0.10708189010620117 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-25.png bytes=15497 frames=26 interval=0.10806107521057129 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-26.png bytes=15497 frames=27 interval=0.09394502639770508 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-27.png bytes=15497 frames=28 interval=0.10243391990661621 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-28.png bytes=15497 frames=29 interval=0.09829509258270264 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-29.png bytes=15497 frames=30 interval=0.09815597534179688 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-30.png bytes=15497 frames=31 interval=0.09591901302337646 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-31.png bytes=15497 frames=32 interval=0.10287690162658691 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-32.png bytes=15497 frames=33 interval=0.09678208827972412 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:17Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:17Z capture frame-33.png bytes=15497 frames=34 interval=0.09314799308776855 visible=true active=false
+2026-12-03T13:19:17Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-34.png bytes=15497 frames=35 interval=0.09968292713165283 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-35.png bytes=15497 frames=36 interval=0.09986507892608643 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-36.png bytes=15497 frames=37 interval=0.09991598129272461 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-37.png bytes=15497 frames=38 interval=0.10027694702148438 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-38.png bytes=15497 frames=39 interval=0.09973502159118652 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-39.png bytes=15497 frames=40 interval=0.10004305839538574 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-40.png bytes=15497 frames=41 interval=0.09958899021148682 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-41.png bytes=15497 frames=42 interval=0.10032200813293457 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-42.png bytes=15497 frames=43 interval=0.100166916847229 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:18Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:18Z capture frame-43.png bytes=15497 frames=44 interval=0.09942305088043213 visible=true active=false
+2026-12-03T13:19:18Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-44.png bytes=15497 frames=45 interval=0.100227952003479 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-45.png bytes=15497 frames=46 interval=0.10009801387786865 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-46.png bytes=15497 frames=47 interval=0.1002190113067627 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-47.png bytes=15497 frames=48 interval=0.10014200210571289 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-48.png bytes=15497 frames=49 interval=0.09968900680541992 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-49.png bytes=15497 frames=50 interval=0.10003900527954102 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-50.png bytes=15497 frames=51 interval=0.09968996047973633 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-51.png bytes=15497 frames=52 interval=0.09975004196166992 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-52.png bytes=15497 frames=53 interval=0.10027599334716797 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:19Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:19Z capture frame-53.png bytes=15497 frames=54 interval=0.10002100467681885 visible=true active=false
+2026-12-03T13:19:19Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-54.png bytes=15497 frames=55 interval=0.09978103637695312 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-55.png bytes=15497 frames=56 interval=0.100119948387146 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-56.png bytes=15497 frames=57 interval=0.1006619930267334 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-57.png bytes=15497 frames=58 interval=0.09964799880981445 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-58.png bytes=15497 frames=59 interval=0.10005307197570801 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-59.png bytes=15497 frames=60 interval=0.09977293014526367 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-60.png bytes=15497 frames=61 interval=0.10023999214172363 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-61.png bytes=15497 frames=62 interval=0.09964501857757568 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-62.png bytes=15497 frames=63 interval=0.10114598274230957 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:20Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:20Z capture frame-63.png bytes=15497 frames=64 interval=0.09823000431060791 visible=true active=false
+2026-12-03T13:19:20Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-64.png bytes=15497 frames=65 interval=0.10092401504516602 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-65.png bytes=15497 frames=66 interval=0.10011601448059082 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-66.png bytes=15497 frames=67 interval=0.09983193874359131 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-67.png bytes=15497 frames=68 interval=0.0999380350112915 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-68.png bytes=15497 frames=69 interval=0.09976506233215332 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-69.png bytes=15497 frames=70 interval=0.10052299499511719 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-70.png bytes=15497 frames=71 interval=0.09997093677520752 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-71.png bytes=15497 frames=72 interval=0.09971499443054199 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-72.png bytes=15497 frames=73 interval=0.09947597980499268 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:21Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:21Z capture frame-73.png bytes=15497 frames=74 interval=0.10021507740020752 visible=true active=false
+2026-12-03T13:19:21Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-74.png bytes=15497 frames=75 interval=0.10008096694946289 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-75.png bytes=15497 frames=76 interval=0.10014605522155762 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-76.png bytes=15497 frames=77 interval=0.09983193874359131 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-77.png bytes=15497 frames=78 interval=0.09926605224609375 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-78.png bytes=15497 frames=79 interval=0.10123991966247559 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-79.png bytes=15497 frames=80 interval=0.09971904754638672 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-80.png bytes=15497 frames=81 interval=0.09998202323913574 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-81.png bytes=15497 frames=82 interval=0.09959292411804199 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-82.png bytes=15497 frames=83 interval=0.10029399394989014 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:22Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:22Z capture frame-83.png bytes=15497 frames=84 interval=0.10012102127075195 visible=true active=false
+2026-12-03T13:19:22Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-84.png bytes=15497 frames=85 interval=0.10037899017333984 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-85.png bytes=15497 frames=86 interval=0.0995950698852539 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-86.png bytes=15497 frames=87 interval=0.10025691986083984 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-87.png bytes=15497 frames=88 interval=0.0996561050415039 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-88.png bytes=15497 frames=89 interval=0.09990096092224121 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-89.png bytes=15497 frames=90 interval=0.10016703605651855 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-90.png bytes=15497 frames=91 interval=0.10002899169921875 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-91.png bytes=15497 frames=92 interval=0.1004629135131836 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-92.png bytes=15497 frames=93 interval=0.09972703456878662 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:23Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:23Z capture frame-93.png bytes=15497 frames=94 interval=0.09966003894805908 visible=true active=false
+2026-12-03T13:19:23Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-94.png bytes=15497 frames=95 interval=0.10025596618652344 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-95.png bytes=15497 frames=96 interval=0.0997309684753418 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-96.png bytes=15497 frames=97 interval=0.09970808029174805 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-97.png bytes=15497 frames=98 interval=0.10074198246002197 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-98.png bytes=15497 frames=99 interval=0.09953200817108154 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-99.png bytes=15497 frames=100 interval=0.10019099712371826 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-100.png bytes=15497 frames=101 interval=0.09983491897583008 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-101.png bytes=15497 frames=102 interval=0.10047805309295654 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-102.png bytes=15497 frames=103 interval=0.10007405281066895 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:24Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:24Z capture frame-103.png bytes=15497 frames=104 interval=0.09957194328308105 visible=true active=false
+2026-12-03T13:19:24Z pixels nonzero_samples=8107
+2026-12-03T13:19:25Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:25Z capture frame-104.png bytes=15497 frames=105 interval=0.09994995594024658 visible=true active=false
+2026-12-03T13:19:25Z pixels nonzero_samples=8107
+2026-12-03T13:19:25Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:25Z capture frame-105.png bytes=15497 frames=106 interval=0.0998690128326416 visible=true active=false
+2026-12-03T13:19:25Z pixels nonzero_samples=8107
+2026-12-03T13:19:25Z layer class=NSViewBackingLayer contents=nil sublayers=1
+2026-12-03T13:19:25Z capture frame-106.png bytes=15497 frames=107 interval=0.10011708736419678 visible=true active=false
+2026-12-03T13:19:25Z pixels nonzero_samples=8107
+2026-12-03T13:19:25Z vm stopped

@@ -1,0 +1,10 @@
+0O 1lI | ( ) [ ] { }
+/var/lib/dpkg/info/libc6_2.36-9.list
+6.1.0-57-cloud-amd64
+# command line starts here
+$ second command line
+NAME     SIZE     STATUS
+alpha     12      OK
+beta       7      FAIL
+ALLCAPS TEXT 123
+0123456789 .,;:!?@#$%^&*()

@@ -1,0 +1,3 @@
+disk: APFS clone /Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/image/build/disk.img -> /tmp/s2-coexist-hidden/vm-disk.img
+vm: serve s2-coexist-hidden: 2 vCPU, 2048 MiB, mode env, repo none (--no-repo), control /tmp/s2-coexist-hidden/control, mac random, extra disks [none], serial /tmp/s2-coexist-hidden/logs/serial.log
+vm: started; waiting up to 180s for /tmp/s2-coexist-hidden/control/ready / /tmp/s2-coexist-hidden/control/failed

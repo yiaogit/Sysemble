@@ -1,0 +1,7 @@
+S7b 更正状态
+
+旧 truth.txt 的终端对照文字来自检验机，和 vga3/vga4 终端截图不一致，已作废并从本文件删除。
+
+本轮未能在时限内重新取得“图与字来自被测机同一文件”的两类终端对照；vga3/vga4 终端截图仍是被测机的画面，但没有可信的匹配文字。不要把旧文字与这些图配对。
+
+vga3-boot-menu.png、vga4-boot-menu.png 只是 SeaBIOS 固件屏；已复制为 vga3-firmware.png、vga4-firmware.png。真正的引导菜单未取得。

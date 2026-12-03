@@ -1,0 +1,20 @@
+total 592
+drwxr-xr-x 58 root root    4096 Dec  3 14:35 .
+drwxr-xr-x 19 root root    4096 Dec  3 14:35 ..
+-rw-------  1 root root       0 Dec  1 07:05 .pwd.lock
+-rw-r--r--  1 root root     222 Dec  1 07:04 .resolv.conf.systemd-resolved.bak
+-rw-r--r--  1 root root     208 Dec  1 07:04 .updated
+drwxr-xr-x  3 root root    4096 Dec  1 07:06 X11
+-rw-r--r--  1 root root    3981 May  6  2025 adduser.conf
+drwxr-xr-x  2 root root    4096 Dec  1 07:06 alternatives
+drwxr-xr-x  8 root root    4096 Dec  1 07:05 apt
+-rw-r--r--  1 root root    1997 Jul 12 16:58 bash.bashrc
+drwxr-xr-x  2 root root    4096 Dec  1 07:07 bash_completion.d
+-rw-r--r--  1 root root     367 Oct 10 17:56 bindresvport.blacklist
+drwxr-xr-x  2 root root    4096 Apr 13  2026 binfmt.d
+drwxr-xr-x  3 root root    4096 Dec  1 07:05 ca-certificates
+-rw-r--r--  1 root root    6349 Dec  1 07:06 ca-certificates.conf
+drwxr-xr-x  3 root root    4096 Dec  1 07:06 cni
+drwxr-xr-x  4 root root    4096 Dec  1 07:06 containers
+drwx------  2 root root    4096 Apr 13  2026 credstore
+drwx------  2 root root    4096 Apr 13  2026 credstore.encrypted

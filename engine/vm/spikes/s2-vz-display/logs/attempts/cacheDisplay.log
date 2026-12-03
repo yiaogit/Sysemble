@@ -1,0 +1,1659 @@
+2026-12-03T13:15:40Z activationPolicy=1 windowVisible=false appActive=false windowOnScreen=false
+2026-12-03T13:15:40Z starting vm
+2026-12-03T13:15:40Z vm started
+2026-12-03T13:15:42Z view inWindow=true windowVisible=false appActive=false keyWindow=false
+2026-12-03T13:15:42Z will inject after login prompt
+2026-12-03T13:15:42Z capture login.png bytes=61894 frames=1 interval=-1.0 visible=false active=false
+2026-12-03T13:15:42Z pixels nonzero_samples=8107
+2026-12-03T13:15:49Z injected 4 key(s)
+2026-12-03T13:15:50Z capture frame-1.png bytes=61894 frames=2 interval=7.350183963775635 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-2.png bytes=61894 frames=3 interval=0.13476204872131348 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-3.png bytes=61894 frames=4 interval=0.09478998184204102 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-4.png bytes=61894 frames=5 interval=0.10204899311065674 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-5.png bytes=61894 frames=6 interval=0.0988379716873169 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-6.png bytes=61894 frames=7 interval=0.10012507438659668 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-7.png bytes=61894 frames=8 interval=0.09996199607849121 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-8.png bytes=61894 frames=9 interval=0.09826695919036865 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-9.png bytes=61894 frames=10 interval=0.10169899463653564 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:50Z capture frame-10.png bytes=61894 frames=11 interval=0.10730302333831787 visible=false active=false
+2026-12-03T13:15:50Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-11.png bytes=61894 frames=12 interval=0.09157001972198486 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-12.png bytes=61894 frames=13 interval=0.10038995742797852 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-13.png bytes=61894 frames=14 interval=0.10024106502532959 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-14.png bytes=61894 frames=15 interval=0.1002199649810791 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-15.png bytes=61894 frames=16 interval=0.10008394718170166 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-16.png bytes=61894 frames=17 interval=0.09995806217193604 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-17.png bytes=61894 frames=18 interval=0.10037291049957275 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-18.png bytes=61894 frames=19 interval=0.09877800941467285 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-19.png bytes=61894 frames=20 interval=0.10055005550384521 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:51Z capture frame-20.png bytes=61894 frames=21 interval=0.10057401657104492 visible=false active=false
+2026-12-03T13:15:51Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-21.png bytes=61894 frames=22 interval=0.10047996044158936 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-22.png bytes=61894 frames=23 interval=0.10033607482910156 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-23.png bytes=61894 frames=24 interval=0.10085296630859375 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-24.png bytes=61894 frames=25 interval=0.09818899631500244 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-25.png bytes=61894 frames=26 interval=0.10084092617034912 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-26.png bytes=61894 frames=27 interval=0.09789204597473145 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-27.png bytes=61894 frames=28 interval=0.10207605361938477 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-28.png bytes=61894 frames=29 interval=0.09922599792480469 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-29.png bytes=61894 frames=30 interval=0.09947800636291504 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:52Z capture frame-30.png bytes=61894 frames=31 interval=0.09975695610046387 visible=false active=false
+2026-12-03T13:15:52Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-31.png bytes=61894 frames=32 interval=0.09972500801086426 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-32.png bytes=61894 frames=33 interval=0.10167098045349121 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-33.png bytes=61894 frames=34 interval=0.09902405738830566 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-34.png bytes=61894 frames=35 interval=0.1005849838256836 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-35.png bytes=61894 frames=36 interval=0.10036194324493408 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-36.png bytes=61894 frames=37 interval=0.10125505924224854 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-37.png bytes=61894 frames=38 interval=0.09773194789886475 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-38.png bytes=61894 frames=39 interval=0.09951305389404297 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-39.png bytes=61894 frames=40 interval=0.10046601295471191 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:53Z capture frame-40.png bytes=61894 frames=41 interval=0.09993696212768555 visible=false active=false
+2026-12-03T13:15:53Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-41.png bytes=61894 frames=42 interval=0.10016703605651855 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-42.png bytes=61894 frames=43 interval=0.09954392910003662 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-43.png bytes=61894 frames=44 interval=0.09973299503326416 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-44.png bytes=61894 frames=45 interval=0.10137307643890381 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-45.png bytes=61894 frames=46 interval=0.0979849100112915 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-46.png bytes=61894 frames=47 interval=0.10106205940246582 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-47.png bytes=61894 frames=48 interval=0.10184097290039062 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-48.png bytes=61894 frames=49 interval=0.09860897064208984 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-49.png bytes=61894 frames=50 interval=0.09990799427032471 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:54Z capture frame-50.png bytes=61894 frames=51 interval=0.09882402420043945 visible=false active=false
+2026-12-03T13:15:54Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-51.png bytes=61894 frames=52 interval=0.10132098197937012 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-52.png bytes=61894 frames=53 interval=0.09883999824523926 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-53.png bytes=61894 frames=54 interval=0.10083603858947754 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-54.png bytes=61894 frames=55 interval=0.09993994235992432 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-55.png bytes=61894 frames=56 interval=0.09997010231018066 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-56.png bytes=61894 frames=57 interval=0.0996088981628418 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-57.png bytes=61894 frames=58 interval=0.10013401508331299 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-58.png bytes=61894 frames=59 interval=0.10019898414611816 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-59.png bytes=61894 frames=60 interval=0.09950006008148193 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:55Z capture frame-60.png bytes=61894 frames=61 interval=0.10005903244018555 visible=false active=false
+2026-12-03T13:15:55Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-61.png bytes=61894 frames=62 interval=0.10057997703552246 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-62.png bytes=61894 frames=63 interval=0.09995496273040771 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-63.png bytes=61894 frames=64 interval=0.09938907623291016 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-64.png bytes=61894 frames=65 interval=0.10497689247131348 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-65.png bytes=61894 frames=66 interval=0.09592604637145996 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-66.png bytes=61894 frames=67 interval=0.10247600078582764 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-67.png bytes=61894 frames=68 interval=0.1007840633392334 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-68.png bytes=61894 frames=69 interval=0.09574997425079346 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-69.png bytes=61894 frames=70 interval=0.10534000396728516 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:56Z capture frame-70.png bytes=61894 frames=71 interval=0.09795594215393066 visible=false active=false
+2026-12-03T13:15:56Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-71.png bytes=61894 frames=72 interval=0.09981203079223633 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-72.png bytes=61894 frames=73 interval=0.09982705116271973 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-73.png bytes=61894 frames=74 interval=0.10165297985076904 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-74.png bytes=61894 frames=75 interval=0.09857499599456787 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-75.png bytes=61894 frames=76 interval=0.11848592758178711 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-76.png bytes=61894 frames=77 interval=0.08493101596832275 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-77.png bytes=61894 frames=78 interval=0.09997200965881348 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-78.png bytes=61894 frames=79 interval=0.10537004470825195 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-79.png bytes=61894 frames=80 interval=0.08925199508666992 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:57Z capture frame-80.png bytes=61894 frames=81 interval=0.10062992572784424 visible=false active=false
+2026-12-03T13:15:57Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-81.png bytes=61894 frames=82 interval=0.10094904899597168 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-82.png bytes=61894 frames=83 interval=0.09856998920440674 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-83.png bytes=61894 frames=84 interval=0.10047197341918945 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-84.png bytes=61894 frames=85 interval=0.09942007064819336 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-85.png bytes=61894 frames=86 interval=0.10146498680114746 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-86.png bytes=61894 frames=87 interval=0.09823596477508545 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-87.png bytes=61894 frames=88 interval=0.10044205188751221 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-88.png bytes=61894 frames=89 interval=0.10026991367340088 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-89.png bytes=61894 frames=90 interval=0.09938609600067139 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:58Z capture frame-90.png bytes=61894 frames=91 interval=0.09926497936248779 visible=false active=false
+2026-12-03T13:15:58Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-91.png bytes=61894 frames=92 interval=0.10021793842315674 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-92.png bytes=61894 frames=93 interval=0.1011580228805542 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-93.png bytes=61894 frames=94 interval=0.10085201263427734 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-94.png bytes=61894 frames=95 interval=0.10015904903411865 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-95.png bytes=61894 frames=96 interval=0.10191798210144043 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-96.png bytes=61894 frames=97 interval=0.09961998462677002 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-97.png bytes=61894 frames=98 interval=0.09902894496917725 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-98.png bytes=61894 frames=99 interval=0.10003900527954102 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-99.png bytes=61894 frames=100 interval=0.1003110408782959 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:15:59Z capture frame-100.png bytes=61894 frames=101 interval=0.10107100009918213 visible=false active=false
+2026-12-03T13:15:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-101.png bytes=61894 frames=102 interval=0.10221993923187256 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-102.png bytes=61894 frames=103 interval=0.09703004360198975 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-103.png bytes=61894 frames=104 interval=0.10083997249603271 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-104.png bytes=61894 frames=105 interval=0.10022997856140137 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-105.png bytes=61894 frames=106 interval=0.09991300106048584 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-106.png bytes=61894 frames=107 interval=0.0994260311126709 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-107.png bytes=61894 frames=108 interval=0.1010509729385376 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-108.png bytes=61894 frames=109 interval=0.0969390869140625 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-109.png bytes=61894 frames=110 interval=0.10031890869140625 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:00Z capture frame-110.png bytes=61894 frames=111 interval=0.09886908531188965 visible=false active=false
+2026-12-03T13:16:00Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-111.png bytes=61894 frames=112 interval=0.10090899467468262 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-112.png bytes=61894 frames=113 interval=0.09881591796875 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-113.png bytes=61894 frames=114 interval=0.10019111633300781 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-114.png bytes=61894 frames=115 interval=0.1006859540939331 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-115.png bytes=61894 frames=116 interval=0.10028302669525146 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-116.png bytes=61894 frames=117 interval=0.10006093978881836 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-117.png bytes=61894 frames=118 interval=0.09928607940673828 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-118.png bytes=61894 frames=119 interval=0.0997389554977417 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-119.png bytes=61894 frames=120 interval=0.09977197647094727 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:01Z capture frame-120.png bytes=61894 frames=121 interval=0.1025010347366333 visible=false active=false
+2026-12-03T13:16:01Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-121.png bytes=61894 frames=122 interval=0.10009992122650146 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-122.png bytes=61894 frames=123 interval=0.10016906261444092 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-123.png bytes=61894 frames=124 interval=0.09940898418426514 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-124.png bytes=61894 frames=125 interval=0.09819602966308594 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-125.png bytes=61894 frames=126 interval=0.10249102115631104 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-126.png bytes=61894 frames=127 interval=0.09752500057220459 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-127.png bytes=61894 frames=128 interval=0.10077095031738281 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-128.png bytes=61894 frames=129 interval=0.09889495372772217 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-129.png bytes=61894 frames=130 interval=0.0996251106262207 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:02Z capture frame-130.png bytes=61894 frames=131 interval=0.09976589679718018 visible=false active=false
+2026-12-03T13:16:02Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-131.png bytes=61894 frames=132 interval=0.10167300701141357 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-132.png bytes=61894 frames=133 interval=0.09920704364776611 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-133.png bytes=61894 frames=134 interval=0.10151004791259766 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-134.png bytes=61894 frames=135 interval=0.09881198406219482 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-135.png bytes=61894 frames=136 interval=0.0996859073638916 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-136.png bytes=61894 frames=137 interval=0.10123109817504883 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-137.png bytes=61894 frames=138 interval=0.09905695915222168 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-138.png bytes=61894 frames=139 interval=0.09909200668334961 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-139.png bytes=61894 frames=140 interval=0.10040295124053955 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:03Z capture frame-140.png bytes=61894 frames=141 interval=0.09998607635498047 visible=false active=false
+2026-12-03T13:16:03Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-141.png bytes=61894 frames=142 interval=0.09974396228790283 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-142.png bytes=61894 frames=143 interval=0.10040605068206787 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-143.png bytes=61894 frames=144 interval=0.09870398044586182 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-144.png bytes=61894 frames=145 interval=0.10365402698516846 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-145.png bytes=61894 frames=146 interval=0.10172498226165771 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-146.png bytes=61894 frames=147 interval=0.09964501857757568 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-147.png bytes=61894 frames=148 interval=0.09839296340942383 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-148.png bytes=61894 frames=149 interval=0.09809792041778564 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-149.png bytes=61894 frames=150 interval=0.0989760160446167 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:04Z capture frame-150.png bytes=61894 frames=151 interval=0.10113000869750977 visible=false active=false
+2026-12-03T13:16:04Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-151.png bytes=61894 frames=152 interval=0.09928107261657715 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-152.png bytes=61894 frames=153 interval=0.10058891773223877 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-153.png bytes=61894 frames=154 interval=0.10144400596618652 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-154.png bytes=61894 frames=155 interval=0.09939205646514893 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-155.png bytes=61894 frames=156 interval=0.10047996044158936 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-156.png bytes=61894 frames=157 interval=0.10018706321716309 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-157.png bytes=61894 frames=158 interval=0.09989190101623535 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-158.png bytes=61894 frames=159 interval=0.09834301471710205 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-159.png bytes=61894 frames=160 interval=0.10141801834106445 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:05Z capture frame-160.png bytes=61894 frames=161 interval=0.0980910062789917 visible=false active=false
+2026-12-03T13:16:05Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-161.png bytes=61894 frames=162 interval=0.10057199001312256 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-162.png bytes=61894 frames=163 interval=0.1012500524520874 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-163.png bytes=61894 frames=164 interval=0.09950494766235352 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-164.png bytes=61894 frames=165 interval=0.0994100570678711 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-165.png bytes=61894 frames=166 interval=0.10081100463867188 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-166.png bytes=61894 frames=167 interval=0.10216498374938965 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-167.png bytes=61894 frames=168 interval=0.09854793548583984 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-168.png bytes=61894 frames=169 interval=0.09920299053192139 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-169.png bytes=61894 frames=170 interval=0.09988105297088623 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:06Z capture frame-170.png bytes=61894 frames=171 interval=0.10059702396392822 visible=false active=false
+2026-12-03T13:16:06Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-171.png bytes=61894 frames=172 interval=0.09855198860168457 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-172.png bytes=61894 frames=173 interval=0.10010302066802979 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-173.png bytes=61894 frames=174 interval=0.10053491592407227 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-174.png bytes=61894 frames=175 interval=0.10126101970672607 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-175.png bytes=61894 frames=176 interval=0.10020899772644043 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-176.png bytes=61894 frames=177 interval=0.10056698322296143 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-177.png bytes=61894 frames=178 interval=0.10204505920410156 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-178.png bytes=61894 frames=179 interval=0.09733402729034424 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-179.png bytes=61894 frames=180 interval=0.09928596019744873 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:07Z capture frame-180.png bytes=61894 frames=181 interval=0.10184204578399658 visible=false active=false
+2026-12-03T13:16:07Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-181.png bytes=61894 frames=182 interval=0.09928500652313232 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-182.png bytes=61894 frames=183 interval=0.10811400413513184 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-183.png bytes=61894 frames=184 interval=0.09727096557617188 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-184.png bytes=61894 frames=185 interval=0.09872996807098389 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-185.png bytes=61894 frames=186 interval=0.09960305690765381 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-186.png bytes=61894 frames=187 interval=0.10202896595001221 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-187.png bytes=61894 frames=188 interval=0.09648001194000244 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-188.png bytes=61894 frames=189 interval=0.10128700733184814 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-189.png bytes=61894 frames=190 interval=0.10421395301818848 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:08Z capture frame-190.png bytes=61894 frames=191 interval=0.10035502910614014 visible=false active=false
+2026-12-03T13:16:08Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-191.png bytes=61894 frames=192 interval=0.0951000452041626 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-192.png bytes=61894 frames=193 interval=0.10074198246002197 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-193.png bytes=61894 frames=194 interval=0.10210299491882324 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-194.png bytes=61894 frames=195 interval=0.09749495983123779 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-195.png bytes=61894 frames=196 interval=0.10183596611022949 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-196.png bytes=61894 frames=197 interval=0.09589004516601562 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-197.png bytes=61894 frames=198 interval=0.1020200252532959 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-198.png bytes=61894 frames=199 interval=0.09681892395019531 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-199.png bytes=61894 frames=200 interval=0.1025310754776001 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:09Z capture frame-200.png bytes=61894 frames=201 interval=0.0988619327545166 visible=false active=false
+2026-12-03T13:16:09Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-201.png bytes=61894 frames=202 interval=0.09866607189178467 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-202.png bytes=61894 frames=203 interval=0.10155999660491943 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-203.png bytes=61894 frames=204 interval=0.09875094890594482 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-204.png bytes=61894 frames=205 interval=0.10080504417419434 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-205.png bytes=61894 frames=206 interval=0.09827792644500732 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-206.png bytes=61894 frames=207 interval=0.10206210613250732 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-207.png bytes=61894 frames=208 interval=0.09902691841125488 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-208.png bytes=61894 frames=209 interval=0.10205507278442383 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-209.png bytes=61894 frames=210 interval=0.09668600559234619 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:10Z capture frame-210.png bytes=61894 frames=211 interval=0.09960198402404785 visible=false active=false
+2026-12-03T13:16:10Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-211.png bytes=61894 frames=212 interval=0.1007080078125 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-212.png bytes=61894 frames=213 interval=0.09947800636291504 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-213.png bytes=61894 frames=214 interval=0.10026895999908447 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-214.png bytes=61894 frames=215 interval=0.09994804859161377 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-215.png bytes=61894 frames=216 interval=0.10208499431610107 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-216.png bytes=61894 frames=217 interval=0.09819698333740234 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-217.png bytes=61894 frames=218 interval=0.10341000556945801 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-218.png bytes=61894 frames=219 interval=0.09765100479125977 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-219.png bytes=61894 frames=220 interval=0.09798598289489746 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:11Z capture frame-220.png bytes=61894 frames=221 interval=0.1015089750289917 visible=false active=false
+2026-12-03T13:16:11Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-221.png bytes=61894 frames=222 interval=0.09781694412231445 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-222.png bytes=61894 frames=223 interval=0.1013190746307373 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-223.png bytes=61894 frames=224 interval=0.09895801544189453 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-224.png bytes=61894 frames=225 interval=0.10081791877746582 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-225.png bytes=61894 frames=226 interval=0.10138404369354248 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-226.png bytes=61894 frames=227 interval=0.1023479700088501 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-227.png bytes=61894 frames=228 interval=0.09848999977111816 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-228.png bytes=61894 frames=229 interval=0.09856104850769043 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-229.png bytes=61894 frames=230 interval=0.09870100021362305 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:12Z capture frame-230.png bytes=61894 frames=231 interval=0.0997549295425415 visible=false active=false
+2026-12-03T13:16:12Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-231.png bytes=61894 frames=232 interval=0.10076510906219482 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-232.png bytes=61894 frames=233 interval=0.10052490234375 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-233.png bytes=61894 frames=234 interval=0.10292398929595947 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-234.png bytes=61894 frames=235 interval=0.09835505485534668 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-235.png bytes=61894 frames=236 interval=0.09791302680969238 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-236.png bytes=61894 frames=237 interval=0.09968101978302002 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-237.png bytes=61894 frames=238 interval=0.10015690326690674 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-238.png bytes=61894 frames=239 interval=0.0985879898071289 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-239.png bytes=61894 frames=240 interval=0.101173996925354 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:13Z capture frame-240.png bytes=61894 frames=241 interval=0.0998220443725586 visible=false active=false
+2026-12-03T13:16:13Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-241.png bytes=61894 frames=242 interval=0.09977304935455322 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-242.png bytes=61894 frames=243 interval=0.09989798069000244 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-243.png bytes=61894 frames=244 interval=0.09962296485900879 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-244.png bytes=61894 frames=245 interval=0.1002119779586792 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-245.png bytes=61894 frames=246 interval=0.10043704509735107 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-246.png bytes=61894 frames=247 interval=0.09972095489501953 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-247.png bytes=61894 frames=248 interval=0.09996509552001953 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-248.png bytes=61894 frames=249 interval=0.10068798065185547 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-249.png bytes=61894 frames=250 interval=0.09897792339324951 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:14Z capture frame-250.png bytes=61894 frames=251 interval=0.10064005851745605 visible=false active=false
+2026-12-03T13:16:14Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-251.png bytes=61894 frames=252 interval=0.10128402709960938 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-252.png bytes=61894 frames=253 interval=0.09902000427246094 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-253.png bytes=61894 frames=254 interval=0.10015296936035156 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-254.png bytes=61894 frames=255 interval=0.0994729995727539 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-255.png bytes=61894 frames=256 interval=0.10106098651885986 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-256.png bytes=61894 frames=257 interval=0.09904599189758301 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-257.png bytes=61894 frames=258 interval=0.10014796257019043 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-258.png bytes=61894 frames=259 interval=0.10245609283447266 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-259.png bytes=61894 frames=260 interval=0.09812796115875244 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:15Z capture frame-260.png bytes=61894 frames=261 interval=0.09886002540588379 visible=false active=false
+2026-12-03T13:16:15Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-261.png bytes=61894 frames=262 interval=0.09992194175720215 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-262.png bytes=61894 frames=263 interval=0.10001301765441895 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-263.png bytes=61894 frames=264 interval=0.10077905654907227 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-264.png bytes=61894 frames=265 interval=0.09857189655303955 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-265.png bytes=61894 frames=266 interval=0.10223901271820068 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-266.png bytes=61894 frames=267 interval=0.10209107398986816 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-267.png bytes=61894 frames=268 interval=0.09699499607086182 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-268.png bytes=61894 frames=269 interval=0.10090601444244385 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-269.png bytes=61894 frames=270 interval=0.09772491455078125 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:16Z capture frame-270.png bytes=61894 frames=271 interval=0.10043001174926758 visible=false active=false
+2026-12-03T13:16:16Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-271.png bytes=61894 frames=272 interval=0.09982705116271973 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-272.png bytes=61894 frames=273 interval=0.10105597972869873 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-273.png bytes=61894 frames=274 interval=0.09871101379394531 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-274.png bytes=61894 frames=275 interval=0.10215592384338379 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-275.png bytes=61894 frames=276 interval=0.09832108020782471 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-276.png bytes=61894 frames=277 interval=0.10062003135681152 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-277.png bytes=61894 frames=278 interval=0.10038900375366211 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-278.png bytes=61894 frames=279 interval=0.10093891620635986 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-279.png bytes=61894 frames=280 interval=0.09725308418273926 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:17Z capture frame-280.png bytes=61894 frames=281 interval=0.10117292404174805 visible=false active=false
+2026-12-03T13:16:17Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-281.png bytes=61894 frames=282 interval=0.09999096393585205 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-282.png bytes=61894 frames=283 interval=0.09975302219390869 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-283.png bytes=61894 frames=284 interval=0.1007469892501831 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-284.png bytes=61894 frames=285 interval=0.09980607032775879 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-285.png bytes=61894 frames=286 interval=0.0998920202255249 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-286.png bytes=61894 frames=287 interval=0.10067498683929443 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-287.png bytes=61894 frames=288 interval=0.0996469259262085 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-288.png bytes=61894 frames=289 interval=0.09915399551391602 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-289.png bytes=61894 frames=290 interval=0.10087001323699951 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:18Z capture frame-290.png bytes=61894 frames=291 interval=0.09981405735015869 visible=false active=false
+2026-12-03T13:16:18Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-291.png bytes=61894 frames=292 interval=0.10005998611450195 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-292.png bytes=61894 frames=293 interval=0.09998893737792969 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-293.png bytes=61894 frames=294 interval=0.09964799880981445 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-294.png bytes=61894 frames=295 interval=0.0999220609664917 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-295.png bytes=61894 frames=296 interval=0.10020101070404053 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-296.png bytes=61894 frames=297 interval=0.10022401809692383 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-297.png bytes=61894 frames=298 interval=0.099822998046875 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-298.png bytes=61894 frames=299 interval=0.09957897663116455 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-299.png bytes=61894 frames=300 interval=0.09941303730010986 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:19Z capture frame-300.png bytes=61894 frames=301 interval=0.09986090660095215 visible=false active=false
+2026-12-03T13:16:19Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-301.png bytes=61894 frames=302 interval=0.10074508190155029 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-302.png bytes=61894 frames=303 interval=0.10083699226379395 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-303.png bytes=61894 frames=304 interval=0.09948396682739258 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-304.png bytes=61894 frames=305 interval=0.09930300712585449 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-305.png bytes=61894 frames=306 interval=0.10085499286651611 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-306.png bytes=61894 frames=307 interval=0.09954500198364258 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-307.png bytes=61894 frames=308 interval=0.10130596160888672 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-308.png bytes=61894 frames=309 interval=0.0994570255279541 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-309.png bytes=61894 frames=310 interval=0.09867298603057861 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:20Z capture frame-310.png bytes=61894 frames=311 interval=0.10064697265625 visible=false active=false
+2026-12-03T13:16:20Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-311.png bytes=61894 frames=312 interval=0.09951603412628174 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-312.png bytes=61894 frames=313 interval=0.10079300403594971 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-313.png bytes=61894 frames=314 interval=0.09969198703765869 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-314.png bytes=61894 frames=315 interval=0.09995806217193604 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-315.png bytes=61894 frames=316 interval=0.0997610092163086 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-316.png bytes=61894 frames=317 interval=0.10010099411010742 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-317.png bytes=61894 frames=318 interval=0.10029196739196777 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-318.png bytes=61894 frames=319 interval=0.10029101371765137 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-319.png bytes=61894 frames=320 interval=0.09873104095458984 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:21Z capture frame-320.png bytes=61894 frames=321 interval=0.10102999210357666 visible=false active=false
+2026-12-03T13:16:21Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-321.png bytes=61894 frames=322 interval=0.10041892528533936 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-322.png bytes=61894 frames=323 interval=0.10008704662322998 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-323.png bytes=61894 frames=324 interval=0.09955298900604248 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-324.png bytes=61894 frames=325 interval=0.10038304328918457 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-325.png bytes=61894 frames=326 interval=0.10056889057159424 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-326.png bytes=61894 frames=327 interval=0.09964704513549805 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-327.png bytes=61894 frames=328 interval=0.09934401512145996 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-328.png bytes=61894 frames=329 interval=0.09982502460479736 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-329.png bytes=61894 frames=330 interval=0.10053598880767822 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:22Z capture frame-330.png bytes=61894 frames=331 interval=0.09873998165130615 visible=false active=false
+2026-12-03T13:16:22Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-331.png bytes=61894 frames=332 interval=0.0999150276184082 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-332.png bytes=61894 frames=333 interval=0.10023200511932373 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-333.png bytes=61894 frames=334 interval=0.09960496425628662 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-334.png bytes=61894 frames=335 interval=0.11222100257873535 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-335.png bytes=61894 frames=336 interval=0.08847594261169434 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-336.png bytes=61894 frames=337 interval=0.10107505321502686 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-337.png bytes=61894 frames=338 interval=0.09989702701568604 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-338.png bytes=61894 frames=339 interval=0.09981000423431396 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-339.png bytes=61894 frames=340 interval=0.09888696670532227 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:23Z capture frame-340.png bytes=61894 frames=341 interval=0.10357499122619629 visible=false active=false
+2026-12-03T13:16:23Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-341.png bytes=61894 frames=342 interval=0.09793305397033691 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-342.png bytes=61894 frames=343 interval=0.09950900077819824 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-343.png bytes=61894 frames=344 interval=0.09998500347137451 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-344.png bytes=61894 frames=345 interval=0.09958791732788086 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-345.png bytes=61894 frames=346 interval=0.10107004642486572 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-346.png bytes=61894 frames=347 interval=0.09875094890594482 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-347.png bytes=61894 frames=348 interval=0.10057199001312256 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-348.png bytes=61894 frames=349 interval=0.10152709484100342 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-349.png bytes=61894 frames=350 interval=0.09786093235015869 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:24Z capture frame-350.png bytes=61894 frames=351 interval=0.10052096843719482 visible=false active=false
+2026-12-03T13:16:24Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-351.png bytes=61894 frames=352 interval=0.09997200965881348 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-352.png bytes=61894 frames=353 interval=0.10098004341125488 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-353.png bytes=61894 frames=354 interval=0.09971106052398682 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-354.png bytes=61894 frames=355 interval=0.09955799579620361 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-355.png bytes=61894 frames=356 interval=0.10014593601226807 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-356.png bytes=61894 frames=357 interval=0.09992098808288574 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-357.png bytes=61894 frames=358 interval=0.10002303123474121 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-358.png bytes=61894 frames=359 interval=0.10208499431610107 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-359.png bytes=61894 frames=360 interval=0.09711098670959473 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:25Z capture frame-360.png bytes=61894 frames=361 interval=0.10019207000732422 visible=false active=false
+2026-12-03T13:16:25Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-361.png bytes=61894 frames=362 interval=0.10168898105621338 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-362.png bytes=61894 frames=363 interval=0.10064494609832764 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-363.png bytes=61894 frames=364 interval=0.09811103343963623 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-364.png bytes=61894 frames=365 interval=0.10076498985290527 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-365.png bytes=61894 frames=366 interval=0.09929704666137695 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-366.png bytes=61894 frames=367 interval=0.10269296169281006 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-367.png bytes=61894 frames=368 interval=0.09820795059204102 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-368.png bytes=61894 frames=369 interval=0.09888303279876709 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-369.png bytes=61894 frames=370 interval=0.09921097755432129 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:26Z capture frame-370.png bytes=61894 frames=371 interval=0.09908902645111084 visible=false active=false
+2026-12-03T13:16:26Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-371.png bytes=61894 frames=372 interval=0.10152697563171387 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-372.png bytes=61894 frames=373 interval=0.09937000274658203 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-373.png bytes=61894 frames=374 interval=0.09877002239227295 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-374.png bytes=61894 frames=375 interval=0.10176897048950195 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-375.png bytes=61894 frames=376 interval=0.09988903999328613 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-376.png bytes=61894 frames=377 interval=0.09958398342132568 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-377.png bytes=61894 frames=378 interval=0.09995496273040771 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-378.png bytes=61894 frames=379 interval=0.10292601585388184 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-379.png bytes=61894 frames=380 interval=0.09767603874206543 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:27Z capture frame-380.png bytes=61894 frames=381 interval=0.10054397583007812 visible=false active=false
+2026-12-03T13:16:27Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-381.png bytes=61894 frames=382 interval=0.10097098350524902 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-382.png bytes=61894 frames=383 interval=0.09855496883392334 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-383.png bytes=61894 frames=384 interval=0.09968304634094238 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-384.png bytes=61894 frames=385 interval=0.10259795188903809 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-385.png bytes=61894 frames=386 interval=0.09769511222839355 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-386.png bytes=61894 frames=387 interval=0.10032999515533447 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-387.png bytes=61894 frames=388 interval=0.09970498085021973 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-388.png bytes=61894 frames=389 interval=0.0998849868774414 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-389.png bytes=61894 frames=390 interval=0.09933197498321533 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:28Z capture frame-390.png bytes=61894 frames=391 interval=0.10016405582427979 visible=false active=false
+2026-12-03T13:16:28Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-391.png bytes=61894 frames=392 interval=0.10124897956848145 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-392.png bytes=61894 frames=393 interval=0.0999150276184082 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-393.png bytes=61894 frames=394 interval=0.10017597675323486 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-394.png bytes=61894 frames=395 interval=0.099700927734375 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-395.png bytes=61894 frames=396 interval=0.0993800163269043 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-396.png bytes=61894 frames=397 interval=0.10056805610656738 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-397.png bytes=61894 frames=398 interval=0.10006201267242432 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-398.png bytes=61894 frames=399 interval=0.09978294372558594 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-399.png bytes=61894 frames=400 interval=0.0993950366973877 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:29Z capture frame-400.png bytes=61894 frames=401 interval=0.09950602054595947 visible=false active=false
+2026-12-03T13:16:29Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-401.png bytes=61894 frames=402 interval=0.1005859375 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-402.png bytes=61894 frames=403 interval=0.10062503814697266 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-403.png bytes=61894 frames=404 interval=0.09996402263641357 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-404.png bytes=61894 frames=405 interval=0.10011601448059082 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-405.png bytes=61894 frames=406 interval=0.0993809700012207 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-406.png bytes=61894 frames=407 interval=0.10077595710754395 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-407.png bytes=61894 frames=408 interval=0.09964001178741455 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-408.png bytes=61894 frames=409 interval=0.10029304027557373 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-409.png bytes=61894 frames=410 interval=0.09906196594238281 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:30Z capture frame-410.png bytes=61894 frames=411 interval=0.09879601001739502 visible=false active=false
+2026-12-03T13:16:30Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-411.png bytes=61894 frames=412 interval=0.10044395923614502 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-412.png bytes=61894 frames=413 interval=0.10368096828460693 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-413.png bytes=61894 frames=414 interval=0.10143208503723145 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-414.png bytes=61894 frames=415 interval=0.09920001029968262 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-415.png bytes=61894 frames=416 interval=0.10085892677307129 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-416.png bytes=61894 frames=417 interval=0.10053801536560059 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-417.png bytes=61894 frames=418 interval=0.10035407543182373 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-418.png bytes=61894 frames=419 interval=0.100166916847229 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-419.png bytes=61894 frames=420 interval=0.10197508335113525 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:31Z capture frame-420.png bytes=61894 frames=421 interval=0.09433388710021973 visible=false active=false
+2026-12-03T13:16:31Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-421.png bytes=61894 frames=422 interval=0.099418044090271 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-422.png bytes=61894 frames=423 interval=0.10083603858947754 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-423.png bytes=61894 frames=424 interval=0.09878194332122803 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-424.png bytes=61894 frames=425 interval=0.10060000419616699 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-425.png bytes=61894 frames=426 interval=0.10138702392578125 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-426.png bytes=61894 frames=427 interval=0.09775400161743164 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-427.png bytes=61894 frames=428 interval=0.10036098957061768 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-428.png bytes=61894 frames=429 interval=0.10045099258422852 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-429.png bytes=61894 frames=430 interval=0.09871602058410645 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:32Z capture frame-430.png bytes=61894 frames=431 interval=0.09935998916625977 visible=false active=false
+2026-12-03T13:16:32Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-431.png bytes=61894 frames=432 interval=0.1001349687576294 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-432.png bytes=61894 frames=433 interval=0.10081303119659424 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-433.png bytes=61894 frames=434 interval=0.09987497329711914 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-434.png bytes=61894 frames=435 interval=0.09939908981323242 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-435.png bytes=61894 frames=436 interval=0.09836292266845703 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-436.png bytes=61894 frames=437 interval=0.1025010347366333 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-437.png bytes=61894 frames=438 interval=0.09984993934631348 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-438.png bytes=61894 frames=439 interval=0.10035109519958496 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-439.png bytes=61894 frames=440 interval=0.09902191162109375 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:33Z capture frame-440.png bytes=61894 frames=441 interval=0.1007300615310669 visible=false active=false
+2026-12-03T13:16:33Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-441.png bytes=61894 frames=442 interval=0.10023093223571777 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-442.png bytes=61894 frames=443 interval=0.10013699531555176 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-443.png bytes=61894 frames=444 interval=0.1008530855178833 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-444.png bytes=61894 frames=445 interval=0.09833693504333496 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-445.png bytes=61894 frames=446 interval=0.10069501399993896 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-446.png bytes=61894 frames=447 interval=0.10253596305847168 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-447.png bytes=61894 frames=448 interval=0.09746301174163818 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-448.png bytes=61894 frames=449 interval=0.10040199756622314 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-449.png bytes=61894 frames=450 interval=0.10104799270629883 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:34Z capture frame-450.png bytes=61894 frames=451 interval=0.09927701950073242 visible=false active=false
+2026-12-03T13:16:34Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-451.png bytes=61894 frames=452 interval=0.10002005100250244 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-452.png bytes=61894 frames=453 interval=0.0996619462966919 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-453.png bytes=61894 frames=454 interval=0.09942400455474854 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-454.png bytes=61894 frames=455 interval=0.10057008266448975 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-455.png bytes=61894 frames=456 interval=0.0997229814529419 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-456.png bytes=61894 frames=457 interval=0.09858393669128418 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-457.png bytes=61894 frames=458 interval=0.1010969877243042 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-458.png bytes=61894 frames=459 interval=0.10029304027557373 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-459.png bytes=61894 frames=460 interval=0.09836304187774658 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:35Z capture frame-460.png bytes=61894 frames=461 interval=0.10037493705749512 visible=false active=false
+2026-12-03T13:16:35Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-461.png bytes=61894 frames=462 interval=0.0999840497970581 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-462.png bytes=61894 frames=463 interval=0.09969699382781982 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-463.png bytes=61894 frames=464 interval=0.09950697422027588 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-464.png bytes=61894 frames=465 interval=0.10098397731781006 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-465.png bytes=61894 frames=466 interval=0.1007850170135498 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-466.png bytes=61894 frames=467 interval=0.1033780574798584 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-467.png bytes=61894 frames=468 interval=0.09914898872375488 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-468.png bytes=61894 frames=469 interval=0.09746992588043213 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-469.png bytes=61894 frames=470 interval=0.1001960039138794 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:36Z capture frame-470.png bytes=61894 frames=471 interval=0.10174000263214111 visible=false active=false
+2026-12-03T13:16:36Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-471.png bytes=61894 frames=472 interval=0.09815108776092529 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-472.png bytes=61894 frames=473 interval=0.10008299350738525 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-473.png bytes=61894 frames=474 interval=0.09959900379180908 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-474.png bytes=61894 frames=475 interval=0.10049295425415039 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-475.png bytes=61894 frames=476 interval=0.10022103786468506 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-476.png bytes=61894 frames=477 interval=0.09975695610046387 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-477.png bytes=61894 frames=478 interval=0.09995901584625244 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-478.png bytes=61894 frames=479 interval=0.10174202919006348 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-479.png bytes=61894 frames=480 interval=0.09841489791870117 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:37Z capture frame-480.png bytes=61894 frames=481 interval=0.0999610424041748 visible=false active=false
+2026-12-03T13:16:37Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-481.png bytes=61894 frames=482 interval=0.09954202175140381 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-482.png bytes=61894 frames=483 interval=0.10022199153900146 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-483.png bytes=61894 frames=484 interval=0.09929394721984863 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-484.png bytes=61894 frames=485 interval=0.10071003437042236 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-485.png bytes=61894 frames=486 interval=0.10005807876586914 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-486.png bytes=61894 frames=487 interval=0.09948289394378662 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-487.png bytes=61894 frames=488 interval=0.10018908977508545 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-488.png bytes=61894 frames=489 interval=0.09992492198944092 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-489.png bytes=61894 frames=490 interval=0.10059404373168945 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:38Z capture frame-490.png bytes=61894 frames=491 interval=0.09965896606445312 visible=false active=false
+2026-12-03T13:16:38Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-491.png bytes=61894 frames=492 interval=0.09924697875976562 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-492.png bytes=61894 frames=493 interval=0.10208606719970703 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-493.png bytes=61894 frames=494 interval=0.09850502014160156 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-494.png bytes=61894 frames=495 interval=0.09971892833709717 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-495.png bytes=61894 frames=496 interval=0.10076701641082764 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-496.png bytes=61894 frames=497 interval=0.10066103935241699 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-497.png bytes=61894 frames=498 interval=0.09925997257232666 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-498.png bytes=61894 frames=499 interval=0.10079801082611084 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-499.png bytes=61894 frames=500 interval=0.09925103187561035 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:39Z capture frame-500.png bytes=61894 frames=501 interval=0.10000193119049072 visible=false active=false
+2026-12-03T13:16:39Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-501.png bytes=61894 frames=502 interval=0.09966301918029785 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-502.png bytes=61894 frames=503 interval=0.10092401504516602 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-503.png bytes=61894 frames=504 interval=0.09911394119262695 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-504.png bytes=61894 frames=505 interval=0.10024309158325195 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-505.png bytes=61894 frames=506 interval=0.10174393653869629 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-506.png bytes=61894 frames=507 interval=0.09798598289489746 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-507.png bytes=61894 frames=508 interval=0.10030698776245117 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-508.png bytes=61894 frames=509 interval=0.09976708889007568 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-509.png bytes=61894 frames=510 interval=0.10268294811248779 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:40Z capture frame-510.png bytes=61894 frames=511 interval=0.09846603870391846 visible=false active=false
+2026-12-03T13:16:40Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-511.png bytes=61894 frames=512 interval=0.0990530252456665 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-512.png bytes=61894 frames=513 interval=0.09984397888183594 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-513.png bytes=61894 frames=514 interval=0.0996779203414917 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-514.png bytes=61894 frames=515 interval=0.09996700286865234 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-515.png bytes=61894 frames=516 interval=0.09988510608673096 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-516.png bytes=61894 frames=517 interval=0.10048198699951172 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-517.png bytes=61894 frames=518 interval=0.10000991821289062 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-518.png bytes=61894 frames=519 interval=0.09994399547576904 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-519.png bytes=61894 frames=520 interval=0.10104107856750488 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:41Z capture frame-520.png bytes=61894 frames=521 interval=0.09901392459869385 visible=false active=false
+2026-12-03T13:16:41Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-521.png bytes=61894 frames=522 interval=0.10023009777069092 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-522.png bytes=61894 frames=523 interval=0.09980189800262451 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-523.png bytes=61894 frames=524 interval=0.09979510307312012 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-524.png bytes=61894 frames=525 interval=0.10016489028930664 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-525.png bytes=61894 frames=526 interval=0.10147404670715332 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-526.png bytes=61894 frames=527 interval=0.09852802753448486 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-527.png bytes=61894 frames=528 interval=0.09990096092224121 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-528.png bytes=61894 frames=529 interval=0.1016460657119751 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-529.png bytes=61894 frames=530 interval=0.09867596626281738 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:42Z capture frame-530.png bytes=61894 frames=531 interval=0.09965002536773682 visible=false active=false
+2026-12-03T13:16:42Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-531.png bytes=61894 frames=532 interval=0.09973394870758057 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-532.png bytes=61894 frames=533 interval=0.10097503662109375 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-533.png bytes=61894 frames=534 interval=0.10151195526123047 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-534.png bytes=61894 frames=535 interval=0.09967505931854248 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-535.png bytes=61894 frames=536 interval=0.09882700443267822 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-536.png bytes=61894 frames=537 interval=0.10091090202331543 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-537.png bytes=61894 frames=538 interval=0.09925901889801025 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-538.png bytes=61894 frames=539 interval=0.09916698932647705 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-539.png bytes=61894 frames=540 interval=0.09956204891204834 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:43Z capture frame-540.png bytes=61894 frames=541 interval=0.10045897960662842 visible=false active=false
+2026-12-03T13:16:43Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-541.png bytes=61894 frames=542 interval=0.10263705253601074 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-542.png bytes=61894 frames=543 interval=0.09926795959472656 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-543.png bytes=61894 frames=544 interval=0.09972405433654785 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-544.png bytes=61894 frames=545 interval=0.09853589534759521 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-545.png bytes=61894 frames=546 interval=0.09998810291290283 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-546.png bytes=61894 frames=547 interval=0.10011494159698486 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-547.png bytes=61894 frames=548 interval=0.09955298900604248 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-548.png bytes=61894 frames=549 interval=0.10006403923034668 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-549.png bytes=61894 frames=550 interval=0.10113203525543213 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:44Z capture frame-550.png bytes=61894 frames=551 interval=0.0985039472579956 visible=false active=false
+2026-12-03T13:16:44Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-551.png bytes=61894 frames=552 interval=0.10256695747375488 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-552.png bytes=61894 frames=553 interval=0.09918808937072754 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-553.png bytes=61894 frames=554 interval=0.10881292819976807 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-554.png bytes=61894 frames=555 interval=0.09013998508453369 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-555.png bytes=61894 frames=556 interval=0.10046398639678955 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-556.png bytes=61894 frames=557 interval=0.09987211227416992 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-557.png bytes=61894 frames=558 interval=0.09929394721984863 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-558.png bytes=61894 frames=559 interval=0.10228800773620605 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-559.png bytes=61894 frames=560 interval=0.0997779369354248 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:45Z capture frame-560.png bytes=61894 frames=561 interval=0.09831809997558594 visible=false active=false
+2026-12-03T13:16:45Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-561.png bytes=61894 frames=562 interval=0.10006594657897949 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-562.png bytes=61894 frames=563 interval=0.10226905345916748 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-563.png bytes=61894 frames=564 interval=0.10019493103027344 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-564.png bytes=61894 frames=565 interval=0.10147202014923096 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-565.png bytes=61894 frames=566 interval=0.09975194931030273 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-566.png bytes=61894 frames=567 interval=0.09885609149932861 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-567.png bytes=61894 frames=568 interval=0.09809792041778564 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-568.png bytes=61894 frames=569 interval=0.10079300403594971 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-569.png bytes=61894 frames=570 interval=0.09986507892608643 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:46Z capture frame-570.png bytes=61894 frames=571 interval=0.0985490083694458 visible=false active=false
+2026-12-03T13:16:46Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-571.png bytes=61894 frames=572 interval=0.10019791126251221 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-572.png bytes=61894 frames=573 interval=0.09971106052398682 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-573.png bytes=61894 frames=574 interval=0.10092198848724365 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-574.png bytes=61894 frames=575 interval=0.09977197647094727 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-575.png bytes=61894 frames=576 interval=0.09960305690765381 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-576.png bytes=61894 frames=577 interval=0.09996700286865234 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-577.png bytes=61894 frames=578 interval=0.09991693496704102 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-578.png bytes=61894 frames=579 interval=0.09989404678344727 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-579.png bytes=61894 frames=580 interval=0.09974193572998047 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:47Z capture frame-580.png bytes=61894 frames=581 interval=0.10039901733398438 visible=false active=false
+2026-12-03T13:16:47Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-581.png bytes=61894 frames=582 interval=0.10037398338317871 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-582.png bytes=61894 frames=583 interval=0.0994729995727539 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-583.png bytes=61894 frames=584 interval=0.1004340648651123 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-584.png bytes=61894 frames=585 interval=0.09916698932647705 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-585.png bytes=61894 frames=586 interval=0.10042798519134521 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-586.png bytes=61894 frames=587 interval=0.10049402713775635 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-587.png bytes=61894 frames=588 interval=0.09878695011138916 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-588.png bytes=61894 frames=589 interval=0.10159099102020264 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-589.png bytes=61894 frames=590 interval=0.09898197650909424 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:48Z capture frame-590.png bytes=61894 frames=591 interval=0.09967708587646484 visible=false active=false
+2026-12-03T13:16:48Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-591.png bytes=61894 frames=592 interval=0.09964501857757568 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-592.png bytes=61894 frames=593 interval=0.10076594352722168 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-593.png bytes=61894 frames=594 interval=0.09989297389984131 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-594.png bytes=61894 frames=595 interval=0.09999799728393555 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-595.png bytes=61894 frames=596 interval=0.09997200965881348 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-596.png bytes=61894 frames=597 interval=0.09997200965881348 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-597.png bytes=61894 frames=598 interval=0.10127198696136475 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-598.png bytes=61894 frames=599 interval=0.09892106056213379 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-599.png bytes=61894 frames=600 interval=0.10000693798065186 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:49Z capture frame-600.png bytes=61894 frames=601 interval=0.10010004043579102 visible=false active=false
+2026-12-03T13:16:49Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-601.png bytes=61894 frames=602 interval=0.10017502307891846 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-602.png bytes=61894 frames=603 interval=0.09911501407623291 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-603.png bytes=61894 frames=604 interval=0.10071694850921631 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-604.png bytes=61894 frames=605 interval=0.100119948387146 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-605.png bytes=61894 frames=606 interval=0.09999406337738037 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-606.png bytes=61894 frames=607 interval=0.09996199607849121 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-607.png bytes=61894 frames=608 interval=0.10072493553161621 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-608.png bytes=61894 frames=609 interval=0.09953200817108154 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-609.png bytes=61894 frames=610 interval=0.09920108318328857 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:50Z capture frame-610.png bytes=61894 frames=611 interval=0.09975695610046387 visible=false active=false
+2026-12-03T13:16:50Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-611.png bytes=61894 frames=612 interval=0.10079598426818848 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-612.png bytes=61894 frames=613 interval=0.09952807426452637 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-613.png bytes=61894 frames=614 interval=0.10038399696350098 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-614.png bytes=61894 frames=615 interval=0.10017693042755127 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-615.png bytes=61894 frames=616 interval=0.09884297847747803 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-616.png bytes=61894 frames=617 interval=0.10096204280853271 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-617.png bytes=61894 frames=618 interval=0.09954702854156494 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-618.png bytes=61894 frames=619 interval=0.10041701793670654 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-619.png bytes=61894 frames=620 interval=0.09954690933227539 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:51Z capture frame-620.png bytes=61894 frames=621 interval=0.09968209266662598 visible=false active=false
+2026-12-03T13:16:51Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-621.png bytes=61894 frames=622 interval=0.10043394565582275 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-622.png bytes=61894 frames=623 interval=0.10015594959259033 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-623.png bytes=61894 frames=624 interval=0.09989404678344727 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-624.png bytes=61894 frames=625 interval=0.10011601448059082 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-625.png bytes=61894 frames=626 interval=0.09914803504943848 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-626.png bytes=61894 frames=627 interval=0.10127496719360352 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-627.png bytes=61894 frames=628 interval=0.09963500499725342 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-628.png bytes=61894 frames=629 interval=0.10059702396392822 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-629.png bytes=61894 frames=630 interval=0.09953296184539795 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:52Z capture frame-630.png bytes=61894 frames=631 interval=0.10076296329498291 visible=false active=false
+2026-12-03T13:16:52Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-631.png bytes=61894 frames=632 interval=0.09957301616668701 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-632.png bytes=61894 frames=633 interval=0.09978604316711426 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-633.png bytes=61894 frames=634 interval=0.09895098209381104 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-634.png bytes=61894 frames=635 interval=0.10071301460266113 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-635.png bytes=61894 frames=636 interval=0.10022497177124023 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-636.png bytes=61894 frames=637 interval=0.10020697116851807 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-637.png bytes=61894 frames=638 interval=0.10003304481506348 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-638.png bytes=61894 frames=639 interval=0.09999299049377441 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-639.png bytes=61894 frames=640 interval=0.09897994995117188 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:53Z capture frame-640.png bytes=61894 frames=641 interval=0.10113704204559326 visible=false active=false
+2026-12-03T13:16:53Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-641.png bytes=61894 frames=642 interval=0.09986007213592529 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-642.png bytes=61894 frames=643 interval=0.09998095035552979 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-643.png bytes=61894 frames=644 interval=0.09988903999328613 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-644.png bytes=61894 frames=645 interval=0.10000300407409668 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-645.png bytes=61894 frames=646 interval=0.09997594356536865 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-646.png bytes=61894 frames=647 interval=0.0998079776763916 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-647.png bytes=61894 frames=648 interval=0.09993505477905273 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-648.png bytes=61894 frames=649 interval=0.09954893589019775 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-649.png bytes=61894 frames=650 interval=0.1004800796508789 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:54Z capture frame-650.png bytes=61894 frames=651 interval=0.10006499290466309 visible=false active=false
+2026-12-03T13:16:54Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-651.png bytes=61894 frames=652 interval=0.10003292560577393 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-652.png bytes=61894 frames=653 interval=0.09985208511352539 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-653.png bytes=61894 frames=654 interval=0.09981000423431396 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-654.png bytes=61894 frames=655 interval=0.100180983543396 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-655.png bytes=61894 frames=656 interval=0.09999394416809082 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-656.png bytes=61894 frames=657 interval=0.10006797313690186 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-657.png bytes=61894 frames=658 interval=0.09958004951477051 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-658.png bytes=61894 frames=659 interval=0.10044205188751221 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-659.png bytes=61894 frames=660 interval=0.09996998310089111 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:55Z capture frame-660.png bytes=61894 frames=661 interval=0.09992098808288574 visible=false active=false
+2026-12-03T13:16:55Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-661.png bytes=61894 frames=662 interval=0.10020995140075684 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-662.png bytes=61894 frames=663 interval=0.09916400909423828 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-663.png bytes=61894 frames=664 interval=0.10169601440429688 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-664.png bytes=61894 frames=665 interval=0.09914302825927734 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-665.png bytes=61894 frames=666 interval=0.09987497329711914 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-666.png bytes=61894 frames=667 interval=0.10072898864746094 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-667.png bytes=61894 frames=668 interval=0.10011506080627441 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-668.png bytes=61894 frames=669 interval=0.09970200061798096 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-669.png bytes=61894 frames=670 interval=0.09881091117858887 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:56Z capture frame-670.png bytes=61894 frames=671 interval=0.10075604915618896 visible=false active=false
+2026-12-03T13:16:56Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-671.png bytes=61894 frames=672 interval=0.09993600845336914 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-672.png bytes=61894 frames=673 interval=0.09960401058197021 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-673.png bytes=61894 frames=674 interval=0.10016393661499023 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-674.png bytes=61894 frames=675 interval=0.1002650260925293 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-675.png bytes=61894 frames=676 interval=0.09905600547790527 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-676.png bytes=61894 frames=677 interval=0.10083794593811035 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-677.png bytes=61894 frames=678 interval=0.10036909580230713 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-678.png bytes=61894 frames=679 interval=0.10160291194915771 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-679.png bytes=61894 frames=680 interval=0.09945905208587646 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:57Z capture frame-680.png bytes=61894 frames=681 interval=0.09882402420043945 visible=false active=false
+2026-12-03T13:16:57Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-681.png bytes=61894 frames=682 interval=0.09940791130065918 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-682.png bytes=61894 frames=683 interval=0.10062408447265625 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-683.png bytes=61894 frames=684 interval=0.09929895401000977 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-684.png bytes=61894 frames=685 interval=0.10197198390960693 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-685.png bytes=61894 frames=686 interval=0.09776699542999268 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-686.png bytes=61894 frames=687 interval=0.1007920503616333 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-687.png bytes=61894 frames=688 interval=0.09992599487304688 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-688.png bytes=61894 frames=689 interval=0.09976398944854736 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-689.png bytes=61894 frames=690 interval=0.10046994686126709 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:58Z capture frame-690.png bytes=61894 frames=691 interval=0.0998830795288086 visible=false active=false
+2026-12-03T13:16:58Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-691.png bytes=61894 frames=692 interval=0.10079193115234375 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-692.png bytes=61894 frames=693 interval=0.09903907775878906 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-693.png bytes=61894 frames=694 interval=0.10039198398590088 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-694.png bytes=61894 frames=695 interval=0.0989680290222168 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-695.png bytes=61894 frames=696 interval=0.10079193115234375 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-696.png bytes=61894 frames=697 interval=0.10028707981109619 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-697.png bytes=61894 frames=698 interval=0.09992098808288574 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-698.png bytes=61894 frames=699 interval=0.10060691833496094 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-699.png bytes=61894 frames=700 interval=0.10017609596252441 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:16:59Z capture frame-700.png bytes=61894 frames=701 interval=0.09817397594451904 visible=false active=false
+2026-12-03T13:16:59Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-701.png bytes=61894 frames=702 interval=0.10358297824859619 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-702.png bytes=61894 frames=703 interval=0.09737694263458252 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-703.png bytes=61894 frames=704 interval=0.10025906562805176 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-704.png bytes=61894 frames=705 interval=0.09877300262451172 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-705.png bytes=61894 frames=706 interval=0.10128796100616455 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-706.png bytes=61894 frames=707 interval=0.10011398792266846 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-707.png bytes=61894 frames=708 interval=0.09893202781677246 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-708.png bytes=61894 frames=709 interval=0.10126602649688721 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-709.png bytes=61894 frames=710 interval=0.09903395175933838 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:00Z capture frame-710.png bytes=61894 frames=711 interval=0.10103797912597656 visible=false active=false
+2026-12-03T13:17:00Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-711.png bytes=61894 frames=712 interval=0.0998070240020752 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-712.png bytes=61894 frames=713 interval=0.1015850305557251 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-713.png bytes=61894 frames=714 interval=0.0980219841003418 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-714.png bytes=61894 frames=715 interval=0.10179698467254639 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-715.png bytes=61894 frames=716 interval=0.09839904308319092 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-716.png bytes=61894 frames=717 interval=0.09888195991516113 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-717.png bytes=61894 frames=718 interval=0.10357606410980225 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-718.png bytes=61894 frames=719 interval=0.09692299365997314 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-719.png bytes=61894 frames=720 interval=0.10117995738983154 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:01Z capture frame-720.png bytes=61894 frames=721 interval=0.09918904304504395 visible=false active=false
+2026-12-03T13:17:01Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-721.png bytes=61894 frames=722 interval=0.10100293159484863 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-722.png bytes=61894 frames=723 interval=0.09881901741027832 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-723.png bytes=61894 frames=724 interval=0.099822998046875 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-724.png bytes=61894 frames=725 interval=0.09999799728393555 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-725.png bytes=61894 frames=726 interval=0.09927403926849365 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-726.png bytes=61894 frames=727 interval=0.10102999210357666 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-727.png bytes=61894 frames=728 interval=0.09974896907806396 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-728.png bytes=61894 frames=729 interval=0.10055804252624512 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-729.png bytes=61894 frames=730 interval=0.10040998458862305 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:02Z capture frame-730.png bytes=61894 frames=731 interval=0.09925401210784912 visible=false active=false
+2026-12-03T13:17:02Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-731.png bytes=61894 frames=732 interval=0.10097992420196533 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-732.png bytes=61894 frames=733 interval=0.0989600419998169 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-733.png bytes=61894 frames=734 interval=0.09923195838928223 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-734.png bytes=61894 frames=735 interval=0.10036301612854004 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-735.png bytes=61894 frames=736 interval=0.10065102577209473 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-736.png bytes=61894 frames=737 interval=0.09966599941253662 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-737.png bytes=61894 frames=738 interval=0.10014796257019043 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-738.png bytes=61894 frames=739 interval=0.10117506980895996 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-739.png bytes=61894 frames=740 interval=0.09841501712799072 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:03Z capture frame-740.png bytes=61894 frames=741 interval=0.10062801837921143 visible=false active=false
+2026-12-03T13:17:03Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-741.png bytes=61894 frames=742 interval=0.09973597526550293 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-742.png bytes=61894 frames=743 interval=0.10172498226165771 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-743.png bytes=61894 frames=744 interval=0.09831392765045166 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-744.png bytes=61894 frames=745 interval=0.09974002838134766 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-745.png bytes=61894 frames=746 interval=0.102059006690979 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-746.png bytes=61894 frames=747 interval=0.09866607189178467 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-747.png bytes=61894 frames=748 interval=0.09934091567993164 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-748.png bytes=61894 frames=749 interval=0.09971606731414795 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-749.png bytes=61894 frames=750 interval=0.10365593433380127 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:04Z capture frame-750.png bytes=61894 frames=751 interval=0.09664201736450195 visible=false active=false
+2026-12-03T13:17:04Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-751.png bytes=61894 frames=752 interval=0.10014104843139648 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-752.png bytes=61894 frames=753 interval=0.10110199451446533 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-753.png bytes=61894 frames=754 interval=0.09869194030761719 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-754.png bytes=61894 frames=755 interval=0.1002570390701294 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-755.png bytes=61894 frames=756 interval=0.10010099411010742 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-756.png bytes=61894 frames=757 interval=0.09989702701568604 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-757.png bytes=61894 frames=758 interval=0.09972202777862549 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-758.png bytes=61894 frames=759 interval=0.10036790370941162 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-759.png bytes=61894 frames=760 interval=0.09985899925231934 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:05Z capture frame-760.png bytes=61894 frames=761 interval=0.09931409358978271 visible=false active=false
+2026-12-03T13:17:05Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-761.png bytes=61894 frames=762 interval=0.10164189338684082 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-762.png bytes=61894 frames=763 interval=0.09938108921051025 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-763.png bytes=61894 frames=764 interval=0.09974300861358643 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-764.png bytes=61894 frames=765 interval=0.09917092323303223 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-765.png bytes=61894 frames=766 interval=0.10103404521942139 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-766.png bytes=61894 frames=767 interval=0.10116195678710938 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-767.png bytes=61894 frames=768 interval=0.09984803199768066 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-768.png bytes=61894 frames=769 interval=0.09916698932647705 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-769.png bytes=61894 frames=770 interval=0.09965801239013672 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:06Z capture frame-770.png bytes=61894 frames=771 interval=0.10021495819091797 visible=false active=false
+2026-12-03T13:17:06Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-771.png bytes=61894 frames=772 interval=0.09957706928253174 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-772.png bytes=61894 frames=773 interval=0.10001695156097412 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-773.png bytes=61894 frames=774 interval=0.09965503215789795 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-774.png bytes=61894 frames=775 interval=0.10026097297668457 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-775.png bytes=61894 frames=776 interval=0.10012900829315186 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-776.png bytes=61894 frames=777 interval=0.0997389554977417 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-777.png bytes=61894 frames=778 interval=0.10113799571990967 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-778.png bytes=61894 frames=779 interval=0.09967005252838135 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-779.png bytes=61894 frames=780 interval=0.09910595417022705 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:07Z capture frame-780.png bytes=61894 frames=781 interval=0.10032010078430176 visible=false active=false
+2026-12-03T13:17:07Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-781.png bytes=61894 frames=782 interval=0.10074889659881592 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-782.png bytes=61894 frames=783 interval=0.09918510913848877 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-783.png bytes=61894 frames=784 interval=0.1002039909362793 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-784.png bytes=61894 frames=785 interval=0.09939897060394287 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-785.png bytes=61894 frames=786 interval=0.10023093223571777 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-786.png bytes=61894 frames=787 interval=0.09943199157714844 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-787.png bytes=61894 frames=788 interval=0.0999530553817749 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-788.png bytes=61894 frames=789 interval=0.10158205032348633 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-789.png bytes=61894 frames=790 interval=0.09929394721984863 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:08Z capture frame-790.png bytes=61894 frames=791 interval=0.10015702247619629 visible=false active=false
+2026-12-03T13:17:08Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-791.png bytes=61894 frames=792 interval=0.10009801387786865 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-792.png bytes=61894 frames=793 interval=0.09997999668121338 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-793.png bytes=61894 frames=794 interval=0.10069799423217773 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-794.png bytes=61894 frames=795 interval=0.09983491897583008 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-795.png bytes=61894 frames=796 interval=0.10049009323120117 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-796.png bytes=61894 frames=797 interval=0.09876799583435059 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-797.png bytes=61894 frames=798 interval=0.10069191455841064 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-798.png bytes=61894 frames=799 interval=0.09951603412628174 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-799.png bytes=61894 frames=800 interval=0.10006296634674072 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:09Z capture frame-800.png bytes=61894 frames=801 interval=0.09975409507751465 visible=false active=false
+2026-12-03T13:17:09Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-801.png bytes=61894 frames=802 interval=0.10064589977264404 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-802.png bytes=61894 frames=803 interval=0.09858107566833496 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-803.png bytes=61894 frames=804 interval=0.10064995288848877 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-804.png bytes=61894 frames=805 interval=0.09887707233428955 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-805.png bytes=61894 frames=806 interval=0.10201489925384521 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-806.png bytes=61894 frames=807 interval=0.09869706630706787 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-807.png bytes=61894 frames=808 interval=0.09977602958679199 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-808.png bytes=61894 frames=809 interval=0.09997093677520752 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-809.png bytes=61894 frames=810 interval=0.10004198551177979 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:10Z capture frame-810.png bytes=61894 frames=811 interval=0.10074400901794434 visible=false active=false
+2026-12-03T13:17:10Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-811.png bytes=61894 frames=812 interval=0.09957003593444824 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-812.png bytes=61894 frames=813 interval=0.10037899017333984 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-813.png bytes=61894 frames=814 interval=0.09999203681945801 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-814.png bytes=61894 frames=815 interval=0.09897196292877197 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-815.png bytes=61894 frames=816 interval=0.10098898410797119 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-816.png bytes=61894 frames=817 interval=0.09994804859161377 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-817.png bytes=61894 frames=818 interval=0.101173996925354 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-818.png bytes=61894 frames=819 interval=0.09914195537567139 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-819.png bytes=61894 frames=820 interval=0.09992098808288574 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:11Z capture frame-820.png bytes=61894 frames=821 interval=0.10107707977294922 visible=false active=false
+2026-12-03T13:17:11Z pixels nonzero_samples=8107
+2026-12-03T13:17:12Z capture frame-821.png bytes=61894 frames=822 interval=0.09878993034362793 visible=false active=false
+2026-12-03T13:17:12Z pixels nonzero_samples=8107
+2026-12-03T13:17:12Z capture frame-822.png bytes=61894 frames=823 interval=0.09922003746032715 visible=false active=false
+2026-12-03T13:17:12Z pixels nonzero_samples=8107
+2026-12-03T13:17:12Z capture frame-823.png bytes=61894 frames=824 interval=0.09967601299285889 visible=false active=false
+2026-12-03T13:17:12Z pixels nonzero_samples=8107
+2026-12-03T13:17:12Z capture frame-824.png bytes=61894 frames=825 interval=0.10070991516113281 visible=false active=false
+2026-12-03T13:17:12Z pixels nonzero_samples=8107
+2026-12-03T13:17:12Z capture frame-825.png bytes=61894 frames=826 interval=0.09943211078643799 visible=false active=false
+2026-12-03T13:17:12Z pixels nonzero_samples=8107
+2026-12-03T13:17:12Z vm stopped

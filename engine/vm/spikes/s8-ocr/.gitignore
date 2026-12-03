@@ -1,0 +1,7 @@
+bin/
+.module-cache/
+**/__pycache__/
+*.pcm
+*.swiftmodule
+s8b/artifacts/**/*.ppm
+s8b/menu-ocr/

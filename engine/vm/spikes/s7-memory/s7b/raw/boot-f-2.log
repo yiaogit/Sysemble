@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "/work/qemu/driver.py", line 41, in <module>
+    ms = connect(mon)
+  File "/work/qemu/driver.py", line 39, in connect
+    raise RuntimeError(f'cannot connect {path}')
+RuntimeError: cannot connect /var/tmp/s7-f-2-mon.sock

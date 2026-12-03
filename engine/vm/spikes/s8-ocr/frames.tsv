@@ -1,0 +1,13 @@
+# category|png|truth|note
+terminal|engine/vm/spikes/s7-memory/frames2/mixed-1.png|engine/vm/spikes/s7-memory/frames2/mixed-1.txt|720x400 terminal, mixed characters
+terminal|engine/vm/spikes/s7-memory/frames2/mixed-2.png|engine/vm/spikes/s7-memory/frames2/mixed-2.txt|720x400 terminal, trailing cursor underscore in image
+login|engine/vm/spikes/s7-memory/frames2/login-1.png|engine/vm/spikes/s7-memory/frames2/login-1.txt|720x400 login prompt
+login|engine/vm/spikes/s7-memory/frames2/login-2.png|engine/vm/spikes/s7-memory/frames2/login-2.txt|720x400 login prompt
+login|engine/vm/spikes/s2-vz-display/frames/login-prompt.png|engine/vm/spikes/s8-ocr/truth/s2-login-prompt.txt|1024x768 console login prompt
+login|engine/vm/spikes/s2-vz-display/frames/after-username.png|engine/vm/spikes/s8-ocr/truth/s2-after-username.txt|1024x768 console after username
+other|engine/vm/spikes/s7-memory/frames2/ls-1.png||stability/timing only; truth placeholder
+other|engine/vm/spikes/s7-memory/frames2/ls-2.png||stability/timing only; truth placeholder
+other|engine/vm/spikes/s7-memory/frames2/dmesg-1.png||stability/timing only; truth placeholder
+other|engine/vm/spikes/s7-memory/frames2/dmesg-2.png||stability/timing only; truth placeholder
+firmware|engine/vm/spikes/s7-memory/frames/vga3-firmware.png||stability/timing only; no truth source
+firmware|engine/vm/spikes/s7-memory/frames/vga4-firmware.png||stability/timing only; no truth source

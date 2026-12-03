@@ -1,0 +1,3 @@
+i[K[Din[K[D[Dinf[K[D[D[Dinfo[K[D[D[D[Dinfo [K[D[D[D[D[Dinfo v[K[D[D[D[D[D[Dinfo vg[K[D[D[D[D[D[D[Dinfo vga[K
+unknown command: 'info vga'
+(qemu) 
