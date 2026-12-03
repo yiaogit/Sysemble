@@ -220,7 +220,13 @@ impl Helper {
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
-                    let code = self.child.try_wait().ok().flatten().and_then(|s| s.code());
+                    // The helper closed its stdout; its exit follows a moment
+                    // later, so wait briefly instead of sampling once.
+                    let code = crate::exec::status_after_output_ended(
+                        &mut self.child,
+                        crate::exec::EXIT_AFTER_OUTPUT_GRACE,
+                    )
+                    .and_then(|status| status.code());
                     return Err(HelperError::Exited {
                         code,
                         reason: self.failure_reason("helper closed its stdout before ready"),

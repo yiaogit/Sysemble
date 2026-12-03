@@ -21,35 +21,49 @@ if [ -n "$exec_id" ]; then
     record="$dir/$exec_id.pgid"
 fi
 cleanup_record() { [ -n "$record" ] && rm -f "$record" 2>/dev/null; }
-trap cleanup_record EXIT
 if command -v setsid >/dev/null 2>&1; then
     setsid "$@" </dev/null &
 else
     "$@" </dev/null &
 fi
 pid=$!
+# The command has its own copy of stderr. From here on the wrapper has nothing
+# to say, and whatever a shell reports by itself (a stopped background job, a
+# command ended by a signal, its own warnings) must not land in the command's
+# stderr, so the wrapper's stderr is closed for the rest of the script.
+exec 2>/dev/null
+needs_root=0
 if [ -n "$record" ]; then
-    needs_root=0
     case "${1:-}" in
         sudo|*/sudo) [ "$(id -u)" = 0 ] || needs_root=1 ;;
     esac
-    if ( set -C; printf '%s\n%s\n' "$pid" "$needs_root" > "$record" ) 2>/dev/null; then
-        chmod 600 "$record" 2>/dev/null || true
-    else
-        record=
-    fi
 fi
+# The watchdog writes nowhere, so nothing it leaves behind (its `sleep`) keeps
+# the command's output open after the wrapper has exited.
 (
     IFS= read -r _ <&3 || true
-    kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+    kill -TERM -"$pid" || kill -TERM "$pid"
     sleep 5
-    kill -KILL -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
-) &
+    kill -KILL -"$pid" || kill -KILL "$pid"
+) >/dev/null 2>&1 &
 watchdog=$!
+# Everything that forks is done. A just-forked shell still carries its
+# parent's traps for an instant; with no fork between here and `wait`, no
+# child can ever run this cleanup and remove the record of a running command.
+# The trap is set before the record is written, so a record never exists
+# without its cleanup; the record is created by the shell itself, private
+# from the start (the command was forked earlier and keeps its own umask).
+trap cleanup_record EXIT
+if [ -n "$record" ]; then
+    umask 077
+    set -C
+    printf '%s\n%s\n' "$pid" "$needs_root" > "$record" || record=
+    set +C
+fi
 wait "$pid"
 status=$?
-kill "$watchdog" 2>/dev/null || true
-wait "$watchdog" 2>/dev/null || true
+kill "$watchdog" || true
+wait "$watchdog" || true
 exit "$status"
 "#;
 
@@ -151,5 +165,236 @@ mod record_tests {
         assert_eq!(String::from_utf8_lossy(&output.stderr), "command-error");
         assert_eq!(output.status.code(), Some(5));
         assert_eq!(output.stdout, b"");
+    }
+
+    const RECORD_DIR: &str = "/run/sysemble-exec";
+
+    /// The shells the wrapper may meet: `sh` is dash in the workspace image and
+    /// bash on macOS, and they report background jobs differently.
+    fn available_shells() -> Vec<&'static str> {
+        ["sh", "bash", "dash"]
+            .into_iter()
+            .filter(|shell| {
+                Command::new(shell)
+                    .args(["-c", "exit 0"])
+                    .status()
+                    .map(|status| status.success())
+                    .unwrap_or(false)
+            })
+            .collect()
+    }
+
+    /// A private record directory, so the record is really written and removed
+    /// without root. Its path replaces the fixed one in the wrapper text.
+    fn wrapper_with_record_dir(tag: &str) -> (String, std::path::PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("sysemble-wrapper-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("record dir");
+        let path = dir.to_str().expect("utf-8 temp dir");
+        assert!(
+            path.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)),
+            "temp dir must be safe to paste into the script unquoted: {path}"
+        );
+        assert!(WRAPPER.contains(RECORD_DIR));
+        (WRAPPER.replace(RECORD_DIR, path), dir)
+    }
+
+    struct Run {
+        stdout: String,
+        stderr: String,
+        code: Option<i32>,
+        elapsed: std::time::Duration,
+    }
+
+    /// Runs `command` under the wrapper. With `hold_stdin` the wrapper's stdin
+    /// stays open until the wrapper has exited, as it does for a live caller;
+    /// without it stdin is closed from the start, which asks for a stop.
+    fn run(shell: &str, wrapper: &str, id: &str, command: &[&str], hold_stdin: bool) -> Run {
+        use std::io::Read;
+        use std::process::Stdio;
+        let started = std::time::Instant::now();
+        let mut child = Command::new(shell)
+            .arg("-c")
+            .arg(wrapper)
+            .arg("sysemble-exec")
+            .args(command)
+            .env("SYSEMBLE_EXEC_ID", id)
+            .stdin(if hold_stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn wrapper");
+        let held = child.stdin.take();
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        child
+            .stdout
+            .take()
+            .expect("stdout")
+            .read_to_string(&mut stdout)
+            .expect("read stdout");
+        child
+            .stderr
+            .take()
+            .expect("stderr")
+            .read_to_string(&mut stderr)
+            .expect("read stderr");
+        let status = child.wait().expect("wait");
+        drop(held);
+        Run {
+            stdout,
+            stderr,
+            code: status.code(),
+            elapsed: started.elapsed(),
+        }
+    }
+
+    #[test]
+    fn stopping_the_watchdog_never_writes_to_command_stderr() {
+        // The command ends at once, so the watchdog is stopped moments after it
+        // was forked: the window in which a shell can leak its own messages.
+        // Several workers run at once because the leak depends on timing.
+        const WORKERS: usize = 8;
+        const ROUNDS: usize = 100;
+        let (wrapper, dir) = wrapper_with_record_dir("quiet");
+        let shells = available_shells();
+        assert!(!shells.is_empty(), "no shell to run the wrapper with");
+        for shell in shells {
+            std::thread::scope(|scope| {
+                for worker in 0..WORKERS {
+                    let (wrapper, dir) = (&wrapper, &dir);
+                    scope.spawn(move || {
+                        let command = ["sh", "-c", "printf command-error >&2; exit 5"];
+                        for round in 0..ROUNDS {
+                            let id = format!("quiet-{shell}-{worker}-{round}");
+                            let result = run(shell, wrapper, &id, &command, true);
+                            assert_eq!(result.stderr, "command-error", "{shell}, {id}");
+                            assert_eq!(result.code, Some(5), "{shell}, {id}");
+                            assert_eq!(result.stdout, "", "{shell}, {id}");
+                            assert!(
+                                !dir.join(format!("{id}.pgid")).exists(),
+                                "{shell}, {id}: record left behind"
+                            );
+                        }
+                    });
+                }
+            });
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn closing_stdin_stops_the_command_promptly_and_quietly() {
+        let (wrapper, dir) = wrapper_with_record_dir("stop");
+        let shells = available_shells();
+        assert!(!shells.is_empty(), "no shell to run the wrapper with");
+        for shell in shells {
+            let id = format!("stop-{shell}");
+            let result = run(shell, &wrapper, &id, &["sleep", "30"], false);
+            // 128 + SIGTERM, and not a word from the shell about the stopped
+            // command: `sleep` itself prints nothing.
+            assert_eq!(result.code, Some(143), "{shell}");
+            assert_eq!(result.stderr, "", "{shell}");
+            assert_eq!(result.stdout, "", "{shell}");
+            // Nothing the wrapper leaves behind may hold the streams open for
+            // the watchdog's five-second grace period; a healthy run takes a
+            // few milliseconds.
+            assert!(
+                result.elapsed < std::time::Duration::from_secs(4),
+                "{shell}: took {:?}, expected far less than the 5 s grace period",
+                result.elapsed
+            );
+            assert!(
+                !dir.join(format!("{id}.pgid")).exists(),
+                "{shell}: record left behind"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_command_ended_by_its_own_signal_keeps_only_its_own_stderr() {
+        let (wrapper, dir) = wrapper_with_record_dir("signal");
+        for shell in available_shells() {
+            let id = format!("signal-{shell}");
+            let command = ["sh", "-c", "printf mine >&2; kill -TERM $$"];
+            let result = run(shell, &wrapper, &id, &command, true);
+            assert_eq!(result.code, Some(143), "{shell}");
+            assert_eq!(result.stderr, "mine", "{shell}");
+            assert_eq!(result.stdout, "", "{shell}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_existing_record_is_neither_overwritten_nor_removed() {
+        let (wrapper, dir) = wrapper_with_record_dir("taken");
+        for shell in available_shells() {
+            let id = format!("taken-{shell}");
+            let record = dir.join(format!("{id}.pgid"));
+            std::fs::write(&record, "someone else\n").expect("write record");
+            let command = ["sh", "-c", "printf mine >&2; exit 3"];
+            let result = run(shell, &wrapper, &id, &command, true);
+            assert_eq!(result.code, Some(3), "{shell}");
+            assert_eq!(result.stderr, "mine", "{shell}");
+            assert_eq!(
+                std::fs::read_to_string(&record).expect("record still there"),
+                "someone else\n",
+                "{shell}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_record_is_private_and_the_command_keeps_its_own_umask() {
+        let (wrapper, dir) = wrapper_with_record_dir("private");
+        let plain = Command::new("sh")
+            .args(["-c", "umask"])
+            .output()
+            .expect("sh");
+        let expected_umask = String::from_utf8_lossy(&plain.stdout).trim().to_string();
+        for shell in available_shells() {
+            let id = format!("private-{shell}");
+            let record = dir.join(format!("{id}.pgid"));
+            // The record is written just after the command is forked, so the
+            // command waits for it (two seconds at most) before looking.
+            let script = format!(
+                "i=0; while [ ! -e {path} ] && [ $i -lt 200 ]; do i=$((i+1)); sleep 0.01; done; \
+                 ls -l {path} | cut -c1-10; umask",
+                path = record.display()
+            );
+            let result = run(shell, &wrapper, &id, &["sh", "-c", &script], true);
+            assert_eq!(result.code, Some(0), "{shell}: {}", result.stderr);
+            let mut lines = result.stdout.lines();
+            assert_eq!(lines.next(), Some("-rw-------"), "{shell}");
+            assert_eq!(lines.next(), Some(expected_umask.as_str()), "{shell}");
+            assert!(!record.exists(), "{shell}: record left behind");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_command_that_cannot_start_still_reports_why() {
+        // Closing the wrapper's own stderr must not swallow the launch error:
+        // that message comes from the command's side of the fork.
+        let (wrapper, dir) = wrapper_with_record_dir("missing");
+        for shell in available_shells() {
+            let id = format!("missing-{shell}");
+            let result = run(shell, &wrapper, &id, &["sysemble-no-such-command"], true);
+            assert_eq!(result.code, Some(127), "{shell}");
+            assert!(
+                result.stderr.contains("sysemble-no-such-command"),
+                "{shell}: {:?}",
+                result.stderr
+            );
+            assert_eq!(result.stdout, "", "{shell}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

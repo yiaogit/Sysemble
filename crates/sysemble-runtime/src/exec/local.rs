@@ -423,10 +423,12 @@ impl FreezeSession for LocalFreeze {
                     if let Some(handle) = self.stderr_thread.take() {
                         let _ = handle.join();
                     }
-                    let status = self
-                        .child
-                        .as_mut()
-                        .and_then(|child| child.try_wait().ok().flatten());
+                    let status = self.child.as_mut().and_then(|child| {
+                        crate::exec::status_after_output_ended(
+                            child,
+                            crate::exec::EXIT_AFTER_OUTPUT_GRACE,
+                        )
+                    });
                     let stderr = crate::exec::stderr_tail(
                         &self.stderr.lock().unwrap_or_else(|p| p.into_inner()),
                     );

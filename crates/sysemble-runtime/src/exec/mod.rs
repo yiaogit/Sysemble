@@ -249,6 +249,33 @@ pub fn split_steps(script: &str) -> Result<Vec<Step>, String> {
     Ok(steps)
 }
 
+/// How long [`status_after_output_ended`] waits for a child to exit.
+pub(crate) const EXIT_AFTER_OUTPUT_GRACE: Duration = Duration::from_secs(2);
+
+/// The exit status of a child whose output has just ended.
+///
+/// End of output and process exit are two events. A process can close its
+/// streams, or leave them to something that exits first, a moment before it
+/// exits itself; sampling the status once at end of output then finds nothing.
+/// This waits a short, bounded time for the exit so the status is known. It
+/// returns `None` if the child is still running when the grace is over, or if
+/// the system cannot report its status.
+pub(crate) fn status_after_output_ended(
+    child: &mut std::process::Child,
+    grace: Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// Last at most 512 bytes of a freeze tool's stderr, lossy UTF-8.
 pub fn stderr_tail(bytes: &[u8]) -> String {
     let start = bytes.len().saturating_sub(512);
@@ -277,6 +304,44 @@ pub fn shared<E: Executor>(executor: E) -> Arc<dyn Executor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_is_known_when_output_ends_before_the_process_does() {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+        // Streams are closed first; the exit comes 300 ms later.
+        let mut child = Command::new("sh")
+            .args(["-c", "exec >&- 2>&-; sleep 0.3; exit 7"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        let mut sink = Vec::new();
+        child.stdout.take().unwrap().read_to_end(&mut sink).unwrap();
+        child.stderr.take().unwrap().read_to_end(&mut sink).unwrap();
+        // A single sample at this point is what used to report "unknown".
+        let status = status_after_output_ended(&mut child, EXIT_AFTER_OUTPUT_GRACE);
+        assert_eq!(status.and_then(|status| status.code()), Some(7));
+    }
+
+    #[test]
+    fn status_is_unknown_only_after_the_grace_for_a_process_that_stays() {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("sleep");
+        let started = std::time::Instant::now();
+        let status = status_after_output_ended(&mut child, Duration::from_millis(200));
+        assert!(status.is_none());
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        child.kill().ok();
+        child.wait().ok();
+    }
 
     #[test]
     fn splits_steps_and_skips_empty_setup() {
