@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 444" width="960" height="444" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+<title id="t">谁在控制，以及发生过什么的记录</title>
+<desc id="d">一台工位要么由 agent 控制，要么由你控制。接管和交还只能在 App 里做，agent 两样都做不了。你控制期间，已经在跑的命令会跑完，agent 仍可以查看状态，它新发起的改动会以 SYSEMBLE_USER_IN_CONTROL 被拒绝。除只读请求外，每个请求在记录里占一行，每一行都带着上一行的摘要。</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" fill="none" stroke="#2050c0" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect x="0.5" y="0.5" width="959" height="443" rx="16" fill="#f6f7f9" stroke="#e3e6ea"/>
+<rect x="40" y="40" width="360" height="176" rx="12" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="64" y="76" font-size="17" fill="#1b1f24" font-weight="600">agent 在控制</text>
+<path d="M66 105.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="110" font-size="15" fill="#1b1f24">执行命令和任务</text>
+<path d="M66 131.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="136" font-size="15" fill="#1b1f24">打检查点、恢复</text>
+<path d="M66 157.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="162" font-size="15" fill="#1b1f24">启动和停止工位</text>
+<rect x="560" y="40" width="360" height="176" rx="12" fill="#ffffff" stroke="#2050c0" stroke-width="1.75"/>
+<text x="584" y="76" font-size="17" fill="#2050c0" font-weight="600">你在控制</text>
+<path d="M586 105.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="608" y="110" font-size="15" fill="#1b1f24">已经在跑的命令会跑完</text>
+<path d="M586 131.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="608" y="136" font-size="15" fill="#1b1f24">agent 仍可以查看状态</text>
+<path d="M587 153l8 8M595 153l-8 8" fill="none" stroke="#c0362c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="608" y="162" font-size="15" fill="#1b1f24">agent 新发起的改动被拒绝</text>
+<text x="608" y="186" font-size="14" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">SYSEMBLE_USER_IN_CONTROL</tspan></text>
+<text x="480" y="98" font-size="15" fill="#2050c0" font-weight="600" text-anchor="middle">接管</text>
+<path d="M412 110L548 110" fill="none" stroke="#2050c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="480" y="144" font-size="15" fill="#2050c0" font-weight="600" text-anchor="middle">交还</text>
+<path d="M548 156L412 156" fill="none" stroke="#2050c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="480" y="186" font-size="13.5" fill="#5c6570" text-anchor="middle">只能在 App 里操作</text>
+<text x="40" y="264" font-size="16" fill="#1b1f24" font-weight="600">除只读请求外，每个请求在记录里占一行</text>
+<rect x="40" y="282" width="260" height="72" rx="10" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="58" y="310" font-size="15.5" fill="#1b1f24"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.26">agent · env.exec</tspan></text>
+<text x="58" y="336" font-size="14" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">prev 9f2c…</tspan></text>
+<text x="282" y="336" font-size="14" fill="#2050c0" text-anchor="end"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">hash 41ab…</tspan></text>
+<rect x="350" y="282" width="260" height="72" rx="10" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="368" y="310" font-size="15.5" fill="#1b1f24"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.26">agent · env.checkpoint</tspan></text>
+<text x="368" y="336" font-size="14" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">prev 41ab…</tspan></text>
+<text x="592" y="336" font-size="14" fill="#2050c0" text-anchor="end"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">hash c07e…</tspan></text>
+<path d="M304 331L346 331" fill="none" stroke="#2050c0" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<rect x="660" y="282" width="260" height="72" rx="10" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="678" y="310" font-size="15.5" fill="#1b1f24"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.26">user · env.takeover</tspan></text>
+<text x="678" y="336" font-size="14" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">prev c07e…</tspan></text>
+<text x="902" y="336" font-size="14" fill="#2050c0" text-anchor="end"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">hash 5d19…</tspan></text>
+<path d="M614 331L656 331" fill="none" stroke="#2050c0" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="40" y="388" font-size="14.5" fill="#5c6570">每一行都带着上一行的摘要，所以被改动或删掉的行和下一行接不上。</text>
+<text x="40" y="410" font-size="14.5" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.34">sysemble history verify</tspan> 会报出来。记录被截短、或者从某一行起一直重写到末尾，它发现不了。</text>
+</svg>

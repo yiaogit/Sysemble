@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+<title id="t">Sysemble 的各个部件</title>
+<desc id="d">agent 调用的 sysemble 命令和你用的桌面 App 连到同一个运行时，运行时装在 App 进程里。运行时为每台虚拟机启动一个辅助进程。工位是一台 Linux 虚拟机，agent 在里面有 root 权限。封闭检验机是一台 agent 进不去的机器，现在用来算 env diff；用它对 agent 造出的系统下判定还在计划中。</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" fill="none" stroke="#a3acb6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect x="0.5" y="0.5" width="959" height="659" rx="16" fill="#15181c" stroke="#2c323a"/>
+<rect x="40" y="40" width="400" height="84" rx="12" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="64" y="76" font-size="18" fill="#e8eaed" font-weight="600">AI agent</text>
+<text x="64" y="102" font-size="15" fill="#a3acb6">调用 <tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.8">sysemble</tspan> 命令</text>
+<rect x="520" y="40" width="400" height="84" rx="12" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="544" y="76" font-size="18" fill="#e8eaed" font-weight="600">你</text>
+<text x="544" y="102" font-size="15" fill="#a3acb6">桌面 App 与菜单栏</text>
+<path d="M240 124L240 194" fill="none" stroke="#a3acb6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="256" y="156" font-size="14" fill="#a3acb6">本机套接字</text>
+<text x="256" y="174" font-size="14" fill="#7b8591">只接受同一用户</text>
+<path d="M720 124L720 194" fill="none" stroke="#a3acb6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="736" y="164" font-size="14" fill="#a3acb6">在 App 进程内</text>
+<rect x="40" y="196" width="880" height="140" rx="12" fill="#1a2540" stroke="#36508c" stroke-width="1.25"/>
+<text x="64" y="232" font-size="18" fill="#8fb0ff" font-weight="600">运行时</text>
+<text x="64" y="256" font-size="15" fill="#a3acb6">装在桌面 App 的进程里</text>
+<rect x="64" y="280" width="58" height="34" rx="17" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="93.0" y="302" font-size="15" fill="#e8eaed" text-anchor="middle">工位</text>
+<rect x="134" y="280" width="58" height="34" rx="17" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="163.0" y="302" font-size="15" fill="#e8eaed" text-anchor="middle">任务</text>
+<rect x="204" y="280" width="73" height="34" rx="17" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="240.5" y="302" font-size="15" fill="#e8eaed" text-anchor="middle">控制权</text>
+<rect x="289" y="280" width="88" height="34" rx="17" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="333.0" y="302" font-size="15" fill="#e8eaed" text-anchor="middle">操作记录</text>
+<rect x="389" y="280" width="58" height="34" rx="17" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="418.0" y="302" font-size="15" fill="#e8eaed" text-anchor="middle">预算</text>
+<rect x="459" y="280" width="58" height="34" rx="17" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="488.0" y="302" font-size="15" fill="#e8eaed" text-anchor="middle">回收</text>
+<path d="M240 336L240 414" fill="none" stroke="#a3acb6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="256" y="370" font-size="14" fill="#a3acb6">辅助进程 <tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">sysemble-vm</tspan></text>
+<text x="256" y="388" font-size="14" fill="#7b8591">每台虚拟机一个</text>
+<path d="M720 336L720 414" fill="none" stroke="#a3acb6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<rect x="40" y="416" width="400" height="204" rx="12" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="64" y="452" font-size="18" fill="#e8eaed" font-weight="600">工位</text>
+<text x="64" y="476" font-size="15" fill="#a3acb6">一台 Linux 虚拟机</text>
+<circle cx="70" cy="503" r="3" fill="#8fb0ff"/>
+<text x="86" y="508" font-size="15" fill="#e8eaed">agent 有 root 权限</text>
+<circle cx="70" cy="529" r="3" fill="#8fb0ff"/>
+<text x="86" y="534" font-size="15" fill="#e8eaed">你的仓库挂载在 <tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.8">/work</tspan></text>
+<circle cx="70" cy="555" r="3" fill="#8fb0ff"/>
+<text x="86" y="560" font-size="15" fill="#e8eaed">命令经 SSH 执行</text>
+<circle cx="70" cy="581" r="3" fill="#8fb0ff"/>
+<text x="86" y="586" font-size="15" fill="#e8eaed">磁盘可以存档和回退</text>
+<rect x="520" y="416" width="400" height="204" rx="12" fill="#1d2126" stroke="#39414c" stroke-width="1.25"/>
+<text x="544" y="452" font-size="18" fill="#e8eaed" font-weight="600">封闭检验机</text>
+<text x="544" y="476" font-size="15" fill="#a3acb6">为一次任务创建，用完即销毁</text>
+<circle cx="550" cy="503" r="3" fill="#8fb0ff"/>
+<text x="566" y="508" font-size="15" fill="#e8eaed">agent 进不去</text>
+<circle cx="550" cy="529" r="3" fill="#8fb0ff"/>
+<text x="566" y="534" font-size="15" fill="#e8eaed">不挂载仓库</text>
+<circle cx="550" cy="555" r="3" fill="#8fb0ff"/>
+<text x="566" y="560" font-size="15" fill="#e8eaed">现在用来算 <tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.8">env diff</tspan></text>
+<rect x="544" y="576" width="62" height="26" rx="13" fill="#15181c" stroke="#7b8591" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="575.0" y="593.5" font-size="13.5" fill="#a3acb6" font-weight="600" text-anchor="middle">计划中</text>
+<text x="616" y="594" font-size="15" fill="#a3acb6">对 agent 造出的系统下判定</text>
+</svg>

@@ -10,6 +10,15 @@ Un banco de trabajo Linux para agentes de IA: máquinas virtuales reales que un 
 
 Un agente puede diseñar y construir un sistema Linux por su cuenta. Lo que le falta es un lugar seguro donde hacerlo: una máquina que pueda romper y rebobinar, una forma de arrancar lo que ha construido y ver el resultado, y un registro de lo ocurrido. Sysemble pretende ofrecer exactamente eso y dejar la arquitectura en manos del agente.
 
+## Cómo encajan las piezas
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture.es.dark.svg">
+  <img src="docs/assets/readme/architecture.es.light.svg" alt="Diagrama: el comando sysemble del agente y tu aplicación de escritorio llegan a un mismo entorno de ejecución alojado en la aplicación; el entorno arranca un proceso auxiliar por máquina virtual; el puesto de trabajo es una máquina virtual Linux; una máquina cerrada calcula env diff y los veredictos desde ella están previstos.">
+</picture>
+
+El comando `sysemble` del agente y tu aplicación de escritorio llegan al mismo entorno de ejecución, de modo que ambos ven los mismos puestos, tareas y registro. Cada máquina virtual la sostiene su propio proceso auxiliar. Una máquina cerrada, en la que el agente no puede entrar, ya calcula `env diff`; usarla para emitir veredictos sobre lo que construye el agente está previsto, no construido.
+
 ## Qué funciona hoy
 
 ### Puestos de trabajo para agentes
@@ -23,18 +32,25 @@ Un puesto de trabajo es una máquina virtual Linux que el agente maneja con el c
 | Arrancar un puesto con un repositorio montado en `/work` | `sysemble env up` |
 | Ejecutar un comando, o un script paso a paso | `sysemble env exec`, `sysemble env run` |
 | Guardar un punto de control, volver a uno o volver al inicio | `sysemble env checkpoint`, `env restore`, `env reset` |
-| Ver qué cambió entre dos puntos de control | `sysemble env diff` |
+| Ver qué cambió desde un punto de control | `sysemble env diff` |
 | Seguir y cancelar tareas en segundo plano | `sysemble job status`, `job logs`, `job wait`, `job cancel` |
-| Consultar el registro de cada operación y comprobar que está íntegro | `sysemble history`, `sysemble history verify` |
+| Consultar el registro de cada petición, salvo las de solo lectura, y comprobar que su cadena no está rota | `sysemble history`, `sysemble history verify` |
 | Detener, eliminar y limpiar | `sysemble env down`, `env rm`, `env finish`, `sysemble gc` |
 
 Medido en un Mac con Apple silicon ([registro de aceptación](docs/acceptance/M1.md)):
 
 | Arrancar un puesto | Comando corto (mediana) | Punto de control (mediana) | Restaurar | Detener |
 | --- | --- | --- | --- | --- |
-| unos 7,8 s | unos 18 ms | unos 260 ms | unos 7 s | unos 0,8 s |
+| unos 7,8 s | unos 18 ms | unos 0,26–0,4 s | unos 7 s | unos 0,8 s |
 
 El número de puestos en ejecución y su memoria están limitados por un presupuesto; una petición que lo supera se rechaza con `SYSEMBLE_BUDGET_EXCEEDED` en lugar de admitirse a la fuerza.
+
+Un punto de control es un clon del disco del puesto (con copia en escritura en APFS), tomado mientras el sistema de archivos está congelado y la máquina queda en pausa un instante.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/checkpoints.es.dark.svg">
+  <img src="docs/assets/readme/checkpoints.es.light.svg" alt="Diagrama: el disco de un puesto a lo largo del tiempo, con dos puntos de control, un fallo y una restauración; y los pasos para guardar un punto de control: congelar el sistema de archivos, pausar la máquina, clonar el disco.">
+</picture>
 
 Evidencias: [tools/e2e/runtime_real.sh](tools/e2e/runtime_real.sh) (batería de extremo a extremo sobre una máquina virtual real, ejecutada por el hook previo al push en una máquina con Apple silicon), [crates/sysemble-runtime/tests/](crates/sysemble-runtime/tests/), [docs/acceptance/M1.md](docs/acceptance/M1.md).
 
@@ -44,9 +60,14 @@ Una aplicación de escritorio aloja el entorno de ejecución y muestra lo que re
 
 - **Pendiente** va primero: una tarea fallida, un puesto con un problema, un puesto que tienes tomado.
 - Al **tomar el control** de un puesto, los cambios nuevos del agente se rechazan hasta que lo **devuelvas**; los comandos que ya estaban en marcha terminan.
-- **Historial** muestra lo que hicisteis el agente y tú, una frase por operación.
+- **Historial** muestra lo que hicisteis el agente y tú, una frase por petición registrada.
 - Un menú en la barra de menús ofrece las mismas acciones de tomar y devolver el control sin abrir la ventana.
 - En chino y en inglés, con tema claro y oscuro, siguiendo al sistema. La interfaz aún no está en español.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/control.es.dark.svg">
+  <img src="docs/assets/readme/control.es.light.svg" alt="Diagrama: un puesto lo controla el agente o lo controlas tú, y tomar el control y devolverlo solo se hace desde la aplicación; cada petición, salvo las de solo lectura, es una línea de un registro cuyas líneas se encadenan por su resumen.">
+</picture>
 
 Evidencias: [docs/design/0007-app-interface.md](docs/design/0007-app-interface.md), [docs/acceptance/A-interface.md](docs/acceptance/A-interface.md). La lista de comprobación manual está en [docs/acceptance/M1.md](docs/acceptance/M1.md) §9.
 
@@ -83,6 +104,7 @@ Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/
 - **La especificación dice más de lo que hace el constructor.** El constructor respeta la base (solo `debian`), la lista de paquetes, el nombre de host tomado de `meta.name` y el formato de salida. Usuarios, configuración regional, servicios, parámetros del kernel, ajustes de seguridad y otros campos todavía no se aplican. La arquitectura del resultado es la de la máquina que ejecuta el constructor (x86_64 en la CI).
 - **La compilación de referencia aún necesita el árbol de fuentes.** La aplicación incluye su propio entorno de ejecución, imagen, herramienta de línea de comandos y componente auxiliar, pero la compilación de referencia recurre a `builders/` en el repositorio.
 - **Grupo de los archivos en `/work`.** En macOS, un archivo creado en el puesto vuelve al anfitrión con el usuario del anfitrión como propietario y con el grupo de la carpeta del repositorio.
+- **Lo que la comprobación del registro no ve.** `sysemble history verify` encuentra una línea alterada o eliminada cuando las posteriores no se han tocado. No detecta un registro recortado ni uno reescrito desde cierta línea hasta el final (lo que incluye reescribir solo la última). Las peticiones de solo lectura no se registran.
 - **`env diff` y marcas de tiempo idénticas.** Una reescritura con el mismo tamaño y la misma hora de modificación se detecta igualmente por la hora de cambio. Solo si esa tampoco varía la comparación por defecto la pasa por alto; en ese caso usa `env diff --full`.
 
 ## Planificado

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 444" width="960" height="444" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<title id="t">Quién tiene el control y el registro de lo ocurrido</title>
+<desc id="d">Un puesto lo controla el agente o lo controlas tú. Tomar el control y devolverlo solo se hace desde la aplicación; el agente no puede hacer ninguna de las dos cosas. Mientras lo tienes tú, los comandos en marcha terminan, el agente aún puede leer el estado y sus cambios nuevos se rechazan con SYSEMBLE_USER_IN_CONTROL. Cada petición, salvo las de solo lectura, es una línea en un registro; cada línea lleva el resumen de la anterior.</desc>
+<defs><marker id="a0" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" fill="none" stroke="#2050c0" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect x="0.5" y="0.5" width="959" height="443" rx="16" fill="#f6f7f9" stroke="#e3e6ea"/>
+<rect x="40" y="40" width="360" height="176" rx="12" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="64" y="76" font-size="17" fill="#1b1f24" font-weight="600">El agente tiene el control</text>
+<path d="M66 105.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="110" font-size="15" fill="#1b1f24">ejecuta comandos y tareas</text>
+<path d="M66 131.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="136" font-size="15" fill="#1b1f24">guarda y restaura puntos de control</text>
+<path d="M66 157.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="162" font-size="15" fill="#1b1f24">arranca y detiene puestos</text>
+<rect x="560" y="40" width="360" height="176" rx="12" fill="#ffffff" stroke="#2050c0" stroke-width="1.75"/>
+<text x="584" y="76" font-size="17" fill="#2050c0" font-weight="600">Tú tienes el control</text>
+<path d="M586 105.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="608" y="110" font-size="15" fill="#1b1f24">los comandos en marcha terminan</text>
+<path d="M586 131.5l3.5 3.5l6.5 -7.5" fill="none" stroke="#1a7f4b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="608" y="136" font-size="15" fill="#1b1f24">el agente aún puede leer el estado</text>
+<path d="M587 153l8 8M595 153l-8 8" fill="none" stroke="#c0362c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="608" y="162" font-size="15" fill="#1b1f24">sus cambios nuevos se rechazan</text>
+<text x="608" y="186" font-size="14" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">SYSEMBLE_USER_IN_CONTROL</tspan></text>
+<text x="480" y="98" font-size="15" fill="#2050c0" font-weight="600" text-anchor="middle">Tomar el control</text>
+<path d="M412 110L548 110" fill="none" stroke="#2050c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="480" y="144" font-size="15" fill="#2050c0" font-weight="600" text-anchor="middle">Devolver</text>
+<path d="M548 156L412 156" fill="none" stroke="#2050c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="480" y="186" font-size="13.5" fill="#5c6570" text-anchor="middle">solo desde la app</text>
+<text x="40" y="264" font-size="16" fill="#1b1f24" font-weight="600">Cada petición, salvo las de solo lectura, es una línea en el registro</text>
+<rect x="40" y="282" width="260" height="72" rx="10" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="58" y="310" font-size="15.5" fill="#1b1f24"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.26">agent · env.exec</tspan></text>
+<text x="58" y="336" font-size="14" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">prev 9f2c…</tspan></text>
+<text x="282" y="336" font-size="14" fill="#2050c0" text-anchor="end"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">hash 41ab…</tspan></text>
+<rect x="350" y="282" width="260" height="72" rx="10" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="368" y="310" font-size="15.5" fill="#1b1f24"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.26">agent · env.checkpoint</tspan></text>
+<text x="368" y="336" font-size="14" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">prev 41ab…</tspan></text>
+<text x="592" y="336" font-size="14" fill="#2050c0" text-anchor="end"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">hash c07e…</tspan></text>
+<path d="M304 331L346 331" fill="none" stroke="#2050c0" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<rect x="660" y="282" width="260" height="72" rx="10" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="678" y="310" font-size="15.5" fill="#1b1f24"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.26">user · env.takeover</tspan></text>
+<text x="678" y="336" font-size="14" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">prev c07e…</tspan></text>
+<text x="902" y="336" font-size="14" fill="#2050c0" text-anchor="end"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">hash 5d19…</tspan></text>
+<path d="M614 331L656 331" fill="none" stroke="#2050c0" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<text x="40" y="388" font-size="14.5" fill="#5c6570">Cada línea lleva el hash de la anterior, así que una línea alterada o eliminada deja de encajar con la siguiente.</text>
+<text x="40" y="410" font-size="14.5" fill="#5c6570"><tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.34">sysemble history verify</tspan> lo señala. No detecta un registro recortado ni uno reescrito desde cierta línea hasta el final.</text>
+</svg>

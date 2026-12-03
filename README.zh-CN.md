@@ -10,6 +10,15 @@
 
 agent 自己就能设计和构筑一套 Linux 系统。它缺的是一个放心干活的地方：一台弄坏了可以倒回去的机器，一种把造出来的东西启动起来看结果的办法，以及一份发生过什么的记录。Sysemble 要提供的正是这些，架构留给 agent。
 
+## 各部件怎么配合
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture.zh.dark.svg">
+  <img src="docs/assets/readme/architecture.zh.light.svg" alt="示意图：agent 调用的 sysemble 命令和你用的桌面 App 连到同一个装在 App 进程里的运行时；运行时为每台虚拟机启动一个辅助进程；工位是一台 Linux 虚拟机；封闭检验机现在用来算 env diff，用它下判定还在计划中。">
+</picture>
+
+agent 调用的 `sysemble` 命令和你用的桌面 App 连到同一个运行时，所以两边看到的是同一批工位、任务和记录。每台虚拟机由一个独立的辅助进程持有。封闭检验机是一台 agent 进不去的机器，现在已经用来算 `env diff`；用它对 agent 造出的系统下判定还在计划中，尚未实现。
+
 ## 现在能做什么
 
 ### 给 agent 的工位
@@ -23,18 +32,25 @@ agent 自己就能设计和构筑一套 Linux 系统。它缺的是一个放心�
 | 启动一台工位，仓库挂载在 `/work` | `sysemble env up` |
 | 执行一条命令，或按步执行一段脚本 | `sysemble env exec`、`sysemble env run` |
 | 打检查点、回到某个检查点、回到最初 | `sysemble env checkpoint`、`env restore`、`env reset` |
-| 查看两个检查点之间改了什么 | `sysemble env diff` |
+| 查看自某个检查点以来改了什么 | `sysemble env diff` |
 | 跟踪和取消后台任务 | `sysemble job status`、`job logs`、`job wait`、`job cancel` |
-| 查阅每一次操作的记录，并核对记录是否完整 | `sysemble history`、`sysemble history verify` |
+| 查阅除只读请求外每个请求的记录，并核对这条链有没有断 | `sysemble history`、`sysemble history verify` |
 | 停止、删除、清理 | `sysemble env down`、`env rm`、`env finish`、`sysemble gc` |
 
 在一台 Apple 芯片的 Mac 上实测（[验收记录](docs/acceptance/M1.md)）：
 
 | 启动工位 | 短命令（中位） | 检查点（中位） | 恢复 | 停止 |
 | --- | --- | --- | --- | --- |
-| 约 7.8 秒 | 约 18 毫秒 | 约 260 毫秒 | 约 7 秒 | 约 0.8 秒 |
+| 约 7.8 秒 | 约 18 毫秒 | 约 0.26–0.4 秒 | 约 7 秒 | 约 0.8 秒 |
 
 同时运行的工位数量和内存受预算限制；超出预算的请求会以 `SYSEMBLE_BUDGET_EXCEEDED` 被拒绝，不会硬塞进去。
+
+检查点是工位磁盘的克隆（在 APFS 上是写时复制），在文件系统冻结、虚拟机短暂暂停的时候完成。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/checkpoints.zh.dark.svg">
+  <img src="docs/assets/readme/checkpoints.zh.light.svg" alt="示意图：一台工位的磁盘随时间的变化，含两个检查点、一次故障和一次恢复；以及打检查点的步骤：冻结文件系统、暂停虚拟机、克隆磁盘。">
+</picture>
 
 证据：[tools/e2e/runtime_real.sh](tools/e2e/runtime_real.sh)（真机端到端套件，由推送前的钩子在 Apple 芯片机器上运行）、[crates/sysemble-runtime/tests/](crates/sysemble-runtime/tests/)、[docs/acceptance/M1.md](docs/acceptance/M1.md)。
 
@@ -44,9 +60,14 @@ agent 自己就能设计和构筑一套 Linux 系统。它缺的是一个放心�
 
 - **待处理**排第一：失败的任务、出了问题的工位、你正在控制的工位。
 - **接管**一台工位之后，agent 新发起的改动会被拒绝，直到你**交还**；已经在运行的命令会继续跑完。
-- **记录**列出 agent 和你做过什么，一次操作一句话。
+- **记录**列出 agent 和你做过什么，一条记录一句话。
 - 菜单栏菜单提供同样的接管与交还，不必打开窗口。
 - 中文与英文、浅色与深色，都跟随系统。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/control.zh.dark.svg">
+  <img src="docs/assets/readme/control.zh.light.svg" alt="示意图：一台工位由 agent 或由你控制，接管和交还只能在 App 里做；除只读请求外，每个请求在记录里占一行，各行用摘要串成链。">
+</picture>
 
 证据：[docs/design/0007-app-interface.md](docs/design/0007-app-interface.md)、[docs/acceptance/A-interface.md](docs/acceptance/A-interface.md)。需要亲手核对的清单在 [docs/acceptance/M1.md](docs/acceptance/M1.md) §9。
 
@@ -83,6 +104,7 @@ bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble
 - **规格写的比构建器做的多。** 构建器落实的只有基础系统（只接受 `debian`）、软件包列表、取自 `meta.name` 的主机名和输出格式。用户、区域设置、服务、内核参数、安全设置等字段目前还不生效。产物的架构跟随运行构建器的机器（CI 上是 x86_64）。
 - **参考构建仍依赖源码树。** App 自带运行时、镜像、命令行工具和助手，但参考构建会回退到仓库里的 `builders/`。
 - **`/work` 上文件的属组。** 在 macOS 上，工位里新建的文件回到宿主后，属主是宿主用户，属组等于仓库目录的属组。
+- **记录校验看不到的情况。** 后面的行没被动过时，`sysemble history verify` 能找出被改动或删掉的行。记录被截短、或者从某一行起一直重写到末尾（包括只重写最后一行），它发现不了。只读请求不进记录。
 - **`env diff` 与相同的时间戳。** 大小和修改时间都相同的改写，仍能通过变更时间发现；只有变更时间也没变时默认比较才会漏掉，这时用 `env diff --full`。
 
 ## 计划中
