@@ -178,7 +178,7 @@ S11 的实测（2026-12-01，`docs/experiments/2026-12-01-s11-tauri-runtime-host
 | `SYSEMBLE_VERSION_MISMATCH` | 命令行与 App 版本不配 | 否 | 73 |
 | `SYSEMBLE_INTEGRITY` | 镜像、检查点或证据的摘要对不上 | 否 | 74 |
 | `SYSEMBLE_BUSY` | 对象正在做别的事 | 是 | 75 |
-| `SYSEMBLE_PROTECTED` | 试图改动受保护的对象 | 否 | 76 |
+| `SYSEMBLE_PROTECTED` | 对象受保护，不能这样改动或使用 | 否 | 76 |
 | `SYSEMBLE_INTERNAL` | 工具自己的错误 | 否 | 79 |
 
 `env exec` 和 `target exec` 成功送达时，退出码是远端命令的退出码。0 到 63 留给远端。
