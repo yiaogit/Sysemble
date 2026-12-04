@@ -292,6 +292,10 @@ pub struct Supervisor {
     pending_ups: std::sync::Mutex<BTreeMap<String, String>>,
     /// Workspaces with a `target.*` call in progress (one at a time each).
     target_calls: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Workspaces whose delivered tool has been checked since they last
+    /// started: `target.*` calls come often, and checking it again each time
+    /// would cost two more round trips into the workspace per call.
+    target_tool_ready: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -369,6 +373,7 @@ impl Supervisor {
             ownership_lock: std::sync::Mutex::new(()),
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             config,
         }))
     }

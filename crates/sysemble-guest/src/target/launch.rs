@@ -524,12 +524,22 @@ pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Em
         } else {
             argv.push("-display".to_string());
             argv.push("none".to_string());
+            // A plain framebuffer that the firmware hands over to the kernel.
+            // Not virtio-gpu: seen with a real system, its picture ends when
+            // the kernel starts unless that kernel has a driver for it, and
+            // the kernels of cloud images do not.
             argv.push("-device".to_string());
-            argv.push("virtio-gpu-pci".to_string());
+            argv.push("ramfb".to_string());
             argv.push("-device".to_string());
             argv.push("qemu-xhci".to_string());
             argv.push("-device".to_string());
             argv.push("usb-kbd".to_string());
+            // Two keyboards. The firmware reads the USB one; a kernel may
+            // have a driver for only one of the two (seen with a real
+            // system: a cloud image's kernel had none for USB). Keys go to
+            // the one whose driver came up last.
+            argv.push("-device".to_string());
+            argv.push("virtio-keyboard-pci".to_string());
         }
     } else {
         argv.push("-display".to_string());

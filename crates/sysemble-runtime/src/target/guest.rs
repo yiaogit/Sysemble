@@ -119,7 +119,20 @@ impl GuestDriver {
                     ),
                 ),
             })?;
-        wire::read_answer(output.exit_code, &output.stdout)
+        wire::read_answer(output.exit_code, &output.stdout).map_err(|mut error| {
+            // A tool that printed nothing was most likely never started (not
+            // there, not executable, refused by `sudo`); say so, with the one
+            // fact there is, rather than only "not one line".
+            if error.kind == DriverErrorKind::Malformed
+                && output.stdout.iter().all(u8::is_ascii_whitespace)
+            {
+                error.message = format!(
+                    "the target driver printed nothing and ended with exit code {}; it may not have been started at all",
+                    output.exit_code
+                );
+            }
+            error
+        })
     }
 
     fn started(&self, instance: &Instance, extra: &[String]) -> Result<UpReport, DriverError> {
@@ -484,9 +497,27 @@ mod tests {
                 })
             }),
         );
-        assert_eq!(
-            odd.status(&id()).unwrap_err().kind,
-            DriverErrorKind::Malformed
+        let error = odd.status(&id()).unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Malformed);
+        assert!(!error.message.contains("Welcome"), "{}", error.message);
+        // Not started at all (not executable, refused by `sudo`): nothing on
+        // standard output, and an exit code that is the only clue there is.
+        let (unstarted, _) = scripted(
+            &home,
+            Box::new(|_, _| {
+                Ok(CapturedOutput {
+                    exit_code: 126,
+                    stdout: Vec::new(),
+                })
+            }),
+        );
+        let error = unstarted.status(&id()).unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Malformed);
+        assert!(error.message.contains("exit code 126"), "{}", error.message);
+        assert!(
+            error.message.contains("not have been started"),
+            "{}",
+            error.message
         );
     }
 

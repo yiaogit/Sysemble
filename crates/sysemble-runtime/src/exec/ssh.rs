@@ -246,14 +246,38 @@ fn terminate_remote_exec(access: &WorkspaceAccess, exec_id: &str) {
     }
 }
 
+/// Put `source` in place as the root-only executable `tool`, as a shell
+/// fragment. The copy is made beside the destination and then renamed over
+/// it: a tool that is running at that moment (the watcher of a target runs
+/// for as long as the target does) cannot be written to — `cp` onto it fails
+/// with "Text file busy" — but it can be replaced, and whoever is running the
+/// old one keeps it.
+pub fn replace_tool_fragment(source: &str, tool: &str) -> String {
+    let source = shell_quote(source);
+    let fresh = shell_quote(&format!("{tool}.new"));
+    let tool = shell_quote(tool);
+    // A copy that could not be finished is not left lying beside the tool.
+    format!(
+        "{{ sudo cp {source} {fresh} && sudo chmod 0700 {fresh} && sudo mv -f {fresh} {tool}; }} || {{ sudo rm -f {fresh}; false; }}"
+    )
+}
+
 /// K16: install a delivered guest tool on an executable tmpfs. This is a
 /// standalone shell fragment so the runner/validation machine can reuse the
 /// exact same sequence.
 pub fn guest_tool_install_script(name: &str, guest_path: &str) -> String {
-    let quoted_name = shell_quote(name);
+    let quoted_tool = shell_quote(guest_path);
+    let replace = replace_tool_fragment(&format!("/run/sysemble/tools/{name}"), guest_path);
+    format!(
+        "set -e; if ! mountpoint -q /run/sysemble-tools 2>/dev/null; then          sudo mkdir -p /run/sysemble-tools &&          sudo mount -t tmpfs -o size=16m,mode=0755 tmpfs /run/sysemble-tools; fi;          sudo install -d -m 1733 -o root -g root /run/sysemble-exec;          {replace};          sudo {quoted_tool} --version >/dev/null"
+    )
+}
+
+/// Check that a tool already in place runs, without touching it.
+pub fn guest_tool_verify_script(guest_path: &str) -> String {
     let quoted_tool = shell_quote(guest_path);
     format!(
-        "set -e; if ! mountpoint -q /run/sysemble-tools 2>/dev/null; then          sudo mkdir -p /run/sysemble-tools &&          sudo mount -t tmpfs -o size=16m,mode=0755 tmpfs /run/sysemble-tools; fi;          sudo install -d -m 1733 -o root -g root /run/sysemble-exec;          sudo cp /run/sysemble/tools/{quoted_name} {quoted_tool};          sudo chmod 0700 {quoted_tool};          sudo {quoted_tool} --version >/dev/null"
+        "set -e; sudo install -d -m 1733 -o root -g root /run/sysemble-exec;          sudo {quoted_tool} --version >/dev/null"
     )
 }
 
@@ -586,23 +610,25 @@ impl Executor for SshExecutor {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("sysemble-guest");
+        // As root: the tool is readable by root only, so without it the
+        // digest could never be read and the tool was copied again on every
+        // call.
         let remote = format!(
-            "sha256sum {} 2>/dev/null | awk '{{print $1}}'",
+            "sudo sha256sum {} 2>/dev/null | awk '{{print $1}}'",
             shell_quote(guest_path)
         );
         let captured = self.run_remote(access, &remote)?;
         let remote_digest = String::from_utf8_lossy(&captured.stdout).trim().to_string();
         if captured.exit_code == 0 && remote_digest == digest {
-            // Still ensure /run/sysemble-tools is executable and the tool runs.
-            let remote = guest_tool_install_script(name, guest_path);
+            // The same tool is there already: only make sure it runs. It is
+            // not copied again — it may be running right now. If it does not
+            // run (its mode was changed, say), it is replaced below like a
+            // tool that differs: replacing never writes onto the old file.
+            let remote = guest_tool_verify_script(guest_path);
             let captured = self.run_remote(access, &remote)?;
-            if captured.exit_code != 0 {
-                return Err(ExecError::Failed(format!(
-                    "guest tool verification failed: {}",
-                    String::from_utf8_lossy(&captured.stderr).trim()
-                )));
+            if captured.exit_code == 0 {
+                return Ok(false);
             }
-            return Ok(false);
         }
         let tool_dir = access.control_dir.join("tools");
         fs::create_dir_all(&tool_dir).map_err(|error| ExecError::Failed(error.to_string()))?;

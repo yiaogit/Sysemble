@@ -209,6 +209,103 @@ fn guest_tool_install_script_uses_an_exec_tmpfs_and_verifies() {
     assert!(script.contains("--version"), "{script}");
     assert!(script.contains("/run/sysemble-exec"), "{script}");
     assert!(script.contains("1733"), "{script}");
+    // Replaced, never written onto: the tool may be running.
+    assert!(
+        script.contains(
+            "mv -f '/run/sysemble-tools/sysemble-guest.new' '/run/sysemble-tools/sysemble-guest'"
+        ),
+        "{script}"
+    );
+    assert!(
+        !script.contains(
+            "cp /run/sysemble/tools/sysemble-guest '/run/sysemble-tools/sysemble-guest';"
+        ),
+        "{script}"
+    );
+    let verify =
+        sysemble_runtime::exec::ssh::guest_tool_verify_script("/run/sysemble-tools/sysemble-guest");
+    assert!(verify.contains("--version"), "{verify}");
+    assert!(!verify.contains(" cp "), "{verify}");
+    assert!(!verify.contains(" mv "), "{verify}");
+}
+
+/// The fragment that puts the tool in place, run for real against a tool
+/// that is being executed at that moment. (Linux: that is where the tool
+/// runs, and where writing onto a running program is refused.)
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tool_that_is_running_can_still_be_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    let dir = std::env::temp_dir().join(format!("sysemble-tool-replace-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    // `sudo` here just runs what it is given.
+    let sudo = dir.join("bin/sudo");
+    fs::write(&sudo, "#!/bin/sh\nexec \"$@\"\n").unwrap();
+    fs::set_permissions(&sudo, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
+
+    // The "tool" in place is a copy of `sleep`, and it is running.
+    let tool = dir.join("tool");
+    fs::copy("/bin/sleep", &tool).unwrap();
+    let mut running = Command::new(&tool).arg("30").spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // Writing onto it is refused …
+    let onto = Command::new("cp")
+        .arg("/bin/true")
+        .arg(&tool)
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(
+        !onto.success(),
+        "writing onto a running program worked here"
+    );
+    // … replacing it is not.
+    let source = dir.join("fresh");
+    fs::copy("/bin/true", &source).unwrap();
+    let fragment = sysemble_runtime::exec::ssh::replace_tool_fragment(
+        source.to_str().unwrap(),
+        tool.to_str().unwrap(),
+    );
+    let replaced = Command::new("sh")
+        .arg("-c")
+        .arg(&fragment)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(replaced.status.success(), "{replaced:?}");
+    assert_eq!(fs::read(&tool).unwrap(), fs::read("/bin/true").unwrap());
+    assert_eq!(
+        fs::metadata(&tool).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert!(!dir.join("tool.new").exists());
+    // And the one that was running is still running.
+    assert!(running.try_wait().unwrap().is_none());
+
+    // A replacement that cannot be finished fails, leaves the tool as it
+    // was, and leaves nothing beside it. (Here the last step is refused.)
+    fs::write(
+        &sudo,
+        "#!/bin/sh\ncase \"$1\" in mv) exit 1;; esac\nexec \"$@\"\n",
+    )
+    .unwrap();
+    fs::copy("/bin/sleep", &source).unwrap();
+    let refused = Command::new("sh")
+        .arg("-c")
+        .arg(format!("set -e; {fragment}; echo went-on"))
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "the script went on: {refused:?}");
+    assert_eq!(fs::read(&tool).unwrap(), fs::read("/bin/true").unwrap());
+    assert!(!dir.join("tool.new").exists());
+    running.kill().unwrap();
+    running.wait().unwrap();
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

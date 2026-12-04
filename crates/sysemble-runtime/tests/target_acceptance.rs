@@ -437,3 +437,88 @@ fn the_password_stays_out_of_what_the_tool_writes() {
     assert!(logged.contains("target.up"), "the call is logged");
     assert!(!logged.contains("test-only-password"));
 }
+
+// ---------------------------------------------------------------------------
+// the real driver, through the executor
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_real_driver_runs_the_tool_as_root_and_puts_it_back_only_when_it_is_gone() {
+    // No stand-in driver here: the runtime builds its own, which runs the
+    // tool through the executor. The executor's answers are scripted.
+    let fixture = Fixture::new("tg-real-driver");
+    let scripted = Arc::new(ScriptedExecutor::new());
+    let mut config = fixture.config();
+    config.executor = scripted.clone();
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    let waited = client.up("dev", &fixture.repo, json!({}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    let seen = || scripted.capture_requests.lock().unwrap().len();
+    const NOTHING_THERE: &str = "{\"state\":\"absent\",\"was\":\"absent\",\"exit\":null}\n";
+
+    // The tool prints nothing and fails, and the workspace says it is not
+    // there (the machine was restarted underneath). It is put back and the
+    // command is run once more.
+    let before = seen();
+    scripted.answer_capture(1, "");
+    scripted.answer_capture(0, "absent\n");
+    scripted.answer_capture(0, NOTHING_THERE);
+    let down = client.call("target.down", json!({"env": "dev"}));
+    assert_eq!(ok(&down)["was"], Value::Null, "{down}");
+    let requests = scripted.capture_requests.lock().unwrap()[before..].to_vec();
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    for request in [&requests[0], &requests[2]] {
+        // As root, never waiting for a password, and the one tool.
+        assert_eq!(
+            request.argv[..5],
+            [
+                "sudo",
+                "-n",
+                "/run/sysemble-tools/sysemble-guest",
+                "target",
+                "down"
+            ],
+            "{:?}",
+            request.argv
+        );
+    }
+    // In between, the one question; it is asked as root too.
+    assert_eq!(
+        requests[1].argv,
+        [
+            "sudo",
+            "-n",
+            "sh",
+            "-c",
+            "test -e /run/sysemble-tools/sysemble-guest && echo present || echo absent"
+        ]
+    );
+
+    // A tool that answers is asked once.
+    let before = seen();
+    scripted.answer_capture(0, NOTHING_THERE);
+    ok(&client.call("target.down", json!({"env": "dev"})));
+    assert_eq!(seen() - before, 1);
+
+    // The tool is there and ended without a word (killed, say): it may have
+    // done part of the work, so it is not run again. Said as it is, with the
+    // one fact there is.
+    let before = seen();
+    scripted.answer_capture(137, "");
+    scripted.answer_capture(0, "present\n");
+    let failed = client.call("target.down", json!({"env": "dev"}));
+    assert_eq!(error_code(&failed), "SYSEMBLE_INTERNAL", "{failed}");
+    let message = failed["error"]["message"].as_str().unwrap();
+    assert!(message.contains("exit code 137"), "{message}");
+    assert_eq!(seen() - before, 2, "the command was run again");
+
+    // Put back and still nothing: the second result, as it is.
+    scripted.answer_capture(1, "");
+    scripted.answer_capture(0, "absent\n");
+    scripted.answer_capture(126, "");
+    let failed = client.call("target.down", json!({"env": "dev"}));
+    assert_eq!(error_code(&failed), "SYSEMBLE_INTERNAL", "{failed}");
+    let message = failed["error"]["message"].as_str().unwrap();
+    assert!(message.contains("exit code 126"), "{message}");
+}
