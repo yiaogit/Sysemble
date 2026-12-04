@@ -335,6 +335,28 @@ expect_rc "unknown command is a usage error" 2 "$BIN" frobnicate
 expect_rc "unknown probe option is a usage error" 2 "$BIN" probe --bogus
 expect_rc "run without required arguments is a usage error" 2 "$BIN" run
 expect_rc "run with a missing option value is a usage error" 2 "$BIN" run --cpus
+expect_rc "recognize without arguments is a usage error" 2 "$BIN" recognize
+expect_rc "recognize with two arguments is a usage error" 2 "$BIN" recognize one two
+expect_rc "recognize with an unknown option is a usage error" 2 "$BIN" recognize --bogus
+if "$BIN" recognize --help >"$TMP/recognize-help.txt" 2>&1 &&
+  grep -q '^Usage:' "$TMP/recognize-help.txt"; then
+  pass "recognize --help exits 0 and prints usage"
+else
+  fail "recognize --help did not exit 0 with usage"
+fi
+expect_rc "recognize with a missing file exits 3" 3 "$BIN" recognize "$TMP/no-such-frame.png"
+if [ -s "$TMP/stdout" ]; then
+  fail "recognize with a missing file wrote to standard output"
+else
+  pass "recognize with a missing file writes nothing to standard output"
+fi
+printf 'this is not a PNG\n' >"$TMP/not-a-frame.png"
+expect_rc "recognize with a non-image exits 3" 3 "$BIN" recognize "$TMP/not-a-frame.png"
+if [ -s "$TMP/stdout" ]; then
+  fail "recognize with a non-image wrote to standard output"
+else
+  pass "recognize with a non-image writes nothing to standard output"
+fi
 
 # MARK: - Synthetic fixtures (never boot a VM)
 

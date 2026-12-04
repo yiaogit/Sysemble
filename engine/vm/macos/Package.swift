@@ -22,7 +22,12 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "sysemble-vm",
-            path: "Sources/sysemble-vm"
+            path: "Sources/sysemble-vm",
+            linkerSettings: [
+                .linkedFramework("Vision"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("CoreGraphics")
+            ]
         )
     ]
 )

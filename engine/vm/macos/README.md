@@ -7,8 +7,8 @@ over virtiofs, and speaks the file-based job protocol frozen in
 [`docs/plan/P1-e3-workplan.md`](../../../docs/plan/P1-e3-workplan.md) sections
 2.2 and 2.3.
 
-`run` is one-shot: it boots, runs a job, and exits with the guest's exit code.
-`serve` (P2-a2, M1-K5) is the long-running env runtime: it boots the v3 dev
+`recognize` reads text off a PNG without starting a VM. `run` is one-shot: it
+boots, runs a job, and exits with the guest's exit code. `serve` (P2-a2, M1-K5) is the long-running env runtime: it boots the v3 dev
 image, shares the repository read-write and a control directory read-write, and
 stays in the foreground until it is asked to stop. It also speaks the M1-K5
 stdin control channel (`pause`, `resume`, `stop`, `status`), bounds teardown
@@ -136,6 +136,27 @@ For tests only, `SYSEMBLE_VM_TEST_ROSETTA_AVAILABILITY` can force
 `installed|notInstalled|notSupported|unknown` in both `probe` and `run`. This is
 how the failure branches are exercised without uninstalling Rosetta; it is not
 used by the helper or the desktop app.
+
+## recognize
+
+```bash
+./engine/vm/macos/.build/release/sysemble-vm recognize /tmp/frame.png
+```
+
+Reads one PNG with the system text recognizer and prints exactly one JSON line:
+
+```json
+{"width":800,"height":600,"lines":[{"text":"m2b-test login:","x":0,"y":48,"width":120,"height":16,"confidence":0.98}]}
+```
+
+The box origin is the image's top-left corner; coordinates are pixels, rounded
+and clamped to the image. The recognizer uses the accurate level with language
+correction off and English (en-US). The image is handed over unchanged (no
+scaling, inversion, or other preprocessing), and no VM or image directory is
+touched. A usage error exits 2; an unreadable/non-image file or a recognition
+failure exits 3 with one reason line on stderr and nothing on stdout. An empty
+`lines` list is a successful answer. This command needs no Virtualization
+entitlement.
 
 ## run
 

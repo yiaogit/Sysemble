@@ -4,6 +4,7 @@
 // section 2.3 and docs/plan/P2-env-workplan.md section 3.6:
 //
 //   sysemble-vm probe [--json]
+//   sysemble-vm recognize <png file>
 //   sysemble-vm run --image-dir <dir> --repo <dir> --out <dir> --plan <plan.json>
 //                   [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
 //                   [--timeout 1800] [--no-clone] [--json]
@@ -25,6 +26,7 @@ enum CLI {
 
     Usage:
       sysemble-vm probe [--json] [--image-dir <dir>]
+      sysemble-vm recognize <png file>
       sysemble-vm run --image-dir <dir> --repo <dir> --out <dir> --plan <plan.json>
                     [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
                     [--timeout 1800] [--no-clone] [--rosetta] [--job <name>]
@@ -36,6 +38,15 @@ enum CLI {
                     [--extra-disk <path>[:ro]]... [--control-stdin]
                     [--shutdown-timeout 10] [--json]
       sysemble-vm --help
+
+    recognize:
+      Read the text off one PNG with the system text recognizer and print
+      exactly one JSON object on stdout: {"width":W,"height":H,"lines":[...]}.
+      Each line has text, confidence, and a pixel box (x,y,width,height) whose
+      origin is the image's top-left corner. The recognizer uses its accurate
+      mode with language correction off and English (en-US) only. The image is
+      not resized or color-adjusted. Exit 2 is a usage error; 3 means the file
+      could not be read or decoded or recognition failed. No VM is involved.
 
     probe:
       Report whether this host can run a Virtualization.framework VM and
@@ -119,7 +130,7 @@ enum CLI {
           control EOF/stop, SIGTERM/SIGINT)
       1   serve: guest bootstrap failed (`failed`), VM crash, or unexpected stop
       2   usage error
-      3   image/path error
+      3   image/path error (including recognize: unreadable/non-image)
       4   VM start failure or protocol/ready timeout (run and serve)
       130 interrupted by SIGINT before ready, 143 by SIGTERM before ready (run)
       n   the guest's exit code, read from <out>/.sysemble-vm/done (run)
@@ -154,6 +165,8 @@ enum CLI {
         switch command {
         case "probe":
             return try runProbe(rest)
+        case "recognize":
+            return try runRecognize(rest)
         case "run":
             return try runRun(rest)
         case "serve":
@@ -161,6 +174,34 @@ enum CLI {
         default:
             throw HelperError.usage("unknown command: \(command)")
         }
+    }
+
+    /// `recognize`: exactly one positional PNG file and no options except help.
+    private static func runRecognize(_ arguments: [String]) throws -> Int32 {
+        var path: String?
+        var index = 0
+        while index < arguments.count {
+            let raw = arguments[index]
+            if raw == "--help" || raw == "-h" {
+                print(usageText)
+                return 0
+            }
+            if raw.hasPrefix("-") {
+                throw HelperError.usage("unknown option for recognize: \(raw)")
+            }
+            guard path == nil else {
+                throw HelperError.usage("unexpected argument for recognize: \(raw)")
+            }
+            guard !raw.isEmpty else {
+                throw HelperError.usage("recognize requires a non-empty PNG path")
+            }
+            path = raw
+            index += 1
+        }
+        guard let path else {
+            throw HelperError.usage("recognize requires one PNG file")
+        }
+        return try Recognize.run(path: path)
     }
 
     private static func runProbe(_ arguments: [String]) throws -> Int32 {
