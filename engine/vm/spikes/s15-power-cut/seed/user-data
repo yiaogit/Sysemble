@@ -1,0 +1,16 @@
+# Test-only password s15pass; exists only in the temporary test guest.
+#cloud-config
+hostname: s15-test
+disable_root: false
+ssh_pwauth: true
+users:
+  - name: root
+    lock_passwd: false
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP1uYpUB27rTCpXFNQOptnY89ySDV1bWfp3uOwIo4Kod dev@sysemble-vm
+  - name: s15test
+    plain_text_passwd: s15pass
+    lock_passwd: false
+    sudo: ALL=(ALL) NOPASSWD:ALL
+chpasswd:
+  expire: false

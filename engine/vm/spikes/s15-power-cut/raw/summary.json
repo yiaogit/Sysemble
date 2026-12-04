@@ -1,0 +1,78 @@
+{
+  "runs": 20,
+  "all_ok": true,
+  "deltas": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "min_delta": 0,
+  "max_delta": 0,
+  "waits": [
+    11,
+    20,
+    10,
+    11,
+    16,
+    7,
+    19,
+    17,
+    8,
+    8,
+    17,
+    8,
+    9,
+    5,
+    8,
+    16,
+    5,
+    13,
+    17,
+    12
+  ],
+  "supplement": [
+    {
+      "supp": 1,
+      "last_serial": 26,
+      "last_file": 0,
+      "lost": 26,
+      "kill_utc": "2026-12-04T05:54:18Z",
+      "kill_ms": 9
+    },
+    {
+      "supp": 2,
+      "last_serial": 26,
+      "last_file": 0,
+      "lost": 26,
+      "kill_utc": "2026-12-04T05:55:06Z",
+      "kill_ms": 17
+    },
+    {
+      "supp": 3,
+      "last_serial": 26,
+      "last_file": 0,
+      "lost": 26,
+      "kill_utc": "2026-12-04T05:55:56Z",
+      "kill_ms": 8
+    }
+  ],
+  "default_disk_args": "file=/var/tmp/s15-run-01.qcow2,if=virtio,format=qcow2",
+  "block_cache": "writeback (virtio0, info block)"
+}

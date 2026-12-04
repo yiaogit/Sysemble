@@ -1,0 +1,21 @@
+command: qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s15-run-01.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s15-seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=net0 -display none -vga std -chardev socket,id=ser,path=/var/tmp/s15-ser-run-01.sock,server=on,wait=off -serial chardev:ser -monitor unix:/var/tmp/s15-mon-run-01.sock,server=on,wait=off
+
+QEMU 10.0.13 monitor - type 'help' for more information
+(qemu) i[K[Din[K[D[Dinf[K[D[D[Dinfo[K[D[D[D[Dinfo [K[D[D[D[D[Dinfo b[K[D[D[D[D[D[Dinfo bl[K[D[D[D[D[D[D[Dinfo blo[K[D[D[D[D[D[D[D[Dinfo bloc[K[D[D[D[D[D[D[D[D[Dinfo block[K
+virtio0 (#block158): /var/tmp/s15-run-01.qcow2 (qcow2)
+    Attached to:      /machine/peripheral-anon/device[1]/virtio-backend
+    Cache mode:       writeback
+    Backing file:     /var/tmp/s15-prepared.qcow2 (chain depth: 2)
+
+virtio1 (#block751): /var/tmp/s15-seed.iso (raw, read-only)
+    Attached to:      /machine/peripheral-anon/device[2]/virtio-backend
+    Cache mode:       writeback
+
+ide1-cd0: [not inserted]
+    Attached to:      /machine/unattached/device[5]
+    Removable device: not locked, tray closed
+
+floppy0: [not inserted]
+    Attached to:      /machine/unattached/device[15]
+    Removable device: not locked, tray closed
+(qemu) 
