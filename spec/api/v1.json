@@ -131,6 +131,13 @@
                     "SYSEMBLE_CANCELLED"
                   ],
                   "type": "string"
+                },
+                {
+                  "description": "The target under test is not running (M2 contract L5).",
+                  "enum": [
+                    "SYSEMBLE_TARGET_EXITED"
+                  ],
+                  "type": "string"
                 }
               ]
             },
@@ -383,6 +390,11 @@
     "SYSEMBLE_PROTECTED": {
       "description": "试图改动受保护的对象",
       "exit_code": 76,
+      "retryable": false
+    },
+    "SYSEMBLE_TARGET_EXITED": {
+      "description": "被测机没有在运行",
+      "exit_code": 78,
       "retryable": false
     },
     "SYSEMBLE_TIMEOUT": {
@@ -3571,6 +3583,13 @@
                       "SYSEMBLE_CANCELLED"
                     ],
                     "type": "string"
+                  },
+                  {
+                    "description": "The target under test is not running (M2 contract L5).",
+                    "enum": [
+                      "SYSEMBLE_TARGET_EXITED"
+                    ],
+                    "type": "string"
                   }
                 ]
               },
@@ -3860,6 +3879,13 @@
                     "description": "A job was cancelled or interrupted (contract K16).",
                     "enum": [
                       "SYSEMBLE_CANCELLED"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The target under test is not running (M2 contract L5).",
+                    "enum": [
+                      "SYSEMBLE_TARGET_EXITED"
                     ],
                     "type": "string"
                   }

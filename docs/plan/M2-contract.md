@@ -1,6 +1,6 @@
 # M2 契约：检验台
 
-- 状态：**已冻结**（2026-12-03）。经五轮独立复核（`docs/acceptance/A-m2-contract.md`，第五轮结论“可以冻结”）；用户同日授权主脑在确认没有问题后判定冻结。含用户同日确认的“agent 自己看帧”与取帧的裁剪、放大。冻结之后要改本文，须写明改哪一条、为什么，并重新经独立复核；仍标为待验证的事项（S15、S18、三项性能目标）按各自条目里写明的退路处理，不算改契约
+- 状态：**已冻结**（2026-12-03）。经五轮独立复核（`docs/acceptance/A-m2-contract.md`，第五轮结论“可以冻结”）；用户同日授权主脑在确认没有问题后判定冻结。含用户同日确认的“agent 自己看帧”与取帧的裁剪、放大。冻结之后要改本文，须写明改哪一条、为什么，并重新经独立复核；仍标为待验证的事项（S15、三项性能目标）按各自条目里写明的退路处理，不算改契约。**修订 1（2026-12-04，已经独立复核：`docs/acceptance/A-m2a-api-types.md` 第三轮，“可以生效”）**：S18 的结果落定，并补上写类型时发现的几处没写明的规定，逐条见文末 L16
 - 依据：`docs/design/0005-architecture-design.md`（2026-12-03 修订）、`docs/design/0006-nodes-stages-and-review.md`（定稿）、`docs/plan/M-task-plan-v2.md` 阶段 C、三项验证的记录（`docs/experiments/2026-12-03-*.md`）、`docs/plan/M1-contract.md`（M1 的规定在 M2 继续有效，除非本文明说改动）
 - 基线：`main` 的 `3e7f3a0`
 - 编号：本文的条目以 L 开头，M1 契约的条目以 K 开头
@@ -84,16 +84,20 @@ access:                      # 可选；serial 与 ssh 只能写一种
 - `image` 是 iso 时从光驱启动。
 - 校验不过返回 `SYSEMBLE_INVALID_ARGUMENT`，消息指出是哪个字段。`memory_mb` 超过所在虚拟机内存减 512 时同样拒绝，并给出两个数；“所在虚拟机”自测时是工位，判定时是检验机（它的内存按 L8 随被测机取，所以判定时这一条总是满足）。板级机型、多网卡、多台不在 `target/v1` 里。
 - 被测机的网络是模拟器自带的用户态网络，只为 `access.ssh` 做一条端口转发；别的端口在 M2 里从外面够不到。
+- **取值范围**（修订 1）：`cpus` 1 到 8；`memory_mb` 不小于 128；`boot_timeout_s` 1 到 3600；空盘的 `size_gb` 1 到 1024；`access.ssh.port` 1 到 65535。`access.serial.password` 可以是空的（没有口令的账号）。
+- **路径**（修订 1）：本文里凡是指向工位里的文件的路径——这里的 `image`、`disks` 里的 `image`、`access.ssh.key`，L5 各方法的 `--file`、`--src`、`--dst`，L9 检验定义里的 `target` 与 `copy` 的 `src`、`dst`——一律相对于工位的 `/work`，写绝对路径或带 `..` 的都按 `SYSEMBLE_INVALID_ARGUMENT` 拒绝。指向被测机里面的路径（`copy` 的 `to`、`from`，`file_sha256` 的 `path`）必须是绝对路径。
 
 **`access` 是工具进出被测机的唯一办法。** 工具不往被测机里装任何东西（0005 准则 1）。两种通道能做的事不同：
 
 | | `ssh` | `serial` |
 |---|---|---|
 | 前提 | 被测机里有 SSH 服务，登录后是 POSIX shell | 串口上有登录提示，登录后是 POSIX shell |
-| `exec` | 能；标准输出与标准错误分开 | 能；两路合在一起，靠工具加的一行结束标记取退出码 |
+| `exec` | 能；标准输出与标准错误分开 | **不能**（修订 1：S18 不成立，取消），结果是“没有结论”，原因 `no_access` |
 | `copy`、`file_sha256` | 能（经同一条 SSH 连接读写文件，不要求被测机里有别的程序） | **不能**，结果是“没有结论”，原因 `no_access` |
 
-串口上的 `exec` 没有做过实验，是 M2 第一批工作里要先验证的一项（S18）：若在固定的被测镜像上 20 次里有任何一次取错退出码或输出，就取消这一格，`serial` 只剩登录，`exec` 一律 `no_access`，并回写本文与 0005。
+串口上的 `exec` 做过验证了（S18，`docs/experiments/2026-12-04-s18-serial-exec.md`）：20 轮 280 条命令，退出码全对，但有 3 条的输出被内核打到控制台的消息插了进去。按本条原来写的规则——“有任何一次取错退出码或输出，就取消这一格”——**这一格取消**（修订 1）：`access.serial` 在 M2 里只用于登录。通道是串口时，`target.exec` 这个方法返回 `SYSEMBLE_INVALID_ARGUMENT`（L5 的失败表：“这种通道做不了这件事”）；检验定义里的 `assert exec` 这一步相应地是“没有结论”、`no_access`（L9 的第三张表）。只有串口的被测机仍然可以启动、等阶段、读串口与画面、往串口送文字、做 `serial`、`text`、`stage` 三种断言，只是不能在里面执行命令。
+
+改进的做法（先把输出收在被测机里、跑完再打出并带校验和、对不上就重打）已有设计和一次探索性的试验，记录在同一份文件里。它不是本文的一部分：要把这一格加回来，须另作一次契约修订，写明新的协议与它的限制（只保证文本、需要被测机里有 `cksum`、受内存与时限约束），并有它自己的 20 轮验证与独立复核。
 
 **口令。** 工具自己产生的东西里不出现 `access` 的口令和私钥内容：任务日志、错误消息、`target.status`、证据里各步骤的参数都不带；证据里存的 `target.yaml` 把 `password` 的值换成 `<redacted>`，私钥只记路径与摘要，清单里另记原文的摘要。被测机自己显示或输出的内容（串口、画面、命令输出）原样记录，工具不改；`check.yaml` 也原样进证据。证据对 agent 可读。所以检验用的镜像不要用真实的口令，检验定义里不要写真实的秘密。
 
@@ -101,7 +105,7 @@ access:                      # 可选；serial 与 ssh 只能写一种
 
 ## L5 方法表（M2 新增与改动）
 
-名字是契约的一部分；字段的细节以 `crates/sysemble-api` 的类型和导出的 `spec/api/v1.json` 为准。只读一栏为“是”的方法，在用户接管期间仍然回答（K4 的规则不变）。
+名字是契约的一部分；参数与结果的字段以 `crates/sysemble-api` 的类型和导出的 `spec/api/v1.json` 为准（结果里可以有下表没有提到的字段，例如 `target.status` 带保存点列表与通道）。各处的 `--timeout` 是 1 到 3600 秒，`target.serial --tail` 是 1 到 10000 行（修订 1）。只读一栏为“是”的方法，在用户接管期间仍然回答（K4 的规则不变）。
 
 | 方法 | 命令行 | 作用 | 只读 | 长任务 |
 |---|---|---|---|---|
@@ -113,7 +117,7 @@ access:                      # 可选；serial 与 ssh 只能写一种
 | `target.frame` | `sysemble target frame <工位> --out <路径> [--region <x>,<y>,<宽>,<高>] [--scale <1–4>]` | 取当前画面的图片（PNG），可以只取一块、可以整数倍放大（L6）。方法返回图片本身；写到 `--out` 是命令行在调用方一侧做的，运行时的状态不变 | 是 | 否 |
 | `target.serial` | `sysemble target serial <工位> --since <偏移> --tail <行数>` | 串口日志（已去掉终端控制序列） | 是 | 否 |
 | `target.input` | `sysemble target input <工位> --type <文字> \| --key <键名>… [--to keyboard\|serial]` | 注入文字或按键；默认送到模拟键盘，`--to serial` 送到串口（只支持 `--type`） | 否 | 否 |
-| `target.exec` | `sysemble target exec <工位> [--timeout <秒>] -- <命令>` | 经 `access` 在被测机里执行命令；默认 60 秒；两路输出各截到 64 KiB 并注明 | 否 | 否 |
+| `target.exec` | `sysemble target exec <工位> [--timeout <秒>] -- <命令>` | 经 `access.ssh` 在被测机里执行命令；默认 60 秒；两路输出各截到 64 KiB 并注明。`--` 之后只有一项时，原样交给被测机的 shell（可以写管道与重定向）；有多项时，每一项加引号后用空格连起来再交给 shell（每一项是一个参数）（修订 1） | 否 | 否 |
 | `target.copy` | `sysemble target copy <工位> --to <被测机里的绝对路径> --src <工位 /work 下的路径>`；`… --from <被测机里的绝对路径> --dst <工位 /work 下的路径>` | 经 `access.ssh` 送进或取出一个文件；不超过 64 MiB；默认 60 秒 | 否 | 否 |
 | `target.checkpoint` / `target.restore` | `sysemble target checkpoint <工位>`；`sysemble target restore <工位> <保存点>` | 被测机覆盖层的保存点，编号 `t1`、`t2`…；只在 `stopped` 时可用；随 `target.down`（不带 `--keep`）一起清掉 | 否 | 否 |
 | `target.diff` | `sysemble target diff <工位> --from <保存点> [--to <保存点>]` | 从 `--from` 到 `--to` 的差异；不给 `--to` 时是到覆盖层当前内容。只在 `stopped` 时可用。复用 K9 的比较程序；认不出的分区或文件系统记进 `skipped` | 否 | 是 |
@@ -130,7 +134,7 @@ access:                      # 可选；serial 与 ssh 只能写一种
 | `env.restore`（改） | — | 回执多出节点记录的仓库提交号（L12） | 否 | 否 |
 | `gc`（改） | — | 不删被证据引用的、或是别的工位来源的检查点（L12） | 否 | 否 |
 
-**错误码。** 能复用的都复用：`NOT_FOUND`、`BUSY`、`TIMEOUT`、`INVALID_ARGUMENT`、`NOT_READY`、`GUEST_UNREACHABLE`、`BUDGET_EXCEEDED`、`INTEGRITY`（证据与链不符）、`PROTECTED`（删除被引用的检查点）、`HOST_UNSUPPORTED`。新增一个：`SYSEMBLE_TARGET_EXITED`（被测机没有在运行，附退出码与最后 20 行串口日志）。每个错误照旧带 `next`，告诉 agent 下一步能做什么。
+**错误码。** 能复用的都复用：`NOT_FOUND`、`BUSY`、`TIMEOUT`、`INVALID_ARGUMENT`、`NOT_READY`、`GUEST_UNREACHABLE`、`BUDGET_EXCEEDED`、`INTEGRITY`（证据与链不符）、`PROTECTED`（删除被引用的检查点）、`HOST_UNSUPPORTED`。新增一个：`SYSEMBLE_TARGET_EXITED`（被测机没有在运行，附退出码与最后 20 行串口日志）；它不可重试，命令行的退出码是 78（修订 1）。每个错误照旧带 `next`，告诉 agent 下一步能做什么。
 
 **失败时返回什么。** 工位不存在、不在 `ready` 状态时，全部 `target.*` 与 `check.run`、`verify.run` 沿用 M1 的 `NOT_FOUND`、`NOT_READY`。其余：
 
@@ -254,9 +258,9 @@ steps:
 repeat: 1
 ```
 
-**开始之前先查引用的文件。** `check.run` 与 `verify.run` 都在开始前确认定义引用的每个文件存在且可读（主盘镜像、`disks` 里的现成镜像、私钥、每个 `copy` 的 `src`）；有一个不在就返回 `SYSEMBLE_NOT_FOUND`、指出是哪个，不开始执行，也没有证据。所以“要送进去的文件不存在”不会成为某一步的结果；开始之后它才消失的，那一步按“其余任何错误”算。
+**开始之前先查引用的文件。** `check.run` 与 `verify.run` 都在开始前确认定义引用的每个文件存在且可读（主盘镜像、`disks` 里的现成镜像、私钥、每个 `copy` 的 `src`）；有一个不在就返回 `SYSEMBLE_NOT_FOUND`、指出是哪个，不开始执行，也没有证据。所以“要送进去的文件不存在”不会成为某一步的结果；开始之后它才消失的，那一步按“其余任何错误”算。同一次检查里也看每个 `copy` 的 `src` 的大小：超过 64 MiB 返回 `SYSEMBLE_INVALID_ARGUMENT`，同样不开始（修订 1：这一条原来写在下一段“解析时”里，但大小要看到文件才知道）。
 
-**解析时就拒绝的**（`SYSEMBLE_INVALID_ARGUMENT`，不开始执行，也没有证据）：不认识的步骤或断言；缺参数；`repeat` 不是 1 到 100 的整数；`display: false` 而定义里有画面类的步骤（`wait`/`assert` 的 `text`、送到键盘的 `input`）；送到串口的 `input` 用了 `key`；`copy` 的 `src` 超过 64 MiB；第一步不是 `boot`。
+**解析时就拒绝的**（`SYSEMBLE_INVALID_ARGUMENT`，不开始执行，也没有证据）：不认识的步骤或断言；缺参数；`repeat` 不是 1 到 100 的整数；`display: false` 而定义里有画面类的步骤（`wait`/`assert` 的 `text`、送到键盘的 `input`）；送到串口的 `input` 用了 `key`；第一步不是 `boot`，或者一步都没有；不合 L4 路径规定的路径；不认识的键名。修订 1 写明的几条：各步骤的 `timeout` 是 1 到 3600 秒，`after_s` 是 0 到 3600；`fault` 的 `timeout` 只能与 `when_serial` 同用；`assert` 的 `expect_exit`、`expect_stdout`、`expect_stdout_contains`、`timeout` 只能与 `exec` 同用；`input` 的 `key` 可以写一个键名或一组。
 
 **步骤**只有六种。结果只有三种：`pass` 通过、`fail` 不通过、`inconclusive` 没有结论（必须带 `reason`）。
 
@@ -278,10 +282,10 @@ repeat: 1
 | `serial: <文字>` | 最近一次启动以来的串口日志里出现过。被测机停着时也能判 | 没出现过 | — |
 | `text: <文字>` | 文本模式下，当前画面上有（来源 `textbuf`） | 文本模式下，当前画面上没有 | 图形模式下无论识别到与否：`approximate_only`；被测机没在运行：`target_exited` |
 | `stage: <阶段>` | 最近一次启动已到达该阶段，且有 `serial` 或 `textbuf` 上的规则命中作依据 | 没有到达 | 只有 `ocr` 上的规则命中：`approximate_only` |
-| `exec: <命令>` 加 `expect_exit` / `expect_stdout` / `expect_stdout_contains`；`timeout` 默认 60 秒 | 命令执行完，且每个给出的期望都成立。一个期望都不写时等同 `expect_exit: 0` | 有期望不成立；超时 | 没有 `access`、登录不上：`no_access`；被测机没在运行或执行中退出：`target_exited` |
+| `exec: <命令>` 加 `expect_exit` / `expect_stdout` / `expect_stdout_contains`；`timeout` 默认 60 秒 | 命令执行完，且每个给出的期望都成立。一个期望都不写时等同 `expect_exit: 0` | 有期望不成立；超时 | 没有 `access` 或通道是串口（修订 1）、登录不上：`no_access`；被测机没在运行或执行中退出：`target_exited` |
 | `file_sha256: {path, sha256}` | 文件的摘要相同 | 摘要不同；文件不存在或读不了 | 没有 `access` 或通道是串口、登录不上：`no_access`；被测机没在运行：`target_exited` |
 
-`expect_stdout` 是去掉末尾一个换行后的整体相等；`expect_stdout_contains` 是子串。通道是串口时比较的是两路合在一起的输出。
+`expect_stdout` 是去掉末尾一个换行后的整体相等；`expect_stdout_contains` 是子串。（原来这里还有一句讲通道是串口时比较什么；串口上不再执行命令，那一句随修订 1 删去。）
 
 **`reason` 的取值固定**，不许出现表外的值：
 
@@ -308,13 +312,13 @@ repeat: 1
 | `INVALID_ARGUMENT`（取出的文件超过 64 MiB） | `copy` 的 `from` | `inconclusive`、`tool_error` |
 | 其余任何错误 | 任何步骤 | `inconclusive`、`tool_error` |
 
-`assert serial` 与 `assert stage` 只看已经存下的日志与已到的阶段，被测机停着时照常给出 `pass` 或 `fail`，不会是 `target_exited`。送进被测机的文件（`copy` 的 `src`）在登记时就知道大小，超过 64 MiB 在解析时拒绝。
+`assert serial` 与 `assert stage` 只看已经存下的日志与已到的阶段，被测机停着时照常给出 `pass` 或 `fail`，不会是 `target_exited`。送进被测机的文件（`copy` 的 `src`）在开始之前的检查里就知道大小，超过 64 MiB 在那时拒绝，不开始执行（修订 1）。
 
 **一次执行的整体判定**
 
 1. 有任何一步 `fail` → 整体 `fail`。第一个 `fail` 之后的步骤不再执行，记为 `inconclusive`、`not_run`。
 2. 被取消：正在执行的那一步记 `cancelled`，后面的记 `not_run`；整体按第 1、3 条算（已经有 `fail` 就是 `fail`，否则 `inconclusive`）。
-3. 没有 `fail`，但有任何一步 `inconclusive` → 整体 `inconclusive`，整体的 `reason` 取第一个没有结论的步骤的 `reason`。出现 `inconclusive` 的步骤之后**继续执行**后面的步骤，只有 `target_exited`、`verifier_memory`、`cancelled` 之后不再执行（后面的记 `not_run`）。
+3. 没有 `fail`，但有任何一步 `inconclusive` → 整体 `inconclusive`，整体的 `reason` 取第一个没有结论的步骤的 `reason`。出现 `inconclusive` 的步骤之后**继续执行**后面的步骤，只有 `target_exited`、`verifier_memory`、`cancelled` 之后不再执行（后面的记 `not_run`）。`not_run` 本身不是第四种“停下来的原因”，它是停下之后那些步骤的记法；一步既然记了 `not_run`，它后面的也都是 `not_run`。
 4. 全部 `pass` → 整体 `pass`；但一个 `assert` 都没有的定义，全部 `pass` 时整体是 `inconclusive`、`no_assert`：只同步、不断言，不能算通过。
 
 **近似的依据怎么算。** `wait` 被 `ocr` 满足时算 `pass`，因为它只是同步。`assert` 不认 `ocr`：识别到了不算通过，没识别到也不算不通过——识别会漏字，漏掉不能证明没有。M2 对识别只在试过的两类画面（安装器的引导菜单）上有实测，别的图形画面上 `wait --text` 可能等不到。
@@ -465,7 +469,7 @@ steps/              每一步的输出片段（命令的标准输出与标准错
 | D-M2-1 | 断言只被识别满足时是“没有结论”，不是通过；识别没找到也不算不通过 | 识别是近似的，漏字和认错都有实测（S8）；判定只认精确的依据 |
 | D-M2-2 | `wait` 只用于同步，可以被识别满足；没有任何断言的检验不能算通过 | 把“等到了”和“断言成立”分开 |
 | D-M2-3 | 工具进出被测机只经定义里的 `access`（SSH 或串口，二选一），不往被测机里装东西；传文件与文件摘要只有 SSH 能做 | 不规定被造的系统长什么样；串口上传文件要假设被测机里有别的程序 |
-| D-M2-4 | 串口上执行命令先验证（S18），不成立就取消 | 没有实验过，不能写成确定可行 |
+| D-M2-4 | 串口上执行命令：验证过（S18），不成立，已取消；`access.serial` 只用于登录（修订 1） | 20 轮里有 3 条输出被控制台消息插入；判定不能建立在可能被弄脏的输出上 |
 | D-M2-5 | 口令：工具自己产生的东西里不出现；被测机自己输出的原样记录；证据对 agent 可读 | 工具不改被测机的输出；所以检验镜像不要用真实口令 |
 | D-M2-6 | 鼠标不进 M2；端口可达的断言从 M2 挪到 M3 | 前者没有可以验证它的图形目标；后者在用户态网络下分不清端口开与关，要等虚拟网络 |
 | D-M2-7 | 基础镜像加入模拟器与固件，升到 0.5.0 | 封闭检验机不能出网，用时现装做不到 |
@@ -484,6 +488,9 @@ steps/              每一步的输出片段（命令的标准输出与标准错
 | D-M2-20 | 几个上限：`target.ui` 最多 60 行；自测时帧留最近 50 张；传文件不超过 64 MiB；命令的两路输出各截到 64 KiB | 给 agent 的东西要短；防止一次调用拖垮检验机 |
 | D-M2-21 | agent 可以取帧自己看，取帧可以裁剪与整数倍放大；工具不内置看图的模型；agent 看到的不进判定 | 用户 2026-12-03 确认。能看图的 agent 自己看更灵活；判定只认精确的来源 |
 | D-M2-22 | 等串口文字从这次启动的开头算起，已经出现过就立即成立 | 否则文字在两步之间出现时会等到超时 |
+| D-M2-23 | 指向工位里的文件的路径一律相对于 `/work`，不许绝对路径与 `..`；指向被测机里的路径必须是绝对路径（修订 1） | 检验要能在封闭检验机里原样重做，引用的文件必须都在被登记的那棵目录里 |
+| D-M2-24 | 各项取值范围与时限的上下界（修订 1，见 L4、L5、L9） | 接口的参数校验需要确定的边界；原文没有写 |
+| D-M2-25 | `target.exec` 的命令：一项原样交给 shell，多项逐项加引号（修订 1） | 两种常见用法都要有确定的含义 |
 
 ---
 
@@ -493,3 +500,25 @@ steps/              每一步的输出片段（命令的标准输出与标准错
 - 界面：M2 只有任务页的只读的树（U4），由主脑单独设计。
 - 0005 里标为 M3 及以后的全部内容。
 - 由工具给出“两帧之间画面哪里变了”的报告：有用，但不在 M2，去向待定。agent 自己取多帧来比不受影响。
+
+---
+
+## L16 修订记录
+
+冻结之后的改动都记在这里。每一次修订须经独立复核；复核之前，改动的条目按“待复核”对待。
+
+### 修订 1（2026-12-04，已生效）
+
+起因有两件：验证项 S18 出了结果；主脑按本文写接口类型时，独立复核指出有几处类型里的规定本文没有写（`docs/acceptance/A-m2a-api-types.md`）。修订本身经同一份复核文件的第二、三轮核对，第三轮结论“可以生效”。
+
+| # | 改了哪一条 | 改成什么 | 为什么 |
+|---|---|---|---|
+| 1 | L4 的通道表与其后一段；L5 `target.exec`；L9 断言表里 `exec` 一行的“没有结论”一格（补“或通道是串口”）与关于串口输出的一句；D-M2-4 | 串口上执行命令这一格取消，`access.serial` 只用于登录 | S18：20 轮里退出码全对，3 条输出被控制台消息插入。按本文原来写的规则就是取消，这里只是把结果落到文字上 |
+| 2 | L4 新增“取值范围” | `cpus`、`memory_mb`、`boot_timeout_s`、`size_gb`、端口的范围；串口口令可以为空 | 原文没有写，类型里必须有 |
+| 3 | L4 新增“路径”；D-M2-23 | 工位里的路径一律相对于 `/work`；被测机里的路径必须是绝对路径 | 原文只对个别字段写了“相对于 `/work`”，`--file`、检验定义里的 `target` 等没有写 |
+| 4 | L5 `target.exec`；D-M2-25 | 命令是一项还是多项时各自的含义 | 原文没有写 |
+| 5 | L5 开头与错误码一段；D-M2-24 | `--timeout` 与 `--tail` 的范围；新错误码不可重试、退出码 78；结果可以有表里没提的字段 | 原文没有写 |
+| 6 | L9“开始之前先查引用的文件”“解析时就拒绝的”，以及第三张表之后讲 `copy` 的 `src` 的那一句 | `copy` 的 `src` 超过 64 MiB 从“解析时”挪到“开始之前”；“解析时”补上时限的范围、哪些字段只能与哪些同用、`key` 可以写一组、没有步骤的定义被拒绝 | 文件大小要看到文件才知道；其余原文没有写 |
+| 7 | L9“一次执行的整体判定”第 3 条 | 说明 `not_run` 不是第四种停下来的原因 | 类型里一度把它算了进去，复核指出与本条不符；类型已改回三种 |
+
+没有改的：方法的名字、三种结果、`reason` 的取值、L9 的步骤表与错误换算表（断言表只改了上面第 1 行说的那一格）、证据的格式与摘要的算法、验收的 14 条——其中没有一条依赖在串口上执行命令。验收第 4 条里 `inconclusive.yaml` 的做法（去掉 `access`）不受影响。

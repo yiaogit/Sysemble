@@ -5,15 +5,21 @@
 //! Nothing here knows about `clap`, `--` or `KEY=VALUE`: the command-line
 //! client maps its own syntax onto these types.
 
+mod check;
 mod env;
+mod evidence;
 mod history;
 mod job;
 mod system;
+mod target;
 
+pub use check::*;
 pub use env::*;
+pub use evidence::*;
 pub use history::*;
 pub use job::*;
 pub use system::*;
+pub use target::*;
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;

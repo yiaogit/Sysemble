@@ -75,6 +75,8 @@ fn acceptance_18_error_code_table() {
         ("SYSEMBLE_INTERNAL", false, 79),
         ("SYSEMBLE_NOT_READY", true, 65),
         ("SYSEMBLE_CANCELLED", false, 77),
+        // M2 contract L5: the one code M2 adds. 78 was the free exit code.
+        ("SYSEMBLE_TARGET_EXITED", false, 78),
     ];
 
     assert_eq!(ErrorCode::ALL.len(), expected.len());

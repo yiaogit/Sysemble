@@ -46,11 +46,13 @@ pub enum ErrorCode {
     SysembleNotReady,
     /// A job was cancelled or interrupted (contract K16).
     SysembleCancelled,
+    /// The target under test is not running (M2 contract L5).
+    SysembleTargetExited,
 }
 
 impl ErrorCode {
     /// Every code, in table order.
-    pub const ALL: [ErrorCode; 17] = [
+    pub const ALL: [ErrorCode; 18] = [
         ErrorCode::SysembleInvalidArgument,
         ErrorCode::SysembleAppNotRunning,
         ErrorCode::SysembleUserInControl,
@@ -68,6 +70,7 @@ impl ErrorCode {
         ErrorCode::SysembleInternal,
         ErrorCode::SysembleNotReady,
         ErrorCode::SysembleCancelled,
+        ErrorCode::SysembleTargetExited,
     ];
 
     /// Wire string, identical to the table's first column.
@@ -90,6 +93,7 @@ impl ErrorCode {
             ErrorCode::SysembleInternal => "SYSEMBLE_INTERNAL",
             ErrorCode::SysembleNotReady => "SYSEMBLE_NOT_READY",
             ErrorCode::SysembleCancelled => "SYSEMBLE_CANCELLED",
+            ErrorCode::SysembleTargetExited => "SYSEMBLE_TARGET_EXITED",
         }
     }
 
@@ -124,6 +128,7 @@ impl ErrorCode {
             ErrorCode::SysembleInternal => 79,
             ErrorCode::SysembleNotReady => 65,
             ErrorCode::SysembleCancelled => 77,
+            ErrorCode::SysembleTargetExited => 78,
         }
     }
 
@@ -147,6 +152,7 @@ impl ErrorCode {
             ErrorCode::SysembleInternal => "工具自己的错误",
             ErrorCode::SysembleNotReady => "运行时还没就绪（恢复清单未完成）",
             ErrorCode::SysembleCancelled => "任务被取消或因运行时重启而中断",
+            ErrorCode::SysembleTargetExited => "被测机没有在运行",
         }
     }
 }

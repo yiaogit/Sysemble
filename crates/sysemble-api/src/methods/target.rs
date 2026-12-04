@@ -1,0 +1,1766 @@
+//! Targets under test (`target.*`) and the `target/v1` definition (M2
+//! contract L4–L7).
+//!
+//! These types are the contract in code. The methods are added to the
+//! registry one work package at a time, together with their handlers; until
+//! then nothing here is reachable from the command line.
+//!
+//! One rule holds for every path in this module and in [`super::check`]: it
+//! is relative to the workspace's `/work`. Absolute paths and paths that
+//! climb out with `..` are refused. The only exception is a path *inside the
+//! target* (`to` / `from` of a copy, `path` of a file digest), which is
+//! absolute in the target's own filesystem.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::MethodParams;
+
+/// `apiVersion` of a target definition.
+pub const TARGET_API_VERSION: &str = "sysemble.dev/target/v1";
+
+/// What a redacted secret is replaced with (L4, L10).
+pub const REDACTED: &str = "<redacted>";
+
+/// Largest file `target.copy` moves in either direction, in bytes (L5).
+pub const COPY_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Each output stream of `target.exec` is cut to this many bytes (L5).
+pub const EXEC_OUTPUT_MAX_BYTES: usize = 64 * 1024;
+
+/// `target.ui` returns at most this many lines (L6).
+pub const UI_MAX_LINES: usize = 60;
+
+/// Default limit for the whole boot, in seconds (L7).
+pub const DEFAULT_BOOT_TIMEOUT_S: u64 = 300;
+
+/// Default limit for waiting on text, running a command and copying a file,
+/// in seconds (L5).
+pub const DEFAULT_STEP_TIMEOUT_S: u64 = 60;
+
+/// Longest limit accepted anywhere in a definition or request, in seconds.
+pub const MAX_TIMEOUT_S: u64 = 3600;
+
+/// Headroom the hosting virtual machine keeps for itself, in MiB: a target
+/// may use at most the host machine's memory minus this (L4).
+pub const HOST_MEMORY_RESERVE_MB: u64 = 512;
+
+// ---------------------------------------------------------------------------
+// target/v1
+// ---------------------------------------------------------------------------
+
+/// CPU architecture of a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Arch {
+    #[serde(rename = "x86_64")]
+    X86_64,
+    #[serde(rename = "aarch64")]
+    Aarch64,
+}
+
+/// Firmware a target starts with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Firmware {
+    #[default]
+    Uefi,
+    Bios,
+}
+
+/// One extra disk, attached after the main one in the order written.
+///
+/// Exactly one form: `{size_gb}` for an empty disk, or `{image, readonly:
+/// true}` for an existing image. An existing image is only ever attached
+/// read-only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDisk {
+    /// 一块空盘的大小，单位 GiB。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1024))]
+    pub size_gb: Option<u32>,
+    /// 一份现成的镜像，路径相对于工位的 `/work`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// 现成的镜像必须写 `true`：只能只读接入。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readonly: Option<bool>,
+}
+
+/// Login over SSH. Exactly one of `password` and `key`.
+///
+/// `Debug` never prints the password, so a definition can be logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SshLogin {
+    pub user: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// 私钥文件的路径，相对于工位的 `/work`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// 被测机里 SSH 服务的端口，默认 22。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 65535))]
+    pub port: Option<u16>,
+}
+
+impl SshLogin {
+    /// The port of the SSH service inside the target.
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(22)
+    }
+}
+
+impl std::fmt::Debug for SshLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SshLogin")
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| REDACTED))
+            .field("key", &self.key)
+            .field("port", &self.port)
+            .finish()
+    }
+}
+
+/// Login on the serial console.
+///
+/// The password may be empty: small systems often have an account without
+/// one, and then there is no password prompt to answer. `Debug` never prints
+/// the password.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SerialLogin {
+    pub user: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for SerialLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SerialLogin")
+            .field("user", &self.user)
+            .field("password", &REDACTED)
+            .finish()
+    }
+}
+
+/// The only way the tool gets into a target. Exactly one of the two.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetAccess {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<SshLogin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<SerialLogin>,
+}
+
+/// Which channel an operation used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessChannel {
+    Ssh,
+    Serial,
+}
+
+impl TargetAccess {
+    /// The channel this access describes, when it describes exactly one.
+    pub fn channel(&self) -> Option<AccessChannel> {
+        match (&self.ssh, &self.serial) {
+            (Some(_), None) => Some(AccessChannel::Ssh),
+            (None, Some(_)) => Some(AccessChannel::Serial),
+            _ => None,
+        }
+    }
+}
+
+/// A target definition (`target.yaml`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDefinition {
+    #[serde(rename = "apiVersion")]
+    pub api_version: String,
+    /// 磁盘镜像（raw 或 qcow2）或 iso；路径相对于工位的 `/work`。是 iso 时从光驱启动。
+    pub image: String,
+    pub arch: Arch,
+    /// 默认 `uefi`；`aarch64` 只能是 `uefi`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware: Option<Firmware>,
+    /// 默认 2。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 8))]
+    pub cpus: Option<u32>,
+    /// 内存，单位 MiB，默认 2048。不能超过所在虚拟机的内存减 512。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 128))]
+    pub memory_mb: Option<u64>,
+    /// 默认 `true`；`false` 时没有画面，也没有模拟键盘。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<bool>,
+    /// 额外的盘，按顺序接在主盘后面。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disks: Vec<TargetDisk>,
+    /// 整个启动的上限，单位秒，默认 300。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 3600))]
+    pub boot_timeout_s: Option<u64>,
+    /// 工具进出被测机的唯一办法；不写就没有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<TargetAccess>,
+}
+
+/// Whether `path` is acceptable as a path under the workspace's `/work`:
+/// not empty, not absolute, no `..` component, no NUL.
+pub fn is_work_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\0')
+        && path.split('/').all(|part| part != "..")
+}
+
+/// Whether `path` is acceptable as a path inside a target: absolute, no NUL.
+pub fn is_target_absolute_path(path: &str) -> bool {
+    path.starts_with('/') && !path.contains('\0')
+}
+
+impl TargetDefinition {
+    pub fn firmware(&self) -> Firmware {
+        self.firmware.unwrap_or_default()
+    }
+
+    pub fn cpus(&self) -> u32 {
+        self.cpus.unwrap_or(2)
+    }
+
+    pub fn memory_mb(&self) -> u64 {
+        self.memory_mb.unwrap_or(2048)
+    }
+
+    pub fn display(&self) -> bool {
+        self.display.unwrap_or(true)
+    }
+
+    pub fn boot_timeout_s(&self) -> u64 {
+        self.boot_timeout_s.unwrap_or(DEFAULT_BOOT_TIMEOUT_S)
+    }
+
+    /// The channel `access` gives, if any.
+    pub fn channel(&self) -> Option<AccessChannel> {
+        self.access.as_ref().and_then(TargetAccess::channel)
+    }
+
+    /// Every problem with the definition on its own, each naming its field.
+    /// Empty means valid. The memory limit against the hosting machine is a
+    /// separate check ([`TargetDefinition::memory_problem`]) because it needs
+    /// to know where the target will run.
+    pub fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.api_version != TARGET_API_VERSION {
+            problems.push(format!(
+                "apiVersion: expected `{TARGET_API_VERSION}`, found `{}`",
+                self.api_version
+            ));
+        }
+        if !is_work_relative_path(&self.image) {
+            problems.push(format!(
+                "image: `{}` must be a path under /work (not absolute, no `..`)",
+                self.image
+            ));
+        }
+        if self.arch == Arch::Aarch64 && self.firmware() == Firmware::Bios {
+            problems.push("firmware: aarch64 targets can only use `uefi`".to_string());
+        }
+        if !(1..=8).contains(&self.cpus()) {
+            problems.push(format!("cpus: {} is outside 1–8", self.cpus()));
+        }
+        if self.memory_mb() < 128 {
+            problems.push(format!(
+                "memory_mb: {} is below the minimum of 128",
+                self.memory_mb()
+            ));
+        }
+        if !(1..=MAX_TIMEOUT_S).contains(&self.boot_timeout_s()) {
+            problems.push(format!(
+                "boot_timeout_s: {} is outside 1–{MAX_TIMEOUT_S}",
+                self.boot_timeout_s()
+            ));
+        }
+        for (index, disk) in self.disks.iter().enumerate() {
+            let field = format!("disks[{index}]");
+            match (&disk.size_gb, &disk.image) {
+                (Some(size), None) => {
+                    if !(1..=1024).contains(size) {
+                        problems.push(format!("{field}.size_gb: {size} is outside 1–1024"));
+                    }
+                    if disk.readonly.is_some() {
+                        problems.push(format!(
+                            "{field}.readonly: only meaningful together with `image`"
+                        ));
+                    }
+                }
+                (None, Some(image)) => {
+                    if !is_work_relative_path(image) {
+                        problems.push(format!(
+                            "{field}.image: `{image}` must be a path under /work (not absolute, no `..`)"
+                        ));
+                    }
+                    if disk.readonly != Some(true) {
+                        problems.push(format!(
+                            "{field}.readonly: an existing image can only be attached read-only; write `readonly: true`"
+                        ));
+                    }
+                }
+                _ => problems.push(format!(
+                    "{field}: write exactly one of `size_gb` (an empty disk) and `image` (an existing image)"
+                )),
+            }
+        }
+        if let Some(access) = &self.access {
+            match (&access.ssh, &access.serial) {
+                (Some(ssh), None) => {
+                    if ssh.user.is_empty() {
+                        problems.push("access.ssh.user: must not be empty".to_string());
+                    }
+                    match (&ssh.password, &ssh.key) {
+                        (Some(_), None) => {}
+                        (None, Some(key)) => {
+                            if !is_work_relative_path(key) {
+                                problems.push(format!(
+                                    "access.ssh.key: `{key}` must be a path under /work (not absolute, no `..`)"
+                                ));
+                            }
+                        }
+                        _ => problems.push(
+                            "access.ssh: write exactly one of `password` and `key`".to_string(),
+                        ),
+                    }
+                    if ssh.port == Some(0) {
+                        problems.push("access.ssh.port: 0 is not a port".to_string());
+                    }
+                }
+                (None, Some(serial)) => {
+                    if serial.user.is_empty() {
+                        problems.push("access.serial.user: must not be empty".to_string());
+                    }
+                }
+                _ => problems.push("access: write exactly one of `ssh` and `serial`".to_string()),
+            }
+        }
+        problems
+    }
+
+    /// The memory rule of L4: a target may use at most the hosting virtual
+    /// machine's memory minus [`HOST_MEMORY_RESERVE_MB`]. Returns the message
+    /// to refuse with, giving both numbers.
+    pub fn memory_problem(&self, host_memory_mb: u64) -> Option<String> {
+        let limit = host_memory_mb.saturating_sub(HOST_MEMORY_RESERVE_MB);
+        (self.memory_mb() > limit).then(|| {
+            format!(
+                "memory_mb: {} is more than this machine can give a target ({host_memory_mb} MiB minus {HOST_MEMORY_RESERVE_MB} = {limit} MiB)",
+                self.memory_mb()
+            )
+        })
+    }
+
+    /// The definition as it is stored in evidence and shown anywhere the tool
+    /// writes it out: passwords replaced, everything else as written (L4).
+    /// A private key is a path here, so it stays.
+    pub fn redacted(&self) -> Self {
+        let mut copy = self.clone();
+        if let Some(access) = copy.access.as_mut() {
+            if let Some(ssh) = access.ssh.as_mut() {
+                if ssh.password.is_some() {
+                    ssh.password = Some(REDACTED.to_string());
+                }
+            }
+            if let Some(serial) = access.serial.as_mut() {
+                serial.password = REDACTED.to_string();
+            }
+        }
+        copy
+    }
+
+    /// Every file under `/work` the definition refers to: the main image,
+    /// existing disk images, and the private key.
+    pub fn referenced_files(&self) -> Vec<&str> {
+        let mut files = vec![self.image.as_str()];
+        files.extend(self.disks.iter().filter_map(|disk| disk.image.as_deref()));
+        if let Some(key) = self
+            .access
+            .as_ref()
+            .and_then(|access| access.ssh.as_ref())
+            .and_then(|ssh| ssh.key.as_deref())
+        {
+            files.push(key);
+        }
+        files
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared vocabulary: stages, sources, frames, keys
+// ---------------------------------------------------------------------------
+
+/// Boot stages, in order. A target only ever moves forward (L7).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Firmware,
+    Bootloader,
+    Kernel,
+    Initrd,
+    Init,
+    Login,
+}
+
+impl Stage {
+    /// Every stage, in order.
+    pub const ALL: [Stage; 6] = [
+        Stage::Firmware,
+        Stage::Bootloader,
+        Stage::Kernel,
+        Stage::Initrd,
+        Stage::Init,
+        Stage::Login,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Stage::Firmware => "firmware",
+            Stage::Bootloader => "bootloader",
+            Stage::Kernel => "kernel",
+            Stage::Initrd => "initrd",
+            Stage::Init => "init",
+            Stage::Login => "login",
+        }
+    }
+}
+
+/// Where a piece of text came from (L6). Only the first two are exact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSource {
+    /// The serial log.
+    Serial,
+    /// The text buffer of the display.
+    Textbuf,
+    /// Text recognition on the host. Approximate.
+    Ocr,
+}
+
+impl TextSource {
+    /// Whether a verdict may rest on text from this source.
+    pub fn is_exact(self) -> bool {
+        !matches!(self, TextSource::Ocr)
+    }
+}
+
+/// What the display is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayMode {
+    /// 720×400 with a non-empty text buffer.
+    Text,
+    Graphics,
+    /// The definition says `display: false`.
+    None,
+}
+
+/// Whether a target is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetState {
+    Running,
+    Stopped,
+}
+
+/// One frame of the display.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameInfo {
+    /// SHA-256 of the PNG, hex.
+    pub digest: String,
+    pub width: u32,
+    pub height: u32,
+    /// When it was taken, RFC 3339 UTC.
+    pub taken_at: String,
+}
+
+/// A rectangle of a frame, in the frame's pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Region {
+    /// Parse the command line's `x,y,width,height`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let parts: Vec<&str> = text.split(',').collect();
+        let numbers: Option<Vec<u32>> = parts
+            .iter()
+            .map(|part| part.trim().parse::<u32>().ok())
+            .collect();
+        match numbers.as_deref() {
+            Some([x, y, width, height]) if parts.len() == 4 => Ok(Region {
+                x: *x,
+                y: *y,
+                width: *width,
+                height: *height,
+            }),
+            _ => Err(format!(
+                "region `{text}` is not four non-negative integers `x,y,width,height`"
+            )),
+        }
+    }
+
+    /// Whether the rectangle is non-empty and lies inside a frame of the
+    /// given size.
+    pub fn fits(&self, frame_width: u32, frame_height: u32) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self
+                .x
+                .checked_add(self.width)
+                .is_some_and(|right| right <= frame_width)
+            && self
+                .y
+                .checked_add(self.height)
+                .is_some_and(|bottom| bottom <= frame_height)
+    }
+}
+
+/// Where a recognised line sits on the screen: one of nine cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenCell {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    MiddleCenter,
+    MiddleRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+/// Where typed text or keys are sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InputSink {
+    /// The emulated keyboard.
+    #[default]
+    Keyboard,
+    /// The serial port; text only.
+    Serial,
+}
+
+/// Keys that have a name of their own. A key name is one of these, a single
+/// ASCII letter or digit, or either of those with modifiers in front, in the
+/// order `ctrl-`, `alt-`, `shift-` (for example `ctrl-alt-del`, `ctrl-c`,
+/// `shift-tab`).
+pub const NAMED_KEYS: &[&str] = &[
+    "enter",
+    "esc",
+    "tab",
+    "space",
+    "backspace",
+    "del",
+    "insert",
+    "home",
+    "end",
+    "pgup",
+    "pgdn",
+    "up",
+    "down",
+    "left",
+    "right",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
+];
+
+/// Modifiers, in the only order they may be written.
+pub const KEY_MODIFIERS: &[&str] = &["ctrl", "alt", "shift"];
+
+/// Whether `name` is a key name (see [`NAMED_KEYS`]).
+pub fn is_key_name(name: &str) -> bool {
+    let mut rest = name;
+    for modifier in KEY_MODIFIERS {
+        if let Some(after) = rest
+            .strip_prefix(modifier)
+            .and_then(|after| after.strip_prefix('-'))
+        {
+            rest = after;
+        }
+    }
+    if NAMED_KEYS.contains(&rest) {
+        return true;
+    }
+    let mut chars = rest.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(c), None) if c.is_ascii_lowercase() || c.is_ascii_digit()
+    )
+}
+
+// ---------------------------------------------------------------------------
+// target.up / target.down / target.status
+// ---------------------------------------------------------------------------
+
+/// Parameters of `target.up`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetUpParams {
+    /// 工位名。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 被测机定义的路径，相对于工位的 `/work`。给了就新建一台；不给就把已停止的那一台在原来的覆盖层上再次启动。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+impl MethodParams for TargetUpParams {
+    fn example() -> Value {
+        json!({"env": "dev", "file": "target.yaml"})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        match params.get("file").and_then(Value::as_str) {
+            Some(file) if !is_work_relative_path(file) => vec![format!(
+                "/params/file: `{file}` must be a path under /work (not absolute, no `..`)"
+            )],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Result of `target.up`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetUpResult {
+    /// `true`：按定义新建的；`false`：已停止的那一台再次启动。
+    pub created: bool,
+    pub arch: Arch,
+    pub memory_mb: u64,
+    pub display: bool,
+    /// 定义里写的通道；没有 `access` 时是 `null`。
+    pub access: Option<AccessChannel>,
+}
+
+/// Parameters of `target.down`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDownParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 只停掉，覆盖层、保存点、帧与日志都保留。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
+}
+
+impl MethodParams for TargetDownParams {
+    fn example() -> Value {
+        json!({"env": "dev"})
+    }
+}
+
+/// Result of `target.down`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDownResult {
+    /// 调用之前的状态；没有被测机时是 `null`（照样算成功）。
+    pub was: Option<TargetState>,
+    /// 是否还留着（`--keep`）。
+    pub kept: bool,
+}
+
+/// Parameters shared by the read-only target queries that take nothing but
+/// the workspace: `target.status`, `target.ui`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetQueryParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+}
+
+impl MethodParams for TargetQueryParams {
+    fn example() -> Value {
+        json!({"env": "dev"})
+    }
+}
+
+/// A stage a target has reached during its current boot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StageReached {
+    pub stage: Stage,
+    /// Where the rule that matched was looking.
+    pub source: TextSource,
+    /// RFC 3339 UTC.
+    pub at: String,
+}
+
+/// Result of `target.status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetStatusResult {
+    pub state: TargetState,
+    /// 已停止时：模拟器的退出码；被信号结束时是 `null`。
+    pub exit_code: Option<i32>,
+    /// 已停止时：停下的时间。
+    pub stopped_at: Option<String>,
+    /// 这次启动的时间。
+    pub started_at: String,
+    /// 这次启动已到的阶段，按到达的先后；跳过的阶段不在里面。
+    pub stages: Vec<StageReached>,
+    pub display_mode: DisplayMode,
+    /// 最后一帧的时间；还没有帧时是 `null`。
+    pub last_frame_at: Option<String>,
+    pub access: Option<AccessChannel>,
+    /// 现有的保存点，`t1`、`t2`…
+    pub checkpoints: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------
+// target.wait
+// ---------------------------------------------------------------------------
+
+/// Parameters of `target.wait`. Exactly one of `serial`, `text`, `stage`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetWaitParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 等串口日志里出现这段文字（从这次启动的开头算起）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
+    /// 等画面上出现这段文字。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// 等到达这个启动阶段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
+    /// 上限，单位秒。不给：等阶段取定义里的 `boot_timeout_s`，等文字 60。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 3600))]
+    pub timeout_s: Option<u64>,
+}
+
+impl MethodParams for TargetWaitParams {
+    fn example() -> Value {
+        json!({"env": "dev", "stage": "login"})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        let given = ["serial", "text", "stage"]
+            .iter()
+            .filter(|key| params.get(**key).is_some_and(|value| !value.is_null()))
+            .count();
+        if given == 1 {
+            Vec::new()
+        } else {
+            vec!["/params: give exactly one of `serial`, `text` and `stage`".to_string()]
+        }
+    }
+}
+
+/// Result of `target.wait`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetWaitResult {
+    /// 条件是在哪一级来源上成立的。
+    pub source: TextSource,
+    /// 等文字时：命中的那一行。
+    pub line: Option<String>,
+    /// 等画面文字时：那一帧的摘要。
+    pub frame_digest: Option<String>,
+    /// 等阶段时：到达的阶段。
+    pub stage: Option<Stage>,
+    pub waited_ms: u64,
+}
+
+// ---------------------------------------------------------------------------
+// target.ui / target.frame / target.serial
+// ---------------------------------------------------------------------------
+
+/// One line of `target.ui`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiLine {
+    pub text: String,
+    /// 图形模式：这一行大致在画面的哪一格。文本模式是 `null`。
+    pub cell: Option<ScreenCell>,
+    /// 图形模式：这一行的编号，只在画面变化之前有效。文本模式是行号（从 1 起）。
+    pub id: u32,
+}
+
+/// Result of `target.ui`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetUiResult {
+    pub mode: DisplayMode,
+    pub source: TextSource,
+    pub lines: Vec<UiLine>,
+    /// 超过 60 行时省略了多少行。
+    pub omitted_lines: u32,
+    pub frame: FrameInfo,
+    /// 识别失败或超时时的原因；这时 `lines` 是空的。
+    pub note: Option<String>,
+}
+
+/// Parameters of `target.frame`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetFrameParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 只取一块：`x,y,宽,高`，单位是帧的像素。不给就是整帧。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = "^[0-9]+,[0-9]+,[0-9]+,[0-9]+$"))]
+    pub region: Option<String>,
+    /// 整数倍放大（最近邻），1 到 4，默认 1。先裁剪，再放大。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 4))]
+    pub scale: Option<u32>,
+}
+
+impl MethodParams for TargetFrameParams {
+    fn example() -> Value {
+        json!({"env": "dev"})
+    }
+}
+
+/// Result of `target.frame`. The command line writes `png_base64` to `--out`
+/// on the caller's side; the runtime's state does not change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetFrameResult {
+    /// The picture: the region, enlarged. PNG, base64.
+    pub png_base64: String,
+    /// 整帧的摘要、尺寸与时间。
+    pub frame: FrameInfo,
+    /// 取的是哪一块（整帧时就是整帧的范围）。
+    pub region: Region,
+    pub scale: u32,
+    /// 返回的图片的宽与高：块的宽、高各乘以倍数。
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Parameters of `target.serial`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetSerialParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 从这个偏移开始（上一次返回的 `offset`）。超过末尾时返回空内容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+    /// 只要最后这么多行。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 10000))]
+    pub tail: Option<u32>,
+}
+
+impl MethodParams for TargetSerialParams {
+    fn example() -> Value {
+        json!({"env": "dev", "tail": 20})
+    }
+}
+
+/// Result of `target.serial`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetSerialResult {
+    /// 已去掉终端控制序列的文字。
+    pub text: String,
+    /// 日志当前的末尾；下一次把它作为 `since`。
+    pub offset: u64,
+}
+
+// ---------------------------------------------------------------------------
+// target.input / target.exec / target.copy
+// ---------------------------------------------------------------------------
+
+/// Parameters of `target.input`. Exactly one of `text` and `keys`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetInputParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 要键入的文字（命令行 `--type`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// 要按的键，按顺序（命令行 `--key`，可重复）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+    /// 送到哪里，默认模拟键盘。送到串口时只支持文字。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<InputSink>,
+}
+
+impl MethodParams for TargetInputParams {
+    fn example() -> Value {
+        json!({"env": "dev", "keys": ["enter"]})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        let mut problems = Vec::new();
+        let has_text = params.get("text").is_some_and(|value| !value.is_null());
+        let keys = params
+            .get("keys")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if has_text == !keys.is_empty() {
+            problems.push("/params: give exactly one of `text` and `keys`".to_string());
+        }
+        for key in keys.iter().filter_map(Value::as_str) {
+            if !is_key_name(key) {
+                problems.push(format!("/params/keys: `{key}` is not a key name"));
+            }
+        }
+        if params.get("to").and_then(Value::as_str) == Some("serial") && !keys.is_empty() {
+            problems.push(
+                "/params/keys: keys cannot be sent to the serial port; use `text`".to_string(),
+            );
+        }
+        problems
+    }
+}
+
+/// Result of `target.input`. Sent is not the same as received.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetInputResult {
+    /// 发出了多少次按键（或多少字节，送到串口时）。
+    pub sent: u32,
+    pub to: InputSink,
+}
+
+/// Parameters of `target.exec`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetExecParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 命令。只有一项时原样交给被测机的 shell；多项时逐项加引号后连起来。
+    #[schemars(length(min = 1))]
+    pub argv: Vec<String>,
+    /// 上限，单位秒，默认 60。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 3600))]
+    pub timeout_s: Option<u64>,
+}
+
+impl MethodParams for TargetExecParams {
+    fn example() -> Value {
+        json!({"env": "dev", "argv": ["true"]})
+    }
+}
+
+/// Result of `target.exec`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetExecResult {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    /// 各自被截掉的字节数（每路保留 64 KiB）。
+    pub stdout_dropped_bytes: u64,
+    pub stderr_dropped_bytes: u64,
+    pub duration_ms: u64,
+    /// 用的通道。M2 里只会是 `ssh`：串口上不执行命令（契约 L4，修订 1）。
+    pub channel: AccessChannel,
+}
+
+/// Parameters of `target.copy`. Exactly one pair: `to` with `src` (into the
+/// target), or `from` with `dst` (out of it).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetCopyParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 送进去：被测机里的绝对路径。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// 送进去：工位 `/work` 下的路径。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
+    /// 取出来：被测机里的绝对路径。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// 取出来：工位 `/work` 下的路径。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dst: Option<String>,
+    /// 上限，单位秒，默认 60。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 3600))]
+    pub timeout_s: Option<u64>,
+}
+
+/// The two directions of a copy, after the pairing has been checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyDirection<'a> {
+    /// From `/work` into the target.
+    Into { to: &'a str, src: &'a str },
+    /// Out of the target into `/work`.
+    OutOf { from: &'a str, dst: &'a str },
+}
+
+/// Check the pairing and the paths of a copy. Shared by `target.copy` and the
+/// `copy` step of a check definition.
+pub fn copy_direction<'a>(
+    to: Option<&'a str>,
+    src: Option<&'a str>,
+    from: Option<&'a str>,
+    dst: Option<&'a str>,
+) -> Result<CopyDirection<'a>, String> {
+    match (to, src, from, dst) {
+        (Some(to), Some(src), None, None) => {
+            if !is_target_absolute_path(to) {
+                return Err(format!(
+                    "to: `{to}` must be an absolute path inside the target"
+                ));
+            }
+            if !is_work_relative_path(src) {
+                return Err(format!(
+                    "src: `{src}` must be a path under /work (not absolute, no `..`)"
+                ));
+            }
+            Ok(CopyDirection::Into { to, src })
+        }
+        (None, None, Some(from), Some(dst)) => {
+            if !is_target_absolute_path(from) {
+                return Err(format!(
+                    "from: `{from}` must be an absolute path inside the target"
+                ));
+            }
+            if !is_work_relative_path(dst) {
+                return Err(format!(
+                    "dst: `{dst}` must be a path under /work (not absolute, no `..`)"
+                ));
+            }
+            Ok(CopyDirection::OutOf { from, dst })
+        }
+        _ => Err("give exactly one pair: `to` with `src`, or `from` with `dst`".to_string()),
+    }
+}
+
+impl TargetCopyParams {
+    pub fn direction(&self) -> Result<CopyDirection<'_>, String> {
+        copy_direction(
+            self.to.as_deref(),
+            self.src.as_deref(),
+            self.from.as_deref(),
+            self.dst.as_deref(),
+        )
+    }
+}
+
+impl MethodParams for TargetCopyParams {
+    fn example() -> Value {
+        json!({"env": "dev", "to": "/tmp/seq-writer.sh", "src": "tools/seq-writer.sh"})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        let field = |name: &str| params.get(name).and_then(Value::as_str);
+        match copy_direction(field("to"), field("src"), field("from"), field("dst")) {
+            Ok(_) => Vec::new(),
+            Err(problem) => vec![format!("/params: {problem}")],
+        }
+    }
+}
+
+/// Result of `target.copy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetCopyResult {
+    pub bytes: u64,
+    /// SHA-256 of the file that was moved, hex.
+    pub sha256: String,
+}
+
+// ---------------------------------------------------------------------------
+// target.checkpoint / target.restore / target.diff
+// ---------------------------------------------------------------------------
+
+/// Whether `id` looks like a target save point: `t` and a positive integer.
+pub fn is_target_checkpoint_id(id: &str) -> bool {
+    id.strip_prefix('t').is_some_and(|digits| {
+        !digits.is_empty()
+            && !digits.starts_with('0')
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+/// Result of `target.checkpoint` (its parameters are [`TargetQueryParams`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetCheckpointResult {
+    /// `t1`、`t2`…
+    pub checkpoint: String,
+}
+
+/// Parameters of `target.restore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetRestoreParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    #[schemars(regex(pattern = "^t[1-9][0-9]*$"))]
+    pub checkpoint: String,
+}
+
+impl MethodParams for TargetRestoreParams {
+    fn example() -> Value {
+        json!({"env": "dev", "checkpoint": "t1"})
+    }
+}
+
+/// Result of `target.restore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetRestoreResult {
+    pub checkpoint: String,
+}
+
+/// Parameters of `target.diff`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDiffParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    #[schemars(regex(pattern = "^t[1-9][0-9]*$"))]
+    pub from: String,
+    /// 不给就是到覆盖层当前的内容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = "^t[1-9][0-9]*$"))]
+    pub to: Option<String>,
+}
+
+impl MethodParams for TargetDiffParams {
+    fn example() -> Value {
+        json!({"env": "dev", "from": "t1"})
+    }
+}
+
+/// Result of `target.diff`: the job that carries the comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDiffResult {
+    pub job: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal() -> TargetDefinition {
+        serde_json::from_value(json!({
+            "apiVersion": TARGET_API_VERSION,
+            "image": "out/disk.img",
+            "arch": "x86_64",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_minimal_definition_is_valid_and_has_the_documented_defaults() {
+        let target = minimal();
+        assert_eq!(target.problems(), Vec::<String>::new());
+        assert_eq!(target.firmware(), Firmware::Uefi);
+        assert_eq!(target.cpus(), 2);
+        assert_eq!(target.memory_mb(), 2048);
+        assert!(target.display());
+        assert_eq!(target.boot_timeout_s(), 300);
+        assert_eq!(target.channel(), None);
+        assert_eq!(target.referenced_files(), ["out/disk.img"]);
+    }
+
+    #[test]
+    fn the_example_in_the_contract_parses() {
+        let target: TargetDefinition = serde_json::from_value(json!({
+            "apiVersion": "sysemble.dev/target/v1",
+            "image": "out/disk.img",
+            "arch": "x86_64",
+            "firmware": "uefi",
+            "cpus": 2,
+            "memory_mb": 2048,
+            "display": true,
+            "disks": [{"size_gb": 8}, {"image": "out/seed.iso", "readonly": true}],
+            "boot_timeout_s": 300,
+            "access": {"ssh": {"user": "dev", "password": "secret", "port": 22}},
+        }))
+        .unwrap();
+        assert_eq!(target.problems(), Vec::<String>::new());
+        assert_eq!(target.channel(), Some(AccessChannel::Ssh));
+        assert_eq!(target.referenced_files(), ["out/disk.img", "out/seed.iso"]);
+    }
+
+    #[test]
+    fn unknown_fields_are_refused() {
+        let error = serde_json::from_value::<TargetDefinition>(json!({
+            "apiVersion": TARGET_API_VERSION,
+            "image": "a.img",
+            "arch": "x86_64",
+            "machine": "q35",
+        }))
+        .unwrap_err();
+        assert!(error.to_string().contains("machine"), "{error}");
+    }
+
+    fn problems_of(change: impl FnOnce(&mut TargetDefinition)) -> Vec<String> {
+        let mut target = minimal();
+        change(&mut target);
+        target.problems()
+    }
+
+    #[test]
+    fn each_problem_names_its_field() {
+        let cases: Vec<(Vec<String>, &str)> = vec![
+            (
+                problems_of(|t| t.api_version = "sysemble/target/v1".to_string()),
+                "apiVersion",
+            ),
+            (
+                problems_of(|t| t.image = "/abs/disk.img".to_string()),
+                "image",
+            ),
+            (
+                problems_of(|t| t.image = "../disk.img".to_string()),
+                "image",
+            ),
+            (
+                problems_of(|t| {
+                    t.arch = Arch::Aarch64;
+                    t.firmware = Some(Firmware::Bios);
+                }),
+                "firmware",
+            ),
+            (problems_of(|t| t.cpus = Some(0)), "cpus"),
+            (problems_of(|t| t.memory_mb = Some(64)), "memory_mb"),
+            (
+                problems_of(|t| t.boot_timeout_s = Some(0)),
+                "boot_timeout_s",
+            ),
+            (
+                problems_of(|t| {
+                    t.disks = vec![TargetDisk {
+                        size_gb: None,
+                        image: None,
+                        readonly: None,
+                    }]
+                }),
+                "disks[0]",
+            ),
+            (
+                problems_of(|t| {
+                    t.disks = vec![TargetDisk {
+                        size_gb: Some(8),
+                        image: Some("seed.iso".to_string()),
+                        readonly: Some(true),
+                    }]
+                }),
+                "disks[0]",
+            ),
+            (
+                problems_of(|t| {
+                    t.disks = vec![TargetDisk {
+                        size_gb: None,
+                        image: Some("seed.iso".to_string()),
+                        readonly: Some(false),
+                    }]
+                }),
+                "disks[0].readonly",
+            ),
+            (
+                problems_of(|t| {
+                    t.disks = vec![TargetDisk {
+                        size_gb: None,
+                        image: Some("seed.iso".to_string()),
+                        readonly: None,
+                    }]
+                }),
+                "disks[0].readonly",
+            ),
+            (
+                problems_of(|t| {
+                    t.access = Some(TargetAccess {
+                        ssh: None,
+                        serial: None,
+                    })
+                }),
+                "access:",
+            ),
+            (
+                problems_of(|t| {
+                    t.access = Some(TargetAccess {
+                        ssh: Some(SshLogin {
+                            user: "dev".to_string(),
+                            password: Some("p".to_string()),
+                            key: None,
+                            port: None,
+                        }),
+                        serial: Some(SerialLogin {
+                            user: "root".to_string(),
+                            password: "p".to_string(),
+                        }),
+                    })
+                }),
+                "access:",
+            ),
+            (
+                problems_of(|t| {
+                    t.access = Some(TargetAccess {
+                        ssh: Some(SshLogin {
+                            user: "dev".to_string(),
+                            password: Some("p".to_string()),
+                            key: Some("keys/id".to_string()),
+                            port: None,
+                        }),
+                        serial: None,
+                    })
+                }),
+                "access.ssh:",
+            ),
+            (
+                problems_of(|t| {
+                    t.access = Some(TargetAccess {
+                        ssh: Some(SshLogin {
+                            user: "dev".to_string(),
+                            password: None,
+                            key: Some("/root/.ssh/id".to_string()),
+                            port: None,
+                        }),
+                        serial: None,
+                    })
+                }),
+                "access.ssh.key",
+            ),
+        ];
+        for (problems, field) in cases {
+            assert_eq!(problems.len(), 1, "{field}: {problems:?}");
+            assert!(problems[0].starts_with(field), "{field}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn the_memory_rule_gives_both_numbers() {
+        let mut target = minimal();
+        target.memory_mb = Some(3584);
+        assert_eq!(target.memory_problem(4096), None);
+        target.memory_mb = Some(3585);
+        let problem = target.memory_problem(4096).expect("one MiB too many");
+        assert!(problem.starts_with("memory_mb"), "{problem}");
+        assert!(problem.contains("3585") && problem.contains("4096") && problem.contains("3584"));
+    }
+
+    #[test]
+    fn redaction_replaces_passwords_and_nothing_else() {
+        let mut target = minimal();
+        target.access = Some(TargetAccess {
+            ssh: Some(SshLogin {
+                user: "dev".to_string(),
+                password: Some("hunter2".to_string()),
+                key: None,
+                port: Some(2222),
+            }),
+            serial: None,
+        });
+        let redacted = target.redacted();
+        let text = serde_json::to_string(&redacted).unwrap();
+        assert!(!text.contains("hunter2"));
+        assert!(text.contains(REDACTED));
+        let mut expected = target.clone();
+        expected
+            .access
+            .as_mut()
+            .unwrap()
+            .ssh
+            .as_mut()
+            .unwrap()
+            .password = Some(REDACTED.to_string());
+        assert_eq!(redacted, expected);
+
+        // A key is a path, not a secret; it is kept so the evidence says
+        // which key was used.
+        let mut with_key = minimal();
+        with_key.access = Some(TargetAccess {
+            ssh: Some(SshLogin {
+                user: "dev".to_string(),
+                password: None,
+                key: Some("keys/id_ed25519".to_string()),
+                port: None,
+            }),
+            serial: None,
+        });
+        assert_eq!(with_key.redacted(), with_key);
+        assert_eq!(
+            with_key.referenced_files(),
+            ["out/disk.img", "keys/id_ed25519"]
+        );
+
+        let mut serial = minimal();
+        serial.access = Some(TargetAccess {
+            ssh: None,
+            serial: Some(SerialLogin {
+                user: "root".to_string(),
+                password: "toor".to_string(),
+            }),
+        });
+        assert!(!serde_json::to_string(&serial.redacted())
+            .unwrap()
+            .contains("toor"));
+    }
+
+    #[test]
+    fn a_definition_can_be_logged_without_its_passwords() {
+        let mut target = minimal();
+        target.access = Some(TargetAccess {
+            ssh: Some(SshLogin {
+                user: "dev".to_string(),
+                password: Some("hunter2".to_string()),
+                key: None,
+                port: None,
+            }),
+            serial: None,
+        });
+        let logged = format!("{target:?}");
+        assert!(!logged.contains("hunter2"), "{logged}");
+        assert!(logged.contains(REDACTED) && logged.contains("dev"));
+        assert_eq!(
+            target.access.as_ref().unwrap().ssh.as_ref().unwrap().port(),
+            22
+        );
+
+        target.access = Some(TargetAccess {
+            ssh: None,
+            serial: Some(SerialLogin {
+                user: "root".to_string(),
+                password: "toor".to_string(),
+            }),
+        });
+        let logged = format!("{target:?}");
+        assert!(!logged.contains("toor"), "{logged}");
+        // An account without a password is a valid thing to describe.
+        target
+            .access
+            .as_mut()
+            .unwrap()
+            .serial
+            .as_mut()
+            .unwrap()
+            .password = String::new();
+        assert_eq!(target.problems(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_edges_of_every_range() {
+        let ok = |change: &dyn Fn(&mut TargetDefinition)| {
+            let mut target = minimal();
+            change(&mut target);
+            target.problems().is_empty()
+        };
+        assert!(ok(&|t| t.cpus = Some(1)));
+        assert!(ok(&|t| t.cpus = Some(8)));
+        assert!(!ok(&|t| t.cpus = Some(9)));
+        assert!(ok(&|t| t.memory_mb = Some(128)));
+        assert!(!ok(&|t| t.memory_mb = Some(127)));
+        assert!(ok(&|t| t.boot_timeout_s = Some(1)));
+        assert!(ok(&|t| t.boot_timeout_s = Some(3600)));
+        assert!(!ok(&|t| t.boot_timeout_s = Some(3601)));
+        let disk = |size| TargetDisk {
+            size_gb: Some(size),
+            image: None,
+            readonly: None,
+        };
+        assert!(ok(&|t| t.disks = vec![disk(1)]));
+        assert!(ok(&|t| t.disks = vec![disk(1024)]));
+        assert!(!ok(&|t| t.disks = vec![disk(0)]));
+        assert!(!ok(&|t| t.disks = vec![disk(1025)]));
+        let ssh_port = |port| {
+            Some(TargetAccess {
+                ssh: Some(SshLogin {
+                    user: "dev".to_string(),
+                    password: Some("p".to_string()),
+                    key: None,
+                    port: Some(port),
+                }),
+                serial: None,
+            })
+        };
+        assert!(ok(&|t| t.access = ssh_port(1)));
+        assert!(ok(&|t| t.access = ssh_port(65535)));
+        assert!(!ok(&|t| t.access = ssh_port(0)));
+    }
+
+    #[test]
+    fn target_up_takes_a_file_under_work_or_none() {
+        assert!(TargetUpParams::semantic_checks(&json!({"env": "dev"})).is_empty());
+        assert!(TargetUpParams::semantic_checks(&json!({"file": "targets/a.yaml"})).is_empty());
+        for bad in ["/etc/target.yaml", "../target.yaml", "a/../../b.yaml", ""] {
+            let problems = TargetUpParams::semantic_checks(&json!({"file": bad}));
+            assert_eq!(problems.len(), 1, "{bad}");
+            assert!(problems[0].starts_with("/params/file"), "{problems:?}");
+        }
+    }
+
+    #[test]
+    fn exec_needs_a_command_and_results_round_trip() {
+        let schema = serde_json::to_value(schemars::schema_for!(TargetExecParams)).unwrap();
+        assert_eq!(schema["properties"]["argv"]["minItems"], json!(1));
+        assert!(serde_json::from_value::<TargetExecParams>(json!({"env": "dev"})).is_err());
+
+        let status = TargetStatusResult {
+            state: TargetState::Stopped,
+            exit_code: None,
+            stopped_at: Some("2026-12-04T03:00:09Z".to_string()),
+            started_at: "2026-12-04T03:00:00Z".to_string(),
+            stages: vec![StageReached {
+                stage: Stage::Kernel,
+                source: TextSource::Serial,
+                at: "2026-12-04T03:00:04Z".to_string(),
+            }],
+            display_mode: DisplayMode::Text,
+            last_frame_at: None,
+            access: Some(AccessChannel::Serial),
+            checkpoints: vec!["t1".to_string()],
+        };
+        let value = serde_json::to_value(&status).unwrap();
+        assert_eq!(value["state"], json!("stopped"));
+        assert_eq!(value["stages"][0]["stage"], json!("kernel"));
+        assert_eq!(value["display_mode"], json!("text"));
+        assert_eq!(
+            serde_json::from_value::<TargetStatusResult>(value).unwrap(),
+            status
+        );
+
+        let exec = TargetExecResult {
+            exit_code: 3,
+            stdout: "a\n".to_string(),
+            stderr: String::new(),
+            stdout_dropped_bytes: 0,
+            stderr_dropped_bytes: 0,
+            duration_ms: 12,
+            channel: AccessChannel::Ssh,
+        };
+        let value = serde_json::to_value(&exec).unwrap();
+        assert_eq!(
+            serde_json::from_value::<TargetExecResult>(value).unwrap(),
+            exec
+        );
+    }
+
+    #[test]
+    fn stages_are_ordered_and_named_as_in_the_contract() {
+        let names: Vec<&str> = Stage::ALL.iter().map(|stage| stage.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "firmware",
+                "bootloader",
+                "kernel",
+                "initrd",
+                "init",
+                "login"
+            ]
+        );
+        assert!(Stage::Firmware < Stage::Login);
+        for stage in Stage::ALL {
+            assert_eq!(serde_json::to_value(stage).unwrap(), json!(stage.as_str()));
+        }
+    }
+
+    #[test]
+    fn only_recognition_is_approximate() {
+        assert!(TextSource::Serial.is_exact());
+        assert!(TextSource::Textbuf.is_exact());
+        assert!(!TextSource::Ocr.is_exact());
+    }
+
+    #[test]
+    fn regions_parse_and_are_checked_against_the_frame() {
+        assert_eq!(
+            Region::parse("0,0,360,200"),
+            Ok(Region {
+                x: 0,
+                y: 0,
+                width: 360,
+                height: 200
+            })
+        );
+        for bad in [
+            "",
+            "1,2,3",
+            "1,2,3,4,5",
+            "a,b,c,d",
+            "-1,0,10,10",
+            "1.5,0,1,1",
+        ] {
+            assert!(Region::parse(bad).is_err(), "{bad}");
+        }
+        let frame = (720, 400);
+        assert!(Region::parse("0,0,720,400").unwrap().fits(frame.0, frame.1));
+        assert!(Region::parse("0,0,360,200").unwrap().fits(frame.0, frame.1));
+        // The contract's example of a region that must be refused.
+        assert!(!Region::parse("700,0,100,100")
+            .unwrap()
+            .fits(frame.0, frame.1));
+        assert!(!Region::parse("0,0,0,10").unwrap().fits(frame.0, frame.1));
+        assert!(!Region::parse("4294967295,0,2,1")
+            .unwrap()
+            .fits(frame.0, frame.1));
+    }
+
+    #[test]
+    fn key_names() {
+        for good in [
+            "enter",
+            "esc",
+            "tab",
+            "up",
+            "down",
+            "f1",
+            "f12",
+            "ctrl-alt-del",
+            "ctrl-c",
+            "a",
+            "7",
+            "shift-tab",
+            "alt-f4",
+            "ctrl-shift-a",
+        ] {
+            assert!(is_key_name(good), "{good}");
+        }
+        for bad in [
+            "",
+            "Enter",
+            "f13",
+            "return",
+            "ctrl-",
+            "alt-ctrl-del",
+            "ctrl-ctrl-c",
+            "ab",
+            "A",
+            "-",
+        ] {
+            assert!(!is_key_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn wait_takes_exactly_one_condition() {
+        assert!(TargetWaitParams::semantic_checks(&json!({"stage": "login"})).is_empty());
+        assert!(TargetWaitParams::semantic_checks(&json!({"serial": "x"})).is_empty());
+        assert_eq!(TargetWaitParams::semantic_checks(&json!({})).len(), 1);
+        assert_eq!(
+            TargetWaitParams::semantic_checks(&json!({"stage": "login", "text": "x"})).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn input_takes_text_or_keys_and_keys_never_go_to_serial() {
+        assert!(TargetInputParams::semantic_checks(&json!({"text": "ls"})).is_empty());
+        assert!(TargetInputParams::semantic_checks(&json!({"keys": ["esc", "enter"]})).is_empty());
+        assert!(
+            TargetInputParams::semantic_checks(&json!({"text": "ls", "to": "serial"})).is_empty()
+        );
+        assert_eq!(TargetInputParams::semantic_checks(&json!({})).len(), 1);
+        assert_eq!(
+            TargetInputParams::semantic_checks(&json!({"text": "a", "keys": ["enter"]})).len(),
+            1
+        );
+        let unknown = TargetInputParams::semantic_checks(&json!({"keys": ["enter", "return"]}));
+        assert_eq!(unknown.len(), 1);
+        assert!(unknown[0].contains("return"));
+        assert_eq!(
+            TargetInputParams::semantic_checks(&json!({"keys": ["enter"], "to": "serial"})).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn copy_takes_exactly_one_pair_with_the_right_kinds_of_path() {
+        assert_eq!(
+            copy_direction(Some("/tmp/a"), Some("out/a"), None, None),
+            Ok(CopyDirection::Into {
+                to: "/tmp/a",
+                src: "out/a"
+            })
+        );
+        assert_eq!(
+            copy_direction(None, None, Some("/var/log/x"), Some("logs/x")),
+            Ok(CopyDirection::OutOf {
+                from: "/var/log/x",
+                dst: "logs/x"
+            })
+        );
+        for (to, src, from, dst) in [
+            (None, None, None, None),
+            (Some("/a"), None, None, None),
+            (Some("/a"), Some("b"), Some("/c"), Some("d")),
+            (Some("/a"), None, None, Some("d")),
+        ] {
+            assert!(copy_direction(to, src, from, dst).is_err());
+        }
+        assert!(copy_direction(Some("tmp/a"), Some("out/a"), None, None)
+            .unwrap_err()
+            .starts_with("to"));
+        assert!(copy_direction(Some("/tmp/a"), Some("/out/a"), None, None)
+            .unwrap_err()
+            .starts_with("src"));
+        assert!(copy_direction(None, None, Some("x"), Some("d"))
+            .unwrap_err()
+            .starts_with("from"));
+        assert!(copy_direction(None, None, Some("/x"), Some("../d"))
+            .unwrap_err()
+            .starts_with("dst"));
+        assert_eq!(
+            TargetCopyParams::semantic_checks(&TargetCopyParams::example()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn target_checkpoint_ids() {
+        for good in ["t1", "t2", "t10", "t123"] {
+            assert!(is_target_checkpoint_id(good), "{good}");
+        }
+        for bad in ["", "t", "t0", "t01", "c1", "T1", "t1a", "t-1"] {
+            assert!(!is_target_checkpoint_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn examples_deserialize_into_their_types() {
+        serde_json::from_value::<TargetUpParams>(TargetUpParams::example()).unwrap();
+        serde_json::from_value::<TargetDownParams>(TargetDownParams::example()).unwrap();
+        serde_json::from_value::<TargetQueryParams>(TargetQueryParams::example()).unwrap();
+        serde_json::from_value::<TargetWaitParams>(TargetWaitParams::example()).unwrap();
+        serde_json::from_value::<TargetFrameParams>(TargetFrameParams::example()).unwrap();
+        serde_json::from_value::<TargetSerialParams>(TargetSerialParams::example()).unwrap();
+        serde_json::from_value::<TargetInputParams>(TargetInputParams::example()).unwrap();
+        serde_json::from_value::<TargetExecParams>(TargetExecParams::example()).unwrap();
+        serde_json::from_value::<TargetCopyParams>(TargetCopyParams::example()).unwrap();
+        serde_json::from_value::<TargetRestoreParams>(TargetRestoreParams::example()).unwrap();
+        serde_json::from_value::<TargetDiffParams>(TargetDiffParams::example()).unwrap();
+    }
+}
