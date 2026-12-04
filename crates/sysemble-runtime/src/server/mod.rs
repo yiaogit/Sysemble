@@ -35,6 +35,11 @@ pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// How long a client may take to send its one request line.
 pub const CONNECTION_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How often the runtime looks at detached commands that have not ended.
+/// `job.list` answers from stored records, so this bounds how long a
+/// command that ended on its own can keep showing as running.
+pub const JOB_WATCH_INTERVAL: Duration = Duration::from_secs(2);
+
 /// Runtime startup options.
 pub struct RuntimeConfig {
     pub home: PathBuf,
@@ -185,8 +190,10 @@ pub struct Runtime {
     socket_path: PathBuf,
     app_version: String,
     trust_client_actor: bool,
-    ready: AtomicBool,
-    shutting_down: AtomicBool,
+    // Shared with the job watcher, which must not keep the `Runtime` itself
+    // alive: the instance lock is released when the last reference goes.
+    ready: Arc<AtomicBool>,
+    shutting_down: Arc<AtomicBool>,
     oplog: Oplog,
     ownership: Arc<dyn OwnershipLookup>,
     supervisor: Option<Arc<crate::supervisor::Supervisor>>,
@@ -396,6 +403,11 @@ impl RuntimeHandle {
             return;
         }
         self.runtime.shutting_down.store(true, Ordering::SeqCst);
+        // The job watcher is not joined: it may sit in a guest query for a
+        // long time. From here on its passes change nothing.
+        if let Some(supervisor) = &self.runtime.supervisor {
+            supervisor.jobs.stop_watching();
+        }
         if let Some(thread) = self
             .accept_thread
             .lock()
@@ -470,8 +482,8 @@ pub fn start_runtime(config: RuntimeConfig) -> Result<RuntimeHandle, RuntimeErro
         socket_path: socket_path.clone(),
         app_version: config.app_version,
         trust_client_actor: config.trust_client_actor,
-        ready: AtomicBool::new(initial_ready),
-        shutting_down: AtomicBool::new(false),
+        ready: Arc::new(AtomicBool::new(initial_ready)),
+        shutting_down: Arc::new(AtomicBool::new(false)),
         oplog,
         ownership,
         supervisor: supervisor.clone(),
@@ -490,6 +502,17 @@ pub fn start_runtime(config: RuntimeConfig) -> Result<RuntimeHandle, RuntimeErro
         .map_err(|error| {
             RuntimeError::Thread(format!("cannot start the accept thread: {error}"))
         })?;
+
+    if let Some(supervisor) = runtime.supervisor.clone() {
+        let ready = Arc::clone(&runtime.ready);
+        let stop = Arc::clone(&runtime.shutting_down);
+        thread::Builder::new()
+            .name("sysemble-job-watch".to_string())
+            .spawn(move || job_watch_loop(ready, stop, supervisor))
+            .map_err(|error| {
+                RuntimeError::Thread(format!("cannot start the job watcher: {error}"))
+            })?;
+    }
 
     if recover {
         if let Some(supervisor) = supervisor {
@@ -529,6 +552,36 @@ fn bind_listener(socket_path: &Path) -> Result<UnixListener, RuntimeError> {
     fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))
         .map_err(|error| io_error(socket_path, error))?;
     Ok(listener)
+}
+
+/// Keep the stored state of detached commands current.
+///
+/// Nothing else notices when a detached command ends on its own: without
+/// this loop its job stays `running` (and the host stays awake) until a
+/// client asks for that one job. The loop sleeps in short slices so it ends
+/// soon after a shutdown, and stays out of the way until the recovery
+/// inventory has finished. It holds the two flags, not the `Runtime`: a
+/// reference to the runtime here would keep the instance lock held after
+/// the handle is gone and make an immediate restart fail.
+fn job_watch_loop(
+    ready: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    supervisor: Arc<crate::supervisor::Supervisor>,
+) {
+    const SLICE: Duration = Duration::from_millis(100);
+    let mut waited = Duration::ZERO;
+    while !stop.load(Ordering::SeqCst) {
+        thread::sleep(SLICE);
+        waited += SLICE;
+        if waited < JOB_WATCH_INTERVAL {
+            continue;
+        }
+        waited = Duration::ZERO;
+        if !ready.load(Ordering::SeqCst) {
+            continue;
+        }
+        supervisor.jobs.refresh_active(&supervisor);
+    }
 }
 
 fn accept_loop(runtime: Arc<Runtime>, listener: UnixListener) {

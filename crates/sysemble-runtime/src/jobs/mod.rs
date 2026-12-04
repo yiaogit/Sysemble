@@ -2,7 +2,7 @@
 
 mod log;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,9 +25,9 @@ use log::CapturedLogs;
 
 pub use log::CappedLog;
 
-fn finish_with_unit_result(manager: &JobManager, job: &str, result: UnitResult) {
+fn finish_with_unit_result(manager: &JobManager, origin: Origin, job: &str, result: UnitResult) {
     let success = result.exit_code == 0;
-    manager.update(job, |record| {
+    manager.finish_from(origin, job, |record| {
         record.state = if success { "succeeded" } else { "failed" }.to_string();
         record.exit_code = Some(result.exit_code);
         record.finished_at = result.finished_at.clone().or_else(|| Some(now_timestamp()));
@@ -38,7 +38,6 @@ fn finish_with_unit_result(manager: &JobManager, job: &str, result: UnitResult) 
             ));
         }
     });
-    manager.awake.leave();
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +107,14 @@ impl HostJobContext {
     }
 }
 
+/// Who is ending a job: a client request (or the runtime's own lifecycle
+/// steps), or the periodic watcher.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Request,
+    Watcher,
+}
+
 pub struct JobManager {
     dir: PathBuf,
     records: Mutex<BTreeMap<String, JobRecord>>,
@@ -116,6 +123,13 @@ pub struct JobManager {
     cancels: Mutex<BTreeMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     executor: Arc<dyn Executor>,
     awake: Arc<crate::supervisor::AwakeState>,
+    /// Jobs that currently hold one reference on `awake`. A reference is
+    /// released exactly once, by whichever path ends the job first; a job
+    /// loaded from disk after a restart holds none.
+    awake_jobs: Mutex<BTreeSet<String>>,
+    /// Set when the runtime is shutting down. From then on the watcher's
+    /// passes change nothing; see `stop_watching`.
+    watch_stopped: std::sync::atomic::AtomicBool,
 }
 
 impl JobManager {
@@ -147,7 +161,91 @@ impl JobManager {
             cancels: Mutex::new(BTreeMap::new()),
             executor,
             awake,
+            awake_jobs: Mutex::new(BTreeSet::new()),
+            watch_stopped: std::sync::atomic::AtomicBool::new(false),
         }))
+    }
+
+    /// Stop the watcher's passes from changing any job, now and for good.
+    ///
+    /// The watcher may be in the middle of a guest query that takes a long
+    /// time to fail, so shutdown does not wait for its thread. Instead this
+    /// sets the flag and then takes the records lock once: a watcher write
+    /// that already passed the flag check holds that lock until its record
+    /// is on disk, so when this returns no such write is in flight and none
+    /// can start. A runtime started on the same directory right afterwards
+    /// therefore never sees a record change underneath it.
+    pub fn stop_watching(&self) {
+        self.watch_stopped.store(true, Ordering::SeqCst);
+        drop(self.records());
+    }
+
+    /// Take one reference on the sleep guard on behalf of `job`.
+    fn hold_awake(&self, job: &str) -> Result<(), String> {
+        self.awake.enter()?;
+        self.awake_jobs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(job.to_string());
+        Ok(())
+    }
+
+    /// Give back the reference `job` holds, if it holds one. Safe to call
+    /// from several paths: only the first call releases.
+    fn release_awake(&self, job: &str) {
+        let held = self
+            .awake_jobs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(job);
+        if held {
+            self.awake.leave();
+        }
+    }
+
+    /// Move a job to a terminal state exactly once.
+    ///
+    /// `change` runs only when the job exists and is not terminal yet, under
+    /// the records lock, so two paths that both observed "still running"
+    /// (a status query and the watcher, say) cannot both end the job.
+    /// Returns whether this call made the transition. A guest job's hold on
+    /// the sleep guard is released here; a host job releases its own when
+    /// its thread returns.
+    fn finish(&self, job: &str, change: impl FnOnce(&mut JobRecord)) -> bool {
+        self.finish_from(Origin::Request, job, change)
+    }
+
+    /// `finish`, on behalf of either a request or the watcher. A watcher
+    /// write is dropped once `stop_watching` has been called; the check and
+    /// the write to disk happen under the records lock, which is what lets
+    /// `stop_watching` act as a barrier.
+    fn finish_from(&self, origin: Origin, job: &str, change: impl FnOnce(&mut JobRecord)) -> bool {
+        let mut records = self.records();
+        if origin == Origin::Watcher && self.watch_stopped.load(Ordering::SeqCst) {
+            return false;
+        }
+        let Some(record) = records.get_mut(job) else {
+            return false;
+        };
+        if record.terminal() {
+            return false;
+        }
+        change(record);
+        let record = record.clone();
+        if origin == Origin::Watcher {
+            // On disk before the lock is released: this is what makes
+            // `stop_watching` a barrier. Requests do not pay for it.
+            self.write(&record);
+            drop(records);
+        } else {
+            drop(records);
+            self.write(&record);
+        }
+        self.changed.notify_all();
+        if record.guest {
+            self.release_awake(job);
+        }
+        true
     }
 
     fn records(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, JobRecord>> {
@@ -232,8 +330,8 @@ impl JobManager {
                     record.state = "running".to_string();
                     record.started_at = Some(now_timestamp());
                 });
-                if let Err(error) = manager.awake.enter() {
-                    manager.update(&thread_job, |record| {
+                if let Err(error) = manager.hold_awake(&thread_job) {
+                    manager.finish(&thread_job, |record| {
                         record.state = "failed".to_string();
                         record.error = Some(ErrorBody::new(ErrorCode::SysembleInternal, error));
                         record.finished_at = Some(now_timestamp());
@@ -246,26 +344,22 @@ impl JobManager {
                     cancelled: Arc::clone(&cancel_flag),
                 };
                 let result = runner(context);
+                // A cancel may already have ended the job; `finish` then
+                // leaves the record as the cancel wrote it.
                 match result {
-                    Ok(value) => manager.update(&thread_job, |record| {
-                        if record.terminal() {
-                            return;
-                        }
+                    Ok(value) => manager.finish(&thread_job, |record| {
                         record.state = "succeeded".to_string();
                         record.finished_at = Some(now_timestamp());
                         record.result = Some(value);
                         record.exit_code = Some(0);
                     }),
-                    Err(error) => manager.update(&thread_job, |record| {
-                        if record.terminal() {
-                            return;
-                        }
+                    Err(error) => manager.finish(&thread_job, |record| {
                         record.state = "failed".to_string();
                         record.finished_at = Some(now_timestamp());
                         record.error = Some(error.into_body());
                     }),
-                }
-                manager.awake.leave();
+                };
+                manager.release_awake(&thread_job);
                 manager.persist_logs(&thread_job);
                 manager
                     .cancels
@@ -318,15 +412,39 @@ impl JobManager {
         };
         match executor.start_unit(&access, &spec) {
             Ok(()) => {
+                // Take the sleep-guard reference before the job becomes
+                // visible as running: from that moment the watcher or a
+                // status query may end it and release the reference.
+                if let Err(error) = self.hold_awake(&job) {
+                    // Without the guard the host may sleep under a command
+                    // meant to outlive this call. Do not leave it running
+                    // unguarded behind an error: stop it and say so.
+                    let stopped = executor.cancel_unit(&access, &spec.unit);
+                    let message = match stopped {
+                        Ok(()) => format!(
+                            "cannot keep the host awake for the job: {error}; the command was stopped"
+                        ),
+                        Err(cancel) => format!(
+                            "cannot keep the host awake for the job: {error}; stopping the command also failed: {cancel}"
+                        ),
+                    };
+                    self.finish(&job, |record| {
+                        record.state = "failed".to_string();
+                        record.started_at = Some(now_timestamp());
+                        record.finished_at = Some(now_timestamp());
+                        record.error =
+                            Some(ErrorBody::new(ErrorCode::SysembleInternal, message.clone()));
+                    });
+                    return Err(ApiError::internal(message));
+                }
                 self.update(&job, |record| {
                     record.state = "running".to_string();
                     record.started_at = Some(now_timestamp());
                 });
-                self.awake.enter().map_err(ApiError::internal)?;
                 Ok(job)
             }
             Err(error) => {
-                self.update(&job, |record| {
+                self.finish(&job, |record| {
                     record.state = "failed".to_string();
                     record.finished_at = Some(now_timestamp());
                     record.error = Some(ErrorBody::new(
@@ -537,7 +655,7 @@ impl JobManager {
                 flag.store(true, Ordering::SeqCst);
             }
         }
-        self.update(job, |record| {
+        self.finish(job, |record| {
             record.state = "cancelled".to_string();
             record.finished_at = Some(now_timestamp());
             record.error = Some(ErrorBody::new(
@@ -545,9 +663,6 @@ impl JobManager {
                 "job cancelled by user",
             ));
         });
-        if guest {
-            self.awake.leave();
-        }
         let state = self
             .records()
             .get(job)
@@ -575,18 +690,30 @@ impl JobManager {
     }
 
     fn refresh_guest(&self, job: &str, supervisor: &Supervisor) -> Result<(), ApiError> {
+        self.refresh_guest_from(Origin::Request, job, supervisor)
+    }
+
+    fn refresh_guest_from(
+        &self,
+        origin: Origin,
+        job: &str,
+        supervisor: &Supervisor,
+    ) -> Result<(), ApiError> {
         let record = match self.records().get(job).cloned() {
             Some(record) => record,
             None => return Ok(()),
         };
-        if !record.guest || record.terminal() {
+        // A queued guest job has no unit yet: `start_guest_job` is still
+        // starting it. Asking the guest now would find neither a unit nor
+        // a result and wrongly mark the job interrupted.
+        if !record.guest || record.terminal() || record.state == "queued" {
             return Ok(());
         }
         let Some(env) = record.env.as_deref() else {
             return Ok(());
         };
         let Some(workspace) = supervisor.record(env) else {
-            self.update(job, |record| {
+            self.finish_from(origin, job, |record| {
                 record.state = "interrupted".to_string();
                 record.finished_at = Some(now_timestamp());
                 record.error = Some(ErrorBody::new(
@@ -594,11 +721,22 @@ impl JobManager {
                     "job interrupted: the workspace no longer exists",
                 ));
             });
-            self.awake.leave();
             return Ok(());
         };
+        // A workspace that is still coming up, or paused for a checkpoint,
+        // is asked again on a later pass instead of having its jobs written
+        // off now: its units are not gone. (`checkpointing` is a state the
+        // record format knows; the supervisor does not write it today.)
+        // Every other state that is not `ready`, unknown ones included,
+        // means the units are gone.
+        if matches!(
+            workspace.state.as_str(),
+            "creating" | "starting" | "checkpointing"
+        ) {
+            return Ok(());
+        }
         if workspace.state != "ready" {
-            self.update(job, |record| {
+            self.finish_from(origin, job, |record| {
                 record.state = "interrupted".to_string();
                 record.finished_at = Some(now_timestamp());
                 record.error = Some(ErrorBody::new(
@@ -606,7 +744,6 @@ impl JobManager {
                     format!("job interrupted: workspace `{env}` is {}", workspace.state),
                 ));
             });
-            self.awake.leave();
             return Ok(());
         }
         let access = access_for(supervisor.home(), &workspace);
@@ -624,7 +761,7 @@ impl JobManager {
             }
         };
         if let Some(result) = unit_result {
-            finish_with_unit_result(self, job, result);
+            finish_with_unit_result(self, origin, job, result);
             return Ok(());
         }
         let status = match self
@@ -652,12 +789,12 @@ impl JobManager {
             }
         };
         if let Some(result) = confirmed {
-            finish_with_unit_result(self, job, result);
+            finish_with_unit_result(self, origin, job, result);
             return Ok(());
         }
         if let Some(exit_code) = status.exit_code {
             let success = exit_code == 0 && status.result != "failed";
-            self.update(job, |record| {
+            self.finish_from(origin, job, |record| {
                 record.state = if success { "succeeded" } else { "failed" }.to_string();
                 record.exit_code = Some(exit_code);
                 record.finished_at = Some(now_timestamp());
@@ -668,7 +805,6 @@ impl JobManager {
                     ));
                 }
             });
-            self.awake.leave();
             return Ok(());
         }
         // Unit and result are both absent, and systemd gave no exit status:
@@ -677,7 +813,7 @@ impl JobManager {
             "unit state `{}`, systemd result `{}`, no durable result file",
             status.state, status.result
         );
-        self.update(job, |record| {
+        self.finish_from(origin, job, |record| {
             record.state = "interrupted".to_string();
             record.finished_at = Some(now_timestamp());
             record.error = Some(ErrorBody::new(
@@ -685,8 +821,34 @@ impl JobManager {
                 format!("job interrupted: {detail}"),
             ));
         });
-        self.awake.leave();
         Ok(())
+    }
+
+    /// Refresh every guest job that has not ended yet, and report how many
+    /// are still running afterwards.
+    ///
+    /// `job.list` answers from the stored records without asking any guest,
+    /// so without this pass a detached command that ended would keep
+    /// showing as running, and keep the host awake, until someone asked for
+    /// that one job's status. The runtime's watcher calls this on a timer.
+    /// One job's failed query never stops the pass.
+    pub fn refresh_active(&self, supervisor: &Supervisor) -> usize {
+        let active: Vec<String> = self
+            .records()
+            .values()
+            .filter(|record| record.guest && !record.terminal() && record.state != "queued")
+            .map(|record| record.job.clone())
+            .collect();
+        for job in &active {
+            if self.watch_stopped.load(Ordering::SeqCst) {
+                break;
+            }
+            let _ = self.refresh_guest_from(Origin::Watcher, job, supervisor);
+        }
+        self.records()
+            .values()
+            .filter(|record| record.guest && !record.terminal())
+            .count()
     }
 
     /// Mark all unfinished jobs of a workspace interrupted (checkpoint
@@ -699,8 +861,7 @@ impl JobManager {
             .cloned()
             .collect();
         for record in jobs {
-            let guest = record.guest;
-            self.update(&record.job, |record| {
+            self.finish(&record.job, |record| {
                 record.state = "interrupted".to_string();
                 record.finished_at = Some(now_timestamp());
                 record.error = Some(ErrorBody::new(
@@ -708,9 +869,6 @@ impl JobManager {
                     format!("job interrupted by {reason}"),
                 ));
             });
-            if guest {
-                self.awake.leave();
-            }
         }
         Ok(())
     }
@@ -724,7 +882,7 @@ impl JobManager {
             if record.guest {
                 self.refresh_guest(&record.job, supervisor)?;
             } else {
-                self.update(&record.job, |record| {
+                self.finish(&record.job, |record| {
                     record.state = "interrupted".to_string();
                     record.finished_at = Some(now_timestamp());
                     record.error = Some(ErrorBody::new(

@@ -390,6 +390,14 @@ pub struct ScriptedExecutor {
     pub fail_unit_status: std::sync::atomic::AtomicBool,
     pub fail_connect: std::sync::atomic::AtomicBool,
     pub connect_failures_remaining: std::sync::atomic::AtomicUsize,
+    /// Units `cancel_unit` was called for, in order.
+    pub cancelled_units: Mutex<Vec<String>>,
+    /// Make `cancel_unit` fail without stopping anything.
+    pub fail_cancel_unit: std::sync::atomic::AtomicBool,
+    /// How many times `unit_result` was entered.
+    pub unit_result_calls: std::sync::atomic::AtomicUsize,
+    /// Hold every `unit_result` call this long before answering.
+    pub unit_result_delay_ms: std::sync::atomic::AtomicU64,
 }
 
 impl ScriptedExecutor {
@@ -403,6 +411,10 @@ impl ScriptedExecutor {
             fail_unit_status: std::sync::atomic::AtomicBool::new(false),
             fail_connect: std::sync::atomic::AtomicBool::new(false),
             connect_failures_remaining: std::sync::atomic::AtomicUsize::new(0),
+            cancelled_units: Mutex::new(Vec::new()),
+            fail_cancel_unit: std::sync::atomic::AtomicBool::new(false),
+            unit_result_calls: std::sync::atomic::AtomicUsize::new(0),
+            unit_result_delay_ms: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -484,6 +496,11 @@ impl Executor for ScriptedExecutor {
         _access: &WorkspaceAccess,
         path: &str,
     ) -> Result<Option<UnitResult>, ExecError> {
+        self.unit_result_calls.fetch_add(1, Ordering::SeqCst);
+        let delay = self.unit_result_delay_ms.load(Ordering::SeqCst);
+        if delay > 0 {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
         if let Some(item) = self
             .unit_result_sequence
             .lock()
@@ -500,6 +517,13 @@ impl Executor for ScriptedExecutor {
             .cloned())
     }
     fn cancel_unit(&self, access: &WorkspaceAccess, unit: &str) -> Result<(), ExecError> {
+        self.cancelled_units
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(unit.to_string());
+        if self.fail_cancel_unit.load(Ordering::SeqCst) {
+            return Err(ExecError::Failed("injected cancel failure".to_string()));
+        }
         self.inner.cancel_unit(access, unit)
     }
     fn unit_logs(

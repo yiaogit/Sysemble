@@ -154,9 +154,12 @@ pub trait DoctorProbe {
     fn runtime_half(&self) -> RuntimeHalf;
 }
 
+/// Name of the runtime's own "the data directory is writable" check.
+const RUNTIME_ROOT_CHECK: &str = "runtime-root";
+
 /// Evaluate every check once.
 pub fn evaluate(probe: &dyn DoctorProbe) -> (Vec<Check>, RuntimeHalf) {
-    let checks = vec![
+    let mut checks = vec![
         probe.system(),
         probe.helper(),
         probe.base_image(),
@@ -166,7 +169,41 @@ pub fn evaluate(probe: &dyn DoctorProbe) -> (Vec<Check>, RuntimeHalf) {
         probe.runtime(),
     ];
     let runtime = probe.runtime_half();
+    defer_home_to_runtime(&mut checks, &runtime);
     (checks, runtime)
+}
+
+/// Let the running runtime's answer stand in for the local `home` check.
+///
+/// The local check asks whether *this process* can write the data
+/// directory. A caller inside a sandbox (an agent's shell, typically)
+/// cannot, yet nothing it does needs to: every command goes through the
+/// runtime. Reporting a failure there made a healthy setup look broken to
+/// exactly the callers this tool is for. So when the runtime is up, ready
+/// and reports the directory writable, the local failure becomes a pass
+/// whose detail still says what this process could not do. With no such
+/// answer from the runtime the local failure stands.
+fn defer_home_to_runtime(checks: &mut [Check], runtime: &RuntimeHalf) {
+    let runtime_can_write = runtime.available
+        && runtime.ready
+        && runtime
+            .checks
+            .iter()
+            .any(|check| check.name == RUNTIME_ROOT_CHECK && check.ok);
+    if !runtime_can_write {
+        return;
+    }
+    if let Some(home) = checks
+        .iter_mut()
+        .find(|check| check.name == "home" && !check.ok)
+    {
+        home.ok = true;
+        home.detail = format!(
+            "{}; not a problem: the running runtime can write it and every command goes \
+             through the runtime (this process is probably sandboxed)",
+            home.detail
+        );
+    }
 }
 
 /// Whether every local check and every real runtime check passed. A runtime
@@ -771,6 +808,79 @@ mod tests {
                 note: None,
             }
         }
+    }
+
+    /// A sandboxed caller cannot write the data directory, but the running
+    /// runtime can: doctor must not report a healthy setup as broken.
+    #[test]
+    fn a_sandboxed_caller_defers_the_home_check_to_the_running_runtime() {
+        struct Sandboxed {
+            runtime_root_ok: bool,
+            ready: bool,
+        }
+        impl DoctorProbe for Sandboxed {
+            fn system(&self) -> Check {
+                Check::new("system", true, "fake")
+            }
+            fn helper(&self) -> Check {
+                Check::new("helper", true, "fake")
+            }
+            fn base_image(&self) -> Check {
+                Check::new("base-image", true, "fake")
+            }
+            fn home_writable(&self) -> Check {
+                Check::new(
+                    "home",
+                    false,
+                    "/data is not writable: Operation not permitted",
+                )
+            }
+            fn disk_space(&self) -> Check {
+                Check::new("disk", true, "fake")
+            }
+            fn socket(&self) -> Check {
+                Check::new("socket", true, "fake")
+            }
+            fn runtime(&self) -> Check {
+                Check::new("runtime", true, "fake")
+            }
+            fn runtime_half(&self) -> RuntimeHalf {
+                RuntimeHalf {
+                    available: true,
+                    ready: self.ready,
+                    checks: vec![Check::new(RUNTIME_ROOT_CHECK, self.runtime_root_ok, "fake")],
+                    note: None,
+                }
+            }
+        }
+
+        // The runtime is ready and can write: the local failure is not one.
+        let (checks, half) = evaluate(&Sandboxed {
+            runtime_root_ok: true,
+            ready: true,
+        });
+        let home = checks.iter().find(|check| check.name == "home").unwrap();
+        assert!(home.ok, "{home:?}");
+        assert!(home.detail.contains("Operation not permitted"), "{home:?}");
+        assert!(home.detail.contains("runtime can write"), "{home:?}");
+        assert!(passed(&checks, &half));
+        assert_eq!(doctor_exit(passed(&checks, &half)), 0);
+
+        // The runtime cannot write either: both failures stand.
+        let (checks, half) = evaluate(&Sandboxed {
+            runtime_root_ok: false,
+            ready: true,
+        });
+        assert!(!checks.iter().find(|check| check.name == "home").unwrap().ok);
+        assert!(!passed(&checks, &half));
+
+        // The runtime has not finished starting: its answer is not used.
+        let (checks, half) = evaluate(&Sandboxed {
+            runtime_root_ok: true,
+            ready: false,
+        });
+        assert!(!checks.iter().find(|check| check.name == "home").unwrap().ok);
+        assert!(!passed(&checks, &half));
     }
 
     /// Acceptance item 15: every check has a passing and a failing case.
