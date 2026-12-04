@@ -1,0 +1,59 @@
+{
+  "qemu_versions": {
+    "x86_64": "10.0.13",
+    "aarch64": "10.0.13",
+    "qemu_img": "10.0.13"
+  },
+  "firmware": {
+    "x86_code": "yes 3653632",
+    "x86_vars": "yes 540672",
+    "arm_code": "yes 67108864",
+    "arm_vars": "yes 67108864"
+  },
+  "git": "2.47.3",
+  "ssh": "OpenSSH_10.0p2 Debian-7+deb13u4",
+  "packages": 287,
+  "disk_apparent_bytes": 12884901888,
+  "disk_du_kib": 1025072,
+  "up_seconds": [
+    8.279291,
+    8.493557,
+    8.057529
+  ],
+  "png": {
+    "frame1": {
+      "sig": "89504e470d0a1a0a",
+      "wh": [
+        720,
+        400
+      ],
+      "sha256": "782658cadd64bca0a08ef9c672eaa9d83280a0d0fea1adad8fb77d36f287c23d"
+    },
+    "frame2": {
+      "sig": "89504e470d0a1a0a",
+      "wh": [
+        720,
+        400
+      ],
+      "sha256": "92f0127202e5d58ac114282640b6f649ec3af524d7a94109c38226c9895dbf94"
+    },
+    "same": false,
+    "hmp_ppm_attempt": true
+  },
+  "config_login_seconds": 25.118988513946533,
+  "ssh_id": "m2btest rc=0",
+  "scp": "upload2/download2 sha256 74dd5cc4cfa6f0cd619dbdd028f4fdb147c9fb1eb60369deac5e7a3b93dc9ee1",
+  "sftp": "failed Permission denied (publickey,password)",
+  "tools": {
+    "xxd": false,
+    "mkfs.vfat_path": false,
+    "mkfs.vfat_absolute": "/usr/sbin/mkfs.vfat",
+    "mkfs.fat": "4.2",
+    "sgdisk": false,
+    "sshpass": false,
+    "genisoimage": false,
+    "xorriso": false,
+    "cloud-localds": false,
+    "nc": false
+  }
+}

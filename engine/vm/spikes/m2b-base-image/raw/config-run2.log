@@ -1,0 +1,10 @@
+login_elapsed 25.118988513946533
+m2b-test login: 
+m2btest
+rc=0
+Warning: Permanently added '[127.0.0.1]:2222' (ED25519) to the list of known hosts.
+Warning: Permanently added '[127.0.0.1]:2222' (ED25519) to the list of known hosts.
+Warning: Permanently added '[127.0.0.1]:2222' (ED25519) to the list of known hosts.
+Warning: Permanently added '[127.0.0.1]:2222' (ED25519) to the list of known hosts.
+74dd5cc4cfa6f0cd619dbdd028f4fdb147c9fb1eb60369deac5e7a3b93dc9ee1  upload2.txt
+74dd5cc4cfa6f0cd619dbdd028f4fdb147c9fb1eb60369deac5e7a3b93dc9ee1  download2.txt

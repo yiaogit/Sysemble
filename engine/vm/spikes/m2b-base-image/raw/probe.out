@@ -1,0 +1,44 @@
+== versions ==
+QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+qemu-img version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+== firmware ==
+yes /usr/share/OVMF/OVMF_CODE_4M.fd 3653632
+yes /usr/share/OVMF/OVMF_VARS_4M.fd 540672
+yes /usr/share/AAVMF/AAVMF_CODE.no-secboot.fd 67108864
+yes /usr/share/AAVMF/AAVMF_VARS.fd 67108864
+== other versions ==
+git version 2.47.3
+OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.9 29 Sep 2026
+packages 287
+== tools ==
+yes qemu-system-x86_64 /usr/bin/qemu-system-x86_64
+yes qemu-system-aarch64 /usr/bin/qemu-system-aarch64
+yes qemu-img /usr/bin/qemu-img
+yes qemu-nbd /usr/bin/qemu-nbd
+yes ssh /usr/bin/ssh
+yes scp /usr/bin/scp
+yes sftp /usr/bin/sftp
+yes ssh-keygen /usr/bin/ssh-keygen
+yes socat /usr/bin/socat
+yes setsid /usr/bin/setsid
+yes timeout /usr/bin/timeout
+yes nohup /usr/bin/nohup
+yes kill kill
+yes sha256sum /usr/bin/sha256sum
+yes cksum /usr/bin/cksum
+yes base64 /usr/bin/base64
+no xxd
+yes od /usr/bin/od
+no mkfs.vfat
+yes mcopy /usr/bin/mcopy
+yes mmd /usr/bin/mmd
+no sgdisk
+yes truncate /usr/bin/truncate
+yes dd /usr/bin/dd
+yes python3 /usr/bin/python3
+no sshpass
+no genisoimage
+no xorriso
+no cloud-localds
+no nc

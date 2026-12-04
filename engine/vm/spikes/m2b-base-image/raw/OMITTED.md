@@ -1,0 +1,37 @@
+# M2-B raw files
+
+These are not in the repository; they are under `target/reports/m2b-raw/` on the test host. Paths are relative to that directory.
+
+| relative path | bytes | sha256 |
+|---|---:|---|
+| `askpass.sh` | 23 | `9f9178e6816503cc9e4b99bb0923b13c33f173306a4357ed509d200c452ebda6` |
+| `cidata.img` | 8388608 | `e1b9ee262336ddb17b17f5636794f5aa76db174218f36288265c935119288e54` |
+| `cloud.qcow2` | 357367808 | `d86fed2d2764b521097cb0c28465e9c78ce109d28e9df45db4c1a1268eda5381` |
+| `cloudrun.qcow2` | 15597568 | `20762f9402097f85049b975b6ff84c2ecf951a9706940389ad589d602e9612d5` |
+| `config_test.sh` | 2113 | `63be0c8a2e0ec1f1450a5130981c2f136012acb17e9b1a76fd9e493cf7126e88` |
+| `config_test2.sh` | 1853 | `96d6f3c2859c9da17fb678a8ebeafc232b5f6753345122a8d0568dc45a612f89` |
+| `download2.txt` | 18 | `74dd5cc4cfa6f0cd619dbdd028f4fdb147c9fb1eb60369deac5e7a3b93dc9ee1` |
+| `frame1-ppm.ppm` | 864015 | `c1ee076b1568ce114e66e98ed455cc915d67302e30fa8ab96420aea274c25352` |
+| `frame2-ppm.ppm` | 864015 | `17a52dcc013072b658da3d77cd7db4837488885b5134da4263831649280e1640` |
+| `meta-data` | 52 | `6c96b06ce5f3496f6b28d626df7d34d34a2e85152de2a575cb7680325872b6f2` |
+| `mon1.out` | 1585 | `1e7fa9e961ed5ce1fbded30334af5e7087c9acb68069275f6d67b3a87e642b53` |
+| `mon2.out` | 1585 | `239369eee50e35569d2815308de9af0fb2a2416310ec89ed7b64472cb2f4d2ea` |
+| `qemu-config.err` | 63 | `41b415365e9d06ef166eadb72537720fca868d7b2c4e2e3e6ce40761c3fb7ad8` |
+| `qemu-config.out` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `qemu.err` | 63 | `1fda9e3c87e73831132ba957e7e090511f002be197b739f5aaf84c6ea2e8c23b` |
+| `qemu.out` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `qemu2.err` | 63 | `bb4e1b41a4f1b2bdb88a3d74897194fb78bf435715956cd94019d80a4b81d5cf` |
+| `qemu2.out` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `qmp.err` | 63 | `451122bb3cf240ff14d0a70139081d08eb91b251ae890b9fb14a25e1cc9c6c85` |
+| `qmp.out` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `scp.out` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `serial-config.log` | 60367 | `29e4d7bbfb8f0862b9feea8796a26d64ce700514741e235f0fa2974e1e38028d` |
+| `serial-config2.log` | 54361 | `c24c6f0e63ef50ae10d6a72a80e26faacfd519030aeb65a7d5bb596f8e86080b` |
+| `sftp.batch` | 76 | `edb1b9c3764d05f35959d84e165974875e5d95fb45002211e911cff8be80110a` |
+| `sftp.out` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `ssh.err` | 85 | `993da4e7e2c5828e1a943d37566066b789375fa8c218fa7fdfe89cb5fa507968` |
+| `ssh.out` | 13 | `dea87bf36d72751e7cfa56c8183525c7b982d6174dc1ea19bd708da0ba925029` |
+| `ssh2.err` | 85 | `993da4e7e2c5828e1a943d37566066b789375fa8c218fa7fdfe89cb5fa507968` |
+| `upload.txt` | 18 | `74dd5cc4cfa6f0cd619dbdd028f4fdb147c9fb1eb60369deac5e7a3b93dc9ee1` |
+| `upload2.txt` | 18 | `74dd5cc4cfa6f0cd619dbdd028f4fdb147c9fb1eb60369deac5e7a3b93dc9ee1` |
+| `user-data` | 188 | `a05677851810418515490c1bdad9819085d54fd1b0f1fce6a14f6322a6c3b93b` |

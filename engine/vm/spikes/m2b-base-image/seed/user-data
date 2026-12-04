@@ -1,0 +1,11 @@
+# Test-only password m2bpass; exists only in the temporary test guest.
+#cloud-config
+hostname: m2b-test
+users:
+  - name: m2btest
+    plain_text_passwd: m2bpass
+    lock_passwd: false
+    sudo: ALL=(ALL) NOPASSWD:ALL
+ssh_pwauth: true
+chpasswd:
+  expire: false
