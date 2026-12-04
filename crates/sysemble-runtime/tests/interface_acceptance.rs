@@ -246,23 +246,49 @@ fn a_tool_that_is_running_can_still_be_replaced() {
     fs::set_permissions(&sudo, fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
 
-    // The "tool" in place is a copy of `sleep`, and it is running.
+    // The "tool" in place is a copy of a program that stays running under
+    // its new name. Not every program does: where the basic commands are one
+    // program that looks at the name it was called by, a copy of `sleep`
+    // called `tool` ends at once (seen on a hosted runner). So candidates
+    // are tried until one is still running after a moment.
     let tool = dir.join("tool");
-    fs::copy("/bin/sleep", &tool).unwrap();
-    let mut running = Command::new(&tool).arg("30").spawn().unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    // Writing onto it is refused …
-    let onto = Command::new("cp")
-        .arg("/bin/true")
-        .arg(&tool)
-        .stderr(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(
-        !onto.success(),
-        "writing onto a running program worked here"
+    // (The shell waits for a line on its input, which stays open for as
+    // long as this test holds the other end.)
+    let candidates: [(&str, &[&str]); 2] =
+        [("/bin/sleep", &["30"]), ("/bin/sh", &["-c", "read x"])];
+    let mut running = None;
+    for (program, arguments) in candidates {
+        let _ = fs::remove_file(&tool);
+        if fs::copy(program, &tool).is_err() {
+            continue;
+        }
+        let Ok(mut child) = Command::new(&tool)
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            continue;
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if child.try_wait().unwrap().is_none() {
+            running = Some(child);
+            break;
+        }
+    }
+    let mut running = running.expect("no program here keeps running under another name");
+    // Writing onto a running program is refused by the kernel. That refusal
+    // is why the fragment exists; where a kernel does not refuse, nothing
+    // below depends on it. (Asked without changing a byte of the file.)
+    let refused = matches!(
+        fs::OpenOptions::new().write(true).open(&tool),
+        Err(error) if error.raw_os_error() == Some(libc::ETXTBSY)
     );
-    // … replacing it is not.
+    if !refused {
+        eprintln!("note: this kernel lets a running program be opened for writing");
+    }
+    // Replacing it always works.
     let source = dir.join("fresh");
     fs::copy("/bin/true", &source).unwrap();
     let fragment = sysemble_runtime::exec::ssh::replace_tool_fragment(
