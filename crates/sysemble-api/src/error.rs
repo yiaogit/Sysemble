@@ -38,11 +38,17 @@ pub enum ErrorCode {
     SysembleIntegrity,
     /// The object is busy with another operation.
     SysembleBusy,
-    /// The object is protected and may not be modified.
+    /// The object is protected: it may not be modified, or — an archived
+    /// workspace — not be used this way at all.
     SysembleProtected,
     /// An error in Sysemble itself.
     SysembleInternal,
     /// The runtime has not finished restoring its inventory (contract K3).
+    ///
+    /// Only the runtime's readiness gate answers with this. The command line
+    /// treats it as "wait and ask again", so using it for a condition of one
+    /// workspace hides that condition behind a wait and a message about the
+    /// runtime.
     SysembleNotReady,
     /// A job was cancelled or interrupted (contract K16).
     SysembleCancelled,
@@ -148,7 +154,7 @@ impl ErrorCode {
             ErrorCode::SysembleVersionMismatch => "命令行与 App 的协议版本不配",
             ErrorCode::SysembleIntegrity => "镜像、检查点或证据的摘要对不上",
             ErrorCode::SysembleBusy => "对象正在做别的事",
-            ErrorCode::SysembleProtected => "试图改动受保护的对象",
+            ErrorCode::SysembleProtected => "对象受保护，不能这样改动或使用",
             ErrorCode::SysembleInternal => "工具自己的错误",
             ErrorCode::SysembleNotReady => "运行时还没就绪（恢复清单未完成）",
             ErrorCode::SysembleCancelled => "任务被取消或因运行时重启而中断",

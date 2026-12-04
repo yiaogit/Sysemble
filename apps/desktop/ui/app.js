@@ -133,7 +133,7 @@
 
   function isLive(view) {
     const state = stateOf(view);
-    return state !== "stopped" && state !== "failed";
+    return state !== "stopped" && state !== "failed" && state !== "archived";
   }
 
   function isPaused(view) {

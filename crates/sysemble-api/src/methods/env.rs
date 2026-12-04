@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    BaseImageRef, Channels, EnvState, HelperStatus, MethodParams, NetworkMode, Owner, RepoMode,
-    RepoStatus, SshAccess,
+    BaseImageRef, Channels, CheckpointKind, EnvState, HelperStatus, MethodParams, NetworkMode,
+    NodeRef, Owner, RepoMode, RepoStatus, SshAccess,
 };
 use crate::{is_env_var_name, ENV_VAR_PATTERN};
 
@@ -44,11 +44,50 @@ pub struct EnvUpParams {
     /// 网络通道。省略时依次取 `env.yaml`、内置默认 `on`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<NetworkMode>,
+    /// 从一个节点另起一台，写成 `<工位>:<检查点>`（例如 `dev:c4`）。新工位的磁盘是那个检查点的写时复制克隆。
+    /// 给了它：必须同时给 `name`；不能与 `file` 同用；`repo`、`cpus`、`memory_mb`、`repo_mode`、`network`
+    /// 省略时取来源工位的；永远是新建，名字已被占用时拒绝（contract L12）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+impl EnvUpParams {
+    /// The node named by `from`, when it is given and well formed.
+    pub fn from_node(&self) -> Option<NodeRef> {
+        self.from.as_deref().and_then(NodeRef::parse)
+    }
 }
 
 impl MethodParams for EnvUpParams {
     fn example() -> Value {
         json!({"name": "dev"})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        let mut problems = Vec::new();
+        if let Some(from) = params.get("from").and_then(Value::as_str) {
+            if NodeRef::parse(from).is_none() {
+                problems.push(
+                    "/params/from: must be written <workspace>:<checkpoint>, for example dev:c4"
+                        .to_string(),
+                );
+            }
+            if params.get("file").is_some_and(|file| !file.is_null()) {
+                problems.push(
+                    "/params/from: cannot be combined with `file`; a workspace started from a \
+                     node takes its configuration from the source workspace"
+                        .to_string(),
+                );
+            }
+            if params.get("name").is_none_or(Value::is_null) {
+                problems.push(
+                    "/params/from: needs `name`; a workspace started from a node is always a \
+                     new one, and its name is not derived from a directory"
+                        .to_string(),
+                );
+            }
+        }
+        problems
     }
 }
 
@@ -69,11 +108,19 @@ pub struct EnvUpResult {
 /// Parameters of `env.list`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct EnvListParams {}
+pub struct EnvListParams {
+    /// 把已归档的工位也列出来。默认不列（contract L12）。
+    #[serde(default)]
+    pub all: bool,
+}
 
 impl MethodParams for EnvListParams {
     fn example() -> Value {
         json!({})
+    }
+
+    fn defaults() -> Value {
+        json!({"all": false})
     }
 }
 
@@ -383,6 +430,10 @@ pub struct EnvCheckpointParams {
     /// 可选的说明文字。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// 环节名。给了它，这个检查点就是一个里程碑（`kind: milestone`）；规则同工位名（contract L12）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = "^[a-z][a-z0-9-]{0,31}$"))]
+    pub stage: Option<String>,
 }
 
 impl MethodParams for EnvCheckpointParams {
@@ -409,6 +460,14 @@ pub struct EnvCheckpointResult {
     pub thaw_ms: u64,
     /// 父检查点编号；第一个检查点为 `null`。
     pub parent: Option<String>,
+    /// 这个检查点是怎么来的：带 `stage` 的是 `milestone`，不带的是 `manual`。
+    pub kind: CheckpointKind,
+    /// 环节名；只有里程碑有。
+    pub stage: Option<String>,
+    /// 打点时仓库的提交号；取不到时为 `null`（contract L12）。
+    pub repo_commit: Option<String>,
+    /// 打点时仓库有没有未提交的改动；取不到时为 `null`。
+    pub repo_dirty: Option<bool>,
 }
 
 /// Parameters of `env.checkpoints` (CLI: `env checkpoint list`).
@@ -469,6 +528,12 @@ pub struct EnvRestoreResult {
     pub memory_preserved: bool,
     /// 给人和 agent 看的一句话，命令行原样输出。
     pub note: String,
+    /// 这个节点建立时记录的仓库提交号；当时没取到为 `null`。恢复不会把仓库退回到它。
+    pub repo_commit: Option<String>,
+    /// 这个节点建立时仓库有没有未提交的改动；当时没取到为 `null`。
+    pub repo_dirty: Option<bool>,
+    /// 固定的一句说明：恢复的是磁盘，仓库没有回退（`RESTORE_REPO_NOTE`）。
+    pub repo_note: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -591,7 +656,41 @@ impl MethodParams for EnvRmParams {
 #[serde(deny_unknown_fields)]
 pub struct EnvRmResult {
     pub env: String,
+    /// 整体删除了才为 `true`。只归档时为 `false`。
     pub removed: bool,
+    /// 这台工位有检查点仍被引用（被证据引用，或是别的工位的来源），所以只删了活盘和运行状态，
+    /// 工位变为 `archived`（contract L12）。
+    pub archived: bool,
+    /// 归档时保留下来的检查点编号，按编号的数字顺序；整体删除时为空。
+    pub kept_checkpoints: Vec<String>,
+}
+
+impl EnvRmResult {
+    /// Everything is gone.
+    pub fn removed(env: impl Into<String>) -> EnvRmResult {
+        EnvRmResult {
+            env: env.into(),
+            removed: true,
+            archived: false,
+            kept_checkpoints: Vec::new(),
+        }
+    }
+
+    /// Only the live disk and the running state are gone.
+    pub fn archived(env: impl Into<String>, kept_checkpoints: Vec<String>) -> EnvRmResult {
+        EnvRmResult {
+            env: env.into(),
+            removed: false,
+            archived: true,
+            kept_checkpoints,
+        }
+    }
+
+    /// Exactly one of `removed` and `archived`; checkpoints are kept only
+    /// when archiving, and archiving always keeps at least one.
+    pub fn is_well_formed(&self) -> bool {
+        self.removed != self.archived && self.archived != self.kept_checkpoints.is_empty()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -693,4 +792,105 @@ pub struct CheckpointInfo {
     pub head: bool,
     /// disk.img 的实占字节数。
     pub disk_bytes: u64,
+    /// 这个检查点是怎么来的。M2 之前打的检查点没有这一项，读作 `manual`。
+    pub kind: CheckpointKind,
+    /// 环节名；只有里程碑有。
+    pub stage: Option<String>,
+    /// 打点时仓库的提交号；取不到时为 `null`。
+    pub repo_commit: Option<String>,
+    /// 打点时仓库有没有未提交的改动；取不到时为 `null`。
+    pub repo_dirty: Option<bool>,
+}
+
+#[cfg(test)]
+mod node_param_tests {
+    use super::*;
+
+    fn up_problems(params: Value) -> Vec<String> {
+        EnvUpParams::semantic_checks(&params)
+    }
+
+    #[test]
+    fn up_from_needs_a_well_formed_node_a_name_and_no_file() {
+        assert!(up_problems(json!({"name": "exp", "from": "dev:c4"})).is_empty());
+        // Without `from` nothing changes for M1 callers.
+        assert!(up_problems(json!({})).is_empty());
+        assert!(up_problems(json!({"file": "env.yaml"})).is_empty());
+
+        let malformed = up_problems(json!({"name": "exp", "from": "dev"}));
+        assert_eq!(malformed.len(), 1, "{malformed:?}");
+        assert!(malformed[0].starts_with("/params/from:"));
+
+        let with_file = up_problems(json!({"name": "exp", "from": "dev:c4", "file": "env.yaml"}));
+        assert_eq!(with_file.len(), 1, "{with_file:?}");
+        assert!(with_file[0].contains("`file`"));
+
+        let no_name = up_problems(json!({"from": "dev:c4"}));
+        assert_eq!(no_name.len(), 1, "{no_name:?}");
+        assert!(no_name[0].contains("`name`"));
+
+        // All three at once are all reported.
+        assert_eq!(
+            up_problems(json!({"from": "nope", "file": "env.yaml"})).len(),
+            3
+        );
+    }
+
+    #[test]
+    fn up_from_is_exposed_as_a_node() {
+        let params: EnvUpParams =
+            serde_json::from_value(json!({"name": "exp", "from": "dev:c4"})).unwrap();
+        assert_eq!(params.from_node(), Some(NodeRef::new("dev", "c4")));
+        let none: EnvUpParams = serde_json::from_value(json!({"name": "dev"})).unwrap();
+        assert_eq!(none.from_node(), None);
+        // Serialising a request without `from` does not add the key.
+        assert!(serde_json::to_value(&none).unwrap().get("from").is_none());
+    }
+
+    #[test]
+    fn list_all_defaults_to_false() {
+        let params: EnvListParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!params.all);
+        let all: EnvListParams = serde_json::from_value(json!({"all": true})).unwrap();
+        assert!(all.all);
+        assert_eq!(EnvListParams::defaults(), json!({"all": false}));
+    }
+
+    #[test]
+    fn rm_results_are_either_removed_or_archived() {
+        let removed = EnvRmResult::removed("dev");
+        assert!(removed.is_well_formed());
+        assert!(removed.removed && !removed.archived && removed.kept_checkpoints.is_empty());
+        let archived = EnvRmResult::archived("dev", vec!["c1".into(), "c4".into()]);
+        assert!(archived.is_well_formed());
+        assert!(!archived.removed && archived.archived);
+        // Neither, both, or archived with nothing kept are not results.
+        for (removed, archived, kept) in [
+            (false, false, vec![]),
+            (true, true, vec!["c1".to_string()]),
+            (false, true, vec![]),
+            (true, false, vec!["c1".to_string()]),
+        ] {
+            let bad = EnvRmResult {
+                env: "dev".into(),
+                removed,
+                archived,
+                kept_checkpoints: kept,
+            };
+            assert!(!bad.is_well_formed(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_checkpoint_stage_follows_the_workspace_name_rule() {
+        let spec = crate::find("env.checkpoint").unwrap();
+        assert!(
+            crate::validate::check_params(spec, &json!({"env": "dev", "stage": "kernel"}))
+                .is_empty()
+        );
+        let problems =
+            crate::validate::check_params(spec, &json!({"env": "dev", "stage": "Kernel 6"}));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("/params/stage"), "{problems:?}");
+    }
 }

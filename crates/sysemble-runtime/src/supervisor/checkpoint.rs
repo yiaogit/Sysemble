@@ -7,7 +7,7 @@ use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use sysemble_api::BaseImageRef;
+use sysemble_api::{BaseImageRef, CheckpointKind, RepoPoint};
 
 pub const GUEST_TOOL: &str = "/run/sysemble-tools/sysemble-guest";
 
@@ -29,6 +29,23 @@ pub struct CheckpointMeta {
     pub base: BaseImageRef,
     pub clean: bool,
     pub ms: CheckpointMs,
+    /// Why the checkpoint exists (design 0006 §3). Checkpoints written
+    /// before M2 have no `kind` and are read as `manual`.
+    #[serde(default)]
+    pub kind: CheckpointKind,
+    /// The stage name; only milestones have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    /// The repository state when the checkpoint was made. Either field may
+    /// be unknown.
+    #[serde(default)]
+    pub repo: RepoPoint,
+    /// The number of the last record in the operation log when the
+    /// checkpoint was made. The checkpoint's own record is the first
+    /// `env.checkpoint` (or, for an automatic one, `verify.run`) record for
+    /// this workspace after it. Absent when the log could not be asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oplog_seq: Option<u64>,
 }
 
 /// Clone `src` to `dst`. macOS uses `clonefile(2)` and falls back to a copy;

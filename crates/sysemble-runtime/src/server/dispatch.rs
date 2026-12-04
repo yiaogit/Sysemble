@@ -76,6 +76,8 @@ fn select_handler(name: &'static str) -> Handler {
         "env.run" => handle_env_run,
         "env.checkpoint" => handle_env_checkpoint,
         "env.checkpoints" => handle_env_checkpoints,
+        "env.tree" => handle_env_tree,
+        "summary" => handle_summary,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
         "env.reset" => handle_env_reset,
@@ -155,8 +157,8 @@ fn handle_env_up(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
 }
 
 fn handle_env_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
-    let _: EnvListParams = context.parse_params()?;
-    encode(supervisor(context)?.list())
+    let params: EnvListParams = context.parse_params()?;
+    encode(supervisor(context)?.list_with(params.all))
 }
 
 fn handle_env_status(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -196,7 +198,23 @@ fn handle_env_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
 
 fn handle_env_checkpoint(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: EnvCheckpointParams = context.parse_params()?;
-    encode(supervisor(context)?.checkpoint(&params, &context.client.session)?)
+    // The checkpoint's own record is written after this handler returns; the
+    // node remembers where the log stood just before it.
+    let checkpoint = crate::supervisor::CheckpointContext {
+        kind: None,
+        oplog_seq: Some(context.runtime.oplog().last_seq()),
+    };
+    encode(supervisor(context)?.checkpoint_with(&params, &context.client.session, checkpoint)?)
+}
+
+fn handle_env_tree(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EnvTreeParams = context.parse_params()?;
+    encode(supervisor(context)?.tree(&params, &context.client.session)?)
+}
+
+fn handle_summary(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: sysemble_api::SummaryParams = context.parse_params()?;
+    encode(supervisor(context)?.summary())
 }
 
 fn handle_env_diff(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {

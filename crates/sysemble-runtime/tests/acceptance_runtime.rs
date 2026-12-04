@@ -362,6 +362,8 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "env.finish"
                         | "env.checkpoint"
                         | "env.checkpoints"
+                        | "env.tree"
+                        | "summary"
                         | "env.restore"
                         | "env.reset"
                         | "env.diff"

@@ -17,6 +17,7 @@ mod local;
 mod output;
 mod registry_cli;
 mod spec_commands;
+mod tree;
 
 use std::process::ExitCode;
 

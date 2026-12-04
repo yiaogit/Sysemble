@@ -156,6 +156,7 @@ fn collect(
     let mut plan = Plan::default();
     let jobs = job_snapshots(home);
     plan_workspaces(home, supervisor, options, &jobs, &mut plan);
+    plan_kept_checkpoints(home, &mut plan);
     plan_runners(home, options, &mut plan);
     plan_jobs(home, options, &jobs, &mut plan);
     plan_leases(home, supervisor, options, &mut plan);
@@ -562,6 +563,52 @@ fn ownership_owner(paths: &WorkspacePaths) -> Result<sysemble_api::Owner, String
         Some("agent") => Ok(sysemble_api::Owner::Agent),
         Some(other) => Err(format!("{}: unknown owner `{other}`", path.display())),
         None => Err(format!("{}: missing `owner`", path.display())),
+    }
+}
+
+/// Checkpoints that must stay because something refers to them (contract
+/// L12): evidence names them as its source, or another workspace was started
+/// from them. `gc` reclaims no published checkpoint as it is; these are
+/// listed so that a dry run says which ones are kept on purpose, and why,
+/// and so that a later rule that does reclaim checkpoints cannot overlook
+/// them.
+fn plan_kept_checkpoints(home: &Path, plan: &mut Plan) {
+    let mut workspaces = Vec::new();
+    if let Ok(entries) = fs::read_dir(home.join("workspaces")) {
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Some(record) = WorkspacePaths::new(home, &name).read_record() else {
+                continue;
+            };
+            workspaces.push(crate::nodes::WorkspaceNodes {
+                name: record.name.clone(),
+                state: record.state(),
+                origin: record.origin.as_ref().map(|origin| {
+                    sysemble_api::NodeRef::new(&origin.workspace, &origin.checkpoint)
+                }),
+                head: record.head.clone(),
+                // Only the origins matter for the references; whether a
+                // checkpoint exists is looked up on disk below.
+                checkpoints: Vec::new(),
+            });
+        }
+    }
+    let evidence = crate::nodes::evidence::read_links(&home.join("evidence"));
+    for (node, reasons) in crate::nodes::keep::references(&workspaces, &evidence.links) {
+        let directory = WorkspacePaths::new(home, &node.workspace)
+            .dir
+            .join("checkpoints")
+            .join(&node.checkpoint);
+        if !directory.join("meta.json").is_file() {
+            continue;
+        }
+        let why: Vec<String> = reasons.iter().map(|reason| reason.describe()).collect();
+        plan.skip(
+            format!("{}/checkpoints/{}", node.workspace, node.checkpoint),
+            format!("保留：{}", why.join("；")),
+        );
     }
 }
 
@@ -1089,6 +1136,67 @@ mod tests {
     }
 
     #[test]
+    fn checkpoints_that_are_referred_to_are_listed_as_kept_with_the_reason() {
+        let home = TempDir::new("kept-checkpoints");
+        let root = home.path();
+        create_workspace(root, "dev", "archived", "agent");
+        create_workspace(root, "exp", "stopped", "agent");
+        // exp was started from dev:c2.
+        let exp_json = root.join("workspaces/exp/workspace.json");
+        let mut exp: Value = serde_json::from_slice(&fs::read(&exp_json).unwrap()).unwrap();
+        exp["origin"] = serde_json::json!({"workspace": "dev", "checkpoint": "c2"});
+        fs::write(&exp_json, serde_json::to_vec(&exp).unwrap()).unwrap();
+        let dev = root.join("workspaces/dev");
+        for id in ["c1", "c2", "c3"] {
+            write_file(&dev.join(format!("checkpoints/{id}/disk.img")), b"disk");
+            write_file(&dev.join(format!("checkpoints/{id}/meta.json")), b"{}");
+        }
+        // Evidence names dev:c1 and dev:c2, and a checkpoint that is gone.
+        for (id, checkpoint) in [("e1", "c1"), ("e2", "c2"), ("e3", "c9")] {
+            write_file(
+                &root.join(format!("evidence/{id}/manifest.json")),
+                format!(
+                    r#"{{"id":"{id}","verdict":"pass","origin":{{"workspace":"dev","checkpoint":"{checkpoint}"}}}}"#
+                )
+                .as_bytes(),
+            );
+        }
+
+        for dry_run in [true, false] {
+            let result = gc(root, options(dry_run));
+            let kept: Vec<(&str, &str)> = result
+                .skipped
+                .iter()
+                .filter(|item| item.reason.starts_with("保留："))
+                .map(|item| (item.id.as_str(), item.reason.as_str()))
+                .collect();
+            assert_eq!(
+                kept,
+                [
+                    ("dev/checkpoints/c1", "保留：被证据 e1 引用"),
+                    (
+                        "dev/checkpoints/c2",
+                        "保留：被证据 e2 引用；是工位 exp 的来源"
+                    ),
+                ],
+                "dry_run={dry_run}"
+            );
+            // Nothing of the checkpoints is removed, kept or not.
+            assert!(
+                !result
+                    .removed
+                    .iter()
+                    .any(|item| item.id.contains("checkpoints/c")),
+                "{:?}",
+                result.removed
+            );
+            for id in ["c1", "c2", "c3"] {
+                assert!(dev.join(format!("checkpoints/{id}/disk.img")).exists());
+            }
+        }
+    }
+
+    #[test]
     fn job_retention_defaults_to_thirty_days_and_the_env_overrides_it() {
         assert_eq!(
             GcOptions::default().retention,
@@ -1113,8 +1221,10 @@ mod tests {
         write_file(&dir.join("checkpoints/c1/disk.img"), b"formal");
         write_file(&dir.join("checkpoints/c1/meta.json"), b"{}");
         let stale = dir.join("ssh/control.sock");
-        let listener = UnixListener::bind(&stale).unwrap();
-        drop(listener);
+        // Not a dropped stream listener: a process another test forks at the
+        // wrong moment would inherit it and keep it accepting (seen as an
+        // intermittent failure of this test; see `stale_socket`).
+        stale_socket(&stale);
         let live = dir.join("ssh/live.sock");
         let _live_listener = UnixListener::bind(&live).unwrap();
         write_file(&dir.join("ssh/id_ed25519"), b"key");

@@ -15,8 +15,8 @@ use std::time::Duration;
 use super::process;
 use super::wrapper::{remote_command, shell_quote, WRAPPER};
 use super::{
-    local, ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step, StepResult,
-    UnitLogPaths, UnitLogs, UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
+    local, CapturedOutput, ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step,
+    StepResult, UnitLogPaths, UnitLogs, UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
 };
 use crate::server::event::EventSink;
 
@@ -310,6 +310,30 @@ impl Executor for SshExecutor {
             exit_code: captured.exit_code,
             duration_ms: started.elapsed().as_millis() as u64,
         })
+    }
+
+    fn capture(
+        &self,
+        access: &WorkspaceAccess,
+        request: &ExecRequest,
+    ) -> Result<CapturedOutput, ExecError> {
+        ensure_control_master(access);
+        let mut command = self.base(access)?;
+        let exec_id = new_exec_id();
+        let remote = remote_command(&request.argv, &request.env, &exec_id);
+        command.arg(remote);
+        // stdin stays open until the command ends, as for `inspect`: the
+        // remote wrapper treats an early end of input as a cancellation.
+        match process::capture_with_events_keep_stdin(&mut command, request.timeout, None) {
+            Ok(captured) => Ok(CapturedOutput {
+                exit_code: captured.exit_code,
+                stdout: captured.stdout,
+            }),
+            Err(error) => {
+                terminate_remote_exec(access, &exec_id);
+                Err(error)
+            }
+        }
     }
 
     fn run_steps(

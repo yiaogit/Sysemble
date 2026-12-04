@@ -456,13 +456,25 @@ fn integer_sample(spec: &MethodSpec, arg: &CliArg) -> String {
     minimum.to_string()
 }
 
+/// Arguments left out of a sample line because they cannot stand next to the
+/// others: `env up --from` excludes `--file` (contract L12). It has a sample
+/// line of its own in the tests.
+#[cfg(test)]
+pub fn left_out_of_samples(spec: &MethodSpec, arg: &CliArg) -> bool {
+    spec.name == "env.up" && arg.field == "from"
+}
+
 /// Build a small valid command line for a spec, used by the registry-wide
-/// parser test. Every option is exercised (flags included), every positional is
-/// filled, and a trailing argument gets a dash-leading, spaced and empty value.
+/// parser test. Every option is exercised (flags included, except the ones
+/// [`left_out_of_samples`] names), every positional is filled, and a trailing
+/// argument gets a dash-leading, spaced and empty value.
 #[cfg(test)]
 pub fn sample_arguments(spec: &'static MethodSpec, script_path: &str) -> Vec<String> {
     let mut args = Vec::new();
     for arg in spec.cli_args {
+        if left_out_of_samples(spec, arg) {
+            continue;
+        }
         if let Some(option) = arg.option {
             match arg.kind {
                 CliValueKind::Bool => args.push(option.to_string()),
@@ -642,6 +654,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn up_from_parses_and_its_rules_are_checked_before_sending() {
+        let spec = sysemble_api::find("env.up").unwrap();
+        let params = parse(spec, &["--from", "dev:c4", "--name", "exp"]).unwrap();
+        assert_eq!(params["from"], "dev:c4");
+        assert_eq!(params["name"], "exp");
+        // The three ways the request itself can be wrong.
+        for (args, needle) in [
+            (
+                vec!["--from", "dev", "--name", "exp"],
+                "<workspace>:<checkpoint>",
+            ),
+            (vec!["--from", "dev:c4"], "`name`"),
+            (
+                vec!["--from", "dev:c4", "--name", "exp", "--file", "env.yaml"],
+                "`file`",
+            ),
+        ] {
+            let error = parse(spec, &args).unwrap_err().to_string();
+            assert!(error.contains("SYSEMBLE_INVALID_ARGUMENT"), "{error}");
+            assert!(error.contains(needle), "{args:?}: {error}");
+        }
+        // The one argument the generated samples leave out is this one.
+        let left_out: Vec<&str> = METHODS
+            .iter()
+            .flat_map(|spec| {
+                spec.cli_args
+                    .iter()
+                    .filter(move |arg| left_out_of_samples(spec, arg))
+                    .map(|arg| arg.field)
+            })
+            .collect();
+        assert_eq!(left_out, ["from"]);
+    }
+
     /// Acceptance item 1: every method with a CLI path parses to a request with
     /// the right method name and params. The method name comes straight from the
     /// registry entry the parser was handed.
@@ -657,6 +704,9 @@ mod tests {
             let params = parse(spec, &refs)
                 .unwrap_or_else(|error| panic!("{}: {error} (args {args:?})", spec.name));
             for arg in spec.cli_args {
+                if left_out_of_samples(spec, arg) {
+                    continue;
+                }
                 let actual = params.get(arg.field);
                 assert!(
                     actual.is_some(),

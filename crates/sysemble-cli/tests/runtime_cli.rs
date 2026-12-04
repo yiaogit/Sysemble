@@ -525,6 +525,69 @@ fn not_ready_forever_exits_65_after_the_deadline() {
     assert!(stderr(&output).contains("SYSEMBLE_NOT_READY"));
 }
 
+/// A workspace that has been archived answers `SYSEMBLE_PROTECTED` (M2
+/// contract L12). The command line hands that back at once and in the
+/// runtime's own words: it waits and asks again only for "the runtime is not
+/// ready". (An earlier draft used `SYSEMBLE_NOT_READY` for an archived
+/// workspace; on a real machine every such command then waited out the
+/// connect timeout and reported the runtime as not ready.)
+#[test]
+fn an_archived_workspace_is_reported_at_once_and_in_its_own_words() {
+    let home = TempHome::new("archived-passthrough");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &error_frame(
+                &id,
+                "SYSEMBLE_PROTECTED",
+                "workspace `dev` is archived: it was removed and only its checkpoints are kept; \
+                 it cannot be started or changed",
+                Some(
+                    "start a new one from one of its checkpoints: sysemble env up --from \
+                     dev:<checkpoint> --name <new-name>",
+                ),
+            ),
+        );
+    });
+    let started = Instant::now();
+    let output = run(home.path(), &["env", "checkpoint", "dev", "--json"], &[]);
+    let elapsed = started.elapsed();
+    assert_eq!(
+        exit_code(&output),
+        i32::from(ErrorCode::SysembleProtected.exit_code()),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "the answer must not be waited on: took {elapsed:?}"
+    );
+    assert_eq!(
+        server.request_count(),
+        1,
+        "the request must not be repeated"
+    );
+    let value = one_json_object(&output);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["error"]["code"], "SYSEMBLE_PROTECTED");
+    assert_eq!(value["error"]["retryable"], false);
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("is archived"),
+        "{value}"
+    );
+    assert!(
+        value["error"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("env up --from dev:"),
+        "{value}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Item 10: no runtime, autostart interface
 // ---------------------------------------------------------------------------

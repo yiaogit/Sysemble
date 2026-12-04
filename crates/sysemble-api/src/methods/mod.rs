@@ -10,6 +10,7 @@ mod env;
 mod evidence;
 mod history;
 mod job;
+mod nodes;
 mod system;
 mod target;
 
@@ -18,6 +19,7 @@ pub use env::*;
 pub use evidence::*;
 pub use history::*;
 pub use job::*;
+pub use nodes::*;
 pub use system::*;
 pub use target::*;
 
@@ -69,6 +71,26 @@ pub enum EnvState {
     Stopped,
     Failed,
     Checkpointing,
+    /// Removed, but its checkpoints are kept because something still refers
+    /// to them (contract L12). It has no live disk, takes no budget and can
+    /// never be started again; `env.list` shows it only with `all`.
+    Archived,
+}
+
+impl EnvState {
+    /// The spelling used on the wire and in `workspace.json`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EnvState::Creating => "creating",
+            EnvState::Starting => "starting",
+            EnvState::Ready => "ready",
+            EnvState::Stopping => "stopping",
+            EnvState::Stopped => "stopped",
+            EnvState::Failed => "failed",
+            EnvState::Checkpointing => "checkpointing",
+            EnvState::Archived => "archived",
+        }
+    }
 }
 
 /// Repository sharing mode (design 0005 §6.2).

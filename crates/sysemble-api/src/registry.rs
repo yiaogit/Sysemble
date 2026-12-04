@@ -231,7 +231,34 @@ const CLI_ENV_UP: &[CliArg] = &[
         choices: &["on", "off"],
         help: "网络通道：可出网或断网",
     },
+    CliArg {
+        field: "from",
+        option: Some("--from"),
+        value_name: Some("工位:检查点"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "从一个节点另起一台（例如 dev:c4）；必须同时给 --name，不能与 --file 同用",
+    },
 ];
+
+const CLI_ENV_LIST: &[CliArg] = &[CliArg {
+    field: "all",
+    option: Some("--all"),
+    value_name: None,
+    kind: CliValueKind::Bool,
+    required: false,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: Some("false"),
+    choices: &[],
+    help: "把已归档的工位也列出来",
+}];
 
 const CLI_ENV_EXEC: &[CliArg] = &[
     ENV_POSITIONAL,
@@ -293,6 +320,19 @@ const CLI_ENV_CHECKPOINT: &[CliArg] = &[
         default: None,
         choices: &[],
         help: "检查点的说明文字",
+    },
+    CliArg {
+        field: "stage",
+        option: Some("--stage"),
+        value_name: Some("环节名"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "环节名；给了它，这个检查点就是一个里程碑",
     },
 ];
 
@@ -633,8 +673,8 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "env.up",
         cli: Some("env up"),
-        summary: "创建并启动一个工位（幂等）。",
-        description: "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
+        summary: "创建并启动一个工位（幂等）；带 --from 时从一个节点另起一台。",
+        description: "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
         streaming: false,
         long_running: true,
         read_only: false,
@@ -648,10 +688,12 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleIntegrity,
             ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvUpParams>,
-        params_semantic_check: no_checks,
+        params_semantic_check: semantic_checks::<EnvUpParams>,
         example_params: example_params::<EnvUpParams>,
         result_schema: result_schema::<EnvUpResult>,
         cli_args: CLI_ENV_UP,
@@ -660,7 +702,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "env.list",
         cli: Some("env list"),
         summary: "列出本机的工位。",
-        description: "每项给出名字、状态、地址、控制权、创建者会话和内存。只读；不记操作记录。",
+        description: "每项给出名字、状态、地址、控制权、创建者会话和内存。已归档的工位默认不列，`--all` 才列。只读；不记操作记录。",
         streaming: false,
         long_running: false,
         read_only: true,
@@ -671,7 +713,7 @@ pub static METHODS: &[MethodSpec] = &[
         params_semantic_check: no_checks,
         example_params: example_params::<EnvListParams>,
         result_schema: result_schema::<EnvListResult>,
-        cli_args: CLI_NONE,
+        cli_args: CLI_ENV_LIST,
     },
     MethodSpec {
         name: "env.status",
@@ -709,6 +751,7 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleNotFound,
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvInspectParams>,
@@ -732,6 +775,7 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleNotFound,
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvExecParams>,
@@ -755,6 +799,7 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleNotFound,
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvRunParams>,
@@ -780,6 +825,7 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleTimeout,
             ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvCheckpointParams>,
@@ -826,6 +872,7 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleIntegrity,
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvRestoreParams>,
@@ -851,6 +898,7 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleIntegrity,
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvResetParams>,
@@ -877,6 +925,7 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleTimeout,
             ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvDiffParams>,
@@ -901,6 +950,7 @@ pub static METHODS: &[MethodSpec] = &[
             ErrorCode::SysembleBusy,
             ErrorCode::SysembleGuestUnreachable,
             ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvDownParams>,
@@ -912,8 +962,8 @@ pub static METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "env.rm",
         cli: Some("env rm"),
-        summary: "删除一个工位。",
-        description: "只对已停止或失败的工位有效；否则先停再删。",
+        summary: "删除一个工位；它的检查点还被引用时只归档。",
+        description: "在运行的先停再删。它的检查点被证据引用、或是别的工位的来源时，只删活盘和运行状态，检查点与记录保留，工位变为已归档（不占预算，`env list --all` 才列，不能再启动）；回执里 `archived` 为真并列出保留的检查点。没有任何引用时整体删除。",
         streaming: false,
         long_running: false,
         read_only: false,
@@ -968,6 +1018,7 @@ pub static METHODS: &[MethodSpec] = &[
         errors: &[
             ErrorCode::SysembleInvalidArgument,
             ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvTakeoverParams>,
@@ -989,6 +1040,7 @@ pub static METHODS: &[MethodSpec] = &[
         errors: &[
             ErrorCode::SysembleInvalidArgument,
             ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleProtected,
             ErrorCode::SysembleInternal,
         ],
         params_schema: params_schema::<EnvHandbackParams>,
@@ -1138,6 +1190,44 @@ pub static METHODS: &[MethodSpec] = &[
         cli_args: CLI_NONE,
     },
     MethodSpec {
+        name: "env.tree",
+        cli: Some("env tree"),
+        summary: "一台工位所在的整棵树：节点、它们的来历与判定。",
+        description: "节点就是检查点。同一台工位里，节点的父节点是打点时它所在的那个检查点；从节点另起的工位挂在来源节点下面。每个节点带种类、环节名、创建时间、仓库提交号、以它为来源的判定，以及哪些工位当前在这个节点上。已归档的工位照常回答。命令行的文本输出只画每条分支最近的几个节点并写明省略了多少，`--json` 给全量。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvTreeParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvTreeParams>,
+        result_schema: result_schema::<EnvTreeResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "summary",
+        cli: Some("summary"),
+        summary: "给 agent 的一次性文字概况。",
+        description: "纯文字，不超过 40 行：占着预算的工位与预算的占用、每台工位当前所在的节点与它经过的最近一个里程碑、正在运行的任务、最近一次不是 pass 的判定（哪一步、原因、串口最后几行）。不含建议。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[ErrorCode::SysembleInternal],
+        params_schema: params_schema::<SummaryParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<SummaryParams>,
+        result_schema: result_schema::<SummaryResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
         name: "gc",
         cli: Some("gc"),
         summary: "回收不再需要的残留、日志、检查点和产物。",
@@ -1190,7 +1280,10 @@ mod tests {
         for spec in METHODS {
             assert!(find(spec.name).is_some(), "{} is not findable", spec.name);
         }
-        assert_eq!(count, 26, "contract K4 has 26 methods");
+        // Contract K4 has 26 methods; M2 has added `env.tree` and `summary`
+        // (contract L5) so far. The other M2 methods are registered together
+        // with their handlers.
+        assert_eq!(count, 28);
     }
 
     #[test]
@@ -1249,6 +1342,7 @@ mod tests {
             "env.inspect",
             "env.list",
             "env.status",
+            "env.tree",
             "hello",
             "history.query",
             "history.verify",
@@ -1256,6 +1350,7 @@ mod tests {
             "job.logs",
             "job.status",
             "job.wait",
+            "summary",
         ];
         expected.sort_unstable();
         assert_eq!(actual, expected);

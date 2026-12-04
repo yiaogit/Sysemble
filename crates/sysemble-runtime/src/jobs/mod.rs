@@ -481,6 +481,39 @@ impl JobManager {
             .map(|record| record.job.clone())
     }
 
+    /// The jobs that are running now, oldest first, for `summary`.
+    pub fn running_for_summary(&self) -> Vec<crate::nodes::summary::RunningJob> {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as i64)
+            .unwrap_or(0);
+        let records = self.records();
+        let mut running: Vec<&JobRecord> = records
+            .values()
+            .filter(|record| record.state() == JobState::Running)
+            .collect();
+        running.sort_by(|a, b| {
+            (a.created_at.as_str(), a.job.as_str()).cmp(&(b.created_at.as_str(), b.job.as_str()))
+        });
+        running
+            .into_iter()
+            .map(|record| {
+                let since = record
+                    .started_at
+                    .as_deref()
+                    .or(Some(record.created_at.as_str()))
+                    .and_then(crate::oplog::parse_timestamp)
+                    .unwrap_or(now_ms);
+                crate::nodes::summary::RunningJob {
+                    id: record.job.clone(),
+                    kind: record.kind.clone(),
+                    env: record.env.clone(),
+                    running_s: (now_ms.saturating_sub(since).max(0) / 1000) as u64,
+                }
+            })
+            .collect()
+    }
+
     pub fn list(&self, env: Option<&str>) -> JobListResult {
         let records = self.records();
         let jobs = records

@@ -20,6 +20,13 @@ pub struct RepoConfig {
     pub mode: String,
 }
 
+/// Where a workspace started from a node came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OriginRecord {
+    pub workspace: String,
+    pub checkpoint: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImageRecord {
     pub reference: String,
@@ -70,6 +77,10 @@ pub struct WorkspaceRecord {
     /// Monotonic checkpoint sequence; deleted checkpoints are not reused.
     #[serde(default)]
     pub checkpoint_seq: u64,
+    /// The node this workspace was started from (`env.up --from`, contract
+    /// L12). Absent for a workspace made from the base image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<OriginRecord>,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -83,8 +94,15 @@ impl WorkspaceRecord {
             "stopping" => EnvState::Stopping,
             "checkpointing" => EnvState::Checkpointing,
             "failed" => EnvState::Failed,
+            "archived" => EnvState::Archived,
             _ => EnvState::Stopped,
         }
+    }
+
+    /// Removed, with its checkpoints kept because something refers to them
+    /// (contract L12). It has no live disk and never runs again.
+    pub fn is_archived(&self) -> bool {
+        self.state == "archived"
     }
 
     pub fn is_active(&self) -> bool {
@@ -315,4 +333,41 @@ static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 
 pub fn write_record(paths: &WorkspacePaths, record: &WorkspaceRecord) -> io::Result<()> {
     write_json_atomic(&paths.workspace_json(), record)
+}
+
+#[cfg(test)]
+mod node_record_tests {
+    use super::*;
+    use sysemble_api::EnvState;
+
+    const M1_RECORD: &str = r#"{"name":"dev","id":"dev-1","state":"stopped","address":null,"mac":"02:00:00:00:00:01","cpus":2,"memory_mb":1024,"repo":{"host":"/tmp/repo","guest":"/work","mode":"rw"},"network":"on","credentials":"none","session":"s","created_at":"2026-12-01T00:00:00.000Z","image":{"reference":"sysemble-vm:0.4.0","dir":"/tmp/image","base_ref":"x","disk_sha256":"x"},"ssh":{"user":"dev","port":22,"key":"/tmp/key","known_hosts":"/tmp/kh","command":"ssh"},"helper":null}"#;
+
+    #[test]
+    fn a_record_written_before_m2_reads_without_an_origin() {
+        let record: WorkspaceRecord = serde_json::from_str(M1_RECORD).unwrap();
+        assert_eq!(record.origin, None);
+        assert!(!record.is_archived());
+        assert_eq!(record.state(), EnvState::Stopped);
+        // Written back, it gains no `origin` key: a record without one stays
+        // readable by the runtime that wrote it.
+        let written = serde_json::to_value(&record).unwrap();
+        assert!(written.get("origin").is_none(), "{written}");
+    }
+
+    #[test]
+    fn an_origin_and_the_archived_state_round_trip() {
+        let mut record: WorkspaceRecord = serde_json::from_str(M1_RECORD).unwrap();
+        record.origin = Some(OriginRecord {
+            workspace: "base".to_string(),
+            checkpoint: "c4".to_string(),
+        });
+        record.state = "archived".to_string();
+        let text = serde_json::to_string(&record).unwrap();
+        let back: WorkspaceRecord = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.origin, record.origin);
+        assert!(back.is_archived());
+        assert_eq!(back.state(), EnvState::Archived);
+        // Archived is not active: it takes no budget and is not recovered.
+        assert!(!back.is_active());
+    }
 }

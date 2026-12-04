@@ -104,7 +104,11 @@ impl QuitPlan {
 }
 
 fn active_state(state: EnvState) -> bool {
-    !matches!(state, EnvState::Stopped | EnvState::Failed)
+    // An archived workspace has no live disk and nothing running.
+    !matches!(
+        state,
+        EnvState::Stopped | EnvState::Failed | EnvState::Archived
+    )
 }
 
 /// The state shown to the UI.
@@ -258,6 +262,28 @@ mod tests {
         let mut machine = QuitMachine::default();
         assert_eq!(machine.request(plan), QuitAction::ExitNow);
         assert_eq!(machine.state(), QuitState::Quitting);
+    }
+
+    #[test]
+    fn an_archived_workspace_is_not_something_to_stop() {
+        // Archived: removed, only its checkpoints kept. Nothing of it runs,
+        // so quitting needs no confirmation because of it and it is not
+        // named among the workspaces that would be stopped.
+        let plan = QuitPlan::evaluate(&[station("old", EnvState::Archived)], &[], None, None);
+        assert!(!plan.needs_confirmation);
+        assert!(plan.running_envs.is_empty());
+        let mixed = QuitPlan::evaluate(
+            &[
+                station("old", EnvState::Archived),
+                station("dev", EnvState::Ready),
+            ],
+            &[],
+            None,
+            None,
+        );
+        assert!(mixed.needs_confirmation);
+        assert_eq!(mixed.running_envs, vec!["dev"]);
+        assert!(!mixed.message.contains("old"));
     }
 
     #[test]

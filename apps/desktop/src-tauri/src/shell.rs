@@ -433,7 +433,13 @@ impl TrayItem {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn live_station(station: &EnvListItem) -> bool {
-    !matches!(station.state, EnvState::Stopped | EnvState::Failed)
+    // An archived workspace has no live disk and nothing running. The
+    // default `env.list` does not return one; this keeps the rule right if a
+    // caller ever asks for all of them.
+    !matches!(
+        station.state,
+        EnvState::Stopped | EnvState::Failed | EnvState::Archived
+    )
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -455,6 +461,8 @@ fn state_text(state: EnvState, language: Language) -> &'static str {
         (EnvState::Stopped, Language::En) => "stopped",
         (EnvState::Failed, Language::Zh) => "出了问题",
         (EnvState::Failed, Language::En) => "failed",
+        (EnvState::Archived, Language::Zh) => "已归档",
+        (EnvState::Archived, Language::En) => "archived",
     }
 }
 
@@ -1009,6 +1017,31 @@ mod tests {
     }
 
     #[test]
+    fn an_archived_station_is_not_listed_either() {
+        // The default workspace list never returns an archived one; if a
+        // caller passes one in, it is not shown as running.
+        let model = tray_menu_model(
+            &[station("old", EnvState::Archived, Owner::Agent)],
+            Language::En,
+        );
+        assert_eq!(model[0].text, "Nothing running");
+        assert!(!model.iter().any(|item| item.kind == TrayItemKind::Station));
+        let mixed = tray_menu_model(
+            &[
+                station("old", EnvState::Archived, Owner::Agent),
+                station("dev", EnvState::Ready, Owner::Agent),
+            ],
+            Language::En,
+        );
+        let stations: Vec<&str> = mixed
+            .iter()
+            .filter(|item| item.kind == TrayItemKind::Station)
+            .map(|item| item.id.as_str())
+            .collect();
+        assert_eq!(stations, ["tray-takeover:dev"]);
+    }
+
+    #[test]
     fn multiple_stations_are_sorted_by_name() {
         let model = tray_menu_model(
             &[
@@ -1157,6 +1190,7 @@ mod tests {
             (EnvState::Stopping, "正在停止", "Stopping"),
             (EnvState::Stopped, "已停止", "stopped"),
             (EnvState::Failed, "出了问题", "failed"),
+            (EnvState::Archived, "已归档", "archived"),
             (
                 EnvState::Checkpointing,
                 "正在创建检查点",

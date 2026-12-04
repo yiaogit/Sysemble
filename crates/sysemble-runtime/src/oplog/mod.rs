@@ -214,6 +214,14 @@ impl Oplog {
         &self.dir
     }
 
+    /// The number of the last record written, 0 for an empty log.
+    pub fn last_seq(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .seq
+    }
+
     /// Append with the current wall-clock time.
     pub fn append(&self, entry: OplogEntry) -> Result<HistoryRecord, OplogError> {
         self.append_at(entry, SystemTime::now())

@@ -105,7 +105,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "The object is protected and may not be modified.",
+                  "description": "The object is protected: it may not be modified, or — an archived workspace — not be used this way at all.",
                   "enum": [
                     "SYSEMBLE_PROTECTED"
                   ],
@@ -119,7 +119,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "The runtime has not finished restoring its inventory (contract K3).",
+                  "description": "The runtime has not finished restoring its inventory (contract K3).\n\nOnly the runtime's readiness gate answers with this. The command line treats it as \"wait and ask again\", so using it for a condition of one workspace hides that condition behind a wait and a message about the runtime.",
                   "enum": [
                     "SYSEMBLE_NOT_READY"
                   ],
@@ -388,7 +388,7 @@
       "retryable": true
     },
     "SYSEMBLE_PROTECTED": {
-      "description": "试图改动受保护的对象",
+      "description": "对象受保护，不能这样改动或使用",
       "exit_code": 76,
       "retryable": false
     },
@@ -497,6 +497,19 @@
           "required": false,
           "trailing": false,
           "value_name": "L"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "stage",
+          "help": "环节名；给了它，这个检查点就是一个里程碑",
+          "key_value": false,
+          "kind": "string",
+          "option": "--stage",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "环节名"
         }
       ],
       "description": "冻结文件系统、暂停虚拟机、克隆磁盘、恢复运行、解冻；返回编号、耗时和父检查点。",
@@ -507,6 +520,7 @@
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_TIMEOUT",
         "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -526,6 +540,14 @@
           },
           "label": {
             "description": "可选的说明文字。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage": {
+            "description": "环节名。给了它，这个检查点就是一个里程碑（`kind: milestone`）；规则同工位名（contract L12）。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
             "type": [
               "string",
               "null"
@@ -562,6 +584,32 @@
             "minimum": 0,
             "type": "integer"
           },
+          "kind": {
+            "description": "这个检查点是怎么来的：带 `stage` 的是 `milestone`，不带的是 `manual`。",
+            "oneOf": [
+              {
+                "description": "`env.checkpoint --stage <环节名>`.",
+                "enum": [
+                  "milestone"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "`env.checkpoint` without a stage. Checkpoints written before M2 have no `kind` and are read as this.",
+                "enum": [
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Taken by the tool itself before a verdict (`verify.run`).",
+                "enum": [
+                  "auto"
+                ],
+                "type": "string"
+              }
+            ]
+          },
           "parent": {
             "description": "父检查点编号；第一个检查点为 `null`。",
             "type": [
@@ -575,6 +623,27 @@
             "minimum": 0,
             "type": "integer"
           },
+          "repo_commit": {
+            "description": "打点时仓库的提交号；取不到时为 `null`（contract L12）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo_dirty": {
+            "description": "打点时仓库有没有未提交的改动；取不到时为 `null`。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "stage": {
+            "description": "环节名；只有里程碑有。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "thaw_ms": {
             "description": "解冻（关闭冻结工具 stdin 并等它退出）阶段耗时，毫秒。",
             "format": "uint64",
@@ -587,6 +656,7 @@
           "clone_ms",
           "duration_ms",
           "freeze_ms",
+          "kind",
           "pause_ms",
           "thaw_ms"
         ],
@@ -665,6 +735,32 @@
                   "description": "编号：`c` 加递增整数。",
                   "type": "string"
                 },
+                "kind": {
+                  "description": "这个检查点是怎么来的。M2 之前打的检查点没有这一项，读作 `manual`。",
+                  "oneOf": [
+                    {
+                      "description": "`env.checkpoint --stage <环节名>`.",
+                      "enum": [
+                        "milestone"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "`env.checkpoint` without a stage. Checkpoints written before M2 have no `kind` and are read as this.",
+                      "enum": [
+                        "manual"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Taken by the tool itself before a verdict (`verify.run`).",
+                      "enum": [
+                        "auto"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
                 "label": {
                   "description": "可选的说明。",
                   "type": [
@@ -678,13 +774,35 @@
                     "string",
                     "null"
                   ]
+                },
+                "repo_commit": {
+                  "description": "打点时仓库的提交号；取不到时为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "repo_dirty": {
+                  "description": "打点时仓库有没有未提交的改动；取不到时为 `null`。",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "stage": {
+                  "description": "环节名；只有里程碑有。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
                 "created_at",
                 "disk_bytes",
                 "head",
-                "id"
+                "id",
+                "kind"
               ],
               "type": "object"
             },
@@ -752,6 +870,7 @@
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_TIMEOUT",
         "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -842,6 +961,7 @@
         "SYSEMBLE_BUSY",
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -873,16 +993,27 @@
           },
           "state": {
             "description": "Workspace state machine (design 0005 §3.4).",
-            "enum": [
-              "creating",
-              "starting",
-              "ready",
-              "stopping",
-              "stopped",
-              "failed",
-              "checkpointing"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "creating",
+                  "starting",
+                  "ready",
+                  "stopping",
+                  "stopped",
+                  "failed",
+                  "checkpointing"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Removed, but its checkpoints are kept because something still refers to them (contract L12). It has no live disk, takes no budget and can never be started again; `env.list` shows it only with `all`.",
+                "enum": [
+                  "archived"
+                ],
+                "type": "string"
+              }
+            ]
           }
         },
         "required": [
@@ -970,6 +1101,7 @@
         "SYSEMBLE_NOT_FOUND",
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -1159,6 +1291,7 @@
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -1248,6 +1381,7 @@
         "SYSEMBLE_NOT_FOUND",
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY"
       ],
@@ -1454,8 +1588,22 @@
     },
     "env.list": {
       "cli": "env list",
-      "cli_args": [],
-      "description": "每项给出名字、状态、地址、控制权、创建者会话和内存。只读；不记操作记录。",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": "false",
+          "field": "all",
+          "help": "把已归档的工位也列出来",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--all",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        }
+      ],
+      "description": "每项给出名字、状态、地址、控制权、创建者会话和内存。已归档的工位默认不列，`--all` 才列。只读；不记操作记录。",
       "errors": [
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY"
@@ -1464,6 +1612,13 @@
       "params": {
         "additionalProperties": false,
         "description": "Parameters of `env.list`.",
+        "properties": {
+          "all": {
+            "default": false,
+            "description": "把已归档的工位也列出来。默认不列（contract L12）。",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "read_only": true,
@@ -1524,16 +1679,27 @@
                 },
                 "state": {
                   "description": "Workspace state machine (design 0005 §3.4).",
-                  "enum": [
-                    "creating",
-                    "starting",
-                    "ready",
-                    "stopping",
-                    "stopped",
-                    "failed",
-                    "checkpointing"
-                  ],
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "creating",
+                        "starting",
+                        "ready",
+                        "stopping",
+                        "stopped",
+                        "failed",
+                        "checkpointing"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Removed, but its checkpoints are kept because something still refers to them (contract L12). It has no live disk, takes no budget and can never be started again; `env.list` shows it only with `all`.",
+                      "enum": [
+                        "archived"
+                      ],
+                      "type": "string"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -1589,6 +1755,7 @@
         "SYSEMBLE_INTEGRITY",
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -1620,16 +1787,27 @@
           },
           "state": {
             "description": "Workspace state machine (design 0005 §3.4).",
-            "enum": [
-              "creating",
-              "starting",
-              "ready",
-              "stopping",
-              "stopped",
-              "failed",
-              "checkpointing"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "creating",
+                  "starting",
+                  "ready",
+                  "stopping",
+                  "stopped",
+                  "failed",
+                  "checkpointing"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Removed, but its checkpoints are kept because something still refers to them (contract L12). It has no live disk, takes no budget and can never be started again; `env.list` shows it only with `all`.",
+                "enum": [
+                  "archived"
+                ],
+                "type": "string"
+              }
+            ]
           }
         },
         "required": [
@@ -1680,6 +1858,7 @@
         "SYSEMBLE_INTEGRITY",
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -1728,18 +1907,47 @@
             "description": "给人和 agent 看的一句话，命令行原样输出。",
             "type": "string"
           },
+          "repo_commit": {
+            "description": "这个节点建立时记录的仓库提交号；当时没取到为 `null`。恢复不会把仓库退回到它。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo_dirty": {
+            "description": "这个节点建立时仓库有没有未提交的改动；当时没取到为 `null`。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "repo_note": {
+            "description": "固定的一句说明：恢复的是磁盘，仓库没有回退（`RESTORE_REPO_NOTE`）。",
+            "type": "string"
+          },
           "state": {
             "description": "Workspace state machine (design 0005 §3.4).",
-            "enum": [
-              "creating",
-              "starting",
-              "ready",
-              "stopping",
-              "stopped",
-              "failed",
-              "checkpointing"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "creating",
+                  "starting",
+                  "ready",
+                  "stopping",
+                  "stopped",
+                  "failed",
+                  "checkpointing"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Removed, but its checkpoints are kept because something still refers to them (contract L12). It has no live disk, takes no budget and can never be started again; `env.list` shows it only with `all`.",
+                "enum": [
+                  "archived"
+                ],
+                "type": "string"
+              }
+            ]
           }
         },
         "required": [
@@ -1747,6 +1955,7 @@
           "env",
           "memory_preserved",
           "note",
+          "repo_note",
           "state"
         ],
         "type": "object"
@@ -1772,7 +1981,7 @@
           "value_name": "N"
         }
       ],
-      "description": "只对已停止或失败的工位有效；否则先停再删。",
+      "description": "在运行的先停再删。它的检查点被证据引用、或是别的工位的来源时，只删活盘和运行状态，检查点与记录保留，工位变为已归档（不占预算，`env list --all` 才列，不能再启动）；回执里 `archived` 为真并列出保留的检查点。没有任何引用时整体删除。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -1806,21 +2015,35 @@
         "additionalProperties": false,
         "description": "Result of `env.rm`.",
         "properties": {
+          "archived": {
+            "description": "这台工位有检查点仍被引用（被证据引用，或是别的工位的来源），所以只删了活盘和运行状态， 工位变为 `archived`（contract L12）。",
+            "type": "boolean"
+          },
           "env": {
             "type": "string"
           },
+          "kept_checkpoints": {
+            "description": "归档时保留下来的检查点编号，按编号的数字顺序；整体删除时为空。",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "removed": {
+            "description": "整体删除了才为 `true`。只归档时为 `false`。",
             "type": "boolean"
           }
         },
         "required": [
+          "archived",
           "env",
+          "kept_checkpoints",
           "removed"
         ],
         "type": "object"
       },
       "streaming": false,
-      "summary": "删除一个工位。",
+      "summary": "删除一个工位；它的检查点还被引用时只归档。",
       "target_param": "env"
     },
     "env.run": {
@@ -1859,6 +2082,7 @@
         "SYSEMBLE_NOT_FOUND",
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -2286,16 +2510,27 @@
           },
           "state": {
             "description": "Workspace state machine (design 0005 §3.4).",
-            "enum": [
-              "creating",
-              "starting",
-              "ready",
-              "stopping",
-              "stopped",
-              "failed",
-              "checkpointing"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "creating",
+                  "starting",
+                  "ready",
+                  "stopping",
+                  "stopped",
+                  "failed",
+                  "checkpointing"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Removed, but its checkpoints are kept because something still refers to them (contract L12). It has no live disk, takes no budget and can never be started again; `env.list` shows it only with `all`.",
+                "enum": [
+                  "archived"
+                ],
+                "type": "string"
+              }
+            ]
           },
           "warnings": {
             "items": {
@@ -2336,6 +2571,7 @@
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -2400,6 +2636,255 @@
       },
       "streaming": false,
       "summary": "人接管一个工位（硬停）。",
+      "target_param": "env"
+    },
+    "env.tree": {
+      "cli": "env tree",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "节点就是检查点。同一台工位里，节点的父节点是打点时它所在的那个检查点；从节点另起的工位挂在来源节点下面。每个节点带种类、环节名、创建时间、仓库提交号、以它为来源的判定，以及哪些工位当前在这个节点上。已归档的工位照常回答。命令行的文本输出只画每条分支最近的几个节点并写明省略了多少，`--json` 给全量。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.tree`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。已归档的工位也可以问。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.tree`: the whole tree the asked workspace belongs to. `nodes` is ordered by creation time, then by id.",
+        "properties": {
+          "env": {
+            "description": "问的是哪一台工位。",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One node of the tree.",
+              "properties": {
+                "checkpoint": {
+                  "description": "在那台工位里的检查点编号。",
+                  "type": "string"
+                },
+                "created_at": {
+                  "description": "创建时间，UTC，毫秒精度。",
+                  "type": "string"
+                },
+                "current_of": {
+                  "description": "当前位置在这个节点上的工位（可以不止一台，也可以不是它所属的那一台）。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "evidence": {
+                  "description": "以这个节点为来源的判定，按登记的先后。",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A verdict tied to a node: the evidence names this node as its source.",
+                    "properties": {
+                      "id": {
+                        "description": "证据编号。",
+                        "type": "string"
+                      },
+                      "verdict": {
+                        "description": "那一次判定的整体结果。",
+                        "enum": [
+                          "pass",
+                          "fail",
+                          "inconclusive"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "verdict"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "description": "节点编号，`<工位>:<检查点>`。",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "Why a checkpoint exists (design 0006 §3).",
+                  "oneOf": [
+                    {
+                      "description": "`env.checkpoint --stage <环节名>`.",
+                      "enum": [
+                        "milestone"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "`env.checkpoint` without a stage. Checkpoints written before M2 have no `kind` and are read as this.",
+                      "enum": [
+                        "manual"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Taken by the tool itself before a verdict (`verify.run`).",
+                      "enum": [
+                        "auto"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "label": {
+                  "description": "打点时给的说明。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parent": {
+                  "description": "父节点的编号；树根为 `null`。一台另起的工位里最早的节点，父节点是它的来源，在另一台工位里。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "repo_commit": {
+                  "description": "打点时仓库的提交号；取不到时为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "repo_dirty": {
+                  "description": "打点时仓库有没有未提交的改动；取不到时为 `null`。",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "stage": {
+                  "description": "环节名；只有里程碑有。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "workspace": {
+                  "description": "所属的工位。",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "checkpoint",
+                "created_at",
+                "current_of",
+                "evidence",
+                "id",
+                "kind",
+                "workspace"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "workspaces": {
+            "description": "这棵树上的全部工位，按名字排序；还没有节点的工位也在里面。",
+            "items": {
+              "additionalProperties": false,
+              "description": "One workspace that takes part in the tree.",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "origin": {
+                  "description": "它是从哪个节点另起的；不是另起的为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "position": {
+                  "description": "它当前所在的节点：最近一次打点或恢复到的那一个；还没有打过点的另起工位是它的来源；都没有为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "description": "Workspace state machine (design 0005 §3.4).",
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "creating",
+                        "starting",
+                        "ready",
+                        "stopping",
+                        "stopped",
+                        "failed",
+                        "checkpointing"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Removed, but its checkpoints are kept because something still refers to them (contract L12). It has no live disk, takes no budget and can never be started again; `env.list` shows it only with `all`.",
+                      "enum": [
+                        "archived"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "env",
+          "nodes",
+          "workspaces"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "一台工位所在的整棵树：节点、它们的来历与判定。",
       "target_param": "env"
     },
     "env.up": {
@@ -2502,9 +2987,22 @@
           "required": false,
           "trailing": false,
           "value_name": "MODE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "from",
+          "help": "从一个节点另起一台（例如 dev:c4）；必须同时给 --name，不能与 --file 同用",
+          "key_value": false,
+          "kind": "string",
+          "option": "--from",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "工位:检查点"
         }
       ],
-      "description": "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
+      "description": "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -2513,6 +3011,8 @@
         "SYSEMBLE_GUEST_UNREACHABLE",
         "SYSEMBLE_INTEGRITY",
         "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY",
         "SYSEMBLE_USER_IN_CONTROL"
@@ -2534,6 +3034,13 @@
           },
           "file": {
             "description": "可选的 `env.yaml` 路径。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "从一个节点另起一台，写成 `<工位>:<检查点>`（例如 `dev:c4`）。新工位的磁盘是那个检查点的写时复制克隆。 给了它：必须同时给 `name`；不能与 `file` 同用；`repo`、`cpus`、`memory_mb`、`repo_mode`、`network` 省略时取来源工位的；永远是新建，名字已被占用时拒绝（contract L12）。",
             "type": [
               "string",
               "null"
@@ -2614,7 +3121,7 @@
         "type": "object"
       },
       "streaming": false,
-      "summary": "创建并启动一个工位（幂等）。",
+      "summary": "创建并启动一个工位（幂等）；带 --from 时从一个节点另起一台。",
       "target_param": "name"
     },
     "gc": {
@@ -3557,7 +4064,7 @@
                     "type": "string"
                   },
                   {
-                    "description": "The object is protected and may not be modified.",
+                    "description": "The object is protected: it may not be modified, or — an archived workspace — not be used this way at all.",
                     "enum": [
                       "SYSEMBLE_PROTECTED"
                     ],
@@ -3571,7 +4078,7 @@
                     "type": "string"
                   },
                   {
-                    "description": "The runtime has not finished restoring its inventory (contract K3).",
+                    "description": "The runtime has not finished restoring its inventory (contract K3).\n\nOnly the runtime's readiness gate answers with this. The command line treats it as \"wait and ask again\", so using it for a condition of one workspace hides that condition behind a wait and a message about the runtime.",
                     "enum": [
                       "SYSEMBLE_NOT_READY"
                     ],
@@ -3855,7 +4362,7 @@
                     "type": "string"
                   },
                   {
-                    "description": "The object is protected and may not be modified.",
+                    "description": "The object is protected: it may not be modified, or — an archived workspace — not be used this way at all.",
                     "enum": [
                       "SYSEMBLE_PROTECTED"
                     ],
@@ -3869,7 +4376,7 @@
                     "type": "string"
                   },
                   {
-                    "description": "The runtime has not finished restoring its inventory (contract K3).",
+                    "description": "The runtime has not finished restoring its inventory (contract K3).\n\nOnly the runtime's readiness gate answers with this. The command line treats it as \"wait and ask again\", so using it for a condition of one workspace hides that condition behind a wait and a message about the runtime.",
                     "enum": [
                       "SYSEMBLE_NOT_READY"
                     ],
@@ -3949,6 +4456,40 @@
       },
       "streaming": false,
       "summary": "等待一个后台任务结束，最多等 timeout_s 秒。",
+      "target_param": null
+    },
+    "summary": {
+      "cli": "summary",
+      "cli_args": [],
+      "description": "纯文字，不超过 40 行：占着预算的工位与预算的占用、每台工位当前所在的节点与它经过的最近一个里程碑、正在运行的任务、最近一次不是 pass 的判定（哪一步、原因、串口最后几行）。不含建议。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `summary`.",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `summary`: plain text for an agent to read once, at most [`SUMMARY_MAX_LINES`] lines, no advice (L12).",
+        "properties": {
+          "text": {
+            "description": "正文；行与行之间是一个换行符，末尾没有换行。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "给 agent 的一次性文字概况。",
       "target_param": null
     }
   },

@@ -50,6 +50,13 @@ pub struct ExecResult {
     pub duration_ms: u64,
 }
 
+/// What a short command printed on its standard output, and how it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapturedOutput {
+    pub exit_code: i32,
+    pub stdout: Vec<u8>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Step {
     pub name: String,
@@ -150,6 +157,23 @@ pub trait Executor: Send + Sync + 'static {
         request: &ExecRequest,
         events: &EventSink,
     ) -> Result<ExecResult, ExecError>;
+
+    /// Run a short command and hand back its standard output and exit code
+    /// instead of streaming them to a client. `request.timeout` bounds it; a
+    /// command that runs out of time is stopped and reported as
+    /// [`ExecError::Timeout`]. Standard error is not returned.
+    ///
+    /// The default says the executor cannot do it, which callers treat as
+    /// "no answer"; the executors that reach a real workspace implement it.
+    fn capture(
+        &self,
+        _access: &WorkspaceAccess,
+        _request: &ExecRequest,
+    ) -> Result<CapturedOutput, ExecError> {
+        Err(ExecError::Failed(
+            "this executor cannot capture a command's output".to_string(),
+        ))
+    }
 
     /// Run `steps` in one shell session; results are written under
     /// `access.control_dir/<subdir>/` (the guest sees the same directory at

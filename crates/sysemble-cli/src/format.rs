@@ -33,8 +33,12 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "env.run" => env_run(data),
         "env.checkpoint" => kv(&[
             ("checkpoint", text(data, "checkpoint")),
+            ("kind", text(data, "kind")),
+            ("stage", text(data, "stage")),
             ("duration_ms", number(data, "duration_ms")),
             ("parent", text(data, "parent")),
+            ("repo_commit", text(data, "repo_commit")),
+            ("repo_dirty", boolean(data, "repo_dirty")),
         ]),
         "env.checkpoints" => checkpoints(data),
         "env.restore" => kv(&[
@@ -43,6 +47,9 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
             ("state", text(data, "state")),
             ("memory_preserved", boolean(data, "memory_preserved")),
             ("note", text(data, "note")),
+            ("repo_commit", text(data, "repo_commit")),
+            ("repo_dirty", boolean(data, "repo_dirty")),
+            ("repo_note", text(data, "repo_note")),
         ]),
         "env.reset" | "env.down" => {
             kv(&[("env", text(data, "env")), ("state", text(data, "state"))])
@@ -52,10 +59,9 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
             ("to", text(data, "to")),
             ("job", text(data, "job")),
         ]),
-        "env.rm" => kv(&[
-            ("env", text(data, "env")),
-            ("removed", boolean(data, "removed")),
-        ]),
+        "env.rm" => env_rm(data),
+        "env.tree" => env_tree(data),
+        "summary" => summary(data),
         "env.finish" => finish(data),
         "job.list" => job_list(data),
         "job.status" => job_status(data),
@@ -318,15 +324,76 @@ fn checkpoints(data: &Value) -> Vec<String> {
     let rows = items
         .iter()
         .map(|item| {
+            let kind = match item.get("stage").and_then(Value::as_str) {
+                Some(stage) => format!("{}:{stage}", text(item, "kind")),
+                None => text(item, "kind"),
+            };
+            let repo = match item.get("repo_commit").and_then(Value::as_str) {
+                Some(commit) => {
+                    let short: String = commit.chars().take(12).collect();
+                    let dirty = item.get("repo_dirty").and_then(Value::as_bool) == Some(true);
+                    format!("{short}{}", if dirty { "+" } else { "" })
+                }
+                None => "-".to_string(),
+            };
             vec![
                 text(item, "id"),
+                kind,
                 text(item, "label"),
                 text(item, "parent"),
                 text(item, "created_at"),
+                repo,
             ]
         })
         .collect();
-    table(&["ID", "LABEL", "PARENT", "CREATED_AT"], rows)
+    table(
+        &["ID", "KIND", "LABEL", "PARENT", "CREATED_AT", "REPO"],
+        rows,
+    )
+}
+
+/// `env rm`: removed for good, or only archived because something still
+/// refers to its checkpoints.
+fn env_rm(data: &Value) -> Vec<String> {
+    let mut lines = kv(&[
+        ("env", text(data, "env")),
+        ("removed", boolean(data, "removed")),
+        ("archived", boolean(data, "archived")),
+    ]);
+    if data.get("archived").and_then(Value::as_bool) == Some(true) {
+        let kept: Vec<&str> = data
+            .get("kept_checkpoints")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        lines.push(format!(
+            "archived, not removed: {} checkpoint(s) kept ({}) because evidence or another \
+             workspace refers to them",
+            kept.len(),
+            kept.join(", ")
+        ));
+        lines.push(
+            "the live disk is gone; `sysemble env list --all` still shows it, and \
+             `sysemble env up --from <name>:<checkpoint> --name <new>` starts a new one from it"
+                .to_string(),
+        );
+    }
+    lines
+}
+
+fn env_tree(data: &Value) -> Vec<String> {
+    match serde_json::from_value::<sysemble_api::EnvTreeResult>(data.clone()) {
+        Ok(tree) => crate::tree::lines(&tree),
+        Err(_) => fallback(data),
+    }
+}
+
+/// `summary` is text already; it is printed as it came.
+fn summary(data: &Value) -> Vec<String> {
+    match data.get("text").and_then(Value::as_str) {
+        Some(text) => text.lines().map(str::to_string).collect(),
+        None => fallback(data),
+    }
 }
 
 fn finish(data: &Value) -> Vec<String> {

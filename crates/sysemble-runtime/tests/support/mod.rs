@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sysemble_runtime::exec::local::LocalExecutor;
 use sysemble_runtime::exec::{
-    ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step, StepResult, UnitLogs,
-    UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
+    CapturedOutput, ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step, StepResult,
+    UnitLogs, UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
 };
 use sysemble_runtime::server::event::EventSink;
 use sysemble_runtime::supervisor::{
@@ -398,6 +398,11 @@ pub struct ScriptedExecutor {
     pub unit_result_calls: std::sync::atomic::AtomicUsize,
     /// Hold every `unit_result` call this long before answering.
     pub unit_result_delay_ms: std::sync::atomic::AtomicU64,
+    /// Answers for `capture`, used in order. When none is left the call goes
+    /// to the local executor.
+    pub capture_answers: Mutex<VecDeque<Result<CapturedOutput, ExecError>>>,
+    /// Every request `capture` was called with, in order.
+    pub capture_requests: Mutex<Vec<ExecRequest>>,
 }
 
 impl ScriptedExecutor {
@@ -415,7 +420,28 @@ impl ScriptedExecutor {
             fail_cancel_unit: std::sync::atomic::AtomicBool::new(false),
             unit_result_calls: std::sync::atomic::AtomicUsize::new(0),
             unit_result_delay_ms: std::sync::atomic::AtomicU64::new(0),
+            capture_answers: Mutex::new(VecDeque::new()),
+            capture_requests: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Queue the answer to the next `capture` call.
+    pub fn answer_capture(&self, exit_code: i32, stdout: &str) {
+        self.capture_answers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push_back(Ok(CapturedOutput {
+                exit_code,
+                stdout: stdout.as_bytes().to_vec(),
+            }));
+    }
+
+    /// Queue a failure for the next `capture` call.
+    pub fn fail_capture(&self, error: ExecError) {
+        self.capture_answers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push_back(Err(error));
     }
 }
 
@@ -442,6 +468,25 @@ impl Executor for ScriptedExecutor {
         events: &EventSink,
     ) -> Result<ExecResult, ExecError> {
         self.inner.exec(access, request, events)
+    }
+    fn capture(
+        &self,
+        access: &WorkspaceAccess,
+        request: &ExecRequest,
+    ) -> Result<CapturedOutput, ExecError> {
+        self.capture_requests
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(request.clone());
+        let answer = self
+            .capture_answers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pop_front();
+        match answer {
+            Some(answer) => answer,
+            None => self.inner.capture(access, request),
+        }
     }
     fn run_steps(
         &self,

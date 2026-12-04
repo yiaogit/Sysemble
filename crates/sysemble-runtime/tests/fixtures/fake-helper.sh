@@ -80,7 +80,12 @@ case "$mode" in
         exit 1
         ;;
     slow)
-        sleep "${FAKE_HELPER_SLOW_SECONDS:-2}"
+        slow_seconds=${FAKE_HELPER_SLOW_SECONDS:-2}
+        # A test that needs its own length writes it next to the mode.
+        if [ -n "$repo_dir" ] && [ -r "$repo_dir/fake-slow-seconds" ]; then
+            slow_seconds=$(cat "$repo_dir/fake-slow-seconds")
+        fi
+        sleep "$slow_seconds"
         ;;
 esac
 # A second state write after a short delay makes "sudden exit" observable.

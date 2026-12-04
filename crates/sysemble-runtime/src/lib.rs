@@ -19,6 +19,7 @@ pub mod home;
 pub mod inspect;
 pub mod jobs;
 pub mod names;
+pub mod nodes;
 pub mod oplog;
 pub mod runner;
 pub mod server;

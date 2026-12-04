@@ -23,7 +23,7 @@ pub use leases::{AddressProbe, HostNetwork, LeaseTable, NoAddressProbe, TcpAddre
 pub use locks::{Reservation, WorkspaceLocks};
 pub use record::{
     read_json, write_bytes_atomic, write_json_atomic, write_record, HelperStateRecord, ImageRecord,
-    OwnershipRecord, RepoConfig, SshRecord, WorkspacePaths, WorkspaceRecord,
+    OriginRecord, OwnershipRecord, RepoConfig, SshRecord, WorkspacePaths, WorkspaceRecord,
 };
 
 use std::collections::BTreeMap;
@@ -35,14 +35,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use sysemble_api::{
-    Actor, ApiError, BaseImageRef, Channels, CheckpointInfo, CredentialsMode, EnvCheckpointParams,
-    EnvCheckpointResult, EnvCheckpointsParams, EnvCheckpointsResult, EnvDownParams, EnvDownResult,
-    EnvExecParams, EnvExecResult, EnvFinishParams, EnvFinishResult, EnvInspectParams,
-    EnvInspectResult, EnvListItem, EnvListResult, EnvResetParams, EnvResetResult, EnvRestoreParams,
-    EnvRestoreResult, EnvRmParams, EnvRmResult, EnvRunParams, EnvRunResult, EnvState,
-    EnvStatusParams, EnvStatusResult, EnvTakeoverParams, EnvTakeoverResult, EnvUpParams,
-    EnvUpResult, ErrorCode, FinishAction, FinishOutcome, HelperStatus, NetworkMode, Owner,
-    RepoMode, RepoStatus, RunStep, SshAccess,
+    Actor, ApiError, BaseImageRef, Channels, CheckpointInfo, CheckpointKind, CredentialsMode,
+    EnvCheckpointParams, EnvCheckpointResult, EnvCheckpointsParams, EnvCheckpointsResult,
+    EnvDownParams, EnvDownResult, EnvExecParams, EnvExecResult, EnvFinishParams, EnvFinishResult,
+    EnvInspectParams, EnvInspectResult, EnvListItem, EnvListResult, EnvResetParams, EnvResetResult,
+    EnvRestoreParams, EnvRestoreResult, EnvRmParams, EnvRmResult, EnvRunParams, EnvRunResult,
+    EnvState, EnvStatusParams, EnvStatusResult, EnvTakeoverParams, EnvTakeoverResult,
+    EnvTreeParams, EnvTreeResult, EnvUpParams, EnvUpResult, ErrorCode, FinishAction, FinishOutcome,
+    HelperStatus, NetworkMode, NodeRef, Owner, RepoMode, RepoPoint, RepoStatus, RunStep, SshAccess,
+    SummaryResult, RESTORE_REPO_NOTE,
 };
 use sysemble_env::{is_image_path, load_image_dir, ImageSource, ResolvedImage};
 
@@ -51,6 +52,7 @@ use crate::exec::{
 };
 use crate::jobs::JobManager;
 use crate::names::resolve_name;
+use crate::nodes::{self, keep::RmPlan, NodeMeta, WorkspaceNodes};
 use crate::oplog::now_timestamp;
 use crate::server::event::EventSink;
 
@@ -198,7 +200,31 @@ struct UpSpec {
     session: String,
     warnings: Vec<String>,
     allow_host_key_change: bool,
+    /// The node a new workspace is started from (`env.up --from`): its disk
+    /// is a clone of that checkpoint instead of the base image.
+    from: Option<NodeRef>,
+    /// The hold on the source workspace, taken when the request was
+    /// accepted and released as soon as the new disk is in place.
+    source_hold: Option<Reservation>,
 }
+
+/// What `env.checkpoint` cannot know from its parameters.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CheckpointContext {
+    /// Set by the tool for checkpoints it takes itself; a request's kind
+    /// follows from whether it names a stage.
+    pub kind: Option<CheckpointKind>,
+    /// The number of the last record in the operation log, when the caller
+    /// can ask the log.
+    pub oplog_seq: Option<u64>,
+}
+
+/// The script that asks, inside a workspace, whether the repository has
+/// uncommitted changes (contract L12, word for word).
+pub const REPO_DIRTY_SCRIPT: &str = "[ -d /work/.git ] && [ ! -L /work/.git ] || exit 97\nGIT_OPTIONAL_LOCKS=0 exec git -c 'safe.directory=*' --git-dir=/work/.git --work-tree=/work status --porcelain --untracked-files=normal --ignore-submodules=none\n";
+
+/// How long the question above may take.
+pub const REPO_DIRTY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// State paths for a validation-machine instance (`runners/<id>/`).
 #[derive(Debug, Clone)]
@@ -356,8 +382,20 @@ impl Supervisor {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The workspaces `env.list` shows by default: every one that is not
+    /// archived.
     pub fn list(&self) -> EnvListResult {
-        let names: Vec<String> = self.records().keys().cloned().collect();
+        self.list_with(false)
+    }
+
+    /// `all` also lists archived workspaces (contract L12).
+    pub fn list_with(&self, all: bool) -> EnvListResult {
+        let names: Vec<String> = self
+            .records()
+            .values()
+            .filter(|record| !record.is_archived())
+            .map(|record| record.name.clone())
+            .collect();
         let mut warnings = Vec::new();
         for name in &names {
             if let Err(error) = self.observe_helper(name) {
@@ -369,6 +407,7 @@ impl Supervisor {
         let records = self.records();
         let mut envs: Vec<EnvListItem> = records
             .values()
+            .filter(|record| all || !record.is_archived())
             .map(|record| {
                 let ownership = self.paths(&record.name).read_ownership();
                 EnvListItem {
@@ -388,7 +427,7 @@ impl Supervisor {
     pub fn workspaces_for_session(&self, session: &str) -> Vec<String> {
         self.records()
             .values()
-            .filter(|record| record.session == session)
+            .filter(|record| record.session == session && !record.is_archived())
             .map(|record| record.name.clone())
             .collect()
     }
@@ -404,9 +443,11 @@ impl Supervisor {
             ));
         }
         let records = self.records();
+        // An archived workspace answers when it is named; it is never the
+        // one meant by "this session's only workspace".
         let candidates: Vec<&str> = records
             .values()
-            .filter(|record| record.session == session)
+            .filter(|record| record.session == session && !record.is_archived())
             .map(|record| record.name.as_str())
             .collect();
         match candidates.as_slice() {
@@ -421,7 +462,50 @@ impl Supervisor {
         }
     }
 
+    /// Resolve the workspace a changing method is aimed at. An archived
+    /// workspace is refused with `SYSEMBLE_PROTECTED` (contract L12,
+    /// amendment 4); only `env.rm` may be repeated on it and uses
+    /// [`Self::resolve_existing`].
     pub(crate) fn resolve_for_operation(
+        &self,
+        name: Option<&str>,
+        session: &str,
+    ) -> Result<String, ApiError> {
+        let name = self.resolve_existing(name, session)?;
+        self.refuse_archived(&name)?;
+        Ok(name)
+    }
+
+    /// Refuse a request aimed at an archived workspace, saying how to start
+    /// a new one from its checkpoints.
+    ///
+    /// The code is not `SYSEMBLE_NOT_READY`: that one means "the runtime is
+    /// still restoring its inventory", is retryable, and the command line
+    /// answers it by waiting and asking again — for a workspace that will
+    /// never be ready that is fifteen seconds of waiting and then a message
+    /// about the runtime instead of this one.
+    fn refuse_archived(&self, name: &str) -> Result<(), ApiError> {
+        let archived = self
+            .records()
+            .get(name)
+            .is_some_and(WorkspaceRecord::is_archived);
+        if !archived {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::SysembleProtected,
+            format!(
+                "workspace `{name}` is archived: it was removed and only its checkpoints are \
+                 kept; it cannot be started or changed"
+            ),
+        )
+        .with_next(format!(
+            "start a new one from one of its checkpoints: sysemble env up --from \
+             {name}:<checkpoint> --name <new-name>"
+        )))
+    }
+
+    pub(crate) fn resolve_existing(
         &self,
         name: Option<&str>,
         session: &str,
@@ -444,7 +528,7 @@ impl Supervisor {
         let mut candidates: Vec<String> = self
             .records()
             .values()
-            .filter(|record| record.session == session)
+            .filter(|record| record.session == session && !record.is_archived())
             .map(|record| record.name.clone())
             .collect();
         for (name, pending_session) in self
@@ -739,29 +823,221 @@ impl Supervisor {
         })
     }
 
+    /// Remove a workspace — or archive it, when one of its checkpoints is
+    /// still referred to by evidence or is the origin of another workspace
+    /// (contract L12, design 0006 rule 2). Archiving removes the live disk
+    /// and the running state and keeps every checkpoint and the record.
+    /// Repeating it on an archived workspace removes it for good once
+    /// nothing refers to it any more.
     pub fn rm(&self, params: &EnvRmParams, session: &str) -> Result<EnvRmResult, ApiError> {
-        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
+        let name = self.resolve_existing(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.rm")?;
         self.stop_workspace(&name)?;
+        let evidence = self.evidence_links();
+        let plan = nodes::keep::rm_plan(
+            &name,
+            &self.node_data(),
+            &evidence.links,
+            !evidence.unreadable.is_empty(),
+        );
         let paths = self.paths(&name);
-        if paths.dir.exists() {
-            fs::remove_dir_all(&paths.dir).map_err(|error| {
-                ApiError::internal(format!("cannot remove {}: {error}", paths.dir.display()))
-            })?;
-        }
-        self.records().remove(&name);
         self.helpers
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&name);
-        self.leases
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .release(&name)?;
-        Ok(EnvRmResult {
-            env: name,
-            removed: true,
+        match plan {
+            RmPlan::Remove => {
+                if paths.dir.exists() {
+                    fs::remove_dir_all(&paths.dir).map_err(|error| {
+                        ApiError::internal(format!(
+                            "cannot remove {}: {error}",
+                            paths.dir.display()
+                        ))
+                    })?;
+                }
+                self.records().remove(&name);
+                self.leases
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .release(&name)?;
+                Ok(EnvRmResult::removed(name))
+            }
+            RmPlan::Archive { kept, .. } => {
+                // The record is marked first: if removing the live files is
+                // interrupted, what is left is an archived workspace with
+                // some leftovers, never a live one without its disk.
+                let mut record = self.records().get(&name).cloned().ok_or_else(|| {
+                    ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
+                })?;
+                record.state = "archived".to_string();
+                record.helper = None;
+                record.address = None;
+                write_record(&paths, &record).map_err(|error| {
+                    ApiError::internal(format!("cannot write workspace.json: {error}"))
+                })?;
+                self.records().insert(name.clone(), record);
+                remove_live_files(&paths).map_err(|error| {
+                    ApiError::internal(format!(
+                        "workspace `{name}` is archived, but some of its live files could not \
+                         be removed from {}: {error}",
+                        paths.dir.display()
+                    ))
+                })?;
+                self.leases
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .release(&name)?;
+                Ok(EnvRmResult::archived(name, kept))
+            }
+        }
+    }
+
+    /// Every workspace on record with its checkpoints, as the node rules
+    /// read them.
+    pub fn node_data(&self) -> Vec<WorkspaceNodes> {
+        let records: Vec<WorkspaceRecord> = self.records().values().cloned().collect();
+        records
+            .iter()
+            .map(|record| WorkspaceNodes {
+                name: record.name.clone(),
+                state: record.state(),
+                origin: record
+                    .origin
+                    .as_ref()
+                    .map(|origin| NodeRef::new(&origin.workspace, &origin.checkpoint)),
+                head: record.head.clone(),
+                checkpoints: self
+                    .checkpoint_metas(&record.name)
+                    .into_iter()
+                    .map(|meta| NodeMeta {
+                        id: meta.id,
+                        parent: meta.parent,
+                        kind: meta.kind,
+                        stage: meta.stage,
+                        label: meta.label,
+                        created_at: meta.created_at,
+                        repo: meta.repo,
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The nodes the registered evidence refers to.
+    pub fn evidence_links(&self) -> nodes::evidence::EvidenceLinks {
+        nodes::evidence::read_links(&self.config.home.join("evidence"))
+    }
+
+    /// `env.tree`: the whole tree a workspace belongs to. Read-only; an
+    /// archived workspace answers like any other.
+    pub fn tree(&self, params: &EnvTreeParams, session: &str) -> Result<EnvTreeResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let evidence = self.evidence_links();
+        nodes::tree::tree_of(&name, &self.node_data(), &evidence.links).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("workspace `{name}` does not exist"),
+            )
         })
+    }
+
+    /// The part of `summary` the supervisor knows: workspaces, budget and
+    /// running jobs. The caller adds the last verdict that was not `pass`.
+    pub fn summary_input(
+        &self,
+        last_not_pass: Option<nodes::summary::LastVerdict>,
+    ) -> nodes::summary::SummaryInput {
+        let live: Vec<nodes::summary::LiveWorkspace> = self
+            .records()
+            .values()
+            .filter(|record| record.is_active())
+            .map(|record| nodes::summary::LiveWorkspace {
+                name: record.name.clone(),
+                memory_mb: record.memory_mb,
+            })
+            .collect();
+        let budget = nodes::summary::BudgetUse {
+            count: live.len(),
+            max_count: self.config.limits.max_count,
+            memory_mb: live.iter().map(|workspace| workspace.memory_mb).sum(),
+            max_memory_mb: self.config.limits.max_memory_mb,
+        };
+        nodes::summary::SummaryInput {
+            workspaces: self.node_data(),
+            live,
+            budget,
+            jobs: self.jobs.running_for_summary(),
+            last_not_pass,
+        }
+    }
+
+    /// `summary`.
+    pub fn summary(&self) -> SummaryResult {
+        SummaryResult {
+            text: nodes::summary::summary_text(&self.summary_input(None)),
+        }
+    }
+
+    fn checkpoint_metas(&self, name: &str) -> Vec<checkpoint::CheckpointMeta> {
+        let mut metas = Vec::new();
+        if let Ok(entries) = fs::read_dir(self.checkpoint_paths(name)) {
+            for entry in entries.flatten() {
+                // Only published checkpoints: a directory in the making has
+                // a temporary name.
+                let Some(directory) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if checkpoint::checkpoint_number(&directory).is_none() {
+                    continue;
+                }
+                let Ok(bytes) = fs::read(entry.path().join("meta.json")) else {
+                    continue;
+                };
+                let Ok(meta) = serde_json::from_slice::<checkpoint::CheckpointMeta>(&bytes) else {
+                    continue;
+                };
+                if meta.id == directory {
+                    metas.push(meta);
+                }
+            }
+        }
+        metas.sort_by_key(|meta| checkpoint::checkpoint_number(&meta.id));
+        metas
+    }
+
+    /// What the repository looks like right now, for a checkpoint's record
+    /// (contract L12). The commit is read from the shared directory's files
+    /// by the runtime itself — never by running `git` on the host. Whether
+    /// there are uncommitted changes is asked inside the workspace, and only
+    /// while it runs. Either answer may be missing; that is never an error.
+    fn repo_point(
+        &self,
+        record: &WorkspaceRecord,
+        access: &WorkspaceAccess,
+        running: bool,
+    ) -> RepoPoint {
+        if record.repo.mode == "none" || record.repo.host.is_empty() {
+            return RepoPoint::UNKNOWN;
+        }
+        let commit = nodes::repo::read_commit(Path::new(&record.repo.host));
+        let dirty = if running {
+            let request = ExecRequest {
+                argv: vec![
+                    "sh".to_string(),
+                    "-c".to_string(),
+                    REPO_DIRTY_SCRIPT.to_string(),
+                ],
+                env: BTreeMap::new(),
+                timeout: Some(REPO_DIRTY_TIMEOUT),
+            };
+            match self.config.executor.capture(access, &request) {
+                Ok(output) if output.exit_code == 0 => Some(!output.stdout.is_empty()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        RepoPoint { commit, dirty }
     }
 
     pub fn finish(
@@ -772,7 +1048,7 @@ impl Supervisor {
         let mut names: Vec<String> = self
             .records()
             .values()
-            .filter(|record| record.session == session)
+            .filter(|record| record.session == session && !record.is_archived())
             .map(|record| record.name.clone())
             .collect();
         let pending: Vec<String> = self
@@ -857,6 +1133,15 @@ impl Supervisor {
     }
 
     fn stop_workspace(&self, name: &str) -> Result<(), ApiError> {
+        // An archived workspace has nothing running, and its record must
+        // keep saying `archived`.
+        if self
+            .records()
+            .get(name)
+            .is_some_and(WorkspaceRecord::is_archived)
+        {
+            return Ok(());
+        }
         let access_cleanup = self.records().get(name).map(|record| self.access(record));
         let mut helper = self
             .helpers
@@ -976,8 +1261,13 @@ impl Supervisor {
         let params = EnvCheckpointParams {
             env: Some(env.to_string()),
             label: label.map(str::to_string),
+            stage: None,
         };
-        Ok(self.checkpoint(&params, "runner")?.checkpoint)
+        let context = CheckpointContext {
+            kind: Some(CheckpointKind::Auto),
+            oplog_seq: None,
+        };
+        Ok(self.checkpoint_with(&params, "runner", context)?.checkpoint)
     }
 
     /// K15 read-only settings.
@@ -1107,7 +1397,14 @@ impl Supervisor {
         session: &str,
         cwd: &str,
     ) -> Result<EnvUpResult, ApiError> {
-        let spec = self.resolve_up(&params, session, cwd)?;
+        let spec = if params.from.is_some() {
+            self.resolve_up_from(&params, session)?
+        } else {
+            let spec = self.resolve_up(&params, session, cwd)?;
+            // An archived workspace keeps its name but can never run again.
+            self.refuse_archived(&spec.name)?;
+            spec
+        };
         if let Some(existing) = self.records().get(&spec.name).cloned() {
             if existing.state != "ready" {
                 self.ensure_image_matches(&existing, &spec)?;
@@ -1142,6 +1439,25 @@ impl Supervisor {
             spec.memory_mb,
         )?;
         let name = spec.name.clone();
+        let mut spec = spec;
+        // From the moment the request is accepted until the new workspace
+        // has its disk, the source must stay: `env.rm` on it is refused as
+        // busy rather than allowed to remove the checkpoint being cloned.
+        // The same holds when a workspace that came from a node is started
+        // again while its disk is missing (a first start that failed early):
+        // it will be cloned from its origin again.
+        let clone_source: Option<String> = match &spec.from {
+            Some(node) => Some(node.workspace.clone()),
+            None => self
+                .records()
+                .get(&name)
+                .filter(|_| !self.paths(&name).helper_disk().exists())
+                .and_then(|record| record.origin.as_ref())
+                .map(|origin| origin.workspace.clone()),
+        };
+        if let Some(source) = clone_source {
+            spec.source_hold = Some(self.reserve_shared(&source, "env.up --from")?);
+        }
         let reservation = self.try_exclusive(&name, "env.up")?;
         let pending = PendingUpGuard::new(
             Arc::clone(self),
@@ -1162,6 +1478,42 @@ impl Supervisor {
         Ok(EnvUpResult {
             job,
             name: Some(name),
+        })
+    }
+
+    fn clone_origin_disk(
+        &self,
+        origin: &OriginRecord,
+        paths: &WorkspacePaths,
+    ) -> Result<(), ApiError> {
+        // The caller holds the source (`up` takes the hold when it accepts
+        // the request), so nothing is reserved here: a second hold on top of
+        // the first could be refused for no reason when the source is busy
+        // with ordinary commands.
+        let source = self
+            .checkpoint_disk_path(&origin.workspace, &origin.checkpoint)
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::SysembleNotFound,
+                    format!(
+                        "workspace `{}` has no checkpoint `{}` any more",
+                        origin.workspace, origin.checkpoint
+                    ),
+                )
+            })?;
+        let target = paths.helper_disk();
+        let temp = target.with_extension("img.from-tmp");
+        let _ = fs::remove_file(&temp);
+        checkpoint::clone_disk(&source, &temp).map_err(|error| {
+            let _ = fs::remove_file(&temp);
+            ApiError::internal(format!(
+                "cannot clone checkpoint {}:{}: {error}",
+                origin.workspace, origin.checkpoint
+            ))
+        })?;
+        fs::rename(&temp, &target).map_err(|error| {
+            let _ = fs::remove_file(&temp);
+            ApiError::internal(format!("cannot put the cloned disk in place: {error}"))
         })
     }
 
@@ -1273,6 +1625,106 @@ impl Supervisor {
         )))
     }
 
+    /// `env.up --from <workspace>:<checkpoint>` (contract L12): always a new
+    /// workspace, with the source's configuration unless a parameter says
+    /// otherwise. When several things are wrong the first of these is
+    /// reported: the request itself, the name being taken, the source not
+    /// existing; the budget is checked after that by the caller.
+    fn resolve_up_from(&self, params: &EnvUpParams, session: &str) -> Result<UpSpec, ApiError> {
+        let text = params.from.as_deref().unwrap_or_default();
+        let Some(node) = NodeRef::parse(text) else {
+            return Err(ApiError::invalid(format!(
+                "`--from {text}` must be written <workspace>:<checkpoint>, for example dev:c4"
+            )));
+        };
+        if params.file.is_some() {
+            return Err(ApiError::invalid(
+                "`--from` cannot be combined with `--file`: a workspace started from a node \
+                 takes its configuration from the source workspace",
+            ));
+        }
+        let Some(name) = params.name.clone() else {
+            return Err(ApiError::invalid(
+                "`--from` needs `--name`: a workspace started from a node is always a new \
+                 one, and its name is not derived from a directory",
+            ));
+        };
+        if !sysemble_api::is_env_name(&name) {
+            return Err(ApiError::invalid(format!(
+                "workspace name `{name}` does not match ^[a-z][a-z0-9-]{{0,31}}$"
+            )));
+        }
+        let taken = self.records().contains_key(&name)
+            || self
+                .pending_ups
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains_key(&name);
+        if taken {
+            return Err(ApiError::invalid(format!(
+                "the name `{name}` is taken; `--from` always makes a new workspace"
+            ))
+            .with_next("choose another name with --name"));
+        }
+        let source = self
+            .records()
+            .get(&node.workspace)
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::SysembleNotFound,
+                    format!("workspace `{}` does not exist", node.workspace),
+                )
+            })?;
+        if self
+            .checkpoint_disk_path(&node.workspace, &node.checkpoint)
+            .is_none()
+        {
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!(
+                    "workspace `{}` has no checkpoint `{}`",
+                    node.workspace, node.checkpoint
+                ),
+            ));
+        }
+        let mut spec = self.spec_from_record(&source, false)?;
+        spec.name = name;
+        spec.session = session.to_string();
+        if let Some(cpus) = params.cpus {
+            spec.cpus = cpus;
+        }
+        if let Some(memory_mb) = params.memory_mb {
+            spec.memory_mb = memory_mb;
+        }
+        if let Some(network) = params.network {
+            spec.network = network;
+        }
+        // The repository: the given one, else the source's. A source without
+        // one gives a new workspace without one.
+        let repo = params.repo.clone().map(PathBuf::from).or(spec.repo.clone());
+        let repo_mode = match params.repo_mode {
+            Some(mode) => mode,
+            None if params.repo.is_some() && spec.repo_mode == RepoMode::None => RepoMode::Rw,
+            None => spec.repo_mode,
+        };
+        if repo_mode != RepoMode::None && repo.is_none() {
+            return Err(ApiError::invalid(format!(
+                "the source workspace `{}` has no repository to take over; give --repo, or \
+                 --repo-mode none",
+                node.workspace
+            )));
+        }
+        spec.repo_mode = repo_mode;
+        spec.repo = if repo_mode == RepoMode::None {
+            None
+        } else {
+            repo
+        };
+        spec.from = Some(node);
+        Ok(spec)
+    }
+
     fn resolve_up(
         &self,
         params: &EnvUpParams,
@@ -1382,6 +1834,8 @@ impl Supervisor {
             session: session.to_string(),
             warnings,
             allow_host_key_change: false,
+            from: None,
+            source_hold: None,
         })
     }
 
@@ -1433,6 +1887,10 @@ impl Supervisor {
             host_public_key: None,
             head: None,
             checkpoint_seq: 0,
+            origin: spec.from.as_ref().map(|node| OriginRecord {
+                workspace: node.workspace.clone(),
+                checkpoint: node.checkpoint.clone(),
+            }),
             warnings: Vec::new(),
         }
     }
@@ -1442,6 +1900,10 @@ impl Supervisor {
         spec: UpSpec,
         job: Option<&crate::jobs::HostJobContext>,
     ) -> Result<Value, ApiError> {
+        let mut spec = spec;
+        // Whatever way this returns, the hold on the source ends with it;
+        // on the way that succeeds it ends earlier, right after the clone.
+        let mut source_hold = spec.source_hold.take();
         if self.config.up_test_panic_before_record {
             panic!("injected env.up panic before record");
         }
@@ -1529,6 +1991,9 @@ impl Supervisor {
         if let Some(existing) = &existing {
             record.head = existing.head.clone();
             record.checkpoint_seq = existing.checkpoint_seq;
+            // Where a workspace came from does not change when it is started
+            // again.
+            record.origin = existing.origin.clone();
         }
         record.state = "creating".to_string();
         write_record(&paths, &record)
@@ -1610,6 +2075,20 @@ impl Supervisor {
         if let Err(error) = self.write_control_inputs(&paths, &record, &key, address) {
             return Err(cleanup(error));
         }
+        // A workspace started from a node gets its disk from that checkpoint.
+        // Without this the helper would make a fresh disk from the base
+        // image — also on a retry after the first attempt failed before the
+        // disk was there.
+        if let Some(origin) = &record.origin {
+            if !paths.helper_disk().exists() {
+                if let Err(error) = self.clone_origin_disk(origin, &paths) {
+                    return Err(cleanup(error));
+                }
+            }
+        }
+        // The new disk is in place (or was never needed): the source is free
+        // again, long before the new workspace has finished starting.
+        drop(source_hold.take());
         let helper_spec = HelperSpec {
             program: self.config.helper_program.clone(),
             image_dir: spec.image_dir.clone(),
@@ -1790,6 +2269,9 @@ impl Supervisor {
     }
 
     fn ready_access(&self, name: &str) -> Result<(WorkspaceRecord, WorkspaceAccess), ApiError> {
+        // An archived workspace has no guest and never will: say so, rather
+        // than "not ready, start it" — whatever method asked.
+        self.refuse_archived(name)?;
         // A command that will change/observe the guest must not proceed while
         // the helper control channel is temporarily unresponsive.
         self.observe_helper(name)?;
@@ -2071,31 +2553,26 @@ impl Supervisor {
         })?;
         let directory = self.checkpoint_paths(&name);
         let mut checkpoints = Vec::new();
-        if let Ok(entries) = fs::read_dir(&directory) {
-            for entry in entries.flatten() {
-                let meta_path = entry.path().join("meta.json");
-                let Ok(bytes) = fs::read(&meta_path) else {
-                    continue;
-                };
-                let Ok(meta) = serde_json::from_slice::<checkpoint::CheckpointMeta>(&bytes) else {
-                    continue;
-                };
-                let disk = entry.path().join("disk.img");
-                let disk_bytes = fs::metadata(&disk)
-                    .map(|metadata| {
-                        use std::os::unix::fs::MetadataExt;
-                        metadata.blocks() * 512
-                    })
-                    .unwrap_or(0);
-                checkpoints.push(CheckpointInfo {
-                    id: meta.id.clone(),
-                    label: meta.label,
-                    parent: meta.parent,
-                    created_at: meta.created_at,
-                    head: record.head.as_deref() == Some(meta.id.as_str()),
-                    disk_bytes,
-                });
-            }
+        for meta in self.checkpoint_metas(&name) {
+            let disk = directory.join(&meta.id).join("disk.img");
+            let disk_bytes = fs::metadata(&disk)
+                .map(|metadata| {
+                    use std::os::unix::fs::MetadataExt;
+                    metadata.blocks() * 512
+                })
+                .unwrap_or(0);
+            checkpoints.push(CheckpointInfo {
+                head: record.head.as_deref() == Some(meta.id.as_str()),
+                id: meta.id,
+                label: meta.label,
+                parent: meta.parent,
+                created_at: meta.created_at,
+                disk_bytes,
+                kind: meta.kind,
+                stage: meta.stage,
+                repo_commit: meta.repo.commit,
+                repo_dirty: meta.repo.dirty,
+            });
         }
         checkpoints.sort_by_key(|info| checkpoint::checkpoint_number(&info.id));
         Ok(EnvCheckpointsResult { checkpoints })
@@ -2106,6 +2583,30 @@ impl Supervisor {
         params: &EnvCheckpointParams,
         session: &str,
     ) -> Result<EnvCheckpointResult, ApiError> {
+        self.checkpoint_with(params, session, CheckpointContext::default())
+    }
+
+    pub fn checkpoint_with(
+        &self,
+        params: &EnvCheckpointParams,
+        session: &str,
+        context: CheckpointContext,
+    ) -> Result<EnvCheckpointResult, ApiError> {
+        if let Some(stage) = params.stage.as_deref() {
+            if !sysemble_api::is_env_name(stage) {
+                return Err(ApiError::invalid(format!(
+                    "stage `{stage}` does not match ^[a-z][a-z0-9-]{{0,31}}$"
+                )));
+            }
+        }
+        let kind = context
+            .kind
+            .unwrap_or_else(|| CheckpointKind::of_request(params.stage.as_deref()));
+        let stage = if kind == CheckpointKind::Milestone {
+            params.stage.clone()
+        } else {
+            None
+        };
         let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let _reservation =
             self.reserve_workspace_kind(&name, Duration::from_secs(3), "env.checkpoint")?;
@@ -2132,7 +2633,6 @@ impl Supervisor {
             ApiError::internal(format!("cannot create checkpoint temp directory: {error}"))
         })?;
         let parent = record.head.clone();
-        let started = Instant::now();
         self.trace("start");
         let mut freeze_ms = 0u64;
         let mut pause_ms = 0u64;
@@ -2141,6 +2641,11 @@ impl Supervisor {
         let mut freeze: Option<Box<dyn FreezeSession>> = None;
         let mut paused = false;
         let access = self.access(&record);
+        // Asked before anything is frozen: the question runs a command in
+        // the workspace. It is not part of the timings reported below, which
+        // describe the freeze itself.
+        let repo = self.repo_point(&record, &access, running);
+        let started = Instant::now();
         let outcome: Result<(), ApiError> = (|| {
             if running {
                 let freeze_started = Instant::now();
@@ -2222,6 +2727,10 @@ impl Supervisor {
                     thaw: thaw_ms,
                     total: started.elapsed().as_millis() as u64,
                 },
+                kind,
+                stage: stage.clone(),
+                repo: repo.clone(),
+                oplog_seq: context.oplog_seq,
             };
             write_json_atomic(&temp.join("meta.json"), &meta).map_err(|error| {
                 ApiError::internal(format!("cannot write checkpoint meta.json: {error}"))
@@ -2313,6 +2822,10 @@ impl Supervisor {
             clone_ms,
             thaw_ms,
             parent,
+            kind,
+            stage,
+            repo_commit: repo.commit,
+            repo_dirty: repo.dirty,
         })
     }
 
@@ -2356,6 +2869,8 @@ impl Supervisor {
             session: record.session.clone(),
             warnings: Vec::new(),
             allow_host_key_change,
+            from: None,
+            source_hold: None,
         })
     }
 
@@ -2409,6 +2924,8 @@ impl Supervisor {
             session: record.session.clone(),
             warnings: Vec::new(),
             allow_host_key_change: true,
+            from: None,
+            source_hold: None,
         };
         self.ensure_image_matches(&record, &spec)?;
         let was_ready = record.state == "ready";
@@ -2456,6 +2973,14 @@ impl Supervisor {
             .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
         self.records().insert(name.clone(), record);
         let _ = self.jobs.interrupt_env(&name, "restore");
+        // What the repository looked like when the node was made. The
+        // restore did not put the repository back to it.
+        let restored_repo = self
+            .checkpoint_metas(&name)
+            .into_iter()
+            .find(|meta| meta.id == params.checkpoint)
+            .map(|meta| meta.repo)
+            .unwrap_or_default();
         Ok(EnvRestoreResult {
             env: name,
             checkpoint: params.checkpoint.clone(),
@@ -2470,6 +2995,9 @@ impl Supervisor {
             } else {
                 "内存状态不保留，工位原本已停止，只替换了磁盘。".to_string()
             },
+            repo_commit: restored_repo.commit,
+            repo_dirty: restored_repo.dirty,
+            repo_note: RESTORE_REPO_NOTE.to_string(),
         })
     }
 
@@ -2515,6 +3043,8 @@ impl Supervisor {
             session: record.session.clone(),
             warnings: Vec::new(),
             allow_host_key_change: true,
+            from: None,
+            source_hold: None,
         };
         self.ensure_image_matches(&record, &spec)?;
         let was_ready = record.state == "ready";
@@ -2592,6 +3122,9 @@ impl Supervisor {
                 Some(record) => record,
                 None => continue,
             };
+            if record.is_archived() {
+                continue;
+            }
             let state = paths.read_state();
             let was_active =
                 record.is_active() || state.state == "running" || state.state == "starting";
@@ -2650,6 +3183,35 @@ impl Supervisor {
         for name in names {
             let _ = self.stop_workspace(&name);
         }
+    }
+}
+
+/// What stays of an archived workspace: its record, who controls it, and its
+/// checkpoints. Everything else in its directory — the live disk, the
+/// helper's state, keys, logs, the control directory — is removed.
+const ARCHIVE_KEEPS: [&str; 3] = ["workspace.json", "ownership.json", "checkpoints"];
+
+fn remove_live_files(paths: &WorkspacePaths) -> std::io::Result<()> {
+    let mut first_error = None;
+    for entry in fs::read_dir(&paths.dir)?.flatten() {
+        let name = entry.file_name();
+        if ARCHIVE_KEEPS.iter().any(|keep| name == *keep) {
+            continue;
+        }
+        let path = entry.path();
+        // `symlink_metadata`: a link is removed as a link, never followed.
+        let removed = match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&path),
+            Ok(_) => fs::remove_file(&path),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = removed {
+            first_error.get_or_insert(error);
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
     }
 }
 
@@ -2723,6 +3285,7 @@ fn load_workspaces(home: &Path) -> BTreeMap<String, WorkspaceRecord> {
                 host_public_key: None,
                 head: None,
                 checkpoint_seq: 0,
+                origin: None,
                 warnings: vec!["workspace.json was rebuilt from state.json".to_string()],
             };
             records.insert(record.name.clone(), record);

@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use super::process;
 use super::{
-    ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step, StepResult, UnitLogPaths,
-    UnitLogs, UnitSpec, UnitStatus, WorkspaceAccess,
+    CapturedOutput, ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step, StepResult,
+    UnitLogPaths, UnitLogs, UnitSpec, UnitStatus, WorkspaceAccess,
 };
 use crate::server::event::EventSink;
 
@@ -99,6 +99,24 @@ impl Executor for LocalExecutor {
         Ok(ExecResult {
             exit_code: captured.exit_code,
             duration_ms: started.elapsed().as_millis() as u64,
+        })
+    }
+
+    fn capture(
+        &self,
+        _access: &WorkspaceAccess,
+        request: &ExecRequest,
+    ) -> Result<CapturedOutput, ExecError> {
+        let Some((program, arguments)) = request.argv.split_first() else {
+            return Err(ExecError::Failed("empty command".to_string()));
+        };
+        let mut command = Command::new(program);
+        command.args(arguments);
+        command.envs(&request.env);
+        let captured = process::capture(&mut command, request.timeout)?;
+        Ok(CapturedOutput {
+            exit_code: captured.exit_code,
+            stdout: captured.stdout,
         })
     }
 
@@ -283,9 +301,12 @@ impl Executor for LocalExecutor {
             ))
         })?;
         let digest = crate::oplog::sha256_hex(&bytes);
+        // Each workspace is a guest of its own: a tool delivered to one is
+        // not thereby in another.
+        let delivered_key = format!("{}\u{0}{guest_path}", access.logs_dir.display());
         {
             let tools = self.guest_tools.lock().unwrap_or_else(|p| p.into_inner());
-            if tools.get(guest_path) == Some(&digest) {
+            if tools.get(&delivered_key) == Some(&digest) {
                 self.calls
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -300,7 +321,7 @@ impl Executor for LocalExecutor {
         self.guest_tools
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(guest_path.to_string(), digest);
+            .insert(delivered_key, digest);
         self.calls
             .lock()
             .unwrap_or_else(|p| p.into_inner())
