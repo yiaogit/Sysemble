@@ -1,0 +1,41 @@
+{
+  "note": "corrected after discovering round-01..05.json overwrite; full detail in results archive",
+  "mismatches": [
+    {
+      "boot": "a1",
+      "round": 4,
+      "idx": 14,
+      "first_diff": 10605,
+      "inserted_hex": "5b20203139342e3131313031335d20687274696d65723a20696e7465727275707420746f6f6b203334393732323930206e730a",
+      "expected_len": 100999,
+      "actual_len": 101050
+    },
+    {
+      "boot": "a2",
+      "round": 7,
+      "idx": 14,
+      "first_diff": 23937,
+      "inserted_hex": "5b20203136332e3739333431375d20687274696d65723a20696e7465727275707420746f6f6b203237353130313230206e730a",
+      "expected_len": 100999,
+      "actual_len": 101050
+    },
+    {
+      "boot": "b2",
+      "round": 17,
+      "idx": 14,
+      "first_diff": 85850,
+      "inserted_hex": "5b20203136382e3131313039365d20687274696d65723a20696e7465727275707420746f6f6b203230373135353830206e730a",
+      "expected_len": 100999,
+      "actual_len": 101050
+    },
+    {
+      "boot": "c1",
+      "round": 3,
+      "idx": 14,
+      "first_diff": 55954,
+      "inserted_hex": "5b20203138342e3639313936355d20687274696d65723a20696e7465727275707420746f6f6b203236323134393530206e730a",
+      "expected_len": 100999,
+      "actual_len": 101050
+    }
+  ]
+}

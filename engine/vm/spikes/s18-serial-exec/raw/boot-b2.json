@@ -1,0 +1,14 @@
+{
+  "tag": "b2",
+  "overlay": "/var/tmp/s18-overlay-b.qcow2",
+  "serial_log": "/work/raw/serial-b2.log",
+  "qemu_pid": 666,
+  "started_at": 1796354808.8418808,
+  "boot_seconds": 151.166,
+  "ready_token": "f9f0fa09cddd978c",
+  "quiet_hex": "",
+  "ok": true,
+  "finished_at": 1796355014.404163,
+  "qemu_log_bytes": 584155,
+  "_note": "full original archived under target/reports/s18-serial-exec-raw/raw/boot-b2.json"
+}

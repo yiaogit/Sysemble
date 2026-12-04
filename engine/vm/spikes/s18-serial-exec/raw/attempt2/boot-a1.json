@@ -1,0 +1,14 @@
+{
+  "tag": "a1",
+  "overlay": "/var/tmp/s18-overlay-a.qcow2",
+  "serial_log": "/work/raw/serial-a1.log",
+  "qemu_pid": 649,
+  "started_at": 1796353921.3931377,
+  "boot_seconds": 159.272,
+  "ready_token": "c4504de0d1915a95",
+  "quiet_hex": "",
+  "ok": true,
+  "finished_at": 1796354134.8229423,
+  "qemu_log_bytes": 591003,
+  "_note": "full original archived under target/reports/s18-serial-exec-raw/raw/attempt2/boot-a1.json"
+}

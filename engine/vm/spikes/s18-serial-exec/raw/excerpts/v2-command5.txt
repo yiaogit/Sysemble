@@ -1,0 +1,12 @@
+source: raw/v2/serial-a1.log
+random_token: be85ca3e16ed68d5
+note: command 5, echo out; echo err >&2
+
+be85ca3e16ed68d5-B
+
+be85ca3e16ed68d5-S 2773106422 8
+out
+err
+
+be85ca3e16ed68d5-E 0
+

@@ -1,0 +1,877 @@
+CKSUM_SELFTEST [{'data_hex': '616263', 'got': 1219131554, 'want': 1219131554, 'len': 3, 'want_len': 3, 'ok': True}, {'data_hex': '', 'got': 4294967295, 'want': 4294967295, 'len': 0, 'want_len': 0, 'ok': True}]
+START 2026-12-04T04:14:54Z
+BASE_SHA256 7830dc4929f42b44d4add48fa23a326c25924669bd9628d42f903de45fbf2008
+SEED /var/tmp/s18-seed.iso
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18b-overlay-a.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/a1.sock,server=on,wait=off,logfile=/work/raw/v2/serial-a1.log -serial chardev:ser -monitor none
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 1 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 2 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 3 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 4 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 5 ok 14 / 14 errors 0
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 542 (python3)
+
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18b-overlay-a.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/a2.sock,server=on,wait=off,logfile=/work/raw/v2/serial-a2.log -serial chardev:ser -monitor none
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 6 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 7 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 8 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 9 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 10 ok 14 / 14 errors 0
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 542 (python3)
+
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18b-overlay-b.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/b1.sock,server=on,wait=off,logfile=/work/raw/v2/serial-b1.log -serial chardev:ser -monitor none
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 11 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 12 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 13 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 14 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 15 ok 14 / 14 errors 0
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 542 (python3)
+
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18b-overlay-b.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/b2.sock,server=on,wait=off,logfile=/work/raw/v2/serial-b2.log -serial chardev:ser -monitor none
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 16 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 17 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 18 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 19 ok 14 / 14 errors 0
+V2 S 1 4294967295 0
+V2 E 1 0 0
+V2 REC 1 handed True correct True err None
+V2 S 2 4294967295 0
+V2 E 2 1 0
+V2 REC 2 handed True correct True err None
+V2 S 3 4294967295 0
+V2 E 3 37 0
+V2 REC 3 handed True correct True err None
+V2 S 4 1219131554 3
+V2 E 4 0 3
+V2 REC 4 handed True correct True err None
+V2 S 5 2773106422 8
+V2 E 5 0 8
+V2 REC 5 handed True correct True err None
+V2 S 6 316596948 692
+V2 E 6 0 692
+V2 REC 6 handed True correct True err None
+V2 S 7 2079477587 9
+V2 E 7 0 9
+V2 REC 7 handed True correct True err None
+V2 S 8 576238368 15
+V2 E 8 0 15
+V2 REC 8 handed True correct True err None
+V2 S 9 2318279118 5
+V2 E 9 0 5
+V2 REC 9 handed True correct True err None
+V2 S 10 846835361 6
+V2 E 10 0 6
+V2 REC 10 handed True correct True err None
+V2 S 11 3761851752 5
+V2 E 11 0 5
+V2 REC 11 handed True correct True err None
+V2 S 12 921241772 21
+V2 E 12 0 21
+V2 REC 12 handed True correct True err None
+V2 S 13 4294967295 0
+V2 E 13 0 0
+V2 REC 13 handed True correct True err None
+V2 S 14 3119061905 100999
+V2 E 14 0 100999
+V2 REC 14 handed True correct True err None
+ROUND 20 ok 14 / 14 errors 0
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 542 (python3)
+
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18b-overlay-noise.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/noise.sock,server=on,wait=off,logfile=/work/raw/v2/serial-noise.log -serial chardev:ser -monitor none

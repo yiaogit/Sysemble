@@ -1,0 +1,5 @@
+date=2026-12-04T04:10:29Z
+pwd=/Users/yiao/Documents/linux软件设计框架/sysemble
+cli=/Users/yiao/Documents/linux软件设计框架/sysemble/target/debug/sysemble
+helper_before:
+up_rc=0

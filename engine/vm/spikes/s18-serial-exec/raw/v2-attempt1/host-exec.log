@@ -1,0 +1,52 @@
+CKSUM_SELFTEST [{'data_hex': '616263', 'got': 1219131554, 'want': 1219131554, 'len': 3, 'want_len': 3, 'ok': True}, {'data_hex': '', 'got': 4294967295, 'want': 4294967295, 'len': 0, 'want_len': 0, 'ok': True}]
+START 2026-12-04T04:06:45Z
+Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+Get:2 http://security.debian.org/debian-security trixie-security InRelease [43.4 kB]
+Get:3 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+Get:4 http://security.debian.org/debian-security trixie-security/main arm64 Packages [316 kB]
+Get:5 http://deb.debian.org/debian trixie/main arm64 Packages [9615 kB]
+Get:6 http://security.debian.org/debian-security trixie-security/main Translation-en [190 kB]
+Get:7 http://deb.debian.org/debian trixie/main Translation-en [6486 kB]
+Get:8 http://deb.debian.org/debian trixie-updates/main arm64 Packages [1108 B]
+Get:9 http://deb.debian.org/debian trixie-updates/main Translation-en [1032 B]
+Fetched 16.8 MB in 1s (16.7 MB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+qemu-system-x86 is already the newest version (1:10.0.13+ds-0+deb13u1).
+qemu-utils is already the newest version (1:10.0.13+ds-0+deb13u1).
+curl is already the newest version (8.14.1-2+deb13u7).
+ca-certificates is already the newest version (20250419+deb13u1).
+The following additional packages will be installed:
+  genisoimage wget
+Suggested packages:
+  wodim cdrkit-doc
+Recommended packages:
+  distro-info
+The following NEW packages will be installed:
+  cloud-image-utils genisoimage wget
+0 upgraded, 3 newly installed, 0 to remove and 0 not upgraded.
+Need to get 1322 kB of archives.
+After this operation, 5807 kB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian trixie/main arm64 wget arm64 1.25.0-2 [970 kB]
+Get:2 http://deb.debian.org/debian trixie/main arm64 genisoimage arm64 9:1.1.11-4 [323 kB]
+Get:3 http://deb.debian.org/debian trixie/main arm64 cloud-image-utils all 0.33-1 [28.0 kB]
+Fetched 1322 kB in 0s (14.6 MB/s)
+Selecting previously unselected package wget.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 21244 files and directories currently installed.)
+Preparing to unpack .../wget_1.25.0-2_arm64.deb ...
+Unpacking wget (1.25.0-2) ...
+Selecting previously unselected package genisoimage.
+Preparing to unpack .../genisoimage_9%3a1.1.11-4_arm64.deb ...
+Unpacking genisoimage (9:1.1.11-4) ...
+Selecting previously unselected package cloud-image-utils.
+Preparing to unpack .../cloud-image-utils_0.33-1_all.deb ...
+Unpacking cloud-image-utils (0.33-1) ...
+Setting up genisoimage (9:1.1.11-4) ...
+Setting up wget (1.25.0-2) ...
+Setting up cloud-image-utils (0.33-1) ...
+DOWNLOAD https://cloud.debian.org/images/cloud/bookworm/20261130-2678/debian-12-genericcloud-amd64-20261130-2678.qcow2
+BASE_SHA256 7830dc4929f42b44d4add48fa23a326c25924669bd9628d42f903de45fbf2008
+SEED /var/tmp/s18-seed.iso
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18b-overlay-a.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/a1.sock,server=on,wait=off,logfile=/work/raw/v2/serial-a1.log -serial chardev:ser -monitor none

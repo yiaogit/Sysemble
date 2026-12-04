@@ -1,0 +1,127 @@
+{
+  "correction_note": "round-01..05.json are overwritten by c1; use main_boots/results and serial tokens. This summary is corrected accordingly.",
+  "main_rounds": 20,
+  "main_commands": 280,
+  "main_ok": 277,
+  "extra_rounds": 5,
+  "extra_commands": 70,
+  "extra_ok": 69,
+  "all_commands": 350,
+  "all_ok": 346,
+  "exit_code_mismatches": 0,
+  "marker_errors": 0,
+  "outside_nonempty": 350,
+  "boots": [
+    [
+      "a1",
+      true,
+      159.718,
+      null
+    ],
+    [
+      "a2",
+      true,
+      150.069,
+      null
+    ],
+    [
+      "b1",
+      true,
+      156.728,
+      null
+    ],
+    [
+      "b2",
+      true,
+      151.166,
+      null
+    ],
+    [
+      "c1",
+      true,
+      159.598,
+      null
+    ]
+  ],
+  "mismatches": [
+    {
+      "boot": "a1",
+      "round": 4,
+      "idx": 14,
+      "first_diff": 10605,
+      "inserted_hex": "5b20203139342e3131313031335d20687274696d65723a20696e7465727275707420746f6f6b203334393732323930206e730a",
+      "expected_len": 100999,
+      "actual_len": 101050
+    },
+    {
+      "boot": "a2",
+      "round": 7,
+      "idx": 14,
+      "first_diff": 23937,
+      "inserted_hex": "5b20203136332e3739333431375d20687274696d65723a20696e7465727275707420746f6f6b203237353130313230206e730a",
+      "expected_len": 100999,
+      "actual_len": 101050
+    },
+    {
+      "boot": "b2",
+      "round": 17,
+      "idx": 14,
+      "first_diff": 85850,
+      "inserted_hex": "5b20203136382e3131313039365d20687274696d65723a20696e7465727275707420746f6f6b203230373135353830206e730a",
+      "expected_len": 100999,
+      "actual_len": 101050
+    },
+    {
+      "boot": "c1",
+      "round": 3,
+      "idx": 14,
+      "first_diff": 55954,
+      "inserted_hex": "5b20203138342e3639313936355d20687274696d65723a20696e7465727275707420746f6f6b203236323134393530206e730a",
+      "expected_len": 100999,
+      "actual_len": 101050
+    }
+  ],
+  "rejections": [
+    {
+      "name": "5000-byte line",
+      "reason": "line_too_long:5005",
+      "sent": false,
+      "bytes": 5005
+    },
+    {
+      "name": "0x03 control character",
+      "reason": "control_char:0x03",
+      "sent": false,
+      "bytes": 12
+    }
+  ],
+  "rounds": {
+    "1": 14,
+    "2": 14,
+    "3": 14,
+    "4": 13,
+    "5": 14,
+    "6": 14,
+    "7": 13,
+    "8": 14,
+    "9": 14,
+    "10": 14,
+    "11": 14,
+    "12": 14,
+    "13": 14,
+    "14": 14,
+    "15": 14,
+    "16": 14,
+    "17": 13,
+    "18": 14,
+    "19": 14,
+    "20": 14
+  },
+  "extra_rounds_ok": {
+    "1": 14,
+    "2": 14,
+    "3": 13,
+    "4": 14,
+    "5": 14
+  }
+}

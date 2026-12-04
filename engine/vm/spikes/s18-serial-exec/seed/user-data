@@ -1,0 +1,12 @@
+# Test-only password (s18pass); exists only in the temporary test guest.
+#cloud-config
+hostname: s18-test
+users:
+  - name: s18test
+    plain_text_passwd: s18pass
+    lock_passwd: false
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+ssh_pwauth: true
+chpasswd:
+  expire: false

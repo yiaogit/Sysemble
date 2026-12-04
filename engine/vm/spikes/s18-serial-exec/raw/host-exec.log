@@ -1,0 +1,46 @@
+START 2026-12-04T03:16:20Z
+QEMU_VERSION QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+BASE_SHA256 7830dc4929f42b44d4add48fa23a326c25924669bd9628d42f903de45fbf2008
+SEED /var/tmp/s18-seed.iso
+QEMU_IMG qemu-img version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18-overlay-a.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/a1.sock,server=on,wait=off,logfile=/work/raw/serial-a1.log -serial chardev:ser -monitor none
+ROUND 1 ok 14 / 14
+ROUND 2 ok 14 / 14
+ROUND 3 ok 14 / 14
+ROUND 4 ok 13 / 14
+ROUND 5 ok 14 / 14
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 541 (python3)
+
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18-overlay-a.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/a2.sock,server=on,wait=off,logfile=/work/raw/serial-a2.log -serial chardev:ser -monitor none
+ROUND 6 ok 14 / 14
+ROUND 7 ok 13 / 14
+ROUND 8 ok 14 / 14
+ROUND 9 ok 14 / 14
+ROUND 10 ok 14 / 14
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 541 (python3)
+
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18-overlay-b.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/b1.sock,server=on,wait=off,logfile=/work/raw/serial-b1.log -serial chardev:ser -monitor none
+ROUND 11 ok 14 / 14
+ROUND 12 ok 14 / 14
+ROUND 13 ok 14 / 14
+ROUND 14 ok 14 / 14
+ROUND 15 ok 14 / 14
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 541 (python3)
+
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18-overlay-b.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/b2.sock,server=on,wait=off,logfile=/work/raw/serial-b2.log -serial chardev:ser -monitor none
+ROUND 16 ok 14 / 14
+ROUND 17 ok 13 / 14
+ROUND 18 ok 14 / 14
+ROUND 19 ok 14 / 14
+ROUND 20 ok 14 / 14
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 541 (python3)
+
+QEMU qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m 1024 -smp 2 -no-reboot -drive file=/var/tmp/s18-overlay-c.qcow2,if=virtio,format=qcow2 -drive file=/var/tmp/s18-seed.iso,if=virtio,format=raw,readonly=on -display none -vga std -chardev socket,id=ser,path=/var/tmp/c1.sock,server=on,wait=off,logfile=/work/raw/serial-c1.log -serial chardev:ser -monitor none
+ROUND 1 ok 14 / 14
+ROUND 2 ok 14 / 14
+ROUND 3 ok 13 / 14
+ROUND 4 ok 14 / 14
+ROUND 5 ok 14 / 14
+QEMU_STDERR qemu-system-x86_64: terminating on signal 15 from pid 541 (python3)
+
+DONE {"main_rounds": 280, "extra_rounds": 70, "rejections": [{"name": "5000-byte line", "reason": "line_too_long:5005", "sent": false, "bytes": 5005}, {"name": "0x03 control character", "reason": "control_char:0x03", "sent": false, "bytes": 12}]}
