@@ -63,6 +63,9 @@ pub struct RuntimeView {
     pub home: String,
     pub app_version: String,
     pub background: bool,
+    /// When this host started, in milliseconds since the Unix epoch. It is
+    /// the same in every snapshot: the page redraws whenever two snapshots
+    /// differ, so nothing here may tick on its own.
     pub started_ms: u64,
     pub components: Vec<ComponentStatus>,
     /// Only the components that could not be found.

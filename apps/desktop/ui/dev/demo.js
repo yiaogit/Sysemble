@@ -92,6 +92,7 @@
         record(48, "agent", "env.checkpoint", "dev"),
         record(45, "agent", "env.run", "dev", "SYSEMBLE_JOB_FAILED"),
         record(40, "user", "env.takeover", "dev"),
+        record(38, "agent", "env.exec", "dev", "SYSEMBLE_USER_IN_CONTROL"),
       ];
       return snap;
     },
@@ -133,8 +134,10 @@
     },
     many() {
       const snap = scenarios.calm();
+      // Listed by id, as the runtime does; the ages are deliberately not in
+      // that order.
       for (let index = 0; index < 9; index += 1) {
-        snap.jobs.push({ job: `jbmany0000${index}`, kind: "env.exec --detach", state: "failed", env: "dev", created_at: ago(10 + index) });
+        snap.jobs.push({ job: `jbmany0000${index}`, kind: "env.exec --detach", state: "failed", env: "dev", created_at: ago(10 + ((index * 4) % 9)) });
       }
       return snap;
     },

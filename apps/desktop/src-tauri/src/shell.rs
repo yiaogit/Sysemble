@@ -551,15 +551,14 @@ fn create_tray(
     let snapshot = state.host.snapshot();
     let language = state.language();
     let menu = build_tray_menu(app.handle(), &snapshot, language)?;
-    let tray_state = Arc::clone(state);
+    // No menu handler on the icon itself: the app-wide handler installed in
+    // `run` already receives the events of this menu, and a second handler
+    // here made every choice run twice.
     let tray = TrayIconBuilder::with_id("sysemble-tray")
         .icon(tray_icon())
         .icon_as_template(true)
         .tooltip("Sysemble")
         .menu(&menu)
-        .on_menu_event(move |app, event| {
-            handle_menu_event(app, &tray_state, event.id().as_ref());
-        })
         .build(app)?;
     update_tray_labels(&tray, &snapshot);
     let signature = tray_signature(&snapshot, language);
@@ -1189,5 +1188,19 @@ mod tests {
         let user = [station("dev", EnvState::Ready, Owner::User)];
         let user_zh = tray_signature_for(&user, Language::Zh);
         assert_ne!(zh, user_zh);
+    }
+
+    /// A choice in the menu-bar icon's menu reaches the app-wide menu handler.
+    /// When the icon carried a handler of its own as well, both ran and every
+    /// takeover, handback and quit was carried out twice. Menu events are
+    /// therefore handled in exactly one place.
+    #[test]
+    fn menu_events_are_handled_in_one_place() {
+        let needle = [".on_menu", "_event("].concat();
+        let registrations = include_str!("shell.rs").matches(&needle).count();
+        assert_eq!(
+            registrations, 1,
+            "menu events must be handled by the app-wide handler only"
+        );
     }
 }

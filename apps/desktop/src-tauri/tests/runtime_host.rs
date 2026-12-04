@@ -327,3 +327,52 @@ fn the_dashboard_keeps_runtime_fields_and_shows_action_errors() {
 
     host.shutdown();
 }
+
+/// The page redraws whenever two snapshots differ, and a redraw closes an
+/// open menu and drops focus. So a snapshot of an unchanged runtime must be
+/// identical one poll later, with or without a workspace running, and a real
+/// change must still show.
+#[test]
+fn a_snapshot_changes_only_when_something_it_shows_changes() {
+    let fixture = support::Fixture::new("stable-snapshot");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    let poll = Duration::from_millis(1600);
+    let text = |host: &DesktopApp| serde_json::to_string(&host.snapshot()).unwrap();
+
+    // Nothing running. Setup work started at launch may still be finishing,
+    // so wait for it to settle before comparing.
+    let idle = host.snapshot();
+    let settled = support::wait_until(Duration::from_secs(20), || {
+        let now = host.snapshot();
+        now.setup == idle.setup && now.errors.is_empty()
+    });
+    assert!(settled, "setup never settled");
+    let first = text(&host);
+    std::thread::sleep(poll);
+    let second = text(&host);
+    assert_eq!(
+        first, second,
+        "an idle runtime produced two different snapshots"
+    );
+
+    // One workspace running, nobody doing anything.
+    support::up(&host, "dev", &fixture.repo);
+    std::thread::sleep(Duration::from_millis(300));
+    let running = text(&host);
+    assert_ne!(second, running, "starting a workspace did not show");
+    std::thread::sleep(poll);
+    let still_running = text(&host);
+    assert_eq!(
+        running, still_running,
+        "a running, idle workspace produced two different snapshots"
+    );
+
+    // A real change is visible.
+    assert!(host.takeover("dev").ok);
+    let taken = text(&host);
+    assert_ne!(still_running, taken, "a takeover did not show");
+
+    support::down(&host, "dev");
+    host.shutdown();
+}

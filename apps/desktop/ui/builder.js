@@ -950,7 +950,11 @@
     if (builderStarted || !invoke) return;
     builderStarted = true;
     refreshHostState();
-    action(inspectSpec);
+    // No default spec: the packaged app does not run from the repository,
+    // so a relative default path would fail on open with a red error before
+    // the user has done anything. Inspect only what the user typed.
+    if (els.path.value.trim()) action(inspectSpec);
+    else setStatus("Enter a spec path, then Load.", "idle");
   }
 
   setBuildBadge("idle", null);

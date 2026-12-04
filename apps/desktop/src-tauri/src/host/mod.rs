@@ -129,7 +129,9 @@ pub struct DesktopApp {
     app_version: String,
     image_ref: String,
     setup: Arc<SetupState>,
-    started: Instant,
+    /// Wall-clock start of this host, in milliseconds since the Unix epoch.
+    /// Taken once: a snapshot must not change unless something it shows did.
+    started_ms: u64,
     quit: Mutex<QuitMachine>,
     /// Serialises shutdown: concurrent callers wait for the first one instead
     /// of returning while helpers are still stopping.
@@ -202,7 +204,10 @@ impl DesktopApp {
             app_version: options.app_version,
             image_ref,
             setup: Arc::clone(&setup),
-            started: Instant::now(),
+            started_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_millis() as u64)
+                .unwrap_or(0),
             quit: Mutex::new(QuitMachine::default()),
             shutdown_lock: Mutex::new(()),
             shutdown_done: AtomicBool::new(false),
@@ -260,7 +265,7 @@ impl DesktopApp {
             home: self.home.display().to_string(),
             app_version: self.app_version.clone(),
             background: self.background,
-            started_ms: self.started.elapsed().as_millis() as u64,
+            started_ms: self.started_ms,
             missing: statuses
                 .iter()
                 .filter(|component| !component.found)

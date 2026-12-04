@@ -630,6 +630,13 @@ details > summary {
   overflow-wrap: anywhere;
 }
 
+.log-row .refused,
+.line-row .refused {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .log-row .failed {
   color: var(--err);
   font-weight: 600;

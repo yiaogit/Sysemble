@@ -31,6 +31,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Desktop window logic tests
+        run: node --test apps/desktop/ui-tests/logic.test.js
 
   macos:
     name: macOS workspace

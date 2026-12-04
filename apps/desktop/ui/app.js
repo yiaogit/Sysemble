@@ -11,6 +11,7 @@
 
   const I = window.I18N;
   const t = I.t;
+  const logic = window.SysembleLogic;
 
   const tauri = window.__TAURI__;
   let invoke =
@@ -299,8 +300,10 @@
       }
     }
 
-    for (const job of list(snap.jobs)) {
-      if (job.state !== "failed" && job.state !== "interrupted") continue;
+    const troubled = logic.newestFirst(
+      list(snap.jobs).filter((job) => job.state === "failed" || job.state === "interrupted"),
+    );
+    for (const job of troubled) {
       const created = new Date(job.created_at).getTime();
       if (Number.isFinite(created) && now.getTime() - created > DAY_MS) continue;
       push({
@@ -333,14 +336,46 @@
     return t(String(kind || "").startsWith("env.exec") ? "job.kind.command" : "job.kind.other");
   }
 
+  // Requests the runtime turned down before doing anything. They are shown
+  // as "not carried out", not as "failed": nothing was attempted.
+  const REFUSED = new Set([
+    "SYSEMBLE_USER_IN_CONTROL",
+    "SYSEMBLE_APPROVAL_REQUIRED",
+    "SYSEMBLE_APPROVAL_DENIED",
+    "SYSEMBLE_PROTECTED",
+    "SYSEMBLE_BUDGET_EXCEEDED",
+    "SYSEMBLE_BUSY",
+    "SYSEMBLE_NOT_READY",
+    "SYSEMBLE_NOT_FOUND",
+    "SYSEMBLE_INVALID_ARGUMENT",
+  ]);
+
+  // A record whose result is not "ok" describes an attempt, so it is worded
+  // as one ("wanted to…") instead of as something that happened.
   function sentence(record) {
     const who = t(`who.${record.actor || "system"}`);
-    const key = `op.${record.method}`;
-    return t(I.has(key) ? key : "op.other", {
+    const done = !record.result || record.result === "ok";
+    const base = `op.${record.method}`;
+    const key = done ? base : `${base}.tried`;
+    const fallback = done ? "op.other" : "op.other.tried";
+    return t(I.has(key) ? key : fallback, {
       who,
       target: record.target || "",
       method: record.method || "",
     }).trim();
+  }
+
+  // The short label next to a record that did not end "ok"; null when it did.
+  function outcomeLabel(record) {
+    if (!record.result || record.result === "ok") return null;
+    if (record.result === "SYSEMBLE_USER_IN_CONTROL") return t("log.refused.user");
+    return t(REFUSED.has(record.result) ? "log.refused" : "log.failed");
+  }
+
+  // A refusal is not a problem to look into (often the user caused it by
+  // taking over), so it is shown in the quiet colour, not the alarm one.
+  function outcomeClass(record, failedClass) {
+    return REFUSED.has(record.result) ? "refused" : failedClass;
   }
 
   function idleLine(snap) {
@@ -506,7 +541,9 @@
     const name = view.list.name;
     const state = stateOf(view);
     const busy = Boolean(ui.pending);
-    const working = ui.pending && ui.pending.env === name;
+    // Which of this station's buttons was pressed and is still in flight;
+    // the "working" label goes on that button, not always on the primary one.
+    const inFlight = ui.pending && ui.pending.env === name ? ui.pending.action : null;
     const buttons = [];
     let cost = "";
 
@@ -516,7 +553,7 @@
         h("button", {
           class: `button${armed ? " danger" : ""}`,
           type: "button",
-          text: t(armed ? "action.down.confirm" : "action.down"),
+          text: inFlight === "down" ? t("action.working") : t(armed ? "action.down.confirm" : "action.down"),
           disabled: busy,
           onclick: () => (armed ? runStationAction(name, "down") : armStop(name)),
         }),
@@ -531,7 +568,7 @@
         h("button", {
           class: "button primary",
           type: "button",
-          text: working ? t("action.working") : t(`action.${action}`),
+          text: inFlight && inFlight !== "down" ? t("action.working") : t(`action.${action}`),
           disabled: busy,
           onclick: () => runStationAction(name, action),
         }),
@@ -623,7 +660,7 @@
             "div",
             { class: "line-row" },
             h("span", { class: "text", text: sentence(record) }),
-            record.result !== "ok" ? h("span", { class: "problem", text: t("log.failed") }) : null,
+            record.result !== "ok" ? h("span", { class: outcomeClass(record, "problem"), text: outcomeLabel(record) }) : null,
             h("span", { class: "when", text: I.relative(record.ts, now) }),
           ),
         );
@@ -748,7 +785,7 @@
               null,
               h("span", { class: "when", text: I.relative(record.ts, now) }),
               h("span", { class: "text", text: sentence(record) }),
-              failed ? h("span", { class: "failed", text: t("log.failed") }) : null,
+              failed ? h("span", { class: outcomeClass(record, "failed"), text: outcomeLabel(record) }) : null,
             ),
             facts([
               [t("log.detail.method"), record.method],
@@ -1003,12 +1040,19 @@
     }
   }
 
-  // Re-render only when something visible changed, so focus, scroll position
-  // and open details survive the 1.5 s poll.
+  // Re-render only when something visible changed, so focus, scroll position,
+  // open details and open menus survive the 1.5 s poll. What counts as a
+  // visible change is decided in logic.js.
   function render(force) {
     const now = new Date();
     const inbox = snapshot ? deriveInbox(snapshot, ui.dismissed, now) : [];
-    const signature = JSON.stringify([snapshot, ui.view, I.lang(), Math.floor(now.getTime() / 60000)]);
+    const signature = logic.redrawKey({
+      snapshot,
+      view: ui.view,
+      lang: I.lang(),
+      inboxIds: inbox.map((item) => item.id),
+      nowMs: now.getTime(),
+    });
     if (!force && signature === lastSignature) return;
     lastSignature = signature;
     renderShell(snapshot, inbox);
