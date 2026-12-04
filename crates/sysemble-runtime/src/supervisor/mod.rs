@@ -103,6 +103,9 @@ pub struct SupervisorConfig {
     /// The driver the `target.*` methods use instead of the real one (the
     /// tool run inside the workspace). Tests put a stand-in here.
     pub target_driver: Option<Arc<dyn crate::target::TargetDriver>>,
+    /// What reads text off a frame instead of the host's helper. Tests put
+    /// a stand-in here.
+    pub recognizer: Option<Arc<dyn crate::target::recognize::Recognizer>>,
 }
 
 impl SupervisorConfig {
@@ -140,11 +143,20 @@ impl SupervisorConfig {
             fail_checkpoint_meta: false,
             fail_restore_clone: false,
             target_driver: None,
+            recognizer: None,
         }
     }
 
     pub fn with_target_driver(mut self, driver: Arc<dyn crate::target::TargetDriver>) -> Self {
         self.target_driver = Some(driver);
+        self
+    }
+
+    pub fn with_recognizer(
+        mut self,
+        recognizer: Arc<dyn crate::target::recognize::Recognizer>,
+    ) -> Self {
+        self.recognizer = Some(recognizer);
         self
     }
 
@@ -296,6 +308,8 @@ pub struct Supervisor {
     /// started: `target.*` calls come often, and checking it again each time
     /// would cost two more round trips into the workspace per call.
     target_tool_ready: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Per workspace, the text read off the frame of its target seen last.
+    target_readings: std::sync::Mutex<BTreeMap<String, Arc<crate::target::screen::LastReading>>>,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -374,6 +388,7 @@ impl Supervisor {
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            target_readings: std::sync::Mutex::new(BTreeMap::new()),
             config,
         }))
     }

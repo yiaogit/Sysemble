@@ -72,6 +72,9 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "target.status" => target_status(data),
         "target.down" => kv(&[("was", text(data, "was")), ("kept", boolean(data, "kept"))]),
         "target.serial" => target_serial(data),
+        "target.ui" => target_ui(data),
+        "target.wait" => target_wait(data),
+        "target.input" => target_input(data),
         "env.finish" => finish(data),
         "job.list" => job_list(data),
         "job.status" => job_status(data),
@@ -450,6 +453,90 @@ fn target_status(data: &Value) -> Vec<String> {
 }
 
 /// The serial text as it is, then one line saying where to continue from.
+fn target_ui(data: &Value) -> Vec<String> {
+    let frame = data.get("frame").unwrap_or(&Value::Null);
+    let digest = text(frame, "digest");
+    let short: String = digest.chars().take(12).collect();
+    let mut lines = vec![format!(
+        "{} ({}) {}x{} frame {} {}",
+        text(data, "mode"),
+        text(data, "source"),
+        text(frame, "width"),
+        text(frame, "height"),
+        short,
+        text(frame, "taken_at")
+    )];
+    let graphics = text(data, "mode") == "graphics";
+    let empty = Vec::new();
+    let ui_lines = data
+        .get("lines")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    if graphics {
+        for line in ui_lines {
+            lines.push(format!(
+                "[{}] {} {}",
+                text(line, "id"),
+                if line.get("cell").is_some_and(|cell| !cell.is_null()) {
+                    text(line, "cell")
+                } else {
+                    "-".to_string()
+                },
+                text(line, "text")
+            ));
+        }
+        let omitted = data
+            .get("omitted_lines")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if omitted > 0 {
+            lines.push(format!("({omitted} more line(s) not shown)"));
+        }
+        if let Some(note) = data
+            .get("note")
+            .and_then(Value::as_str)
+            .filter(|note| !note.is_empty())
+        {
+            lines.push(format!("note: {note}"));
+        }
+    } else {
+        let mut texts: Vec<String> = ui_lines.iter().map(|line| text(line, "text")).collect();
+        while texts.last().is_some_and(|line| line.trim().is_empty()) {
+            texts.pop();
+        }
+        lines.extend(texts);
+    }
+    lines
+}
+
+fn target_wait(data: &Value) -> Vec<String> {
+    let waited_ms = data.get("waited_ms").and_then(Value::as_u64).unwrap_or(0);
+    let line = data
+        .get("line")
+        .and_then(Value::as_str)
+        .or_else(|| data.get("stage").and_then(Value::as_str))
+        .unwrap_or("");
+    let mut text = format!(
+        "found on {} after {:.1} s: {line}",
+        text(data, "source"),
+        waited_ms as f64 / 1000.0
+    );
+    if let Some(digest) = data.get("frame_digest").and_then(Value::as_str) {
+        let short: String = digest.chars().take(12).collect();
+        text.push_str(&format!(" (frame {short})"));
+    }
+    vec![text]
+}
+
+fn target_input(data: &Value) -> Vec<String> {
+    let sent = number(data, "sent");
+    if text(data, "to") == "serial" {
+        vec![format!("sent {sent} byte(s) to the serial port")]
+    } else {
+        vec![format!("sent {sent} key press(es) to the keyboard")]
+    }
+}
+
 fn target_serial(data: &Value) -> Vec<String> {
     let Some(text) = data.get("text").and_then(Value::as_str) else {
         return fallback(data);

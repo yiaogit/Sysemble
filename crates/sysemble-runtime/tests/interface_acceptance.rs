@@ -289,6 +289,8 @@ fn a_tool_that_is_running_can_still_be_replaced() {
         eprintln!("note: this kernel lets a running program be opened for writing");
     }
     // Replacing it always works.
+    use std::os::unix::fs::MetadataExt;
+    let file_before = fs::metadata(&tool).unwrap().ino();
     let source = dir.join("fresh");
     fs::copy("/bin/true", &source).unwrap();
     let fragment = sysemble_runtime::exec::ssh::replace_tool_fragment(
@@ -308,6 +310,10 @@ fn a_tool_that_is_running_can_still_be_replaced() {
         0o700
     );
     assert!(!dir.join("tool.new").exists());
+    // It is another file under the same name, not the old file with new
+    // bytes in it. This tells replacing from writing onto the file on any
+    // kernel, also one that would have allowed the writing.
+    assert_ne!(fs::metadata(&tool).unwrap().ino(), file_before);
     // And the one that was running is still running.
     assert!(running.try_wait().unwrap().is_none());
 

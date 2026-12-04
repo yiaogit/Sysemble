@@ -82,6 +82,10 @@ fn select_handler(name: &'static str) -> Handler {
         "target.status" => handle_target_status,
         "target.down" => handle_target_down,
         "target.serial" => handle_target_serial,
+        "target.ui" => handle_target_ui,
+        "target.frame" => handle_target_frame,
+        "target.input" => handle_target_input,
+        "target.wait" => handle_target_wait,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
         "env.reset" => handle_env_reset,
@@ -239,6 +243,26 @@ fn handle_target_down(context: &mut RequestContext<'_>) -> Result<Value, ApiErro
 fn handle_target_serial(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetSerialParams = context.parse_params()?;
     encode(supervisor(context)?.target_serial(&params, &context.client.session)?)
+}
+
+fn handle_target_ui(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetQueryParams = context.parse_params()?;
+    encode(supervisor(context)?.target_ui(&params, &context.client.session)?)
+}
+
+fn handle_target_frame(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetFrameParams = context.parse_params()?;
+    encode(supervisor(context)?.target_frame(&params, &context.client.session)?)
+}
+
+fn handle_target_input(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetInputParams = context.parse_params()?;
+    encode(supervisor(context)?.target_input(&params, &context.client.session, &context.events)?)
+}
+
+fn handle_target_wait(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetWaitParams = context.parse_params()?;
+    encode(supervisor(context)?.target_wait(&params, &context.client.session, &context.events)?)
 }
 
 fn handle_env_diff(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {

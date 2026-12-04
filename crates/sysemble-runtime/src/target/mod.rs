@@ -17,14 +17,23 @@
 //! * [`guest`] — the real driver: the tool run inside the virtual machine.
 //! * [`fake`] — a stand-in driver that keeps one target in memory, for tests.
 
+pub mod cp437;
 pub mod driver;
 pub mod exchange;
 pub mod fake;
+pub mod frames;
 pub mod guest;
+pub mod input;
+pub mod keys;
 pub mod launch;
+pub mod look;
+pub mod picture;
+pub mod recognize;
+pub mod screen;
 pub mod service;
 pub mod store;
 pub mod text;
+pub mod wait;
 pub mod wire;
 
 pub use driver::{

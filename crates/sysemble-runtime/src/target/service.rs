@@ -122,7 +122,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The answer for the driver errors that mean the same for every method.
-fn common(error: DriverError) -> ApiError {
+pub(super) fn common(error: DriverError) -> ApiError {
     match error.kind {
         DriverErrorKind::Busy => ApiError::new(
             ErrorCode::SysembleBusy,
@@ -144,7 +144,7 @@ fn common(error: DriverError) -> ApiError {
 }
 
 impl Target<'_> {
-    fn no_target(&self) -> ApiError {
+    pub(super) fn no_target(&self) -> ApiError {
         ApiError::new(
             ErrorCode::SysembleNotFound,
             format!("workspace `{}` has no target", self.name),
@@ -169,7 +169,7 @@ impl Target<'_> {
         ))
     }
 
-    fn record(&self) -> Result<Option<TargetRecord>, ApiError> {
+    pub(super) fn record(&self) -> Result<Option<TargetRecord>, ApiError> {
         self.store.load().map_err(|error| {
             ApiError::internal(format!(
                 "the record of the target of `{}` cannot be read: {error}",
@@ -182,7 +182,7 @@ impl Target<'_> {
         })
     }
 
-    fn save(&self, record: &TargetRecord) -> Result<(), ApiError> {
+    pub(super) fn save(&self, record: &TargetRecord) -> Result<(), ApiError> {
         self.store.save(record).map_err(|error| {
             ApiError::internal(format!(
                 "the record of the target cannot be written: {error}"
@@ -190,14 +190,14 @@ impl Target<'_> {
         })
     }
 
-    fn forget(&self) {
+    pub(super) fn forget(&self) {
         let _ = self.store.remove();
     }
 
     /// The record together with what the driver says right now. `None` when
     /// there is no target — also when the record named one the driver no
     /// longer has, in which case the record is gone afterwards.
-    fn present(&self) -> Result<Option<(TargetRecord, PresentStatus)>, ApiError> {
+    pub(super) fn present(&self) -> Result<Option<(TargetRecord, PresentStatus)>, ApiError> {
         let Some(mut record) = self.record()? else {
             return Ok(None);
         };
@@ -221,6 +221,8 @@ impl Target<'_> {
             record.boot = status.boot;
             record.stages.clear();
             record.last_frame = None;
+            // The frames kept on the host were of the boot before.
+            let _ = self.frames().clear();
             record.serial = SerialCursor {
                 boot: status.boot,
                 ..SerialCursor::default()
@@ -366,6 +368,8 @@ impl Target<'_> {
         record.stopped_at = None;
         record.stages.clear();
         record.last_frame = None;
+        // The frames kept on the host were of the boot before.
+        let _ = self.frames().clear();
         record.serial = SerialCursor {
             boot: report.boot,
             ..SerialCursor::default()
@@ -375,11 +379,51 @@ impl Target<'_> {
         Ok(Self::up_result(&record, false))
     }
 
+    /// Whether the frame the record remembers is too old to tell the mode
+    /// of the screen by. The frame's time is the workspace's clock; one
+    /// that cannot be compared with the host's counts as old.
+    fn last_look_is_old(&self, record: &TargetRecord) -> bool {
+        const FRESH_MS: i64 = 5_000;
+        let Some(taken) = record
+            .last_frame
+            .as_ref()
+            .and_then(|frame| crate::oplog::parse_timestamp(&frame.taken_at))
+        else {
+            return true;
+        };
+        let Some(now) = crate::oplog::parse_timestamp(&crate::oplog::now_timestamp()) else {
+            return true;
+        };
+        !(0..=FRESH_MS).contains(&(now - taken))
+    }
+
     /// `target.status`.
     pub fn status(&self) -> Result<TargetStatusResult, ApiError> {
-        let Some((record, status)) = self.present()? else {
+        let Some((mut record, mut status)) = self.present()? else {
             return Err(self.no_target());
         };
+        // The mode is judged on a frame. One that is older than a few
+        // seconds (or none yet) says little about the screen now, so the
+        // screen is looked at; when no picture can be had, what is recorded
+        // stands.
+        if record.display && status.running && self.last_look_is_old(&record) {
+            let gone_or_stopped = matches!(
+                self.try_look(&mut record),
+                Err(error) if matches!(
+                    error.code,
+                    ErrorCode::SysembleNotFound | ErrorCode::SysembleTargetExited
+                )
+            );
+            if gone_or_stopped {
+                // It stopped, or went, between the two questions. What was
+                // learnt a moment ago is no longer so: ask again and answer
+                // from that, never "running" from before.
+                let Some(now) = self.present()? else {
+                    return Err(self.no_target());
+                };
+                (record, status) = now;
+            }
+        }
         Ok(TargetStatusResult {
             state: record.state,
             exit_code: record.exit_code,
@@ -457,7 +501,7 @@ impl Target<'_> {
     }
 
     /// Fetch whatever serial output the driver has that the host does not.
-    fn fetch_serial(&self, record: &mut TargetRecord) -> Result<(), ApiError> {
+    pub(super) fn fetch_serial(&self, record: &mut TargetRecord) -> Result<(), ApiError> {
         for _ in 0..SERIAL_FETCH_ROUNDS {
             if record.serial.boot != record.boot {
                 record.serial = SerialCursor {
@@ -480,6 +524,8 @@ impl Target<'_> {
                 record.boot = chunk.boot;
                 record.stages.clear();
                 record.last_frame = None;
+                // The frames kept on the host were of the boot before.
+                let _ = self.frames().clear();
                 record.serial = SerialCursor {
                     boot: chunk.boot,
                     ..SerialCursor::default()

@@ -3245,3 +3245,251 @@ fn skill_guide_only_mentions_commands_that_exist() {
         assert!(!text.contains(stale), "stale guide command {stale}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// M2-2: target screen commands
+// ---------------------------------------------------------------------------
+
+fn frame_result(png: &[u8]) -> Value {
+    json!({
+        "png_base64": sysemble_api::base64_encode(png),
+        "frame": {
+            "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "width": 720,
+            "height": 400,
+            "taken_at": "2026-12-04T12:00:00Z"
+        },
+        "region": {"x": 10, "y": 20, "width": 100, "height": 50},
+        "scale": 2,
+        "width": 200,
+        "height": 100
+    })
+}
+
+#[test]
+fn target_frame_writes_the_png_and_keeps_out_off_the_wire() {
+    let home = TempHome::new("target-frame");
+    let out = home.join("frame.png");
+    let out_text = out.to_string_lossy().into_owned();
+    let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+    let served_png = png.clone();
+    let server = common::FakeServer::start(home.path(), move |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(stream, &result_frame(&id, &frame_result(&served_png)));
+    });
+    let output = run(
+        home.path(),
+        &["target", "frame", "dev", "--out", &out_text, "--json"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let value = one_json_object(&output);
+    assert_eq!(value["ok"], true, "{value}");
+    assert!(value["data"].get("png_base64").is_none(), "{value}");
+    assert_eq!(value["data"]["out"], out_text);
+    assert_eq!(value["data"]["bytes"], png.len());
+    assert_eq!(value["data"]["width"], 200);
+    assert_eq!(std::fs::read(&out).unwrap(), png);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["method"], "target.frame");
+    assert!(
+        requests[0]["params"].get("out").is_none(),
+        "{}",
+        requests[0]
+    );
+    assert_eq!(requests[0]["params"]["env"], "dev");
+}
+
+#[test]
+fn target_frame_text_line_replaces_files_and_rejects_missing_parent() {
+    let home = TempHome::new("target-frame-files");
+    let out = home.join("frame.png");
+    let out_text = out.to_string_lossy().into_owned();
+    std::fs::write(&out, b"old").unwrap();
+    let png = vec![9, 8, 7];
+    let served_png = png.clone();
+    let _server = common::FakeServer::start(home.path(), move |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(stream, &result_frame(&id, &frame_result(&served_png)));
+    });
+    let output = run(
+        home.path(),
+        &["target", "frame", "dev", "--out", &out_text],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "wrote {out_text}: 200x100 PNG, 3 bytes (frame 0123456789ab, region 10,20,100,50, scale 2)\n"
+        )
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), png);
+
+    let missing = home.join("no-such-dir/frame.png");
+    let missing_text = missing.to_string_lossy().into_owned();
+    let output = run(
+        home.path(),
+        &["target", "frame", "dev", "--out", &missing_text],
+        &[],
+    );
+    assert_ne!(exit_code(&output), 0);
+    let message = stderr(&output);
+    assert!(message.contains("parent directory"), "{message}");
+    assert!(!missing.exists());
+    let leftovers: Vec<_> = std::fs::read_dir(home.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn target_frame_requires_out_and_help_documents_it() {
+    let home = TempHome::new("target-frame-out-required");
+    let output = run(home.path(), &["target", "frame", "dev"], &[]);
+    assert_eq!(exit_code(&output), 64, "{}", stderr(&output));
+    assert!(stderr(&output).contains("--out"), "{}", stderr(&output));
+    let help = run(home.path(), &["target", "frame", "--help"], &[]);
+    assert_eq!(exit_code(&help), 0);
+    assert!(stdout(&help).contains("--out"), "{}", stdout(&help));
+}
+
+#[test]
+fn target_input_unescapes_type_but_not_keys() {
+    let home = TempHome::new("target-input-escape");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &result_frame(&id, &json!({"sent": 1, "to": "keyboard"})),
+        );
+    });
+    for (raw, expected) in [
+        ("a\\nb", "a\nb"),
+        ("a\\\\nb", "a\\nb"),
+        ("\\t", "\t"),
+        ("\\r", "\r"),
+        ("\\x41", "\\x41"),
+        ("tail\\", "tail\\"),
+        ("", ""),
+    ] {
+        let output = run(home.path(), &["target", "input", "dev", "--type", raw], &[]);
+        assert_eq!(exit_code(&output), 0, "{raw:?}: {}", stderr(&output));
+        let requests = server.requests();
+        let request = requests.last().expect("request");
+        assert_eq!(request["params"]["text"], expected, "raw {raw:?}");
+    }
+    let output = run(
+        home.path(),
+        &["target", "input", "dev", "--key", "enter"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let requests = server.requests();
+    let request = requests.last().expect("request");
+    assert_eq!(request["params"]["keys"], json!(["enter"]));
+    assert!(request["params"].get("text").is_none());
+}
+
+#[test]
+fn target_ui_text_and_graphics_output() {
+    let home = TempHome::new("target-ui-output");
+    let _server = common::FakeServer::start(home.path(), |index, request, stream| {
+        let id = request_id(request).to_string();
+        let result = if index == 0 {
+            json!({
+                "mode": "text", "source": "serial",
+                "lines": [
+                    {"id": 1, "text": "one", "cell": null},
+                    {"id": 2, "text": "", "cell": null},
+                    {"id": 3, "text": "", "cell": null}
+                ],
+                "omitted_lines": 0,
+                "frame": {"digest": "0123456789abcdef", "width": 720, "height": 400, "taken_at": "T"},
+                "note": null
+            })
+        } else {
+            json!({
+                "mode": "graphics", "source": "ocr",
+                "lines": [{"id": 7, "text": "hello", "cell": "top_left"}],
+                "omitted_lines": 2,
+                "frame": {"digest": "fedcba9876543210", "width": 800, "height": 600, "taken_at": "T"},
+                "note": "approximate"
+            })
+        };
+        send_frame(stream, &result_frame(&id, &result));
+    });
+    let output = run(home.path(), &["target", "ui", "dev"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "text (serial) 720x400 frame 0123456789ab T\none\n"
+    );
+    let output = run(home.path(), &["target", "ui", "dev"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "graphics (ocr) 800x600 frame fedcba987654 T\n[7] top_left hello\n(2 more line(s) not shown)\nnote: approximate\n"
+    );
+}
+
+#[test]
+fn target_wait_and_input_human_output() {
+    let home = TempHome::new("target-wait-input-output");
+    let _server = common::FakeServer::start(home.path(), |index, request, stream| {
+        let id = request_id(request).to_string();
+        let result = if index == 0 {
+            json!({"source": "textbuf", "line": "login:", "frame_digest": "0123456789abcdef", "stage": null, "waited_ms": 1234})
+        } else if index == 1 {
+            json!({"sent": 3, "to": "serial"})
+        } else {
+            json!({"sent": 1, "to": "keyboard"})
+        };
+        send_frame(stream, &result_frame(&id, &result));
+    });
+    let output = run(
+        home.path(),
+        &["target", "wait", "dev", "--text", "login:"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "found on textbuf after 1.2 s: login: (frame 0123456789ab)\n"
+    );
+    let output = run(
+        home.path(),
+        &["target", "input", "dev", "--type", "x", "--to", "serial"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(stdout(&output), "sent 3 byte(s) to the serial port\n");
+    let output = run(home.path(), &["target", "input", "dev", "--type", "x"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(stdout(&output), "sent 1 key press(es) to the keyboard\n");
+}
+
+#[test]
+fn target_errors_keep_multiline_messages() {
+    let home = TempHome::new("target-multiline-error");
+    let _server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &common::error_frame(
+                &id,
+                "SYSEMBLE_TIMEOUT",
+                "serial tail:\nline one\nline two",
+                None,
+            ),
+        );
+    });
+    let output = run(home.path(), &["target", "wait", "dev", "--text", "x"], &[]);
+    assert_eq!(exit_code(&output), 70, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("line one"), "{message}");
+    assert!(message.contains("line two"), "{message}");
+}

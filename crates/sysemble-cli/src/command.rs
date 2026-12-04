@@ -177,13 +177,27 @@ pub fn parse(args: &[String]) -> Result<Invocation, ParseFailure> {
             });
         }
 
-        let params = registry_cli::parse_arguments(spec, &method_tokens)
+        let out = if spec.name == "target.frame" {
+            let mut tokens = std::mem::take(&mut method_tokens);
+            let result = extract_frame_out(&mut tokens);
+            method_tokens = tokens;
+            Some(result.map_err(|error| ParseFailure::Invalid { error, json })?)
+        } else {
+            None
+        };
+        let mut params = registry_cli::parse_arguments(spec, &method_tokens)
             .map_err(|error| ParseFailure::Invalid { error, json })?;
+        if spec.name == "target.input" {
+            if let Some(text) = params.get("text").and_then(Value::as_str) {
+                params["text"] = Value::String(unescape_type(text));
+            }
+        }
         return Ok(Invocation::Method(MethodInvocation {
             spec,
             params,
             json,
             wait,
+            out,
         }));
     }
 
@@ -210,6 +224,77 @@ pub fn parse(args: &[String]) -> Result<Invocation, ParseFailure> {
         }),
         other => Err(ParseFailure::Usage(format!("unknown command `{other}`"))),
     }
+}
+
+/// Pull the command-line-only `--out` out of a `target.frame` argument list.
+/// The registry deliberately does not know this field: the runtime's params
+/// have no `out`.
+fn extract_frame_out(tokens: &mut Vec<String>) -> Result<String, CliError> {
+    let mut out: Option<String> = None;
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index].clone();
+        let (value, remove_end) = if token == "--out" {
+            let value_index = index + 1;
+            let Some(value) = tokens.get(value_index) else {
+                return Err(CliError::invalid("`--out` requires a file path").with_next(
+                    "sysemble target frame <N> --out <path> [--region <x,y,w,h>] [--scale <1-4>]",
+                ));
+            };
+            if value.starts_with("--") {
+                return Err(CliError::invalid("`--out` requires a file path").with_next(
+                    "sysemble target frame <N> --out <path> [--region <x,y,w,h>] [--scale <1-4>]",
+                ));
+            }
+            (value.clone(), value_index)
+        } else if let Some(value) = token.strip_prefix("--out=") {
+            (value.to_string(), index)
+        } else {
+            index += 1;
+            continue;
+        };
+        if out.is_some() {
+            return Err(CliError::invalid("`--out` may be given at most once"));
+        }
+        if value.is_empty() {
+            return Err(CliError::invalid("`--out` requires a non-empty file path"));
+        }
+        out = Some(value);
+        // Remove the option (and its separate value, when present) so the
+        // registry parser never sees this command-line-only argument.
+        tokens.drain(index..=remove_end);
+        index = index.min(tokens.len());
+    }
+    out.ok_or_else(|| {
+        CliError::invalid("`sysemble target frame` requires `--out <path>`").with_next(
+            "sysemble target frame <N> --out <path> [--region <x,y,w,h>] [--scale <1-4>]",
+        )
+    })
+}
+
+/// Decode the escapes documented for `target.input --type`. Unknown escapes
+/// and a trailing backslash are preserved verbatim.
+fn unescape_type(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            output.push(character);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => output.push('\n'),
+            Some('r') => output.push('\r'),
+            Some('t') => output.push('\t'),
+            Some('\\') => output.push('\\'),
+            Some(other) => {
+                output.push('\\');
+                output.push(other);
+            }
+            None => output.push('\\'),
+        }
+    }
+    output
 }
 
 fn reject_wait(wait: Wait, command: &str, json: bool) -> Result<(), ParseFailure> {
@@ -286,6 +371,14 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         Ok(data) => data,
         Err(error) => return report_error(&error, invocation.json),
     };
+
+    if spec.name == "target.frame" {
+        return output_frame(
+            data,
+            invocation.out.as_deref().unwrap_or_default(),
+            invocation.json,
+        );
+    }
 
     if invocation.wait != Wait::None {
         let Some(job) = data.get("job").and_then(Value::as_str).map(str::to_string) else {
@@ -414,6 +507,112 @@ fn text_job(data: &Value) -> &str {
 
 fn exit_status(code: i64) -> u8 {
     (code as u32 & 0xff) as u8
+}
+
+/// Write a `target.frame` result's PNG to the command-line-only `--out` path
+/// and render the frame-specific text/JSON result.
+fn output_frame(data: Value, out: &str, json: bool) -> u8 {
+    let Some(object) = data.as_object() else {
+        return report_error(
+            &CliError::internal("target.frame returned a non-object result"),
+            json,
+        );
+    };
+    let encoded = object
+        .get("png_base64")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let bytes = match sysemble_api::base64_decode(&encoded) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return report_error(
+                &CliError::internal(format!("target.frame returned invalid PNG data: {error}")),
+                json,
+            )
+        }
+    };
+    if let Err(error) = write_frame_file(out, &bytes) {
+        return report_error(&error, json);
+    }
+    let width = object.get("width").and_then(Value::as_u64).unwrap_or(0);
+    let height = object.get("height").and_then(Value::as_u64).unwrap_or(0);
+    let scale = object.get("scale").and_then(Value::as_u64).unwrap_or(1);
+    let digest = object
+        .get("frame")
+        .and_then(|frame| frame.get("digest"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let short: String = digest.chars().take(12).collect();
+    let region = object.get("region").cloned().unwrap_or(Value::Null);
+    let region_text = format!(
+        "{},{},{},{}",
+        region.get("x").and_then(Value::as_u64).unwrap_or(0),
+        region.get("y").and_then(Value::as_u64).unwrap_or(0),
+        region.get("width").and_then(Value::as_u64).unwrap_or(0),
+        region.get("height").and_then(Value::as_u64).unwrap_or(0)
+    );
+    let mut result = object.clone();
+    result.remove("png_base64");
+    result.insert("out".to_string(), Value::String(out.to_string()));
+    result.insert("bytes".to_string(), Value::from(bytes.len()));
+    let result = Value::Object(result);
+    if json {
+        print_success(&result, true, "target.frame", Wait::None, false);
+    } else {
+        println!(
+            "wrote {out}: {width}x{height} PNG, {} bytes (frame {short}, region {region_text}, scale {scale})",
+            bytes.len()
+        );
+    }
+    0
+}
+
+/// Write through a uniquely named temporary file in the destination directory,
+/// then rename it over the destination. The parent directory must already
+/// exist; no directory is created here.
+fn write_frame_file(out: &str, bytes: &[u8]) -> Result<(), CliError> {
+    use std::io::Write as _;
+    let path = std::path::Path::new(out);
+    let Some(name) = path.file_name() else {
+        return Err(CliError::invalid(format!(
+            "`--out` must name a file, got `{out}`"
+        )));
+    };
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    if !parent.is_dir() {
+        return Err(CliError::internal(format!(
+            "cannot write `{out}`: parent directory `{}` does not exist",
+            parent.display()
+        )));
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = parent.join(format!(
+        ".{}.tmp-{}-{serial}",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let write = || -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.flush()?;
+        std::fs::rename(&temporary, path)?;
+        Ok(())
+    };
+    match write() {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(CliError::internal(format!("cannot write `{out}`: {error}")))
+        }
+    }
 }
 
 fn print_success(data: &Value, json: bool, method: &str, wait: Wait, long_running: bool) {
@@ -687,15 +886,20 @@ mod tests {
             let Some(path) = spec.cli else {
                 continue;
             };
-            let mut tokens: Vec<String> = path.split(' ').map(str::to_string).collect();
-            // Methods with required arguments need a complete sample line.
-            tokens.extend(registry_cli::sample_arguments(spec, &script_path));
-            let invocation =
-                parse(&tokens).unwrap_or_else(|_| panic!("{} did not parse", spec.name));
-            match invocation {
-                Invocation::Method(found) => assert_eq!(found.spec.name, spec.name),
-                Invocation::Doctor { .. } if spec.name == "doctor" => {}
-                _ => panic!("{} did not resolve to a method", spec.name),
+            for sample in registry_cli::sample_argument_variants(spec, &script_path) {
+                let mut tokens: Vec<String> = path.split(' ').map(str::to_string).collect();
+                tokens.extend(sample);
+                if spec.name == "target.frame" {
+                    tokens.push("--out".to_string());
+                    tokens.push(format!("{script_path}.png"));
+                }
+                let invocation =
+                    parse(&tokens).unwrap_or_else(|_| panic!("{} did not parse", spec.name));
+                match invocation {
+                    Invocation::Method(found) => assert_eq!(found.spec.name, spec.name),
+                    Invocation::Doctor { .. } if spec.name == "doctor" => {}
+                    _ => panic!("{} did not resolve to a method", spec.name),
+                }
             }
         }
         let _ = std::fs::remove_file(script);

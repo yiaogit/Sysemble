@@ -38,6 +38,8 @@ struct State {
     machine: Option<Machine>,
     fail_next_start: Option<DriverError>,
     fail_next_down: Option<DriverError>,
+    /// How many more bytes the serial port takes before it stalls.
+    serial_room: Option<usize>,
     busy: bool,
     calls: Vec<String>,
     keys: Vec<Vec<String>>,
@@ -159,6 +161,12 @@ impl FakeTarget {
     }
 
     /// The next `down` fails this way and stops nothing.
+    /// From now on the target takes only `bytes` more bytes from its
+    /// serial port; a write of more times out, saying how many were taken.
+    pub fn stall_serial_after(&self, bytes: usize) {
+        self.lock().serial_room = Some(bytes);
+    }
+
     pub fn fail_next_down(&self, error: DriverError) {
         self.lock().fail_next_down = Some(error);
     }
@@ -497,6 +505,20 @@ impl TargetDriver for FakeTarget {
         let machine = named(&mut state, instance).ok_or_else(not_found)?;
         if !machine.running {
             return Err(not_running());
+        }
+        if let Some(room) = state.serial_room {
+            let taken = room.min(bytes.len());
+            state.serial_room = Some(room - taken);
+            state.serial_in.extend_from_slice(&bytes[..taken]);
+            if taken < bytes.len() {
+                let mut error = DriverError::new(
+                    DriverErrorKind::Timeout,
+                    "the target did not take the bytes in time",
+                );
+                error.sent = Some(taken as u32);
+                return Err(error);
+            }
+            return Ok(taken as u64);
         }
         state.serial_in.extend_from_slice(bytes);
         Ok(bytes.len() as u64)

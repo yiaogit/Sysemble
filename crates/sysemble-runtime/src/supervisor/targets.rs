@@ -12,19 +12,32 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sysemble_api::{
-    ApiError, ErrorCode, TargetDownParams, TargetDownResult, TargetQueryParams, TargetSerialParams,
-    TargetSerialResult, TargetStatusResult, TargetUpParams, TargetUpResult,
+    ApiError, ErrorCode, InputSink, TargetDownParams, TargetDownResult, TargetFrameParams,
+    TargetFrameResult, TargetInputParams, TargetInputResult, TargetQueryParams, TargetSerialParams,
+    TargetSerialResult, TargetStatusResult, TargetUiResult, TargetUpParams, TargetUpResult,
+    TargetWaitParams, TargetWaitResult,
 };
 
 use super::{checkpoint, Supervisor};
 use crate::exec::{CapturedOutput, ExecError, ExecRequest, Executor, WorkspaceAccess};
 use crate::nodes::repo::{open_root, read_small};
+use crate::server::event::EventSink;
 use crate::target::exchange::Exchange;
 use crate::target::guest::{GuestDriver, ToolRunner, EXCHANGE_NAME, GUEST_EXCHANGE_DIR};
 use crate::target::launch::in_workspace;
+use crate::target::recognize::{HelperRecognizer, Recognizer};
+use crate::target::screen::LastReading;
 use crate::target::service::{Target, DEFINITION_MAX_BYTES};
 use crate::target::store::TargetStore;
+use crate::target::wait::{
+    timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState, DEFAULT_TEXT_TIMEOUT_S,
+};
 use crate::target::TargetDriver;
+
+/// How long a `target.*` call waits for another one in the same workspace to
+/// finish before it answers "busy". A wait holds the workspace for one short
+/// round at a time, so whoever comes in between is served within moments.
+const TARGET_CALL_WAIT: Duration = Duration::from_secs(5);
 
 /// Runs the delivered tool in a workspace through the executor.
 struct ExecutorRunner {
@@ -130,6 +143,30 @@ impl ToolRunner for ExecutorRunner {
     }
 }
 
+/// Put `name` among the workspaces with a call in progress, waiting up to
+/// `patience` for a call that is in progress there to end. `false`: it did
+/// not end in time, and nothing was claimed.
+fn claim_within(
+    calls: &std::sync::Mutex<std::collections::BTreeSet<String>>,
+    name: &str,
+    patience: Duration,
+) -> bool {
+    let started = std::time::Instant::now();
+    loop {
+        let claimed = calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(name.to_string());
+        if claimed {
+            return true;
+        }
+        if started.elapsed() >= patience {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Marks a workspace as having a `target.*` call in progress.
 struct TargetCall<'a> {
     supervisor: &'a Supervisor,
@@ -163,24 +200,48 @@ impl Supervisor {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(name);
+        self.target_readings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(name);
     }
 
     fn begin_target_call(&self, name: &str) -> Result<TargetCall<'_>, ApiError> {
-        let mut calls = self
-            .target_calls
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !calls.insert(name.to_string()) {
-            return Err(ApiError::new(
+        if claim_within(&self.target_calls, name, TARGET_CALL_WAIT) {
+            Ok(TargetCall {
+                supervisor: self,
+                name: name.to_string(),
+            })
+        } else {
+            Err(ApiError::new(
                 ErrorCode::SysembleBusy,
                 format!("another target operation is in progress in workspace `{name}`"),
             )
-            .with_next("retry in a moment"));
+            .with_next("retry in a moment"))
         }
-        Ok(TargetCall {
-            supervisor: self,
-            name: name.to_string(),
-        })
+    }
+
+    /// What reads text off frames on this host: the helper's `recognize`,
+    /// where there is a helper.
+    fn recognizer(&self) -> Arc<dyn Recognizer> {
+        if let Some(recognizer) = &self.config.recognizer {
+            return Arc::clone(recognizer);
+        }
+        let helper = &self.config.helper_program;
+        Arc::new(HelperRecognizer::new(
+            (cfg!(target_os = "macos") && helper.is_file()).then(|| helper.clone()),
+        ))
+    }
+
+    /// The remembered reading of the last frame of the target of `name`.
+    fn reading_of(&self, name: &str) -> Arc<LastReading> {
+        Arc::clone(
+            self.target_readings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .entry(name.to_string())
+                .or_default(),
+        )
     }
 
     fn target_driver(
@@ -337,6 +398,110 @@ impl Supervisor {
             "target.serial",
             |target, _| target.serial(params.since, params.tail),
         )
+    }
+
+    pub fn target_ui(
+        &self,
+        params: &TargetQueryParams,
+        session: &str,
+    ) -> Result<TargetUiResult, ApiError> {
+        let recognizer = self.recognizer();
+        self.with_target(params.env.as_deref(), session, "target.ui", |target, _| {
+            target.ui(recognizer.as_ref(), &self.reading_of(target.name))
+        })
+    }
+
+    pub fn target_frame(
+        &self,
+        params: &TargetFrameParams,
+        session: &str,
+    ) -> Result<TargetFrameResult, ApiError> {
+        self.with_target(
+            params.env.as_deref(),
+            session,
+            "target.frame",
+            |target, _| target.frame(params.region.as_deref(), params.scale),
+        )
+    }
+
+    /// `target.input`. Typing a long text takes minutes; the workspace is
+    /// held for all of it, and nothing more is sent once the caller is gone.
+    pub fn target_input(
+        &self,
+        params: &TargetInputParams,
+        session: &str,
+        events: &EventSink,
+    ) -> Result<TargetInputResult, ApiError> {
+        self.with_target(
+            params.env.as_deref(),
+            session,
+            "target.input",
+            |target, _| {
+                target.input(
+                    params.text.as_deref(),
+                    &params.keys,
+                    params.to.unwrap_or(InputSink::Keyboard),
+                    &|| !events.is_closed(),
+                )
+            },
+        )
+    }
+
+    /// `target.wait`. The workspace is held for one round at a time, not for
+    /// the whole wait: other `target.*` calls are served in between.
+    pub fn target_wait(
+        &self,
+        params: &TargetWaitParams,
+        session: &str,
+        events: &EventSink,
+    ) -> Result<TargetWaitResult, ApiError> {
+        let condition = Condition::from_params(
+            params.serial.as_deref(),
+            params.text.as_deref(),
+            params.stage,
+        )?;
+        let limit = Duration::from_secs(params.timeout_s.unwrap_or(DEFAULT_TEXT_TIMEOUT_S));
+        let recognizer = self.recognizer();
+        let env = params.env.as_deref();
+        self.with_target(env, session, "target.wait", |target, _| {
+            target.wait_begin(&condition)
+        })?;
+        let state = std::cell::RefCell::new(WaitState::default());
+        let started = std::time::Instant::now();
+        wait_loop(
+            condition.interval(),
+            limit,
+            &mut || {
+                self.with_target(env, session, "target.wait", |target, _| {
+                    target.wait_round(
+                        &condition,
+                        recognizer.as_ref(),
+                        &self.reading_of(target.name),
+                        &mut state.borrow_mut(),
+                    )
+                })
+            },
+            &mut |waited| {
+                self.with_target(env, session, "target.wait", |target, _| {
+                    Ok(target.wait_timed_out(
+                        &condition,
+                        waited,
+                        recognizer.as_ref(),
+                        &self.reading_of(target.name),
+                        &mut state.borrow_mut(),
+                    ))
+                })
+                // The time is up whether or not the scene can be had.
+                .unwrap_or_else(|error| timed_out_without_scene(&condition, waited, &error))
+            },
+            &|| !events.is_closed(),
+            &|| started.elapsed(),
+            &std::thread::sleep,
+        )
+        .map_err(|end| match end {
+            WaitEnd::Failed(error) => error,
+            WaitEnd::CallerGone => ApiError::internal("client disconnected"),
+        })
     }
 }
 
@@ -508,5 +673,33 @@ mod tests {
         assert!(scripted.run("up").is_err());
         assert_eq!(scripted.asked.borrow().len(), 1);
         assert_eq!(scripted.put_back.get(), 0);
+    }
+
+    #[test]
+    fn a_call_waits_for_the_one_before_it_and_gives_up_after_a_while() {
+        use std::collections::BTreeSet;
+        use std::sync::Mutex;
+        let calls = Arc::new(Mutex::new(BTreeSet::new()));
+        assert!(claim_within(&calls, "dev", Duration::ZERO));
+        // Another workspace is not held up.
+        assert!(claim_within(&calls, "other", Duration::ZERO));
+        // The same one is: not at once, and not after a while either.
+        let started = std::time::Instant::now();
+        assert!(!claim_within(&calls, "dev", Duration::ZERO));
+        assert!(!claim_within(&calls, "dev", Duration::from_millis(150)));
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        assert_eq!(calls.lock().unwrap().len(), 2, "a failed claim left a mark");
+        // Released in time, the waiting call gets its turn.
+        let release = {
+            let calls = Arc::clone(&calls);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                calls.lock().unwrap().remove("dev");
+            })
+        };
+        let started = std::time::Instant::now();
+        assert!(claim_within(&calls, "dev", Duration::from_secs(5)));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        release.join().unwrap();
     }
 }

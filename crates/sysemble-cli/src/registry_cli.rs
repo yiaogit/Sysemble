@@ -95,6 +95,9 @@ pub struct MethodInvocation {
     pub params: Value,
     pub json: bool,
     pub wait: Wait,
+    /// `target.frame --out`: a command-line-only destination, never sent to
+    /// the runtime.
+    pub out: Option<String>,
 }
 
 impl std::fmt::Debug for MethodInvocation {
@@ -105,6 +108,7 @@ impl std::fmt::Debug for MethodInvocation {
             .field("params", &self.params)
             .field("json", &self.json)
             .field("wait", &self.wait)
+            .field("out", &self.out)
             .finish()
     }
 }
@@ -456,6 +460,17 @@ fn integer_sample(spec: &MethodSpec, arg: &CliArg) -> String {
     minimum.to_string()
 }
 
+/// Arguments that are mutually exclusive in the registry's semantic checks.
+/// Samples must give exactly one of each group.
+#[cfg(test)]
+pub fn one_of_fields(spec: &MethodSpec) -> &'static [&'static str] {
+    match spec.name {
+        "target.wait" => &["serial", "text", "stage"],
+        "target.input" => &["text", "keys"],
+        _ => &[],
+    }
+}
+
 /// Arguments left out of a sample line because they cannot stand next to the
 /// others: `env up --from` excludes `--file` (contract L12). It has a sample
 /// line of its own in the tests.
@@ -470,9 +485,60 @@ pub fn left_out_of_samples(spec: &MethodSpec, arg: &CliArg) -> bool {
 /// argument gets a dash-leading, spaced and empty value.
 #[cfg(test)]
 pub fn sample_arguments(spec: &'static MethodSpec, script_path: &str) -> Vec<String> {
+    let mut args = sample_arguments_excluding_groups(spec, script_path);
+    if let Some(arg) = first_group_argument(spec) {
+        args.push(option_sample(spec, arg));
+    }
+    args
+}
+
+/// One valid sample line per member of each mutually exclusive group. Methods
+/// without such a group have exactly one sample.
+#[cfg(test)]
+pub fn sample_argument_variants(spec: &'static MethodSpec, script_path: &str) -> Vec<Vec<String>> {
+    let group = one_of_fields(spec);
+    if group.is_empty() {
+        return vec![sample_arguments(spec, script_path)];
+    }
+    group
+        .iter()
+        .map(|field| {
+            let mut args = sample_arguments_excluding_groups(spec, script_path);
+            let arg = spec
+                .cli_args
+                .iter()
+                .find(|arg| arg.field == *field)
+                .expect("group field exists");
+            args.push(option_sample(spec, arg));
+            args
+        })
+        .collect()
+}
+
+#[cfg(test)]
+fn first_group_argument(spec: &MethodSpec) -> Option<&CliArg> {
+    let field = one_of_fields(spec).first()?;
+    spec.cli_args.iter().find(|arg| arg.field == *field)
+}
+
+#[cfg(test)]
+fn option_sample(spec: &MethodSpec, arg: &CliArg) -> String {
+    let option = arg.option.expect("group options have an option name");
+    match arg.kind {
+        CliValueKind::Enum => format!("{option}={}", arg.choices[0]),
+        CliValueKind::Integer => format!("{option}={}", integer_sample(spec, arg)),
+        CliValueKind::Bool => option.to_string(),
+        CliValueKind::Strings if arg.field == "keys" => format!("{option}=enter"),
+        _ => format!("{option}=sample"),
+    }
+}
+
+#[cfg(test)]
+fn sample_arguments_excluding_groups(spec: &'static MethodSpec, script_path: &str) -> Vec<String> {
+    let group = one_of_fields(spec);
     let mut args = Vec::new();
     for arg in spec.cli_args {
-        if left_out_of_samples(spec, arg) {
+        if left_out_of_samples(spec, arg) || group.contains(&arg.field) {
             continue;
         }
         if let Some(option) = arg.option {
@@ -570,6 +636,9 @@ mod tests {
                     None => args.push(option.to_string()),
                 }
             }
+        }
+        if let Some(arg) = first_group_argument(spec) {
+            args.push(option_sample(spec, arg));
         }
         let positionals: Vec<&CliArg> = spec
             .cli_args
@@ -699,61 +768,119 @@ mod tests {
             if spec.cli.is_none() {
                 continue;
             }
-            let args = sample_arguments(spec, &script_path);
-            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            let params = parse(spec, &refs)
-                .unwrap_or_else(|error| panic!("{}: {error} (args {args:?})", spec.name));
-            for arg in spec.cli_args {
-                if left_out_of_samples(spec, arg) {
-                    continue;
-                }
-                let actual = params.get(arg.field);
-                assert!(
-                    actual.is_some(),
-                    "{}: `{}` did not produce params field `{}` ({params})",
-                    spec.name,
-                    args.join(" "),
-                    arg.field
-                );
-                match arg.kind {
-                    CliValueKind::Bool => assert_eq!(actual.unwrap(), true, "{}", spec.name),
-                    CliValueKind::Integer => {
-                        let expected: u64 = integer_sample(spec, arg).parse().unwrap();
-                        assert_eq!(actual.unwrap(), expected, "{}", spec.name);
+            for args in sample_argument_variants(spec, &script_path) {
+                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                let params = parse(spec, &refs)
+                    .unwrap_or_else(|error| panic!("{}: {error} (args {args:?})", spec.name));
+                let group = one_of_fields(spec);
+                let selected = group.iter().find(|field| {
+                    let option = spec
+                        .cli_args
+                        .iter()
+                        .find(|arg| arg.field == **field)
+                        .and_then(|arg| arg.option)
+                        .expect("group option");
+                    args.iter()
+                        .any(|arg| arg == option || arg.starts_with(&format!("{option}=")))
+                });
+                for arg in spec.cli_args {
+                    if left_out_of_samples(spec, arg) {
+                        continue;
                     }
-                    CliValueKind::Enum => {
-                        assert_eq!(actual.unwrap(), arg.choices[0], "{}", spec.name)
+                    if group.contains(&arg.field) {
+                        if selected == Some(&arg.field) {
+                            assert!(
+                                params.get(arg.field).is_some(),
+                                "{}: selected group field `{}` missing ({params})",
+                                spec.name,
+                                arg.field
+                            );
+                        } else {
+                            assert!(
+                                params.get(arg.field).is_none(),
+                                "{}: unselected group field `{}` present ({params})",
+                                spec.name,
+                                arg.field
+                            );
+                        }
+                        continue;
                     }
-                    CliValueKind::Map => {
-                        assert_eq!(actual.unwrap()["SAMPLE"], "value", "{}", spec.name)
-                    }
-                    CliValueKind::Strings if arg.trailing => assert_eq!(
-                        actual.unwrap(),
-                        &serde_json::json!(["-flag", "a b", ""]),
-                        "{}",
-                        spec.name
-                    ),
-                    CliValueKind::Strings if arg.repeatable => {
-                        assert_eq!(actual.unwrap(), &serde_json::json!(["sample"]))
-                    }
-                    CliValueKind::FileOrStdin => {
-                        assert_eq!(
+                    let actual = params.get(arg.field);
+                    assert!(
+                        actual.is_some(),
+                        "{}: `{}` did not produce params field `{}` ({params})",
+                        spec.name,
+                        args.join(" "),
+                        arg.field
+                    );
+                    match arg.kind {
+                        CliValueKind::Bool => assert_eq!(actual.unwrap(), true, "{}", spec.name),
+                        CliValueKind::Integer => {
+                            let expected: u64 = integer_sample(spec, arg).parse().unwrap();
+                            assert_eq!(actual.unwrap(), expected, "{}", spec.name);
+                        }
+                        CliValueKind::Enum => {
+                            assert_eq!(actual.unwrap(), arg.choices[0], "{}", spec.name)
+                        }
+                        CliValueKind::Map => {
+                            assert_eq!(actual.unwrap()["SAMPLE"], "value", "{}", spec.name)
+                        }
+                        CliValueKind::Strings if arg.trailing => assert_eq!(
                             actual.unwrap(),
-                            "#!/bin/sh\n#@step one\ntrue\n",
+                            &serde_json::json!(["-flag", "a b", ""]),
                             "{}",
                             spec.name
-                        );
-                        assert_eq!(params["origin"], script_path, "{}", spec.name);
+                        ),
+                        CliValueKind::Strings if arg.repeatable => {
+                            assert_eq!(actual.unwrap(), &serde_json::json!(["sample"]))
+                        }
+                        CliValueKind::FileOrStdin => {
+                            assert_eq!(
+                                actual.unwrap(),
+                                "#!/bin/sh\n#@step one\ntrue\n",
+                                "{}",
+                                spec.name
+                            );
+                            assert_eq!(params["origin"], script_path, "{}", spec.name);
+                        }
+                        _ => assert_eq!(actual.unwrap(), "sample", "{}", spec.name),
                     }
-                    _ => assert_eq!(actual.unwrap(), "sample", "{}", spec.name),
+                }
+                assert!(
+                    sysemble_api::validate::check_params(spec, &params).is_empty(),
+                    "{}: sample params should validate: {}",
+                    spec.name,
+                    params
+                );
+            }
+        }
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn target_alternative_samples_are_all_exercised() {
+        let (script, script_path) = temp_script("target-alternatives");
+        for (name, fields) in [
+            ("target.wait", vec!["serial", "text", "stage"]),
+            ("target.input", vec!["text", "keys"]),
+        ] {
+            let spec = sysemble_api::find(name).unwrap();
+            let variants = sample_argument_variants(spec, &script_path);
+            assert_eq!(variants.len(), fields.len(), "{name}");
+            for (variant, field) in variants.iter().zip(&fields) {
+                let refs: Vec<&str> = variant.iter().map(String::as_str).collect();
+                let params = parse(spec, &refs).unwrap();
+                assert!(
+                    params.get(*field).is_some(),
+                    "{name}: {field} missing from {variant:?}"
+                );
+                for other in fields.iter().filter(|other| *other != field) {
+                    assert!(
+                        params.get(*other).is_none(),
+                        "{name}: {other} unexpectedly present in {variant:?}"
+                    );
                 }
             }
-            assert!(
-                sysemble_api::validate::check_params(spec, &params).is_empty(),
-                "{}: sample params should validate: {}",
-                spec.name,
-                params
-            );
         }
         let _ = std::fs::remove_file(script);
     }

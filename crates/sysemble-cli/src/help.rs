@@ -123,7 +123,11 @@ pub fn method(spec: &MethodSpec) -> String {
     text.push_str("\n\n");
     text.push_str(spec.description);
     text.push_str("\n\n");
-    text.push_str(&format!("usage: {}\n\n", usage(spec)));
+    let mut usage_text = usage(spec);
+    if spec.name == "target.frame" {
+        usage_text.push_str(" --out <路径>");
+    }
+    text.push_str(&format!("usage: {usage_text}\n\n"));
     text.push_str("arguments:\n");
     let mut any = false;
     for arg in spec.cli_args {
@@ -156,6 +160,11 @@ pub fn method(spec: &MethodSpec) -> String {
     }
     if !any {
         text.push_str("  （没有参数）\n");
+    }
+    if spec.name == "target.frame" {
+        text.push_str(
+            "  --out <路径>                 必填；PNG 写到这个文件（命令行处理，不发运行时）\n",
+        );
     }
     text.push('\n');
     text.push_str("global options:\n");

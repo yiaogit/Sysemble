@@ -487,6 +487,73 @@ fn x86_64_legacy_firmware_text_screen_keys_and_serial_input_to_the_byte() {
 
 #[test]
 #[ignore = "needs a real emulator and firmware; run with --ignored"]
+fn every_character_of_the_us_keyboard_arrives_as_itself() {
+    use sysemble_runtime::target::driver::KEYS_PER_CALL;
+    use sysemble_runtime::target::keys;
+
+    // The boot sector repeats to the serial port what the firmware's
+    // keyboard service hands it. So this checks the host's keyboard table
+    // against a real keyboard controller and a real firmware: every
+    // printable character, typed, must come back as that character.
+    let bench = Bench::new("real-keyboard-table");
+    let instance = &bench.instance;
+    let main = bench.echoing("main.img");
+    bench
+        .driver
+        .up(&bench.launch(Arch::X86_64, Firmware::Bios, &main))
+        .expect("up");
+    bench.wait_serial(BOOT_BANNER, 1, FIRMWARE_PROMPT);
+
+    let text: String = (0x20_u8..=0x7e)
+        .map(char::from)
+        .chain(['\t', '\n'])
+        .collect();
+    let presses = keys::presses_for_text(&text).expect("typable");
+    assert_eq!(presses.len(), 97);
+    for batch in presses.chunks(KEYS_PER_CALL) {
+        assert_eq!(
+            bench.driver.keys(instance, batch).expect("keys"),
+            batch.len() as u32
+        );
+    }
+    // Enter arrives as a carriage return.
+    let mut expected = BOOT_BANNER.to_vec();
+    expected.extend(text.replace('\n', "\r").bytes());
+    let deadline = Instant::now() + AFTER_INPUT;
+    while bench.serial().len() < expected.len() {
+        assert!(Instant::now() < deadline, "not every key came back");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&bench.serial()),
+        String::from_utf8_lossy(&expected)
+    );
+
+    // The keys that are not characters: the emulator knows every one of
+    // them by the name the host uses. (An unknown name is refused, and
+    // nothing of that batch is sent.)
+    let rest: Vec<Vec<String>> = keys::every_key_code()
+        .into_iter()
+        .map(|code| vec![code.to_string()])
+        .collect();
+    for batch in rest.chunks(KEYS_PER_CALL) {
+        assert_eq!(
+            bench.driver.keys(instance, batch).expect("every key code"),
+            batch.len() as u32
+        );
+    }
+
+    assert!(
+        bench
+            .driver
+            .down(instance, false, StopReason::Down)
+            .expect("down")
+            .now_absent
+    );
+}
+
+#[test]
+#[ignore = "needs a real emulator and firmware; run with --ignored"]
 fn aarch64_firmware_has_a_screen_and_a_keyboard() {
     let bench = Bench::new("real-aarch64");
     let instance = &bench.instance;

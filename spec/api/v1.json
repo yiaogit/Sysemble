@@ -4583,6 +4583,367 @@
       "summary": "停掉被测机；默认连同它的盘、保存点、帧与日志一起清掉。",
       "target_param": "env"
     },
+    "target.frame": {
+      "cli": "target frame",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "region",
+          "help": "只取一块，单位是帧的像素；不给就是整帧",
+          "key_value": false,
+          "kind": "string",
+          "option": "--region",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "x,y,宽,高"
+        },
+        {
+          "choices": [],
+          "default": "1",
+          "field": "scale",
+          "help": "整数倍放大（最近邻），1 到 4；先裁剪，再放大",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--scale",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "倍数"
+        }
+      ],
+      "description": "可以只取一块（`region`），可以整数倍放大（`scale`，最近邻）：先裁剪，再放大，结果图的像素 (i, j) 等于那一块的像素 (i ÷ 倍数, j ÷ 倍数)。两者都不给时返回模拟器给出的那张图原样。结果图任何一边不超过 8192 像素。图片以 base64 放在结果里；命令行的 `--out` 把它写成文件，是在调用方一侧做的。运行时的状态不因取哪一块而变。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.frame`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "只取一块：`x,y,宽,高`，单位是帧的像素。不给就是整帧。",
+            "pattern": "^[0-9]+,[0-9]+,[0-9]+,[0-9]+$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scale": {
+            "description": "整数倍放大（最近邻），1 到 4，默认 1。先裁剪，再放大。",
+            "format": "uint32",
+            "maximum": 4,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.frame`. The command line writes `png_base64` to `--out` on the caller's side; the runtime's state does not change.",
+        "properties": {
+          "frame": {
+            "additionalProperties": false,
+            "description": "整帧的摘要、尺寸与时间。",
+            "properties": {
+              "digest": {
+                "description": "SHA-256 of the PNG, hex.",
+                "type": "string"
+              },
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "taken_at": {
+                "description": "When it was taken, RFC 3339 UTC.",
+                "type": "string"
+              },
+              "width": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "digest",
+              "height",
+              "taken_at",
+              "width"
+            ],
+            "type": "object"
+          },
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "png_base64": {
+            "description": "The picture: the region, enlarged. PNG, base64.",
+            "type": "string"
+          },
+          "region": {
+            "additionalProperties": false,
+            "description": "取的是哪一块（整帧时就是整帧的范围）。",
+            "properties": {
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "width": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "height",
+              "width",
+              "x",
+              "y"
+            ],
+            "type": "object"
+          },
+          "scale": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "description": "返回的图片的宽与高：块的宽、高各乘以倍数。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "frame",
+          "height",
+          "png_base64",
+          "region",
+          "scale",
+          "width"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "被测机当前画面的图片（PNG）。",
+      "target_param": "env"
+    },
+    "target.input": {
+      "cli": "target input",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "text",
+          "help": "要键入的文字；\\n、\\r、\\t、\\\\ 换成对应的字符",
+          "key_value": false,
+          "kind": "string",
+          "option": "--type",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "文字"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "keys",
+          "help": "要按的键，可重复，按顺序；例如 enter、esc、ctrl-alt-del、f2",
+          "key_value": false,
+          "kind": "strings",
+          "option": "--key",
+          "repeatable": true,
+          "required": false,
+          "trailing": false,
+          "value_name": "键名"
+        },
+        {
+          "choices": [
+            "keyboard",
+            "serial"
+          ],
+          "default": "keyboard",
+          "field": "to",
+          "help": "送到模拟键盘还是串口；送到串口时只支持 --type",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--to",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "去向"
+        }
+      ],
+      "description": "`text` 与 `keys` 恰好给一个。默认送到模拟键盘：文字按美式键盘逐字符换成按键（可见的 ASCII 字符、制表符、行尾；别的字符拒绝，一个键也不发），键名如 `enter`、`esc`、`ctrl-alt-del`、`f2`。`to` 为 `serial` 时把文字的字节原样写进串口（只支持 `text`）。一次最多 4096 个字符或 256 个键。回执里的 `sent` 是发出了多少，不表示被测系统收到并处理了。被测机没有显示设备时不能送到键盘。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.input`. Exactly one of `text` and `keys`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keys": {
+            "description": "要按的键，按顺序（命令行 `--key`，可重复）。",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "要键入的文字（命令行 `--type`）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "description": "Where typed text or keys are sent.",
+                "oneOf": [
+                  {
+                    "description": "The emulated keyboard.",
+                    "enum": [
+                      "keyboard"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The serial port; text only.",
+                    "enum": [
+                      "serial"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "送到哪里，默认模拟键盘。送到串口时只支持文字。"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.input`. Sent is not the same as received.",
+        "properties": {
+          "sent": {
+            "description": "发出了多少次按键（或多少字节，送到串口时）。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "description": "Where typed text or keys are sent.",
+            "oneOf": [
+              {
+                "description": "The emulated keyboard.",
+                "enum": [
+                  "keyboard"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The serial port; text only.",
+                "enum": [
+                  "serial"
+                ],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sent",
+          "to"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "向被测机键入文字或按键。",
+      "target_param": "env"
+    },
     "target.serial": {
       "cli": "target serial",
       "cli_args": [
@@ -4894,6 +5255,205 @@
       "summary": "被测机在运行还是已停止，到了哪个启动阶段。",
       "target_param": "env"
     },
+    "target.ui": {
+      "cli": "target ui",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "文本模式：文本缓冲里的 25 行原文（`source` 为 `textbuf`），保留行内的空格，去掉行尾空白。图形模式：文字识别到的每一行（`source` 为 `ocr`，近似），带它在画面九格里的位置与一个只在画面变化前有效的编号；识别失败时照样成功，`lines` 为空、原因在 `note`。最多 60 行，省掉的行数在 `omitted_lines`。都带这一帧的摘要、尺寸与时间。用 UEFI 启动的系统画面是图形；要精确读屏，定义里写 `firmware: bios`。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters shared by the read-only target queries that take nothing but the workspace: `target.status`, `target.ui`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.ui`.",
+        "properties": {
+          "frame": {
+            "additionalProperties": false,
+            "description": "One frame of the display.",
+            "properties": {
+              "digest": {
+                "description": "SHA-256 of the PNG, hex.",
+                "type": "string"
+              },
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "taken_at": {
+                "description": "When it was taken, RFC 3339 UTC.",
+                "type": "string"
+              },
+              "width": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "digest",
+              "height",
+              "taken_at",
+              "width"
+            ],
+            "type": "object"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One line of `target.ui`.",
+              "properties": {
+                "cell": {
+                  "description": "图形模式：这一行大致在画面的哪一格。文本模式是 `null`。",
+                  "enum": [
+                    "top_left",
+                    "top_center",
+                    "top_right",
+                    "middle_left",
+                    "middle_center",
+                    "middle_right",
+                    "bottom_left",
+                    "bottom_center",
+                    "bottom_right"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "description": "图形模式：这一行的编号，只在画面变化之前有效。文本模式是行号（从 1 起）。",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "description": "What the display is showing.",
+            "oneOf": [
+              {
+                "enum": [
+                  "graphics"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "720×400 with a non-empty text buffer.",
+                "enum": [
+                  "text"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The definition says `display: false`.",
+                "enum": [
+                  "none"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "note": {
+            "description": "识别失败或超时时的原因；这时 `lines` 是空的。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "omitted_lines": {
+            "description": "超过 60 行时省略了多少行。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "description": "Where a piece of text came from (L6). Only the first two are exact.",
+            "oneOf": [
+              {
+                "description": "The serial log.",
+                "enum": [
+                  "serial"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The text buffer of the display.",
+                "enum": [
+                  "textbuf"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Text recognition on the host. Approximate.",
+                "enum": [
+                  "ocr"
+                ],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "frame",
+          "lines",
+          "mode",
+          "omitted_lines",
+          "source"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "被测机当前画面上的文字。",
+      "target_param": "env"
+    },
     "target.up": {
       "cli": "target up",
       "cli_args": [
@@ -5007,6 +5567,224 @@
       },
       "streaming": false,
       "summary": "在一台工位里起一台被测机（自测用）。",
+      "target_param": "env"
+    },
+    "target.wait": {
+      "cli": "target wait",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "serial",
+          "help": "等串口日志里出现这段文字（从这次启动的开头算起，已经出现过的立即成立）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--serial",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "文字"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "text",
+          "help": "等画面上出现这段文字",
+          "key_value": false,
+          "kind": "string",
+          "option": "--text",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "文字"
+        },
+        {
+          "choices": [
+            "firmware",
+            "bootloader",
+            "kernel",
+            "initrd",
+            "init",
+            "login"
+          ],
+          "default": null,
+          "field": "stage",
+          "help": "等到达这个启动阶段",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--stage",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "阶段"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "timeout_s",
+          "help": "最多等多久（1 到 3600）；不给：等文字 60 秒，等阶段取定义里的 boot_timeout_s",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--timeout",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "秒"
+        }
+      ],
+      "description": "`serial`、`text`、`stage` 恰好给一个；等启动阶段（`stage`）在这一版还不能用，返回 `SYSEMBLE_INVALID_ARGUMENT`。等串口文字：在这次启动的串口日志里找（去掉控制序列之后，从开头算起），已经出现过的立即成立。等画面文字：文本模式逐行找、空格原样；图形模式靠文字识别，先把连续的空白压成一个再找，结果是近似的。都区分大小写。命中时返回那一行与来源。到时限返回 `SYSEMBLE_TIMEOUT`，消息里带上已到的阶段、串口最后 20 行、当前画面的文字与它的来源。被测机停了返回 `SYSEMBLE_TARGET_EXITED`（串口里已经有要等的文字时仍算命中）。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.wait`. Exactly one of `serial`, `text`, `stage`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serial": {
+            "description": "等串口日志里出现这段文字（从这次启动的开头算起）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage": {
+            "description": "等到达这个启动阶段。",
+            "enum": [
+              "firmware",
+              "bootloader",
+              "kernel",
+              "initrd",
+              "init",
+              "login"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "等画面上出现这段文字。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout_s": {
+            "description": "上限，单位秒。不给：等阶段取定义里的 `boot_timeout_s`，等文字 60。",
+            "format": "uint64",
+            "maximum": 3600,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.wait`.",
+        "properties": {
+          "frame_digest": {
+            "description": "等画面文字时：那一帧的摘要。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "description": "等文字时：命中的那一行。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "条件是在哪一级来源上成立的。",
+            "oneOf": [
+              {
+                "description": "The serial log.",
+                "enum": [
+                  "serial"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The text buffer of the display.",
+                "enum": [
+                  "textbuf"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Text recognition on the host. Approximate.",
+                "enum": [
+                  "ocr"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "stage": {
+            "description": "等阶段时：到达的阶段。",
+            "enum": [
+              "firmware",
+              "bootloader",
+              "kernel",
+              "initrd",
+              "init",
+              "login"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waited_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "waited_ms"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "等到串口或画面上出现一段文字，或者到达一个启动阶段。",
       "target_param": "env"
     }
   },
