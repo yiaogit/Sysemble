@@ -109,6 +109,8 @@ saves/t<n>/              被测机的保存点（M2-8；本文只占名字）
 
 定义里没有进启动说明的字段：`apiVersion`（宿主校验）、`boot_timeout_s`（宿主等待时用）、`access` 里的用户名、口令、私钥（M2-7 用）。定义合不合法（L4）由宿主在翻译之前校验完；驱动只校验启动说明本身。
 
+定义读不出来时（YAML 写错、字段的类型不对），错误消息里**不照抄读到的东西**——值、不认识的字段名、不认识的取值都不抄，只说是哪一类、本该是什么、在第几行第几列：解析器的原话会把读到的东西引出来，而写错位置或写错形状的口令正好就在那里（例如 `{user: dev, password 口令}` 少了一个冒号，整个 `password 口令` 就成了字段名）。校验时 `apiVersion` 与 `access.ssh.key` 不合规定也不抄原文（后者常被误填成私钥本身）。**路径不在此列**：`image` 与 `disks` 里的路径会出现在错误消息、模拟器的命令行与它的报错里，这是有意的——不说是哪个文件，就没法改；口令与私钥内容不进启动说明（上一段），所以驱动回来的任何消息里都不会有它们（契约 L4“口令”；定稿后补充）。
+
 驱动对启动说明的校验（任何一条不过 → `invalid`，除非另写）：
 
 - `version` 是 1；各字段的类型与取值在定义允许的范围内；路径是绝对路径，不含 NUL。驱动不做“相对于 `/work`”的解析。
@@ -165,10 +167,10 @@ target up --state-dir D --instance I --resume                    把停着的这
 4. 这些文件**都不重建**——再启动的意义就是接着原来的盘。
 5. 把 `state.json` 复制成 `state.before.json`（先写临时名再改名）；删掉两个旧的套接字文件与 `stop-reason`；`boot` 加 1，开一个新的串口日志文件。
 
-**启动（两种共用）。** 派生看护进程（脱离会话与控制终端）；看护进程启动模拟器，把它的进程号与启动时刻写进 `state.json`，标准错误接到 `emulator-<k>.stderr`。模拟器是**停着处理器**起来的（命令行带 `-S`）：`up` 等到管理接口能连上、完成它的握手、答了一次状态查询，这时才发 `cont` 让被测系统开始运行；`cont` 得到肯定的回答，`up` 才返回成功。从派生看护进程到这里，时限 **20 秒**（L5）。这样安排是为了下面的失败处理说得准：在 `cont` 之前，被测系统一条指令也没有执行过，覆盖层与各块盘没有被写过。
+**启动（两种共用）。** 派生看护进程（脱离会话与控制终端；看护进程一旦没了，内核随即结束模拟器——没有人记它的退出，就不让它单独活着。定稿后补充，实现如此，真模拟器上确认过）；看护进程启动模拟器，把它的进程号与启动时刻写进 `state.json`，标准错误接到 `emulator-<k>.stderr`。看护进程与模拟器都**不持有 `up` 自己的标准输入、输出与错误**（各自接到 `/dev/null` 或状态目录里的文件）：调用方是经一条远程连接等着 `up` 的输出结束的，谁还拿着这几个描述符，调用方就等不到头（定稿后补充）。模拟器是**停着处理器**起来的（命令行带 `-S`）：`up` 等到管理接口能连上、完成它的握手、答了一次状态查询，这时才发 `cont` 让被测系统开始运行；`cont` 得到肯定的回答，`up` 才返回成功。从派生看护进程到这里，时限 **20 秒**（L5）。这样安排是为了下面的失败处理说得准：在 `cont` 之前，被测系统一条指令也没有执行过，覆盖层与各块盘没有被写过。
 
 - 时限内模拟器先退出了，或到时限还没有走到“`cont` 得到肯定的回答”（包括 `cont` 被拒绝）→ `start_failed`。`up` 在返回之前结束它起的模拟器与看护进程，并且**不留下这次调用造出来的任何东西**：新建的，把状态目录整个删掉（L5：“不留下覆盖层与半截状态”）；再启动的，删掉这次启动的串口日志与标准错误文件，把 `state.before.json` 改名盖回 `state.json`（于是 `boot`、进程号、上一次的退出记录都回到调用之前），覆盖层、空盘、保存点原样不动——它们是用户之前的成果，而且因为处理器一直停着，它们的内容确实没有变（§7 第 3 条）。盖不回去（文件不在或改名失败）→ 改报 `internal`，目录保持原状。再启动**成功**之后删掉 `state.before.json`。
-- `start_failed` 的输出多带一个字段：`{"error":{"code":"start_failed","message":"…","stderr_tail":["…","…"]}}`，`stderr_tail` 是模拟器标准错误的最后 20 行（不足 20 行就是全部；每行截到 400 字节，不是合法 UTF-8 的字节换成替换字符）。删目录之前先读出来。
+- `start_failed` 的输出多带一个字段：`{"error":{"code":"start_failed","message":"…","stderr_tail":["…","…"]}}`，`stderr_tail` 是模拟器标准错误的最后 20 行（不足 20 行就是全部；只读那个文件末尾的 64 KiB，它多大都一样；每行截到 400 字节，不是合法 UTF-8 的字节换成替换字符）。删目录之前先读出来。
 - 端口转发要绑的 2222 已被占用、固件文件找不到、内存不够，都会表现为模拟器起不来，走的就是这一条，原因在 `stderr_tail` 里。
 
 成功的输出：
@@ -198,7 +200,8 @@ qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m <memory_mb> -smp <cpus
 - 网络：一块 virtio 网卡接模拟器自带的用户态网络；有 `ssh_guest_port` 时加那一条转发，只绑回环地址。
 - 串口：一个，同时接到 `serial.sock`（双向）与这次启动的日志文件。
 - **不加**实验命令里的 `-no-reboot`：那是实验为了“被测系统一重启就结束这一轮”加的。安装器做完会重启，那不是被测机退出；被测系统自己关机时模拟器退出，才算“已停止”。
-- 不加任何由被测镜像内容决定的选项。
+- 不加任何由被测镜像内容决定的选项。写进选项串里的每一个路径，逗号都写成两个：模拟器把逗号当作选项之间的分隔，不这样做，一个名字里带逗号的文件就能给自己那一项多加一个选项（定稿后补充）。
+- 程序在哪里（定稿后补充）：`qemu-system-x86_64`、`qemu-system-aarch64`、`qemu-img` 按名字在 `PATH` 里找。为了能不装模拟器就测驱动，认五个环境变量：`SYSEMBLE_TARGET_QEMU_X86_64`、`SYSEMBLE_TARGET_QEMU_AARCH64`、`SYSEMBLE_TARGET_QEMU_IMG` 给了就用它指的程序，`SYSEMBLE_TARGET_FIRMWARE_ROOT` 给了就把它接在上面四个固件路径的前面，`SYSEMBLE_TARGET_UP_TIMEOUT_MS` 给了就用它代替启动的 20 秒时限（测试“起来了但不应答”时不必真等 20 秒）。宿主调用驱动时从不设置它们；实际用了哪个程序，照样如实写进 `emulator.binary` 与 `argv`。
 
 与实验不同、因而**没跑过**的（M2-1 实现时逐条先验证）：
 
@@ -206,7 +209,7 @@ qemu-system-x86_64 -machine pc -accel tcg,thread=multi -m <memory_mb> -smp <cpus
 - 主盘是光盘时：`-drive file=<路径>,if=none,id=main,media=cdrom,readonly=on,format=raw -device ide-cd,drive=main,bootindex=0`。
 - 处理器停着启动：`-S`，握手之后经管理接口发 `cont`（上文）。要验证的是：带 `-S` 起来而没有 `cont` 就被结束时，覆盖层的文件内容与启动之前逐字节相同。
 - 管理接口：`-qmp unix:<D>/qmp.sock,server=on,wait=off`（实验用的是给人用的那种命令接口；`pmemsave`、`screendump`、按键三样在两种接口里是同一批命令，但没有经这一种跑过）。另加 `-monitor none`。
-- `uefi`（x86_64）：机型换成 `q35`，加 `-drive if=pflash,format=raw,unit=0,readonly=on,file=<固件代码区> -drive if=pflash,format=raw,unit=1,file=<D>/vars.fd`。`bios` 用上面的 `pc`。固件文件的路径写死为镜像清单 `tools` 一节列出的那几个。
+- `uefi`（x86_64）：机型换成 `q35`，加 `-drive if=pflash,format=raw,unit=0,readonly=on,file=<固件代码区> -drive if=pflash,format=raw,unit=1,file=<D>/vars.fd`。`bios` 用上面的 `pc`。固件文件的路径写死为基础镜像里的那四个（M2-B 核对过都在）：`/usr/share/OVMF/OVMF_CODE_4M.fd`、`/usr/share/OVMF/OVMF_VARS_4M.fd`、`/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd`、`/usr/share/AAVMF/AAVMF_VARS.fd`。
 - `display` 为假：`-display none -vga none`。
 - aarch64：`qemu-system-aarch64 -machine virt -cpu cortex-a72`，固件同样两段 pflash；`display` 为真时 `-device virtio-gpu-pci -device qemu-xhci -device usb-kbd`（这种机型没有默认的显示设备与键盘）。
 
@@ -224,7 +227,7 @@ target status --state-dir D --instance I
 ```
 
 - `state`：`absent`（这台不存在，见 §4.1；这时别的字段都不给）、`running`、`stopped`。
-- 怎样算 `running`：`state.json` 里 `exit` 为 `null`、`pid` 不为 `null`，`/proc/<pid>/stat` 在并且第 22 项等于记下的 `pid_start`，而且虚拟机的 `boot_id` 等于记下的 `vm_boot_id`。四条有一条不成立就是 `stopped`。这是**每次现算**的，不改记录。
+- 怎样算 `running`：`state.json` 里 `exit` 为 `null`、`pid` 不为 `null`，`/proc/<pid>/stat` 在、状态不是“已结束而没人收”（`Z`）、并且第 22 项等于记下的 `pid_start`（定稿后补充，真模拟器上发现的：看护进程没了之后模拟器的父进程变成那台机器的 1 号进程，在它来收之前这一项一直在、启动时刻也没变），而且虚拟机的 `boot_id` 等于记下的 `vm_boot_id`。四条有一条不成立就是 `stopped`。这是**每次现算**的，不改记录。模拟器刚结束、看护进程还没来得及记下的那一小段时间里问到，`status`（与 `down`）先等看护进程记完再回答，最多等 2 秒，只读不写；“看护进程还在”按进程号加命令行里的状态目录认，免得进程号被别的进程占了之后每次都白等——否则会把一次正常的自己退出答成“没人知道怎么停的”（定稿后补充，并发压测时出现过）。
 - `exit`：`running` 时 `null`；`stopped` 时 `{"code":0,"signal":null,"by":"self"}`。`code` 与 `signal` 恰有一个不为 `null`（正常退出给 `code`，被信号结束给 `signal`）。`by` 是 `self`（被测系统自己关机或模拟器自己退出）、`down`、`cut`（§4.4）、`unknown`。记录里 `exit` 是 `null` 而现算出来是 `stopped`（看护进程没来得及记，例如虚拟机被重启）时，输出 `{"code":null,"signal":null,"by":"unknown"}`，`stopped_at` 为 `null`——这是唯一两项都为 `null` 的情况。
 - `serial_bytes`：这次启动的串口日志现在的字节数。
 - `saves`：现有保存点的编号（M2-8 之前恒为空数组）。
@@ -238,7 +241,7 @@ target down --state-dir D --instance I [--keep] [--reason down|cut]
 ```
 
 - 立即结束模拟器（`KILL`），不通知被测系统——断电与停机是同一个动作（契约 L5、L11）。先把 `--reason`（默认 `down`）写进 `stop-reason`，再发信号；看护进程记退出时读它，填进 `exit.by`。等到进程确实没了、并且 `state.json` 里有了 `exit` 再返回（上限 10 秒，到时 → `internal`）。看护进程已经不在时，由 `down` 自己记这一笔。
-- 输出：`{"state":"absent"|"stopped","was":"running"|"stopped"|"absent","exit":{…}|null}`。`was` 是调用之前的状态；`exit` 是停下之后的那一份，目录被删或本来就不存在时为 `null`。
+- 输出：`{"state":"absent"|"stopped","was":"running"|"stopped"|"absent","exit":{…}|null}`。`was` 是调用之前的状态；`exit` 是停下之后的那一份，目录被删或本来就不存在时为 `null`。带 `--keep`、本来就停着而记录里没有记下它是怎么停的（§4.3 里 `by` 为 `unknown` 的那种情况）时也是 `null`；宿主照收，只有“这一次调用亲手停掉的”才必须带 `exit`（定稿后补充，验收发现两边在这一处对不上）。
 - 不带 `--keep`：做完之后删掉整个状态目录，`state` 为 `absent`。**状态目录里记的是别的编号时也照删**（有模拟器活着先结束它）——“停掉并清掉”的结果就该是这里什么都不剩；这时 `was` 为 `absent`。
 - 带 `--keep`：只结束模拟器，其余保留，`state` 为 `stopped`。这台不存在（含编号不同）时什么也不动，`state` 与 `was` 都是 `absent`。
 - 本来就停着或不存在：成功（停一台已经停着的不算错）。
@@ -300,7 +303,7 @@ target serial-write --state-dir D --instance I --from <文件>
 - `keys`：`--from` 是一个 JSON 数组，每一项是一次按键，写成模拟器的键码名的数组（同时按下的键），例如 `[["shift","a"],["ret"],["ctrl","alt","delete"]]`。**一次最多 32 项**（多了 → `usage`）。驱动按顺序逐个交给管理接口（`send-key`，按住的时长是 `--hold-ms`）；它不等按键放开就返回，所以驱动在发下一个之前要等满“按住的时长 + 间隔”，否则前后两次按键会叠在一起。间隔默认 50 毫秒（L6）。输出 `{"sent":3}`。
 - 有一项被管理接口拒绝（键码名不认识）→ `invalid`，错误对象里多带 `"sent": <这一项之前已经发出去的个数>`，`message` 指出是第几项。宿主在翻译时就该把不认识的键名拦下来，所以这只是兜底。
 - 契约里的键名（`enter`、`esc`、`ctrl-alt-del`…）与要输入的文字怎样变成键码，是宿主的事：一张固定的美式键盘表，表里没有的字符在宿主就拒绝。
-- `serial-write`：把 `--from` 的字节（一次最多 65536）原样写进 `serial.sock`，写完为止。输出 `{"bytes":12}`。
+- `serial-write`：把 `--from` 的字节（一次最多 65536）原样写进 `serial.sock`，**并且等到模拟器把它们全部取走才断开**；10 秒内没有取完 → `timeout`，没取走的那些就丢了（消息里写明）。输出 `{"bytes":12}`。（定稿后补充，真模拟器上发现的：模拟器只在被测机的串口有空位时才从这条连接上取字节，连接一断，还没取走的就全丢了。原先写完就断开，23 个字节固件的命令行只收到 1 个。）
 - 两个都要求在运行（停着 → `not_running`，不存在 → `not_found`）；`keys` 还要求 `display` 为真（否则 `invalid`）。回执只表示已交给模拟器。
 
 ### 4.9 留给后续包的名字
@@ -351,7 +354,7 @@ frames/              最近 50 张不重复的帧（L6）
 |---|---|---|
 | 没有 | `target.up --file` | 校验定义（L4）→ 把 `targets/<工位名>/` 里可能残留的东西清掉 → 生成编号、翻译成启动说明 → 驱动 `up`（新建）→ 成功后才写 `target.json` |
 | 没有 | `target.up`（不带 `--file`） | `SYSEMBLE_NOT_FOUND` |
-| 没有 | `target.down`（带不带 `--keep`） | 成功，`was` 为 `null`、`kept` 为 `false`（L5：“没有被测机时照样成功”）。不带 `--keep` 时照样调用一次驱动的 `down`（宿主没有编号可带，就带一个当场新生成的），把工位里可能残留的旧状态目录清掉；带 `--keep` 时不调用 |
+| 没有 | `target.down`（带不带 `--keep`） | 成功，`was` 为 `null`、`kept` 为 `false`（L5：“没有被测机时照样成功”）。照样调用一次驱动的 `down`（不带 `--keep`；宿主没有编号可带，就带一个当场新生成的），把工位里可能残留的旧状态目录清掉。**带不带 `--keep` 都调用**（定稿后补充，验收发现：原先写的是“带 `--keep` 时不调用”，那样的话，宿主丢了记录而工位里还有一台在跑时，`--keep` 答了成功却什么也没停；宿主没有记录，也就没有什么可“留”的，更没有办法再把它启动）。驱动这一次答不上来（忙、够不到、超时）时照实返回那个错误，不回答成功：L5 说的“没有被测机时照样成功”是“没有”不算错，不是“没能去看也算成功”（L5 给 `target.down` 列的失败里本来就有这三种） |
 | 没有 | 其余 `target.*` | `SYSEMBLE_NOT_FOUND`，不问驱动 |
 | 有，在运行 | `target.up`（带不带 `--file` 都一样） | `SYSEMBLE_BUSY`，`next` 指向 `target down` |
 | 有，停着 | `target.up --file` | `SYSEMBLE_BUSY`，`next` 指向 `target down`（L5：“已经有一台被测机”包括停着的；要换一台先停掉并清掉） |
@@ -364,6 +367,7 @@ frames/              最近 50 张不重复的帧（L6）
 - **工位停机、恢复、重置、删除、归档**时，宿主删掉 `targets/<工位名>/`；被测机随之不存在。工位里的状态目录可能还留在盘上（恢复甚至会带回一个更旧的），宿主不去清它：它的编号已经没有人认，下一次新建或 `target.down` 时驱动会清掉（§4.2、§4.4）。
 - 工位不存在是 `SYSEMBLE_NOT_FOUND`；工位不在 `ready` 状态时，所有 `target.*` 的回答与 M1 里对这样一台工位执行命令的回答相同（`SYSEMBLE_BUSY`，`next` 指向启动或恢复工位）；工位已归档是 `SYSEMBLE_PROTECTED`（L5、L12，修订 4）。这些都在问驱动之前判断。
 - `target.up` 新建失败时宿主不写记录，所以什么也不用清；驱动那边按 §4.2 自己清干净。
+- **驱动已经把它起来了，宿主的记录却写不下去**（定稿后补充）：宿主马上让驱动把它停掉并清掉，回答 `SYSEMBLE_INTERNAL`，写明“已经停掉”。连停也失败时不许说“已经停掉”：消息写明它可能还在工位里运行，`next` 指向 `target down`——按上表“没有”那一行，它会把工位里没人认的那一台清掉。
 
 ### 5.5 每个方法把驱动的回答换成什么
 
