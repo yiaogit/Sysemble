@@ -475,6 +475,70 @@ const CLI_HISTORY_QUERY: &[CliArg] = &[
     },
 ];
 
+const CLI_TARGET_UP: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "file",
+        option: Some("--file"),
+        value_name: Some("target.yaml"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "被测机定义，路径相对于工位的 /work；给了就新建，不给就把已停止的那一台再启动一次",
+    },
+];
+
+const CLI_TARGET_DOWN: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "keep",
+        option: Some("--keep"),
+        value_name: None,
+        kind: CliValueKind::Bool,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("false"),
+        choices: &[],
+        help: "只停掉，覆盖层、保存点、帧与日志都留着",
+    },
+];
+
+const CLI_TARGET_SERIAL: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "since",
+        option: Some("--since"),
+        value_name: Some("偏移"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "从这个偏移开始（上一次返回的 offset）",
+    },
+    CliArg {
+        field: "tail",
+        option: Some("--tail"),
+        value_name: Some("行数"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "只要最后这么多行（1 到 10000）",
+    },
+];
+
 const CLI_GC: &[CliArg] = &[CliArg {
     field: "dry_run",
     option: Some("--dry-run"),
@@ -1228,6 +1292,109 @@ pub static METHODS: &[MethodSpec] = &[
         cli_args: CLI_NONE,
     },
     MethodSpec {
+        name: "target.up",
+        cli: Some("target up"),
+        summary: "在一台工位里起一台被测机（自测用）。",
+        description: "同一台工位里同时只有一台被测机。带 `file`：按这份定义新建一台（`file` 是工位 `/work` 下的路径）；已经有一台——在运行或停着——时返回 `SYSEMBLE_BUSY`，先 `target.down`。不带：把已停止的那一台在原来的盘上再启动一次。模拟器跑在工位里，纯软件模拟，定义之外的东西不影响被测系统看到的机器。模拟器起不来时返回 `SYSEMBLE_TARGET_EXITED` 并附它标准错误的最后 20 行：新建的什么都不留，再次启动的回到调用之前的样子。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleTargetExited,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetUpParams>,
+        params_semantic_check: semantic_checks::<TargetUpParams>,
+        example_params: example_params::<TargetUpParams>,
+        result_schema: result_schema::<TargetUpResult>,
+        cli_args: CLI_TARGET_UP,
+    },
+    MethodSpec {
+        name: "target.status",
+        cli: Some("target status"),
+        summary: "被测机在运行还是已停止，到了哪个启动阶段。",
+        description: "`running` 或 `stopped`（附退出码与时间）、这次启动已到的阶段、显示模式、最后一帧的时间、通道、保存点。每次都当场去问，不凭上次记的。没有被测机时返回 `SYSEMBLE_NOT_FOUND`。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetQueryParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetQueryParams>,
+        result_schema: result_schema::<TargetStatusResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "target.down",
+        cli: Some("target down"),
+        summary: "停掉被测机；默认连同它的盘、保存点、帧与日志一起清掉。",
+        description: "停掉的做法与断电相同：立即结束模拟器，不通知被测系统。要干净关机，先在被测机里自己关机，等 `target.status` 变为 `stopped`。`keep` 只停掉，其余保留，之后可以不带 `file` 地 `target.up` 再启动。没有被测机时照样成功。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetDownParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetDownParams>,
+        result_schema: result_schema::<TargetDownResult>,
+        cli_args: CLI_TARGET_DOWN,
+    },
+    MethodSpec {
+        name: "target.serial",
+        cli: Some("target serial"),
+        summary: "被测机这次启动的串口日志。",
+        description: "返回的文字已经去掉终端控制序列；原始字节另存。`since` 是原始日志里的字节偏移（上一次返回的 `offset`），超过末尾时返回空内容与当前的偏移；`tail` 只要最后那么多行。被测机停着时照常回答（最近一次启动的日志）。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetSerialParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetSerialParams>,
+        result_schema: result_schema::<TargetSerialResult>,
+        cli_args: CLI_TARGET_SERIAL,
+    },
+    MethodSpec {
         name: "gc",
         cli: Some("gc"),
         summary: "回收不再需要的残留、日志、检查点和产物。",
@@ -1280,10 +1447,10 @@ mod tests {
         for spec in METHODS {
             assert!(find(spec.name).is_some(), "{} is not findable", spec.name);
         }
-        // Contract K4 has 26 methods; M2 has added `env.tree` and `summary`
-        // (contract L5) so far. The other M2 methods are registered together
-        // with their handlers.
-        assert_eq!(count, 28);
+        // Contract K4 has 26 methods; M2 has added `env.tree`, `summary` and
+        // the first four `target.*` (contract L5) so far. The other M2
+        // methods are registered together with their handlers.
+        assert_eq!(count, 32);
     }
 
     #[test]
@@ -1351,6 +1518,8 @@ mod tests {
             "job.status",
             "job.wait",
             "summary",
+            "target.serial",
+            "target.status",
         ];
         expected.sort_unstable();
         assert_eq!(actual, expected);

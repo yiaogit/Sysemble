@@ -20,6 +20,41 @@ pub const THAW_FAILED: u8 = 5;
 /// `diff`: mounting or comparing the two filesystems failed.
 pub const DIFF_FAILED: u8 = 6;
 
+// `target` codes from the target-driver design (0008 section 4.1).
+/// Unexpected target-driver failure.
+#[cfg(target_os = "linux")]
+pub const TARGET_INTERNAL: u8 = 1;
+/// Invalid target-driver argument.
+#[cfg(target_os = "linux")]
+pub const TARGET_USAGE: u8 = 2;
+/// Invalid launch specification or request content.
+#[cfg(target_os = "linux")]
+pub const TARGET_INVALID: u8 = 20;
+/// The target or a launch-referenced file does not exist.
+#[cfg(target_os = "linux")]
+pub const TARGET_NOT_FOUND: u8 = 21;
+/// The target is stopped but the command needs it running.
+#[cfg(target_os = "linux")]
+pub const TARGET_NOT_RUNNING: u8 = 22;
+/// The target is running but the command needs it stopped or absent.
+#[cfg(target_os = "linux")]
+pub const TARGET_RUNNING: u8 = 23;
+/// The emulator is running but cannot provide the requested data now.
+#[cfg(target_os = "linux")]
+pub const TARGET_NOT_READY: u8 = 24;
+/// This architecture cannot do the operation.
+#[cfg(target_os = "linux")]
+pub const TARGET_UNSUPPORTED: u8 = 25;
+/// A lock could not be acquired.
+#[cfg(target_os = "linux")]
+pub const TARGET_BUSY: u8 = 26;
+/// The operation's own deadline expired.
+#[cfg(target_os = "linux")]
+pub const TARGET_TIMEOUT: u8 = 27;
+/// The emulator did not start or answer in time.
+#[cfg(target_os = "linux")]
+pub const TARGET_START_FAILED: u8 = 28;
+
 /// Conventional shell exit code for "terminated by signal N".
 pub fn interrupted(signal: i32) -> u8 {
     (128 + signal) as u8

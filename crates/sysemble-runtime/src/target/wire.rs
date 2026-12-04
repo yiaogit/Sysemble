@@ -1,0 +1,931 @@
+//! Reading what `sysemble-guest target …` prints (design 0008 §4.1, §5.2).
+//!
+//! The tool runs inside a workspace where the agent is root, so nothing it
+//! prints is believed as it stands. An answer is accepted only when it is one
+//! line of JSON of the documented shape with every number in range; anything
+//! else is [`DriverErrorKind::Malformed`], and the text that was received is
+//! not repeated in that error. Text the tool passes on (a message, the
+//! emulator's command line) is cut to length and stripped of control
+//! characters before it goes anywhere.
+
+use serde::Deserialize;
+use serde_json::Value;
+use sysemble_api::is_target_checkpoint_id;
+
+use super::driver::{
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExitBy, ExitInfo, PresentStatus,
+    StatusReport, UpReport, Was, SERIAL_READ_MAX,
+};
+use super::launch::HOST_SSH_PORT;
+
+/// Most bytes of standard output that are looked at.
+pub const STDOUT_MAX: usize = 64 * 1024;
+/// Limits on text passed on from the tool.
+pub const MESSAGE_MAX_CHARS: usize = 2000;
+pub const STDERR_TAIL_LINES: usize = 20;
+pub const STDERR_LINE_MAX_BYTES: usize = 400;
+pub const ARGV_MAX_ITEMS: usize = 256;
+pub const ARGV_ITEM_MAX_BYTES: usize = 4096;
+pub const SHORT_TEXT_MAX_BYTES: usize = 256;
+/// Limits on what a frame may claim to be.
+pub const DIMENSION_MAX: u32 = 4096;
+pub const FRAME_MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// The text buffer is always exactly this: 80 × 25 cells of two bytes.
+pub const TEXTBUF_COLS: u32 = 80;
+pub const TEXTBUF_ROWS: u32 = 25;
+pub const TEXTBUF_BYTES: u64 = 4000;
+/// More save points than this is not a list the tool would print.
+pub const SAVES_MAX: usize = 1000;
+
+/// The one JSON object the tool printed.
+///
+/// `Ok` is the object of a successful call (exit code 0). `Err` is either an
+/// error the tool reported in the documented form — its kind, a cleaned
+/// message, and for the two kinds that have them the extra fields — or
+/// [`DriverErrorKind::Malformed`].
+pub fn read_answer(exit_code: i32, stdout: &[u8]) -> Result<Value, DriverError> {
+    if stdout.len() > STDOUT_MAX {
+        return Err(DriverError::malformed("more output than an answer has"));
+    }
+    let text = std::str::from_utf8(stdout)
+        .map_err(|_| DriverError::malformed("the output is not UTF-8"))?;
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    if line.is_empty() || line.contains('\n') || line.contains('\r') {
+        return Err(DriverError::malformed("the output is not exactly one line"));
+    }
+    let value: Value =
+        serde_json::from_str(line).map_err(|_| DriverError::malformed("the output is not JSON"))?;
+    if !value.is_object() {
+        return Err(DriverError::malformed("the output is not a JSON object"));
+    }
+    let error = value.get("error");
+    match (exit_code, error) {
+        (0, None) => Ok(value),
+        (0, Some(_)) => Err(DriverError::malformed("an error with exit code 0")),
+        (_, None) => Err(DriverError::malformed(format!(
+            "exit code {exit_code} without an error"
+        ))),
+        (_, Some(error)) => Err(reported_error(exit_code, error)),
+    }
+}
+
+fn reported_error(exit_code: i32, error: &Value) -> DriverError {
+    #[derive(Deserialize)]
+    struct WireError {
+        code: String,
+        message: String,
+        #[serde(default)]
+        stderr_tail: Option<Vec<String>>,
+        #[serde(default)]
+        sent: Option<u32>,
+    }
+    let Ok(wire) = WireError::deserialize(error) else {
+        return DriverError::malformed("an error without a code and a message");
+    };
+    let Some(kind) = DriverErrorKind::from_wire(&wire.code, exit_code) else {
+        return DriverError::malformed("an error code and exit code that do not go together");
+    };
+    let mut result = DriverError::new(kind, clean_chars(&wire.message, MESSAGE_MAX_CHARS));
+    if kind == DriverErrorKind::StartFailed {
+        result.stderr_tail = wire
+            .stderr_tail
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .take(STDERR_TAIL_LINES)
+            .rev()
+            .map(|line| clean_bytes(line, STDERR_LINE_MAX_BYTES))
+            .collect();
+    }
+    if kind == DriverErrorKind::Invalid {
+        result.sent = wire.sent;
+    }
+    result
+}
+
+/// `text` without control characters and at most `max_chars` characters long.
+pub fn clean_chars(text: &str, max_chars: usize) -> String {
+    text.chars()
+        .take(max_chars)
+        .map(|character| {
+            if character.is_control() {
+                '\u{fffd}'
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+/// `text` without control characters and at most `max_bytes` bytes long,
+/// never cut inside a character.
+pub fn clean_bytes(text: &str, max_bytes: usize) -> String {
+    let mut out = String::new();
+    for character in text.chars() {
+        let character = if character.is_control() {
+            '\u{fffd}'
+        } else {
+            character
+        };
+        if out.len() + character.len_utf8() > max_bytes {
+            break;
+        }
+        out.push(character);
+    }
+    out
+}
+
+/// UTC, millisecond precision: `2026-12-04T06:00:00.000Z`.
+pub fn is_wire_time(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    const SHAPE: &[u8; 24] = b"dddd-dd-ddTdd:dd:dd.dddZ";
+    bytes.len() == SHAPE.len()
+        && bytes
+            .iter()
+            .zip(SHAPE.iter())
+            .all(|(byte, shape)| match shape {
+                b'd' => byte.is_ascii_digit(),
+                other => byte == other,
+            })
+}
+
+/// 64 lowercase hexadecimal digits.
+pub fn is_sha256(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn shaped<T: for<'de> Deserialize<'de>>(value: Value, what: &str) -> Result<T, DriverError> {
+    serde_json::from_value(value)
+        .map_err(|_| DriverError::malformed(format!("the answer of `{what}` has the wrong shape")))
+}
+
+fn time(text: String, what: &str) -> Result<String, DriverError> {
+    if is_wire_time(&text) {
+        Ok(text)
+    } else {
+        Err(DriverError::malformed(format!("`{what}` is not a time")))
+    }
+}
+
+fn optional_time(text: Option<String>) -> Option<String> {
+    // A time that is not in the agreed form is treated as not given.
+    text.filter(|text| is_wire_time(text))
+}
+
+fn ssh_port(port: Option<u32>) -> Result<Option<u16>, DriverError> {
+    match port {
+        None => Ok(None),
+        Some(port) if port == u32::from(HOST_SSH_PORT) => Ok(Some(HOST_SSH_PORT)),
+        Some(_) => Err(DriverError::malformed(
+            "an SSH port other than the agreed one",
+        )),
+    }
+}
+
+fn boot(boot: u32) -> Result<u32, DriverError> {
+    if boot >= 1 {
+        Ok(boot)
+    } else {
+        Err(DriverError::malformed("a boot count below 1"))
+    }
+}
+
+#[derive(Deserialize)]
+struct WireExit {
+    code: Option<i32>,
+    signal: Option<i32>,
+    by: String,
+}
+
+fn exit_info(wire: WireExit) -> Result<ExitInfo, DriverError> {
+    let by = match wire.by.as_str() {
+        "self" => ExitBy::Itself,
+        "down" => ExitBy::Down,
+        "cut" => ExitBy::Cut,
+        "unknown" => ExitBy::Unknown,
+        _ => return Err(DriverError::malformed("an unknown cause of exit")),
+    };
+    let consistent = match by {
+        ExitBy::Unknown => wire.code.is_none() && wire.signal.is_none(),
+        _ => wire.code.is_some() != wire.signal.is_some(),
+    };
+    if !consistent {
+        return Err(DriverError::malformed(
+            "an exit that has both or neither of a code and a signal",
+        ));
+    }
+    Ok(ExitInfo {
+        code: wire.code,
+        signal: wire.signal,
+        by,
+    })
+}
+
+/// The answer of `up` (new or resumed).
+pub fn up_report(value: Value) -> Result<UpReport, DriverError> {
+    #[derive(Deserialize)]
+    struct WireEmulator {
+        binary: String,
+        version: String,
+        machine: String,
+        accel: String,
+        argv: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct WireUp {
+        state: String,
+        boot: u32,
+        pid: u32,
+        started_at: String,
+        emulator: WireEmulator,
+        ssh_port: Option<u32>,
+    }
+    let wire: WireUp = shaped(value, "up")?;
+    if wire.state != "running" {
+        return Err(DriverError::malformed(
+            "`up` succeeded without a running target",
+        ));
+    }
+    if wire.pid == 0 {
+        return Err(DriverError::malformed("a process number of 0"));
+    }
+    Ok(UpReport {
+        boot: boot(wire.boot)?,
+        pid: wire.pid,
+        started_at: time(wire.started_at, "started_at")?,
+        emulator: EmulatorInfo {
+            binary: clean_bytes(&wire.emulator.binary, SHORT_TEXT_MAX_BYTES),
+            version: clean_bytes(&wire.emulator.version, SHORT_TEXT_MAX_BYTES),
+            machine: clean_bytes(&wire.emulator.machine, SHORT_TEXT_MAX_BYTES),
+            accel: clean_bytes(&wire.emulator.accel, SHORT_TEXT_MAX_BYTES),
+            argv: wire
+                .emulator
+                .argv
+                .iter()
+                .take(ARGV_MAX_ITEMS)
+                .map(|item| clean_bytes(item, ARGV_ITEM_MAX_BYTES))
+                .collect(),
+        },
+        ssh_port: ssh_port(wire.ssh_port)?,
+    })
+}
+
+/// The answer of `status`.
+pub fn status_report(value: Value) -> Result<StatusReport, DriverError> {
+    #[derive(Deserialize)]
+    struct WireStatus {
+        state: String,
+        boot: Option<u32>,
+        pid: Option<u32>,
+        started_at: Option<String>,
+        stopped_at: Option<String>,
+        exit: Option<WireExit>,
+        serial_bytes: Option<u64>,
+        ssh_port: Option<u32>,
+        saves: Option<Vec<String>>,
+    }
+    let wire: WireStatus = shaped(value, "status")?;
+    let running = match wire.state.as_str() {
+        "absent" => return Ok(StatusReport::Absent),
+        "running" => true,
+        "stopped" => false,
+        _ => return Err(DriverError::malformed("an unknown state")),
+    };
+    let missing = || DriverError::malformed("a `status` answer with a field missing");
+    let exit = wire.exit.map(exit_info).transpose()?;
+    if running != exit.is_none() {
+        return Err(DriverError::malformed(
+            "a running target with an exit, or a stopped one without",
+        ));
+    }
+    if running && wire.pid.is_none_or(|pid| pid == 0) {
+        return Err(DriverError::malformed("a running target without a process"));
+    }
+    let saves = wire.saves.ok_or_else(missing)?;
+    if saves.len() > SAVES_MAX || !saves.iter().all(|save| is_target_checkpoint_id(save)) {
+        return Err(DriverError::malformed(
+            "a list of save points that is not one",
+        ));
+    }
+    Ok(StatusReport::Present(PresentStatus {
+        running,
+        boot: boot(wire.boot.ok_or_else(missing)?)?,
+        pid: wire.pid,
+        started_at: time(wire.started_at.ok_or_else(missing)?, "started_at")?,
+        stopped_at: optional_time(wire.stopped_at),
+        exit,
+        serial_bytes: wire.serial_bytes.ok_or_else(missing)?,
+        ssh_port: ssh_port(wire.ssh_port)?,
+        saves,
+    }))
+}
+
+/// The answer of `down`. `keep` is what was asked for.
+pub fn down_report(value: Value, keep: bool) -> Result<DownReport, DriverError> {
+    #[derive(Deserialize)]
+    struct WireDown {
+        state: String,
+        was: String,
+        exit: Option<WireExit>,
+    }
+    let wire: WireDown = shaped(value, "down")?;
+    let was = match wire.was.as_str() {
+        "running" => Was::Running,
+        "stopped" => Was::Stopped,
+        "absent" => Was::Absent,
+        _ => return Err(DriverError::malformed("an unknown earlier state")),
+    };
+    let now_absent = match wire.state.as_str() {
+        "absent" => true,
+        "stopped" => false,
+        _ => return Err(DriverError::malformed("an unknown state after `down`")),
+    };
+    let exit = wire.exit.map(exit_info).transpose()?;
+    // Without --keep nothing may be left; with it, a target that existed is
+    // left stopped and one that did not exist is still not there.
+    let consistent = if keep {
+        now_absent == (was == Was::Absent)
+    } else {
+        now_absent
+    };
+    // A target this call stopped always has an exit; one that was already
+    // stopped may have none on record (its hosting machine was restarted
+    // under it), and the tool then says `null` (design 0008 §4.4).
+    if !consistent || (!now_absent && was == Was::Running && exit.is_none()) {
+        return Err(DriverError::malformed(
+            "a `down` answer that does not fit what was asked",
+        ));
+    }
+    Ok(DownReport {
+        now_absent,
+        was,
+        exit: if now_absent { None } else { exit },
+    })
+}
+
+/// What `serial` says about the file it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialHeader {
+    pub boot: u32,
+    pub since: u64,
+    pub next: u64,
+    pub size: u64,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// The answer of `serial`, checked against what was asked.
+pub fn serial_header(
+    value: Value,
+    asked_since: u64,
+    asked_max: u64,
+) -> Result<SerialHeader, DriverError> {
+    #[derive(Deserialize)]
+    struct WireSerial {
+        boot: u32,
+        since: u64,
+        next: u64,
+        size: u64,
+        bytes: u64,
+        sha256: String,
+    }
+    let wire: WireSerial = shaped(value, "serial")?;
+    // Asking from beyond the end is answered with nothing and the end.
+    let start = asked_since.min(wire.size);
+    let consistent = wire.since == asked_since
+        && wire.next <= wire.size
+        && start.checked_add(wire.bytes) == Some(wire.next)
+        && wire.bytes <= asked_max.min(SERIAL_READ_MAX)
+        && is_sha256(&wire.sha256);
+    if !consistent {
+        return Err(DriverError::malformed(
+            "offsets of `serial` that do not add up",
+        ));
+    }
+    Ok(SerialHeader {
+        boot: boot(wire.boot)?,
+        since: wire.since,
+        next: wire.next,
+        size: wire.size,
+        bytes: wire.bytes,
+        sha256: wire.sha256,
+    })
+}
+
+/// What `frame` says about the picture it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameHeader {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub sha256: String,
+    pub taken_at: String,
+}
+
+/// The answer of `frame`.
+pub fn frame_header(value: Value) -> Result<FrameHeader, DriverError> {
+    #[derive(Deserialize)]
+    struct WireFrame {
+        width: u32,
+        height: u32,
+        bytes: u64,
+        sha256: String,
+        taken_at: String,
+    }
+    let wire: WireFrame = shaped(value, "frame")?;
+    let in_range = (1..=DIMENSION_MAX).contains(&wire.width)
+        && (1..=DIMENSION_MAX).contains(&wire.height)
+        && (1..=FRAME_MAX_BYTES).contains(&wire.bytes)
+        && is_sha256(&wire.sha256);
+    if !in_range {
+        return Err(DriverError::malformed(
+            "a frame outside what a frame can be",
+        ));
+    }
+    Ok(FrameHeader {
+        width: wire.width,
+        height: wire.height,
+        bytes: wire.bytes,
+        sha256: wire.sha256,
+        taken_at: time(wire.taken_at, "taken_at")?,
+    })
+}
+
+/// What `textbuf` says about the file it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextbufHeader {
+    pub sha256: String,
+    pub taken_at: String,
+}
+
+/// The answer of `textbuf`: always 80 × 25 cells, 4000 bytes.
+pub fn textbuf_header(value: Value) -> Result<TextbufHeader, DriverError> {
+    #[derive(Deserialize)]
+    struct WireTextbuf {
+        cols: u32,
+        rows: u32,
+        bytes: u64,
+        sha256: String,
+        taken_at: String,
+    }
+    let wire: WireTextbuf = shaped(value, "textbuf")?;
+    if wire.cols != TEXTBUF_COLS
+        || wire.rows != TEXTBUF_ROWS
+        || wire.bytes != TEXTBUF_BYTES
+        || !is_sha256(&wire.sha256)
+    {
+        return Err(DriverError::malformed("a text buffer of the wrong size"));
+    }
+    Ok(TextbufHeader {
+        sha256: wire.sha256,
+        taken_at: time(wire.taken_at, "taken_at")?,
+    })
+}
+
+/// The answer of `keys`: how many went out, never more than were handed over.
+pub fn keys_sent(value: Value, offered: usize) -> Result<u32, DriverError> {
+    #[derive(Deserialize)]
+    struct WireKeys {
+        sent: u32,
+    }
+    let wire: WireKeys = shaped(value, "keys")?;
+    if wire.sent as usize > offered {
+        return Err(DriverError::malformed(
+            "more keys sent than were handed over",
+        ));
+    }
+    Ok(wire.sent)
+}
+
+/// The answer of `serial-write`.
+pub fn serial_written(value: Value, offered: usize) -> Result<u64, DriverError> {
+    #[derive(Deserialize)]
+    struct WireWritten {
+        bytes: u64,
+    }
+    let wire: WireWritten = shaped(value, "serial-write")?;
+    if wire.bytes > offered as u64 {
+        return Err(DriverError::malformed(
+            "more bytes written than were handed over",
+        ));
+    }
+    Ok(wire.bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SHA: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    const TIME: &str = "2026-12-04T06:00:00.000Z";
+
+    fn line(value: &Value) -> Vec<u8> {
+        format!("{value}\n").into_bytes()
+    }
+
+    fn malformed<T: std::fmt::Debug>(result: Result<T, DriverError>) {
+        match result {
+            Err(error) => assert_eq!(error.kind, DriverErrorKind::Malformed, "{error:?}"),
+            Ok(value) => panic!("accepted: {value:?}"),
+        }
+    }
+
+    #[test]
+    fn an_answer_is_one_line_of_json_object_and_nothing_else() {
+        let ok = json!({"sent": 3});
+        assert_eq!(read_answer(0, &line(&ok)).unwrap(), ok);
+        // The final newline is optional.
+        assert_eq!(read_answer(0, ok.to_string().as_bytes()).unwrap(), ok);
+        for bad in [
+            &b""[..],
+            b"\n",
+            b"{\"sent\":3}\n{\"sent\":4}\n",
+            b"{\"sent\":3}\r\n",
+            b"not json\n",
+            b"[1,2]\n",
+            b"3\n",
+            b"{\"sent\":\xff}\n",
+        ] {
+            malformed(read_answer(0, bad));
+        }
+        let mut long = vec![b' '; STDOUT_MAX];
+        long.extend_from_slice(b"{}");
+        malformed(read_answer(0, &long));
+    }
+
+    #[test]
+    fn what_was_received_is_not_repeated_in_the_refusal() {
+        let error = read_answer(0, b"SECRET-LOOKING-TEXT\n").unwrap_err();
+        assert!(!error.message.contains("SECRET"), "{}", error.message);
+    }
+
+    #[test]
+    fn an_error_needs_a_code_and_an_exit_code_that_agree() {
+        let busy = json!({"error": {"code": "busy", "message": "another call holds the lock"}});
+        let error = read_answer(26, &line(&busy)).unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Busy);
+        assert_eq!(error.message, "another call holds the lock");
+        malformed(read_answer(27, &line(&busy)));
+        malformed(read_answer(0, &line(&busy)));
+        malformed(read_answer(26, &line(&json!({"sent": 1}))));
+        malformed(read_answer(26, &line(&json!({"error": {"code": "busy"}}))));
+        malformed(read_answer(26, &line(&json!({"error": "busy"}))));
+        malformed(read_answer(
+            1,
+            &line(&json!({"error": {"code": "malformed", "message": "x"}})),
+        ));
+    }
+
+    #[test]
+    fn text_from_the_tool_is_cut_and_cleaned() {
+        let long = "x".repeat(MESSAGE_MAX_CHARS + 50);
+        let noisy = format!("line one\nline two\u{1b}[31m{long}");
+        let error = read_answer(
+            1,
+            &line(&json!({"error": {"code": "internal", "message": noisy}})),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Internal);
+        assert_eq!(error.message.chars().count(), MESSAGE_MAX_CHARS);
+        assert!(
+            !error.message.chars().any(char::is_control),
+            "{}",
+            error.message
+        );
+        assert_eq!(clean_bytes("añb", 2), "a");
+        assert_eq!(clean_bytes("a\tb", 10), "a\u{fffd}b");
+    }
+
+    #[test]
+    fn a_failed_start_carries_the_last_twenty_lines_and_only_it_does() {
+        let tail: Vec<String> = (0..30)
+            .map(|index| format!("line {index} {}", "y".repeat(500)))
+            .collect();
+        let failed = json!({"error": {
+            "code": "start_failed", "message": "the emulator exited", "stderr_tail": tail, "sent": 5
+        }});
+        let error = read_answer(28, &line(&failed)).unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::StartFailed);
+        assert_eq!(error.stderr_tail.len(), STDERR_TAIL_LINES);
+        assert!(error.stderr_tail[0].starts_with("line 10 "));
+        assert!(error
+            .stderr_tail
+            .iter()
+            .all(|l| l.len() <= STDERR_LINE_MAX_BYTES));
+        assert_eq!(error.sent, None);
+
+        let invalid = json!({"error": {
+            "code": "invalid", "message": "key 3 is not a key", "sent": 2, "stderr_tail": ["x"]
+        }});
+        let error = read_answer(20, &line(&invalid)).unwrap_err();
+        assert_eq!(error.sent, Some(2));
+        assert!(error.stderr_tail.is_empty());
+    }
+
+    #[test]
+    fn times_and_digests_have_one_form() {
+        assert!(is_wire_time(TIME));
+        for bad in [
+            "2026-12-04T06:00:00Z",
+            "2026-12-04T06:00:00.000+00:00",
+            "2026-12-04 06:00:00.000Z",
+            "2026-12-04T06:00:00.0000Z",
+            "",
+        ] {
+            assert!(!is_wire_time(bad), "{bad}");
+        }
+        assert!(is_sha256(SHA));
+        assert!(!is_sha256(&SHA.to_uppercase()));
+        assert!(!is_sha256(&SHA[1..]));
+    }
+
+    fn up_value() -> Value {
+        json!({
+            "state": "running", "boot": 1, "pid": 4242, "started_at": TIME,
+            "emulator": {
+                "binary": "/usr/bin/qemu-system-x86_64", "version": "10.0.13",
+                "machine": "q35", "accel": "tcg", "argv": ["qemu-system-x86_64", "-S"]
+            },
+            "ssh_port": 2222
+        })
+    }
+
+    #[test]
+    fn up_is_read_and_its_numbers_are_checked() {
+        let report = up_report(up_value()).unwrap();
+        assert_eq!(
+            (report.boot, report.pid, report.ssh_port),
+            (1, 4242, Some(2222))
+        );
+        assert_eq!(report.emulator.argv, ["qemu-system-x86_64", "-S"]);
+        let mut no_port = up_value();
+        no_port["ssh_port"] = Value::Null;
+        assert_eq!(up_report(no_port).unwrap().ssh_port, None);
+        for (field, bad) in [
+            ("state", json!("stopped")),
+            ("boot", json!(0)),
+            ("boot", json!(-1)),
+            ("boot", json!(1.5)),
+            ("pid", json!(0)),
+            ("started_at", json!("yesterday")),
+            ("ssh_port", json!(22)),
+            ("ssh_port", json!(70000)),
+            ("emulator", json!({"binary": "x"})),
+        ] {
+            let mut value = up_value();
+            value[field] = bad;
+            malformed(up_report(value));
+        }
+        let mut missing = up_value();
+        missing.as_object_mut().unwrap().remove("pid");
+        malformed(up_report(missing));
+        // The command line is data: cut, cleaned, and that is all.
+        let mut huge = up_value();
+        huge["emulator"]["argv"] = json!(vec!["a\u{7}".to_string(); ARGV_MAX_ITEMS + 10]);
+        let report = up_report(huge).unwrap();
+        assert_eq!(report.emulator.argv.len(), ARGV_MAX_ITEMS);
+        assert_eq!(report.emulator.argv[0], "a\u{fffd}");
+    }
+
+    fn running_value() -> Value {
+        json!({
+            "state": "running", "boot": 2, "pid": 4242, "started_at": TIME, "stopped_at": null,
+            "exit": null, "serial_bytes": 18234, "ssh_port": null, "saves": ["t1", "t2"]
+        })
+    }
+
+    #[test]
+    fn status_tells_absent_running_and_stopped_apart() {
+        assert_eq!(
+            status_report(json!({"state": "absent"})).unwrap(),
+            StatusReport::Absent
+        );
+        let StatusReport::Present(running) = status_report(running_value()).unwrap() else {
+            panic!("absent");
+        };
+        assert!(running.running);
+        assert_eq!((running.boot, running.serial_bytes), (2, 18234));
+        assert_eq!(running.saves, ["t1", "t2"]);
+
+        let mut stopped = running_value();
+        stopped["state"] = json!("stopped");
+        stopped["stopped_at"] = json!(TIME);
+        stopped["exit"] = json!({"code": 0, "signal": null, "by": "self"});
+        let StatusReport::Present(report) = status_report(stopped.clone()).unwrap() else {
+            panic!("absent");
+        };
+        assert!(!report.running);
+        assert_eq!(
+            report.exit,
+            Some(ExitInfo {
+                code: Some(0),
+                signal: None,
+                by: ExitBy::Itself
+            })
+        );
+
+        // Nobody recorded the end: neither a code nor a signal, no time.
+        let mut unknown = stopped.clone();
+        unknown["exit"] = json!({"code": null, "signal": null, "by": "unknown"});
+        unknown["stopped_at"] = Value::Null;
+        let StatusReport::Present(report) = status_report(unknown).unwrap() else {
+            panic!("absent");
+        };
+        assert_eq!(report.exit.unwrap().by, ExitBy::Unknown);
+        assert_eq!(report.stopped_at, None);
+
+        // A time in another form is treated as not given, not as an error.
+        let mut odd_time = stopped.clone();
+        odd_time["stopped_at"] = json!("some time ago");
+        let StatusReport::Present(report) = status_report(odd_time).unwrap() else {
+            panic!("absent");
+        };
+        assert_eq!(report.stopped_at, None);
+    }
+
+    #[test]
+    fn a_status_that_contradicts_itself_is_refused() {
+        let mut running_with_exit = running_value();
+        running_with_exit["exit"] = json!({"code": 0, "signal": null, "by": "self"});
+        malformed(status_report(running_with_exit));
+        let mut running_without_pid = running_value();
+        running_without_pid["pid"] = Value::Null;
+        malformed(status_report(running_without_pid));
+        let mut stopped_without_exit = running_value();
+        stopped_without_exit["state"] = json!("stopped");
+        malformed(status_report(stopped_without_exit));
+        for exit in [
+            json!({"code": 0, "signal": 9, "by": "down"}),
+            json!({"code": null, "signal": null, "by": "down"}),
+            json!({"code": 1, "signal": null, "by": "unknown"}),
+            json!({"code": 0, "signal": null, "by": "someone"}),
+        ] {
+            let mut value = running_value();
+            value["state"] = json!("stopped");
+            value["exit"] = exit;
+            malformed(status_report(value));
+        }
+        for (field, bad) in [
+            ("state", json!("paused")),
+            ("boot", json!(0)),
+            ("saves", json!(["t1", "../x"])),
+            ("saves", json!(["t01"])),
+            ("serial_bytes", json!(-1)),
+            ("started_at", json!(null)),
+        ] {
+            let mut value = running_value();
+            value[field] = bad;
+            malformed(status_report(value));
+        }
+        let mut missing = running_value();
+        missing.as_object_mut().unwrap().remove("saves");
+        malformed(status_report(missing));
+    }
+
+    #[test]
+    fn down_has_to_fit_what_was_asked() {
+        let gone = json!({"state": "absent", "was": "running", "exit": null});
+        let report = down_report(gone.clone(), false).unwrap();
+        assert!(report.now_absent);
+        assert_eq!(report.was, Was::Running);
+
+        let kept = json!({
+            "state": "stopped", "was": "running",
+            "exit": {"code": null, "signal": 9, "by": "down"}
+        });
+        let report = down_report(kept.clone(), true).unwrap();
+        assert!(!report.now_absent);
+        assert_eq!(report.exit.unwrap().signal, Some(9));
+
+        let nothing = json!({"state": "absent", "was": "absent", "exit": null});
+        assert_eq!(down_report(nothing.clone(), true).unwrap().was, Was::Absent);
+        assert_eq!(down_report(nothing, false).unwrap().was, Was::Absent);
+
+        // Asked to remove, answered "kept"; asked to keep, answered "gone".
+        malformed(down_report(kept, false));
+        malformed(down_report(gone, true));
+        malformed(down_report(
+            json!({"state": "stopped", "was": "absent", "exit": null}),
+            true,
+        ));
+        // Stopped before, and nobody recorded how it ended: no exit is fine.
+        let unrecorded = down_report(
+            json!({"state": "stopped", "was": "stopped", "exit": null}),
+            true,
+        )
+        .unwrap();
+        assert_eq!((unrecorded.was, unrecorded.exit), (Was::Stopped, None));
+        // But one this very call stopped must say how.
+        malformed(down_report(
+            json!({"state": "stopped", "was": "running", "exit": null}),
+            true,
+        ));
+        malformed(down_report(
+            json!({"state": "absent", "was": "paused", "exit": null}),
+            false,
+        ));
+    }
+
+    fn serial_value(since: u64, next: u64, size: u64, bytes: u64) -> Value {
+        json!({"boot": 2, "since": since, "next": next, "size": size, "bytes": bytes, "sha256": SHA})
+    }
+
+    #[test]
+    fn serial_offsets_have_to_add_up() {
+        let header = serial_header(serial_value(18000, 18234, 18234, 234), 18000, 1 << 20).unwrap();
+        assert_eq!(
+            (header.next, header.size, header.bytes),
+            (18234, 18234, 234)
+        );
+        // Not everything fitted: there is more to fetch.
+        serial_header(serial_value(0, 100, 5000, 100), 0, 100).unwrap();
+        // Asked from beyond the end: nothing, and the end.
+        let beyond = serial_header(serial_value(9000, 5000, 5000, 0), 9000, 1 << 20).unwrap();
+        assert_eq!((beyond.next, beyond.bytes), (5000, 0));
+
+        malformed(serial_header(serial_value(0, 100, 5000, 100), 10, 1 << 20)); // other offset
+                                                                                // An answer to another question, with nothing else wrong about it:
+                                                                                // both offsets lie beyond the end, so the rest adds up either way.
+        malformed(serial_header(
+            serial_value(8000, 5000, 5000, 0),
+            9000,
+            1 << 20,
+        ));
+        malformed(serial_header(serial_value(0, 6000, 5000, 6000), 0, 1 << 20)); // past the end
+        malformed(serial_header(serial_value(0, 100, 5000, 90), 0, 1 << 20)); // does not add up
+        malformed(serial_header(serial_value(0, 200, 5000, 200), 0, 100)); // more than asked
+        malformed(serial_header(
+            serial_value(9000, 5000, 5000, 1),
+            9000,
+            1 << 20,
+        ));
+        let mut bad_digest = serial_value(0, 1, 1, 1);
+        bad_digest["sha256"] = json!("abc");
+        malformed(serial_header(bad_digest, 0, 10));
+        let mut boot_zero = serial_value(0, 1, 1, 1);
+        boot_zero["boot"] = json!(0);
+        malformed(serial_header(boot_zero, 0, 10));
+        malformed(serial_header(
+            serial_value(
+                0,
+                SERIAL_READ_MAX + 1,
+                SERIAL_READ_MAX + 1,
+                SERIAL_READ_MAX + 1,
+            ),
+            0,
+            u64::MAX,
+        ));
+    }
+
+    #[test]
+    fn a_frame_and_a_text_buffer_have_to_be_plausible() {
+        let frame =
+            json!({"width": 720, "height": 400, "bytes": 9123, "sha256": SHA, "taken_at": TIME});
+        let header = frame_header(frame.clone()).unwrap();
+        assert_eq!(
+            (header.width, header.height, header.bytes),
+            (720, 400, 9123)
+        );
+        for (field, bad) in [
+            ("width", json!(0)),
+            ("width", json!(DIMENSION_MAX + 1)),
+            ("height", json!(0)),
+            ("bytes", json!(0)),
+            ("bytes", json!(FRAME_MAX_BYTES + 1)),
+            ("sha256", json!("x")),
+            ("taken_at", json!("now")),
+        ] {
+            let mut value = frame.clone();
+            value[field] = bad;
+            malformed(frame_header(value));
+        }
+
+        let buffer =
+            json!({"cols": 80, "rows": 25, "bytes": 4000, "sha256": SHA, "taken_at": TIME});
+        textbuf_header(buffer.clone()).unwrap();
+        for (field, bad) in [
+            ("cols", json!(132)),
+            ("rows", json!(50)),
+            ("bytes", json!(4001)),
+        ] {
+            let mut value = buffer.clone();
+            value[field] = bad;
+            malformed(textbuf_header(value));
+        }
+    }
+
+    #[test]
+    fn no_more_goes_out_than_was_handed_over() {
+        assert_eq!(keys_sent(json!({"sent": 3}), 3).unwrap(), 3);
+        assert_eq!(keys_sent(json!({"sent": 0}), 3).unwrap(), 0);
+        malformed(keys_sent(json!({"sent": 4}), 3));
+        malformed(keys_sent(json!({"sent": "3"}), 3));
+        assert_eq!(serial_written(json!({"bytes": 12}), 12).unwrap(), 12);
+        malformed(serial_written(json!({"bytes": 13}), 12));
+        malformed(serial_written(json!({}), 12));
+    }
+}

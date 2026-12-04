@@ -256,10 +256,9 @@ impl TargetDefinition {
     pub fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
         if self.api_version != TARGET_API_VERSION {
-            problems.push(format!(
-                "apiVersion: expected `{TARGET_API_VERSION}`, found `{}`",
-                self.api_version
-            ));
+            // What was found is not repeated: a value in the wrong place
+            // can be one that must not be shown (contract L4, passwords).
+            problems.push(format!("apiVersion: expected `{TARGET_API_VERSION}`"));
         }
         if !is_work_relative_path(&self.image) {
             problems.push(format!(
@@ -325,9 +324,12 @@ impl TargetDefinition {
                         (Some(_), None) => {}
                         (None, Some(key)) => {
                             if !is_work_relative_path(key) {
-                                problems.push(format!(
-                                    "access.ssh.key: `{key}` must be a path under /work (not absolute, no `..`)"
-                                ));
+                                // Not repeated: people paste the key
+                                // itself where its path belongs.
+                                problems.push(
+                                    "access.ssh.key: must be a path under /work (not absolute, no `..`)"
+                                        .to_string(),
+                                );
                             }
                         }
                         _ => problems.push(

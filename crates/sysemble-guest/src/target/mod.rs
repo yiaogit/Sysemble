@@ -1,0 +1,63 @@
+//! `sysemble-guest target`: run and drive a test target inside a guest.
+//!
+//! The interface is defined by `docs/design/0008-target-driver.md` sections
+//! 2, 3 and 4. On non-Linux builds every target subcommand reports that the
+//! build does not support it; the rest of the crate still compiles there.
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+
+#[cfg(target_os = "linux")]
+mod cli;
+#[cfg(target_os = "linux")]
+mod commands;
+#[cfg(target_os = "linux")]
+mod error;
+#[cfg(target_os = "linux")]
+mod launch;
+#[cfg(target_os = "linux")]
+mod lock;
+#[cfg(target_os = "linux")]
+mod qmp;
+#[cfg(target_os = "linux")]
+mod state;
+#[cfg(target_os = "linux")]
+mod util;
+#[cfg(target_os = "linux")]
+mod watcher;
+
+/// Entry point called from `main`.
+pub fn main(args: Vec<OsString>) -> ExitCode {
+    #[cfg(target_os = "linux")]
+    {
+        cli::main(args)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = args;
+        eprintln!("error: target commands are only available in a Linux build");
+        ExitCode::from(crate::exit::UNSUPPORTED)
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn global_help() -> String {
+    format!(
+        "sysemble-guest {version} target -- in-guest test-target driver
+
+usage:
+  sysemble-guest target up --state-dir <DIR> --instance <ID> --launch <launch.json>
+  sysemble-guest target up --state-dir <DIR> --instance <ID> --resume
+  sysemble-guest target status --state-dir <DIR> --instance <ID>
+  sysemble-guest target down --state-dir <DIR> --instance <ID> [--keep] [--reason down|cut]
+  sysemble-guest target serial --state-dir <DIR> --instance <ID> --since <OFFSET> [--max-bytes <N>] --out <FILE>
+  sysemble-guest target frame --state-dir <DIR> --instance <ID> --out <FILE>
+  sysemble-guest target textbuf --state-dir <DIR> --instance <ID> --out <FILE>
+  sysemble-guest target keys --state-dir <DIR> --instance <ID> --from <FILE> [--gap-ms <N>] [--hold-ms <N>]
+  sysemble-guest target serial-write --state-dir <DIR> --instance <ID> --from <FILE>
+
+Every subcommand prints exactly one JSON object on success or failure.
+See docs/design/0008-target-driver.md section 4 for the fields and exit codes.",
+        version = env!("CARGO_PKG_VERSION")
+    )
+}

@@ -58,6 +58,11 @@ pub fn read_commit(repo: &Path) -> Option<String> {
 }
 
 fn read_commit_within(repo: &Path, limit: Duration) -> Option<String> {
+    // No time at all is never enough, however fast the read would have been
+    // (without this, a zero limit is a race the reader sometimes wins).
+    if limit.is_zero() {
+        return None;
+    }
     let (sender, receiver) = mpsc::channel();
     let repo: PathBuf = repo.to_path_buf();
     thread::Builder::new()
@@ -142,7 +147,7 @@ fn find_packed<'a>(packed: &'a [u8], name: &str) -> Option<&'a str> {
     None
 }
 
-fn open_root(path: &Path) -> Option<OwnedFd> {
+pub(crate) fn open_root(path: &Path) -> Option<OwnedFd> {
     let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
     // The repository directory itself comes from the workspace record: the
     // user chose it on the host, and it may well be reached through a link.
@@ -160,7 +165,7 @@ fn open_root(path: &Path) -> Option<OwnedFd> {
     (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-fn open_dir_at(parent: &OwnedFd, name: &str) -> Option<OwnedFd> {
+pub(crate) fn open_dir_at(parent: &OwnedFd, name: &str) -> Option<OwnedFd> {
     let c_name = CString::new(name).ok()?;
     // SAFETY: `parent` is an open directory and `c_name` a valid C string.
     let fd = unsafe {
@@ -177,7 +182,7 @@ fn open_dir_at(parent: &OwnedFd, name: &str) -> Option<OwnedFd> {
 /// Read the regular file at `components` below `dir`, at most `max` bytes.
 /// `None` when any component is missing or a link, when the last one is not
 /// a regular file, or when it is larger than `max`.
-fn read_small(dir: &OwnedFd, components: &[&str], max: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_small(dir: &OwnedFd, components: &[&str], max: u64) -> Option<Vec<u8>> {
     let (last, parents) = components.split_last()?;
     let mut current: Option<OwnedFd> = None;
     for component in parents {

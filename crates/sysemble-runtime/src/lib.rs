@@ -24,6 +24,7 @@ pub mod oplog;
 pub mod runner;
 pub mod server;
 pub mod supervisor;
+pub mod target;
 
 pub use control::{NoOwnership, OwnershipLookup};
 pub use home::{default_home, home_from_env, HomeLayout};

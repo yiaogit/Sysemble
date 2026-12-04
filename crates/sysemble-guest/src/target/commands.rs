@@ -1,0 +1,903 @@
+//! Implementation of the target subcommands.
+
+use std::fs;
+use std::io::{Read, Seek, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::target::cli::{Action, Common, Reason};
+use crate::target::error::Failure;
+use crate::target::launch::{self, Launch, MainDisk};
+use crate::target::lock;
+use crate::target::qmp;
+use crate::target::state;
+use crate::target::util;
+use crate::target::watcher;
+
+const UP_DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
+const MAIN_LOCK: Duration = Duration::from_secs(2);
+const QMP_LOCK: Duration = Duration::from_secs(5);
+const QMP_TIMEOUT: Duration = Duration::from_secs(2);
+const TEXTBUF_ADDRESS: u64 = 0xb8000;
+const TEXTBUF_SIZE: u64 = 4000;
+const SERIAL_MAX: u64 = 16 * 1024 * 1024;
+const SERIAL_WRITE_MAX: usize = 65_536;
+const SERIAL_TAKEN_TIMEOUT: Duration = Duration::from_secs(10);
+const KEYS_MAX: usize = 32;
+
+pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
+    let state_dir = &common.state_dir;
+    match action {
+        Action::Up { launch, resume } => {
+            up(state_dir, &common.instance, launch.as_deref(), *resume)
+        }
+        Action::Status => status(state_dir, &common.instance),
+        Action::Down { keep, reason } => down(state_dir, &common.instance, *keep, *reason),
+        Action::Serial {
+            since,
+            max_bytes,
+            out,
+        } => serial(state_dir, &common.instance, *since, *max_bytes, out),
+        Action::Frame { out } => frame(state_dir, &common.instance, out),
+        Action::Textbuf { out } => textbuf(state_dir, &common.instance, out),
+        Action::Keys {
+            from,
+            gap_ms,
+            hold_ms,
+        } => keys(state_dir, &common.instance, from, *gap_ms, *hold_ms),
+        Action::SerialWrite { from } => serial_write(state_dir, &common.instance, from),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// up
+// ---------------------------------------------------------------------------
+
+fn up(
+    state_dir: &Path,
+    instance: &str,
+    launch_path: Option<&Path>,
+    resume: bool,
+) -> Result<Value, Failure> {
+    let _lock = lock::lock(
+        &lock::state_lock_path(state_dir),
+        MAIN_LOCK,
+        "the target state directory",
+    )?;
+    if resume {
+        return resume_target(state_dir, instance);
+    }
+    let launch_path = launch_path.ok_or_else(|| Failure::usage("--launch is required"))?;
+    let raw = fs::read(launch_path).map_err(|_| {
+        Failure::not_found(format!(
+            "launch file does not exist: {}",
+            launch_path.display()
+        ))
+    })?;
+    let peek_instance = launch::instance_from_raw(&raw)?;
+    if peek_instance != instance {
+        return Err(Failure::usage(
+            "launch.json instance does not match --instance",
+        ));
+    }
+
+    let existing = state::read_state(state_dir);
+    if let Some(state) = &existing {
+        if state::instance_of(state) == Some(instance) && state::running(state) {
+            return Err(Failure::running("the target is already running"));
+        }
+        kill_state_processes(state);
+        if state_dir.exists() {
+            fs::remove_dir_all(state_dir).map_err(|error| {
+                Failure::internal(format!("cannot clear {}: {error}", state_dir.display()))
+            })?;
+        }
+    } else if state_dir.exists() {
+        fs::remove_dir_all(state_dir).map_err(|error| {
+            Failure::internal(format!("cannot clear {}: {error}", state_dir.display()))
+        })?;
+    }
+    fs::create_dir_all(state_dir).map_err(|error| {
+        Failure::internal(format!("cannot create {}: {error}", state_dir.display()))
+    })?;
+    fs::create_dir_all(state_dir.join("serial")).map_err(|error| {
+        Failure::internal(format!("cannot create the serial directory: {error}"))
+    })?;
+
+    let launch = match launch::parse(raw) {
+        Ok(launch) => launch,
+        Err(failure) => {
+            let _ = fs::remove_dir_all(state_dir);
+            return Err(failure);
+        }
+    };
+    if let Err(failure) = prepare_disks(&launch, state_dir) {
+        let _ = fs::remove_dir_all(state_dir);
+        return Err(failure);
+    }
+    let emulator = match launch::build_emulator(&launch, state_dir, 1) {
+        Ok(emulator) => emulator,
+        Err(failure) => {
+            let _ = fs::remove_dir_all(state_dir);
+            return Err(failure);
+        }
+    };
+    let started_at = util::now_rfc3339();
+    let state_value = json!({
+        "version": 1,
+        "instance": instance,
+        "boot": 1,
+        "watcher_pid": 0,
+        "pid": null,
+        "pid_start": null,
+        "vm_boot_id": util::vm_boot_id(),
+        "started_at": started_at,
+        "stopped_at": null,
+        "exit": null,
+        "ssh_port": if launch.ssh_guest_port.is_some() { json!(2222) } else { Value::Null },
+        "emulator": emulator_json(&emulator),
+    });
+    if let Err(error) = util::write_file(&state::launch_path(state_dir), &launch.raw) {
+        let _ = fs::remove_dir_all(state_dir);
+        return Err(Failure::internal(format!(
+            "cannot write launch.json: {error}"
+        )));
+    }
+    if let Err(error) = state::write_state(state_dir, &state_value) {
+        let _ = fs::remove_dir_all(state_dir);
+        return Err(Failure::internal(format!(
+            "cannot write state.json: {error}"
+        )));
+    }
+    match start_and_confirm(state_dir, 1, &launch, &emulator) {
+        Ok(value) => Ok(value),
+        Err(failure) => {
+            let _ = fs::remove_dir_all(state_dir);
+            Err(failure)
+        }
+    }
+}
+
+fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
+    let old_state = state::requiring(state_dir, instance)?;
+    if state::running(&old_state) {
+        return Err(Failure::running("the target is already running"));
+    }
+    let launch_bytes = fs::read(state::launch_path(state_dir))
+        .map_err(|_| Failure::invalid("the target state has no launch.json"))?;
+    let launch = launch::parse(launch_bytes)?;
+    validate_resume(&launch, state_dir)?;
+    let old_boot = state::boot_of(&old_state)
+        .ok_or_else(|| Failure::invalid("state.json has no boot number"))?;
+    let boot = old_boot
+        .checked_add(1)
+        .ok_or_else(|| Failure::internal("boot number overflow"))?;
+    let old_bytes = fs::read(state::state_path(state_dir))
+        .map_err(|error| Failure::internal(format!("cannot read state.json: {error}")))?;
+    util::atomic_write(&state::before_path(state_dir), &old_bytes)
+        .map_err(|error| Failure::internal(format!("cannot save state.before.json: {error}")))?;
+
+    for name in ["qmp.sock", "serial.sock", "stop-reason"] {
+        let _ = fs::remove_file(state_dir.join(name));
+    }
+    fs::create_dir_all(state_dir.join("serial")).map_err(|error| {
+        Failure::internal(format!("cannot create the serial directory: {error}"))
+    })?;
+    let emulator = match launch::build_emulator(&launch, state_dir, boot) {
+        Ok(emulator) => emulator,
+        Err(failure) => {
+            let _ = restore_resume(state_dir, boot, &old_bytes);
+            return Err(failure);
+        }
+    };
+    let started_at = util::now_rfc3339();
+    let mut value = old_state;
+    value["boot"] = json!(boot);
+    value["watcher_pid"] = json!(0);
+    value["pid"] = Value::Null;
+    value["pid_start"] = Value::Null;
+    value["vm_boot_id"] = json!(util::vm_boot_id());
+    value["started_at"] = json!(started_at);
+    value["stopped_at"] = Value::Null;
+    value["exit"] = Value::Null;
+    value["ssh_port"] = if launch.ssh_guest_port.is_some() {
+        json!(2222)
+    } else {
+        Value::Null
+    };
+    value["emulator"] = emulator_json(&emulator);
+    if let Err(error) = state::write_state(state_dir, &value) {
+        let _ = restore_resume(state_dir, boot, &old_bytes);
+        return Err(Failure::internal(format!(
+            "cannot write state.json: {error}"
+        )));
+    }
+
+    match start_and_confirm(state_dir, boot, &launch, &emulator) {
+        Ok(result) => {
+            let _ = fs::remove_file(state::before_path(state_dir));
+            Ok(result)
+        }
+        Err(failure) => {
+            let restored = restore_resume(state_dir, boot, &old_bytes);
+            match restored {
+                Ok(()) => Err(failure),
+                Err(restore_failure) => Err(restore_failure),
+            }
+        }
+    }
+}
+
+fn prepare_disks(launch: &Launch, state_dir: &Path) -> Result<(), Failure> {
+    match &launch.main {
+        MainDisk::Disk { path, format } => {
+            launch::create_overlay(path, format, &state_dir.join("overlay.qcow2"))?;
+        }
+        MainDisk::Cdrom { .. } => {}
+    }
+    for (index, disk) in launch.disks.iter().enumerate() {
+        if let launch::ExtraDisk::Blank { gb } = disk {
+            launch::create_blank(&state_dir.join(format!("disk-{}.qcow2", index + 1)), *gb)?;
+        }
+    }
+    launch::copy_vars_file(launch, state_dir)?;
+    Ok(())
+}
+
+fn validate_resume(launch: &Launch, state_dir: &Path) -> Result<(), Failure> {
+    for name in ["launch.json", "state.json"] {
+        if !state_dir.join(name).is_file() {
+            return Err(Failure::invalid(format!(
+                "the target state is missing {name}"
+            )));
+        }
+    }
+    match &launch.main {
+        MainDisk::Disk { path, format } => {
+            let overlay = state_dir.join("overlay.qcow2");
+            if !overlay.is_file() {
+                return Err(Failure::invalid(
+                    "the target state is missing overlay.qcow2",
+                ));
+            }
+            launch::probe_image(path)?;
+            launch::validate_overlay(&overlay, path, format)?;
+        }
+        MainDisk::Cdrom { .. } => {}
+    }
+    for (index, disk) in launch.disks.iter().enumerate() {
+        match disk {
+            launch::ExtraDisk::Blank { .. } => {
+                let path = state_dir.join(format!("disk-{}.qcow2", index + 1));
+                if !path.is_file() {
+                    return Err(Failure::invalid(format!(
+                        "the target state is missing {}",
+                        path.display()
+                    )));
+                }
+                launch::validate_blank_disk(&path)?;
+            }
+            launch::ExtraDisk::Path { path, .. } => {
+                launch::probe_image(path)?;
+            }
+        }
+    }
+    if launch.firmware == "uefi" && !state_dir.join("vars.fd").is_file() {
+        return Err(Failure::invalid("the target state is missing vars.fd"));
+    }
+    Ok(())
+}
+
+fn start_and_confirm(
+    state_dir: &Path,
+    boot: u64,
+    launch: &Launch,
+    emulator: &launch::Emulator,
+) -> Result<Value, Failure> {
+    let (watcher_pid, pipe) = watcher::spawn(state_dir, boot)?;
+    let mut value = state::read_state(state_dir)
+        .ok_or_else(|| Failure::internal("state.json disappeared while starting"))?;
+    value["watcher_pid"] = json!(watcher_pid);
+    if let Err(error) = state::write_state(state_dir, &value) {
+        util::kill(watcher_pid, libc::SIGKILL);
+        return Err(Failure::internal(format!(
+            "cannot write state.json: {error}"
+        )));
+    }
+    if let Err(error) = pipe.release() {
+        util::kill(watcher_pid, libc::SIGKILL);
+        return Err(Failure::internal(format!(
+            "cannot release the watcher: {error}"
+        )));
+    }
+
+    let timeout = up_timeout();
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(state) = state::read_state(state_dir) {
+            if state
+                .get("exit")
+                .map(|exit| !exit.is_null())
+                .unwrap_or(false)
+            {
+                return Err(start_failure(
+                    state_dir,
+                    boot,
+                    "the emulator exited before the target started",
+                ));
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(start_failure(
+                state_dir,
+                boot,
+                "the emulator did not answer the management handshake in time",
+            ));
+        }
+        match qmp::Qmp::open(&state::qmp_socket(state_dir), Duration::from_millis(150)) {
+            Ok(mut qmp) => {
+                if let Err(message) = qmp.call("query-status", None) {
+                    return Err(start_failure(
+                        state_dir,
+                        boot,
+                        &format!(
+                            "the management interface did not answer a status query: {message}"
+                        ),
+                    ));
+                }
+                if let Err(message) = qmp.call("cont", None) {
+                    return Err(start_failure(
+                        state_dir,
+                        boot,
+                        &format!("the management interface rejected cont: {message}"),
+                    ));
+                }
+                let pid_deadline = Instant::now() + Duration::from_secs(2);
+                let state = loop {
+                    let state = state::read_state(state_dir)
+                        .ok_or_else(|| Failure::internal("state.json disappeared after start"))?;
+                    if state.get("pid").and_then(Value::as_i64).is_some() {
+                        break state;
+                    }
+                    if Instant::now() >= pid_deadline {
+                        return Err(start_failure(
+                            state_dir,
+                            boot,
+                            "the watcher did not record the emulator pid",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                };
+                let pid = state["pid"].as_i64().expect("checked above");
+                return Ok(json!({
+                    "state": "running",
+                    "boot": boot,
+                    "pid": pid,
+                    "started_at": state.get("started_at").cloned().unwrap_or(Value::Null),
+                    "emulator": state.get("emulator").cloned().unwrap_or_else(|| emulator_json(emulator)),
+                    "ssh_port": if launch.ssh_guest_port.is_some() { json!(2222) } else { Value::Null },
+                }));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+fn start_failure(state_dir: &Path, boot: u64, message: &str) -> Failure {
+    let tail = util::stderr_tail(&state::emulator_stderr_path(state_dir, boot), 20);
+    let state = state::read_state(state_dir);
+    if let Some(state) = state {
+        kill_state_processes(&state);
+    }
+    Failure::start_failed(message, tail)
+}
+
+fn restore_resume(state_dir: &Path, boot: u64, old_bytes: &[u8]) -> Result<(), Failure> {
+    let state = state::read_state(state_dir);
+    if let Some(state) = state {
+        kill_state_processes(&state);
+    }
+    let _ = fs::remove_file(state::serial_path(state_dir, boot));
+    let _ = fs::remove_file(state::emulator_stderr_path(state_dir, boot));
+    let _ = fs::remove_file(state::qmp_socket(state_dir));
+    let _ = fs::remove_file(state::serial_socket(state_dir));
+    let _ = fs::remove_file(state_dir.join("stop-reason"));
+    util::atomic_write(&state::state_path(state_dir), old_bytes)
+        .map_err(|error| Failure::internal(format!("cannot restore state.before.json: {error}")))?;
+    let _ = fs::remove_file(state::before_path(state_dir));
+    Ok(())
+}
+
+fn kill_state_processes(state: &Value) {
+    let watcher = state
+        .get("watcher_pid")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let emulator = state.get("pid").and_then(Value::as_i64).unwrap_or(0);
+    if emulator > 1 {
+        util::kill(emulator, libc::SIGKILL);
+    }
+    if watcher > 1 && util::process_exists(watcher) {
+        util::kill(watcher, libc::SIGKILL);
+    }
+    if emulator > 1 {
+        let _ = util::wait_gone(emulator, Duration::from_secs(1));
+    }
+    if watcher > 1 {
+        let _ = util::wait_gone(watcher, Duration::from_secs(1));
+    }
+}
+
+fn emulator_json(emulator: &launch::Emulator) -> Value {
+    json!({
+        "binary": emulator.binary.to_string_lossy(),
+        "version": emulator.version,
+        "machine": emulator.machine,
+        "accel": emulator.accel,
+        "argv": emulator.argv,
+    })
+}
+
+fn up_timeout() -> Duration {
+    std::env::var("SYSEMBLE_TARGET_UP_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(UP_DEFAULT_TIMEOUT)
+}
+
+// ---------------------------------------------------------------------------
+// status and down
+// ---------------------------------------------------------------------------
+
+fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
+    let Some(state) = state::read_state(state_dir) else {
+        return Ok(json!({"state": "absent"}));
+    };
+    if state::instance_of(&state) != Some(instance) {
+        return Ok(json!({"state": "absent"}));
+    }
+    let state = state::settled(state_dir, state);
+    let running = state::running(&state);
+    let boot = state::boot_of(&state).unwrap_or(0);
+    let serial_bytes = state::serial_path(state_dir, boot)
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if running {
+        return Ok(json!({
+            "state": "running",
+            "boot": boot,
+            "pid": state.get("pid").cloned().unwrap_or(Value::Null),
+            "started_at": state.get("started_at").cloned().unwrap_or(Value::Null),
+            "stopped_at": Value::Null,
+            "exit": Value::Null,
+            "serial_bytes": serial_bytes,
+            "ssh_port": state.get("ssh_port").cloned().unwrap_or(Value::Null),
+            "saves": [],
+        }));
+    }
+    let (exit, stopped_at) = match state.get("exit") {
+        Some(exit) if !exit.is_null() => (
+            exit.clone(),
+            state.get("stopped_at").cloned().unwrap_or(Value::Null),
+        ),
+        _ => (
+            json!({"code": null, "signal": null, "by": "unknown"}),
+            Value::Null,
+        ),
+    };
+    Ok(json!({
+        "state": "stopped",
+        "boot": boot,
+        "pid": state.get("pid").cloned().unwrap_or(Value::Null),
+        "started_at": state.get("started_at").cloned().unwrap_or(Value::Null),
+        "stopped_at": stopped_at,
+        "exit": exit,
+        "serial_bytes": serial_bytes,
+        "ssh_port": state.get("ssh_port").cloned().unwrap_or(Value::Null),
+        "saves": [],
+    }))
+}
+
+fn down(state_dir: &Path, instance: &str, keep: bool, reason: Reason) -> Result<Value, Failure> {
+    let _lock = lock::lock(
+        &lock::state_lock_path(state_dir),
+        MAIN_LOCK,
+        "the target state directory",
+    )?;
+    let state = state::read_state(state_dir).map(|state| {
+        if state::instance_of(&state) == Some(instance) {
+            // One that has just ended by itself: let its watcher say how.
+            state::settled(state_dir, state)
+        } else {
+            state
+        }
+    });
+    let same = state
+        .as_ref()
+        .map(|state| state::instance_of(state) == Some(instance))
+        .unwrap_or(false);
+    let was = if same {
+        state
+            .as_ref()
+            .map(|state| {
+                if state::running(state) {
+                    "running"
+                } else {
+                    "stopped"
+                }
+            })
+            .unwrap_or("absent")
+    } else {
+        "absent"
+    };
+    if !same {
+        if !keep {
+            if let Some(state) = &state {
+                kill_state_processes(state);
+            }
+            let _ = fs::remove_dir_all(state_dir);
+        }
+        return Ok(json!({"state": "absent", "was": "absent", "exit": null}));
+    }
+    let state = state.expect("checked above");
+    let mut exit = state.get("exit").cloned().unwrap_or(Value::Null);
+    if was == "running" {
+        let reason_text = match reason {
+            Reason::Down => "down",
+            Reason::Cut => "cut",
+        };
+        let _ = util::write_file(&state_dir.join("stop-reason"), reason_text.as_bytes());
+        if let Some(pid) = state.get("pid").and_then(Value::as_i64) {
+            util::kill(pid, libc::SIGKILL);
+            let _ = util::wait_gone(pid, Duration::from_secs(10));
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(current) = state::read_state(state_dir) {
+                if current
+                    .get("exit")
+                    .map(|value| !value.is_null())
+                    .unwrap_or(false)
+                {
+                    exit = current.get("exit").cloned().unwrap_or(Value::Null);
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                // The watcher did not record it; make the record ourselves.
+                let mut current = state.clone();
+                current["exit"] = json!({"code": null, "signal": 9, "by": reason_text});
+                current["stopped_at"] = json!(util::now_rfc3339());
+                let _ = state::write_state(state_dir, &current);
+                exit = current["exit"].clone();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if let Some(watcher) = state.get("watcher_pid").and_then(Value::as_i64) {
+            if util::process_exists(watcher) {
+                util::kill(watcher, libc::SIGKILL);
+            }
+        }
+    }
+    if !keep {
+        let _ = fs::remove_dir_all(state_dir);
+        return Ok(json!({"state": "absent", "was": was, "exit": null}));
+    }
+    Ok(json!({"state": "stopped", "was": was, "exit": exit}))
+}
+
+// ---------------------------------------------------------------------------
+// serial
+// ---------------------------------------------------------------------------
+
+fn serial(
+    state_dir: &Path,
+    instance: &str,
+    since: u64,
+    max_bytes: u64,
+    out: &Path,
+) -> Result<Value, Failure> {
+    if max_bytes > SERIAL_MAX {
+        return Err(Failure::usage(format!(
+            "--max-bytes must be at most {SERIAL_MAX}"
+        )));
+    }
+    let state = state::requiring(state_dir, instance)?;
+    let boot =
+        state::boot_of(&state).ok_or_else(|| Failure::internal("state.json has no boot number"))?;
+    let path = state::serial_path(state_dir, boot);
+    let mut bytes = Vec::new();
+    {
+        let mut file = fs::File::open(&path)
+            .map_err(|error| Failure::internal(format!("cannot open the serial log: {error}")))?;
+        let size = file
+            .metadata()
+            .map_err(|error| Failure::internal(format!("cannot stat the serial log: {error}")))?
+            .len();
+        let start = since.min(size);
+        let count = max_bytes.min(size - start);
+        file.seek(std::io::SeekFrom::Start(start))
+            .map_err(|error| Failure::internal(format!("cannot seek the serial log: {error}")))?;
+        bytes.resize(count as usize, 0);
+        if count > 0 {
+            file.read_exact(&mut bytes).map_err(|error| {
+                Failure::internal(format!("cannot read the serial log: {error}"))
+            })?;
+        }
+        write_out(out, &bytes)?;
+        let next = if since > size {
+            size
+        } else {
+            start + bytes.len() as u64
+        };
+        Ok(json!({
+            "boot": boot,
+            "since": since,
+            "next": next,
+            "size": size,
+            "bytes": bytes.len(),
+            "sha256": sha256(&bytes),
+        }))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// frame and textbuf
+// ---------------------------------------------------------------------------
+
+fn frame(state_dir: &Path, instance: &str, out: &Path) -> Result<Value, Failure> {
+    let state = state::requiring(state_dir, instance)?;
+    let (display, _arch) = state::launch_display_arch(state_dir)?;
+    if !state::running(&state) {
+        return Err(Failure::not_running("the target is not running"));
+    }
+    if !display {
+        return Err(Failure::invalid("this target has no display"));
+    }
+    let _qmp_lock = lock::lock(
+        &state_dir.join("qmp.lock"),
+        QMP_LOCK,
+        "the management interface",
+    )?;
+    let mut qmp = qmp::Qmp::open(&state::qmp_socket(state_dir), QMP_TIMEOUT)?;
+    let temporary = util::unique_state_temp(state_dir, "frame.png");
+    let result = qmp.screendump(&temporary).map_err(Failure::not_ready);
+    result?;
+    let bytes = fs::read(&temporary).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        Failure::not_ready(format!("the emulator did not write a frame: {error}"))
+    })?;
+    let _ = fs::remove_file(&temporary);
+    let (width, height) = png_dimensions(&bytes)
+        .ok_or_else(|| Failure::not_ready("the emulator did not return a PNG image"))?;
+    write_out(out, &bytes)?;
+    Ok(json!({
+        "width": width,
+        "height": height,
+        "bytes": bytes.len(),
+        "sha256": sha256(&bytes),
+        "taken_at": util::now_rfc3339(),
+    }))
+}
+
+fn textbuf(state_dir: &Path, instance: &str, out: &Path) -> Result<Value, Failure> {
+    let state = state::requiring(state_dir, instance)?;
+    let (display, arch) = state::launch_display_arch(state_dir)?;
+    if !state::running(&state) {
+        return Err(Failure::not_running("the target is not running"));
+    }
+    if !display {
+        return Err(Failure::invalid("this target has no display"));
+    }
+    if arch != launch::X86_64 {
+        return Err(Failure::unsupported(
+            "the text buffer is only available on x86_64 targets",
+        ));
+    }
+    let _qmp_lock = lock::lock(
+        &state_dir.join("qmp.lock"),
+        QMP_LOCK,
+        "the management interface",
+    )?;
+    let mut qmp = qmp::Qmp::open(&state::qmp_socket(state_dir), QMP_TIMEOUT)?;
+    let temporary = util::unique_state_temp(state_dir, "textbuf");
+    qmp.pmemsave(TEXTBUF_ADDRESS, TEXTBUF_SIZE, &temporary)
+        .map_err(Failure::not_ready)?;
+    let bytes = fs::read(&temporary).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        Failure::not_ready(format!(
+            "the emulator did not write the text buffer: {error}"
+        ))
+    })?;
+    let _ = fs::remove_file(&temporary);
+    if bytes.len() != TEXTBUF_SIZE as usize {
+        return Err(Failure::not_ready(format!(
+            "the emulator wrote {} bytes instead of {TEXTBUF_SIZE}",
+            bytes.len()
+        )));
+    }
+    write_out(out, &bytes)?;
+    Ok(json!({
+        "cols": 80,
+        "rows": 25,
+        "bytes": bytes.len(),
+        "sha256": sha256(&bytes),
+        "taken_at": util::now_rfc3339(),
+    }))
+}
+
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    if bytes.len() < 24 || bytes[..8] != SIGNATURE {
+        return None;
+    }
+    if &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some((width, height))
+}
+
+// ---------------------------------------------------------------------------
+// keys and serial-write
+// ---------------------------------------------------------------------------
+
+fn keys(
+    state_dir: &Path,
+    instance: &str,
+    from: &Path,
+    gap_ms: u64,
+    hold_ms: u64,
+) -> Result<Value, Failure> {
+    let state = state::requiring(state_dir, instance)?;
+    let (display, _arch) = state::launch_display_arch(state_dir)?;
+    if !state::running(&state) {
+        return Err(Failure::not_running("the target is not running"));
+    }
+    if !display {
+        return Err(Failure::invalid("this target has no display"));
+    }
+    let bytes =
+        fs::read(from).map_err(|error| Failure::invalid(format!("cannot read --from: {error}")))?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| Failure::invalid(format!("--from is not valid JSON: {error}")))?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| Failure::invalid("--from must be a JSON array of key arrays"))?;
+    if items.len() > KEYS_MAX {
+        return Err(Failure::usage(format!(
+            "at most {KEYS_MAX} key items may be sent at once"
+        )));
+    }
+    let mut keys: Vec<Vec<String>> = Vec::with_capacity(items.len());
+    for item in items {
+        let array = item
+            .as_array()
+            .ok_or_else(|| Failure::invalid("every key item must be an array"))?;
+        let mut names = Vec::with_capacity(array.len());
+        for name in array {
+            names.push(
+                name.as_str()
+                    .ok_or_else(|| Failure::invalid("key names must be strings"))?
+                    .to_string(),
+            );
+        }
+        keys.push(names);
+    }
+    let _qmp_lock = lock::lock(
+        &state_dir.join("qmp.lock"),
+        QMP_LOCK,
+        "the management interface",
+    )?;
+    let mut qmp = qmp::Qmp::open(&state::qmp_socket(state_dir), QMP_TIMEOUT)?;
+    let gap = gap_ms
+        .checked_add(hold_ms)
+        .ok_or_else(|| Failure::usage("--gap-ms and --hold-ms are too large"))?;
+    let gap = Duration::from_millis(gap);
+    for (index, names) in keys.iter().enumerate() {
+        if let Err(message) = qmp.send_key(names) {
+            return Err(Failure::invalid(format!(
+                "key item {} was rejected: {message}",
+                index + 1
+            ))
+            .with_sent(index));
+        }
+        if index + 1 < keys.len() {
+            std::thread::sleep(gap);
+        }
+    }
+    Ok(json!({"sent": keys.len()}))
+}
+
+fn serial_write(state_dir: &Path, instance: &str, from: &Path) -> Result<Value, Failure> {
+    let state = state::requiring(state_dir, instance)?;
+    if !state::running(&state) {
+        return Err(Failure::not_running("the target is not running"));
+    }
+    let bytes =
+        fs::read(from).map_err(|error| Failure::invalid(format!("cannot read --from: {error}")))?;
+    if bytes.len() > SERIAL_WRITE_MAX {
+        return Err(Failure::usage(format!(
+            "at most {SERIAL_WRITE_MAX} bytes may be written at once"
+        )));
+    }
+    let _serial_lock = lock::lock(&state_dir.join("serial.lock"), QMP_LOCK, "the serial port")?;
+    let mut stream = UnixStream::connect(state::serial_socket(state_dir)).map_err(|error| {
+        Failure::not_ready(format!("cannot connect to the serial socket: {error}"))
+    })?;
+    stream.write_all(&bytes).map_err(|error| {
+        Failure::not_ready(format!("cannot write to the serial socket: {error}"))
+    })?;
+    stream
+        .flush()
+        .map_err(|error| Failure::not_ready(format!("cannot flush the serial socket: {error}")))?;
+    // The emulator takes bytes off this connection only as fast as the
+    // target's serial port accepts them, and drops whatever it has not taken
+    // when the connection closes. Seen on a real emulator: of 23 bytes
+    // written and closed at once, a firmware prompt received one. So stay
+    // connected until all of it has been taken.
+    let deadline = Instant::now() + SERIAL_TAKEN_TIMEOUT;
+    loop {
+        match untaken(&stream) {
+            Ok(false) => break,
+            Ok(true) => {}
+            // Not knowing is not the same as "all taken".
+            Err(error) => {
+                return Err(Failure::internal(format!(
+                    "cannot tell whether the target took the bytes from its serial port: {error}"
+                )))
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(Failure::new(
+                "timeout",
+                format!(
+                    "the target did not take the bytes from its serial port within {} s; what it had not taken is dropped",
+                    SERIAL_TAKEN_TIMEOUT.as_secs()
+                ),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(json!({"bytes": bytes.len()}))
+}
+
+/// Whether the other end of a connected Unix socket still has bytes of ours
+/// that it has not read.
+fn untaken(stream: &UnixStream) -> std::io::Result<bool> {
+    let mut queued: libc::c_int = 0;
+    // SAFETY: `stream` is an open socket and `queued` a valid place for the
+    // one integer this request writes.
+    let done = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &mut queued) };
+    if done != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(queued > 0)
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+fn write_out(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    util::atomic_write(path, bytes)
+        .map_err(|error| Failure::internal(format!("cannot write {}: {error}", path.display())))
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut text = String::with_capacity(64);
+    for byte in digest {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}

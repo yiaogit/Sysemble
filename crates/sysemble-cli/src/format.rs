@@ -62,6 +62,16 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "env.rm" => env_rm(data),
         "env.tree" => env_tree(data),
         "summary" => summary(data),
+        "target.up" => kv(&[
+            ("created", boolean(data, "created")),
+            ("arch", text(data, "arch")),
+            ("memory_mb", number(data, "memory_mb")),
+            ("display", boolean(data, "display")),
+            ("access", text(data, "access")),
+        ]),
+        "target.status" => target_status(data),
+        "target.down" => kv(&[("was", text(data, "was")), ("kept", boolean(data, "kept"))]),
+        "target.serial" => target_serial(data),
         "env.finish" => finish(data),
         "job.list" => job_list(data),
         "job.status" => job_status(data),
@@ -394,6 +404,59 @@ fn summary(data: &Value) -> Vec<String> {
         Some(text) => text.lines().map(str::to_string).collect(),
         None => fallback(data),
     }
+}
+
+fn target_status(data: &Value) -> Vec<String> {
+    let mut lines = kv(&[
+        ("state", text(data, "state")),
+        ("started_at", text(data, "started_at")),
+        ("stopped_at", text(data, "stopped_at")),
+        ("exit_code", number(data, "exit_code")),
+        ("display_mode", text(data, "display_mode")),
+        ("last_frame_at", text(data, "last_frame_at")),
+        ("access", text(data, "access")),
+    ]);
+    let stages: Vec<String> = data
+        .get("stages")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    format!(
+                        "{} ({}, {})",
+                        text(item, "stage"),
+                        text(item, "source"),
+                        text(item, "at")
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    lines.push(if stages.is_empty() {
+        "stages: none reached yet".to_string()
+    } else {
+        format!("stages: {}", stages.join(" -> "))
+    });
+    let saves: Vec<&str> = data
+        .get("checkpoints")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !saves.is_empty() {
+        lines.push(format!("checkpoints: {}", saves.join(", ")));
+    }
+    lines
+}
+
+/// The serial text as it is, then one line saying where to continue from.
+fn target_serial(data: &Value) -> Vec<String> {
+    let Some(text) = data.get("text").and_then(Value::as_str) else {
+        return fallback(data);
+    };
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    lines.push(format!("-- offset {}", number(data, "offset")));
+    lines
 }
 
 fn finish(data: &Value) -> Vec<String> {

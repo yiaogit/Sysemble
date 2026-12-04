@@ -4491,6 +4491,523 @@
       "streaming": false,
       "summary": "给 agent 的一次性文字概况。",
       "target_param": null
+    },
+    "target.down": {
+      "cli": "target down",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "field": "keep",
+          "help": "只停掉，覆盖层、保存点、帧与日志都留着",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--keep",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        }
+      ],
+      "description": "停掉的做法与断电相同：立即结束模拟器，不通知被测系统。要干净关机，先在被测机里自己关机，等 `target.status` 变为 `stopped`。`keep` 只停掉，其余保留，之后可以不带 `file` 地 `target.up` 再启动。没有被测机时照样成功。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.down`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keep": {
+            "description": "只停掉，覆盖层、保存点、帧与日志都保留。",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.down`.",
+        "properties": {
+          "kept": {
+            "description": "是否还留着（`--keep`）。",
+            "type": "boolean"
+          },
+          "was": {
+            "description": "调用之前的状态；没有被测机时是 `null`（照样算成功）。",
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kept"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "停掉被测机；默认连同它的盘、保存点、帧与日志一起清掉。",
+      "target_param": "env"
+    },
+    "target.serial": {
+      "cli": "target serial",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "since",
+          "help": "从这个偏移开始（上一次返回的 offset）",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--since",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "偏移"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "tail",
+          "help": "只要最后这么多行（1 到 10000）",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--tail",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "行数"
+        }
+      ],
+      "description": "返回的文字已经去掉终端控制序列；原始字节另存。`since` 是原始日志里的字节偏移（上一次返回的 `offset`），超过末尾时返回空内容与当前的偏移；`tail` 只要最后那么多行。被测机停着时照常回答（最近一次启动的日志）。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.serial`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "description": "从这个偏移开始（上一次返回的 `offset`）。超过末尾时返回空内容。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tail": {
+            "description": "只要最后这么多行。",
+            "format": "uint32",
+            "maximum": 10000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.serial`.",
+        "properties": {
+          "offset": {
+            "description": "日志当前的末尾；下一次把它作为 `since`。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "已去掉终端控制序列的文字。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "offset",
+          "text"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "被测机这次启动的串口日志。",
+      "target_param": "env"
+    },
+    "target.status": {
+      "cli": "target status",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "`running` 或 `stopped`（附退出码与时间）、这次启动已到的阶段、显示模式、最后一帧的时间、通道、保存点。每次都当场去问，不凭上次记的。没有被测机时返回 `SYSEMBLE_NOT_FOUND`。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters shared by the read-only target queries that take nothing but the workspace: `target.status`, `target.ui`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.status`.",
+        "properties": {
+          "access": {
+            "description": "Which channel an operation used.",
+            "enum": [
+              "ssh",
+              "serial"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkpoints": {
+            "description": "现有的保存点，`t1`、`t2`…",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "display_mode": {
+            "description": "What the display is showing.",
+            "oneOf": [
+              {
+                "enum": [
+                  "graphics"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "720×400 with a non-empty text buffer.",
+                "enum": [
+                  "text"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The definition says `display: false`.",
+                "enum": [
+                  "none"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "exit_code": {
+            "description": "已停止时：模拟器的退出码；被信号结束时是 `null`。",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_frame_at": {
+            "description": "最后一帧的时间；还没有帧时是 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stages": {
+            "description": "这次启动已到的阶段，按到达的先后；跳过的阶段不在里面。",
+            "items": {
+              "additionalProperties": false,
+              "description": "A stage a target has reached during its current boot.",
+              "properties": {
+                "at": {
+                  "description": "RFC 3339 UTC.",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "Where the rule that matched was looking.",
+                  "oneOf": [
+                    {
+                      "description": "The serial log.",
+                      "enum": [
+                        "serial"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The text buffer of the display.",
+                      "enum": [
+                        "textbuf"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Text recognition on the host. Approximate.",
+                      "enum": [
+                        "ocr"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "stage": {
+                  "description": "Boot stages, in order. A target only ever moves forward (L7).",
+                  "enum": [
+                    "firmware",
+                    "bootloader",
+                    "kernel",
+                    "initrd",
+                    "init",
+                    "login"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "source",
+                "stage"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "started_at": {
+            "description": "这次启动的时间。",
+            "type": "string"
+          },
+          "state": {
+            "description": "Whether a target is running.",
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "type": "string"
+          },
+          "stopped_at": {
+            "description": "已停止时：停下的时间。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "checkpoints",
+          "display_mode",
+          "stages",
+          "started_at",
+          "state"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "被测机在运行还是已停止，到了哪个启动阶段。",
+      "target_param": "env"
+    },
+    "target.up": {
+      "cli": "target up",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "file",
+          "help": "被测机定义，路径相对于工位的 /work；给了就新建，不给就把已停止的那一台再启动一次",
+          "key_value": false,
+          "kind": "string",
+          "option": "--file",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "target.yaml"
+        }
+      ],
+      "description": "同一台工位里同时只有一台被测机。带 `file`：按这份定义新建一台（`file` 是工位 `/work` 下的路径）；已经有一台——在运行或停着——时返回 `SYSEMBLE_BUSY`，先 `target.down`。不带：把已停止的那一台在原来的盘上再启动一次。模拟器跑在工位里，纯软件模拟，定义之外的东西不影响被测系统看到的机器。模拟器起不来时返回 `SYSEMBLE_TARGET_EXITED` 并附它标准错误的最后 20 行：新建的什么都不留，再次启动的回到调用之前的样子。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.up`.",
+        "properties": {
+          "env": {
+            "description": "工位名。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "description": "被测机定义的路径，相对于工位的 `/work`。给了就新建一台；不给就把已停止的那一台在原来的覆盖层上再次启动。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.up`.",
+        "properties": {
+          "access": {
+            "description": "定义里写的通道；没有 `access` 时是 `null`。",
+            "enum": [
+              "ssh",
+              "serial"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "arch": {
+            "description": "CPU architecture of a target.",
+            "enum": [
+              "x86_64",
+              "aarch64"
+            ],
+            "type": "string"
+          },
+          "created": {
+            "description": "`true`：按定义新建的；`false`：已停止的那一台再次启动。",
+            "type": "boolean"
+          },
+          "display": {
+            "type": "boolean"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "arch",
+          "created",
+          "display",
+          "memory_mb"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "在一台工位里起一台被测机（自测用）。",
+      "target_param": "env"
     }
   },
   "protocol_version": 1

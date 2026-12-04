@@ -11,6 +11,7 @@ mod keys;
 mod leases;
 mod locks;
 mod record;
+mod targets;
 
 pub use awake::{AwakeState, PlatformSleepGuard, SleepAssertion, SleepGuard};
 pub use budget::BudgetLimits;
@@ -99,6 +100,9 @@ pub struct SupervisorConfig {
     pub fail_checkpoint_meta: bool,
     /// Test hook: fail restore's clone before replacing the disk.
     pub fail_restore_clone: bool,
+    /// The driver the `target.*` methods use instead of the real one (the
+    /// tool run inside the workspace). Tests put a stand-in here.
+    pub target_driver: Option<Arc<dyn crate::target::TargetDriver>>,
 }
 
 impl SupervisorConfig {
@@ -135,7 +139,13 @@ impl SupervisorConfig {
             fail_checkpoint_clone: false,
             fail_checkpoint_meta: false,
             fail_restore_clone: false,
+            target_driver: None,
         }
+    }
+
+    pub fn with_target_driver(mut self, driver: Arc<dyn crate::target::TargetDriver>) -> Self {
+        self.target_driver = Some(driver);
+        self
     }
 
     pub fn with_executor(mut self, executor: Arc<dyn Executor>) -> Self {
@@ -280,6 +290,8 @@ pub struct Supervisor {
     /// Workspace names whose env.up job has been returned but whose record
     /// may not be written yet.
     pending_ups: std::sync::Mutex<BTreeMap<String, String>>,
+    /// Workspaces with a `target.*` call in progress (one at a time each).
+    target_calls: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -356,6 +368,7 @@ impl Supervisor {
             shutdown_lock: std::sync::Mutex::new(()),
             ownership_lock: std::sync::Mutex::new(()),
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
+            target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             config,
         }))
     }
@@ -1133,6 +1146,8 @@ impl Supervisor {
     }
 
     fn stop_workspace(&self, name: &str) -> Result<(), ApiError> {
+        // Whatever target ran inside goes with the machine it ran in.
+        self.forget_target(name);
         // An archived workspace has nothing running, and its record must
         // keep saying `archived`.
         if self
@@ -3117,6 +3132,9 @@ impl Supervisor {
         }
         let names: Vec<String> = self.records().keys().cloned().collect();
         for name in names {
+            // No workspace is left running by a recovery, so no target is
+            // either.
+            self.forget_target(&name);
             let paths = self.paths(&name);
             let mut record = match self.records().get(&name).cloned() {
                 Some(record) => record,

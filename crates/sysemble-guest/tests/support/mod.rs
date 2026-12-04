@@ -217,3 +217,6 @@ pub fn is_root() -> bool {
     let output = Command::new("id").arg("-u").output().expect("run id");
     String::from_utf8_lossy(&output.stdout).trim() == "0"
 }
+
+#[cfg(target_os = "linux")]
+pub mod target;

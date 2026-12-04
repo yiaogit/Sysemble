@@ -525,6 +525,144 @@ fn not_ready_forever_exits_65_after_the_deadline() {
     assert!(stderr(&output).contains("SYSEMBLE_NOT_READY"));
 }
 
+/// The `target` commands end to end through the command line: what is sent,
+/// and how an answer and the one error code only they use come back.
+#[test]
+fn target_commands_send_their_options_and_show_their_answers() {
+    let home = TempHome::new("target-commands");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        let frame = match request["method"].as_str().unwrap_or_default() {
+            "target.up" => result_frame(
+                &id,
+                &json!({"created": true, "arch": "x86_64", "memory_mb": 2048, "display": true, "access": "ssh"}),
+            ),
+            "target.status" => result_frame(
+                &id,
+                &json!({
+                    "state": "running", "exit_code": null, "stopped_at": null,
+                    "started_at": "2026-12-04T06:00:00.000Z", "stages": [],
+                    "display_mode": "graphics", "last_frame_at": null, "access": "ssh",
+                    "checkpoints": []
+                }),
+            ),
+            "target.down" => result_frame(&id, &json!({"was": "running", "kept": true})),
+            "target.serial" => result_frame(
+                &id,
+                &json!({"text": "[  OK  ] Reached target\ndebian login: ", "offset": 46}),
+            ),
+            other => error_frame(&id, "SYSEMBLE_INTERNAL", other, None),
+        };
+        send_frame(stream, &frame);
+    });
+
+    let up = run(
+        home.path(),
+        &["target", "up", "dev", "--file", "target.yaml"],
+        &[],
+    );
+    assert_eq!(exit_code(&up), 0, "{}", stderr(&up));
+    let has = |text: &str, key: &str, value: &str| {
+        text.lines()
+            .any(|line| line.split_whitespace().collect::<Vec<_>>() == [key, value])
+    };
+    assert!(has(&stdout(&up), "created", "true"), "{}", stdout(&up));
+    let status = run(home.path(), &["target", "status", "dev"], &[]);
+    assert_eq!(exit_code(&status), 0, "{}", stderr(&status));
+    assert!(
+        has(&stdout(&status), "state", "running"),
+        "{}",
+        stdout(&status)
+    );
+    assert!(
+        stdout(&status).contains("stages: none reached yet"),
+        "{}",
+        stdout(&status)
+    );
+    let down = run(home.path(), &["target", "down", "dev", "--keep"], &[]);
+    assert_eq!(exit_code(&down), 0, "{}", stderr(&down));
+    let serial = run(
+        home.path(),
+        &["target", "serial", "dev", "--since", "10", "--tail", "5"],
+        &[],
+    );
+    assert_eq!(exit_code(&serial), 0, "{}", stderr(&serial));
+    assert_eq!(
+        stdout(&serial),
+        "[  OK  ] Reached target\ndebian login: \n-- offset 46\n"
+    );
+
+    let requests = server.requests();
+    assert_eq!(
+        requests[0]["params"],
+        json!({"env": "dev", "file": "target.yaml"})
+    );
+    assert_eq!(requests[1]["params"], json!({"env": "dev"}));
+    assert_eq!(requests[2]["params"], json!({"env": "dev", "keep": true}));
+    assert_eq!(
+        requests[3]["params"],
+        json!({"env": "dev", "since": 10, "tail": 5})
+    );
+}
+
+/// `SYSEMBLE_TARGET_EXITED` is new with these commands. It is not something
+/// to wait on: it comes back at once, with exit code 78, and the emulator's
+/// last lines — which arrive inside the message — are shown as they are.
+#[test]
+fn an_emulator_that_did_not_start_is_reported_at_once_with_its_last_lines() {
+    let home = TempHome::new("target-exited");
+    let message = "the emulator did not start: it exited at once\n--- last 1 line(s) of the \
+                   emulator's standard error ---\nqemu-system-x86_64: Could not set up host \
+                   forwarding rule 'tcp:127.0.0.1:2222-:22'";
+    let server = common::FakeServer::start(home.path(), move |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &error_frame(
+                &id,
+                "SYSEMBLE_TARGET_EXITED",
+                message,
+                Some("fix what the emulator complains about, then: sysemble target up dev --file target.yaml"),
+            ),
+        );
+    });
+    let started = Instant::now();
+    let output = run(
+        home.path(),
+        &["target", "up", "dev", "--file", "target.yaml", "--json"],
+        &[],
+    );
+    assert_eq!(
+        exit_code(&output),
+        i32::from(ErrorCode::SysembleTargetExited.exit_code()),
+        "{}",
+        stderr(&output)
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(server.request_count(), 1);
+    let value = one_json_object(&output);
+    assert_eq!(value["error"]["code"], "SYSEMBLE_TARGET_EXITED");
+    assert_eq!(value["error"]["retryable"], false);
+    assert_eq!(value["error"]["message"], message);
+
+    let plain = run(
+        home.path(),
+        &["target", "up", "dev", "--file", "target.yaml"],
+        &[],
+    );
+    assert_eq!(exit_code(&plain), 78);
+    assert!(
+        stderr(&plain).contains("SYSEMBLE_TARGET_EXITED"),
+        "{}",
+        stderr(&plain)
+    );
+    assert!(
+        stderr(&plain).contains("Could not set up host forwarding rule"),
+        "{}",
+        stderr(&plain)
+    );
+}
+
 /// A workspace that has been archived answers `SYSEMBLE_PROTECTED` (M2
 /// contract L12). The command line hands that back at once and in the
 /// runtime's own words: it waits and asks again only for "the runtime is not

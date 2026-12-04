@@ -1,0 +1,344 @@
+//! The driver interface (design 0008 §4, §5.1): one method per subcommand of
+//! `sysemble-guest target`.
+//!
+//! Two things implement it: the real one, which runs the tool inside the
+//! virtual machine that hosts the emulator, and a stand-in for tests. The
+//! host records which target exists and which one it is; the driver is asked
+//! every time whether it is running — what the host remembered from last time
+//! is never taken for the present state.
+
+use super::launch::{Instance, LaunchSpec};
+
+/// Most keys one `keys` call may carry (design 0008 §4.8). A longer text is
+/// sent in several calls so that a frame can be taken in between.
+pub const KEYS_PER_CALL: usize = 32;
+
+/// Most bytes one `serial-write` call may carry.
+pub const SERIAL_WRITE_MAX: usize = 65_536;
+
+/// Default and largest size of one `serial` read.
+pub const SERIAL_READ_DEFAULT: u64 = 1_048_576;
+pub const SERIAL_READ_MAX: u64 = 16_777_216;
+
+/// Pause between two key presses, and how long each is held (contract L6;
+/// design 0008 §4.8).
+pub const KEY_GAP_MS: u32 = 50;
+pub const KEY_HOLD_MS: u32 = 50;
+
+/// What went wrong, as the driver names it. What a method answers for each
+/// is decided per method (design 0008 §5.5), not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriverErrorKind {
+    /// The call itself was malformed. The host should never send such a call.
+    Usage,
+    /// The launch description or the request is not acceptable.
+    Invalid,
+    /// This target does not exist, or a file the launch description refers
+    /// to does not.
+    NotFound,
+    /// The target has to be running for this, and it is stopped.
+    NotRunning,
+    /// The target has to be stopped or absent for this, and it is running.
+    Running,
+    /// Running, but the emulator cannot give what was asked right now.
+    NotReady,
+    /// This kind of machine cannot do this.
+    Unsupported,
+    /// A lock could not be taken.
+    Busy,
+    /// The subcommand's own time limit ran out.
+    Timeout,
+    /// The emulator did not come up (only `up`).
+    StartFailed,
+    /// Anything else the driver reports.
+    Internal,
+    /// The driver's answer was not what this runtime understands. Never
+    /// reported by the driver itself; the host says this when it refuses to
+    /// believe what came back (design 0008 §5.2).
+    Malformed,
+    /// The virtual machine could not be reached to run the driver at all.
+    Unreachable,
+}
+
+impl DriverErrorKind {
+    /// The kinds the tool itself reports, with their wire name and the exit
+    /// code that goes with it (design 0008 §4.1).
+    pub const WIRE: [(DriverErrorKind, &'static str, i32); 11] = [
+        (DriverErrorKind::Usage, "usage", 2),
+        (DriverErrorKind::Invalid, "invalid", 20),
+        (DriverErrorKind::NotFound, "not_found", 21),
+        (DriverErrorKind::NotRunning, "not_running", 22),
+        (DriverErrorKind::Running, "running", 23),
+        (DriverErrorKind::NotReady, "not_ready", 24),
+        (DriverErrorKind::Unsupported, "unsupported", 25),
+        (DriverErrorKind::Busy, "busy", 26),
+        (DriverErrorKind::Timeout, "timeout", 27),
+        (DriverErrorKind::StartFailed, "start_failed", 28),
+        (DriverErrorKind::Internal, "internal", 1),
+    ];
+
+    /// The kind for a wire name and exit code. Both have to name the same
+    /// kind; anything else is not an answer of the tool.
+    pub fn from_wire(code: &str, exit_code: i32) -> Option<Self> {
+        Self::WIRE
+            .iter()
+            .find(|(_, name, exit)| *name == code && *exit == exit_code)
+            .map(|(kind, _, _)| *kind)
+    }
+}
+
+/// A failed driver call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriverError {
+    pub kind: DriverErrorKind,
+    /// One sentence for a person. Already cut to length and free of control
+    /// characters when it came from the tool.
+    pub message: String,
+    /// Only with [`DriverErrorKind::StartFailed`]: the last lines of the
+    /// emulator's standard error.
+    pub stderr_tail: Vec<String>,
+    /// Only when `keys` was refused part-way: how many keys had gone out.
+    pub sent: Option<u32>,
+}
+
+impl DriverError {
+    pub fn new(kind: DriverErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            stderr_tail: Vec::new(),
+            sent: None,
+        }
+    }
+
+    /// The host refusing an answer it does not understand.
+    pub fn malformed(what: impl Into<String>) -> Self {
+        Self::new(
+            DriverErrorKind::Malformed,
+            format!(
+                "the target driver's answer is not what this runtime understands: {}",
+                what.into()
+            ),
+        )
+    }
+}
+
+impl std::fmt::Display for DriverError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for DriverError {}
+
+/// Who ended the emulator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitBy {
+    /// The target shut itself down, or the emulator exited by itself.
+    Itself,
+    /// `target down`.
+    Down,
+    /// A power cut made by a check.
+    Cut,
+    /// Nobody was there to record it (the hosting machine restarted).
+    Unknown,
+}
+
+/// How the emulator ended. Exactly one of `code` and `signal` is set, except
+/// when `by` is [`ExitBy::Unknown`], where neither is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitInfo {
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+    pub by: ExitBy,
+}
+
+/// The emulator that was started. Goes into evidence as data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmulatorInfo {
+    pub binary: String,
+    pub version: String,
+    pub machine: String,
+    pub accel: String,
+    pub argv: Vec<String>,
+}
+
+/// A target that is now running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpReport {
+    pub boot: u32,
+    pub pid: u32,
+    pub started_at: String,
+    pub emulator: EmulatorInfo,
+    /// The forwarded SSH port inside the hosting machine, if one was opened.
+    pub ssh_port: Option<u16>,
+}
+
+/// What `status` found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusReport {
+    /// No such target here.
+    Absent,
+    Present(PresentStatus),
+}
+
+/// A target that exists, running or stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresentStatus {
+    pub running: bool,
+    pub boot: u32,
+    pub pid: Option<u32>,
+    pub started_at: String,
+    pub stopped_at: Option<String>,
+    /// Set exactly when not running.
+    pub exit: Option<ExitInfo>,
+    /// Length of this boot's serial log.
+    pub serial_bytes: u64,
+    pub ssh_port: Option<u16>,
+    /// The target's own save points, `t1`, `t2`, …
+    pub saves: Vec<String>,
+}
+
+/// What a target was before `down`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Was {
+    Running,
+    Stopped,
+    Absent,
+}
+
+/// What `down` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownReport {
+    /// `true`: nothing is left; `false`: stopped and kept.
+    pub now_absent: bool,
+    pub was: Was,
+    /// How it ended, when it was kept.
+    pub exit: Option<ExitInfo>,
+}
+
+/// Why `down` is called. It only decides what is recorded as the cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    Down,
+    Cut,
+}
+
+impl StopReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StopReason::Down => "down",
+            StopReason::Cut => "cut",
+        }
+    }
+}
+
+/// A piece of one boot's serial log: raw bytes, nothing removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialChunk {
+    /// Which boot these bytes belong to. When it differs from the boot the
+    /// caller was reading, the target was started again in between and the
+    /// caller starts over from offset 0.
+    pub boot: u32,
+    pub since: u64,
+    /// The offset to ask from next time.
+    pub next: u64,
+    /// The length of the log when it was read. `next < size` means there is
+    /// more to fetch.
+    pub size: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// One screenshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    /// SHA-256 of `png`, lowercase hexadecimal; checked by the host.
+    pub sha256: String,
+    pub taken_at: String,
+    pub png: Vec<u8>,
+}
+
+/// The text buffer of the display: `cols × rows` cells of two bytes each,
+/// character first, attribute second. Whether the display is in text mode at
+/// all is not the driver's to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextBuffer {
+    pub cols: u32,
+    pub rows: u32,
+    pub taken_at: String,
+    pub cells: Vec<u8>,
+}
+
+/// One method per subcommand of `sysemble-guest target` (design 0008 §4).
+///
+/// Every call names the target it means; a state directory that carries a
+/// different identity is "no such target" — [`StatusReport::Absent`] from
+/// `status`, [`Was::Absent`] from `down`, [`DriverErrorKind::NotFound`] from
+/// the rest.
+pub trait TargetDriver: Send + Sync {
+    /// Create and start a new target.
+    fn up(&self, launch: &LaunchSpec) -> Result<UpReport, DriverError>;
+
+    /// Start a stopped target again on the disks it has.
+    fn resume(&self, instance: &Instance) -> Result<UpReport, DriverError>;
+
+    fn status(&self, instance: &Instance) -> Result<StatusReport, DriverError>;
+
+    /// End the emulator at once — the same thing as cutting the power — and,
+    /// unless `keep`, remove everything.
+    fn down(
+        &self,
+        instance: &Instance,
+        keep: bool,
+        reason: StopReason,
+    ) -> Result<DownReport, DriverError>;
+
+    /// Bytes of the current boot's serial log from `since` on, at most
+    /// `max_bytes`.
+    fn serial(
+        &self,
+        instance: &Instance,
+        since: u64,
+        max_bytes: u64,
+    ) -> Result<SerialChunk, DriverError>;
+
+    fn frame(&self, instance: &Instance) -> Result<Frame, DriverError>;
+
+    fn textbuf(&self, instance: &Instance) -> Result<TextBuffer, DriverError>;
+
+    /// Press keys, each entry the keys held down together, as the emulator
+    /// names them. At most [`KEYS_PER_CALL`] entries. Returns how many went
+    /// out.
+    fn keys(&self, instance: &Instance, keys: &[Vec<String>]) -> Result<u32, DriverError>;
+
+    /// Write bytes to the serial port as they are. At most
+    /// [`SERIAL_WRITE_MAX`]. Returns how many were written.
+    fn serial_write(&self, instance: &Instance, bytes: &[u8]) -> Result<u64, DriverError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wire_name_and_an_exit_code_must_name_the_same_kind() {
+        for (kind, name, exit) in DriverErrorKind::WIRE {
+            assert_eq!(DriverErrorKind::from_wire(name, exit), Some(kind));
+        }
+        assert_eq!(DriverErrorKind::from_wire("busy", 27), None);
+        assert_eq!(DriverErrorKind::from_wire("busy", 0), None);
+        assert_eq!(DriverErrorKind::from_wire("malformed", 1), None);
+        assert_eq!(DriverErrorKind::from_wire("unreachable", 1), None);
+        assert_eq!(DriverErrorKind::from_wire("", 1), None);
+        // Names and exit codes are each used once.
+        for (index, (_, name, exit)) in DriverErrorKind::WIRE.iter().enumerate() {
+            for (_, other_name, other_exit) in &DriverErrorKind::WIRE[index + 1..] {
+                assert_ne!(name, other_name);
+                assert_ne!(exit, other_exit);
+            }
+            assert_ne!(*exit, 0);
+        }
+    }
+}

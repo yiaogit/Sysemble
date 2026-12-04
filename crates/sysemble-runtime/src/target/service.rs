@@ -1,0 +1,1137 @@
+//! What the `target.*` methods do (design 0008 §5.4–§5.6).
+//!
+//! The caller has already established that the workspace exists, is ready
+//! and is not archived, and hands over the store of its target and a driver
+//! that reaches into it. From there on:
+//!
+//! * whether there is a target, and which one, is what the store says;
+//! * whether it is running is asked of the driver, every time;
+//! * when the driver says the target the store knows is not there, the
+//!   store's record is removed and the request is handled as if there had
+//!   never been one.
+
+use sha2::{Digest, Sha256};
+use sysemble_api::{
+    ApiError, DisplayMode, ErrorCode, TargetDefinition, TargetDownResult, TargetSerialResult,
+    TargetState, TargetStatusResult, TargetUpResult,
+};
+
+use super::driver::{
+    DriverError, DriverErrorKind, ExitInfo, PresentStatus, StatusReport, StopReason, TargetDriver,
+    Was, SERIAL_READ_DEFAULT,
+};
+use super::launch::{translate, Instance};
+use super::store::{SerialCursor, TargetRecord, TargetStore, RECORD_VERSION};
+use super::text::{last_lines, serial_text};
+
+/// A definition file larger than this is not read.
+pub const DEFINITION_MAX_BYTES: u64 = 64 * 1024;
+
+/// How many rounds of fetching one request makes at most before it answers
+/// with what it has (each round is up to [`SERIAL_READ_DEFAULT`] bytes).
+const SERIAL_FETCH_ROUNDS: usize = 80;
+
+/// Read a definition from the text of a `target.yaml`. Every problem is
+/// reported, each naming its field.
+pub fn parse_definition(text: &[u8]) -> Result<TargetDefinition, ApiError> {
+    if text.len() as u64 > DEFINITION_MAX_BYTES {
+        return Err(ApiError::invalid(format!(
+            "the target definition is larger than {DEFINITION_MAX_BYTES} bytes"
+        )));
+    }
+    let definition: TargetDefinition = serde_yaml::from_slice(text).map_err(|error| {
+        ApiError::invalid(format!(
+            "the target definition cannot be read: {}",
+            without_values(&error.to_string())
+        ))
+    })?;
+    let problems = definition.problems();
+    if problems.is_empty() {
+        Ok(definition)
+    } else {
+        Err(ApiError::invalid(format!(
+            "the target definition has problems: {}",
+            problems.join("; ")
+        )))
+    }
+}
+
+/// A parser's complaint with what it found taken out. The parser quotes the
+/// offending text — a value ("invalid type: string \"…\", expected …"), a
+/// variant or a field name ("unknown field `…`, expected one of …") — and
+/// that text can be a password: written in the wrong place, in the wrong
+/// shape, or run together with its key (`{user: dev, password hunter2}`
+/// makes the whole of `password hunter2` a field name). Nothing the tool
+/// produces may show one (contract L4). What kind of thing was found, what
+/// was expected and where (line and column) are kept.
+fn without_values(message: &str) -> String {
+    // The complaint itself comes before anything it quotes, so of these the
+    // one that occurs first is the parser's; a later one is quoted text.
+    let first = [
+        "invalid type: ",
+        "invalid value: ",
+        "unknown field ",
+        "unknown variant ",
+    ]
+    .into_iter()
+    .filter_map(|prefix| message.find(prefix).map(|start| (start, prefix)))
+    .min();
+    if let Some((start, prefix)) = first {
+        let found = &message[start + prefix.len()..];
+        // For the first two the parser names the kind of value before it
+        // quotes it ("string \"…\""); for the others what follows is the
+        // quoted text itself.
+        let kind: String = if prefix.starts_with("invalid") {
+            found
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphabetic())
+                .collect()
+        } else {
+            String::new()
+        };
+        // The last one: the quoted text may itself contain these words.
+        // Where the complaint is ("at line 5 column 8") comes after it.
+        let rest = found
+            .rfind(", expected ")
+            .or_else(|| found.rfind(" at line "))
+            .map(|at| &found[at..])
+            .unwrap_or("");
+        return format!(
+            "{}{}{kind}{rest}",
+            &message[..start],
+            if kind.is_empty() {
+                prefix.trim_end()
+            } else {
+                prefix
+            }
+        );
+    }
+    message.to_string()
+}
+
+/// The target of one workspace.
+pub struct Target<'a> {
+    /// The workspace's name, for messages.
+    pub name: &'a str,
+    pub store: TargetStore,
+    pub driver: &'a dyn TargetDriver,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The answer for the driver errors that mean the same for every method.
+fn common(error: DriverError) -> ApiError {
+    match error.kind {
+        DriverErrorKind::Busy => ApiError::new(
+            ErrorCode::SysembleBusy,
+            "the target is busy with another operation",
+        )
+        .with_next("retry in a moment"),
+        DriverErrorKind::Timeout => ApiError::new(ErrorCode::SysembleTimeout, error.message),
+        DriverErrorKind::Unreachable => {
+            ApiError::new(ErrorCode::SysembleGuestUnreachable, error.message)
+        }
+        DriverErrorKind::Malformed => ApiError::internal(error.message),
+        // Everything else reaching this point is a combination the two sides
+        // should not produce (design 0008 §5.5).
+        kind => ApiError::internal(format!(
+            "the target driver failed ({kind:?}): {}",
+            error.message
+        )),
+    }
+}
+
+impl Target<'_> {
+    fn no_target(&self) -> ApiError {
+        ApiError::new(
+            ErrorCode::SysembleNotFound,
+            format!("workspace `{}` has no target", self.name),
+        )
+        .with_next(format!(
+            "start one: sysemble target up {} --file target.yaml",
+            self.name
+        ))
+    }
+
+    fn busy_with_one(&self, state: &str) -> ApiError {
+        ApiError::new(
+            ErrorCode::SysembleBusy,
+            format!(
+                "workspace `{}` already has a target ({state}); a workspace holds one at a time",
+                self.name
+            ),
+        )
+        .with_next(format!(
+            "stop and remove it first: sysemble target down {}",
+            self.name
+        ))
+    }
+
+    fn record(&self) -> Result<Option<TargetRecord>, ApiError> {
+        self.store.load().map_err(|error| {
+            ApiError::internal(format!(
+                "the record of the target of `{}` cannot be read: {error}",
+                self.name
+            ))
+            .with_next(format!(
+                "remove what is left of it: sysemble target down {}",
+                self.name
+            ))
+        })
+    }
+
+    fn save(&self, record: &TargetRecord) -> Result<(), ApiError> {
+        self.store.save(record).map_err(|error| {
+            ApiError::internal(format!(
+                "the record of the target cannot be written: {error}"
+            ))
+        })
+    }
+
+    fn forget(&self) {
+        let _ = self.store.remove();
+    }
+
+    /// The record together with what the driver says right now. `None` when
+    /// there is no target — also when the record named one the driver no
+    /// longer has, in which case the record is gone afterwards.
+    fn present(&self) -> Result<Option<(TargetRecord, PresentStatus)>, ApiError> {
+        let Some(mut record) = self.record()? else {
+            return Ok(None);
+        };
+        match self.driver.status(&record.instance).map_err(common)? {
+            StatusReport::Absent => {
+                self.forget();
+                Ok(None)
+            }
+            StatusReport::Present(status) => {
+                self.note(&mut record, &status);
+                self.save(&record)?;
+                Ok(Some((record, status)))
+            }
+        }
+    }
+
+    /// Bring the record up to what the driver reported.
+    fn note(&self, record: &mut TargetRecord, status: &PresentStatus) {
+        if status.boot != record.boot {
+            // Started again without the host: a new boot, a new serial log.
+            record.boot = status.boot;
+            record.stages.clear();
+            record.last_frame = None;
+            record.serial = SerialCursor {
+                boot: status.boot,
+                ..SerialCursor::default()
+            };
+            self.store.keep_only_serial_of(status.boot);
+        }
+        record.started_at = status.started_at.clone();
+        record.state = if status.running {
+            TargetState::Running
+        } else {
+            TargetState::Stopped
+        };
+        record.exit_code = status.exit.and_then(|exit| exit.code);
+        record.stopped_at = status.stopped_at.clone();
+    }
+
+    fn start_failed(&self, error: &DriverError) -> ApiError {
+        let mut message = format!("the emulator did not start: {}", error.message);
+        if !error.stderr_tail.is_empty() {
+            message.push_str(&format!(
+                "\n--- last {} line(s) of the emulator's standard error ---\n{}",
+                error.stderr_tail.len(),
+                error.stderr_tail.join("\n")
+            ));
+        }
+        ApiError::new(ErrorCode::SysembleTargetExited, message).with_next(format!(
+            "fix what the emulator complains about, then: sysemble target up {} --file target.yaml",
+            self.name
+        ))
+    }
+
+    fn up_result(record: &TargetRecord, created: bool) -> TargetUpResult {
+        TargetUpResult {
+            created,
+            arch: record.arch,
+            memory_mb: record.memory_mb,
+            display: record.display,
+            access: record.access,
+        }
+    }
+
+    /// `target.up --file`: create a new target from the definition in `text`.
+    /// `hosting_memory_mb` is the memory of the virtual machine it will run
+    /// in; `place` maps a path of the definition to where the file is there.
+    pub fn up_new(
+        &self,
+        text: &[u8],
+        hosting_memory_mb: u64,
+        place: &dyn Fn(&str) -> String,
+    ) -> Result<TargetUpResult, ApiError> {
+        let definition = parse_definition(text)?;
+        if let Some(problem) = definition.memory_problem(hosting_memory_mb) {
+            return Err(ApiError::invalid(problem));
+        }
+        if let Some((_, status)) = self.present()? {
+            return Err(self.busy_with_one(if status.running { "running" } else { "stopped" }));
+        }
+        // Nothing of an earlier target may be mixed into the new one.
+        self.forget();
+        let instance = Instance::generate();
+        let launch = translate(&definition, &instance, place);
+        let report = self.driver.up(&launch).map_err(|error| match error.kind {
+            DriverErrorKind::Invalid => ApiError::invalid(error.message),
+            DriverErrorKind::NotFound => ApiError::new(ErrorCode::SysembleNotFound, error.message),
+            DriverErrorKind::Running => self.busy_with_one("running"),
+            DriverErrorKind::StartFailed => self.start_failed(&error),
+            _ => common(error),
+        })?;
+        let record = TargetRecord {
+            version: RECORD_VERSION,
+            instance: instance.clone(),
+            definition_sha256: hex(&Sha256::digest(text)),
+            arch: definition.arch,
+            memory_mb: definition.memory_mb(),
+            display: definition.display(),
+            access: definition.channel(),
+            boot: report.boot,
+            started_at: report.started_at,
+            state: TargetState::Running,
+            exit_code: None,
+            stopped_at: None,
+            serial: SerialCursor {
+                boot: report.boot,
+                ..SerialCursor::default()
+            },
+            stages: Vec::new(),
+            last_frame: None,
+        };
+        let saved = self
+            .store
+            .save_definition(text)
+            .and_then(|()| self.store.save(&record));
+        if let Err(error) = saved {
+            // A target nobody has a record of could never be stopped by name.
+            let stopped = self.driver.down(&instance, false, StopReason::Down);
+            self.forget();
+            return Err(match stopped {
+                Ok(_) => ApiError::internal(format!(
+                    "the target was started but its record could not be written, so it was stopped again: {error}"
+                )),
+                // Say so: it may still be running, and `target down` — which
+                // clears whatever the workspace holds — is the way out.
+                Err(down_error) => ApiError::internal(format!(
+                    "the target was started but its record could not be written ({error}), and stopping it again failed too ({}); it may still be running in the workspace",
+                    down_error.message
+                ))
+                .with_next(format!("remove it: sysemble target down {}", self.name)),
+            });
+        }
+        Ok(Self::up_result(&record, true))
+    }
+
+    /// `target.up` without `--file`: start the stopped target again on the
+    /// disks it has.
+    pub fn up_again(&self) -> Result<TargetUpResult, ApiError> {
+        let Some((mut record, status)) = self.present()? else {
+            return Err(self.no_target());
+        };
+        if status.running {
+            return Err(self.busy_with_one("running"));
+        }
+        let report = self.driver.resume(&record.instance).map_err(|error| match error.kind {
+            DriverErrorKind::NotFound => {
+                self.forget();
+                self.no_target()
+            }
+            DriverErrorKind::Running => self.busy_with_one("running"),
+            DriverErrorKind::StartFailed => self.start_failed(&error),
+            DriverErrorKind::Invalid => ApiError::invalid(format!(
+                "the stopped target cannot be started again: {}",
+                error.message
+            ))
+            .with_next(format!(
+                "remove it and start a new one: sysemble target down {0}; sysemble target up {0} --file target.yaml",
+                self.name
+            )),
+            _ => common(error),
+        })?;
+        record.boot = report.boot;
+        record.started_at = report.started_at;
+        record.state = TargetState::Running;
+        record.exit_code = None;
+        record.stopped_at = None;
+        record.stages.clear();
+        record.last_frame = None;
+        record.serial = SerialCursor {
+            boot: report.boot,
+            ..SerialCursor::default()
+        };
+        self.store.keep_only_serial_of(report.boot);
+        self.save(&record)?;
+        Ok(Self::up_result(&record, false))
+    }
+
+    /// `target.status`.
+    pub fn status(&self) -> Result<TargetStatusResult, ApiError> {
+        let Some((record, status)) = self.present()? else {
+            return Err(self.no_target());
+        };
+        Ok(TargetStatusResult {
+            state: record.state,
+            exit_code: record.exit_code,
+            stopped_at: record.stopped_at.clone(),
+            started_at: record.started_at.clone(),
+            stages: record.stages.clone(),
+            // Without a display there is no mode; otherwise the mode judged
+            // on the last frame, and "graphics" while none has been taken.
+            display_mode: if !record.display {
+                DisplayMode::None
+            } else {
+                record
+                    .last_frame
+                    .as_ref()
+                    .map(|frame| frame.mode)
+                    .unwrap_or(DisplayMode::Graphics)
+            },
+            last_frame_at: record
+                .last_frame
+                .as_ref()
+                .map(|frame| frame.taken_at.clone()),
+            access: record.access,
+            checkpoints: status.saves,
+        })
+    }
+
+    /// `target.down`: stop the target — the same as cutting its power — and,
+    /// unless `keep`, remove everything about it. No target is not an error.
+    pub fn down(&self, keep: bool) -> Result<TargetDownResult, ApiError> {
+        let nothing = TargetDownResult {
+            was: None,
+            kept: false,
+        };
+        let record = match self.store.load() {
+            Ok(record) => record,
+            // A record nobody can read: with --keep there is nothing sensible
+            // to keep; without it, everything goes, which is what was asked.
+            Err(error) if keep => {
+                return Err(ApiError::internal(format!(
+                    "the record of the target of `{}` cannot be read: {error}",
+                    self.name
+                ))
+                .with_next(format!("remove it: sysemble target down {}", self.name)))
+            }
+            Err(_) => None,
+        };
+        let Some(mut record) = record else {
+            // Clear a state directory nobody claims (the workspace's disk can
+            // bring an old one back, and a start whose record could not be
+            // written can leave one running). With --keep as well: without a
+            // record there is nothing the host could keep or ever start again.
+            self.driver
+                .down(&Instance::generate(), false, StopReason::Down)
+                .map_err(common)?;
+            self.forget();
+            return Ok(nothing);
+        };
+        let report = self
+            .driver
+            .down(&record.instance, keep, StopReason::Down)
+            .map_err(common)?;
+        let was = match report.was {
+            Was::Running => Some(TargetState::Running),
+            Was::Stopped => Some(TargetState::Stopped),
+            Was::Absent => None,
+        };
+        if !keep || was.is_none() {
+            self.forget();
+            return Ok(TargetDownResult { was, kept: false });
+        }
+        record.state = TargetState::Stopped;
+        record.exit_code = report.exit.and_then(|exit: ExitInfo| exit.code);
+        self.save(&record)?;
+        Ok(TargetDownResult { was, kept: true })
+    }
+
+    /// Fetch whatever serial output the driver has that the host does not.
+    fn fetch_serial(&self, record: &mut TargetRecord) -> Result<(), ApiError> {
+        for _ in 0..SERIAL_FETCH_ROUNDS {
+            if record.serial.boot != record.boot {
+                record.serial = SerialCursor {
+                    boot: record.boot,
+                    ..SerialCursor::default()
+                };
+            }
+            let chunk = self
+                .driver
+                .serial(&record.instance, record.serial.fetched, SERIAL_READ_DEFAULT)
+                .map_err(|error| match error.kind {
+                    DriverErrorKind::NotFound => {
+                        self.forget();
+                        self.no_target()
+                    }
+                    _ => common(error),
+                })?;
+            if chunk.boot != record.boot {
+                // Started again since the last look: begin its log anew.
+                record.boot = chunk.boot;
+                record.stages.clear();
+                record.last_frame = None;
+                record.serial = SerialCursor {
+                    boot: chunk.boot,
+                    ..SerialCursor::default()
+                };
+                self.store.keep_only_serial_of(chunk.boot);
+                continue;
+            }
+            let kept_all = self
+                .store
+                .append_serial(record.boot, &chunk.bytes)
+                .map_err(|error| {
+                    ApiError::internal(format!("serial output could not be stored: {error}"))
+                })?;
+            record.serial.truncated |= !kept_all;
+            record.serial.fetched = chunk.next;
+            if chunk.next >= chunk.size {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// `target.serial`: the serial log of the current boot as text, from
+    /// `since` (a byte offset of the raw log) on; with `tail`, only the last
+    /// that many lines.
+    pub fn serial(
+        &self,
+        since: Option<u64>,
+        tail: Option<u32>,
+    ) -> Result<TargetSerialResult, ApiError> {
+        let Some(mut record) = self.record()? else {
+            return Err(self.no_target());
+        };
+        let fetched = self.fetch_serial(&mut record);
+        if fetched.is_ok() || self.store.dir().exists() {
+            // Keep what was fetched even when a later round failed.
+            let _ = self.store.save(&record);
+        }
+        fetched?;
+        let offset = record.serial.fetched;
+        let since = since.unwrap_or(0);
+        let raw = if since >= offset {
+            Vec::new()
+        } else {
+            self.store
+                .read_serial(record.boot, since)
+                .map_err(|error| {
+                    ApiError::internal(format!("stored serial output cannot be read: {error}"))
+                })?
+        };
+        let text = serial_text(&raw);
+        let text = match tail {
+            Some(lines) => last_lines(&text, lines as usize).to_string(),
+            None => text,
+        };
+        Ok(TargetSerialResult { text, offset })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::target::fake::FakeTarget;
+    use crate::target::launch::in_workspace;
+    use std::path::PathBuf;
+    use sysemble_api::{AccessChannel, Arch};
+
+    const DEFINITION: &str = "apiVersion: sysemble.dev/target/v1\nimage: out/disk.img\narch: x86_64\naccess:\n  ssh:\n    user: root\n    password: test-only\n";
+
+    struct Bench {
+        root: PathBuf,
+        driver: FakeTarget,
+    }
+
+    impl Bench {
+        fn new(tag: &str) -> Bench {
+            let root = std::env::temp_dir().join(format!(
+                "sysemble-target-service-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            Bench {
+                root,
+                driver: FakeTarget::new(),
+            }
+        }
+
+        fn target(&self) -> Target<'_> {
+            Target {
+                name: "dev",
+                store: TargetStore::new(&self.root.join("targets"), "dev"),
+                driver: &self.driver,
+            }
+        }
+
+        fn up(&self) -> TargetUpResult {
+            self.target()
+                .up_new(DEFINITION.as_bytes(), 4096, &in_workspace)
+                .unwrap()
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn code(error: &ApiError) -> ErrorCode {
+        error.code
+    }
+
+    #[test]
+    fn a_definition_is_read_from_yaml_and_every_problem_is_named() {
+        let definition = parse_definition(DEFINITION.as_bytes()).unwrap();
+        assert_eq!(definition.arch, Arch::X86_64);
+        assert_eq!(definition.channel(), Some(AccessChannel::Ssh));
+        let error = parse_definition(
+            b"apiVersion: sysemble.dev/target/v1\nimage: /abs.img\narch: aarch64\nfirmware: bios\n",
+        )
+        .unwrap_err();
+        assert_eq!(code(&error), ErrorCode::SysembleInvalidArgument);
+        assert!(error.message.contains("image:"), "{}", error.message);
+        assert!(error.message.contains("firmware:"), "{}", error.message);
+        for bad in [
+            &b"not: [yaml"[..],
+            b"image: x\n",
+            b"apiVersion: v\nimage: x\narch: x86_64\nextra: 1\n",
+        ] {
+            assert_eq!(
+                code(&parse_definition(bad).unwrap_err()),
+                ErrorCode::SysembleInvalidArgument
+            );
+        }
+        let huge = vec![b'#'; DEFINITION_MAX_BYTES as usize + 1];
+        assert_eq!(
+            code(&parse_definition(&huge).unwrap_err()),
+            ErrorCode::SysembleInvalidArgument
+        );
+    }
+
+    #[test]
+    fn up_status_down_and_what_is_recorded() {
+        let bench = Bench::new("lifecycle");
+        let target = bench.target();
+        assert_eq!(
+            code(&target.status().unwrap_err()),
+            ErrorCode::SysembleNotFound
+        );
+        assert_eq!(
+            code(&target.up_again().unwrap_err()),
+            ErrorCode::SysembleNotFound
+        );
+
+        let up = bench.up();
+        assert!(up.created);
+        assert_eq!(
+            (up.arch, up.memory_mb, up.display),
+            (Arch::X86_64, 2048, true)
+        );
+        assert_eq!(up.access, Some(AccessChannel::Ssh));
+        assert_eq!(
+            bench.driver.launch().unwrap().main.path,
+            "/work/out/disk.img"
+        );
+        // The definition is kept as given; the record does not hold the password.
+        assert_eq!(target.store.definition().unwrap(), DEFINITION.as_bytes());
+        let record_text = std::fs::read_to_string(target.store.dir().join("target.json")).unwrap();
+        assert!(!record_text.contains("test-only"), "{record_text}");
+
+        let status = target.status().unwrap();
+        assert_eq!(status.state, TargetState::Running);
+        assert_eq!(status.display_mode, DisplayMode::Graphics);
+        assert_eq!((status.exit_code, status.stopped_at.clone()), (None, None));
+        assert!(status.stages.is_empty() && status.checkpoints.is_empty());
+
+        let kept = target.down(true).unwrap();
+        assert_eq!((kept.was, kept.kept), (Some(TargetState::Running), true));
+        let status = target.status().unwrap();
+        assert_eq!(status.state, TargetState::Stopped);
+        assert_eq!(status.exit_code, None, "ended by a signal: no exit code");
+        assert!(status.stopped_at.is_some());
+
+        let again = target.up_again().unwrap();
+        assert!(!again.created);
+        assert_eq!(again.access, Some(AccessChannel::Ssh));
+        let gone = target.down(false).unwrap();
+        assert_eq!((gone.was, gone.kept), (Some(TargetState::Running), false));
+        assert!(
+            !target.store.dir().exists(),
+            "everything about it is removed"
+        );
+        assert_eq!(
+            code(&target.status().unwrap_err()),
+            ErrorCode::SysembleNotFound
+        );
+        // Stopping what is not there succeeds, with or without --keep.
+        for keep in [false, true] {
+            let nothing = target.down(keep).unwrap();
+            assert_eq!((nothing.was, nothing.kept), (None, false));
+        }
+    }
+
+    #[test]
+    fn one_target_at_a_time_running_or_stopped() {
+        let bench = Bench::new("one");
+        let target = bench.target();
+        bench.up();
+        for attempt in [
+            target
+                .up_new(DEFINITION.as_bytes(), 4096, &in_workspace)
+                .unwrap_err(),
+            target.up_again().unwrap_err(),
+        ] {
+            assert_eq!(code(&attempt), ErrorCode::SysembleBusy);
+            assert!(attempt.next.unwrap().contains("target down dev"));
+        }
+        target.down(true).unwrap();
+        // Stopped is still "has one": a new definition needs `down` first.
+        let stopped = target
+            .up_new(DEFINITION.as_bytes(), 4096, &in_workspace)
+            .unwrap_err();
+        assert_eq!(code(&stopped), ErrorCode::SysembleBusy);
+        assert!(stopped.message.contains("stopped"), "{}", stopped.message);
+    }
+
+    #[test]
+    fn the_definition_is_checked_before_anything_is_started() {
+        let bench = Bench::new("checked");
+        let target = bench.target();
+        let too_big = target
+            .up_new(DEFINITION.as_bytes(), 2048, &in_workspace)
+            .unwrap_err();
+        assert_eq!(code(&too_big), ErrorCode::SysembleInvalidArgument);
+        assert!(too_big.message.contains("memory_mb"), "{}", too_big.message);
+        assert_eq!(
+            code(
+                &target
+                    .up_new(b"image: x\n", 4096, &in_workspace)
+                    .unwrap_err()
+            ),
+            ErrorCode::SysembleInvalidArgument
+        );
+        assert!(
+            bench.driver.calls().is_empty(),
+            "{:?}",
+            bench.driver.calls()
+        );
+        let missing = DEFINITION.replace("out/disk.img", "out/missing.img");
+        assert_eq!(
+            code(
+                &target
+                    .up_new(missing.as_bytes(), 4096, &in_workspace)
+                    .unwrap_err()
+            ),
+            ErrorCode::SysembleNotFound
+        );
+        assert!(!target.store.dir().join("target.json").exists());
+    }
+
+    #[test]
+    fn a_failed_start_is_target_exited_and_leaves_no_record() {
+        let bench = Bench::new("startfail");
+        let target = bench.target();
+        let mut failure = DriverError::new(DriverErrorKind::StartFailed, "it exited at once");
+        failure.stderr_tail = vec!["qemu: could not bind 127.0.0.1:2222".to_string()];
+        bench.driver.fail_next_start(failure.clone());
+        let error = target
+            .up_new(DEFINITION.as_bytes(), 4096, &in_workspace)
+            .unwrap_err();
+        assert_eq!(code(&error), ErrorCode::SysembleTargetExited);
+        assert!(
+            error.message.contains("could not bind"),
+            "{}",
+            error.message
+        );
+        assert_eq!(
+            code(&target.status().unwrap_err()),
+            ErrorCode::SysembleNotFound
+        );
+
+        // A failed restart: the target is still there, stopped.
+        bench.up();
+        target.down(true).unwrap();
+        bench.driver.fail_next_start(failure);
+        assert_eq!(
+            code(&target.up_again().unwrap_err()),
+            ErrorCode::SysembleTargetExited
+        );
+        assert_eq!(target.status().unwrap().state, TargetState::Stopped);
+        assert!(target.up_again().is_ok());
+    }
+
+    #[test]
+    fn a_target_the_driver_no_longer_has_is_forgotten() {
+        let bench = Bench::new("vanished");
+        let target = bench.target();
+        bench.up();
+        bench.driver.vanish();
+        assert_eq!(
+            code(&target.status().unwrap_err()),
+            ErrorCode::SysembleNotFound
+        );
+        assert!(!target.store.dir().exists());
+        // With the record gone, a new one can be created, and `down` succeeds.
+        bench.up();
+        bench.driver.vanish();
+        let down = target.down(false).unwrap();
+        assert_eq!((down.was, down.kept), (None, false));
+        bench.up();
+        bench.driver.vanish();
+        assert!(bench
+            .target()
+            .up_new(DEFINITION.as_bytes(), 4096, &in_workspace)
+            .is_ok());
+        bench.driver.vanish();
+        assert_eq!(
+            code(&target.serial(None, None).unwrap_err()),
+            ErrorCode::SysembleNotFound
+        );
+    }
+
+    #[test]
+    fn what_the_driver_reports_replaces_what_was_remembered() {
+        let bench = Bench::new("observed");
+        let target = bench.target();
+        bench.up();
+        bench.driver.exit_by_itself(3);
+        let status = target.status().unwrap();
+        assert_eq!(
+            (status.state, status.exit_code),
+            (TargetState::Stopped, Some(3))
+        );
+        target.up_again().unwrap();
+        bench.driver.lose_the_emulator();
+        let status = target.status().unwrap();
+        assert_eq!(status.state, TargetState::Stopped);
+        assert_eq!((status.exit_code, status.stopped_at), (None, None));
+    }
+
+    #[test]
+    fn serial_is_fetched_kept_and_returned_as_text() {
+        let bench = Bench::new("serial");
+        let target = bench.target();
+        bench.up();
+        bench
+            .driver
+            .print_serial(b"\x1b[0;32m  OK  \x1b[0m Started sshd\r\n");
+        let first = target.serial(None, None).unwrap();
+        assert_eq!(first.text, "  OK   Started sshd\n");
+        assert_eq!(first.offset, 32);
+        // Nothing new: empty from the returned offset, and the same offset.
+        let none = target.serial(Some(first.offset), None).unwrap();
+        assert_eq!((none.text.as_str(), none.offset), ("", 32));
+        bench.driver.print_serial(b"debian login: ");
+        let more = target.serial(Some(first.offset), None).unwrap();
+        assert_eq!((more.text.as_str(), more.offset), ("debian login: ", 46));
+        assert_eq!(target.serial(None, Some(1)).unwrap().text, "debian login: ");
+        assert_eq!(target.serial(Some(9999), None).unwrap().text, "");
+        // Stopped: the log of the last boot is still answered.
+        target.down(true).unwrap();
+        assert_eq!(target.serial(None, Some(1)).unwrap().text, "debian login: ");
+        // A new boot starts a new log.
+        target.up_again().unwrap();
+        let fresh = target.serial(None, None).unwrap();
+        assert_eq!((fresh.text.as_str(), fresh.offset), ("", 0));
+        bench.driver.print_serial(b"second boot\n");
+        assert_eq!(target.serial(None, None).unwrap().text, "second boot\n");
+    }
+
+    #[test]
+    fn a_long_log_is_fetched_in_several_rounds() {
+        let bench = Bench::new("long");
+        let target = bench.target();
+        bench.up();
+        let line = b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n";
+        let total = SERIAL_READ_DEFAULT as usize * 2 + 640;
+        let mut log = Vec::with_capacity(total);
+        while log.len() < total {
+            log.extend_from_slice(line);
+        }
+        bench.driver.print_serial(&log);
+        let all = target.serial(None, Some(2)).unwrap();
+        assert_eq!(all.offset, log.len() as u64);
+        assert_eq!(all.text.lines().count(), 2);
+        let serial_calls = bench
+            .driver
+            .calls()
+            .iter()
+            .filter(|call| *call == "serial")
+            .count();
+        assert_eq!(serial_calls, 3);
+    }
+
+    #[test]
+    fn a_busy_driver_is_busy_and_a_broken_record_can_still_be_removed() {
+        let bench = Bench::new("busy");
+        let target = bench.target();
+        bench.up();
+        bench.driver.set_busy(true);
+        assert_eq!(
+            code(&target.down(false).unwrap_err()),
+            ErrorCode::SysembleBusy
+        );
+        bench.driver.set_busy(false);
+
+        std::fs::write(target.store.dir().join("target.json"), b"{ broken").unwrap();
+        let unreadable = target.status().unwrap_err();
+        assert_eq!(code(&unreadable), ErrorCode::SysembleInternal);
+        assert!(unreadable.next.unwrap().contains("target down dev"));
+        assert_eq!(
+            code(&target.down(true).unwrap_err()),
+            ErrorCode::SysembleInternal
+        );
+        let cleared = target.down(false).unwrap();
+        assert_eq!((cleared.was, cleared.kept), (None, false));
+        assert!(!target.store.dir().exists());
+        // The driver was told to clear whatever was there, too.
+        assert_eq!(bench.driver.launch(), None);
+    }
+
+    #[test]
+    fn without_a_record_down_clears_what_still_runs_with_keep_as_well() {
+        let bench = Bench::new("orphan");
+        let target = bench.target();
+        bench.up();
+        // The host loses its record; the workspace still runs the target.
+        std::fs::remove_dir_all(target.store.dir()).unwrap();
+        assert!(bench.driver.launch().is_some());
+        let down = target.down(true).unwrap();
+        assert_eq!((down.was, down.kept), (None, false));
+        assert_eq!(bench.driver.launch(), None, "the orphan is still there");
+        assert_eq!(bench.driver.calls().last().unwrap(), "down");
+    }
+
+    /// A driver that, right after a start, puts a file where the host's
+    /// records go — so the start succeeds and its record cannot be written.
+    struct RecordsBlocked<'a> {
+        inner: &'a FakeTarget,
+        records: PathBuf,
+    }
+
+    impl TargetDriver for RecordsBlocked<'_> {
+        fn up(
+            &self,
+            launch: &crate::target::LaunchSpec,
+        ) -> Result<crate::target::UpReport, DriverError> {
+            let report = self.inner.up(launch)?;
+            std::fs::create_dir_all(self.records.parent().unwrap()).unwrap();
+            std::fs::write(&self.records, b"").unwrap();
+            Ok(report)
+        }
+        fn resume(&self, instance: &Instance) -> Result<crate::target::UpReport, DriverError> {
+            self.inner.resume(instance)
+        }
+        fn status(&self, instance: &Instance) -> Result<StatusReport, DriverError> {
+            self.inner.status(instance)
+        }
+        fn down(
+            &self,
+            instance: &Instance,
+            keep: bool,
+            reason: StopReason,
+        ) -> Result<crate::target::DownReport, DriverError> {
+            self.inner.down(instance, keep, reason)
+        }
+        fn serial(
+            &self,
+            instance: &Instance,
+            since: u64,
+            max_bytes: u64,
+        ) -> Result<crate::target::SerialChunk, DriverError> {
+            self.inner.serial(instance, since, max_bytes)
+        }
+        fn frame(&self, instance: &Instance) -> Result<crate::target::Frame, DriverError> {
+            self.inner.frame(instance)
+        }
+        fn textbuf(&self, instance: &Instance) -> Result<crate::target::TextBuffer, DriverError> {
+            self.inner.textbuf(instance)
+        }
+        fn keys(&self, instance: &Instance, keys: &[Vec<String>]) -> Result<u32, DriverError> {
+            self.inner.keys(instance, keys)
+        }
+        fn serial_write(&self, instance: &Instance, bytes: &[u8]) -> Result<u64, DriverError> {
+            self.inner.serial_write(instance, bytes)
+        }
+    }
+
+    #[test]
+    fn a_start_that_cannot_be_recorded_is_stopped_again_or_says_that_it_could_not_be() {
+        let bench = Bench::new("unrecorded");
+        let records = bench.root.join("targets");
+        let blocked = RecordsBlocked {
+            inner: &bench.driver,
+            records: records.clone(),
+        };
+        let target = Target {
+            name: "dev",
+            store: TargetStore::new(&records, "dev"),
+            driver: &blocked,
+        };
+
+        let error = target
+            .up_new(DEFINITION.as_bytes(), 4096, &in_workspace)
+            .unwrap_err();
+        assert_eq!(code(&error), ErrorCode::SysembleInternal);
+        assert!(error.message.contains("stopped again"), "{}", error.message);
+        assert_eq!(bench.driver.launch(), None);
+        std::fs::remove_file(&records).unwrap();
+
+        // The same, and stopping fails too: the answer must not claim it was
+        // stopped, and must say how to get rid of it.
+        bench
+            .driver
+            .fail_next_down(DriverError::new(DriverErrorKind::Timeout, "no answer"));
+        let error = target
+            .up_new(DEFINITION.as_bytes(), 4096, &in_workspace)
+            .unwrap_err();
+        assert_eq!(code(&error), ErrorCode::SysembleInternal);
+        assert!(
+            !error.message.contains("stopped again"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("may still be running"),
+            "{}",
+            error.message
+        );
+        assert!(error.next.unwrap().contains("target down dev"));
+        assert!(bench.driver.launch().is_some());
+        // And that way out works, in either form.
+        std::fs::remove_file(&records).unwrap();
+        let down = target.down(true).unwrap();
+        assert_eq!((down.was, down.kept), (None, false));
+        assert_eq!(bench.driver.launch(), None);
+    }
+
+    #[test]
+    fn without_a_record_down_does_not_claim_what_it_could_not_look_at() {
+        // "No target is not an error" is about there being none — not about
+        // success when the workspace could not be asked.
+        let bench = Bench::new("orphan-unanswered");
+        let target = bench.target();
+        bench.driver.set_busy(true);
+        for keep in [false, true] {
+            assert_eq!(
+                code(&target.down(keep).unwrap_err()),
+                ErrorCode::SysembleBusy
+            );
+        }
+        bench.driver.set_busy(false);
+        bench
+            .driver
+            .fail_next_down(DriverError::new(DriverErrorKind::Unreachable, "no answer"));
+        assert_eq!(
+            code(&target.down(true).unwrap_err()),
+            ErrorCode::SysembleGuestUnreachable
+        );
+        let down = target.down(true).unwrap();
+        assert_eq!((down.was, down.kept), (None, false));
+    }
+
+    #[test]
+    fn a_target_whose_end_nobody_recorded_can_be_stopped_and_kept() {
+        let bench = Bench::new("unrecorded-end");
+        let target = bench.target();
+        bench.up();
+        bench.driver.lose_the_emulator();
+        let down = target.down(true).unwrap();
+        assert_eq!((down.was, down.kept), (Some(TargetState::Stopped), true));
+        let status = target.status().unwrap();
+        assert_eq!(
+            (status.state, status.exit_code),
+            (TargetState::Stopped, None)
+        );
+        target.up_again().unwrap();
+    }
+
+    #[test]
+    fn a_password_in_the_wrong_place_or_shape_is_not_repeated() {
+        const HEAD: &str =
+            "apiVersion: sysemble.dev/target/v1\nimage: out/disk.img\narch: x86_64\n";
+        for (what, tail) in [
+            ("a number", "access:\n  ssh:\n    user: dev\n    password: 90210777\n"),
+            ("a list", "access:\n  ssh:\n    user: dev\n    password: [hunter2-secret]\n"),
+            ("a map", "access:\n  ssh:\n    user: dev\n    password: {is: hunter2-secret}\n"),
+            ("in place of the channel", "access:\n  ssh: \"dev:hunter2-secret\"\n"),
+            ("in place of access", "access: hunter2-secret\n"),
+            ("with words the parser uses", "access:\n  ssh: \"hunter2-secret, expected hunter2-secret\"\n"),
+            ("next to an unknown field", "access:\n  ssh:\n    user: dev\n    password: hunter2-secret\n    pasword: 1\n"),
+            ("next to a key", "access:\n  ssh:\n    user: dev\n    password: hunter2-secret\n    key: keys/id\n"),
+            ("with both channels", "access:\n  ssh:\n    user: dev\n    password: hunter2-secret\n  serial:\n    user: root\n    password: hunter2-secret\n"),
+            ("with a bad port", "access:\n  ssh:\n    user: dev\n    password: hunter2-secret\n    port: 0\n"),
+            ("run together with its key", "access:\n  ssh: {user: dev, password hunter2-secret}\n"),
+            ("as a field name", "access:\n  ssh:\n    user: dev\n    hunter2-secret: 1\n"),
+            ("where the firmware belongs", "firmware: hunter2-secret\n"),
+            ("as the key itself, absolute", "access:\n  ssh:\n    user: dev\n    key: /hunter2-secret\n"),
+            ("as the key itself, climbing", "access:\n  ssh:\n    user: dev\n    key: ../hunter2-secret\n"),
+            ("as a field name the parser's own words", "access:\n  ssh:\n    user: dev\n    \"invalid type: hunter2-secret\": 1\n"),
+            ("as a value quoting the parser's own words", "access:\n  ssh: \"unknown field hunter2-secret\"\n"),
+            ("twice", "access:\n  ssh:\n    user: dev\n    password: hunter2-secret\n    password: hunter2-secret\n"),
+            ("cut off", "access:\n  ssh: {user: dev, password: \"hunter2-secret\n"),
+        ] {
+            let text = format!("{HEAD}{tail}");
+            let Err(error) = parse_definition(text.as_bytes()) else {
+                // A password that is all digits is still a password.
+                assert_eq!(what, "a number", "{what}: accepted");
+                continue;
+            };
+            assert_eq!(code(&error), ErrorCode::SysembleInvalidArgument, "{what}");
+            for secret in ["hunter2", "90210777"] {
+                assert!(
+                    !error.message.contains(secret),
+                    "{what}: the message repeats the password: {}",
+                    error.message
+                );
+            }
+        }
+        for (what, text) in [
+            (
+                "where the architecture belongs",
+                "apiVersion: sysemble.dev/target/v1\nimage: out/disk.img\narch: hunter2-secret\n",
+            ),
+            (
+                "where the version belongs",
+                "apiVersion: hunter2-secret\nimage: out/disk.img\narch: x86_64\n",
+            ),
+        ] {
+            let error = parse_definition(text.as_bytes()).unwrap_err();
+            assert!(
+                !error.message.contains("hunter2"),
+                "{what}: {}",
+                error.message
+            );
+        }
+        // What is kept is still enough to find the mistake.
+        let error =
+            parse_definition(format!("{HEAD}access: hunter2-secret\n").as_bytes()).unwrap_err();
+        assert!(
+            error.message.contains("invalid type: string"),
+            "{}",
+            error.message
+        );
+        assert!(error.message.contains("expected"), "{}", error.message);
+        let error = parse_definition(format!("{HEAD}cpus: many\n").as_bytes()).unwrap_err();
+        assert!(
+            error.message.contains("invalid type: string"),
+            "{}",
+            error.message
+        );
+        assert!(!error.message.contains("many"), "{}", error.message);
+    }
+}

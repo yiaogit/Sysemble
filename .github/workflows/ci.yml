@@ -31,6 +31,14 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Install emulator and firmware
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64
+      - name: Test target driver with real emulators
+        run: cargo test -p sysemble-guest --test target_real_emulator -- --ignored
+        timeout-minutes: 20
       - name: Desktop window logic tests
         run: node --test apps/desktop/ui-tests/logic.test.js
 

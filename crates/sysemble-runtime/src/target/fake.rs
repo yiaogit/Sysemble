@@ -1,0 +1,741 @@
+//! A stand-in driver: one target kept in memory (design 0008 §5.1).
+//!
+//! It lets everything above the driver — the state machine, waiting, stage
+//! rules, the check executor — be tested without an emulator. A test decides
+//! what the "target" prints on its serial port, what its screen shows and
+//! when it exits; the stand-in answers the driver calls the way the real tool
+//! is specified to.
+
+use std::sync::Mutex;
+
+use sha2::{Digest, Sha256};
+
+use super::driver::{
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExitBy, ExitInfo, Frame, PresentStatus,
+    SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport, Was, KEYS_PER_CALL,
+    SERIAL_READ_MAX, SERIAL_WRITE_MAX,
+};
+use super::launch::{Instance, LaunchSpec, Media, HOST_SSH_PORT};
+use super::wire::{TEXTBUF_BYTES, TEXTBUF_COLS, TEXTBUF_ROWS};
+use crate::oplog::now_timestamp;
+use sysemble_api::Arch;
+
+struct Machine {
+    launch: LaunchSpec,
+    boot: u32,
+    running: bool,
+    started_at: String,
+    stopped_at: Option<String>,
+    exit: Option<ExitInfo>,
+    serial: Vec<u8>,
+    frame: Option<(u32, u32, Vec<u8>)>,
+    textbuf: Vec<u8>,
+    saves: Vec<String>,
+}
+
+#[derive(Default)]
+struct State {
+    machine: Option<Machine>,
+    fail_next_start: Option<DriverError>,
+    fail_next_down: Option<DriverError>,
+    busy: bool,
+    calls: Vec<String>,
+    keys: Vec<Vec<String>>,
+    serial_in: Vec<u8>,
+}
+
+/// The stand-in. Cheap to share: every method takes `&self`.
+#[derive(Default)]
+pub struct FakeTarget {
+    state: Mutex<State>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn not_found() -> DriverError {
+    DriverError::new(DriverErrorKind::NotFound, "no such target")
+}
+
+fn not_running() -> DriverError {
+    DriverError::new(DriverErrorKind::NotRunning, "the target is stopped")
+}
+
+impl FakeTarget {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    // ---- what a test makes the target do --------------------------------
+
+    /// The target prints `bytes` on its serial port.
+    pub fn print_serial(&self, bytes: &[u8]) {
+        if let Some(machine) = self
+            .lock()
+            .machine
+            .as_mut()
+            .filter(|machine| machine.running)
+        {
+            machine.serial.extend_from_slice(bytes);
+        }
+    }
+
+    /// The screen now shows this picture. The bytes are handed back as the
+    /// "PNG"; the stand-in does not look inside them.
+    pub fn show(&self, width: u32, height: u32, picture: &[u8]) {
+        if let Some(machine) = self.lock().machine.as_mut() {
+            machine.frame = Some((width, height, picture.to_vec()));
+        }
+    }
+
+    /// The text buffer now holds `rows` (each cut or padded to 80 columns;
+    /// missing rows are blank), with attribute byte 0x07.
+    pub fn show_text(&self, rows: &[&str]) {
+        let mut cells = Vec::with_capacity(TEXTBUF_BYTES as usize);
+        for row in 0..TEXTBUF_ROWS as usize {
+            let text = rows.get(row).copied().unwrap_or("").as_bytes();
+            for column in 0..TEXTBUF_COLS as usize {
+                cells.push(text.get(column).copied().unwrap_or(b' '));
+                cells.push(0x07);
+            }
+        }
+        if let Some(machine) = self.lock().machine.as_mut() {
+            machine.textbuf = cells;
+        }
+    }
+
+    /// The target shuts itself down with this exit code of the emulator.
+    pub fn exit_by_itself(&self, code: i32) {
+        if let Some(machine) = self
+            .lock()
+            .machine
+            .as_mut()
+            .filter(|machine| machine.running)
+        {
+            machine.running = false;
+            machine.stopped_at = Some(now_timestamp());
+            machine.exit = Some(ExitInfo {
+                code: Some(code),
+                signal: None,
+                by: ExitBy::Itself,
+            });
+        }
+    }
+
+    /// The hosting machine was restarted under the target: it is stopped and
+    /// nobody recorded how.
+    pub fn lose_the_emulator(&self) {
+        if let Some(machine) = self
+            .lock()
+            .machine
+            .as_mut()
+            .filter(|machine| machine.running)
+        {
+            machine.running = false;
+            machine.stopped_at = None;
+            machine.exit = Some(ExitInfo {
+                code: None,
+                signal: None,
+                by: ExitBy::Unknown,
+            });
+        }
+    }
+
+    /// The state directory is gone (the workspace's disk was swapped).
+    pub fn vanish(&self) {
+        self.lock().machine = None;
+    }
+
+    /// The next `up` or `resume` fails this way.
+    pub fn fail_next_start(&self, error: DriverError) {
+        self.lock().fail_next_start = Some(error);
+    }
+
+    /// The next `down` fails this way and stops nothing.
+    pub fn fail_next_down(&self, error: DriverError) {
+        self.lock().fail_next_down = Some(error);
+    }
+
+    /// While set, calls that need a lock answer `busy`.
+    pub fn set_busy(&self, busy: bool) {
+        self.lock().busy = busy;
+    }
+
+    // ---- what a test can look at ----------------------------------------
+
+    /// The driver calls made so far, by name.
+    pub fn calls(&self) -> Vec<String> {
+        self.lock().calls.clone()
+    }
+
+    /// Every key press handed over, in order.
+    pub fn keys_received(&self) -> Vec<Vec<String>> {
+        self.lock().keys.clone()
+    }
+
+    /// Everything written to the serial port.
+    pub fn serial_received(&self) -> Vec<u8> {
+        self.lock().serial_in.clone()
+    }
+
+    /// The launch description of the target that exists, if one does.
+    pub fn launch(&self) -> Option<LaunchSpec> {
+        self.lock()
+            .machine
+            .as_ref()
+            .map(|machine| machine.launch.clone())
+    }
+
+    fn report(machine: &Machine) -> UpReport {
+        let binary = match machine.launch.arch {
+            Arch::X86_64 => "/usr/bin/qemu-system-x86_64",
+            Arch::Aarch64 => "/usr/bin/qemu-system-aarch64",
+        };
+        UpReport {
+            boot: machine.boot,
+            pid: 4000 + machine.boot,
+            started_at: machine.started_at.clone(),
+            emulator: EmulatorInfo {
+                binary: binary.to_string(),
+                version: "0.0.0-fake".to_string(),
+                machine: "fake".to_string(),
+                accel: "tcg".to_string(),
+                argv: vec![binary.to_string(), "-S".to_string()],
+            },
+            ssh_port: machine.launch.ssh_guest_port.map(|_| HOST_SSH_PORT),
+        }
+    }
+}
+
+/// The machine named by `instance`, or "no such target".
+fn named<'a>(state: &'a mut State, instance: &Instance) -> Option<&'a mut Machine> {
+    state
+        .machine
+        .as_mut()
+        .filter(|machine| &machine.launch.instance == instance)
+}
+
+impl TargetDriver for FakeTarget {
+    fn up(&self, launch: &LaunchSpec) -> Result<UpReport, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("up".to_string());
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        if state
+            .machine
+            .as_ref()
+            .is_some_and(|machine| machine.running && machine.launch.instance == launch.instance)
+        {
+            return Err(DriverError::new(
+                DriverErrorKind::Running,
+                "already running",
+            ));
+        }
+        if launch.main.media == Media::Disk && launch.main.path.ends_with("/missing.img") {
+            return Err(DriverError::new(
+                DriverErrorKind::NotFound,
+                format!("{} does not exist", launch.main.path),
+            ));
+        }
+        // Whatever was there belongs to nobody now.
+        state.machine = None;
+        if let Some(error) = state.fail_next_start.take() {
+            return Err(error);
+        }
+        let machine = Machine {
+            launch: launch.clone(),
+            boot: 1,
+            running: true,
+            started_at: now_timestamp(),
+            stopped_at: None,
+            exit: None,
+            serial: Vec::new(),
+            frame: None,
+            textbuf: vec![0; TEXTBUF_BYTES as usize],
+            saves: Vec::new(),
+        };
+        let report = Self::report(&machine);
+        state.machine = Some(machine);
+        Ok(report)
+    }
+
+    fn resume(&self, instance: &Instance) -> Result<UpReport, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("resume".to_string());
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        let failure = state.fail_next_start.take();
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if machine.running {
+            return Err(DriverError::new(
+                DriverErrorKind::Running,
+                "already running",
+            ));
+        }
+        if let Some(error) = failure {
+            // A failed restart leaves the target as it was.
+            return Err(error);
+        }
+        machine.boot += 1;
+        machine.running = true;
+        machine.started_at = now_timestamp();
+        machine.stopped_at = None;
+        machine.exit = None;
+        machine.serial.clear();
+        machine.frame = None;
+        Ok(Self::report(machine))
+    }
+
+    fn status(&self, instance: &Instance) -> Result<StatusReport, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("status".to_string());
+        let Some(machine) = named(&mut state, instance) else {
+            return Ok(StatusReport::Absent);
+        };
+        Ok(StatusReport::Present(PresentStatus {
+            running: machine.running,
+            boot: machine.boot,
+            pid: machine.running.then_some(4000 + machine.boot),
+            started_at: machine.started_at.clone(),
+            stopped_at: machine.stopped_at.clone(),
+            exit: machine.exit,
+            serial_bytes: machine.serial.len() as u64,
+            ssh_port: machine.launch.ssh_guest_port.map(|_| HOST_SSH_PORT),
+            saves: machine.saves.clone(),
+        }))
+    }
+
+    fn down(
+        &self,
+        instance: &Instance,
+        keep: bool,
+        reason: StopReason,
+    ) -> Result<DownReport, DriverError> {
+        let mut state = self.lock();
+        state
+            .calls
+            .push(if keep { "down --keep" } else { "down" }.to_string());
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        if let Some(error) = state.fail_next_down.take() {
+            return Err(error);
+        }
+        let Some(machine) = named(&mut state, instance) else {
+            // Without --keep, whatever is there is removed all the same.
+            if !keep {
+                state.machine = None;
+            }
+            return Ok(DownReport {
+                now_absent: true,
+                was: Was::Absent,
+                exit: None,
+            });
+        };
+        let was = if machine.running {
+            Was::Running
+        } else {
+            Was::Stopped
+        };
+        if machine.running {
+            machine.running = false;
+            machine.stopped_at = Some(now_timestamp());
+            machine.exit = Some(ExitInfo {
+                code: None,
+                signal: Some(9),
+                by: match reason {
+                    StopReason::Down => ExitBy::Down,
+                    StopReason::Cut => ExitBy::Cut,
+                },
+            });
+        }
+        // Like the tool: an exit nobody recorded is not reported by `down`.
+        let exit = machine.exit.filter(|exit| exit.by != ExitBy::Unknown);
+        if keep {
+            Ok(DownReport {
+                now_absent: false,
+                was,
+                exit,
+            })
+        } else {
+            state.machine = None;
+            Ok(DownReport {
+                now_absent: true,
+                was,
+                exit: None,
+            })
+        }
+    }
+
+    fn serial(
+        &self,
+        instance: &Instance,
+        since: u64,
+        max_bytes: u64,
+    ) -> Result<SerialChunk, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("serial".to_string());
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        let size = machine.serial.len() as u64;
+        let start = since.min(size);
+        let end = size.min(start + max_bytes.min(SERIAL_READ_MAX));
+        Ok(SerialChunk {
+            boot: machine.boot,
+            since,
+            next: end,
+            size,
+            bytes: machine.serial[start as usize..end as usize].to_vec(),
+        })
+    }
+
+    fn frame(&self, instance: &Instance) -> Result<Frame, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("frame".to_string());
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if !machine.running {
+            return Err(not_running());
+        }
+        if !machine.launch.display {
+            return Err(DriverError::new(DriverErrorKind::Invalid, "no display"));
+        }
+        let Some((width, height, picture)) = machine.frame.clone() else {
+            return Err(DriverError::new(
+                DriverErrorKind::NotReady,
+                "nothing has been drawn yet",
+            ));
+        };
+        Ok(Frame {
+            width,
+            height,
+            sha256: hex(&Sha256::digest(&picture)),
+            taken_at: now_timestamp(),
+            png: picture,
+        })
+    }
+
+    fn textbuf(&self, instance: &Instance) -> Result<TextBuffer, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("textbuf".to_string());
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if !machine.running {
+            return Err(not_running());
+        }
+        if !machine.launch.display {
+            return Err(DriverError::new(DriverErrorKind::Invalid, "no display"));
+        }
+        if machine.launch.arch == Arch::Aarch64 {
+            return Err(DriverError::new(
+                DriverErrorKind::Unsupported,
+                "this machine has no text buffer",
+            ));
+        }
+        Ok(TextBuffer {
+            cols: TEXTBUF_COLS,
+            rows: TEXTBUF_ROWS,
+            taken_at: now_timestamp(),
+            cells: machine.textbuf.clone(),
+        })
+    }
+
+    fn keys(&self, instance: &Instance, keys: &[Vec<String>]) -> Result<u32, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("keys".to_string());
+        if keys.len() > KEYS_PER_CALL {
+            return Err(DriverError::new(DriverErrorKind::Usage, "too many keys"));
+        }
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if !machine.running {
+            return Err(not_running());
+        }
+        if !machine.launch.display {
+            return Err(DriverError::new(DriverErrorKind::Invalid, "no keyboard"));
+        }
+        let mut sent = 0u32;
+        for (index, key) in keys.iter().enumerate() {
+            if key.is_empty() || key.iter().any(|name| name == "no-such-key") {
+                let mut error = DriverError::new(
+                    DriverErrorKind::Invalid,
+                    format!("key {} is not a key the emulator knows", index + 1),
+                );
+                error.sent = Some(sent);
+                state.keys.extend_from_slice(&keys[..index]);
+                return Err(error);
+            }
+            sent += 1;
+        }
+        state.keys.extend_from_slice(keys);
+        Ok(sent)
+    }
+
+    fn serial_write(&self, instance: &Instance, bytes: &[u8]) -> Result<u64, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("serial-write".to_string());
+        if bytes.len() > SERIAL_WRITE_MAX {
+            return Err(DriverError::new(DriverErrorKind::Usage, "too many bytes"));
+        }
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if !machine.running {
+            return Err(not_running());
+        }
+        state.serial_in.extend_from_slice(bytes);
+        Ok(bytes.len() as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::target::launch::{in_workspace, translate};
+    use serde_json::json;
+    use sysemble_api::TargetDefinition;
+
+    fn launch(instance: &Instance, extra: serde_json::Value) -> LaunchSpec {
+        let mut value = json!({
+            "apiVersion": "sysemble.dev/target/v1",
+            "image": "out/disk.img",
+            "arch": "x86_64"
+        });
+        for (key, item) in extra.as_object().unwrap() {
+            value[key] = item.clone();
+        }
+        let definition: TargetDefinition = serde_json::from_value(value).unwrap();
+        translate(&definition, instance, &in_workspace)
+    }
+
+    fn present(driver: &FakeTarget, instance: &Instance) -> PresentStatus {
+        match driver.status(instance).unwrap() {
+            StatusReport::Present(status) => status,
+            StatusReport::Absent => panic!("absent"),
+        }
+    }
+
+    #[test]
+    fn a_target_goes_up_is_seen_running_and_comes_down() {
+        let driver = FakeTarget::new();
+        let id = Instance::generate();
+        assert_eq!(driver.status(&id).unwrap(), StatusReport::Absent);
+        let up = driver.up(&launch(&id, json!({}))).unwrap();
+        assert_eq!(up.boot, 1);
+        assert_eq!(up.ssh_port, None);
+        assert!(present(&driver, &id).running);
+
+        let kept = driver.down(&id, true, StopReason::Down).unwrap();
+        assert_eq!((kept.now_absent, kept.was), (false, Was::Running));
+        assert_eq!(kept.exit.unwrap().by, ExitBy::Down);
+        let stopped = present(&driver, &id);
+        assert!(!stopped.running);
+        assert_eq!(stopped.exit.unwrap().signal, Some(9));
+
+        // Started again: a new boot, a fresh serial log.
+        assert_eq!(driver.resume(&id).unwrap().boot, 2);
+        let gone = driver.down(&id, false, StopReason::Cut).unwrap();
+        assert_eq!((gone.now_absent, gone.was), (true, Was::Running));
+        assert_eq!(driver.status(&id).unwrap(), StatusReport::Absent);
+        // Stopping what is not there is not an error.
+        assert_eq!(
+            driver.down(&id, false, StopReason::Down).unwrap().was,
+            Was::Absent
+        );
+    }
+
+    #[test]
+    fn another_identity_is_no_such_target() {
+        let driver = FakeTarget::new();
+        let mine = Instance::generate();
+        let other = Instance::generate();
+        driver.up(&launch(&mine, json!({}))).unwrap();
+        assert_eq!(driver.status(&other).unwrap(), StatusReport::Absent);
+        assert_eq!(
+            driver.serial(&other, 0, 10).unwrap_err().kind,
+            DriverErrorKind::NotFound
+        );
+        assert_eq!(
+            driver.resume(&other).unwrap_err().kind,
+            DriverErrorKind::NotFound
+        );
+        // --keep with another identity touches nothing.
+        assert_eq!(
+            driver.down(&other, true, StopReason::Down).unwrap().was,
+            Was::Absent
+        );
+        assert!(present(&driver, &mine).running);
+        // Without --keep whatever is there goes, and it is reported as "was absent".
+        let report = driver.down(&other, false, StopReason::Down).unwrap();
+        assert_eq!((report.now_absent, report.was), (true, Was::Absent));
+        assert_eq!(driver.status(&mine).unwrap(), StatusReport::Absent);
+    }
+
+    #[test]
+    fn serial_is_read_in_pieces_and_beyond_the_end_is_empty() {
+        let driver = FakeTarget::new();
+        let id = Instance::generate();
+        driver.up(&launch(&id, json!({}))).unwrap();
+        driver.print_serial(b"hello ");
+        driver.print_serial(b"login: ");
+        let first = driver.serial(&id, 0, 6).unwrap();
+        assert_eq!(
+            (first.bytes.as_slice(), first.next, first.size),
+            (&b"hello "[..], 6, 13)
+        );
+        let rest = driver.serial(&id, first.next, 100).unwrap();
+        assert_eq!((rest.bytes.as_slice(), rest.next), (&b"login: "[..], 13));
+        let beyond = driver.serial(&id, 500, 100).unwrap();
+        assert_eq!((beyond.bytes.len(), beyond.next, beyond.size), (0, 13, 13));
+        // Still readable once stopped; a new boot starts over.
+        driver.exit_by_itself(0);
+        assert_eq!(driver.serial(&id, 0, 100).unwrap().bytes.len(), 13);
+        assert_eq!(present(&driver, &id).exit.unwrap().by, ExitBy::Itself);
+        driver.resume(&id).unwrap();
+        let fresh = driver.serial(&id, 0, 100).unwrap();
+        assert_eq!((fresh.boot, fresh.size), (2, 0));
+    }
+
+    #[test]
+    fn the_screen_and_the_keyboard_need_a_running_target_with_a_display() {
+        let driver = FakeTarget::new();
+        let id = Instance::generate();
+        driver.up(&launch(&id, json!({}))).unwrap();
+        assert_eq!(
+            driver.frame(&id).unwrap_err().kind,
+            DriverErrorKind::NotReady
+        );
+        driver.show(720, 400, b"picture one");
+        let frame = driver.frame(&id).unwrap();
+        assert_eq!((frame.width, frame.height), (720, 400));
+        assert_eq!(frame.sha256, hex(&Sha256::digest(b"picture one")));
+        driver.show_text(&["login:", "", "x"]);
+        let buffer = driver.textbuf(&id).unwrap();
+        assert_eq!(buffer.cells.len(), 4000);
+        assert_eq!(&buffer.cells[..4], &[b'l', 0x07, b'o', 0x07]);
+
+        assert_eq!(
+            driver
+                .keys(&id, &[vec!["shift".into(), "a".into()], vec!["ret".into()]])
+                .unwrap(),
+            2
+        );
+        let refused = driver
+            .keys(
+                &id,
+                &[
+                    vec!["a".into()],
+                    vec!["no-such-key".into()],
+                    vec!["b".into()],
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(
+            (refused.kind, refused.sent),
+            (DriverErrorKind::Invalid, Some(1))
+        );
+        assert_eq!(driver.keys_received().len(), 3);
+        assert_eq!(driver.serial_write(&id, b"root\n").unwrap(), 5);
+        assert_eq!(driver.serial_received(), b"root\n");
+        assert_eq!(
+            driver
+                .keys(&id, &vec![vec!["a".to_string()]; KEYS_PER_CALL + 1])
+                .unwrap_err()
+                .kind,
+            DriverErrorKind::Usage
+        );
+
+        driver.set_busy(true);
+        assert_eq!(driver.frame(&id).unwrap_err().kind, DriverErrorKind::Busy);
+        driver.set_busy(false);
+
+        driver.lose_the_emulator();
+        let status = present(&driver, &id);
+        assert_eq!(status.exit.unwrap().by, ExitBy::Unknown);
+        assert_eq!(status.stopped_at, None);
+        for kind in [
+            driver.frame(&id).unwrap_err().kind,
+            driver.textbuf(&id).unwrap_err().kind,
+            driver.keys(&id, &[vec!["a".into()]]).unwrap_err().kind,
+            driver.serial_write(&id, b"x").unwrap_err().kind,
+        ] {
+            assert_eq!(kind, DriverErrorKind::NotRunning);
+        }
+
+        let blind = Instance::generate();
+        driver
+            .up(&launch(&blind, json!({"display": false})))
+            .unwrap();
+        assert_eq!(
+            driver.frame(&blind).unwrap_err().kind,
+            DriverErrorKind::Invalid
+        );
+        assert_eq!(
+            driver.keys(&blind, &[vec!["a".into()]]).unwrap_err().kind,
+            DriverErrorKind::Invalid
+        );
+        let arm = Instance::generate();
+        driver
+            .up(&launch(&arm, json!({"arch": "aarch64"})))
+            .unwrap();
+        assert_eq!(
+            driver.textbuf(&arm).unwrap_err().kind,
+            DriverErrorKind::Unsupported
+        );
+    }
+
+    #[test]
+    fn a_failed_start_leaves_nothing_new_and_a_failed_restart_leaves_what_was() {
+        let driver = FakeTarget::new();
+        let id = Instance::generate();
+        let mut failure = DriverError::new(DriverErrorKind::StartFailed, "the emulator exited");
+        failure.stderr_tail = vec!["could not bind port 2222".to_string()];
+        driver.fail_next_start(failure.clone());
+        assert_eq!(driver.up(&launch(&id, json!({}))).unwrap_err(), failure);
+        assert_eq!(driver.status(&id).unwrap(), StatusReport::Absent);
+
+        driver.up(&launch(&id, json!({}))).unwrap();
+        driver.print_serial(b"installed");
+        driver.down(&id, true, StopReason::Down).unwrap();
+        driver.fail_next_start(failure.clone());
+        assert_eq!(driver.resume(&id).unwrap_err(), failure);
+        let status = present(&driver, &id);
+        assert!(!status.running);
+        assert_eq!((status.boot, status.serial_bytes), (1, 9));
+        assert_eq!(driver.resume(&id).unwrap().boot, 2);
+        assert_eq!(
+            driver.resume(&id).unwrap_err().kind,
+            DriverErrorKind::Running
+        );
+    }
+
+    #[test]
+    fn a_forwarded_port_is_reported_only_when_the_definition_has_ssh() {
+        let driver = FakeTarget::new();
+        let id = Instance::generate();
+        let up = driver
+            .up(&launch(
+                &id,
+                json!({"access": {"ssh": {"user": "root", "password": "test"}}}),
+            ))
+            .unwrap();
+        assert_eq!(up.ssh_port, Some(HOST_SSH_PORT));
+        assert_eq!(present(&driver, &id).ssh_port, Some(HOST_SSH_PORT));
+        assert_eq!(driver.calls(), ["up", "status"].map(String::from).to_vec());
+    }
+}

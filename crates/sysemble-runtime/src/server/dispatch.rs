@@ -78,6 +78,10 @@ fn select_handler(name: &'static str) -> Handler {
         "env.checkpoints" => handle_env_checkpoints,
         "env.tree" => handle_env_tree,
         "summary" => handle_summary,
+        "target.up" => handle_target_up,
+        "target.status" => handle_target_status,
+        "target.down" => handle_target_down,
+        "target.serial" => handle_target_serial,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
         "env.reset" => handle_env_reset,
@@ -215,6 +219,26 @@ fn handle_env_tree(context: &mut RequestContext<'_>) -> Result<Value, ApiError> 
 fn handle_summary(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let _: sysemble_api::SummaryParams = context.parse_params()?;
     encode(supervisor(context)?.summary())
+}
+
+fn handle_target_up(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetUpParams = context.parse_params()?;
+    encode(supervisor(context)?.target_up(&params, &context.client.session)?)
+}
+
+fn handle_target_status(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetQueryParams = context.parse_params()?;
+    encode(supervisor(context)?.target_status(&params, &context.client.session)?)
+}
+
+fn handle_target_down(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetDownParams = context.parse_params()?;
+    encode(supervisor(context)?.target_down(&params, &context.client.session)?)
+}
+
+fn handle_target_serial(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetSerialParams = context.parse_params()?;
+    encode(supervisor(context)?.target_serial(&params, &context.client.session)?)
 }
 
 fn handle_env_diff(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
