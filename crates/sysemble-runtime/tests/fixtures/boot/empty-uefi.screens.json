@@ -1,0 +1,74 @@
+[
+ {
+  "look": 1,
+  "source": "ocr",
+  "lines": [
+   "Guest has not initializedi the display (yet)."
+  ]
+ },
+ {
+  "look": 2,
+  "source": "ocr",
+  "lines": [
+   "UEFI Interactive Shell v2.2",
+   "EDK II",
+   "UEFI v2.70 Debian distribution of EDK II, 0x00010000)",
+   "Mapping table",
+   "BLKO: Alias (s) :",
+   "PciRoot (0x0)/Pci (0x3,0x0)",
+   "Press ESC in 5 seconds to skip startup.nsh any other key to continue."
+  ]
+ },
+ {
+  "look": 3,
+  "source": "ocr",
+  "lines": [
+   "UEFI Interactive Shell v2.2",
+   "EDK II",
+   "UEFI v2.70 Debian distribution of EDK II, 0x00010000)",
+   "Mapping table",
+   "BLKO: Alias (s) :",
+   "PciRoot (0x0)/Pci (0x3,0x0)",
+   "Press ESC in 4 seconds to skip startup.nsh any other key to continue."
+  ]
+ },
+ {
+  "look": 4,
+  "source": "ocr",
+  "lines": [
+   "UEFI Interactive Shell v2.2",
+   "EDK II",
+   "UEFI v2.70 Debian distribution of EDK II, 0x00010000)",
+   "Mapping table",
+   "BLKO: Alias (s) :",
+   "PciRoot (0x0)/Pci (0x3,0x0)",
+   "Press ESC in 2 seconds to skip startup.nsh any other key to continue."
+  ]
+ },
+ {
+  "look": 5,
+  "source": "ocr",
+  "lines": [
+   "UEFI Interactive Shell v2.2",
+   "EDK II",
+   "UEFI v2.70 Debian distribution of EDK II, 0x00010000)",
+   "Mapping table",
+   "BLKO: Alias (s) :",
+   "PciRoot (0x0)/Pci (0x3,0x0)",
+   "Press ESC in 1 seconds to skip startup.nsh any other key to continue."
+  ]
+ },
+ {
+  "look": 6,
+  "source": "ocr",
+  "lines": [
+   "UEFI Interactive Shell v2.2",
+   "EDK II",
+   "UEFI v2.70 Debian distribution of EDK II, 0x00010000)",
+   "Mapping table",
+   "BLKO: Alias (s) :",
+   "PciRoot (0x0)/Pci (0x3,0x0)",
+   "Press in 1 seconds skip startup.nsh any other key to continue."
+  ]
+ }
+]

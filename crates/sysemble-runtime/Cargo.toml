@@ -16,6 +16,8 @@ sha2 = "0.10"
 # Frames: reading the emulator's PNGs, and putting pictures into answers.
 png = "0.18"
 base64 = "0.23"
+# Boot-stage rules can be regular expressions.
+regex = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

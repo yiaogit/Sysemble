@@ -23,6 +23,7 @@ use super::driver::{
 use super::launch::{translate, Instance};
 use super::store::{SerialCursor, TargetRecord, TargetStore, RECORD_VERSION};
 use super::text::{last_lines, serial_text};
+use crate::stages::Families;
 
 /// A definition file larger than this is not read.
 pub const DEFINITION_MAX_BYTES: u64 = 64 * 1024;
@@ -218,15 +219,9 @@ impl Target<'_> {
     fn note(&self, record: &mut TargetRecord, status: &PresentStatus) {
         if status.boot != record.boot {
             // Started again without the host: a new boot, a new serial log.
-            record.boot = status.boot;
-            record.stages.clear();
-            record.last_frame = None;
+            record.begin_boot(status.boot);
             // The frames kept on the host were of the boot before.
             let _ = self.frames().clear();
-            record.serial = SerialCursor {
-                boot: status.boot,
-                ..SerialCursor::default()
-            };
             self.store.keep_only_serial_of(status.boot);
         }
         record.started_at = status.started_at.clone();
@@ -309,6 +304,8 @@ impl Target<'_> {
                 ..SerialCursor::default()
             },
             stages: Vec::new(),
+            families: Families::default(),
+            boot_timeout_s: definition.boot_timeout_s(),
             last_frame: None,
         };
         let saved = self
@@ -361,19 +358,13 @@ impl Target<'_> {
             )),
             _ => common(error),
         })?;
-        record.boot = report.boot;
+        record.begin_boot(report.boot);
         record.started_at = report.started_at;
         record.state = TargetState::Running;
         record.exit_code = None;
         record.stopped_at = None;
-        record.stages.clear();
-        record.last_frame = None;
         // The frames kept on the host were of the boot before.
         let _ = self.frames().clear();
-        record.serial = SerialCursor {
-            boot: report.boot,
-            ..SerialCursor::default()
-        };
         self.store.keep_only_serial_of(report.boot);
         self.save(&record)?;
         Ok(Self::up_result(&record, false))
@@ -402,6 +393,14 @@ impl Target<'_> {
         let Some((mut record, mut status)) = self.present()? else {
             return Err(self.no_target());
         };
+        // The stages are told from what the target has said: bring that up
+        // to date first (design 0010 §7). When it cannot be had this once,
+        // what is recorded stands.
+        match self.fetch_serial(&mut record) {
+            Ok(()) => self.save(&record)?,
+            Err(error) if error.code == ErrorCode::SysembleNotFound => return Err(error),
+            Err(_) => {}
+        }
         // The mode is judged on a frame. One that is older than a few
         // seconds (or none yet) says little about the screen now, so the
         // screen is looked at; when no picture can be had, what is recorded
@@ -500,8 +499,24 @@ impl Target<'_> {
         Ok(TargetDownResult { was, kept: true })
     }
 
-    /// Fetch whatever serial output the driver has that the host does not.
+    /// Fetch whatever serial output the driver has that the host does not,
+    /// and try what came against the boot-stage rules (design 0010 §4).
+    ///
+    /// When fetching fails part of the way, what the earlier rounds brought
+    /// is on disk already; the record that says how far is written here, so
+    /// that the next fetch does not bring the same bytes a second time. (A
+    /// caller whose fetch succeeded writes the record itself.)
     pub(super) fn fetch_serial(&self, record: &mut TargetRecord) -> Result<(), ApiError> {
+        let before = record.serial;
+        let fetched = self.fetch_serial_bytes(record);
+        self.note_serial(record);
+        if fetched.is_err() && record.serial != before && self.store.dir().exists() {
+            let _ = self.store.save(record);
+        }
+        fetched
+    }
+
+    fn fetch_serial_bytes(&self, record: &mut TargetRecord) -> Result<(), ApiError> {
         for _ in 0..SERIAL_FETCH_ROUNDS {
             if record.serial.boot != record.boot {
                 record.serial = SerialCursor {
@@ -521,17 +536,22 @@ impl Target<'_> {
                 })?;
             if chunk.boot != record.boot {
                 // Started again since the last look: begin its log anew.
-                record.boot = chunk.boot;
-                record.stages.clear();
-                record.last_frame = None;
+                record.begin_boot(chunk.boot);
                 // The frames kept on the host were of the boot before.
                 let _ = self.frames().clear();
-                record.serial = SerialCursor {
-                    boot: chunk.boot,
-                    ..SerialCursor::default()
-                };
                 self.store.keep_only_serial_of(chunk.boot);
                 continue;
+            }
+            // The file never holds more than the record knows of. It can,
+            // after bytes were appended and the record was not written (a
+            // failure in between, or the process ending): those bytes are
+            // about to be fetched again, so they go first.
+            if !record.serial.truncated {
+                self.store
+                    .trim_serial(record.boot, record.serial.fetched)
+                    .map_err(|error| {
+                        ApiError::internal(format!("serial output could not be stored: {error}"))
+                    })?;
             }
             let kept_all = self
                 .store
@@ -731,6 +751,96 @@ mod tests {
     }
 
     #[test]
+    fn status_tells_the_stages_from_what_the_target_has_said_and_a_new_boot_starts_empty() {
+        use sysemble_api::{Stage, TextSource};
+        let bench = Bench::new("stages");
+        let target = bench.target();
+        bench.up();
+        bench.driver.print_serial(
+            b"BdsDxe: starting Boot0001\r\n[    0.000000] Linux version 6.1.0 (x)\r\n[    0.000000] efi: EFI v2.70 by EDK II\r\n",
+        );
+        let status = target.status().unwrap();
+        let told: Vec<(Stage, TextSource, &str, &str)> = status
+            .stages
+            .iter()
+            .map(|reached| {
+                (
+                    reached.stage,
+                    reached.source,
+                    reached.rule.as_str(),
+                    reached.line.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (
+                    Stage::Firmware,
+                    TextSource::Serial,
+                    "firmware-uefi-boot-manager",
+                    "BdsDxe: starting Boot0001"
+                ),
+                (
+                    Stage::Kernel,
+                    TextSource::Serial,
+                    "kernel-banner",
+                    "[    0.000000] Linux version 6.1.0 (x)"
+                ),
+            ]
+        );
+        assert!(status.stages.iter().all(|reached| !reached.at.is_empty()));
+        // Asked again with nothing new said: the same, same moments.
+        assert_eq!(target.status().unwrap().stages, status.stages);
+        // A prompt has no line end; it is noticed all the same, once.
+        bench.driver.print_serial(b"\r\nhost login: ");
+        assert_eq!(target.status().unwrap().stages.len(), 3);
+        assert_eq!(target.status().unwrap().stages.len(), 3);
+
+        // Stopped: what it reached stays on record, and what it said last
+        // before stopping still counts.
+        target.down(true).unwrap();
+        let stopped = target.status().unwrap();
+        assert_eq!(stopped.state, TargetState::Stopped);
+        assert_eq!(stopped.stages.len(), 3);
+        // Started again: a new boot, nothing reached yet.
+        target.up_again().unwrap();
+        assert!(target.status().unwrap().stages.is_empty());
+        bench.driver.print_serial(b"Linux version 6.1.0\r\n");
+        let again = target.status().unwrap();
+        assert_eq!(again.stages.len(), 1);
+        assert_eq!(again.stages[0].stage, Stage::Kernel);
+    }
+
+    #[test]
+    fn status_answers_from_the_record_when_the_serial_output_cannot_be_had() {
+        let bench = Bench::new("stages-busy");
+        let target = bench.target();
+        bench.up();
+        bench.driver.print_serial(b"Linux version 6.1.0\r\n");
+        assert_eq!(target.status().unwrap().stages.len(), 1);
+        bench.driver.print_serial(b"host login: ");
+        bench.driver.fail_next_serial(DriverError::new(
+            DriverErrorKind::Timeout,
+            "the workspace did not answer",
+        ));
+        // Not a failure of status: it says what it knew.
+        let status = target.status().unwrap();
+        assert_eq!(status.state, TargetState::Running);
+        assert_eq!(status.stages.len(), 1);
+        assert_eq!(target.status().unwrap().stages.len(), 2);
+        // The target gone when its log is asked for: there is none.
+        bench.driver.fail_next_serial(DriverError::new(
+            DriverErrorKind::NotFound,
+            "no such target",
+        ));
+        assert_eq!(
+            code(&target.status().unwrap_err()),
+            ErrorCode::SysembleNotFound
+        );
+    }
+
+    #[test]
     fn one_target_at_a_time_running_or_stopped() {
         let bench = Bench::new("one");
         let target = bench.target();
@@ -919,6 +1029,48 @@ mod tests {
             .filter(|call| *call == "serial")
             .count();
         assert_eq!(serial_calls, 3);
+    }
+
+    #[test]
+    fn a_fetch_that_fails_part_of_the_way_does_not_bring_the_same_bytes_twice() {
+        let bench = Bench::new("partial");
+        let target = bench.target();
+        bench.up();
+        // Three rounds' worth, every line different.
+        let mut log = Vec::new();
+        let mut number = 0;
+        while log.len() < SERIAL_READ_DEFAULT as usize * 2 + 640 {
+            log.extend_from_slice(format!("line {number:08}\n").as_bytes());
+            number += 1;
+        }
+        bench.driver.print_serial(&log);
+        // The first round arrives, the second fails. Status does not fail
+        // for it — and what arrived is on record.
+        bench.driver.fail_serial_after(
+            1,
+            DriverError::new(DriverErrorKind::Timeout, "the workspace did not answer"),
+        );
+        assert_eq!(target.status().unwrap().state, TargetState::Running);
+        let record = target.record().unwrap().unwrap();
+        assert_eq!(record.serial.fetched, SERIAL_READ_DEFAULT);
+        assert_eq!(target.store.serial_len(record.boot), SERIAL_READ_DEFAULT);
+        // The rest comes with the next asking; nothing is there twice.
+        let all = target.serial(None, None).unwrap();
+        assert_eq!(all.offset, log.len() as u64);
+        assert_eq!(all.text.as_bytes(), log.as_slice());
+
+        // Bytes on disk that no record knows of — the process ended between
+        // the two writes — are fetched again, not kept beside themselves.
+        bench.driver.print_serial(b"one more line\n");
+        let mut record = target.record().unwrap().unwrap();
+        target.fetch_serial(&mut record).unwrap();
+        // (`record` is not saved.)
+        assert_eq!(target.store.serial_len(record.boot), log.len() as u64 + 14);
+        let all = target.serial(None, Some(2)).unwrap();
+        assert_eq!(all.offset, log.len() as u64 + 14);
+        assert_eq!(target.store.serial_len(record.boot), all.offset);
+        assert!(all.text.ends_with("\none more line\n"), "{:?}", all.text);
+        assert_eq!(all.text.matches("one more line").count(), 1);
     }
 
     #[test]

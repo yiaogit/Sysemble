@@ -1,0 +1,151 @@
+[
+ {
+  "look": 1,
+  "source": "ocr",
+  "lines": [
+   "Guest has not initializedi the display (yet)."
+  ]
+ },
+ {
+  "look": 2,
+  "source": "ocr",
+  "lines": [
+   "TianoCore",
+   "Open Platform Firmware Development",
+   "Start boot option"
+  ]
+ },
+ {
+  "look": 3,
+  "source": "ocr",
+  "lines": []
+ },
+ {
+  "look": 16,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 17,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 18,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 19,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 20,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 21,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 22,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 23,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 24,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 25,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 26,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 27,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 28,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 29,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 30,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 31,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ }
+]

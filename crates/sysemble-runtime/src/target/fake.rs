@@ -38,6 +38,10 @@ struct State {
     machine: Option<Machine>,
     fail_next_start: Option<DriverError>,
     fail_next_down: Option<DriverError>,
+    fail_next_serial: Option<DriverError>,
+    /// Readings of the serial log that still succeed before one fails.
+    fail_serial_after: Option<(usize, DriverError)>,
+    fail_next_frame: Option<DriverError>,
     /// How many more bytes the serial port takes before it stalls.
     serial_room: Option<usize>,
     busy: bool,
@@ -169,6 +173,21 @@ impl FakeTarget {
 
     pub fn fail_next_down(&self, error: DriverError) {
         self.lock().fail_next_down = Some(error);
+    }
+
+    /// The next taking of a frame fails this way.
+    pub fn fail_next_frame(&self, error: DriverError) {
+        self.lock().fail_next_frame = Some(error);
+    }
+
+    /// After `readings` more readings of the serial log, one fails this way.
+    pub fn fail_serial_after(&self, readings: usize, error: DriverError) {
+        self.lock().fail_serial_after = Some((readings, error));
+    }
+
+    /// The next reading of the serial log fails this way.
+    pub fn fail_next_serial(&self, error: DriverError) {
+        self.lock().fail_next_serial = Some(error);
     }
 
     /// While set, calls that need a lock answer `busy`.
@@ -392,6 +411,14 @@ impl TargetDriver for FakeTarget {
     ) -> Result<SerialChunk, DriverError> {
         let mut state = self.lock();
         state.calls.push("serial".to_string());
+        if let Some(error) = state.fail_next_serial.take() {
+            return Err(error);
+        }
+        match state.fail_serial_after.take() {
+            Some((0, error)) => return Err(error),
+            Some((left, error)) => state.fail_serial_after = Some((left - 1, error)),
+            None => {}
+        }
         let machine = named(&mut state, instance).ok_or_else(not_found)?;
         let size = machine.serial.len() as u64;
         let start = since.min(size);
@@ -410,6 +437,9 @@ impl TargetDriver for FakeTarget {
         state.calls.push("frame".to_string());
         if state.busy {
             return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        if let Some(error) = state.fail_next_frame.take() {
+            return Err(error);
         }
         let machine = named(&mut state, instance).ok_or_else(not_found)?;
         if !machine.running {

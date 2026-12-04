@@ -413,13 +413,89 @@ fn a_wait_that_times_out_says_where_things_stand() {
     assert!(message(&exited).contains("Kernel panic"), "{exited}");
     assert!(started.elapsed() < Duration::from_secs(10));
 
-    // A stage cannot be waited for in this version, and the answer says so.
-    let stage = client.call("target.wait", json!({"env": "dev", "stage": "login"}));
-    assert_eq!(error_code(&stage), "SYSEMBLE_INVALID_ARGUMENT");
-    assert!(
-        message(&stage).contains("not available in this version"),
-        "{stage}"
+    // Stopped: a stage cannot be waited for either, reached or not.
+    let stage = client.call("target.wait", json!({"env": "dev", "stage": "kernel"}));
+    assert_eq!(error_code(&stage), "SYSEMBLE_TARGET_EXITED", "{stage}");
+}
+
+#[test]
+fn a_boot_stage_can_be_waited_for_and_status_tells_how_far_the_boot_got() {
+    let (bench, client) = Bench::new("ts-stage");
+    // Nothing said yet: no stage, and a short wait runs out saying so.
+    let status = client.call("target.status", json!({"env": "dev"}));
+    assert_eq!(ok(&status)["stages"], json!([]));
+    let early = client.call(
+        "target.wait",
+        json!({"env": "dev", "stage": "bootloader", "timeout_s": 1}),
     );
+    assert_eq!(error_code(&early), "SYSEMBLE_TIMEOUT", "{early}");
+    assert!(
+        message(&early).contains("did not see the boot stage `bootloader`"),
+        "{early}"
+    );
+    assert!(
+        message(&early).contains("--- boot stages reached: none observed ---"),
+        "{early}"
+    );
+
+    // The firmware speaks; the kernel comes while a caller waits for it.
+    bench
+        .driver
+        .print_serial(b"BdsDxe: starting Boot0001 \"UEFI Misc Device\"\r\n");
+    let driver = bench.driver.clone();
+    let boots = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        driver.print_serial(b"[    0.000000] Linux version 6.1.0 (build)\r\n");
+    });
+    let hit = client.call("target.wait", json!({"env": "dev", "stage": "kernel"}));
+    boots.join().unwrap();
+    let hit = ok(&hit);
+    assert_eq!(hit["stage"], "kernel");
+    assert_eq!(hit["source"], "serial");
+    assert_eq!(hit["line"], "[    0.000000] Linux version 6.1.0 (build)");
+    assert_eq!(hit["frame_digest"], Value::Null);
+    assert!(hit["waited_ms"].as_u64().unwrap() >= 500, "{hit}");
+
+    // Status lists them in order, each with what it rests on.
+    let status = client.call("target.status", json!({"env": "dev"}));
+    let stages = ok(&status)["stages"].as_array().unwrap().clone();
+    assert_eq!(stages.len(), 2, "{status}");
+    assert_eq!(stages[0]["stage"], "firmware");
+    assert_eq!(stages[0]["rule"], "firmware-uefi-boot-manager");
+    assert_eq!(stages[1]["stage"], "kernel");
+    assert_eq!(stages[1]["source"], "serial");
+    assert_eq!(stages[1]["rule"], "kernel-banner");
+    assert_eq!(
+        stages[1]["line"],
+        "[    0.000000] Linux version 6.1.0 (build)"
+    );
+    assert!(stages[1]["at"].as_str().unwrap().ends_with('Z'));
+
+    // The prompt only on a graphical screen: reached, on the strength of
+    // recognition — and a stage passed unseen is answered for by it.
+    let (_, digest) = bench.show_numbered(800, 600);
+    bench
+        .recognizer
+        .answer(&digest, Ok(vec![found("host  login:", 10, 500, 200, 20)]));
+    let hit = client.call(
+        "target.wait",
+        json!({"env": "dev", "stage": "init", "timeout_s": 5}),
+    );
+    let hit = ok(&hit);
+    assert_eq!(hit["stage"], "login");
+    assert_eq!(hit["source"], "ocr");
+    // Reached already: at once.
+    let started = Instant::now();
+    let again = client.call("target.wait", json!({"env": "dev", "stage": "login"}));
+    assert_eq!(ok(&again)["stage"], "login");
+    assert!(started.elapsed() < Duration::from_secs(1));
+
+    // A new boot starts with nothing reached.
+    client.call("target.down", json!({"env": "dev", "keep": true}));
+    let up = client.call("target.up", json!({"env": "dev"}));
+    assert!(up.get("result").is_some(), "{up}");
+    let status = client.call("target.status", json!({"env": "dev"}));
+    assert_eq!(ok(&status)["stages"], json!([]));
 }
 
 #[test]

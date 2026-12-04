@@ -29,9 +29,7 @@ use crate::target::recognize::{HelperRecognizer, Recognizer};
 use crate::target::screen::LastReading;
 use crate::target::service::{Target, DEFINITION_MAX_BYTES};
 use crate::target::store::TargetStore;
-use crate::target::wait::{
-    timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState, DEFAULT_TEXT_TIMEOUT_S,
-};
+use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState};
 use crate::target::TargetDriver;
 
 /// How long a `target.*` call waits for another one in the same workspace to
@@ -460,12 +458,12 @@ impl Supervisor {
             params.text.as_deref(),
             params.stage,
         )?;
-        let limit = Duration::from_secs(params.timeout_s.unwrap_or(DEFAULT_TEXT_TIMEOUT_S));
         let recognizer = self.recognizer();
         let env = params.env.as_deref();
-        self.with_target(env, session, "target.wait", |target, _| {
+        let unless_told = self.with_target(env, session, "target.wait", |target, _| {
             target.wait_begin(&condition)
         })?;
+        let limit = params.timeout_s.map_or(unless_told, Duration::from_secs);
         let state = std::cell::RefCell::new(WaitState::default());
         let started = std::time::Instant::now();
         wait_loop(

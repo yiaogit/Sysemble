@@ -1,0 +1,20 @@
+# systemd as the init system.
+apiVersion: sysemble.dev/boot-rules/v1
+rules:
+  # A line of systemd's own log, as PID 1.
+  - id: systemd-pid-one
+    stage: init
+    source: serial
+    literal: "systemd[1]: "
+    applies_to: systemd
+  - id: systemd-pid-one-screen
+    stage: init
+    source: screen
+    literal: "systemd[1]: "
+    applies_to: systemd
+  # The status lines it prints while units come up.
+  - id: systemd-reached-target
+    stage: init
+    source: serial
+    regex: "^\\[ +OK +\\] Reached target "
+    applies_to: systemd

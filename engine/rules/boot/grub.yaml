@@ -1,0 +1,27 @@
+# GRUB as the bootloader.
+apiVersion: sysemble.dev/boot-rules/v1
+rules:
+  # Printed on the serial port when GRUB starts under UEFI.
+  - id: grub-welcome
+    stage: bootloader
+    source: serial
+    literal: "Welcome to GRUB!"
+    applies_to: grub
+  # GRUB starting a menu entry: the entry's title follows in quotes of its
+  # own kind. A kernel also says "Booting …", but never with that quote.
+  - id: grub-booting-entry
+    stage: bootloader
+    source: serial
+    literal: "Booting `"
+    applies_to: grub
+  - id: grub-booting-entry-screen
+    stage: bootloader
+    source: screen
+    literal: "Booting `"
+    applies_to: grub
+  # Under legacy firmware, the first thing GRUB puts on the screen.
+  - id: grub-loading-screen
+    stage: bootloader
+    source: screen
+    regex: "^GRUB loading"
+    applies_to: grub

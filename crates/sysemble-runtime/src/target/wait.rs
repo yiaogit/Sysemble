@@ -8,8 +8,9 @@
 
 use std::time::Duration;
 
-use sysemble_api::{ApiError, ErrorCode, Stage, TargetWaitResult, TextSource};
+use sysemble_api::{ApiError, ErrorCode, Stage, TargetWaitResult, TextSource, UiLine};
 
+use crate::stages::{at_least, built_in};
 use crate::target::look::Look;
 use crate::target::recognize::Recognizer;
 use crate::target::screen::{ui_lines, LastReading};
@@ -73,7 +74,7 @@ impl Condition {
         match self {
             Condition::Serial(text) => format!("{text:?} on the serial port"),
             Condition::Text(text) => format!("{text:?} on the screen"),
-            Condition::Stage(stage) => format!("stage {stage:?}"),
+            Condition::Stage(stage) => format!("the boot stage `{}`", stage.as_str()),
         }
     }
 }
@@ -97,9 +98,16 @@ pub struct WaitState {
 /// Boot stages are recognised by a part of the runtime that does not exist
 /// yet. Until it does, asking to wait for one is refused as a parameter this
 /// build cannot serve — with the way that does work.
-fn stage_not_available() -> ApiError {
-    ApiError::invalid("waiting for a boot stage is not available in this version")
-        .with_next("wait for text instead: --serial <text> or --text <text>")
+/// The answer for a stage that the target has got at least as far as: the
+/// lowest recorded stage that is not below it, and what that one rests on.
+/// A stage that was passed unseen is answered for by the next one seen.
+fn stage_hit(record: &TargetRecord, wanted: Stage) -> Option<Hit> {
+    at_least(&record.stages, wanted).map(|reached| Hit {
+        source: reached.source,
+        line: Some(reached.line.clone()),
+        frame_digest: None,
+        stage: Some(reached.stage),
+    })
 }
 
 /// The answer for a wait whose time is up when not even the scene could be
@@ -136,17 +144,11 @@ fn squeezed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The first line of a look that shows `needle`. On a text screen blanks
-/// count as they are; text read off a picture is compared with every run of
-/// blanks taken as one, since the reading does not preserve spacing.
-fn line_on_screen(
-    seen: &Look,
-    needle: &str,
-    recognizer: &dyn Recognizer,
-    last: &LastReading,
-    scratch: &std::path::Path,
-) -> Option<(TextSource, String)> {
-    let (source, lines, _, _) = ui_lines(seen, recognizer, last, scratch);
+/// The first of the lines read off the screen that shows `needle`. On a
+/// text screen blanks count as they are; text read off a picture is compared
+/// with every run of blanks taken as one, since the reading does not
+/// preserve spacing.
+fn line_in(source: TextSource, lines: Vec<UiLine>, needle: &str) -> Option<(TextSource, String)> {
     match source {
         TextSource::Ocr => {
             let needle = squeezed(needle);
@@ -164,17 +166,33 @@ fn line_on_screen(
 
 impl Target<'_> {
     /// What can be told before the first round: whether this condition can
-    /// be waited for on this target at all.
-    pub fn wait_begin(&self, condition: &Condition) -> Result<(), ApiError> {
+    /// be waited for on this target at all, and how long the wait lasts
+    /// when the caller names no limit — for text a minute, for a stage what
+    /// the definition allows a whole boot.
+    pub fn wait_begin(&self, condition: &Condition) -> Result<Duration, ApiError> {
+        let text_limit = Duration::from_secs(DEFAULT_TEXT_TIMEOUT_S);
         match condition {
-            Condition::Serial(_) => Ok(()),
+            Condition::Serial(_) => Ok(text_limit),
+            Condition::Stage(_) => {
+                // Without rules no stage would ever be reached: say so
+                // instead of waiting for the time to run out.
+                built_in().map_err(|wrong| {
+                    ApiError::internal(format!(
+                        "the boot-stage rules of this build cannot be used: {wrong}"
+                    ))
+                })?;
+                let Some(record) = self.record()? else {
+                    return Err(self.no_target());
+                };
+                Ok(Duration::from_secs(record.boot_timeout_s))
+            }
             Condition::Text(_) => {
                 // No screen: refused before the driver is asked anything.
                 let Some(record) = self.record()? else {
                     return Err(self.no_target());
                 };
                 if record.display {
-                    Ok(())
+                    Ok(text_limit)
                 } else {
                     Err(ApiError::invalid(format!(
                         "the target of `{}` has no display (its definition says `display: false`), so no text can appear on its screen",
@@ -183,7 +201,6 @@ impl Target<'_> {
                     .with_next("wait on the serial port instead: --serial"))
                 }
             }
-            Condition::Stage(_) => Err(stage_not_available()),
         }
     }
 
@@ -231,19 +248,34 @@ impl Target<'_> {
         fetched?;
         match condition {
             Condition::Serial(_) => Ok(None),
-            Condition::Stage(_) => Err(stage_not_available()),
+            Condition::Stage(wanted) => {
+                // The serial output was tried against the rules as it was
+                // fetched. Only when that did not get there is the screen
+                // looked at — and read, if it is a picture.
+                if let Some(hit) = stage_hit(&record, *wanted) {
+                    return Ok(Some(hit));
+                }
+                if !record.display {
+                    return Ok(None);
+                }
+                let Ok(seen) = self.try_look(&mut record)? else {
+                    return Ok(None);
+                };
+                self.reading(&mut record, &seen, recognizer, last)?;
+                state.seen = Some(seen);
+                Ok(stage_hit(&record, *wanted))
+            }
             Condition::Text(needle) => {
                 let Ok(seen) = self.try_look(&mut record)? else {
                     return Ok(None);
                 };
-                let hit = line_on_screen(&seen, needle, recognizer, last, self.store.dir()).map(
-                    |(source, line)| Hit {
-                        source,
-                        line: Some(line),
-                        frame_digest: Some(seen.frame.sha256.clone()),
-                        stage: None,
-                    },
-                );
+                let read = self.reading(&mut record, &seen, recognizer, last)?;
+                let hit = line_in(read.0, read.1, needle).map(|(source, line)| Hit {
+                    source,
+                    line: Some(line),
+                    frame_digest: Some(seen.frame.sha256.clone()),
+                    stage: None,
+                });
                 state.seen = Some(seen);
                 Ok(hit)
             }
@@ -275,7 +307,14 @@ impl Target<'_> {
                 record
                     .stages
                     .iter()
-                    .map(|reached| format!("{:?}", reached.stage).to_lowercase())
+                    .map(|reached| {
+                        let source = match reached.source {
+                            TextSource::Serial => "serial",
+                            TextSource::Textbuf => "textbuf",
+                            TextSource::Ocr => "ocr",
+                        };
+                        format!("{} ({source})", reached.stage.as_str())
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             };
@@ -914,15 +953,225 @@ mod tests {
         assert_eq!(bench.driver.calls().len(), before);
     }
 
+    // -- stages -----------------------------------------------------------------
+
+    fn stage(stage: Stage) -> Condition {
+        Condition::Stage(stage)
+    }
+
+    fn one_line(text: &str) -> Vec<Found> {
+        vec![Found {
+            text: text.into(),
+            x: 10,
+            y: 10,
+            width: 100,
+            height: 20,
+        }]
+    }
+
     #[test]
-    fn a_stage_cannot_be_waited_for_in_this_version_and_the_answer_says_what_can() {
-        let bench = Bench::new("stage", WITH_DISPLAY);
-        let before = bench.driver.calls().len();
-        let error = failed(bench.wait(Condition::Stage(Stage::Login), 60));
-        assert_eq!(error.code, ErrorCode::SysembleInvalidArgument);
-        assert!(error.message.contains("not available in this version"));
-        assert!(error.next.as_deref().unwrap_or("").contains("--serial"));
-        assert_eq!(bench.driver.calls().len(), before, "the driver was asked");
+    fn a_stage_is_reached_when_the_serial_port_says_so() {
+        let bench = Bench::new("stage-serial", WITH_DISPLAY);
+        bench.driver.print_serial(b"BdsDxe: loading Boot0001\r\n");
+        bench.then(|_| {});
+        // A line is tried again once the rest of it has come.
+        bench.then(|bench| bench.driver.print_serial(b"[    0.000000] Linux ver"));
+        bench.then(|bench| bench.driver.print_serial(b"sion 6.1.0 (x)\r\n"));
+        let hit = bench.wait(stage(Stage::Kernel), 60).expect("hit");
+        assert_eq!(hit.stage, Some(Stage::Kernel));
+        assert_eq!(hit.source, TextSource::Serial);
+        assert_eq!(
+            hit.line.as_deref(),
+            Some("[    0.000000] Linux version 6.1.0 (x)")
+        );
+        assert_eq!(hit.frame_digest, None);
+        assert_eq!(hit.waited_ms, 3000);
+        assert_eq!(*bench.pauses.borrow(), vec![SCREEN_INTERVAL; 3]);
+        let record = bench.target().record().unwrap().unwrap();
+        let reached: Vec<(Stage, &str)> = record
+            .stages
+            .iter()
+            .map(|reached| (reached.stage, reached.rule.as_str()))
+            .collect();
+        assert_eq!(
+            reached,
+            [
+                (Stage::Firmware, "firmware-uefi-boot-manager"),
+                (Stage::Kernel, "kernel-banner"),
+            ]
+        );
+        // Reached already: at once, and the earlier stage too.
+        for earlier in [Stage::Kernel, Stage::Firmware] {
+            let hit = bench.wait(stage(earlier), 60).expect("hit");
+            assert_eq!(hit.stage, Some(earlier));
+            assert_eq!(hit.waited_ms, 0);
+            assert!(bench.pauses.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stage_that_was_passed_unseen_is_answered_for_by_the_next_one_seen() {
+        let bench = Bench::new("stage-skipped", WITHOUT_DISPLAY);
+        bench.driver.print_serial(b"\r\nhost login: ");
+        for wanted in [Stage::Firmware, Stage::Kernel, Stage::Init, Stage::Login] {
+            let hit = bench.wait(stage(wanted), 60).expect("hit");
+            assert_eq!(hit.stage, Some(Stage::Login), "{wanted:?}");
+            assert_eq!(hit.source, TextSource::Serial);
+            assert_eq!(hit.line.as_deref(), Some("host login:"));
+        }
+        // Without a display nobody asks for a picture.
+        assert!(!bench.driver.calls().iter().any(|call| call == "frame"));
+        // A kernel line that comes after is not a stage reached late.
+        bench.driver.print_serial(b"\r\nLinux version 6\r\n");
+        let hit = bench.wait(stage(Stage::Kernel), 60).expect("hit");
+        assert_eq!(hit.stage, Some(Stage::Login));
+        assert_eq!(bench.target().record().unwrap().unwrap().stages.len(), 1);
+    }
+
+    #[test]
+    fn a_stage_is_reached_when_a_text_screen_says_so_exactly() {
+        let bench = Bench::new("stage-textbuf", WITH_DISPLAY);
+        bench.then(|bench| {
+            bench.show(720, 400, 0);
+            bench
+                .driver
+                .show_text(&["Debian GNU/Linux 12 host tty1", "", "host login:"]);
+        });
+        let hit = bench.wait(stage(Stage::Login), 60).expect("hit");
+        assert_eq!(hit.stage, Some(Stage::Login));
+        assert_eq!(hit.source, TextSource::Textbuf);
+        assert_eq!(hit.line.as_deref(), Some("host login:"));
+        assert_eq!(hit.waited_ms, 1000);
+        assert!(bench.recognizer.asked().is_empty());
+    }
+
+    #[test]
+    fn a_stage_read_off_a_picture_is_approximate_until_the_serial_port_agrees() {
+        let bench = Bench::new("stage-ocr", WITH_DISPLAY);
+        let digest = bench.show(800, 600, 0);
+        bench
+            .recognizer
+            .answer(&digest, Ok(one_line("host   login:")));
+        let hit = bench.wait(stage(Stage::Login), 60).expect("hit");
+        assert_eq!(hit.source, TextSource::Ocr);
+        assert_eq!(hit.stage, Some(Stage::Login));
+        assert_eq!(hit.frame_digest, None);
+        let first = bench.target().record().unwrap().unwrap().stages[0].clone();
+        assert_eq!(first.rule, "login-prompt-screen");
+        // The same prompt on the serial port: exact evidence, same moment.
+        bench.driver.print_serial(b"host login: ");
+        let hit = bench.wait(stage(Stage::Login), 60).expect("hit");
+        assert_eq!(hit.source, TextSource::Serial);
+        let now = bench.target().record().unwrap().unwrap().stages[0].clone();
+        assert_eq!((now.rule.as_str(), &now.at), ("login-prompt", &first.at));
+    }
+
+    #[test]
+    fn a_stopped_target_ends_a_wait_for_a_stage_even_one_it_had_reached() {
+        let bench = Bench::new("stage-stopped", WITH_DISPLAY);
+        bench.driver.print_serial(b"host login: ");
+        bench.driver.exit_by_itself(0);
+        let error = failed(bench.wait(stage(Stage::Login), 60));
+        assert_eq!(error.code, ErrorCode::SysembleTargetExited);
+        // What it had reached is still on record.
+        let record = bench.target().record().unwrap().unwrap();
+        assert_eq!(record.stages[0].stage, Stage::Login);
+    }
+
+    #[test]
+    fn a_stage_that_does_not_come_is_a_timeout_that_says_how_far_it_got() {
+        // An empty disk: the firmware speaks, nothing else ever does.
+        let bench = Bench::new("stage-timeout", WITH_DISPLAY);
+        bench.driver.print_serial(
+            b"BdsDxe: failed to load Boot0001 \"UEFI Misc Device\": Not Found\r\n>>Start PXE over IPv4.\r\n",
+        );
+        let error = failed(bench.wait(stage(Stage::Bootloader), 60));
+        assert_eq!(error.code, ErrorCode::SysembleTimeout);
+        assert!(
+            error
+                .message
+                .starts_with("waited 60 s and did not see the boot stage `bootloader`\n"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error
+                .message
+                .contains("--- boot stages reached: firmware (serial) ---"),
+            "{}",
+            error.message
+        );
+        assert!(error.message.contains(">>Start PXE over IPv4."));
+        assert_eq!(bench.pauses.borrow().len(), 60);
+        // Nothing at all on the serial port: none observed.
+        let silent = Bench::new("stage-silent", WITHOUT_DISPLAY);
+        let error = failed(silent.wait(stage(Stage::Bootloader), 3));
+        assert!(
+            error
+                .message
+                .contains("--- boot stages reached: none observed ---"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn without_a_limit_a_stage_is_waited_for_as_long_as_the_definition_allows_a_boot() {
+        let bench = Bench::new("stage-default", WITH_DISPLAY);
+        let target = bench.target();
+        assert_eq!(
+            target.wait_begin(&stage(Stage::Login)),
+            Ok(Duration::from_secs(300))
+        );
+        assert_eq!(
+            target.wait_begin(&serial("x")),
+            Ok(Duration::from_secs(DEFAULT_TEXT_TIMEOUT_S))
+        );
+        assert_eq!(
+            target.wait_begin(&on_screen("x")),
+            Ok(Duration::from_secs(DEFAULT_TEXT_TIMEOUT_S))
+        );
+        let brief = Bench::new(
+            "stage-brief",
+            &format!("{WITHOUT_DISPLAY}boot_timeout_s: 45\n"),
+        );
+        assert_eq!(
+            brief.target().wait_begin(&stage(Stage::Login)),
+            Ok(Duration::from_secs(45))
+        );
+        // No target: said before any round.
+        brief.target().down(false).unwrap();
+        assert_eq!(
+            brief
+                .target()
+                .wait_begin(&stage(Stage::Login))
+                .unwrap_err()
+                .code,
+            ErrorCode::SysembleNotFound
+        );
+    }
+
+    #[test]
+    fn waiting_for_text_notices_stages_on_the_way() {
+        let bench = Bench::new("stage-by-the-way", WITH_DISPLAY);
+        bench.driver.print_serial(b"Linux version 6\r\nstarted\r\n");
+        bench.wait(serial("started"), 60).expect("hit");
+        let record = bench.target().record().unwrap().unwrap();
+        assert_eq!(record.stages[0].stage, Stage::Kernel);
+        // And reading the screen for a text does the same for its lines.
+        let digest = bench.show(800, 600, 0);
+        bench
+            .recognizer
+            .answer(&digest, Ok(one_line("host login:")));
+        bench.wait(on_screen("host"), 60).expect("hit");
+        let record = bench.target().record().unwrap().unwrap();
+        assert_eq!(
+            record
+                .stages
+                .last()
+                .map(|reached| (reached.stage, reached.source)),
+            Some((Stage::Login, TextSource::Ocr))
+        );
     }
 
     #[test]

@@ -23,6 +23,7 @@ pub mod nodes;
 pub mod oplog;
 pub mod runner;
 pub mod server;
+pub mod stages;
 pub mod supervisor;
 pub mod target;
 

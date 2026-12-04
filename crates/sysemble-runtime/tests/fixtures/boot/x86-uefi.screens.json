@@ -1,0 +1,259 @@
+[
+ {
+  "look": 1,
+  "source": "ocr",
+  "lines": [
+   "Guest has not initializedi the display (yet)."
+  ]
+ },
+ {
+  "look": 2,
+  "source": "ocr",
+  "lines": []
+ },
+ {
+  "look": 3,
+  "source": "ocr",
+  "lines": [
+   "1.9211231 If you want to keep using the local clock, then add:",
+   "1.9211231 \"trace_clock=local\"",
+   "1.9211231 on the kernel command line",
+   "1.9381261 Freeing unused decrypted memory: 2036k",
+   "1.9928201 Freeing unused kernel image (initmem) memory: 2612k",
+   "1.9953141 Write protecting the kernel read-only data: 26624k",
+   "2.0004271 Freeing unused kernel image (text/rodata gap) memory: 2040K",
+   "2.0042011 Freeing unused kernel image (rodata/data gap) memory: 1892K",
+   "2.0116021 x86/mm: Checked W+X mappings: passed, no W+X pages found.",
+   ".0137231 Run /init as init process",
+   "2.4506361 ACPI: \\_SB_.GSIG: Enabled at IRQ 22",
+   "2.4556301 ACPI: \\_SB_.GSIH: Enabled at IRQ 23",
+   "4585531 ACPI: \\_SB_.GSIE: Enabled at IRQ 20",
+   "4613841 ACPI: \\_SB_.GSIF: Enabled at IRQ 21",
+   "4839391 virtio_blk virtiol: 2/0/0 default/read/poll queues",
+   "4939611 virtio_blk virtiol: luda] 6291456 512-byte logical blocks (3.2Z GB/3.00 GiB)|",
+   "5081001 uda: vda1 uda14 uda15",
+   "5146531 virtio_blk virtioz: 2/0/0 default/read/poll queues",
+   "517986] virtio_blk virtioz: [udb] 2097152 512-byte logical blocks (1.07 GB/1.00 GiB)",
+   "5218541 virtio_blk virtio3: 2/0/0 default/read/poll queues",
+   "5247321 virtio_blk virtio3: ludel 16384 512-byte logical blocks (8.39 M8/8.00 MiB)",
+   "5277871 udc:",
+   "5409611 virtio_net virtio0 enposZ: renamed from etho",
+   "2.7110531 EXT4-fs (uda1): mounted filesystem with ordered data mode. Quota mode: none.",
+   "2.9152791 Not activating Mandatory Access Control as /sbin/tomoyo-init does not exist.",
+   "3.0934221 systemd[1]: Inserted module 'autofs4'",
+   "3.1787331 systemd[1]: systemd 252.39-1\"deb12u2 running in system mode (+PAM +AUDIT +SELINUX +AP",
+   "PARMOR + IMA +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDOZ +IDNZ -IDN +",
+   "IPTC +KMOD +LIBCRYPTSETUP +LIBFDISK +PCREZ -PWQUALITY +P11KIT +QRENCODE +TPMZ +BZIPZ +L24 +xZ +ZLIB",
+   "+ZSTD -BPF_FRAMEWORK -XKBCOMMON +UTMP +SYSVINIT default-hierarchy-unified)",
+   "3.1865251 systemd[1]: Detected virtualization qemu.",
+   "3.1886061 systemd[1]: Detected architecture x86-64.",
+   "3.1948471 systemd[1]: No hostname configured, using default hostname.",
+   "3.1973741 systemd[1]: Hostname set to ‹localhost›.",
+   "3.2036821 systemd[1]: Initializing machine ID from random generator.",
+   "3.207150] systemd[1]: Installed transient /etc/machine-id file."
+  ]
+ },
+ {
+  "look": 4,
+  "source": "ocr",
+  "lines": [
+   "4.6050961 systemd[1]: Mounted dev-mqueue.mount - POSIX Message Queue File System.",
+   "4.6117901 systemd[1]: Mounted sys-kernel-debug mount - Kernel Debug File System.",
+   "4.6157561 systemd[1]: Mounted sys-kernel-tracing.mount - Kernel Trace File System.",
+   "4.6214401 systemdl1]: Finished kmod-static-nodes.service - Create List of Static Device Nodes.",
+   "4.6281731 systemd[1]: modprobe@configfs.service: Deactivated successfully.",
+   "4.6327191 systemd[1]: Finished modprobe@configfs.service - Load Kernel Module configfs.",
+   "4.6387561 systemd[1]: modprobe@dm_mod.service: Deactivated successfully.",
+   "4.6428251 systemdl1]: Finished modprobe@dm_mod.service - Load Kernel Module dm_mod.",
+   "4.6474501 systemdl1]: modprobe@drm.service: Deactivated successfully.",
+   "4.6510201 systemd[11: Finished modprobe@drm.service - Load Kernel Module drm.",
+   "4.6556551 systemd[1]: modprobe@efi_pstore.service: Deactivated successfully.",
+   "4.6596381 systemdl1]: Finished modprobelefi_pstore.service - Load Kernel Module efi_pstore.",
+   "4.6644451 systemd[1]: modprobe@fuse.service: Deactivated successfully.",
+   "- 4.6678451 systemdl1]: Finished modprobe@fuse.service - Load Kernel Module fuse.",
+   "4.6721041 systemd[1]: modprobe@loop.service: Deactivated successfully.",
+   "4.6754421 systemd[1]: Finished modprobe@loop.service - Load Kernel Module loop.",
+   "4.6798611 systemd[1]: Finished systemd-fsck-root.service - File System Check on Root Device.",
+   "4.6841831 systemd[1]: Finished systemd-modules-load.service - Load Kernel Modules.",
+   "4.6896901 systemd[1]: Finished systemd-network-generator service - Generate network units from",
+   "Kernel command line.",
+   "4.7136671 systemd[1]: Mounting sys-fs-fuse-connections.mount - FUSE Control File System...",
+   "4.7332231 systemd[1]: Mounting sys-kernel-config.mount - Kernel Configuration File System...",
+   "- 4.7509191 systemdl1]: Started systemd-fsckd.service - File System Check Daemon to report status",
+   "4.8219771 systemd[1]: Starting systemd-remount-fs.service - Remount Root and Kernel File System",
+   "3...",
+   "4.8302661 systemd[1]: systemd-repart.service - Repartition Root Disk was skipped because no tri",
+   "gger condition checks were met.",
+   "4.8581471 systemd[1]: Starting systemd-sysctl.service - Apply Kernel Variables...",
+   "4.8783861 systemd[1]: Started systemd-journald.service - Journal Service.",
+   "4.929281] EXT4-fs (uda1): re-mounted. Quota mode: none.",
+   "5.0905741 EXT4-fs (vda1): resizing filesustem from 753408 to 753408 blocks",
+   "5.0927921 systemd-journaldl2091: Received client request to flush runtime journal.",
+   "6.1830241 input: Power Button as /devices/INXSYSTM:00/LNXPWRBN:00/input/inputz",
+   "6.2131781 random: crng init done",
+   "6.2468661 ACPI: button: Power Button LPWRF]"
+  ]
+ },
+ {
+  "look": 5,
+  "source": "ocr",
+  "lines": [
+   "4.6841831 systemd[1]: Finished systemd-modules-load.service - Load Kernel Modules.",
+   "4.6896901 systemd[11: Finished systemd-network-generator service - Generate network units from",
+   "Kernel command line.",
+   "4.7136671 systemd[1]: Mounting sys-fs-fuse-connections.mount - FUSE Control File System...",
+   "4.7332231 systemdl1]: Mounting sys-kernel-config.mount - Kernel Configuration File System..•",
+   "4.7509191 systemdl1]: Started systemd-fsckd.service - File System Check Daemon to report status",
+   "4.8219771 systemd[1]: Starting systemd-remount-fs.service - Remount Root and Kernel File System",
+   "s...",
+   "4.8302661 systemd[1]: systemd-repart.service - Repartition Root Disk was skipped because no tri",
+   "gger condition checks were met.",
+   "4.8581471 systemd[1]: Starting systemd-sysctl.service - Apply Kernel Variables...",
+   "4.8783861 systemdl1]: Started systemd-journald.service - Journal Service.",
+   "4.9292811 EXT4-fs (uda1): re-mounted. Quota mode: none.",
+   "5.0905741 EXT4-fs (uda1): resizing filesustem from 753408 to 753408 blocks",
+   "5.0927921 systemd-journald[2091: Received client request to flush runtime journal.",
+   "6.1830241 input: Power Button as /devices/LNXSISTM:00/LNXPWRBN:00/input/inputZ",
+   "6.2131781 random: crng init done",
+   "6.246866J ACPI: button: Power Button [PWRF]",
+   "6.6985711 kum: Nested Virtualization enabled",
+   "6.702251] SVM: kum: Nested Paging disabled",
+   "6.7053161 SVM: PMU virtualization is disabled",
+   "6.7698131 powernow_k8: Power state transitions not supported",
+   "6.777481] powernow_k8: Power state transitions not supported",
+   "8.1600921 audit: type=1100 audit (1796416034.109:2): apparmor=\"STATUS\" operat ion=\"profile_load\"",
+   "profile=\"unconfined\" name=\"Isb_release\" pid=265 comm=\"apparmor _parser\"",
+   "8.1947301 audit: type=1400 audit(1796416034.140:3): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\"",
+   "profile=\"unconfined\"",
+   "operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"/usr/bin/man\" pid=272 comm=\"apparmor_parser\"",
+   "9.3192971 audit: type=1400 audit(1796416035.260:6): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"man_filter\" pid=272 comm=\"apparmor_parser\"",
+   "9.3384871 audit: type=1400 audit(1796416035.260:7): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"man_groff\" pid=272 comm=\"apparmor _parser\""
+  ]
+ },
+ {
+  "look": 6,
+  "source": "ocr",
+  "lines": [
+   "4.8302661 systemd[1]: systemd-repart.service - Repartition Root Disk was skipped because no tri",
+   "gger condition checks were met.",
+   "4.8581471 systemd[1]: Starting systemd-sysctl.service - Apply Kernel Variables...",
+   "4.8783861 systemdl1]: Started systemd-journald.service - Journal Service.",
+   "4.9292811 EXT4-fs (uda1): re-mounted. Quota mode: none.",
+   "5.0905741 EXT4-fs (uda1): resizing filesystem from 753408 to 753408 blocks",
+   "5.0927921 systemd-journaldl2091: Received client request to flush runtime journal.",
+   "6.1830241 input: Power Button as /devices/INXSYSTM:00/LNXPWRBN:00/input/inputZ",
+   "6.2131781 random: crng init done",
+   "6.2468661 ACPI: button: Power Button [PWRF]",
+   "6.6985711 kum: Nested Virtualization enabled",
+   "6.7022511 SUM: kum: Nested Paging disabled",
+   "6.705316] SVM: PMU virtualization is disabled",
+   "6.7698131 powernow_k8: Power state transitions not supported",
+   "6.7774811 powernow_k8: Power state transitions not supported",
+   "8.160092] audit: type=1400 audit(1796416034.104:2): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"Isb_release\" pid=265 comm=\"apparmor_parser\"",
+   "8.1947301 audit: type=1400 audit(1796416034.140:3): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"nuidia_modprobe\" pid=266 comm=\"apparmor",
+   "3.212741] audit: type=1400 audit(1796416034. 156:4): apparnoy=\"STATUS\" operation\"\"profile_lad\"",
+   "profile=\"unconfined\" name=\"nuidia_modprobe//kmod\" pid=266 comm=\"apparmor_parser\"",
+   "9.3135391 audit: type=1400 audit(1796416035.260:5): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"/usr/bin/man\" pid=272 comm=\"apparmor_parser\"",
+   "9.3192971 audit: type=1400 audit(1796416035.260:6): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"man_filter\" pid=272 comm=\"apparmor_parser\"",
+   "9.3384871 audit: type=1400 audit(1796416035.260:7): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"man_groff\" pid=272 comm=\"apparmor_parser\"",
+   "10.3574111 audit: type=1400 audit(1796416036.304:8): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"/usr/1ib/NetworkManager/nm-dhcp-client.action\" pid=271 comm=\"apparmor_par",
+   "ser\"",
+   "10.3783781 audit: type=1400 audit(1796416036.316:9): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"/usr/1ib/NetworkManager/nm-dhcp-helper\" pid=271 comm=\"apparmor_parser\"",
+   "10.3840901 audit: type=1400 audit(1796416036.316:10): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconf ined\" name=\"/usr/1ib/connman/scripts/dhclient-script\" pid=271 comm=\"apparmor_parser\"",
+   "10.3931651 audit: type=1400 audit(1796416036.336:11): apparmor=\"STATUS\" operation=\"profile_load\"",
+   "profile=\"unconfined\" name=\"/{,usr/}sbin/dhclient\" pid=271 comm=\"apparmor_parser\""
+  ]
+ },
+ {
+  "look": 11,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 18,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 19,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 20,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 21,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 22,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 23,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 24,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ },
+ {
+  "look": 25,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login: -"
+  ]
+ },
+ {
+  "look": 26,
+  "source": "ocr",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ }
+]

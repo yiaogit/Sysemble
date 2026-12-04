@@ -1,0 +1,2 @@
+# Recordings of serial output are kept byte for byte: no line-ending conversion.
+crates/sysemble-runtime/tests/fixtures/boot/*.serial.log -text

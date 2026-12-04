@@ -432,7 +432,6 @@ impl Recognizer for FakeRecognizer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn found(text: &str, x: u32, y: u32, width: u32, height: u32) -> Found {
         Found {
@@ -737,10 +736,26 @@ mod tests {
 
     // -- the real one, against a helper that is a script ----------------------
 
+    /// A stand-in helper: a shell script. It is written by a child process
+    /// and not by this one — a file this process has open for writing can be
+    /// inherited by a child another test thread is just starting, and then
+    /// running the script fails with "Text file busy".
     fn helper(dir: &Path, script: &str) -> PathBuf {
+        use std::io::Write;
         let path = dir.join("helper");
-        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut writer = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("#!/bin/sh\n{script}\n").as_bytes())
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
         path
     }
 

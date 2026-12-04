@@ -1,0 +1,91 @@
+[
+ {
+  "look": 1,
+  "source": "textbuf",
+  "lines": [
+   "SeaBIOS (version 1.16.3-debian-1.16.3-2)",
+   "iPXE (https://ipxe.org) 00:03.0 CA00 PCI2.10 PnP PMM+3EFC6EE0+3EF06EE0 CA00",
+   "Booting from Hard Disk...",
+   "GRUB loading."
+  ]
+ },
+ {
+  "look": 2,
+  "source": "textbuf",
+  "lines": [
+   "  Booting `Debian GNU/Linux'",
+   "Loading Linux 6.1.0-57-cloud-amd64 ...",
+   "Loading initial ramdisk ..."
+  ]
+ },
+ {
+  "look": 4,
+  "source": "textbuf",
+  "lines": [
+   "[    0.776224] integrity: Platform Keyring initialized",
+   "[    0.776683] integrity: Machine keyring initialized",
+   "[    0.776868] Key type asymmetric registered",
+   "[    0.777035] Asymmetric key parser 'x509' registered",
+   "[    1.120697] Freeing initrd memory: 14244K",
+   "[    1.198149] alg: self-tests for CTR-KDF (hmac(sha256)) passed",
+   "[    1.198491] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 2",
+   "49)",
+   "[    1.198912] io scheduler mq-deadline registered",
+   "[    1.213344] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled",
+   "[    1.214552] 00:04: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 1655",
+   "0A",
+   "[    1.220833] i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU] at 0x60,0x6",
+   "4 irq 1,12",
+   "[    1.222708] serio: i8042 KBD port at 0x60,0x64 irq 1",
+   "[    1.222871] serio: i8042 AUX port at 0x60,0x64 irq 12",
+   "[    1.225008] rtc_cmos 00:05: RTC can wake from S4",
+   "[    1.225186] input: AT Translated Set 2 keyboard as /devices/platform/i8042/se",
+   "rio0/input/input0",
+   "[    1.226929] rtc_cmos 00:05: registered as rtc0",
+   "[    1.227594] rtc_cmos 00:05: setting system clock to 2026-12-04T20:26:13 UTC (",
+   "1796415973)",
+   "[    1.227891] rtc_cmos 00:05: alarms up to one day, y3k, 242 bytes nvram, hpet",
+   "irqs",
+   "[    1.228368] ledtrig-cpu: registered to indicate activity on CPUs"
+  ]
+ },
+ {
+  "look": 6,
+  "source": "textbuf",
+  "lines": [
+   "use...",
+   "[    5.098554] systemd[1]: Starting modprobe@loop.service - Load Kernel Module l",
+   "oop...",
+   "[    5.099452] systemd[1]: netplan-ovs-cleanup.service - OpenVSwitch configurati",
+   "on for cleanup was skipped because of an unmet condition check (ConditionFileIsE",
+   "xecutable=/usr/bin/ovs-vsctl).",
+   "[    5.104964] systemd[1]: Starting systemd-fsck-root.service - File System Chec",
+   "k on Root Device...",
+   "[    5.122807] fuse: init (API version 7.38)",
+   "[    5.124120] systemd[1]: Starting systemd-journald.service - Journal Service..",
+   ".",
+   "[    5.140965] loop: module loaded",
+   "[    5.150500] systemd[1]: Starting systemd-modules-load.service - Load Kernel M",
+   "odules...",
+   "[    5.157370] systemd[1]: Starting systemd-network-generator.service - Generate",
+   " network units from Kernel command line...",
+   "[    5.172143] systemd[1]: Starting systemd-udev-trigger.service - Coldplug All",
+   "udev Devices...",
+   "[    5.191281] systemd[1]: Mounted dev-hugepages.mount - Huge Pages File System.",
+   "[    5.192218] systemd[1]: Mounted dev-mqueue.mount - POSIX Message Queue File S",
+   "ystem.",
+   "[    5.209432] systemd[1]: Mounted sys-kernel-debug.mount - Kernel Debug File Sy",
+   "stem.",
+   "[    5.210199] systemd[1]: Mounted sys-kernel-tracing.mount - Kernel Trace File",
+   "System."
+  ]
+ },
+ {
+  "look": 16,
+  "source": "textbuf",
+  "lines": [
+   "Debian GNU/Linux 12 m2b-test tty1",
+   "m2b-test login:"
+  ]
+ }
+]

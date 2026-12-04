@@ -1,0 +1,32 @@
+# What firmware says of itself, before any bootloader or kernel speaks.
+#
+# Every rule in this directory was written against output that was really
+# seen. Where each was seen is listed in docs/design/0010-boot-stages.md §9,
+# and the recordings are test material:
+# crates/sysemble-runtime/tests/fixtures/boot/.
+apiVersion: sysemble.dev/boot-rules/v1
+rules:
+  # The UEFI boot manager announcing what it loads, starts, or failed to load.
+  - id: firmware-uefi-boot-manager
+    stage: firmware
+    source: serial
+    regex: "^BdsDxe: "
+  # The shell UEFI firmware falls into when nothing can be booted.
+  - id: firmware-uefi-shell
+    stage: firmware
+    source: screen
+    literal: "UEFI Interactive Shell"
+  # The splash screen of UEFI firmware.
+  - id: firmware-uefi-splash
+    stage: firmware
+    source: screen
+    literal: "TianoCore"
+  # Legacy firmware: its banner, and its going through the boot order.
+  - id: firmware-bios-banner
+    stage: firmware
+    source: screen
+    literal: "SeaBIOS (version "
+  - id: firmware-bios-boot-order
+    stage: firmware
+    source: screen
+    regex: "^Booting from (Hard Disk|Floppy|DVD/CD|ROM)\\.\\.\\."

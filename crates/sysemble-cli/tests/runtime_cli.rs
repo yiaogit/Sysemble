@@ -3493,3 +3493,220 @@ fn target_errors_keep_multiline_messages() {
     assert!(message.contains("line one"), "{message}");
     assert!(message.contains("line two"), "{message}");
 }
+
+#[test]
+fn target_wait_stage_request_and_text_and_json() {
+    let home = TempHome::new("target-wait-stage");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &result_frame(
+                &id,
+                &json!({
+                    "source": "serial",
+                    "line": "[    0.000000] Linux version 6.1.0 (build)",
+                    "frame_digest": null,
+                    "stage": "kernel",
+                    "waited_ms": 3000
+                }),
+            ),
+        );
+    });
+    let output = run(
+        home.path(),
+        &["target", "wait", "dev", "--stage", "kernel"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "reached kernel after 3.0 s (serial): [    0.000000] Linux version 6.1.0 (build)\n"
+    );
+    let output = run(
+        home.path(),
+        &["target", "wait", "dev", "--stage", "kernel", "--json"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let value = one_json_object(&output);
+    assert_eq!(value["data"]["stage"], "kernel");
+    let requests = server.requests();
+    assert_eq!(
+        requests[0]["params"],
+        json!({"env": "dev", "stage": "kernel"})
+    );
+    assert_eq!(
+        requests[1]["params"],
+        json!({"env": "dev", "stage": "kernel"})
+    );
+}
+
+#[test]
+fn target_wait_stage_can_be_skipped_and_timeout_is_forwarded() {
+    let home = TempHome::new("target-wait-skipped");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        if request["params"]["timeout_s"] == 5 {
+            send_frame(
+                stream,
+                &result_frame(
+                    &id,
+                    &json!({
+                        "source": "serial", "line": null, "frame_digest": null,
+                        "stage": "kernel", "waited_ms": 5000
+                    }),
+                ),
+            );
+        } else {
+            send_frame(
+                stream,
+                &result_frame(
+                    &id,
+                    &json!({
+                        "source": "ocr", "line": "", "frame_digest": null,
+                        "stage": "login", "waited_ms": 4200
+                    }),
+                ),
+            );
+        }
+    });
+    let output = run(
+        home.path(),
+        &["target", "wait", "dev", "--stage", "login"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(stdout(&output), "reached login after 4.2 s (ocr)\n");
+    let output = run(
+        home.path(),
+        &[
+            "target",
+            "wait",
+            "dev",
+            "--stage",
+            "login",
+            "--timeout",
+            "5",
+        ],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let requests = server.requests();
+    assert_eq!(
+        requests[0]["params"],
+        json!({"env": "dev", "stage": "login"})
+    );
+    assert_eq!(
+        requests[1]["params"],
+        json!({"env": "dev", "stage": "login", "timeout_s": 5})
+    );
+}
+
+#[test]
+fn target_wait_stage_rejects_bad_values_and_combinations() {
+    let home = TempHome::new("target-wait-invalid");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(stream, &result_frame(&id, &json!({})));
+    });
+    let output = run(
+        home.path(),
+        &["target", "wait", "dev", "--stage", "nonsense"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 64, "{}", stderr(&output));
+    let output = run(
+        home.path(),
+        &["target", "wait", "dev", "--stage", "login", "--serial", "x"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 64, "{}", stderr(&output));
+    assert_eq!(server.request_count(), 0);
+}
+
+#[test]
+fn target_wait_stage_timeout_and_exited_errors() {
+    let home = TempHome::new("target-wait-stage-errors");
+    let timeout = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &common::error_frame(
+                &id,
+                "SYSEMBLE_TIMEOUT",
+                "waited 60 s and did not see the boot stage `bootloader`\n--- boot stages reached: firmware (serial) ---",
+                None,
+            ),
+        );
+    });
+    let output = run(
+        home.path(),
+        &["target", "wait", "dev", "--stage", "bootloader"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 70, "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("boot stages reached: firmware (serial)"),
+        "{}",
+        stderr(&output)
+    );
+    drop(timeout);
+
+    let _exited = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &common::error_frame(&id, "SYSEMBLE_TARGET_EXITED", "target is stopped", None),
+        );
+    });
+    let output = run(
+        home.path(),
+        &["target", "wait", "dev", "--stage", "login"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 78, "{}", stderr(&output));
+}
+
+#[test]
+fn target_status_prints_stages_with_rule_and_line() {
+    let home = TempHome::new("target-status-stages");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &result_frame(
+                &id,
+                &json!({
+                    "state": "running",
+                    "exit_code": null,
+                    "stopped_at": null,
+                    "started_at": "2026-12-04T06:00:00.000Z",
+                    "stages": [
+                        {"stage": "firmware", "source": "serial", "at": "T1", "rule": "fw", "line": "firmware line"},
+                        {"stage": "kernel", "source": "serial", "at": "T2", "rule": "kern", "line": "kernel line"}
+                    ],
+                    "display_mode": "graphics",
+                    "last_frame_at": null,
+                    "access": "ssh",
+                    "checkpoints": []
+                }),
+            ),
+        );
+    });
+    let output = run(home.path(), &["target", "status", "dev"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("stages: firmware (serial, T1) -> kernel (serial, T2)"),
+        "{}",
+        stdout(&output)
+    );
+    let output = run(home.path(), &["target", "status", "dev", "--json"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let value = one_json_object(&output);
+    assert_eq!(value["data"]["stages"][0]["rule"], "fw");
+    assert_eq!(value["data"]["stages"][0]["line"], "firmware line");
+    assert_eq!(value["data"]["stages"][1]["rule"], "kern");
+    assert_eq!(value["data"]["stages"][1]["line"], "kernel line");
+    assert_eq!(server.request_count(), 2);
+}

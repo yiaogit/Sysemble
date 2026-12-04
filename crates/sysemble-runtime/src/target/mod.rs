@@ -11,6 +11,7 @@
 //! * [`service`] — what the `target.*` methods do with all of the above.
 //! * [`store`] — what the host keeps about a target.
 //! * [`text`] — serial output as text, control sequences removed.
+//! * [`progress`] — what is seen, handed to the judgment of boot stages.
 //! * [`wire`] — reading the tool's one-line answers, strictly.
 //! * [`exchange`] — the shared directory files pass through, read with
 //!   suspicion.
@@ -28,6 +29,7 @@ pub mod keys;
 pub mod launch;
 pub mod look;
 pub mod picture;
+pub mod progress;
 pub mod recognize;
 pub mod screen;
 pub mod service;

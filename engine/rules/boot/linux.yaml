@@ -1,0 +1,36 @@
+# What a Linux system says whatever its bootloader and its init system are.
+apiVersion: sysemble.dev/boot-rules/v1
+rules:
+  # The first line of the kernel log.
+  - id: kernel-banner
+    stage: kernel
+    source: serial
+    literal: "Linux version "
+  # On a text screen the banner has scrolled away long before anybody looks;
+  # any line of the kernel log, with its time in brackets, says as much.
+  - id: kernel-log-line-screen
+    stage: kernel
+    source: screen
+    regex: "^\\[ {0,5}[0-9]{1,6}\\.[0-9]{6}\\] "
+  # The kernel handing over to the program in the initial RAM disk.
+  - id: initrd-run-init
+    stage: initrd
+    source: serial
+    regex: "\\] Run /init as init process$"
+  # The first step of the scripts in a Debian-style initial RAM disk.
+  - id: initrd-first-script
+    stage: initrd
+    source: serial
+    regex: "^Begin: Loading essential drivers"
+  # A login prompt at the start of a line, with or without a host name in
+  # front. Not anchored at the end: on a console that is shared with the
+  # kernel log, a message is often printed right behind the prompt, and
+  # text recognition reads the cursor as a character.
+  - id: login-prompt
+    stage: login
+    source: serial
+    regex: "^(\\S+ )?login:( |$)"
+  - id: login-prompt-screen
+    stage: login
+    source: screen
+    regex: "^(\\S+ )?login:( |$)"

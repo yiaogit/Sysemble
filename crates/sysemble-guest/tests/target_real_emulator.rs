@@ -347,6 +347,16 @@ fn x86_64_firmware_from_the_first_start_to_removal() {
     assert!(bench.running());
     bench.wait_for_idle_firmware();
 
+    // The firmware's boot manager has spoken on the serial port, in the
+    // words the boot-stage rule for firmware looks for
+    // (`engine/rules/boot/firmware.yaml`, `firmware-uefi-boot-manager`).
+    let said = bench.serial();
+    assert!(
+        count(&said, b"BdsDxe: ") > 0,
+        "no line of the boot manager in: {:?}",
+        String::from_utf8_lossy(&said)
+    );
+
     // A picture, straight from the emulator as PNG.
     let frame = bench.driver.frame(instance).expect("frame");
     assert!(

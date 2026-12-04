@@ -714,8 +714,12 @@ pub struct StageReached {
     pub stage: Stage,
     /// Where the rule that matched was looking.
     pub source: TextSource,
-    /// RFC 3339 UTC.
+    /// 宿主注意到的时刻（不是它发生的时刻），RFC 3339 UTC。
     pub at: String,
+    /// 命中的那条规则的 `id`。
+    pub rule: String,
+    /// 命中的那一行，至多 200 个字符。
+    pub line: String,
 }
 
 /// Result of `target.status`.
@@ -729,7 +733,8 @@ pub struct TargetStatusResult {
     pub stopped_at: Option<String>,
     /// 这次启动的时间。
     pub started_at: String,
-    /// 这次启动已到的阶段，按到达的先后；跳过的阶段不在里面。
+    /// 这次启动已到的阶段，按阶段的先后；没有观察到的阶段不在里面。每一条的 `at` 是宿主注意到它的时刻，
+    /// 所以靠后的阶段的时刻可以早于靠前的（先看到了画面上的登录提示，后来才读串口）。
     pub stages: Vec<StageReached>,
     pub display_mode: DisplayMode,
     /// 最后一帧的时间；还没有帧时是 `null`。
@@ -1539,6 +1544,8 @@ mod tests {
                 stage: Stage::Kernel,
                 source: TextSource::Serial,
                 at: "2026-12-04T03:00:04Z".to_string(),
+                rule: "kernel-banner".to_string(),
+                line: "[    0.000000] Linux version 6.1.0".to_string(),
             }],
             display_mode: DisplayMode::Text,
             last_frame_at: None,

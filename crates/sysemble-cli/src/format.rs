@@ -511,15 +511,21 @@ fn target_ui(data: &Value) -> Vec<String> {
 
 fn target_wait(data: &Value) -> Vec<String> {
     let waited_ms = data.get("waited_ms").and_then(Value::as_u64).unwrap_or(0);
-    let line = data
-        .get("line")
-        .and_then(Value::as_str)
-        .or_else(|| data.get("stage").and_then(Value::as_str))
-        .unwrap_or("");
+    let seconds = waited_ms as f64 / 1000.0;
+    let line = data.get("line").and_then(Value::as_str).unwrap_or("");
+    if let Some(stage) = data.get("stage").and_then(Value::as_str) {
+        let mut text = format!(
+            "reached {stage} after {seconds:.1} s ({})",
+            text(data, "source")
+        );
+        if !line.is_empty() {
+            text.push_str(&format!(": {line}"));
+        }
+        return vec![text];
+    }
     let mut text = format!(
-        "found on {} after {:.1} s: {line}",
-        text(data, "source"),
-        waited_ms as f64 / 1000.0
+        "found on {} after {seconds:.1} s: {line}",
+        text(data, "source")
     );
     if let Some(digest) = data.get("frame_digest").and_then(Value::as_str) {
         let short: String = digest.chars().take(12).collect();

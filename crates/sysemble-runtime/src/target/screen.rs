@@ -239,6 +239,11 @@ impl Target<'_> {
         ) {
             Ok(seen) => {
                 record.last_frame = Some(seen.mark());
+                // A text screen is read as it is looked at: its lines are
+                // tried against the boot-stage rules (design 0010 §5).
+                if let Some(rows) = &seen.lines {
+                    self.note_screen(record, TextSource::Textbuf, rows.iter().map(String::as_str));
+                }
                 self.save(record)?;
                 Ok(Ok(seen))
             }
@@ -277,7 +282,7 @@ impl Target<'_> {
         let mut record = self.with_screen()?;
         let seen = self.look(&mut record)?;
         let (source, lines, omitted_lines, note) =
-            ui_lines(&seen, recognizer, last, self.store.dir());
+            self.reading(&mut record, &seen, recognizer, last)?;
         Ok(TargetUiResult {
             mode: seen.mode,
             source,
@@ -982,14 +987,41 @@ mod tests {
         assert_eq!(status.state, sysemble_api::TargetState::Running);
         assert_eq!(status.display_mode, MODE_BEFORE_ANY_LOOK);
         assert_eq!(status.last_frame_at, None);
-        // A busy driver does not fail the status for the picture's sake
-        // beyond what it fails anyway.
         bench.show_numbered(720, 400);
         bench.driver.show_text(&["text"]);
-        assert_eq!(
-            bench.target().status().expect("status").display_mode,
-            DisplayMode::Text
-        );
+        let seen = bench.target().status().expect("status");
+        assert_eq!(seen.display_mode, DisplayMode::Text);
+        // That look grows old; the next status looks again, and this time
+        // the emulator has no picture to give. Not a failure: the mode and
+        // the moment recorded stand.
+        let target = bench.target();
+        let mut record = target.record().unwrap().unwrap();
+        let old = "2026-12-04T06:00:00.000Z".to_string();
+        record.last_frame.as_mut().unwrap().taken_at = old.clone();
+        target.save(&record).unwrap();
+        bench
+            .driver
+            .fail_next_frame(crate::target::DriverError::new(
+                DriverErrorKind::NotReady,
+                "the display is not ready",
+            ));
+        let frames_before = bench
+            .driver
+            .calls()
+            .iter()
+            .filter(|call| *call == "frame")
+            .count();
+        let status = target.status().expect("status");
+        let frames_after = bench
+            .driver
+            .calls()
+            .iter()
+            .filter(|call| *call == "frame")
+            .count();
+        assert_eq!(frames_after, frames_before + 1, "it did look");
+        assert_eq!(status.state, sysemble_api::TargetState::Running);
+        assert_eq!(status.display_mode, DisplayMode::Text);
+        assert_eq!(status.last_frame_at, Some(old));
     }
 
     #[test]

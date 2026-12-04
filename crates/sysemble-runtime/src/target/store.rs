@@ -17,9 +17,12 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use sysemble_api::{AccessChannel, Arch, DisplayMode, StageReached, TargetState};
+use sysemble_api::{
+    AccessChannel, Arch, DisplayMode, StageReached, TargetState, DEFAULT_BOOT_TIMEOUT_S,
+};
 
 use super::launch::Instance;
+use crate::stages::Families;
 use crate::supervisor::{write_bytes_atomic, write_json_atomic};
 
 /// The only version of the record there is.
@@ -39,6 +42,11 @@ pub struct SerialCursor {
     /// Bytes beyond [`SERIAL_KEEP_MAX`] were not kept.
     #[serde(default)]
     pub truncated: bool,
+    /// How far the kept bytes have been tried against the boot-stage rules:
+    /// the offset behind the last line break that was passed (design 0010
+    /// §4). What lies behind it is tried again next time.
+    #[serde(default)]
+    pub scanned: u64,
 }
 
 /// The last frame that was taken.
@@ -74,8 +82,34 @@ pub struct TargetRecord {
     /// Stages reached in this boot, in the order they were reached.
     #[serde(default)]
     pub stages: Vec<StageReached>,
+    /// The bootloader and init system this boot was found to have.
+    #[serde(default)]
+    pub families: Families,
+    /// The definition's limit for a whole boot, in seconds: how long a wait
+    /// for a stage goes on when the caller names no limit.
+    #[serde(default = "default_boot_timeout_s")]
+    pub boot_timeout_s: u64,
     #[serde(default)]
     pub last_frame: Option<FrameMark>,
+}
+
+fn default_boot_timeout_s() -> u64 {
+    DEFAULT_BOOT_TIMEOUT_S
+}
+
+impl TargetRecord {
+    /// A new boot begins: nothing that was learnt of the one before holds.
+    /// The caller forgets the frames and the serial log kept on the host.
+    pub fn begin_boot(&mut self, boot: u32) {
+        self.boot = boot;
+        self.stages.clear();
+        self.families = Families::default();
+        self.last_frame = None;
+        self.serial = SerialCursor {
+            boot,
+            ..SerialCursor::default()
+        };
+    }
 }
 
 /// The directory of one target on the host.
@@ -187,6 +221,19 @@ impl TargetStore {
         Ok(kept.len() == bytes.len())
     }
 
+    /// Cut the kept serial bytes of `boot` back to `length`. For when the
+    /// file holds more than the record knows of: bytes were appended and the
+    /// record that says so was never written.
+    pub fn trim_serial(&self, boot: u32, length: u64) -> io::Result<()> {
+        if self.serial_len(boot) <= length {
+            return Ok(());
+        }
+        OpenOptions::new()
+            .write(true)
+            .open(self.serial_path(boot))?
+            .set_len(length)
+    }
+
     /// The kept serial bytes of `boot` from `since` on.
     pub fn read_serial(&self, boot: u32, since: u64) -> io::Result<Vec<u8>> {
         let mut file = match File::open(self.serial_path(boot)) {
@@ -244,8 +291,66 @@ mod tests {
             stopped_at: None,
             serial: SerialCursor::default(),
             stages: Vec::new(),
+            families: Families::default(),
+            boot_timeout_s: 300,
             last_frame: None,
         }
+    }
+
+    #[test]
+    fn a_new_boot_forgets_what_was_learnt_of_the_one_before() {
+        use crate::stages::Init;
+        use sysemble_api::{Stage, TextSource};
+        let mut record = record();
+        record.stages.push(StageReached {
+            stage: Stage::Kernel,
+            source: TextSource::Serial,
+            at: "2026-12-04T06:00:04.000Z".to_string(),
+            rule: "kernel-banner".to_string(),
+            line: "Linux version 6".to_string(),
+        });
+        record.families.init = Some(Init::Systemd);
+        record.serial = SerialCursor {
+            boot: 1,
+            fetched: 900,
+            truncated: true,
+            scanned: 800,
+        };
+        record.last_frame = Some(FrameMark {
+            digest: "d".repeat(64),
+            width: 720,
+            height: 400,
+            taken_at: "2026-12-04T06:00:05.000Z".to_string(),
+            mode: DisplayMode::Text,
+        });
+        record.begin_boot(2);
+        assert_eq!(record.boot, 2);
+        assert!(record.stages.is_empty());
+        assert_eq!(record.families, Families::default());
+        assert_eq!(record.last_frame, None);
+        assert_eq!(
+            record.serial,
+            SerialCursor {
+                boot: 2,
+                ..SerialCursor::default()
+            }
+        );
+        // What the definition said stays.
+        assert_eq!(record.boot_timeout_s, 300);
+    }
+
+    #[test]
+    fn a_record_written_before_stages_were_judged_still_reads() {
+        let (root, store) = store("older");
+        let mut older = serde_json::to_value(record()).unwrap();
+        let fields = older.as_object_mut().unwrap();
+        fields.remove("families");
+        fields.remove("boot_timeout_s");
+        fields["serial"].as_object_mut().unwrap().remove("scanned");
+        std::fs::create_dir_all(store.dir()).unwrap();
+        fs::write(store.dir().join("target.json"), older.to_string()).unwrap();
+        assert_eq!(store.load().unwrap(), Some(record()));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -296,6 +401,13 @@ mod tests {
         assert_eq!(store.read_serial(1, 0).unwrap(), b"hello login: ");
         assert_eq!(store.read_serial(1, 6).unwrap(), b"login: ");
         assert_eq!(store.read_serial(1, 500).unwrap(), b"");
+        // Cut back to what a record knows of; never made longer.
+        store.trim_serial(1, 6).unwrap();
+        assert_eq!(store.read_serial(1, 0).unwrap(), b"hello ");
+        store.trim_serial(1, 600).unwrap();
+        assert_eq!(store.serial_len(1), 6);
+        store.trim_serial(7, 0).unwrap();
+        assert!(store.append_serial(1, b"login: ").unwrap());
         assert!(store.append_serial(2, b"second boot").unwrap());
         store.keep_only_serial_of(2);
         assert_eq!(store.serial_len(1), 0);
