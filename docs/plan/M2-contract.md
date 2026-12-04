@@ -1,6 +1,6 @@
 # M2 契约：检验台
 
-- 状态：**草案第 5 稿**（2026-12-03，已按 `docs/acceptance/A-m2-contract.md` 的四轮审阅修订，并加入用户同日确认的“agent 自己看帧”与取帧的裁剪、放大）。经独立复核、用户过目后冻结；冻结前不派开发任务
+- 状态：**已冻结**（2026-12-03）。经五轮独立复核（`docs/acceptance/A-m2-contract.md`，第五轮结论“可以冻结”）；用户同日授权主脑在确认没有问题后判定冻结。含用户同日确认的“agent 自己看帧”与取帧的裁剪、放大。冻结之后要改本文，须写明改哪一条、为什么，并重新经独立复核；仍标为待验证的事项（S15、S18、三项性能目标）按各自条目里写明的退路处理，不算改契约
 - 依据：`docs/design/0005-architecture-design.md`（2026-12-03 修订）、`docs/design/0006-nodes-stages-and-review.md`（定稿）、`docs/plan/M-task-plan-v2.md` 阶段 C、三项验证的记录（`docs/experiments/2026-12-03-*.md`）、`docs/plan/M1-contract.md`（M1 的规定在 M2 继续有效，除非本文明说改动）
 - 基线：`main` 的 `3e7f3a0`
 - 编号：本文的条目以 L 开头，M1 契约的条目以 K 开头
