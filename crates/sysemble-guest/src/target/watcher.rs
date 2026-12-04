@@ -141,6 +141,25 @@ fn watcher_loop(state_dir: PathBuf, boot: u64) {
             return;
         }
     };
+    // The pipe the emulator reads the target's serial input from. Held open
+    // here for as long as the emulator runs: the emulator can then open it
+    // without waiting for a writer, never sees it closed between two
+    // writers, and what a writer left in it stays until it is taken.
+    let _serial_input = match util::fresh_pipe(&state::serial_input(&state_dir)) {
+        Ok(pipe) => pipe,
+        Err(error) => {
+            let _ = fs::write(
+                &stderr_path,
+                format!("cannot create the serial input pipe: {error}\n"),
+            );
+            record_spawn_failure(
+                &state_dir,
+                &mut state,
+                &format!("cannot create the serial input pipe: {error}"),
+            );
+            return;
+        }
+    };
     let mut command = Command::new(program);
     command.args(&argv[1..]);
     command

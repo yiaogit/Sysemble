@@ -2,9 +2,11 @@
 //!
 //! Everything else in this crate's tests runs against a stand-in emulator.
 //! These run the emulator itself, with real firmware and the real image
-//! tool, on a blank disk — far enough to see a firmware prompt, a picture,
-//! keys and serial input arriving, and a stop and a second start. No guest
-//! system is needed and nothing is downloaded.
+//! tool. Nothing is downloaded and no guest system is needed: under UEFI the
+//! disk is blank and the firmware stays in charge; under legacy firmware the
+//! disk starts with a boot sector written out below, which repeats what it
+//! receives — enough to see a picture, a text screen, keys and serial input
+//! arriving whole, and a stop and a second start.
 //!
 //! Ignored unless asked for, because they need `qemu-system-x86_64`,
 //! `qemu-system-aarch64`, `qemu-img` and the firmware files of design 0008
@@ -37,6 +39,123 @@ use sysemble_runtime::target::{GuestDriver, ToolRunner};
 /// Emulating another processor in software on a shared machine is slow.
 const FIRMWARE_PROMPT: Duration = Duration::from_secs(300);
 const AFTER_INPUT: Duration = Duration::from_secs(60);
+
+/// A boot sector for legacy firmware (16-bit real mode, loaded at 0x7c00).
+/// It sets the serial port to 115200 8N1 without a queue, switches the
+/// screen to 80×25 text, prints `SYSEMBLE-BOOT-SECTOR` and a line end on
+/// both, and from then on repeats on both every byte that arrives on the
+/// serial port and every character typed on the keyboard.
+///
+/// Assembled once with `nasm -f bin` from this source and kept as bytes, so
+/// that running the tests needs no assembler:
+///
+/// ```text
+/// bits 16
+/// org 0x7c00
+///     cli
+///     xor ax, ax
+///     mov ds, ax
+///     mov es, ax
+///     mov ss, ax
+///     mov sp, 0x7c00
+///     sti
+///     mov dx, 0x3f9           ; no interrupts from the serial port
+///     xor al, al
+///     out dx, al
+///     mov dx, 0x3fb           ; divisor latch
+///     mov al, 0x80
+///     out dx, al
+///     mov dx, 0x3f8           ; 115200
+///     mov al, 1
+///     out dx, al
+///     mov dx, 0x3f9
+///     xor al, al
+///     out dx, al
+///     mov dx, 0x3fb           ; 8 bits, no parity, one stop bit
+///     mov al, 3
+///     out dx, al
+///     mov dx, 0x3fa           ; no queue: one byte at a time
+///     xor al, al
+///     out dx, al
+///     mov dx, 0x3fc
+///     mov al, 3
+///     out dx, al
+///     mov ax, 0x0003          ; 80x25 text, cleared
+///     int 0x10
+///     mov si, banner
+/// print:
+///     lodsb
+///     test al, al
+///     jz main
+///     call both
+///     jmp print
+/// main:
+///     mov cx, 0x4000          ; look at the serial port many times before
+/// poll:                       ; asking the firmware for a key: that call
+///     mov dx, 0x3fd           ; rests until the next timer tick
+///     in al, dx
+///     test al, 1
+///     jnz serial
+///     loop poll
+///     jmp keyboard
+/// serial:
+///     mov dx, 0x3f8
+///     in al, dx
+///     call both
+///     jmp main
+/// keyboard:
+///     mov ah, 1               ; a key?
+///     int 0x16
+///     jz main
+///     xor ah, ah
+///     int 0x16
+///     test al, al
+///     jz main
+///     call both
+///     jmp main
+/// both:                       ; al to the serial port and to the screen
+///     push ax
+///     mov ah, al
+/// wait_room:
+///     mov dx, 0x3fd
+///     in al, dx
+///     test al, 0x20
+///     jz wait_room
+///     mov dx, 0x3f8
+///     mov al, ah
+///     out dx, al
+///     pop ax
+///     mov ah, 0x0e
+///     mov bx, 0x0007
+///     int 0x10
+///     ret
+/// banner: db "SYSEMBLE-BOOT-SECTOR", 13, 10, 0
+/// times 510-($-$$) db 0
+/// dw 0xaa55
+/// ```
+const BOOT_SECTOR_CODE: &str = "\
+fa31c08ed88ec08ed0bc007cfbbaf90330c0eebafb03b080eebaf803b001eeba\
+f90330c0eebafb03b003eebafa0330c0eebafc03b003eeb80300cd10be8e7cac\
+84c07405e82d00ebf6b90040bafd03eca8017504e2f6eb09baf803ece81500eb\
+e8b401cd1674e230e4cd1684c074dae80200ebd55088c4bafd03eca82074f8ba\
+f80388e0ee58b40ebb0700cd10c3535953454d424c452d424f4f542d53454354\
+4f520d0a00";
+const BOOT_BANNER: &[u8] = b"SYSEMBLE-BOOT-SECTOR\r\n";
+
+fn boot_sector() -> Vec<u8> {
+    let mut sector: Vec<u8> = (0..BOOT_SECTOR_CODE.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&BOOT_SECTOR_CODE[at..at + 2], 16).unwrap())
+        .collect();
+    // The bytes are kept next to the source they were assembled from; if
+    // one is changed without the other, at least these stop holding.
+    assert_eq!(sector.len(), 165);
+    assert_eq!(&sector[0x8e..0x8e + BOOT_BANNER.len()], BOOT_BANNER);
+    assert_eq!(&sector[0x3c..0x3f], [0xbe, 0x8e, 0x7c]); // mov si, banner
+    sector.resize(510, 0);
+    sector.extend([0x55, 0xaa]);
+    sector
+}
 
 /// Runs the built tool on this machine, with nothing replaced.
 struct Local;
@@ -86,6 +205,54 @@ impl Bench {
         let file = std::fs::File::create(&path).unwrap();
         file.set_len(64 * 1024 * 1024).unwrap();
         path
+    }
+
+    /// A disk that starts with the boot sector above.
+    fn echoing(&self, name: &str) -> PathBuf {
+        use std::io::Write;
+        let path = self.blank(name);
+        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.write_all(&boot_sector()).unwrap();
+        path
+    }
+
+    /// Wait until the firmware has found nothing to start and waits for
+    /// input. Builds differ in where they end up: at their own command line,
+    /// or at an offer to open the boot menu.
+    fn wait_for_idle_firmware(&self) {
+        let deadline = Instant::now() + FIRMWARE_PROMPT;
+        loop {
+            let log = self.serial();
+            if FIRMWARE_IDLE.iter().any(|needle| count(&log, needle) > 0) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the firmware did not come to rest within {FIRMWARE_PROMPT:?}; the last of its output: {:?}",
+                String::from_utf8_lossy(&log[log.len().saturating_sub(300)..])
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    /// Press Enter and wait until the firmware has answered on the serial
+    /// port (a new prompt, or the boot menu being drawn).
+    fn enter_is_answered(&self) {
+        let before = self.serial().len();
+        assert_eq!(
+            self.driver
+                .keys(&self.instance, &[key("ret")])
+                .expect("keys"),
+            1
+        );
+        let deadline = Instant::now() + AFTER_INPUT;
+        while self.serial().len() == before {
+            assert!(
+                Instant::now() < deadline,
+                "the firmware did not react to a key within {AFTER_INPUT:?}"
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        }
     }
 
     fn launch(&self, arch: Arch, firmware: Firmware, main: &Path) -> LaunchSpec {
@@ -160,13 +327,9 @@ fn key(name: &str) -> Vec<String> {
     vec![name.to_string()]
 }
 
-/// `ver` and Enter: the firmware's command line answers with its banner.
-fn ver() -> Vec<Vec<String>> {
-    vec![key("v"), key("e"), key("r"), key("ret")]
-}
-
-const BANNER: &[u8] = b"UEFI Interactive Shell";
-const PROMPT: &[u8] = b"Shell> ";
+/// What a firmware that found nothing to start prints last: its command
+/// line's prompt, or the offer to open its boot menu.
+const FIRMWARE_IDLE: [&[u8]; 2] = [b"Shell> ", b"Boot Manager Menu"];
 
 #[test]
 #[ignore = "needs a real emulator and firmware; run with --ignored"]
@@ -182,9 +345,7 @@ fn x86_64_firmware_from_the_first_start_to_removal() {
         .expect("up");
     assert_eq!(up.boot, 1);
     assert!(bench.running());
-    // The firmware finds nothing to start and ends at its command line.
-    bench.wait_serial(PROMPT, 1, FIRMWARE_PROMPT);
-    assert_eq!(count(&bench.serial(), BANNER), 1);
+    bench.wait_for_idle_firmware();
 
     // A picture, straight from the emulator as PNG.
     let frame = bench.driver.frame(instance).expect("frame");
@@ -199,19 +360,13 @@ fn x86_64_firmware_from_the_first_start_to_removal() {
     let text = bench.driver.textbuf(instance).expect("textbuf");
     assert_eq!(text.cells.len(), 4000);
 
-    // Keys reach the firmware: it runs what was typed.
-    assert_eq!(bench.driver.keys(instance, &ver()).expect("keys"), 4);
-    bench.wait_serial(BANNER, 2, AFTER_INPUT);
-
-    // Serial input reaches it whole, although it takes it a byte at a time.
-    let line = b"echo sysemble-serial-input-arrived\r";
-    assert_eq!(
-        bench.driver.serial_write(instance, line).expect("write"),
-        line.len() as u64
-    );
-    bench.wait_serial(b"sysemble-serial-input-arrived\r\n", 1, AFTER_INPUT);
-    let second = bench.driver.frame(instance).expect("second frame");
-    assert_ne!(second.sha256, frame.sha256, "the screen did not change");
+    // A key reaches the firmware: it answers, and the screen changes.
+    bench.enter_is_answered();
+    let deadline = Instant::now() + AFTER_INPUT;
+    while bench.driver.frame(instance).expect("second frame").sha256 == frame.sha256 {
+        assert!(Instant::now() < deadline, "the screen did not change");
+        std::thread::sleep(Duration::from_millis(250));
+    }
 
     // Stop and keep, start again on the same disks, remove.
     let down = bench
@@ -226,7 +381,7 @@ fn x86_64_firmware_from_the_first_start_to_removal() {
         DriverErrorKind::NotRunning
     );
     assert_eq!(bench.driver.resume(instance).expect("resume").boot, 2);
-    bench.wait_serial(PROMPT, 1, FIRMWARE_PROMPT);
+    bench.wait_for_idle_firmware();
     let down = bench
         .driver
         .down(instance, false, StopReason::Cut)
@@ -239,37 +394,88 @@ fn x86_64_firmware_from_the_first_start_to_removal() {
 
 #[test]
 #[ignore = "needs a real emulator and firmware; run with --ignored"]
-fn x86_64_legacy_firmware_shows_its_text_in_the_text_buffer() {
+fn x86_64_legacy_firmware_text_screen_keys_and_serial_input_to_the_byte() {
     let bench = Bench::new("real-x86-bios");
     let instance = &bench.instance;
-    let main = bench.blank("main.img");
+    let main = bench.echoing("main.img");
     bench
         .driver
         .up(&bench.launch(Arch::X86_64, Firmware::Bios, &main))
         .expect("up");
-    // The firmware writes to the screen in text mode, not to the serial port.
-    let deadline = Instant::now() + FIRMWARE_PROMPT;
-    let screen = loop {
-        let text = bench.driver.textbuf(instance).expect("textbuf");
-        assert_eq!((text.cols, text.rows), (80, 25));
-        let screen: String = text
-            .cells
+    bench.wait_serial(BOOT_BANNER, 1, FIRMWARE_PROMPT);
+    assert_eq!(bench.serial(), BOOT_BANNER);
+
+    // The screen is in text mode and the text buffer is what is on it.
+    let frame = bench.driver.frame(instance).expect("frame");
+    assert_eq!((frame.width, frame.height), (720, 400));
+    let text = bench.driver.textbuf(instance).expect("textbuf");
+    assert_eq!((text.cols, text.rows), (80, 25));
+    let row = |index: usize| -> String {
+        text.cells[index * 160..(index + 1) * 160]
             .chunks(2)
             .map(|cell| char::from(cell[0]))
-            .collect();
-        if screen.contains("Booting from") {
-            break screen;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the firmware's text did not appear: {:?}",
-            screen.trim()
-        );
-        std::thread::sleep(Duration::from_millis(500));
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     };
-    assert!(screen.is_ascii(), "{screen:?}");
-    let frame = bench.driver.frame(instance).expect("frame");
-    assert!(frame.width > 0 && frame.height > 0);
+    assert_eq!(row(0), "SYSEMBLE-BOOT-SECTOR");
+    assert_eq!(row(1), "");
+
+    // Keys, with and without a modifier: exactly what was typed comes back.
+    let typed = vec![
+        key("h"),
+        key("i"),
+        vec!["shift".to_string(), "z".to_string()],
+        key("1"),
+        key("ret"),
+    ];
+    assert_eq!(bench.driver.keys(instance, &typed).expect("keys"), 5);
+    let mut expected = BOOT_BANNER.to_vec();
+    expected.extend(b"hiZ1\r");
+    bench.wait_serial(b"hiZ1\r", 1, AFTER_INPUT);
+    assert_eq!(bench.serial(), expected);
+
+    // Serial input, more of it than the connection would hold if the echo
+    // were not read back, into a port that takes one byte at a time: every
+    // byte arrives, once, in order.
+    let input: Vec<u8> = (0..3000u32)
+        .map(|n| b"abcdefghijklmnopqrstuvwxyz0123456789"[(n % 36) as usize])
+        .chain(*b"\r")
+        .collect();
+    assert_eq!(
+        bench.driver.serial_write(instance, &input).expect("write"),
+        input.len() as u64
+    );
+    expected.extend(&input);
+    let deadline = Instant::now() + AFTER_INPUT;
+    while bench.serial().len() < expected.len() {
+        assert!(Instant::now() < deadline, "not all of the input came back");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let got = bench.serial();
+    if got != expected {
+        let at = got
+            .iter()
+            .zip(&expected)
+            .position(|(a, b)| a != b)
+            .unwrap_or(got.len().min(expected.len()));
+        let around = |bytes: &[u8]| {
+            String::from_utf8_lossy(&bytes[at.saturating_sub(20)..bytes.len().min(at + 20)])
+                .into_owned()
+        };
+        panic!(
+            "the input came back changed: {} bytes for {}, first difference at {at}: got {:?}, sent {:?}",
+            got.len(),
+            expected.len(),
+            around(&got),
+            around(&expected)
+        );
+    }
+    assert_ne!(
+        bench.driver.frame(instance).expect("second frame").sha256,
+        frame.sha256
+    );
+
     assert!(
         bench
             .driver
@@ -289,7 +495,7 @@ fn aarch64_firmware_has_a_screen_and_a_keyboard() {
         .driver
         .up(&bench.launch(Arch::Aarch64, Firmware::Uefi, &main))
         .expect("up");
-    bench.wait_serial(PROMPT, 1, FIRMWARE_PROMPT);
+    bench.wait_for_idle_firmware();
     let frame = bench.driver.frame(instance).expect("frame");
     assert!(
         frame.width >= 640 && frame.height >= 400,
@@ -297,13 +503,12 @@ fn aarch64_firmware_has_a_screen_and_a_keyboard() {
         frame.width,
         frame.height
     );
-    assert_eq!(bench.driver.keys(instance, &ver()).expect("keys"), 4);
-    bench.wait_serial(BANNER, 2, AFTER_INPUT);
-    assert_ne!(
-        bench.driver.frame(instance).expect("second frame").sha256,
-        frame.sha256,
-        "the screen did not change"
-    );
+    bench.enter_is_answered();
+    let deadline = Instant::now() + AFTER_INPUT;
+    while bench.driver.frame(instance).expect("second frame").sha256 == frame.sha256 {
+        assert!(Instant::now() < deadline, "the screen did not change");
+        std::thread::sleep(Duration::from_millis(250));
+    }
     // No text buffer on this architecture.
     assert_eq!(
         bench.driver.textbuf(instance).unwrap_err().kind,

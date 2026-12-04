@@ -226,9 +226,8 @@ fn group12_serial_offsets_and_bounds() {
 
 #[test]
 fn serial_input_reaches_a_target_that_takes_it_slowly() {
-    // A real emulator drops what the serial port has not yet taken when the
-    // writer disconnects; the stand-in does the same. The tool therefore has
-    // to stay connected until everything is taken.
+    // The receipt means the target's serial port has taken all of it, not
+    // merely that it was handed over.
     let mut target = Target::new("target-serial-slow");
     target.set_env("FAKE_TARGET_SERIAL_SLOW_MS", "400");
     let disk = make_disk(&target);
@@ -245,28 +244,144 @@ fn serial_input_reaches_a_target_that_takes_it_slowly() {
         "returned before the target took the bytes: {:?}",
         started.elapsed()
     );
-    // It has returned, so the bytes are with the target already.
-    assert_eq!(fs::read(&target.serial_writes).unwrap(), input);
+    assert!(target.wait_for(Duration::from_secs(2), || {
+        fs::read(&target.serial_writes).ok().as_deref() == Some(&input[..])
+    }));
     assert_eq!(target.down(false, None).code(), 0);
 }
 
 #[test]
-fn serial_input_a_target_never_takes_is_a_timeout_not_a_success() {
+fn serial_input_a_target_does_not_take_is_a_timeout_and_stays_queued() {
     let mut target = Target::new("target-serial-stuck");
-    target.set_env("FAKE_TARGET_SERIAL_SLOW_MS", "60000");
+    target.set_env("FAKE_TARGET_SERIAL_SLOW_MS", "12000");
     let disk = make_disk(&target);
     let launch = make_launch(&target, &disk);
     assert_eq!(target.up_new(&launch).code(), 0);
-    let from = target.write("stuck-input", b"nobody reads this\r");
+    let input = b"nobody reads this yet\r";
+    let from = target.write("stuck-input", input);
     let started = Instant::now();
     let run = target.serial_write(&from);
     let took = started.elapsed();
     assert_eq!(run.code(), 27, "{}", run.stdout);
     assert_eq!(error_code(&run), "timeout");
+    // None of it was taken, and the answer says so.
+    assert_eq!(json_run(&run)["error"]["sent"], 0, "{}", run.stdout);
     assert!(
-        took >= Duration::from_secs(9) && took < Duration::from_secs(15),
+        took >= Duration::from_secs(9) && took < Duration::from_secs(12),
         "{took:?}"
     );
     assert!(!target.serial_writes.exists());
+    // It was not thrown away either: when the target does read, it is there
+    // — once, although whoever wrote it is long gone.
+    assert!(target.wait_for(Duration::from_secs(8), || {
+        fs::read(&target.serial_writes).ok().as_deref() == Some(&input[..])
+    }));
+    assert_eq!(target.down(false, None).code(), 0);
+}
+
+#[test]
+fn the_largest_serial_input_arrives_whole_and_in_order() {
+    let target = Target::new("target-serial-large");
+    let disk = make_disk(&target);
+    let launch = make_launch(&target, &disk);
+    assert_eq!(target.up_new(&launch).code(), 0);
+    let input: Vec<u8> = (0..65_536u32).map(|n| b'a' + (n % 26) as u8).collect();
+    let from = target.write("large-input", &input);
+    let run = target.serial_write(&from);
+    assert_eq!(run.code(), 0, "{}", run.stdout);
+    assert_eq!(json_run(&run)["bytes"], input.len());
+    assert!(target.wait_for(Duration::from_secs(2), || {
+        fs::read(&target.serial_writes).ok().as_deref() == Some(&input[..])
+    }));
+    // A second one right after it is not mixed into the first.
+    let again = target.write("after-large", b"and then this\r");
+    assert_eq!(target.serial_write(&again).code(), 0);
+    let mut both = input.clone();
+    both.extend(b"and then this\r");
+    assert!(target.wait_for(Duration::from_secs(2), || {
+        fs::read(&target.serial_writes).ok().as_deref() == Some(&both[..])
+    }));
+    assert_eq!(target.down(false, None).code(), 0);
+}
+
+#[test]
+fn a_timeout_counts_only_what_this_call_handed_over() {
+    // The target takes four bytes and then no more.
+    let mut target = Target::new("target-serial-partial");
+    target.set_env("FAKE_TARGET_SERIAL_TAKE_ONLY", "4");
+    let disk = make_disk(&target);
+    let launch = make_launch(&target, &disk);
+    assert_eq!(target.up_new(&launch).code(), 0);
+    let first = target.serial_write(&target.write("first", b"0123456789"));
+    assert_eq!(error_code(&first), "timeout", "{}", first.stdout);
+    assert_eq!(json_run(&first)["error"]["sent"], 4, "{}", first.stdout);
+    // Six of the first call's bytes are still queued, ahead of these five:
+    // none of these can have been taken, and the four taken earlier are not
+    // counted again.
+    let second = target.serial_write(&target.write("second", b"abcde"));
+    assert_eq!(error_code(&second), "timeout", "{}", second.stdout);
+    assert_eq!(json_run(&second)["error"]["sent"], 0, "{}", second.stdout);
+    assert_eq!(fs::read(&target.serial_writes).unwrap(), b"0123");
+    assert_eq!(target.down(false, None).code(), 0);
+}
+
+#[test]
+fn input_left_over_from_one_start_does_not_reach_the_next() {
+    let target = Target::new("target-serial-stale");
+    let disk = make_disk(&target);
+    let launch = make_launch(&target, &disk);
+    assert_eq!(target.up_new(&launch).code(), 0);
+    assert_eq!(target.down(true, None).code(), 0);
+    // Stopped: nobody reads the pipe. Put something into it and keep it
+    // open, so that the bytes stay in it across the next start.
+    let stale = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(target.state_dir.join("serial.in"))
+        .expect("the pipe of the stopped target");
+    {
+        use std::io::Write;
+        (&stale).write_all(b"typed before the restart\r").unwrap();
+    }
+    assert_eq!(target.up_resume().code(), 0);
+    let run = target.serial_write(&target.write("fresh", b"fresh\r"));
+    assert_eq!(run.code(), 0, "{}", run.stdout);
+    assert!(target.wait_for(Duration::from_secs(2), || {
+        fs::read(&target.serial_writes).ok().as_deref() == Some(&b"fresh\r"[..])
+    }));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(fs::read(&target.serial_writes).unwrap(), b"fresh\r");
+    drop(stale);
+    assert_eq!(target.down(false, None).code(), 0);
+}
+
+#[test]
+fn serial_input_to_a_target_whose_watcher_just_died_does_not_wait_out_the_clock() {
+    let target = Target::new("target-serial-orphan");
+    let disk = make_disk(&target);
+    let launch = make_launch(&target, &disk);
+    assert_eq!(target.up_new(&launch).code(), 0);
+    let watcher = target.last_state()["watcher_pid"].as_i64().unwrap();
+    let from = target.write("orphan-input", b"too late\r");
+    let killed = Command::new("kill")
+        .args(["-KILL", &watcher.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let started = Instant::now();
+    let run = target.serial_write(&from);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    // The emulator goes with its watcher. Either it was already gone, or it
+    // went while the input was being written — or, now and then, it lived
+    // just long enough to take the few bytes first. What must not happen is
+    // waiting for a reader that will never come.
+    if run.code() != 0 {
+        assert_eq!(run.code(), 22, "{}", run.stdout);
+        assert_eq!(error_code(&run), "not_running");
+    }
     assert_eq!(target.down(false, None).code(), 0);
 }

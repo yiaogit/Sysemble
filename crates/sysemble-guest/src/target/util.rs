@@ -120,6 +120,39 @@ pub fn process_exists(pid: i64) -> bool {
     matches!(proc_stat_fields(pid), Some((state, _)) if !ended(state))
 }
 
+/// Make a fresh named pipe at `path` and open it for reading and writing.
+/// Whoever holds the result keeps the pipe from ever looking closed to a
+/// reader, and lets a reader open it without waiting for a writer.
+pub fn fresh_pipe(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::ffi::OsStrExt;
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in a path"))?;
+    // SAFETY: `name` is a valid C string.
+    if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // The directory is one others on this machine may write to: between the
+    // two calls the name could have come to mean something else. Do not
+    // follow a link, and make sure what was opened is a pipe.
+    use std::os::unix::fs::OpenOptionsExt;
+    let pipe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !pipe.metadata()?.file_type().is_fifo() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "what was made as a pipe is not one any more",
+        ));
+    }
+    Ok(pipe)
+}
+
 /// Whether one of the arguments the process was started with is exactly
 /// `argument`.
 pub fn command_line_names(pid: i64, argument: &str) -> bool {

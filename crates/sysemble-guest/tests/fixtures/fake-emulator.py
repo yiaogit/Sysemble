@@ -155,44 +155,48 @@ class QmpServer:
 
 
 def serial_thread(path, logfile, writes):
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-    server.bind(path)
-    server.listen(4)
-
+    # Like the emulator with a file for the serial port's output and a named
+    # pipe for its input: what arrives is taken at the port's own pace, and
+    # stays in the pipe until then. This one repeats on its "serial port"
+    # (the log) whatever it takes.
     def run():
+        slow = int(os.environ.get("FAKE_TARGET_SERIAL_SLOW_MS", "0")) / 1000.0
+        try:
+            source = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            return
+        watcher = select.poll()
+        watcher.register(source, select.POLLIN)
+        first = True
+        # A target that takes this many bytes and then stops reading.
+        budget = os.environ.get("FAKE_TARGET_SERIAL_TAKE_ONLY")
+        budget = int(budget) if budget else None
         while True:
+            if budget == 0:
+                time.sleep(1)
+                continue
+            if not watcher.poll(1000):
+                continue
+            if slow and first:
+                # A target that is slow to start reading.
+                time.sleep(slow)
+            first = False
             try:
-                conn, _ = server.accept()
-            except OSError:
-                return
-            with conn:
-                # Like the emulator: bytes are taken only when the serial
-                # port has room, and what was not yet taken when the writer
-                # hangs up is dropped, not delivered.
-                slow = int(os.environ.get("FAKE_TARGET_SERIAL_SLOW_MS", "0")) / 1000.0
-                if slow:
-                    time.sleep(slow)
-                watcher = select.poll()
-                watcher.register(conn, select.POLLIN | select.POLLRDHUP)
-                while True:
-                    events = watcher.poll(1000)
-                    if not events:
-                        continue
-                    if events[0][1] & (select.POLLRDHUP | select.POLLHUP | select.POLLERR):
-                        break
-                    data = conn.recv(65536)
-                    if not data:
-                        break
-                    if logfile:
-                        with open(logfile, "ab") as handle:
-                            handle.write(data)
-                    if writes:
-                        with open(writes, "ab") as handle:
-                            handle.write(data)
+                data = os.read(source, 65536 if budget is None else budget)
+            except BlockingIOError:
+                continue
+            if budget is not None:
+                budget -= len(data)
+            if not data:
+                # No writer at the moment; the pipe itself stays.
+                time.sleep(0.01)
+                continue
+            if logfile:
+                with open(logfile, "ab") as handle:
+                    handle.write(data)
+            if writes:
+                with open(writes, "ab") as handle:
+                    handle.write(data)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -212,8 +216,8 @@ def main():
         time.sleep(60)
         return 0
     chardev = chardev_value()
-    logfile = chardev.get("logfile")
-    serial_path = chardev.get("path")
+    logfile = chardev.get("path")
+    serial_path = chardev.get("input-path")
     if logfile:
         text = os.environ.get("FAKE_TARGET_SERIAL_TEXT", "fake serial output\n")
         with open(logfile, "ab") as handle:

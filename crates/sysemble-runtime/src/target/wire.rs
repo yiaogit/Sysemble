@@ -97,7 +97,9 @@ fn reported_error(exit_code: i32, error: &Value) -> DriverError {
             .map(|line| clean_bytes(line, STDERR_LINE_MAX_BYTES))
             .collect();
     }
-    if kind == DriverErrorKind::Invalid {
+    // How far it got: keys that had gone out before one was refused, or
+    // serial input the target had taken before the time ran out.
+    if matches!(kind, DriverErrorKind::Invalid | DriverErrorKind::Timeout) {
         result.sent = wire.sent;
     }
     result
@@ -624,6 +626,17 @@ mod tests {
         let error = read_answer(20, &line(&invalid)).unwrap_err();
         assert_eq!(error.sent, Some(2));
         assert!(error.stderr_tail.is_empty());
+
+        // Serial input the target did not take in time: how much it did take.
+        let timeout = json!({"error": {
+            "code": "timeout", "message": "the target took 700 of 4096 bytes", "sent": 700
+        }});
+        let error = read_answer(27, &line(&timeout)).unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Timeout);
+        assert_eq!(error.sent, Some(700));
+        // On any other kind the field means nothing and is not kept.
+        let busy = json!({"error": {"code": "busy", "message": "locked", "sent": 9}});
+        assert_eq!(read_answer(26, &line(&busy)).unwrap_err().sent, None);
     }
 
     #[test]

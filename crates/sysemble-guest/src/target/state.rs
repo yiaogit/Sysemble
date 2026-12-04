@@ -32,8 +32,9 @@ pub fn qmp_socket(state_dir: &Path) -> PathBuf {
     state_dir.join("qmp.sock")
 }
 
-pub fn serial_socket(state_dir: &Path) -> PathBuf {
-    state_dir.join("serial.sock")
+/// The named pipe the target's serial port takes its input from.
+pub fn serial_input(state_dir: &Path) -> PathBuf {
+    state_dir.join("serial.in")
 }
 
 pub fn read_state(state_dir: &Path) -> Option<Value> {

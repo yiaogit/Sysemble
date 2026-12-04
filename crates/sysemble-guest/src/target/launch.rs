@@ -539,10 +539,15 @@ pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Em
     }
 
     let serial_log = state_dir.join("serial").join(format!("boot-{boot}.log"));
+    // Output goes straight into the log file; input comes from a named pipe.
+    // Not a socket with a log on the side: seen on a real emulator, bytes
+    // are written to such a log twice when a connected reader falls behind,
+    // and the serial log is what verdicts rest on. Nor is anything lost or
+    // stuck this way when whoever writes input goes away (design 0008 §4.2).
     let chardev = format!(
-        "socket,id=ser,path={},server=on,wait=off,logfile={}",
-        option_path(&state_dir.join("serial.sock")),
-        option_path(&serial_log)
+        "file,id=ser,path={},input-path={}",
+        option_path(&serial_log),
+        option_path(&state_dir.join("serial.in"))
     );
     argv.push("-chardev".to_string());
     argv.push(chardev);

@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{Read, Seek, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -182,7 +182,7 @@ fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
     util::atomic_write(&state::before_path(state_dir), &old_bytes)
         .map_err(|error| Failure::internal(format!("cannot save state.before.json: {error}")))?;
 
-    for name in ["qmp.sock", "serial.sock", "stop-reason"] {
+    for name in ["qmp.sock", "serial.in", "stop-reason"] {
         let _ = fs::remove_file(state_dir.join(name));
     }
     fs::create_dir_all(state_dir.join("serial")).map_err(|error| {
@@ -405,7 +405,7 @@ fn restore_resume(state_dir: &Path, boot: u64, old_bytes: &[u8]) -> Result<(), F
     let _ = fs::remove_file(state::serial_path(state_dir, boot));
     let _ = fs::remove_file(state::emulator_stderr_path(state_dir, boot));
     let _ = fs::remove_file(state::qmp_socket(state_dir));
-    let _ = fs::remove_file(state::serial_socket(state_dir));
+    let _ = fs::remove_file(state::serial_input(state_dir));
     let _ = fs::remove_file(state_dir.join("stop-reason"));
     util::atomic_write(&state::state_path(state_dir), old_bytes)
         .map_err(|error| Failure::internal(format!("cannot restore state.before.json: {error}")))?;
@@ -831,57 +831,91 @@ fn serial_write(state_dir: &Path, instance: &str, from: &Path) -> Result<Value, 
         )));
     }
     let _serial_lock = lock::lock(&state_dir.join("serial.lock"), QMP_LOCK, "the serial port")?;
-    let mut stream = UnixStream::connect(state::serial_socket(state_dir)).map_err(|error| {
-        Failure::not_ready(format!("cannot connect to the serial socket: {error}"))
-    })?;
-    stream.write_all(&bytes).map_err(|error| {
-        Failure::not_ready(format!("cannot write to the serial socket: {error}"))
-    })?;
-    stream
-        .flush()
-        .map_err(|error| Failure::not_ready(format!("cannot flush the serial socket: {error}")))?;
-    // The emulator takes bytes off this connection only as fast as the
-    // target's serial port accepts them, and drops whatever it has not taken
-    // when the connection closes. Seen on a real emulator: of 23 bytes
-    // written and closed at once, a firmware prompt received one. So stay
-    // connected until all of it has been taken.
+    // The serial port's input is a named pipe the emulator reads at the pace
+    // the target takes bytes. What is written stays in the pipe until then,
+    // whoever wrote it being gone or not — nothing is dropped, and nothing
+    // the target prints comes back this way.
+    let path = state::serial_input(state_dir);
+    let mut pipe = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|error| Failure::not_ready(format!("cannot open the serial input: {error}")))?;
+    let is_pipe = pipe
+        .metadata()
+        .map(|metadata| metadata.file_type().is_fifo())
+        .unwrap_or(false);
+    if !is_pipe {
+        return Err(Failure::internal("the serial input is not a pipe"));
+    }
     let deadline = Instant::now() + SERIAL_TAKEN_TIMEOUT;
+    let mut written = 0;
     loop {
-        match untaken(&stream) {
-            Ok(false) => break,
-            Ok(true) => {}
-            // Not knowing is not the same as "all taken".
-            Err(error) => {
-                return Err(Failure::internal(format!(
-                    "cannot tell whether the target took the bytes from its serial port: {error}"
-                )))
+        while written < bytes.len() {
+            match pipe.write(&bytes[written..]) {
+                Ok(count) => written += count,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => {
+                    return Err(Failure::not_ready(format!(
+                        "cannot write to the serial input: {error}"
+                    )))
+                }
             }
         }
+        // Done when all of it is in the pipe and the pipe is empty again.
+        let waiting = waiting_in(&pipe).map_err(|error| {
+            Failure::internal(format!(
+                "cannot tell whether the target took the bytes from its serial port: {error}"
+            ))
+        })?;
+        if written == bytes.len() && waiting == 0 {
+            break;
+        }
+        // Nobody reads the pipe any more: the emulator (and its watcher) went
+        // away after the check above. Waiting would only run out the clock.
+        let mut poll = libc::pollfd {
+            fd: pipe.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd, and the count says so.
+        if unsafe { libc::poll(&mut poll, 1, 0) } > 0 && poll.revents & libc::POLLERR != 0 {
+            return Err(Failure::not_running(
+                "the target stopped while its serial input was being written",
+            ));
+        }
         if Instant::now() >= deadline {
+            // The pipe hands bytes on in the order they came; what an earlier
+            // call left in it goes first. So of this call's bytes, the ones
+            // still waiting are at most what is in the pipe.
+            let taken = written - waiting.min(written);
             return Err(Failure::new(
                 "timeout",
                 format!(
-                    "the target did not take the bytes from its serial port within {} s; what it had not taken is dropped",
-                    SERIAL_TAKEN_TIMEOUT.as_secs()
+                    "the target took {taken} of {} bytes from its serial port within {} s; {waiting} more are queued and will reach it when it reads again, {} were not handed over",
+                    bytes.len(),
+                    SERIAL_TAKEN_TIMEOUT.as_secs(),
+                    bytes.len() - written
                 ),
-            ));
+            )
+            .with_sent(taken));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
     Ok(json!({"bytes": bytes.len()}))
 }
 
-/// Whether the other end of a connected Unix socket still has bytes of ours
-/// that it has not read.
-fn untaken(stream: &UnixStream) -> std::io::Result<bool> {
-    let mut queued: libc::c_int = 0;
-    // SAFETY: `stream` is an open socket and `queued` a valid place for the
-    // one integer this request writes.
-    let done = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &mut queued) };
+/// How many bytes are in a pipe, written and not yet read.
+fn waiting_in(pipe: &fs::File) -> std::io::Result<usize> {
+    let mut waiting: libc::c_int = 0;
+    // SAFETY: `pipe` is open and `waiting` a valid place for the one integer
+    // this request writes.
+    let done = unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut waiting) };
     if done != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    Ok(queued > 0)
+    Ok(waiting.max(0) as usize)
 }
 
 // ---------------------------------------------------------------------------

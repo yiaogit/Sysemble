@@ -97,7 +97,10 @@ pub struct DriverError {
     /// Only with [`DriverErrorKind::StartFailed`]: the last lines of the
     /// emulator's standard error.
     pub stderr_tail: Vec<String>,
-    /// Only when `keys` was refused part-way: how many keys had gone out.
+    /// How far a call got before it failed: with [`DriverErrorKind::Invalid`]
+    /// from `keys`, how many keys had gone out; with
+    /// [`DriverErrorKind::Timeout`] from `serial-write`, how many bytes the
+    /// target had taken (the rest stays queued for it).
     pub sent: Option<u32>,
 }
 
