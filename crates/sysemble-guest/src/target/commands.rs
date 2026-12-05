@@ -15,6 +15,7 @@ use crate::target::compare;
 use crate::target::error::Failure;
 use crate::target::launch::{self, Launch, MainDisk};
 use crate::target::lock;
+use crate::target::probe;
 use crate::target::qmp;
 use crate::target::reach;
 use crate::target::saves;
@@ -105,6 +106,7 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             timeout_s,
             path,
         } => reach::sha256_command(state_dir, &common.instance, login, *timeout_s, path),
+        Action::Probe { work_root, files } => probe::run(work_root, files),
         Action::Save { timeout_s } => saves::save(state_dir, &common.instance, *timeout_s),
         Action::Load { id, timeout_s } => saves::load(state_dir, &common.instance, id, *timeout_s),
         Action::Diff {

@@ -117,6 +117,21 @@ pub struct TargetRecord {
     pub boot_timeout_s: u64,
     #[serde(default)]
     pub last_frame: Option<FrameMark>,
+    /// Whose target this is: one an agent made (or has since put work
+    /// into), or one a self-test left behind. A record written before this
+    /// was kept is an agent's.
+    #[serde(default)]
+    pub made_by: MadeBy,
+}
+
+/// Who a target belongs to (design 0013 §1.3). The next self-test replaces
+/// a target a self-test left; it does not touch an agent's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeBy {
+    #[default]
+    Agent,
+    Check,
 }
 
 fn default_boot_timeout_s() -> u64 {
@@ -321,6 +336,7 @@ mod tests {
             families: Families::default(),
             boot_timeout_s: 300,
             last_frame: None,
+            made_by: MadeBy::Agent,
         }
     }
 

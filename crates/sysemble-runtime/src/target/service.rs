@@ -21,7 +21,7 @@ use super::driver::{
     Was, SERIAL_READ_DEFAULT,
 };
 use super::launch::{translate, Instance};
-use super::store::{SerialCursor, TargetRecord, TargetStore, RECORD_VERSION};
+use super::store::{MadeBy, SerialCursor, TargetRecord, TargetStore, RECORD_VERSION};
 use super::text::{last_lines, serial_text};
 use crate::stages::Families;
 
@@ -123,7 +123,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The answer for the driver errors that mean the same for every method.
-pub(super) fn common(error: DriverError) -> ApiError {
+pub(crate) fn common(error: DriverError) -> ApiError {
     match error.kind {
         DriverErrorKind::Busy => ApiError::new(
             ErrorCode::SysembleBusy,
@@ -269,6 +269,17 @@ impl Target<'_> {
         hosting_memory_mb: u64,
         place: &dyn Fn(&str) -> String,
     ) -> Result<TargetUpResult, ApiError> {
+        self.up_new_for(text, hosting_memory_mb, place, MadeBy::Agent)
+    }
+
+    /// [`up_new`](Self::up_new), saying whose target it will be.
+    pub fn up_new_for(
+        &self,
+        text: &[u8],
+        hosting_memory_mb: u64,
+        place: &dyn Fn(&str) -> String,
+        made_by: MadeBy,
+    ) -> Result<TargetUpResult, ApiError> {
         let definition = parse_definition(text)?;
         if let Some(problem) = definition.memory_problem(hosting_memory_mb) {
             return Err(ApiError::invalid(problem));
@@ -309,6 +320,7 @@ impl Target<'_> {
             families: Families::default(),
             boot_timeout_s: definition.boot_timeout_s(),
             last_frame: None,
+            made_by,
         };
         let saved = self
             .store
@@ -336,7 +348,17 @@ impl Target<'_> {
 
     /// `target.up` without `--file`: start the stopped target again on the
     /// disks it has.
+    ///
+    /// An agent that starts a target again has taken it up: one a self-test
+    /// left behind is the agent's from then on.
     pub fn up_again(&self) -> Result<TargetUpResult, ApiError> {
+        self.up_again_for(Some(MadeBy::Agent))
+    }
+
+    /// [`up_again`](Self::up_again); `takes` says whose the target becomes
+    /// when it starts, `None` leaving it whose it was (a self-test's own
+    /// `boot` step).
+    pub fn up_again_for(&self, takes: Option<MadeBy>) -> Result<TargetUpResult, ApiError> {
         let Some((mut record, status)) = self.present()? else {
             return Err(self.no_target());
         };
@@ -366,6 +388,9 @@ impl Target<'_> {
         record.exit_code = None;
         record.ended_by = None;
         record.stopped_at = None;
+        if let Some(made_by) = takes {
+            record.made_by = made_by;
+        }
         // The frames kept on the host were of the boot before.
         let _ = self.frames().clear();
         self.store.keep_only_serial_of(report.boot);
@@ -389,6 +414,11 @@ impl Target<'_> {
             return true;
         };
         !(0..=FRESH_MS).contains(&(now - taken))
+    }
+
+    /// Whose the target is (design 0013 §1.3); `None` when there is none.
+    pub fn made_by(&self) -> Result<Option<MadeBy>, ApiError> {
+        Ok(self.present()?.map(|(record, _)| record.made_by))
     }
 
     /// `target.status`.

@@ -107,6 +107,37 @@ impl HostJobContext {
     }
 }
 
+/// Starts the thread a host job runs on, under the given name.
+type StartThread = fn(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>;
+
+fn start_thread(name: String, body: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name(name)
+        .spawn(body)
+        .map(|_| ())
+}
+
+/// How a host job that is running is told to stop.
+#[derive(Clone)]
+struct CancelHandle {
+    flag: Arc<std::sync::atomic::AtomicBool>,
+    /// The job ends itself: a cancel only raises the flag, and the terminal
+    /// state is written when the job's function has returned, together with
+    /// what it returned ([`JobManager::spawn_host_judged`]).
+    ends_itself: bool,
+}
+
+/// What a job that judges something hands back: the result, and the exit
+/// code that stands for its verdict.
+pub struct Judged {
+    pub result: Value,
+    pub exit_code: i32,
+    /// The job stopped because it was asked to, and what it hands back is
+    /// what it had by then. A job that was asked too late and went on to its
+    /// end says `false`, and is recorded as it ended.
+    pub stopped_on_request: bool,
+}
+
 /// Who is ending a job: a client request (or the runtime's own lifecycle
 /// steps), or the periodic watcher.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,7 +151,7 @@ pub struct JobManager {
     records: Mutex<BTreeMap<String, JobRecord>>,
     changed: Condvar,
     logs: Mutex<BTreeMap<String, CapturedLogs>>,
-    cancels: Mutex<BTreeMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    cancels: Mutex<BTreeMap<String, CancelHandle>>,
     executor: Arc<dyn Executor>,
     awake: Arc<crate::supervisor::AwakeState>,
     /// Jobs that currently hold one reference on `awake`. A reference is
@@ -291,6 +322,65 @@ impl JobManager {
     where
         F: FnOnce(HostJobContext) -> Result<Value, ApiError> + Send + 'static,
     {
+        self.spawn_host_job(kind, env, session, false, move |context| {
+            runner(context).map(|result| Judged {
+                result,
+                exit_code: 0,
+                stopped_on_request: false,
+            })
+        })
+    }
+
+    /// A host job that runs to its own end and then says how it went.
+    ///
+    /// Two things differ from [`spawn_host`](Self::spawn_host). The job
+    /// gives its exit code itself. And a cancel does not close the job over
+    /// its head: `job.cancel` only raises the flag and returns while the job
+    /// is still `running`; the function sees [`HostJobContext::cancelled`],
+    /// stops where it can, and hands back what it has. Only then is the job
+    /// written as `cancelled` — with that result — so whoever waits for it
+    /// gets the result along with the news (design 0013 §3.5).
+    pub fn spawn_host_judged<F>(
+        self: &Arc<Self>,
+        kind: &str,
+        env: Option<String>,
+        session: &str,
+        runner: F,
+    ) -> Result<String, ApiError>
+    where
+        F: FnOnce(HostJobContext) -> Result<Judged, ApiError> + Send + 'static,
+    {
+        self.spawn_host_job(kind, env, session, true, runner)
+    }
+
+    fn spawn_host_job<F>(
+        self: &Arc<Self>,
+        kind: &str,
+        env: Option<String>,
+        session: &str,
+        ends_itself: bool,
+        runner: F,
+    ) -> Result<String, ApiError>
+    where
+        F: FnOnce(HostJobContext) -> Result<Judged, ApiError> + Send + 'static,
+    {
+        self.spawn_host_job_on(kind, env, session, ends_itself, runner, start_thread)
+    }
+
+    /// [`spawn_host_job`](Self::spawn_host_job) with the way its thread is
+    /// started handed in, so that a test can make the start fail.
+    fn spawn_host_job_on<F>(
+        self: &Arc<Self>,
+        kind: &str,
+        env: Option<String>,
+        session: &str,
+        ends_itself: bool,
+        runner: F,
+        start: StartThread,
+    ) -> Result<String, ApiError>
+    where
+        F: FnOnce(HostJobContext) -> Result<Judged, ApiError> + Send + 'static,
+    {
         let job = self.new_id()?;
         let record = JobRecord {
             job: job.clone(),
@@ -322,10 +412,16 @@ impl JobManager {
         self.cancels
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(job.clone(), Arc::clone(&cancel_flag));
-        std::thread::Builder::new()
-            .name(format!("sysemble-job-{job}"))
-            .spawn(move || {
+            .insert(
+                job.clone(),
+                CancelHandle {
+                    flag: Arc::clone(&cancel_flag),
+                    ends_itself,
+                },
+            );
+        let started = start(
+            format!("sysemble-job-{job}"),
+            Box::new(move || {
                 manager.update(&thread_job, |record| {
                     record.state = "running".to_string();
                     record.started_at = Some(now_timestamp());
@@ -344,14 +440,29 @@ impl JobManager {
                     cancelled: Arc::clone(&cancel_flag),
                 };
                 let result = runner(context);
-                // A cancel may already have ended the job; `finish` then
-                // leaves the record as the cancel wrote it.
+                // A cancel (of a job that does not end itself) or an
+                // interruption may already have ended the job; `finish` then
+                // leaves the record as that wrote it.
                 match result {
-                    Ok(value) => manager.finish(&thread_job, |record| {
+                    // Asked to stop, and it did: cancelled now, keeping what
+                    // it handed back. One that went on to its end regardless
+                    // is recorded as it ended.
+                    Ok(judged) if judged.stopped_on_request => {
+                        manager.finish(&thread_job, |record| {
+                            record.state = "cancelled".to_string();
+                            record.finished_at = Some(now_timestamp());
+                            record.result = Some(judged.result);
+                            record.error = Some(ErrorBody::new(
+                                ErrorCode::SysembleCancelled,
+                                "job cancelled by user",
+                            ));
+                        })
+                    }
+                    Ok(judged) => manager.finish(&thread_job, |record| {
                         record.state = "succeeded".to_string();
                         record.finished_at = Some(now_timestamp());
-                        record.result = Some(value);
-                        record.exit_code = Some(0);
+                        record.result = Some(judged.result);
+                        record.exit_code = Some(judged.exit_code);
                     }),
                     Err(error) => manager.finish(&thread_job, |record| {
                         record.state = "failed".to_string();
@@ -366,8 +477,27 @@ impl JobManager {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .remove(&thread_job);
-            })
-            .map_err(|error| ApiError::internal(error.to_string()))?;
+            }),
+        );
+        if let Err(error) = started {
+            // Nobody was told this job's id and no thread will ever end it:
+            // close it here, or it would stay `queued` for good.
+            let message = format!("the job could not be started: {error}");
+            self.cancels
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&job);
+            self.logs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&job);
+            self.finish(&job, |record| {
+                record.state = "failed".to_string();
+                record.finished_at = Some(now_timestamp());
+                record.error = Some(ErrorBody::new(ErrorCode::SysembleInternal, message.clone()));
+            });
+            return Err(ApiError::internal(message));
+        }
         Ok(job)
     }
 
@@ -677,15 +807,24 @@ impl JobManager {
                 .cancel_unit(&access, record.unit.as_deref().unwrap_or(""))
                 .map_err(|error| ApiError::internal(error.to_string()))?;
         }
-        let guest = record.guest;
-        if !guest {
-            if let Some(flag) = self
+        if !record.guest {
+            let handle = self
                 .cancels
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .get(job)
-            {
-                flag.store(true, Ordering::SeqCst);
+                .cloned();
+            if let Some(handle) = handle {
+                handle.flag.store(true, Ordering::SeqCst);
+                if handle.ends_itself {
+                    // The job writes its own end, with its result, once its
+                    // function has returned; until then it is still running
+                    // and whoever waits for it goes on waiting.
+                    return Ok(JobCancelResult {
+                        job: record.job.clone(),
+                        state: record.state(),
+                    });
+                }
             }
         }
         self.finish(job, |record| {
@@ -894,6 +1033,16 @@ impl JobManager {
             .cloned()
             .collect();
         for record in jobs {
+            // A host job is told to stop as well; what it hands back after
+            // this is dropped, the record being closed already.
+            if let Some(handle) = self
+                .cancels
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&record.job)
+            {
+                handle.flag.store(true, Ordering::SeqCst);
+            }
             self.finish(&record.job, |record| {
                 record.state = "interrupted".to_string();
                 record.finished_at = Some(now_timestamp());
@@ -980,4 +1129,130 @@ impl JobManager {
 /// Test/status helper: the persisted job directory.
 pub fn job_dir(home: &Path, job: &str) -> PathBuf {
     home.join("jobs").join(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::local::LocalExecutor;
+    use crate::supervisor::{AwakeState, SleepAssertion, SleepGuard};
+
+    struct Held;
+    impl SleepAssertion for Held {}
+    struct NoSleepGuard;
+    impl SleepGuard for NoSleepGuard {
+        fn acquire(&self) -> Result<Box<dyn SleepAssertion>, String> {
+            Ok(Box::new(Held))
+        }
+    }
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("sysemble-jobs-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn manager(dir: &TempDir) -> Arc<JobManager> {
+        JobManager::new(
+            dir.0.join("jobs"),
+            Arc::new(LocalExecutor::new()),
+            Arc::new(AwakeState::new(Box::new(NoSleepGuard))),
+        )
+        .unwrap()
+    }
+
+    /// Stands in for `start_thread`, the one call that asks the system for
+    /// a thread. What the tests below see is everything `spawn_host_job_on`
+    /// does around that call; that the system can refuse a thread at all is
+    /// taken on trust.
+    fn no_thread(_: String, _: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
+        Err(std::io::Error::other("no more threads"))
+    }
+
+    fn judged() -> Result<Judged, ApiError> {
+        Ok(Judged {
+            result: Value::Null,
+            exit_code: 0,
+            stopped_on_request: false,
+        })
+    }
+
+    #[test]
+    fn a_job_whose_thread_cannot_be_started_is_closed_not_left_queued() {
+        let dir = TempDir::new("no-thread");
+        let jobs = manager(&dir);
+        for ends_itself in [false, true] {
+            let error = jobs
+                .spawn_host_job_on(
+                    "check.run",
+                    Some("dev".to_string()),
+                    "s",
+                    ends_itself,
+                    |_| judged(),
+                    no_thread,
+                )
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::SysembleInternal);
+            assert!(
+                error.message.contains("no more threads"),
+                "{}",
+                error.message
+            );
+        }
+
+        // Nothing is left that waits for a thread that will never come.
+        let listed = jobs.list(None);
+        assert_eq!(listed.jobs.len(), 2);
+        for job in &listed.jobs {
+            assert_eq!(
+                job.state,
+                sysemble_api::methods::JobState::Failed,
+                "{}",
+                job.job
+            );
+        }
+        let records = jobs.records();
+        for record in records.values() {
+            assert!(record.terminal());
+            assert!(record.finished_at.is_some());
+            assert_eq!(record.exit_code, None);
+            let error = record.error.as_ref().unwrap();
+            assert!(error.message.contains("could not be started"));
+            // And on disk the same, for a runtime that starts later.
+            let text =
+                fs::read_to_string(dir.0.join("jobs").join(&record.job).join("job.json")).unwrap();
+            assert!(text.contains("\"failed\""), "{text}");
+        }
+        drop(records);
+        assert!(jobs.cancels.lock().unwrap().is_empty());
+        assert!(jobs.logs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_job_whose_thread_starts_still_runs_to_its_end() {
+        let dir = TempDir::new("thread");
+        let jobs = manager(&dir);
+        let job = jobs
+            .spawn_host_job_on("check.run", None, "s", true, |_| judged(), start_thread)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = jobs.records().get(&job).map(|record| record.state.clone());
+            if state.as_deref() == Some("succeeded") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "still {state:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }

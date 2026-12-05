@@ -20,6 +20,8 @@ mod launch;
 #[cfg(target_os = "linux")]
 mod lock;
 #[cfg(target_os = "linux")]
+mod probe;
+#[cfg(target_os = "linux")]
 mod qmp;
 #[cfg(target_os = "linux")]
 mod reach;
@@ -68,6 +70,7 @@ usage:
   sysemble-guest target save --state-dir <DIR> --instance <ID> [--timeout-s <N>]
   sysemble-guest target load --state-dir <DIR> --instance <ID> --id <t<N>> [--timeout-s <N>]
   sysemble-guest target diff --state-dir <DIR> --instance <ID> --from <t<N>> [--to <t<N>>] --out <FILE> [--timeout-s <N>]
+  sysemble-guest target probe --work-root <DIR> --file <RELATIVE-PATH> [--file <RELATIVE-PATH> ...]
 
 Every subcommand prints exactly one JSON object on success or failure.
 See docs/design/0008-target-driver.md section 4 for the fields and exit codes.",

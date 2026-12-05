@@ -82,6 +82,10 @@ pub enum Action {
         out: PathBuf,
         timeout_s: u64,
     },
+    Probe {
+        work_root: PathBuf,
+        files: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,6 +159,8 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
     let mut to: Option<PathBuf> = None;
     let mut path: Option<PathBuf> = None;
     let mut id: Option<PathBuf> = None;
+    let mut work_root: Option<PathBuf> = None;
+    let mut files: Vec<String> = Vec::new();
     let mut saw_launch = false;
     let mut seen: Vec<&'static str> = Vec::new();
 
@@ -265,6 +271,18 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
                 seen.push("--id");
                 id = Some(path_value(value("--id")?, "--id")?);
             }
+            "--work-root" => {
+                seen.push("--work-root");
+                work_root = Some(path_value(value("--work-root")?, "--work-root")?);
+            }
+            "--file" => {
+                seen.push("--file");
+                let raw = value("--file")?;
+                let text = raw
+                    .to_str()
+                    .ok_or_else(|| Failure::usage("--file must be valid UTF-8"))?;
+                files.push(text.to_string());
+            }
             "--out" => {
                 seen.push("--out");
                 out = Some(path_value(value("--out")?, "--out")?);
@@ -288,8 +306,17 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
         }
     }
 
-    let state_dir = state_dir.ok_or_else(|| Failure::usage("--state-dir is required"))?;
-    let instance = instance.ok_or_else(|| Failure::usage("--instance is required"))?;
+    let probe = subcommand == "probe";
+    let state_dir = if probe {
+        state_dir.unwrap_or_default()
+    } else {
+        state_dir.ok_or_else(|| Failure::usage("--state-dir is required"))?
+    };
+    let instance = if probe {
+        instance.unwrap_or_default()
+    } else {
+        instance.ok_or_else(|| Failure::usage("--instance is required"))?
+    };
     let action = match subcommand.as_str() {
         "up" => {
             if saw_launch == resume {
@@ -396,6 +423,11 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
                 to,
                 max_bytes: max_bytes_for_get(max_bytes),
             }
+        }
+        "probe" => {
+            check_options(&seen, &["--work-root", "--file"], "probe")?;
+            let work_root = work_root.ok_or_else(|| Failure::usage("--work-root is required"))?;
+            Action::Probe { work_root, files }
         }
         "save" => {
             check_options(&seen, &["--timeout-s"], "save")?;

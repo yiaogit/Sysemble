@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::driver::{
     DownReport, DriverError, DriverErrorKind, ExecReport, Frame, Loaded, Login, LoginSecret, Moved,
-    Saved, SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport,
+    Probed, Saved, SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport,
     DIFF_REPORT_MAX, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS, OUTPUT_MAX, SAVE_TIME_LIMIT,
     SERIAL_READ_MAX, SERIAL_WRITE_MAX,
 };
@@ -37,6 +37,10 @@ pub const GUEST_EXCHANGE_DIR: &str = "/run/sysemble/target";
 /// tool has its own, shorter limits (20 s to start, 10 s to stop, a few
 /// seconds for a lock); these only bound a tool that does not come back.
 const START_TIMEOUT: Duration = Duration::from_secs(45);
+/// Where a workspace keeps the directory it shares with the host.
+const WORK_ROOT: &str = "/work";
+/// `probe` looks at a few dozen paths; it has no reason to take long.
+const PROBE_WAIT: Duration = Duration::from_secs(20);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -104,9 +108,19 @@ impl GuestDriver {
             instance.as_str().to_string(),
         ];
         args.extend_from_slice(extra);
+        self.run_tool(subcommand, &args, timeout)
+    }
+
+    /// Run the tool with exactly `args` and read its one line of answer.
+    fn run_tool(
+        &self,
+        subcommand: &str,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<Value, DriverError> {
         let output = self
             .runner
-            .run(&args, timeout)
+            .run(args, timeout)
             .map_err(|error| match error {
                 ExecError::Timeout => DriverError::new(
                     DriverErrorKind::Timeout,
@@ -454,6 +468,19 @@ impl TargetDriver for GuestDriver {
             timeout + Duration::from_secs(30),
         )?;
         wire::moved(value)
+    }
+
+    fn probe(&self, files: &[String]) -> Result<Vec<Probed>, DriverError> {
+        let mut args = vec![
+            "probe".to_string(),
+            "--work-root".to_string(),
+            WORK_ROOT.to_string(),
+        ];
+        for file in files {
+            args.push("--file".to_string());
+            args.push(file.clone());
+        }
+        wire::probed(self.run_tool("probe", &args, PROBE_WAIT)?, files)
     }
 
     fn save(&self, instance: &Instance) -> Result<Saved, DriverError> {

@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use super::driver::{
     DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Loaded,
-    Moved, PresentStatus, Saved, SavedFile, StatusReport, UpReport, Was, COPY_MAX, DIFF_REPORT_MAX,
-    OUTPUT_MAX, SAVE_FILES_MAX, SERIAL_READ_MAX,
+    Moved, PresentStatus, Probed, ProbedKind, Saved, SavedFile, StatusReport, UpReport, Was,
+    COPY_MAX, DIFF_REPORT_MAX, OUTPUT_MAX, SAVE_FILES_MAX, SERIAL_READ_MAX,
 };
 use super::launch::HOST_SSH_PORT;
 
@@ -1098,6 +1098,62 @@ fn is_save_file_name(name: &str) -> bool {
 /// A name a compared disk may have.
 fn is_disk_name(name: &str) -> bool {
     name == "main" || is_numbered(name, "disk-", "")
+}
+
+/// The answer of `probe`: one entry for each path asked about, in the order
+/// asked.
+pub fn probed(value: Value, asked: &[String]) -> Result<Vec<Probed>, DriverError> {
+    #[derive(Deserialize)]
+    struct WireFile {
+        path: String,
+        kind: String,
+        #[serde(default)]
+        bytes: Option<u64>,
+        #[serde(default)]
+        readable: Option<bool>,
+    }
+    #[derive(Deserialize)]
+    struct WireProbed {
+        files: Vec<WireFile>,
+    }
+    let wire: WireProbed = shaped(value, "probe")?;
+    if wire.files.len() != asked.len() {
+        return Err(DriverError::malformed(
+            "`probe` answered for a different number of paths than it was asked about",
+        ));
+    }
+    wire.files
+        .into_iter()
+        .zip(asked)
+        .map(|(file, asked)| {
+            if &file.path != asked {
+                return Err(DriverError::malformed(
+                    "`probe` answered about a path it was not asked about",
+                ));
+            }
+            let kind = match file.kind.as_str() {
+                "file" => ProbedKind::File,
+                "dir" => ProbedKind::Dir,
+                "missing" => ProbedKind::Missing,
+                "other" => ProbedKind::Other,
+                _ => return Err(DriverError::malformed("`probe` named a kind there is not")),
+            };
+            let (bytes, readable) =
+                match (kind, file.bytes, file.readable) {
+                    (ProbedKind::File, Some(bytes), Some(readable)) => (bytes, readable),
+                    (ProbedKind::File, _, _) => return Err(DriverError::malformed(
+                        "`probe` named a file without its length or without whether it can be read",
+                    )),
+                    _ => (0, false),
+                };
+            Ok(Probed {
+                path: file.path,
+                kind,
+                bytes,
+                readable,
+            })
+        })
+        .collect()
 }
 
 /// The answer of `save`.

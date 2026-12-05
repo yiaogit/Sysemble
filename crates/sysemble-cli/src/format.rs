@@ -77,6 +77,7 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "target.checkpoint" => vec![text(data, "checkpoint")],
         "target.restore" => target_restore(data),
         "target.diff" => kv(&[("job", text(data, "job"))]),
+        "check.run" => kv(&[("job", text(data, "job"))]),
         "target.ui" => target_ui(data),
         "target.wait" => target_wait(data),
         "target.input" => target_input(data),
@@ -465,6 +466,231 @@ fn target_copy(data: &Value) -> Vec<String> {
         "copied {} bytes, sha256 {short}",
         number(data, "bytes")
     )]
+}
+
+const CHECK_SUMMARY_WIDTH: usize = 40;
+const CHECK_RESULT_WIDTH: usize = 16;
+const CHECK_DETAIL_WIDTH: usize = 80;
+
+fn check_clean(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+fn check_truncate(value: &str, width: usize) -> String {
+    let value = check_clean(value);
+    if value.chars().count() <= width {
+        return value;
+    }
+    let mut short: String = value.chars().take(width.saturating_sub(1)).collect();
+    short.push('…');
+    short
+}
+
+fn check_quote(value: &str) -> String {
+    format!("\"{}\"", check_clean(value))
+}
+
+fn check_step_summary(kind: &str, params: &Value) -> String {
+    match kind {
+        "boot" => "boot".to_string(),
+        "wait" => {
+            if let Some(stage) = params.get("stage").and_then(Value::as_str) {
+                format!("wait stage={}", check_clean(stage))
+            } else if let Some(serial) = params.get("serial").and_then(Value::as_str) {
+                format!("wait serial={}", check_quote(serial))
+            } else if let Some(text) = params.get("text").and_then(Value::as_str) {
+                format!("wait text={}", check_quote(text))
+            } else {
+                "wait".to_string()
+            }
+        }
+        "input" => {
+            let mut summary = if let Some(text) = params.get("type").and_then(Value::as_str) {
+                format!("input type={}", check_quote(text))
+            } else if let Some(keys) = params.get("key") {
+                let names = match keys {
+                    Value::String(name) => vec![name.clone()],
+                    Value::Array(items) => items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                format!("input key={}", check_clean(&names.join(",")))
+            } else {
+                "input".to_string()
+            };
+            if params.get("to").and_then(Value::as_str) == Some("serial") {
+                summary.push_str(" to=serial");
+            }
+            summary
+        }
+        "copy" => {
+            if let (Some(src), Some(to)) = (
+                params.get("src").and_then(Value::as_str),
+                params.get("to").and_then(Value::as_str),
+            ) {
+                format!("copy {} -> {}", check_clean(src), check_clean(to))
+            } else if let (Some(from), Some(dst)) = (
+                params.get("from").and_then(Value::as_str),
+                params.get("dst").and_then(Value::as_str),
+            ) {
+                format!("copy {} <- {}", check_clean(from), check_clean(dst))
+            } else {
+                "copy".to_string()
+            }
+        }
+        "fault" => {
+            let mut summary = "fault power_cut".to_string();
+            if let Some(power_cut) = params.get("power_cut") {
+                if let Some(after) = power_cut.get("after_s").and_then(Value::as_u64) {
+                    summary.push_str(&format!(" after_s={after}"));
+                } else if let Some(serial) = power_cut.get("when_serial").and_then(Value::as_str) {
+                    summary.push_str(&format!(" when_serial={}", check_quote(serial)));
+                }
+            }
+            summary
+        }
+        "assert" => {
+            if let Some(serial) = params.get("serial").and_then(Value::as_str) {
+                format!("assert serial {}", check_quote(serial))
+            } else if let Some(text) = params.get("text").and_then(Value::as_str) {
+                format!("assert text {}", check_quote(text))
+            } else if let Some(stage) = params.get("stage").and_then(Value::as_str) {
+                format!("assert stage {}", check_clean(stage))
+            } else if let Some(command) = params.get("exec").and_then(Value::as_str) {
+                format!("assert exec {}", check_quote(command))
+            } else if let Some(file) = params.get("file_sha256") {
+                format!(
+                    "assert file_sha256 {}",
+                    check_clean(file.get("path").and_then(Value::as_str).unwrap_or(""))
+                )
+            } else {
+                "assert".to_string()
+            }
+        }
+        other => check_clean(other),
+    }
+}
+
+fn check_step_result(step: &Value) -> String {
+    match step.get("verdict").and_then(Value::as_str).unwrap_or("") {
+        "inconclusive" => step
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("inconclusive")
+            .replace('_', " "),
+        verdict => check_clean(verdict),
+    }
+}
+
+fn check_step_line(step: &Value) -> String {
+    let index = step.get("index").and_then(Value::as_u64).unwrap_or(0);
+    let kind = step.get("kind").and_then(Value::as_str).unwrap_or("");
+    let params = step.get("params").unwrap_or(&Value::Null);
+    let summary = check_truncate(&check_step_summary(kind, params), CHECK_SUMMARY_WIDTH);
+    let result = check_step_result(step);
+    let mut line =
+        format!("{index:>4} {summary:<CHECK_SUMMARY_WIDTH$} {result:<CHECK_RESULT_WIDTH$}");
+    if result != "not run" {
+        if let Some(detail) = step.get("detail").and_then(Value::as_str) {
+            let first = detail.lines().next().unwrap_or("");
+            if !first.is_empty() {
+                line.push(' ');
+                line.push_str(&check_truncate(first, CHECK_DETAIL_WIDTH));
+            }
+        }
+    }
+    line.trim_end().to_string()
+}
+
+fn check_run_title(run: &Value) -> String {
+    let number = run.get("run").and_then(Value::as_u64).unwrap_or(0);
+    let verdict = run.get("verdict").and_then(Value::as_str).unwrap_or("");
+    let mut title = format!("run {number}: {verdict}");
+    if verdict == "inconclusive" {
+        if let Some(reason) = run.get("reason").and_then(Value::as_str) {
+            title.push_str(&format!(" ({reason})"));
+        }
+    }
+    title
+}
+
+/// Whether a job's result is that of a check: `job.wait` hands back the
+/// result without saying what kind of job produced it.
+pub(crate) fn is_check_result(result: &Value) -> bool {
+    result.get("protection").is_some_and(Value::is_string)
+        && result.get("verdict").is_some_and(Value::is_string)
+        && result.get("tally").is_some_and(Value::is_object)
+        && result.get("runs").is_some_and(Value::is_array)
+}
+
+pub(crate) fn check_result_lines(result: &Value) -> Vec<String> {
+    let protection = match result.get("protection").and_then(Value::as_str) {
+        Some("self_test") => "self-test".to_string(),
+        Some(other) => other.to_string(),
+        None => "-".to_string(),
+    };
+    let tally = result.get("tally").unwrap_or(&Value::Null);
+    let pass = tally.get("pass").and_then(Value::as_u64).unwrap_or(0);
+    let fail = tally.get("fail").and_then(Value::as_u64).unwrap_or(0);
+    let inconclusive = tally
+        .get("inconclusive")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total = pass + fail + inconclusive;
+    let verdict = result.get("verdict").and_then(Value::as_str).unwrap_or("");
+    let mut first = format!("check: {verdict}");
+    if verdict == "inconclusive" {
+        if let Some(reason) = result.get("reason").and_then(Value::as_str) {
+            first.push_str(&format!(" ({reason})"));
+        }
+    }
+    first.push_str(&format!(
+        "  ({protection}; {total} run{}: {pass} pass, {fail} fail, {inconclusive} inconclusive)",
+        if total == 1 { "" } else { "s" }
+    ));
+    let mut lines = vec![first];
+    let empty = Vec::new();
+    let runs = result
+        .get("runs")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    let expand_all = runs.len() <= 5;
+    for run in runs {
+        let verdict = run.get("verdict").and_then(Value::as_str).unwrap_or("");
+        lines.push(check_run_title(run));
+        if expand_all || verdict != "pass" {
+            for step in run.get("steps").and_then(Value::as_array).unwrap_or(&empty) {
+                lines.push(check_step_line(step));
+            }
+        }
+    }
+    lines.push("limitations:".to_string());
+    let limits = result
+        .get("limitations")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    if limits.is_empty() {
+        lines.push("  (none)".to_string());
+    } else {
+        for limit in limits {
+            if let Some(limit) = limit.as_str() {
+                lines.push(format!("  {}", check_clean(limit)));
+            }
+        }
+    }
+    lines
 }
 
 fn target_restore(data: &Value) -> Vec<String> {
@@ -1932,5 +2158,208 @@ mod tests {
             "{:?}",
             lines.last()
         );
+    }
+
+    fn check_step(
+        index: u64,
+        kind: &str,
+        verdict: &str,
+        params: Value,
+        reason: Option<&str>,
+        detail: Option<&str>,
+    ) -> Value {
+        json!({
+            "index": index,
+            "kind": kind,
+            "params": params,
+            "verdict": verdict,
+            "reason": reason,
+            "detail": detail
+        })
+    }
+
+    fn check_result(verdict: &str, reason: Option<&str>, runs: Vec<Value>) -> Value {
+        let mut tally = json!({"pass": 0, "fail": 0, "inconclusive": 0});
+        for run in &runs {
+            match run["verdict"].as_str().unwrap_or("") {
+                "pass" => tally["pass"] = json!(tally["pass"].as_u64().unwrap() + 1),
+                "fail" => tally["fail"] = json!(tally["fail"].as_u64().unwrap() + 1),
+                _ => tally["inconclusive"] = json!(tally["inconclusive"].as_u64().unwrap() + 1),
+            }
+        }
+        json!({
+            "protection": "self_test",
+            "verdict": verdict,
+            "reason": reason,
+            "tally": tally,
+            "runs": runs,
+            "evidence": null,
+            "limitations": []
+        })
+    }
+
+    #[test]
+    fn check_result_renders_pass_and_limitations() {
+        let result = check_result(
+            "pass",
+            None,
+            vec![json!({
+                "run": 1, "verdict": "pass", "reason": null,
+                "steps": [check_step(1, "boot", "pass", json!({}), None, None)]
+            })],
+        );
+        let lines = check_result_lines(&result);
+        assert_eq!(
+            lines[0],
+            "check: pass  (self-test; 1 run: 1 pass, 0 fail, 0 inconclusive)"
+        );
+        assert!(lines.contains(&"run 1: pass".to_string()));
+        assert!(lines
+            .iter()
+            .any(|line| line.contains("boot") && line.contains("pass")));
+        assert_eq!(lines.last().unwrap(), "  (none)");
+    }
+
+    #[test]
+    fn check_result_renders_fail_and_not_run_without_detail() {
+        let result = check_result(
+            "fail",
+            None,
+            vec![json!({
+                "run": 1, "verdict": "fail", "reason": null,
+                "steps": [
+                    check_step(1, "assert", "fail", json!({"exec": "false"}),
+                               None, Some("exit 1")),
+                    check_step(2, "boot", "inconclusive", json!({}),
+                               Some("not_run"), Some("must not be shown"))
+                ]
+            })],
+        );
+        let lines = check_result_lines(&result);
+        assert_eq!(
+            lines[0],
+            "check: fail  (self-test; 1 run: 0 pass, 1 fail, 0 inconclusive)"
+        );
+        assert!(lines.iter().any(|line| line.contains("not run")));
+        assert!(!lines.iter().any(|line| line.contains("must not be shown")));
+    }
+
+    #[test]
+    fn check_result_marks_inconclusive_reason_and_step() {
+        let result = check_result(
+            "inconclusive",
+            Some("no_access"),
+            vec![json!({
+                "run": 1, "verdict": "inconclusive", "reason": "no_access",
+                "steps": [check_step(1, "assert", "inconclusive",
+                                     json!({"serial": "x"}), Some("no_access"), None)]
+            })],
+        );
+        let lines = check_result_lines(&result);
+        assert_eq!(
+            lines[0],
+            "check: inconclusive (no_access)  (self-test; 1 run: 0 pass, 0 fail, 1 inconclusive)"
+        );
+        assert!(lines.contains(&"run 1: inconclusive (no_access)".to_string()));
+        assert!(lines.iter().any(|line| line.contains("no access")));
+    }
+
+    #[test]
+    fn check_result_repeats_six_only_expand_non_pass() {
+        let mut runs = Vec::new();
+        for number in 1..=5 {
+            runs.push(json!({
+                "run": number, "verdict": "pass", "reason": null,
+                "steps": [check_step(1, "boot", "pass", json!({}), None, None)]
+            }));
+        }
+        runs.push(json!({
+            "run": 6, "verdict": "fail", "reason": null,
+            "steps": [check_step(1, "assert", "fail", json!({"exec": "false"}),
+                                  None, Some("exit 1"))]
+        }));
+        let result = check_result("fail", None, runs);
+        let lines = check_result_lines(&result);
+        for number in 1..=5 {
+            assert!(lines.contains(&format!("run {number}: pass")));
+        }
+        assert!(lines.contains(&"run 6: fail".to_string()));
+        assert_eq!(lines.iter().filter(|line| line.contains("boot")).count(), 0);
+        assert_eq!(
+            lines.iter().filter(|line| line.contains("assert")).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn check_step_summaries_cover_the_step_shapes() {
+        for (kind, params, expected) in [
+            ("boot", json!({}), "boot"),
+            ("wait", json!({"stage": "login"}), "wait stage=login"),
+            (
+                "wait",
+                json!({"serial": "login:"}),
+                "wait serial=\"login:\"",
+            ),
+            ("wait", json!({"text": "ready"}), "wait text=\"ready\""),
+            ("input", json!({"type": "hello"}), "input type=\"hello\""),
+            (
+                "input",
+                json!({"key": ["enter", "esc"]}),
+                "input key=enter,esc",
+            ),
+            (
+                "input",
+                json!({"type": "hello", "to": "serial"}),
+                "input type=\"hello\" to=serial",
+            ),
+            ("copy", json!({"src": "a", "to": "/b"}), "copy a -> /b"),
+            ("copy", json!({"from": "/b", "dst": "a"}), "copy /b <- a"),
+            (
+                "fault",
+                json!({"power_cut": {"after_s": 5}}),
+                "fault power_cut after_s=5",
+            ),
+            (
+                "fault",
+                json!({"power_cut": {"when_serial": "bye"}}),
+                "fault power_cut when_serial=\"bye\"",
+            ),
+            ("assert", json!({"serial": "ok"}), "assert serial \"ok\""),
+            ("assert", json!({"text": "ok"}), "assert text \"ok\""),
+            ("assert", json!({"stage": "login"}), "assert stage login"),
+            ("assert", json!({"exec": "true"}), "assert exec \"true\""),
+            (
+                "assert",
+                json!({"file_sha256": {"path": "/etc/hosts"}}),
+                "assert file_sha256 /etc/hosts",
+            ),
+        ] {
+            assert_eq!(check_step_summary(kind, &params), expected);
+        }
+    }
+
+    #[test]
+    fn check_summary_and_detail_truncate_and_clean_controls() {
+        let long = "x".repeat(100);
+        let step = check_step(
+            1,
+            "assert",
+            "fail",
+            json!({"exec": format!("bad\nline\t{}{}", long, '\u{1b}')}),
+            None,
+            Some(&format!("first\nsecond\t{}{}", long, '\u{1b}')),
+        );
+        let line = check_step_line(&step);
+        assert!(!line.contains('\n'));
+        assert!(!line.contains('\t'));
+        assert!(!line.contains('\u{1b}'));
+        assert!(line.contains('…'));
+        let summary = check_truncate(&long, 40);
+        assert_eq!(summary.chars().count(), 40);
+        assert!(summary.ends_with('…'));
+        let detail = check_truncate(&format!("{long}\tmore"), 80);
+        assert_eq!(detail.chars().count(), 80);
+        assert!(detail.ends_with('…'));
     }
 }

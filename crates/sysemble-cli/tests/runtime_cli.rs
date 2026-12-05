@@ -4083,3 +4083,349 @@ fn target_saves_errors_keep_their_codes() {
     // The registry's pattern rejects this before the socket.
     assert_eq!(server.request_count(), 0);
 }
+
+// ---------------------------------------------------------------------------
+// M2-4: check run human output
+// ---------------------------------------------------------------------------
+
+fn check_step_json(
+    index: u64,
+    kind: &str,
+    params: Value,
+    verdict: &str,
+    reason: Option<&str>,
+    detail: Option<&str>,
+) -> Value {
+    json!({
+        "index": index,
+        "kind": kind,
+        "params": params,
+        "verdict": verdict,
+        "reason": reason,
+        "detail": detail
+    })
+}
+
+fn check_result_json(
+    verdict: &str,
+    reason: Option<&str>,
+    pass: u64,
+    fail: u64,
+    inconclusive: u64,
+    runs: Vec<Value>,
+) -> Value {
+    json!({
+        "protection": "self_test",
+        "verdict": verdict,
+        "reason": reason,
+        "tally": {"pass": pass, "fail": fail, "inconclusive": inconclusive},
+        "runs": runs,
+        "evidence": null,
+        "limitations": []
+    })
+}
+
+fn check_wait_server(
+    home: &Path,
+    result: Value,
+    state: &'static str,
+    exit_code: Option<i64>,
+    error: Option<Value>,
+) -> common::FakeServer {
+    common::FakeServer::start(home, move |index, request, stream| {
+        let id = request_id(request).to_string();
+        if index == 0 {
+            send_frame(stream, &result_frame(&id, &json!({"job": "jcheck"})));
+        } else {
+            let mut frame = json!({
+                "job": "jcheck",
+                "state": state,
+                "result": result
+            });
+            if let Some(code) = exit_code {
+                frame["exit_code"] = json!(code);
+            }
+            if let Some(error) = &error {
+                frame["error"] = error.clone();
+            }
+            send_frame(stream, &result_frame(&id, &frame));
+        }
+    })
+}
+
+#[test]
+fn check_run_wait_renders_a_passing_result() {
+    let home = TempHome::new("check-run-pass");
+    let result = check_result_json(
+        "pass",
+        None,
+        1,
+        0,
+        0,
+        vec![json!({
+            "run": 1, "verdict": "pass", "reason": null,
+            "steps": [check_step_json(1, "boot", json!({}), "pass", None, None)]
+        })],
+    );
+    let server = check_wait_server(home.path(), result, "succeeded", Some(0), None);
+    let output = run(
+        home.path(),
+        &["check", "run", "dev", "--file", "check.yaml", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.starts_with("check: pass  (self-test; 1 run: 1 pass, 0 fail, 0 inconclusive)\n"),
+        "{text}"
+    );
+    assert!(text.contains("run 1: pass"), "{text}");
+    assert!(text.contains("boot"), "{text}");
+    assert!(text.contains("  (none)"), "{text}");
+    let requests = server.requests();
+    assert_eq!(requests[0]["method"], "check.run");
+    assert_eq!(
+        requests[0]["params"],
+        json!({"env": "dev", "file": "check.yaml"})
+    );
+}
+
+#[test]
+fn check_run_wait_fail_and_inconclusive_exit_codes() {
+    let home = TempHome::new("check-run-verdicts");
+    let fail_result = check_result_json(
+        "fail",
+        None,
+        0,
+        1,
+        0,
+        vec![json!({
+            "run": 1, "verdict": "fail", "reason": null,
+            "steps": [
+                check_step_json(1, "assert", json!({"exec": "false"}), "fail", None, Some("exit 1, expected 0")),
+                check_step_json(2, "boot", json!({}), "inconclusive", Some("not_run"), Some("hidden"))
+            ]
+        })],
+    );
+    let _server = check_wait_server(home.path(), fail_result, "succeeded", Some(1), None);
+    let output = run(
+        home.path(),
+        &["check", "run", "dev", "--file", "check.yaml", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 1, "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("check: fail"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(stdout(&output).contains("not run"), "{}", stdout(&output));
+    assert!(!stdout(&output).contains("hidden"), "{}", stdout(&output));
+    drop(_server);
+
+    let inconclusive_result = check_result_json(
+        "inconclusive",
+        Some("no_access"),
+        0,
+        0,
+        1,
+        vec![json!({
+            "run": 1, "verdict": "inconclusive", "reason": "no_access",
+            "steps": [check_step_json(1, "assert", json!({"serial": "x"}),
+                                      "inconclusive", Some("no_access"), None)]
+        })],
+    );
+    let _server = check_wait_server(home.path(), inconclusive_result, "succeeded", Some(2), None);
+    let output = run(
+        home.path(),
+        &["check", "run", "dev", "--file", "check.yaml", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 2, "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.starts_with("check: inconclusive (no_access)  "),
+        "{text}"
+    );
+    assert!(text.contains("no access"), "{text}");
+}
+
+#[test]
+fn check_run_cancelled_prints_result_then_error() {
+    let home = TempHome::new("check-run-cancelled");
+    let result = check_result_json(
+        "inconclusive",
+        Some("cancelled"),
+        0,
+        0,
+        1,
+        vec![json!({
+            "run": 1, "verdict": "inconclusive", "reason": "cancelled",
+            "steps": [check_step_json(1, "boot", json!({}), "inconclusive",
+                                      Some("cancelled"), None)]
+        })],
+    );
+    let error = json!({
+        "code": "SYSEMBLE_CANCELLED",
+        "message": "the check was cancelled",
+        "retryable": false,
+        "next": null
+    });
+    let _server = check_wait_server(home.path(), result, "cancelled", None, Some(error));
+    let output = run(
+        home.path(),
+        &["check", "run", "dev", "--file", "check.yaml", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 77, "{}", stderr(&output));
+    assert!(
+        stdout(&output).starts_with("check: inconclusive (cancelled)"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        stderr(&output).contains("SYSEMBLE_CANCELLED"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_cancelled_check_hands_its_result_over_in_json_too_and_to_job_wait() {
+    let result = || {
+        check_result_json(
+            "inconclusive",
+            Some("cancelled"),
+            0,
+            0,
+            1,
+            vec![json!({
+                "run": 1, "verdict": "inconclusive", "reason": "cancelled",
+                "steps": [check_step_json(1, "boot", json!({}), "inconclusive",
+                                          Some("cancelled"), None)]
+            })],
+        )
+    };
+    let error = || {
+        json!({
+            "code": "SYSEMBLE_CANCELLED",
+            "message": "job cancelled by user",
+            "retryable": false,
+            "next": null
+        })
+    };
+
+    // `check run --wait --json`: one envelope, a failure, with the record.
+    let home = TempHome::new("check-run-cancelled-json");
+    let _server = check_wait_server(home.path(), result(), "cancelled", None, Some(error()));
+    let output = run(
+        home.path(),
+        &[
+            "check",
+            "run",
+            "dev",
+            "--file",
+            "check.yaml",
+            "--wait",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 77, "{}", stderr(&output));
+    let text = stdout(&output);
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let envelope: Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["error"]["code"], "SYSEMBLE_CANCELLED");
+    assert_eq!(envelope["job"], "jcheck");
+    assert_eq!(envelope["data"]["state"], "cancelled");
+    assert_eq!(envelope["data"]["result"]["verdict"], "inconclusive");
+    assert_eq!(
+        envelope["data"]["result"]["runs"][0]["steps"][0]["reason"],
+        "cancelled"
+    );
+
+    // `job wait` on that job, with and without `--json`.
+    let record = move || {
+        // What `job.wait` returns: no `kind`, so the result has to be
+        // recognised for what it is.
+        json!({
+            "job": "jcheck", "state": "cancelled", "exit_code": null,
+            "result": result(), "error": error()
+        })
+    };
+    for json_output in [true, false] {
+        let home = TempHome::new(if json_output {
+            "job-wait-cancelled-check-json"
+        } else {
+            "job-wait-cancelled-check"
+        });
+        let record = record();
+        let _server = common::FakeServer::start(home.path(), move |_, request, stream| {
+            let id = request_id(request).to_string();
+            send_frame(stream, &result_frame(&id, &record));
+        });
+        let mut args = vec!["job", "wait", "jcheck"];
+        if json_output {
+            args.push("--json");
+        }
+        let output = run(home.path(), &args, &[]);
+        assert_eq!(exit_code(&output), 77, "{}", stderr(&output));
+        if json_output {
+            let envelope: Value = serde_json::from_str(stdout(&output).trim()).unwrap();
+            assert_eq!(envelope["ok"], false);
+            assert_eq!(envelope["data"]["result"]["reason"], "cancelled");
+        } else {
+            assert!(
+                stdout(&output).starts_with("check: inconclusive (cancelled)"),
+                "{}",
+                stdout(&output)
+            );
+            assert!(stderr(&output).contains("SYSEMBLE_CANCELLED"));
+        }
+    }
+}
+
+#[test]
+fn check_run_interrupted_has_no_result_text_and_no_wait_shows_only_job() {
+    let home = TempHome::new("check-run-interrupted");
+    let _server = common::FakeServer::start(home.path(), |index, request, stream| {
+        let id = request_id(request).to_string();
+        if index == 0 {
+            send_frame(stream, &result_frame(&id, &json!({"job": "jcheck"})));
+        } else {
+            send_frame(
+                stream,
+                &result_frame(
+                    &id,
+                    &json!({
+                        "job": "jcheck", "state": "interrupted",
+                        "error": {"code": "SYSEMBLE_CANCELLED",
+                                  "message": "interrupted", "retryable": false, "next": null}
+                    }),
+                ),
+            );
+        }
+    });
+    let output = run(
+        home.path(),
+        &["check", "run", "dev", "--file", "check.yaml", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 77, "{}", stderr(&output));
+    assert!(!stdout(&output).contains("check:"), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("SYSEMBLE_CANCELLED"),
+        "{}",
+        stderr(&output)
+    );
+
+    let no_wait = run(
+        home.path(),
+        &["check", "run", "dev", "--file", "check.yaml"],
+        &[],
+    );
+    assert_eq!(exit_code(&no_wait), 0, "{}", stderr(&no_wait));
+    assert!(!stdout(&no_wait).contains("check:"), "{}", stdout(&no_wait));
+    assert!(stdout(&no_wait).contains("jcheck"), "{}", stdout(&no_wait));
+}

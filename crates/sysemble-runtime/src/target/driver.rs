@@ -354,6 +354,32 @@ pub const DIFF_REPORT_MAX: u64 = 16 * 1024 * 1024;
 /// The time limit handed to `save`, `load` and `diff` (design 0012 §3.1).
 pub const SAVE_TIME_LIMIT: Duration = Duration::from_secs(300);
 
+/// At most this many paths are asked about in one `probe`.
+pub const PROBE_FILES_MAX: usize = 64;
+
+/// What a path in the workspace is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbedKind {
+    /// A regular file, in the end.
+    File,
+    Dir,
+    /// Some part of the path does not exist.
+    Missing,
+    /// Anything else, a path that leads out of `/work` included.
+    Other,
+}
+
+/// One answer of `probe`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probed {
+    pub path: String,
+    pub kind: ProbedKind,
+    /// A regular file's length.
+    pub bytes: u64,
+    /// Whether a regular file can be opened for reading.
+    pub readable: bool,
+}
+
 /// One file of a save point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedFile {
@@ -470,6 +496,15 @@ pub trait TargetDriver: Send + Sync {
         Err(DriverError::new(
             DriverErrorKind::Unsupported,
             "this driver cannot reach into its target",
+        ))
+    }
+
+    /// What each of `files` — paths under the workspace's `/work` — is, as
+    /// seen inside the workspace (design 0013 §3.3). Needs no target.
+    fn probe(&self, _files: &[String]) -> Result<Vec<Probed>, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver cannot look at the workspace's files",
         ))
     }
 

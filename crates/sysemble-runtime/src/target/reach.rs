@@ -22,7 +22,7 @@ use super::launch::Instance;
 use super::service::{parse_definition, Target};
 
 /// Longest command handed to the target's shell, in bytes (contract L5).
-pub const COMMAND_MAX: usize = 65_536;
+pub const COMMAND_MAX: usize = sysemble_api::methods::EXEC_COMMAND_MAX;
 /// Longest path inside the target, in bytes.
 pub const TARGET_PATH_MAX: usize = 4_096;
 
@@ -98,6 +98,12 @@ pub enum Reaching<'a> {
     OutOf {
         from: &'a str,
         dst: &'a str,
+        timeout: Duration,
+    },
+    /// The digest of a file in the target (the check executor's
+    /// `assert file_sha256`); nothing is written anywhere.
+    Digest {
+        path: &'a str,
         timeout: Duration,
     },
 }
@@ -438,6 +444,10 @@ impl Target<'_> {
                         timeout.as_secs(),
                         format!("`{dst}` in the workspace was not changed"),
                     ),
+                    Reaching::Digest { path, timeout } => (
+                        timeout.as_secs(),
+                        format!("the digest of `{path}` in the target was not obtained"),
+                    ),
                 };
                 ApiError::new(
                     ErrorCode::SysembleTimeout,
@@ -470,6 +480,7 @@ impl Target<'_> {
             Outcome::ReadRefused(said) => {
                 let from = match reaching {
                     Reaching::OutOf { from, .. } => from,
+                    Reaching::Digest { path, .. } => path,
                     _ => "",
                 };
                 ApiError::new(

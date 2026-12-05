@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sysemble_api::{
-    AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, TargetCheckpointResult,
+    About, AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, TargetCheckpointResult,
     TargetCopyParams, TargetCopyResult, TargetDiffParams, TargetDiffResult, TargetDownParams,
     TargetDownResult, TargetExecParams, TargetExecResult, TargetFrameParams, TargetFrameResult,
     TargetInputParams, TargetInputResult, TargetQueryParams, TargetRestoreParams,
@@ -35,6 +35,20 @@ use crate::target::service::{Target, DEFINITION_MAX_BYTES};
 use crate::target::store::TargetStore;
 use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState};
 use crate::target::{DriverError, Instance, TargetDriver};
+
+/// What a failed call into the target was about, for a check to judge it by.
+fn about_of(outcome: &Outcome, reaching: Reaching<'_>) -> About {
+    match outcome {
+        Outcome::NoAccess(_) => About::NoAccess,
+        // Of everything `Invalid` covers, a check can only meet one thing
+        // once it is running: a file coming out that is larger than a copy
+        // may move. (What goes in was looked at before the run began.)
+        Outcome::Invalid(_) if matches!(reaching, Reaching::OutOf { .. }) => About::FileTooLarge,
+        Outcome::ReadRefused(_) | Outcome::WriteRefused(_) => About::TargetFile,
+        Outcome::SourceMissing(_) | Outcome::DestinationMissing(_) => About::WorkspaceFile,
+        _ => About::Other,
+    }
+}
 
 /// How long a `target.*` call waits for another one in the same workspace to
 /// finish before it answers "busy". A wait holds the workspace for one short
@@ -190,7 +204,7 @@ impl Drop for TargetCall<'_> {
 }
 
 impl Supervisor {
-    fn targets_root(&self) -> std::path::PathBuf {
+    pub(super) fn targets_root(&self) -> std::path::PathBuf {
         self.config.home.join("targets")
     }
 
@@ -229,7 +243,7 @@ impl Supervisor {
 
     /// What reads text off frames on this host: the helper's `recognize`,
     /// where there is a helper.
-    fn recognizer(&self) -> Arc<dyn Recognizer> {
+    pub(super) fn recognizer(&self) -> Arc<dyn Recognizer> {
         if let Some(recognizer) = &self.config.recognizer {
             return Arc::clone(recognizer);
         }
@@ -240,7 +254,7 @@ impl Supervisor {
     }
 
     /// The remembered reading of the last frame of the target of `name`.
-    fn reading_of(&self, name: &str) -> Arc<LastReading> {
+    pub(super) fn reading_of(&self, name: &str) -> Arc<LastReading> {
         Arc::clone(
             self.target_readings
                 .lock()
@@ -299,7 +313,11 @@ impl Supervisor {
     /// read like the files under `.git` are: no symbolic link is followed on
     /// the way, only a regular file with one name is read, and never more
     /// than a definition can be.
-    fn read_definition(&self, repo_host: &str, relative: &str) -> Result<Vec<u8>, ApiError> {
+    pub(super) fn read_definition(
+        &self,
+        repo_host: &str,
+        relative: &str,
+    ) -> Result<Vec<u8>, ApiError> {
         let unreadable = || {
             ApiError::new(
                 ErrorCode::SysembleNotFound,
@@ -327,7 +345,7 @@ impl Supervisor {
     }
 
     /// Run `action` on the target of the workspace `env` names.
-    fn with_target<T>(
+    pub(super) fn with_target<T>(
         &self,
         env: Option<&str>,
         session: &str,
@@ -467,20 +485,38 @@ impl Supervisor {
         reaching: Reaching<'_>,
         run: impl FnOnce(&Target<'_>, &Reach) -> Result<T, Outcome>,
     ) -> Result<T, ApiError> {
-        let name = self.resolve_for_operation(env, session)?;
-        let (_record, access) = self.ready_access(&name)?;
-        let _reservation = self.reserve_shared(&name, kind)?;
+        self.reach_target_told(env, session, kind, reaching, run)
+            .map_err(|(error, _)| error)
+    }
+
+    /// [`reach_target`](Self::reach_target), with what a failure was about:
+    /// the same error code stands for different things, and a check gives
+    /// them different results (contract L9, amendment 9). Only here is it
+    /// still known which it was.
+    pub(super) fn reach_target_told<T>(
+        &self,
+        env: Option<&str>,
+        session: &str,
+        kind: &str,
+        reaching: Reaching<'_>,
+        run: impl FnOnce(&Target<'_>, &Reach) -> Result<T, Outcome>,
+    ) -> Result<T, (ApiError, About)> {
+        let plain = |error: ApiError| (error, About::Other);
+        let name = self.resolve_for_operation(env, session).map_err(plain)?;
+        let (_record, access) = self.ready_access(&name).map_err(plain)?;
+        let _reservation = self.reserve_shared(&name, kind).map_err(plain)?;
         let (driver, reach) = {
-            let _call = self.begin_target_call(&name)?;
-            let driver = self.target_driver(&name, &access)?;
+            let _call = self.begin_target_call(&name).map_err(plain)?;
+            let driver = self.target_driver(&name, &access).map_err(plain)?;
             let target = Target {
                 name: &name,
                 store: TargetStore::new(&self.targets_root(), &name),
                 driver: driver.as_ref(),
             };
-            let reach = target
-                .reach_prepare()
-                .map_err(|outcome| target.reach_error(outcome, reaching))?;
+            let reach = target.reach_prepare().map_err(|outcome| {
+                let about = about_of(&outcome, reaching);
+                (target.reach_error(outcome, reaching), about)
+            })?;
             (driver, reach)
         };
         let target = Target {
@@ -498,7 +534,8 @@ impl Supervisor {
                 Ok(_call) => target.reach_settle(&reach, outcome),
                 Err(_) => outcome,
             };
-            target.reach_error(outcome, reaching)
+            let about = about_of(&outcome, reaching);
+            (target.reach_error(outcome, reaching), about)
         })
     }
 

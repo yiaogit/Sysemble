@@ -14,9 +14,9 @@ use sha2::{Digest, Sha256};
 
 use super::driver::{
     DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Frame,
-    Loaded, Login, LoginSecret, Moved, PresentStatus, Saved, SavedFile, SerialChunk, StatusReport,
-    StopReason, TargetDriver, TextBuffer, UpReport, Was, COPY_MAX, KEYS_PER_CALL, OUTPUT_MAX,
-    SERIAL_READ_MAX, SERIAL_WRITE_MAX,
+    Loaded, Login, LoginSecret, Moved, PresentStatus, Probed, ProbedKind, Saved, SavedFile,
+    SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport, Was, COPY_MAX,
+    KEYS_PER_CALL, OUTPUT_MAX, SERIAL_READ_MAX, SERIAL_WRITE_MAX,
 };
 use super::launch::{Instance, LaunchSpec, Media, HOST_SSH_PORT};
 use super::wire::{TEXTBUF_BYTES, TEXTBUF_COLS, TEXTBUF_ROWS};
@@ -58,6 +58,9 @@ struct State {
     commands: BTreeMap<String, (Vec<u8>, Vec<u8>, i32, Duration)>,
     files: BTreeMap<String, Vec<u8>>,
     work_files: BTreeMap<String, Vec<u8>>,
+    /// What `probe` says of a path, where a test has said so.
+    probed: BTreeMap<String, Probed>,
+    fail_next_probe: Option<DriverError>,
     fail_next_exec: Option<DriverError>,
     fail_next_put: Option<DriverError>,
     fail_next_get: Option<DriverError>,
@@ -252,6 +255,25 @@ impl FakeTarget {
 
     pub fn fail_next_exec(&self, error: DriverError) {
         self.lock().fail_next_exec = Some(error);
+    }
+
+    /// What `probe` is to say of `path` (relative to `/work`). A path nobody
+    /// said anything about is a readable regular file: the one put into
+    /// `/work` under that name, or else one of a single byte.
+    pub fn set_probed(&self, path: &str, kind: ProbedKind, bytes: u64, readable: bool) {
+        self.lock().probed.insert(
+            path.to_string(),
+            Probed {
+                path: path.to_string(),
+                kind,
+                bytes,
+                readable,
+            },
+        );
+    }
+
+    pub fn fail_next_probe(&self, error: DriverError) {
+        self.lock().fail_next_probe = Some(error);
     }
 
     pub fn fail_next_put(&self, error: DriverError) {
@@ -841,6 +863,28 @@ impl TargetDriver for FakeTarget {
             bytes: bytes.len() as u64,
             sha256: digest,
         })
+    }
+
+    fn probe(&self, files: &[String]) -> Result<Vec<Probed>, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("probe".to_string());
+        if let Some(error) = state.fail_next_probe.take() {
+            return Err(error);
+        }
+        Ok(files
+            .iter()
+            .map(|path| {
+                state.probed.get(path).cloned().unwrap_or_else(|| Probed {
+                    path: path.clone(),
+                    kind: ProbedKind::File,
+                    bytes: state
+                        .work_files
+                        .get(&format!("/work/{path}"))
+                        .map_or(1, |bytes| bytes.len() as u64),
+                    readable: true,
+                })
+            })
+            .collect())
     }
 
     fn file_sha256(

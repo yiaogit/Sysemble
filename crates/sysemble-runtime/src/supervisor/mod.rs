@@ -4,6 +4,7 @@
 mod awake;
 mod budget;
 mod checkpoint;
+mod checks;
 mod helper;
 
 pub use checkpoint::{CheckpointMeta, CheckpointMs, GUEST_TOOL};
@@ -310,6 +311,8 @@ pub struct Supervisor {
     target_tool_ready: std::sync::Mutex<std::collections::BTreeSet<String>>,
     /// Per workspace, the text read off the frame of its target seen last.
     target_readings: std::sync::Mutex<BTreeMap<String, Arc<crate::target::screen::LastReading>>>,
+    /// Workspaces with a self-test (`check.run`) in progress, and its job.
+    checks: std::sync::Mutex<BTreeMap<String, String>>,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -389,6 +392,7 @@ impl Supervisor {
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_readings: std::sync::Mutex::new(BTreeMap::new()),
+            checks: std::sync::Mutex::new(BTreeMap::new()),
             config,
         }))
     }

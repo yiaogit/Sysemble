@@ -413,6 +413,27 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         };
     }
 
+    // A check result is printed before the ordinary terminal-job dispatch so
+    // a cancelled check can show what it completed and then report its error.
+    // The same holds for `job wait` on the job of a check: whoever waits for
+    // it, by either command, is shown what it came to. What `job.wait`
+    // returns does not say what kind of job it was, so there the result is
+    // known by its shape.
+    let asked_for_a_check = spec.name == "check.run" && invocation.wait != Wait::None;
+    let mut printed_check_result = false;
+    if (asked_for_a_check || spec.name == "job.wait") && !invocation.json {
+        if let Some(result) = data
+            .get("result")
+            .filter(|result| asked_for_a_check || format::is_check_result(result))
+            .filter(|result| !result.is_null())
+        {
+            for line in format::check_result_lines(result) {
+                println!("{line}");
+            }
+            printed_check_result = true;
+        }
+    }
+
     // K16: a terminal job that is not "succeeded" is a failure unless it is a
     // command-type task that ended normally (nonzero exit, no tool error).
     if spec.name == "job.wait" || invocation.wait != Wait::None {
@@ -422,19 +443,29 @@ fn run_method(invocation: MethodInvocation) -> u8 {
                     if capture_streams {
                         data = capture.merge(&data);
                     }
-                    print_success(
-                        &data,
-                        invocation.json,
-                        spec.name,
-                        invocation.wait,
-                        spec.long_running,
-                    );
+                    if !printed_check_result {
+                        print_success(
+                            &data,
+                            invocation.json,
+                            spec.name,
+                            invocation.wait,
+                            spec.long_running,
+                        );
+                    }
                     return code;
                 }
             }
             Err(error) => {
                 let job = data.get("job").and_then(Value::as_str).map(str::to_string);
-                return report_error_with_job(&error, invocation.json, job.as_deref());
+                // A job that ended without an exit code and still has a
+                // result — a cancelled check — hands the result over with
+                // the error: with `--json`, the record rides in the failure
+                // envelope's `data`. (Without `--json` it was printed above.)
+                let record = data
+                    .get("result")
+                    .filter(|result| !result.is_null())
+                    .map(|_| &data);
+                return report_error_with_record(&error, invocation.json, job.as_deref(), record);
             }
         }
     }
@@ -732,15 +763,27 @@ pub fn report_error(error: &CliError, json: bool) -> u8 {
 /// Like [`report_error`], but the failure envelope may carry a job id (K14:
 /// `--wait` timeouts). The text presentation is unchanged.
 pub fn report_error_with_job(error: &CliError, json: bool, job: Option<&str>) -> u8 {
+    report_error_with_record(error, json, job, None)
+}
+
+/// [`report_error_with_job`], with the record of the job the error is the
+/// end of, when that record is worth having: it goes into the JSON
+/// envelope's `data`. The human-readable report does not change.
+fn report_error_with_record(
+    error: &CliError,
+    json: bool,
+    job: Option<&str>,
+    record: Option<&Value>,
+) -> u8 {
     if json {
         let job = if error.is_user_in_control() {
             None
         } else {
             job.map(|job| Value::String(job.to_string()))
         };
-        let envelope = match &job {
-            None => format::failure_envelope(error),
-            Some(job) => format::failure_envelope_with(error, Some(job), None),
+        let envelope = match (&job, record) {
+            (None, None) => format::failure_envelope(error),
+            (job, record) => format::failure_envelope_with(error, job.as_ref(), record),
         };
         match serde_json::to_string(&envelope) {
             Ok(text) => println!("{text}"),

@@ -739,6 +739,36 @@ const CLI_TARGET_DIFF: &[CliArg] = &[
     },
 ];
 
+const CLI_CHECK_RUN: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "file",
+        option: Some("--file"),
+        value_name: Some("check.yaml"),
+        kind: CliValueKind::String,
+        required: true,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "检验定义，路径相对于工位的 /work",
+    },
+    CliArg {
+        field: "repeat",
+        option: Some("--repeat"),
+        value_name: Some("次数"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "把整份定义从头执行多少次（1 到 100），覆盖定义里的 repeat",
+    },
+];
+
 const CLI_TARGET_COPY: &[CliArg] = &[
     ENV_POSITIONAL,
     CliArg {
@@ -1906,6 +1936,32 @@ pub static METHODS: &[MethodSpec] = &[
         cli_args: CLI_TARGET_DIFF,
     },
     MethodSpec {
+        name: "check.run",
+        cli: Some("check run"),
+        summary: "自测：在工位里按检验定义一步一步执行，给出通过、不通过或没有结论。",
+        description: "检验定义（`check/v1`）有六种步骤：启动（boot）、等待（wait）、输入（input）、送取文件（copy）、故障（fault）、断言（assert）。结果只有三种：`pass`、`fail`、`inconclusive`（带原因）；一个断言都没有的定义不会是 `pass`。每次执行都从定义指的被测机定义新建一台被测机；结束后它留在最后的样子，可以接着用 `target.*` 去看，下一次自测把它换掉。工位里已有一台不是自测留下的被测机时返回 `SYSEMBLE_BUSY`，先 `target.down`。定义不合法、引用的文件不在，当场拒绝，不开始。耗时操作，返回任务号，结果在任务结果里；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。取消在正在做的那一步做完时生效，已经做完的步骤的结果仍在任务结果里。这是自测：被测机在工位里，你够得着它，结果的保护级别是 `self_test`，不产生证据。",
+        streaming: false,
+        long_running: true,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleCancelled,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<CheckRunParams>,
+        params_semantic_check: semantic_checks::<CheckRunParams>,
+        example_params: example_params::<CheckRunParams>,
+        result_schema: result_schema::<CheckRunStarted>,
+        cli_args: CLI_CHECK_RUN,
+    },
+    MethodSpec {
         name: "gc",
         cli: Some("gc"),
         summary: "回收不再需要的残留、日志、检查点和产物。",
@@ -1958,10 +2014,10 @@ mod tests {
         for spec in METHODS {
             assert!(find(spec.name).is_some(), "{} is not findable", spec.name);
         }
-        // Contract K4 has 26 methods; M2 has added `env.tree`, `summary` and
-        // thirteen `target.*` (contract L5) so far. The other M2 methods are
-        // registered together with their handlers.
-        assert_eq!(count, 41);
+        // Contract K4 has 26 methods; M2 has added `env.tree`, `summary`,
+        // thirteen `target.*` and `check.run` (contract L5) so far. The other
+        // M2 methods are registered together with their handlers.
+        assert_eq!(count, 42);
     }
 
     #[test]

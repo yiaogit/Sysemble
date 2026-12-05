@@ -17,6 +17,7 @@ use sysemble_api::{ApiError, ErrorCode, TargetCheckpointResult, TargetRestoreRes
 use super::driver::{DriverError, DriverErrorKind, StatusReport};
 use super::launch::Instance;
 use super::service::{common, Target};
+use super::store::MadeBy;
 use super::wire::{clean_chars, MESSAGE_MAX_CHARS};
 
 /// Which of the three is being done; decides how a failure is worded.
@@ -49,9 +50,22 @@ fn list(saves: &[String]) -> String {
 impl Target<'_> {
     /// The target this workspace has, as the host knows it. Call with the
     /// target-call lock held.
+    ///
+    /// Taking a save point of a target, or putting one back, is putting work
+    /// into it: a target a self-test left behind is the agent's from here
+    /// on, and the next self-test will not replace it (design 0013 §1.3).
+    /// That is recorded now, while the lock is held — not after the copy,
+    /// which runs without it; an attempt that then fails has cost one
+    /// refusal at most.
     pub fn saves_prepare(&self) -> Result<Instance, ApiError> {
         match self.record()? {
-            Some(record) => Ok(record.instance),
+            Some(mut record) => {
+                if record.made_by != MadeBy::Agent {
+                    record.made_by = MadeBy::Agent;
+                    self.save(&record)?;
+                }
+                Ok(record.instance)
+            }
             None => Err(self.no_target()),
         }
     }

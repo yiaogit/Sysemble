@@ -24,6 +24,10 @@ pub const CHECK_API_VERSION: &str = "sysemble.dev/check/v1";
 /// A definition may be repeated at most this many times (L9).
 pub const REPEAT_MAX: u32 = 100;
 
+/// The longest command an `assert: {exec: …}` may carry, in bytes (L9,
+/// amendment 7). The same limit holds for `target.exec`.
+pub const EXEC_COMMAND_MAX: usize = 65536;
+
 // ---------------------------------------------------------------------------
 // check/v1
 // ---------------------------------------------------------------------------
@@ -435,8 +439,15 @@ impl CheckDefinition {
                             problems.push(format!("{field}.text: {no_display}"));
                         }
                         AssertKind::Exec => {
-                            if assert.exec.as_deref() == Some("") {
+                            let command = assert.exec.as_deref().unwrap_or("");
+                            if command.is_empty() {
                                 problems.push(format!("{field}.exec: must not be empty"));
+                            }
+                            if command.len() > EXEC_COMMAND_MAX {
+                                problems.push(format!(
+                                    "{field}.exec: the command is {} bytes long; the limit is {EXEC_COMMAND_MAX}",
+                                    command.len()
+                                ));
                             }
                             problems.extend(timeout_problem(&field, assert.timeout));
                         }
@@ -495,7 +506,8 @@ pub enum Reason {
     ToolError,
     /// The verifier ran out of memory (L8).
     VerifierMemory,
-    /// Cancelled while this step was running.
+    /// The run was cancelled by the time this step was due: it was waiting
+    /// and stopped, or it had not begun.
     Cancelled,
     /// Not executed: an earlier step failed, or the run was cancelled.
     NotRun,
@@ -570,15 +582,26 @@ pub enum StepAction {
     AssertFileSha256,
 }
 
-/// What an `INVALID_ARGUMENT` from the method underneath was about. The
-/// method reports several different things with that code; two of them have
-/// a place in the table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InvalidArgument {
+/// What an error from the method underneath was about. The methods report
+/// several different things with one code, and the table gives them
+/// different results: `INVALID_ARGUMENT` may say that there is no way in, or
+/// that a file is too large; `NOT_FOUND` may be about a file in the target
+/// or about one in the workspace (amendment 9).
+///
+/// Whoever turns the failure into an error knows which it was and says so
+/// here, so that nothing has to be read out of a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum About {
     /// No `access`, or this channel cannot do the operation.
     NoAccess,
     /// A file taken out of the target is larger than the limit.
     FileTooLarge,
+    /// The target's side of a file: it is not there or cannot be read, or
+    /// it cannot be written (no such directory, no permission, disk full).
+    TargetFile,
+    /// The workspace's side of a file: the one to send has gone, or the
+    /// directory to put one into is not there.
+    WorkspaceFile,
     /// Anything else.
     Other,
 }
@@ -588,7 +611,7 @@ pub enum InvalidArgument {
 ///
 /// `boot` is the one step with a row of its own outside that table: an
 /// emulator that does not come up is `target_exited`.
-pub fn outcome_of_error(action: StepAction, code: ErrorCode, invalid: InvalidArgument) -> Outcome {
+pub fn outcome_of_error(action: StepAction, code: ErrorCode, about: About) -> Outcome {
     use StepAction::*;
     let needs_access = matches!(action, CopyInto | CopyOutOf | AssertExec | AssertFileSha256);
     match code {
@@ -600,12 +623,16 @@ pub fn outcome_of_error(action: StepAction, code: ErrorCode, invalid: InvalidArg
         {
             Outcome::FAIL
         }
-        ErrorCode::SysembleNotFound if matches!(action, CopyOutOf | AssertFileSha256) => {
+        // The target's side of a file: what is being tested did not have
+        // it, could not show it, or would not take it.
+        ErrorCode::SysembleNotFound
+            if matches!(action, CopyInto | CopyOutOf | AssertFileSha256)
+                && about == About::TargetFile =>
+        {
             Outcome::FAIL
         }
-        ErrorCode::SysembleInvalidArgument
-            if needs_access && invalid == InvalidArgument::NoAccess =>
-        {
+        // The workspace's side says nothing about the target: the tool's.
+        ErrorCode::SysembleInvalidArgument if needs_access && about == About::NoAccess => {
             Outcome::inconclusive(Reason::NoAccess)
         }
         ErrorCode::SysembleGuestUnreachable if needs_access => {
@@ -1212,8 +1239,8 @@ mod tests {
 
     // ---- the error table of L9, row by row --------------------------------
 
+    use About::{FileTooLarge, NoAccess, Other, TargetFile, WorkspaceFile};
     use ErrorCode::*;
-    use InvalidArgument::{FileTooLarge, NoAccess, Other};
     use StepAction::*;
 
     const ALL_ACTIONS: [StepAction; 12] = [
@@ -1231,7 +1258,7 @@ mod tests {
         AssertFileSha256,
     ];
 
-    fn expect_for(code: ErrorCode, invalid: InvalidArgument, expected: &[(StepAction, Outcome)]) {
+    fn expect_for(code: ErrorCode, invalid: About, expected: &[(StepAction, Outcome)]) {
         for action in ALL_ACTIONS {
             let want = expected
                 .iter()
@@ -1264,15 +1291,50 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_in_the_target_is_a_fail() {
+    fn a_file_the_target_lacks_cannot_show_or_will_not_take_is_a_fail() {
         expect_for(
             SysembleNotFound,
-            Other,
+            TargetFile,
             &[
+                (CopyInto, Outcome::FAIL),
                 (CopyOutOf, Outcome::FAIL),
                 (AssertFileSha256, Outcome::FAIL),
             ],
         );
+    }
+
+    #[test]
+    fn a_file_the_workspace_lacks_says_nothing_about_the_target() {
+        // The file to send has gone since the run began; the directory to
+        // put one into is not there. Both are `NOT_FOUND`, neither is a fail.
+        expect_for(SysembleNotFound, WorkspaceFile, &[]);
+        // And a `NOT_FOUND` nobody said anything about is not guessed at.
+        expect_for(SysembleNotFound, Other, &[]);
+        for about in [WorkspaceFile, Other, NoAccess, FileTooLarge] {
+            for action in [CopyInto, CopyOutOf, AssertFileSha256] {
+                assert_eq!(
+                    outcome_of_error(action, SysembleNotFound, about),
+                    Outcome::inconclusive(Reason::ToolError),
+                    "{action:?} / {about:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_longer_than_the_limit_is_refused_before_anything_starts() {
+        let at_the_limit = check(json!([
+            {"boot": {}},
+            {"assert": {"exec": "x".repeat(EXEC_COMMAND_MAX)}},
+        ]));
+        assert_eq!(at_the_limit.problems(&target(true)), Vec::<String>::new());
+        let over = check(json!([
+            {"boot": {}},
+            {"assert": {"exec": "x".repeat(EXEC_COMMAND_MAX + 1)}},
+        ]));
+        let problems = over.problems(&target(true));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("steps[1].assert.exec: the command is 65537 bytes long"));
     }
 
     #[test]

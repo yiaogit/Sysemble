@@ -90,6 +90,7 @@ fn select_handler(name: &'static str) -> Handler {
         "target.checkpoint" => handle_target_checkpoint,
         "target.restore" => handle_target_restore,
         "target.diff" => handle_target_diff,
+        "check.run" => handle_check_run,
         "target.wait" => handle_target_wait,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
@@ -288,6 +289,11 @@ fn handle_target_restore(context: &mut RequestContext<'_>) -> Result<Value, ApiE
 fn handle_target_diff(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetDiffParams = context.parse_params()?;
     encode(supervisor(context)?.target_diff(&params, &context.client.session)?)
+}
+
+fn handle_check_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CheckRunParams = context.parse_params()?;
+    encode(supervisor(context)?.check_run(&params, &context.client.session)?)
 }
 
 fn handle_target_wait(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -524,6 +530,10 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
             .map(str::to_string),
         "env.diff" | "target.diff" => params
             .get("from")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        "check.run" => params
+            .get("file")
             .and_then(Value::as_str)
             .map(str::to_string),
         "env.finish" => params.get("keep").and_then(Value::as_array).map(|keep| {

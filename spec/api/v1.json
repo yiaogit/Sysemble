@@ -414,6 +414,111 @@
     }
   },
   "methods": {
+    "check.run": {
+      "cli": "check run",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "file",
+          "help": "检验定义，路径相对于工位的 /work",
+          "key_value": false,
+          "kind": "string",
+          "option": "--file",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "check.yaml"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "repeat",
+          "help": "把整份定义从头执行多少次（1 到 100），覆盖定义里的 repeat",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--repeat",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "次数"
+        }
+      ],
+      "description": "检验定义（`check/v1`）有六种步骤：启动（boot）、等待（wait）、输入（input）、送取文件（copy）、故障（fault）、断言（assert）。结果只有三种：`pass`、`fail`、`inconclusive`（带原因）；一个断言都没有的定义不会是 `pass`。每次执行都从定义指的被测机定义新建一台被测机；结束后它留在最后的样子，可以接着用 `target.*` 去看，下一次自测把它换掉。工位里已有一台不是自测留下的被测机时返回 `SYSEMBLE_BUSY`，先 `target.down`。定义不合法、引用的文件不在，当场拒绝，不开始。耗时操作，返回任务号，结果在任务结果里；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。取消在正在做的那一步做完时生效，已经做完的步骤的结果仍在任务结果里。这是自测：被测机在工位里，你够得着它，结果的保护级别是 `self_test`，不产生证据。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `check.run` and `verify.run`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "description": "检验定义的路径，相对于工位的 `/work`。",
+            "type": "string"
+          },
+          "repeat": {
+            "description": "覆盖定义里的 `repeat`。",
+            "format": "uint32",
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "What `check.run` and `verify.run` return at once: the job that carries the [`CheckResult`].",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "自测：在工位里按检验定义一步一步执行，给出通过、不通过或没有结论。",
+      "target_param": "env"
+    },
     "doctor": {
       "cli": "doctor",
       "cli_args": [],

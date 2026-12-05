@@ -377,6 +377,7 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "target.checkpoint"
                         | "target.restore"
                         | "target.diff"
+                        | "check.run"
                         | "env.restore"
                         | "env.reset"
                         | "env.diff"
