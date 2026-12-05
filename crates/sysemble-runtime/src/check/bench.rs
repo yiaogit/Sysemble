@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use sysemble_api::{
-    About, ApiError, InputSink, TargetCopyResult, TargetExecResult, TargetStatusResult,
+    About, ApiError, InputSink, Outcome, TargetCopyResult, TargetExecResult, TargetStatusResult,
     TargetUiResult, TargetWaitResult,
 };
 
@@ -89,6 +89,32 @@ pub trait Bench {
     fn sha256(&self, path: &str, timeout: Duration) -> Result<String, Refusal>;
     /// Where the serial log of this boot ends now, in bytes.
     fn serial_offset(&self) -> Option<u64>;
+
+    /// Whether the emulator was killed because the machine it runs in ran
+    /// out of memory, and if so a sentence saying so (contract L8: such a
+    /// step is `verifier_memory`). Asked only when a step found the target
+    /// not running. A workspace's bench never says yes: there the memory is
+    /// the agent's to arrange.
+    fn out_of_memory(&self) -> Option<String> {
+        None
+    }
+
+    // What follows is for a bench that keeps a record of the run (a sealed
+    // verdict's does: design 0014 §1.3). None of it takes part in judging:
+    // the executor tells the bench where it is, and takes back only the
+    // numbers of the frames kept during a step, to write them down. The
+    // bench of a self-test leaves all three as they are.
+
+    /// A step of this kind is about to be executed.
+    fn step_began(&self, _run: u32, _index: u32, _kind: sysemble_api::StepKind) {}
+    /// A step has been executed and judged. Returns the numbers of the
+    /// frames kept for it.
+    fn step_ended(&self, _run: u32, _index: u32, _outcome: Outcome) -> Vec<u32> {
+        Vec::new()
+    }
+    /// One execution of the definition is over; the next one, if any, will
+    /// begin by removing the target.
+    fn run_ended(&self, _run: u32) {}
 }
 
 /// Time, so that a test need not wait for it.

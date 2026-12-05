@@ -91,6 +91,10 @@ fn select_handler(name: &'static str) -> Handler {
         "target.restore" => handle_target_restore,
         "target.diff" => handle_target_diff,
         "check.run" => handle_check_run,
+        "verify.run" => handle_verify_run,
+        "evidence.list" => handle_evidence_list,
+        "evidence.get" => handle_evidence_get,
+        "evidence.verify" => handle_evidence_verify,
         "target.wait" => handle_target_wait,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
@@ -294,6 +298,38 @@ fn handle_target_diff(context: &mut RequestContext<'_>) -> Result<Value, ApiErro
 fn handle_check_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::CheckRunParams = context.parse_params()?;
     encode(supervisor(context)?.check_run(&params, &context.client.session)?)
+}
+
+fn handle_verify_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CheckRunParams = context.parse_params()?;
+    encode(supervisor(context)?.verify_run(&params, &context.client.session)?)
+}
+
+fn handle_evidence_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: sysemble_api::EvidenceListParams = context.parse_params()?;
+    encode(
+        supervisor(context)?
+            .evidence()
+            .list(context.runtime.oplog())?,
+    )
+}
+
+fn handle_evidence_get(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EvidenceGetParams = context.parse_params()?;
+    encode(
+        supervisor(context)?
+            .evidence()
+            .get(context.runtime.oplog(), &params.id)?,
+    )
+}
+
+fn handle_evidence_verify(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EvidenceVerifyParams = context.parse_params()?;
+    encode(
+        supervisor(context)?
+            .evidence()
+            .verify(context.runtime.oplog(), params.id.as_deref())?,
+    )
 }
 
 fn handle_target_wait(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -532,7 +568,7 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
             .get("from")
             .and_then(Value::as_str)
             .map(str::to_string),
-        "check.run" => params
+        "check.run" | "verify.run" => params
             .get("file")
             .and_then(Value::as_str)
             .map(str::to_string),

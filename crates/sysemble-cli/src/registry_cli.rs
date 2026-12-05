@@ -619,6 +619,9 @@ mod tests {
         if arg.field == "job" {
             return "j0123456789".to_string();
         }
+        if arg.value_name == Some("证据编号") {
+            return "e1".to_string();
+        }
         if arg.value_name == Some("保存点") {
             return text_sample(arg).to_string();
         }
@@ -716,6 +719,9 @@ mod tests {
 
     /// K14: besides the optional `[N]` selector there is no second optional
     /// positional argument. This keeps the from-the-right binding unambiguous.
+    /// A method that has no selector may have one optional positional of its
+    /// own, which is just as unambiguous; the M2 contract (L5) has exactly
+    /// one: `evidence verify [<编号>]`.
     #[test]
     fn no_method_has_more_than_one_optional_positional() {
         for spec in METHODS {
@@ -732,8 +738,13 @@ mod tests {
                 optional.iter().map(|arg| arg.field).collect::<Vec<_>>()
             );
             if let Some(arg) = optional.first() {
+                let expected = if spec.name == "evidence.verify" {
+                    "id"
+                } else {
+                    "env"
+                };
                 assert_eq!(
-                    arg.field, "env",
+                    arg.field, expected,
                     "{}: the one optional positional must be the `[N]` selector",
                     spec.name
                 );

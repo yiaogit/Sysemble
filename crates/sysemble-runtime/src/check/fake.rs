@@ -60,6 +60,15 @@ pub struct FakeBench {
     state: RefCell<State>,
     script: RefCell<BTreeMap<&'static str, Queue>>,
     calls: RefCell<Vec<String>>,
+    /// What the executor told the bench about where it was, in order. Kept
+    /// apart from `calls`: these are not things done to the target.
+    told: RefCell<Vec<String>>,
+    /// The frames to hand back for a step, by (run, index).
+    frames: RefCell<BTreeMap<(u32, u32), Vec<u32>>>,
+    /// What to say when asked whether the emulator was killed for lack of
+    /// memory, and how often that was asked.
+    shortage: RefCell<Option<String>>,
+    asked_about_memory: std::cell::Cell<u32>,
 }
 
 pub fn error(code: ErrorCode, message: &str) -> ApiError {
@@ -132,6 +141,30 @@ impl FakeBench {
     /// Change the target directly.
     pub fn set(&self, change: impl FnOnce(&mut State)) -> &FakeBench {
         change(&mut self.state.borrow_mut());
+        self
+    }
+
+    /// What the executor has told the bench: `began r.i`, `ended r.i <how>`,
+    /// `run-ended r`.
+    pub fn told(&self) -> Vec<String> {
+        self.told.borrow().clone()
+    }
+
+    /// From now on the bench says the emulator was killed for lack of
+    /// memory, in these words.
+    pub fn set_shortage(&self, words: &str) -> &FakeBench {
+        *self.shortage.borrow_mut() = Some(words.to_string());
+        self
+    }
+
+    /// How often the executor asked about memory.
+    pub fn asked_about_memory(&self) -> u32 {
+        self.asked_about_memory.get()
+    }
+
+    /// The frames kept for step `index` of execution `run`.
+    pub fn set_frames(&self, run: u32, index: u32, frames: Vec<u32>) -> &FakeBench {
+        self.frames.borrow_mut().insert((run, index), frames);
         self
     }
 
@@ -358,6 +391,36 @@ impl Bench for FakeBench {
 
     fn serial_offset(&self) -> Option<u64> {
         self.state.borrow().serial_offset
+    }
+
+    fn out_of_memory(&self) -> Option<String> {
+        self.asked_about_memory
+            .set(self.asked_about_memory.get() + 1);
+        self.shortage.borrow().clone()
+    }
+
+    fn step_began(&self, run: u32, index: u32, _kind: sysemble_api::StepKind) {
+        self.told.borrow_mut().push(format!("began {run}.{index}"));
+    }
+
+    fn step_ended(&self, run: u32, index: u32, outcome: sysemble_api::Outcome) -> Vec<u32> {
+        let how = match (outcome.verdict, outcome.reason) {
+            (sysemble_api::Verdict::Pass, _) => "pass".to_string(),
+            (sysemble_api::Verdict::Fail, _) => "fail".to_string(),
+            (_, reason) => format!("{reason:?}"),
+        };
+        self.told
+            .borrow_mut()
+            .push(format!("ended {run}.{index} {how}"));
+        self.frames
+            .borrow()
+            .get(&(run, index))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn run_ended(&self, run: u32) {
+        self.told.borrow_mut().push(format!("run-ended {run}"));
     }
 }
 

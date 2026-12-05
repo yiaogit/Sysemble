@@ -49,7 +49,7 @@ fn doctor_is_read_only_under_user_control_and_not_recorded() {
     let checks = result(&doctor)["checks"]
         .as_array()
         .expect("doctor checks array");
-    assert_eq!(checks.len(), 11, "{checks:?}");
+    assert_eq!(checks.len(), 12, "{checks:?}");
     for check in checks {
         assert!(check["name"].as_str().unwrap().starts_with("runtime-"));
         assert!(check["ok"].is_boolean());
@@ -96,7 +96,7 @@ fn doctor_answers_while_an_exec_holds_the_workspace_lock() {
         started.elapsed() < Duration::from_secs(3),
         "doctor must not wait for the workspace lock"
     );
-    assert_eq!(result(&doctor)["checks"].as_array().unwrap().len(), 11);
+    assert_eq!(result(&doctor)["checks"].as_array().unwrap().len(), 12);
 
     let frames = exec.join().expect("exec thread");
     assert!(frames.last().unwrap().get("result").is_some(), "{frames:?}");

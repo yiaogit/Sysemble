@@ -462,6 +462,150 @@ fn a_cancel_during_the_last_step_leaves_that_execution_as_it_ended() {
 }
 
 #[test]
+fn a_target_that_is_not_running_because_memory_ran_out_is_the_verifiers_memory() {
+    let definition = definition(json!([
+        {"boot": {}},
+        {"assert": {"exec": "true"}},
+        {"assert": {"serial": "x"}},
+    ]));
+
+    // The target is gone when the command is to run, and the bench says the
+    // emulator was killed for lack of memory.
+    let bench = FakeBench::new();
+    bench.on(
+        "exec",
+        Reply::Error(error(ErrorCode::SysembleTargetExited, "not running")),
+    );
+    bench.set_shortage("the emulator was killed for lack of memory");
+    let record = run(&bench, &definition);
+    assert_eq!(
+        verdicts(&record),
+        vec![
+            PASS,
+            inconclusive(Reason::VerifierMemory),
+            inconclusive(Reason::NotRun)
+        ]
+    );
+    assert_eq!(record.reason, Some(Reason::VerifierMemory));
+    let detail = record.steps[1].detail.as_deref().unwrap();
+    assert!(
+        detail.starts_with("the emulator was killed for lack of memory ("),
+        "{detail}"
+    );
+    assert!(detail.contains("not running"), "{detail}");
+    // Asked once, for the step that found the target gone.
+    assert_eq!(bench.asked_about_memory(), 1);
+
+    // It never came up at all.
+    for code in [ErrorCode::SysembleTargetExited, ErrorCode::SysembleInternal] {
+        let bench = FakeBench::new();
+        bench.on("start_new", Reply::Error(error(code, "did not start")));
+        bench.set_shortage("the emulator was killed for lack of memory");
+        let record = run(&bench, &definition);
+        assert_eq!(
+            verdicts(&record)[..2],
+            [
+                inconclusive(Reason::VerifierMemory),
+                inconclusive(Reason::NotRun)
+            ],
+            "{code:?}"
+        );
+    }
+
+    // Without such a record in the machine, the reasons are the usual ones.
+    let bench = FakeBench::new();
+    bench.on(
+        "exec",
+        Reply::Error(error(ErrorCode::SysembleTargetExited, "not running")),
+    );
+    let record = run(&bench, &definition);
+    assert_eq!(verdicts(&record)[1], inconclusive(Reason::TargetExited));
+    assert_eq!(bench.asked_about_memory(), 1);
+
+    // A step that came to a result is not asked about, whatever the bench
+    // would say: a fail stays a fail, and a tool error that is not a boot's
+    // stays the tool's.
+    let bench = FakeBench::new();
+    bench.on("exec", Reply::Ran(ran(1, "")));
+    bench.set_shortage("the emulator was killed for lack of memory");
+    let record = run(&bench, &definition);
+    assert_eq!(verdicts(&record)[1], FAIL);
+    assert_eq!(bench.asked_about_memory(), 0);
+    let bench = FakeBench::new();
+    bench.on(
+        "exec",
+        Reply::Error(error(ErrorCode::SysembleInternal, "broken")),
+    );
+    bench.set_shortage("the emulator was killed for lack of memory");
+    let record = run(&bench, &definition);
+    assert_eq!(verdicts(&record)[1], inconclusive(Reason::ToolError));
+    assert_eq!(bench.asked_about_memory(), 0);
+}
+
+#[test]
+fn the_bench_is_told_where_the_run_is_and_its_frames_are_written_down() {
+    let bench = FakeBench::new();
+    // First execution: the command fails. Second: it passes.
+    bench.on("exec", Reply::Ran(ran(1, "")));
+    bench.on("exec", Reply::Ran(ran(0, "")));
+    bench.set_frames(1, 2, vec![1, 2]);
+    bench.set_frames(2, 3, vec![4]);
+    let clock = FakeClock::new();
+    let executor = Executor {
+        bench: &bench,
+        clock: &clock,
+        cancelled: &|| false,
+        progress: &|_| {},
+    };
+    let definition = definition(json!([
+        {"boot": {}},
+        {"assert": {"exec": "true"}},
+        {"assert": {"serial": "x"}},
+    ]));
+    let result = executor.run_all(&definition, 2, Protection::SelfTest);
+    assert_eq!(result.runs[0].verdict, Verdict::Fail);
+    // Began and ended around every step that was executed, in order; a step
+    // that was not executed is not mentioned; each execution is closed once,
+    // after its last step, whether or not it came to an end by itself.
+    assert_eq!(
+        bench.told(),
+        [
+            "began 1.1",
+            "ended 1.1 pass",
+            "began 1.2",
+            "ended 1.2 fail",
+            "run-ended 1",
+            "began 2.1",
+            "ended 2.1 pass",
+            "began 2.2",
+            "ended 2.2 pass",
+            "began 2.3",
+            "ended 2.3 fail",
+            "run-ended 2",
+        ]
+    );
+    // What the bench kept for a step is in that step's record, and nowhere
+    // else; it changes no result.
+    assert_eq!(result.runs[0].steps[1].frames, [1, 2]);
+    assert_eq!(result.runs[1].steps[2].frames, [4]);
+    assert!(result.runs[0].steps[0].frames.is_empty());
+    assert!(result.runs[0].steps[2].frames.is_empty());
+    assert_eq!(result.runs[0].steps[1].verdict, Verdict::Fail);
+
+    // A cancel before a step began: that step is recorded and never begun.
+    let bench = FakeBench::new();
+    let executor = Executor {
+        bench: &bench,
+        clock: &clock,
+        cancelled: &|| true,
+        progress: &|_| {},
+    };
+    let result = executor.run_all(&definition, 1, Protection::SelfTest);
+    assert!(result.runs[0].steps.is_empty());
+    assert!(bench.told().is_empty());
+}
+
+#[test]
 fn every_repetition_starts_from_a_cleared_bench_and_one_fail_fails_the_lot() {
     let bench = FakeBench::new();
     bench.on("exec", Reply::Ran(ran(0, "")));

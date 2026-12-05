@@ -10,10 +10,12 @@
 //! The crate deliberately contains no GUI and no async runtime. It is linked
 //! by the app, by the headless test host and by the tests.
 
+pub mod artifacts;
 pub mod check;
 pub mod control;
 pub mod diff;
 pub mod doctor;
+pub mod evidence;
 pub mod exec;
 pub mod gc;
 pub mod home;

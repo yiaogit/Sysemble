@@ -8,6 +8,7 @@
 
 pub mod bench;
 pub mod fake;
+pub mod site;
 pub mod steps;
 
 use serde_json::Value;
@@ -158,7 +159,7 @@ impl Executor<'_> {
                     Some("cancelled before this step began".to_string()),
                 )
             } else {
-                let (record, limitation) = self.execute(index, step);
+                let (record, limitation) = self.execute(run, index, step);
                 previous = Outcome {
                     verdict: record.verdict,
                     reason: record.reason,
@@ -186,6 +187,7 @@ impl Executor<'_> {
             })
             .collect();
         let overall = run_outcome(&outcomes, definition.has_assert());
+        self.bench.run_ended(run);
         (
             RunRecord {
                 run,
@@ -197,7 +199,8 @@ impl Executor<'_> {
         )
     }
 
-    fn execute(&self, index: u32, step: &CheckStep) -> (StepRecord, Option<String>) {
+    fn execute(&self, run: u32, index: u32, step: &CheckStep) -> (StepRecord, Option<String>) {
+        self.bench.step_began(run, index, step.kind());
         let started_at = self.clock.now();
         let serial_start = self.bench.serial_offset();
         let wanted = || !(self.cancelled)();
@@ -212,12 +215,32 @@ impl Executor<'_> {
         // ran to its end, so it is judged as it ended — a `fail` that was
         // seen stays a `fail` (L9, rule 2). The cancel then takes effect
         // before the next step.
-        let done = hands.step(step);
+        let mut done = hands.step(step);
+        // L8: where the target is not running although the step needs it —
+        // it never came up, or it is gone — and the machine it runs in
+        // killed the emulator for lack of memory, the reason is the
+        // verifier's memory, not the target. That says nothing about what
+        // is being tested, and nothing after it is executed.
+        let not_running = done.outcome.reason == Some(Reason::TargetExited)
+            || (matches!(step, CheckStep::Boot(_))
+                && done.outcome.reason == Some(Reason::ToolError));
+        if not_running {
+            if let Some(shortage) = self.bench.out_of_memory() {
+                done.outcome = Outcome::inconclusive(Reason::VerifierMemory);
+                done.detail = Some(match done.detail.take() {
+                    Some(detail) => format!("{shortage} ({detail})"),
+                    None => shortage,
+                });
+            }
+        }
         let serial_end = self.bench.serial_offset();
         let serial_range = match (serial_start, serial_end) {
             (Some(start), Some(end)) if end >= start => Some(ByteRange { start, end }),
             _ => None,
         };
+        // After the step is judged: what the bench keeps of it cannot change
+        // what it came to.
+        let frames = self.bench.step_ended(run, index, done.outcome);
         (
             StepRecord {
                 index,
@@ -229,7 +252,7 @@ impl Executor<'_> {
                 started_at: Some(started_at),
                 finished_at: Some(self.clock.now()),
                 source: done.source,
-                frames: Vec::new(),
+                frames,
                 serial_range,
                 exit_code: done.exit_code,
             },

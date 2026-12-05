@@ -222,11 +222,33 @@ pub fn run(
         ));
     }
 
+    {
+        let home = home.clone();
+        plans.push(Plan::new(
+            "runtime-artifacts",
+            "informational; to free the space, delete files under artifacts/sha256/ by hand              (existing evidence can still be verified without them)",
+            Box::new(move || artifacts_check(&home)),
+        ));
+    }
+
     let checks = plans
         .into_iter()
         .map(|plan| execute_plan(plan, timeout))
         .collect();
     DoctorResult { checks }
+}
+
+/// What the inputs verdicts took occupy (contract D-M2-26). They are never
+/// reclaimed automatically, so this is where a full disk may come from.
+fn artifacts_check(home: &Path) -> (bool, String) {
+    let usage = crate::artifacts::usage_of(&home.join("artifacts"));
+    (
+        true,
+        format!(
+            "{} file(s) taken as verdict inputs, {} bytes ({} on disk); kept until removed by hand",
+            usage.files, usage.bytes, usage.on_disk
+        ),
+    )
 }
 
 struct Plan {
@@ -1387,10 +1409,34 @@ mod tests {
     }
 
     #[test]
+    fn what_verdicts_took_is_counted_without_touching_it() {
+        let base = baseline();
+        let stored = base.home.path().join("artifacts/sha256");
+        // Nothing there, and looking does not create it.
+        let result = run(base.home.path(), None, options(&base));
+        let said = check(&result, "runtime-artifacts");
+        assert!(said.ok);
+        assert!(said.detail.starts_with("0 file(s)"), "{}", said.detail);
+        assert!(!base.home.path().join("artifacts").exists());
+        std::fs::create_dir_all(&stored).unwrap();
+        std::fs::write(stored.join("aa"), [1u8; 300]).unwrap();
+        std::fs::write(stored.join("bb"), [2u8; 700]).unwrap();
+        let result = run(base.home.path(), None, options(&base));
+        let said = check(&result, "runtime-artifacts");
+        assert!(said.ok);
+        assert!(
+            said.detail
+                .starts_with("2 file(s) taken as verdict inputs, 1000 bytes"),
+            "{}",
+            said.detail
+        );
+    }
+
+    #[test]
     fn every_check_passes_on_a_healthy_layout() {
         let base = baseline();
         let result = run(base.home.path(), None, options(&base));
-        assert_eq!(result.checks.len(), 11, "{:?}", result.checks);
+        assert_eq!(result.checks.len(), 12, "{:?}", result.checks);
         for check in &result.checks {
             assert!(check.ok, "{} failed: {}", check.name, check.detail);
             assert!(check.name.starts_with("runtime-"));
@@ -1551,7 +1597,7 @@ mod tests {
         for check in &result.checks {
             assert!(check.ok, "{} failed: {}", check.name, check.detail);
         }
-        assert_eq!(result.checks.len(), 11);
+        assert_eq!(result.checks.len(), 12);
     }
 
     #[test]
@@ -1674,7 +1720,7 @@ mod tests {
         assert!(!helper.ok);
         assert!(helper.detail.contains("timed out"), "{}", helper.detail);
         assert!(helper.detail.contains("fix:"));
-        assert_eq!(result.checks.len(), 11);
+        assert_eq!(result.checks.len(), 12);
         assert!(check(&result, "runtime-budget").ok);
     }
 
@@ -1709,7 +1755,7 @@ mod tests {
         let started = Instant::now();
         let result = run(base.home.path(), None, options(&base));
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert_eq!(result.checks.len(), 11);
+        assert_eq!(result.checks.len(), 12);
         // The record claims to be ready but has no live helper, which the
         // consistency check reports; doctor still returns.
         assert!(!check(&result, "runtime-workspaces").ok);

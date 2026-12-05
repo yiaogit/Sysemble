@@ -11,7 +11,7 @@ use sysemble_api::{
 };
 
 use crate::target::driver::DriverErrorKind;
-use crate::target::frames::{FrameStore, KEEP_DEFAULT};
+use crate::target::frames::FrameStore;
 use crate::target::look::{self, Look, LookError};
 use crate::target::picture::Picture;
 use crate::target::recognize::{cell_of, read_frame, Found, Recognizer};
@@ -130,8 +130,19 @@ pub fn ui_lines(
 }
 
 impl Target<'_> {
+    /// The frames kept of this target, oldest first.
+    pub fn frames_stored(&self) -> Vec<crate::target::frames::StoredFrame> {
+        self.frames().list()
+    }
+
+    /// Whether the target has a screen at all (its definition's `display`).
+    /// `false` when there is no target.
+    pub fn has_display(&self) -> bool {
+        matches!(self.store.load(), Ok(Some(record)) if record.display)
+    }
+
     pub(super) fn frames(&self) -> FrameStore {
-        FrameStore::new(&self.store.dir().join("frames"), KEEP_DEFAULT)
+        FrameStore::new(&self.store.dir().join("frames"), self.store.frames_kept())
     }
 
     fn no_display(&self) -> ApiError {

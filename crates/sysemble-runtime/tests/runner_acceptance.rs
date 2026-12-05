@@ -130,6 +130,109 @@ fn runner_starts_with_runner_mode_no_repo_ordered_read_only_disks_and_only_the_r
     drop(runtime);
 }
 
+fn start_with_executor(
+    fixture: &Fixture,
+) -> (
+    RuntimeHandle,
+    Arc<Supervisor>,
+    Arc<val_support::ValExecutor>,
+) {
+    val_support::write_runtime_key(fixture.home.path());
+    let executor = val_support::ValExecutor::new("");
+    let mut config = fixture.config();
+    config.executor = executor.clone();
+    let handle = fixture.start_with(config, true, false, None);
+    let supervisor = handle.runtime().supervisor().expect("supervisor").clone();
+    (handle, supervisor, executor)
+}
+
+#[test]
+fn a_runner_with_a_share_gets_it_read_only_and_mounts_it_itself() {
+    let fixture = Fixture::new("runner-share");
+    let (runtime, supervisor, executor) = start_with_executor(&fixture);
+    let inputs = fixture.home.path().join("inputs");
+    fs::create_dir_all(inputs.join("out")).unwrap();
+    fs::write(inputs.join("out/disk.img"), b"image").unwrap();
+    let mut spec = RunnerSpec::new(Vec::new());
+    spec.share = Some(inputs.clone());
+    let runner = Runner::start(&supervisor, spec).expect("start runner");
+    let dir = runner.paths().dir.clone();
+    let args = fs::read_to_string(dir.join("helper-args.txt")).expect("helper args recorded");
+    // Still a closed machine; the share is the helper's read-only one.
+    assert!(args.contains("--mode runner"), "{args}");
+    assert!(
+        args.contains(&format!("--repo {}", inputs.display())),
+        "{args}"
+    );
+    assert!(args.contains("--repo-ro"), "{args}");
+    assert!(!args.contains("--no-repo"), "{args}");
+    // The start-up script of the machine leaves /work alone: the runtime
+    // mounted it, once, read-only, at the path a workspace has it at.
+    let mounts = executor.mounts.lock().unwrap().clone();
+    assert_eq!(mounts.len(), 1, "{mounts:?}");
+    for part in [
+        "'sudo' '-n' 'mount' '-t' 'virtiofs'",
+        "'-o' 'ro,nosuid,nodev'",
+        "'sysemble-repo' '/work'",
+    ] {
+        assert!(mounts[0].contains(part), "{}", mounts[0]);
+    }
+    runner.destroy();
+    assert!(!dir.exists());
+    // Destroying the machine leaves what was shared with it alone.
+    assert_eq!(fs::read(inputs.join("out/disk.img")).unwrap(), b"image");
+    drop(runtime);
+}
+
+#[test]
+fn a_share_that_cannot_be_mounted_or_is_no_directory_is_a_machine_that_did_not_start() {
+    let fixture = Fixture::new("runner-share-fails");
+    let (runtime, supervisor, executor) = start_with_executor(&fixture);
+    let inputs = fixture.home.path().join("inputs");
+    fs::create_dir_all(&inputs).unwrap();
+
+    *executor.mount_exit.lock().unwrap() = 32;
+    let mut spec = RunnerSpec::new(Vec::new());
+    spec.share = Some(inputs.clone());
+    let error = Runner::start(&supervisor, spec).expect_err("the mount fails");
+    assert_eq!(
+        error.code,
+        sysemble_api::ErrorCode::SysembleGuestUnreachable,
+        "{error:?}"
+    );
+    assert!(
+        error.message.contains("read-only share"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("32"), "{}", error.message);
+    // Nothing of the machine is left.
+    assert!(runner_dirs(&fixture).is_empty());
+    assert!(lease_ids(&fixture).is_empty());
+    assert_eq!(active_count(fixture.home.path()), 0);
+
+    // A file where the directory should be is refused before anything starts.
+    *executor.mount_exit.lock().unwrap() = 0;
+    let file = fixture.home.path().join("not-a-directory");
+    fs::write(&file, b"x").unwrap();
+    let mut spec = RunnerSpec::new(Vec::new());
+    spec.share = Some(file);
+    let error = Runner::start(&supervisor, spec).expect_err("not a directory");
+    assert_eq!(
+        error.code,
+        sysemble_api::ErrorCode::SysembleInternal,
+        "{error:?}"
+    );
+    assert!(runner_dirs(&fixture).is_empty());
+    assert_eq!(executor.mounts.lock().unwrap().len(), 1);
+
+    // And a runner without a share is as it always was: no mount at all.
+    let runner = Runner::start(&supervisor, RunnerSpec::new(Vec::new())).expect("plain runner");
+    assert_eq!(executor.mounts.lock().unwrap().len(), 1);
+    runner.destroy();
+    drop(runtime);
+}
+
 #[test]
 fn runner_start_failures_leave_no_directory_or_lease() {
     let fixture = Fixture::new("runner-fail");

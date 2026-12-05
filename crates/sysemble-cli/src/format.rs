@@ -77,7 +77,10 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "target.checkpoint" => vec![text(data, "checkpoint")],
         "target.restore" => target_restore(data),
         "target.diff" => kv(&[("job", text(data, "job"))]),
-        "check.run" => kv(&[("job", text(data, "job"))]),
+        "check.run" | "verify.run" => kv(&[("job", text(data, "job"))]),
+        "evidence.list" => evidence_list(data),
+        "evidence.get" => evidence_show(data),
+        "evidence.verify" => evidence_verify(data),
         "target.ui" => target_ui(data),
         "target.wait" => target_wait(data),
         "target.input" => target_input(data),
@@ -649,15 +652,24 @@ pub(crate) fn check_result_lines(result: &Value) -> Vec<String> {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let total = pass + fail + inconclusive;
+    let sealed = result.get("protection").and_then(Value::as_str) == Some("sealed");
     let verdict = result.get("verdict").and_then(Value::as_str).unwrap_or("");
-    let mut first = format!("check: {verdict}");
+    let mut first = format!("{}: {verdict}", if sealed { "verdict" } else { "check" });
     if verdict == "inconclusive" {
         if let Some(reason) = result.get("reason").and_then(Value::as_str) {
             first.push_str(&format!(" ({reason})"));
         }
     }
+    let mut qualifiers = protection;
+    if let Some(evidence) = result
+        .get("evidence")
+        .and_then(Value::as_str)
+        .filter(|evidence| !evidence.is_empty())
+    {
+        qualifiers.push_str(&format!("; evidence {evidence}"));
+    }
     first.push_str(&format!(
-        "  ({protection}; {total} run{}: {pass} pass, {fail} fail, {inconclusive} inconclusive)",
+        "  ({qualifiers}; {total} run{}: {pass} pass, {fail} fail, {inconclusive} inconclusive)",
         if total == 1 { "" } else { "s" }
     ));
     let mut lines = vec![first];
@@ -690,6 +702,212 @@ pub(crate) fn check_result_lines(result: &Value) -> Vec<String> {
             }
         }
     }
+    lines
+}
+
+fn evidence_list(data: &Value) -> Vec<String> {
+    let Some(items) = data.get("evidence").and_then(Value::as_array) else {
+        return vec!["no evidence".to_string()];
+    };
+    if items.is_empty() {
+        return vec!["no evidence".to_string()];
+    }
+    let mut rows = Vec::new();
+    for item in items {
+        let verdict = text(item, "verdict");
+        let reason = item.get("reason").and_then(Value::as_str);
+        let verdict = match reason {
+            Some(reason) if !reason.is_empty() => format!("{verdict}/{reason}"),
+            _ => verdict,
+        };
+        let mut job = text(item, "job");
+        if let Some(problem) = item
+            .get("problem")
+            .and_then(Value::as_str)
+            .filter(|problem| !problem.is_empty())
+        {
+            job.push_str(&format!("  ! {}", check_clean(problem)));
+        }
+        rows.push(vec![
+            text(item, "id"),
+            text(item, "created_at"),
+            text(item, "workspace"),
+            check_clean(&verdict),
+            job,
+        ]);
+    }
+    table(&["ID", "CREATED", "WORKSPACE", "VERDICT", "JOB"], rows)
+}
+
+fn evidence_verify(data: &Value) -> Vec<String> {
+    let checked: Vec<&str> = data
+        .get("checked")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if checked.is_empty() {
+        vec!["ok: (no evidence)".to_string()]
+    } else {
+        vec![format!("ok: {}", checked.join(" "))]
+    }
+}
+
+fn evidence_sha12(value: &str) -> String {
+    value.chars().take(12).collect()
+}
+
+fn evidence_inputs(manifest: &Value) -> Vec<String> {
+    let empty = Vec::new();
+    let files = manifest
+        .get("inputs")
+        .and_then(|inputs| inputs.get("files"))
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    if files.is_empty() {
+        return vec!["inputs:".to_string(), "  (none)".to_string()];
+    }
+    let role_width = files
+        .iter()
+        .map(|file| text(file, "role").chars().count())
+        .max()
+        .unwrap_or(0);
+    let path_width = files
+        .iter()
+        .map(|file| check_clean(&text(file, "path")).chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut lines = vec!["inputs:".to_string()];
+    for file in files {
+        let role = check_clean(&text(file, "role"));
+        let path = check_clean(&text(file, "path"));
+        let digest = evidence_sha12(&text(file, "sha256"));
+        lines.push(format!(
+            "  {role:<role_width$}  {path:<path_width$}  sha256 {digest}  {} bytes",
+            number(file, "size")
+        ));
+    }
+    lines
+}
+
+fn evidence_files(data: &Value) -> Vec<String> {
+    let empty = Vec::new();
+    let files = data
+        .get("files")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    if files.is_empty() {
+        return vec!["files: 0".to_string()];
+    }
+    let path_width = files
+        .iter()
+        .map(|file| check_clean(&text(file, "path")).chars().count())
+        .max()
+        .unwrap_or(0);
+    let size_width = files
+        .iter()
+        .map(|file| number(file, "size").chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut lines = vec![format!("files: {}", files.len())];
+    for file in files {
+        let path = check_clean(&text(file, "path"));
+        let size = number(file, "size");
+        let digest = evidence_sha12(&text(file, "sha256"));
+        lines.push(format!(
+            "  {path:<path_width$}  {size:>size_width$}  {digest}"
+        ));
+    }
+    lines
+}
+
+pub(crate) fn evidence_result_tail(data: &Value) -> Vec<String> {
+    let manifest = data.get("manifest").unwrap_or(&Value::Null);
+    let mut lines = evidence_inputs(manifest);
+    lines.push(format!(
+        "evidence: {}  {}",
+        text(manifest, "id"),
+        text(data, "dir")
+    ));
+    lines
+}
+
+pub(crate) fn evidence_unavailable_line(id: &str, message: &str) -> String {
+    format!(
+        "evidence: {id}  (could not be read: {})",
+        check_clean(message)
+    )
+}
+
+fn evidence_show(data: &Value) -> Vec<String> {
+    let manifest = data.get("manifest").unwrap_or(&Value::Null);
+    let id = text(manifest, "id");
+    let protection = text(manifest, "protection");
+    let environment = text(manifest, "environment");
+    let mut manifest_view = manifest.as_object().cloned().unwrap_or_default();
+    manifest_view.insert("evidence".to_string(), Value::String(id.clone()));
+    let manifest_view = Value::Object(manifest_view);
+    let mut lines = vec![format!(
+        "evidence {id}  ({protection}; {environment})  {}  workspace {}  job {}",
+        text(manifest, "created_at"),
+        text(manifest, "workspace"),
+        text(manifest, "job")
+    )];
+    lines.extend(check_result_lines(&manifest_view));
+    lines.extend(evidence_inputs(manifest));
+    let check = manifest
+        .get("inputs")
+        .and_then(|inputs| inputs.get("check_sha256"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let target = manifest
+        .get("inputs")
+        .and_then(|inputs| inputs.get("target_sha256"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    lines.push(format!(
+        "definitions: check sha256 {}  target sha256 {}",
+        evidence_sha12(check),
+        evidence_sha12(target)
+    ));
+    let inputs = manifest.get("inputs").unwrap_or(&Value::Null);
+    let emulator = inputs.get("emulator").unwrap_or(&Value::Null);
+    lines.push(format!(
+        "verifier: {} (sha256 {})  runtime {}  emulator {} {} {} {}",
+        text(inputs, "base_image"),
+        evidence_sha12(&text(inputs, "base_image_sha256")),
+        text(inputs, "runtime_version"),
+        text(emulator, "version"),
+        text(emulator, "machine"),
+        text(emulator, "accel"),
+        text(emulator, "arch")
+    ));
+    if let Some(origin) = manifest.get("origin").filter(|origin| origin.is_object()) {
+        let workspace = text(origin, "workspace");
+        if let Some(checkpoint) = origin.get("checkpoint").and_then(Value::as_str) {
+            lines.push(format!(
+                "origin: workspace {workspace}, checkpoint {checkpoint}"
+            ));
+        } else {
+            lines.push(format!("origin: workspace {workspace} (no save point)"));
+        }
+    } else {
+        lines.push("origin: (none)".to_string());
+    }
+    if let Some(previous) = manifest
+        .get("previous")
+        .filter(|previous| previous.is_object())
+    {
+        lines.push(format!(
+            "previous: {} (sha256 {})",
+            text(previous, "id"),
+            evidence_sha12(&text(previous, "digest"))
+        ));
+    } else {
+        lines.push("previous: (none)".to_string());
+    }
+    lines.push(format!("digest: {}", text(data, "digest")));
+    lines.extend(evidence_files(data));
+    lines.push(format!("dir: {}", text(data, "dir")));
     lines
 }
 
@@ -2361,5 +2579,183 @@ mod tests {
         let detail = check_truncate(&format!("{long}\tmore"), 80);
         assert_eq!(detail.chars().count(), 80);
         assert!(detail.ends_with('…'));
+    }
+
+    fn evidence_manifest() -> Value {
+        json!({
+            "id": "e7",
+            "created_at": "2026-12-05T15:34:56Z",
+            "job": "jxil9m1qgsv",
+            "workspace": "dev",
+            "inputs": {
+                "files": [{
+                    "role": "image", "path": "out/disk.img",
+                    "sha256": "3b1f0c0000000000000000000000000000000000000000000000000000000000",
+                    "size": 2147483648u64
+                }],
+                "check_sha256": "303d92c719510000000000000000000000000000000000000000000000000000",
+                "target_sha256": "a89077fc05360000000000000000000000000000000000000000000000000000",
+                "base_image": "sysemble-vm:0.4.1",
+                "base_image_sha256": "abc0000000000000000000000000000000000000000000000000000000000000",
+                "runtime_version": "0.0.1",
+                "emulator": {"version": "9.2.0", "machine": "pc-q35", "accel": "hvf", "arch": "x86_64"}
+            },
+            "environment": "simulated",
+            "protection": "sealed",
+            "origin": {"workspace": "dev", "checkpoint": "c2", "stage": null},
+            "verdict": "pass",
+            "reason": null,
+            "tally": {"pass": 1, "fail": 0, "inconclusive": 0},
+            "runs": [{
+                "run": 1, "verdict": "pass", "reason": null,
+                "steps": [check_step(1, "boot", "pass", json!({}), None, None)]
+            }],
+            "limitations": [],
+            "previous": {
+                "id": "e6",
+                "digest": "a68182fc612c0000000000000000000000000000000000000000000000000000"
+            }
+        })
+    }
+
+    fn evidence_get() -> Value {
+        json!({
+            "manifest": evidence_manifest(),
+            "files": [
+                {"path": "check.yaml", "size": 344, "sha256": "303d92c719510000000000000000000000000000000000000000000000000000"},
+                {"path": "manifest.json", "size": 5381, "sha256": "5fdd382d00190000000000000000000000000000000000000000000000000000"}
+            ],
+            "digest": "a41f970e2b1f0000000000000000000000000000000000000000000000000000",
+            "dir": "/Users/example/Sysemble/evidence/e7"
+        })
+    }
+
+    #[test]
+    fn sealed_result_first_line_and_evidence() {
+        let mut result = check_result(
+            "pass",
+            None,
+            vec![json!({
+                "run": 1, "verdict": "pass", "reason": null,
+                "steps": [check_step(1, "boot", "pass", json!({}), None, None)]
+            })],
+        );
+        result["protection"] = json!("sealed");
+        result["evidence"] = json!("e7");
+        let lines = check_result_lines(&result);
+        assert_eq!(
+            lines[0],
+            "verdict: pass  (sealed; evidence e7; 1 run: 1 pass, 0 fail, 0 inconclusive)"
+        );
+        let self_test = check_result(
+            "pass",
+            None,
+            vec![json!({
+                "run": 1, "verdict": "pass", "reason": null,
+                "steps": [check_step(1, "boot", "pass", json!({}), None, None)]
+            })],
+        );
+        assert_eq!(
+            check_result_lines(&self_test)[0],
+            "check: pass  (self-test; 1 run: 1 pass, 0 fail, 0 inconclusive)"
+        );
+    }
+
+    #[test]
+    fn evidence_list_has_three_rows_and_empty() {
+        let data = json!({"evidence": [
+            {"id": "e1", "created_at": "2026-12-05T15:34:56Z", "workspace": "dev",
+             "verdict": "pass", "reason": null, "job": "jxil9m1qgsv", "problem": null},
+            {"id": "e2", "created_at": "2026-12-05T15:40:02Z", "workspace": "dev",
+             "verdict": "inconclusive", "reason": "cancelled", "job": "ja6s3t4bf1k", "problem": null},
+            {"id": "e3", "created_at": "2026-12-05T15:41:10Z", "workspace": "dev",
+             "verdict": "pass", "reason": null, "job": "jb7", "problem": "directory missing"}
+        ]});
+        let lines = method_lines("evidence.list", &data);
+        assert_eq!(lines[0].split_whitespace().next(), Some("ID"));
+        assert!(lines[1].contains("e1") && lines[1].contains("pass"));
+        assert!(lines[2].contains("inconclusive/cancelled"));
+        assert!(lines[3].contains("! directory missing"));
+        assert_eq!(
+            method_lines("evidence.list", &json!({"evidence": []})),
+            ["no evidence"]
+        );
+    }
+
+    #[test]
+    fn evidence_show_prints_every_section() {
+        let lines = method_lines("evidence.get", &evidence_get());
+        let text = lines.join(
+            "
+",
+        );
+        assert_eq!(
+            lines[0],
+            "evidence e7  (sealed; simulated)  2026-12-05T15:34:56Z  workspace dev  job jxil9m1qgsv"
+        );
+        for expected in [
+            "verdict: pass  (sealed; evidence e7;",
+            "run 1: pass",
+            "limitations:",
+            "inputs:",
+            "image",
+            "out/disk.img",
+            "sha256 3b1f0c000000",
+            "definitions: check sha256 303d92c71951  target sha256 a89077fc0536",
+            "verifier: sysemble-vm:0.4.1 (sha256 abc000000000)  runtime 0.0.1  emulator 9.2.0 pc-q35 hvf x86_64",
+            "origin: workspace dev, checkpoint c2",
+            "previous: e6 (sha256 a68182fc612c)",
+            "digest: a41f970e2b1f0000000000000000000000000000000000000000000000000000",
+            "files: 2",
+            "check.yaml",
+            "manifest.json",
+            "dir: /Users/example/Sysemble/evidence/e7",
+        ] {
+            assert!(text.contains(expected), "missing {expected}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn evidence_show_handles_empty_origin_previous_and_inputs() {
+        let mut data = evidence_get();
+        data["manifest"]["inputs"]["files"] = json!([]);
+        data["manifest"]["origin"] = Value::Null;
+        data["manifest"]["previous"] = Value::Null;
+        data["files"] = json!([]);
+        let text = method_lines("evidence.get", &data).join(
+            "
+",
+        );
+        assert!(text.contains("inputs:\n  (none)"), "{text}");
+        assert!(text.contains("origin: (none)"), "{text}");
+        assert!(text.contains("previous: (none)"), "{text}");
+        assert!(text.contains("files: 0"), "{text}");
+    }
+
+    #[test]
+    fn evidence_verify_success_and_empty() {
+        assert_eq!(
+            method_lines("evidence.verify", &json!({"checked": ["e1", "e2", "e3"]})),
+            ["ok: e1 e2 e3"]
+        );
+        assert_eq!(
+            method_lines("evidence.verify", &json!({"checked": []})),
+            ["ok: (no evidence)"]
+        );
+    }
+
+    #[test]
+    fn evidence_result_tail_has_inputs_and_directory() {
+        let lines = evidence_result_tail(&evidence_get());
+        assert!(lines[0] == "inputs:");
+        assert!(lines.iter().any(|line| line.contains("out/disk.img")));
+        assert_eq!(
+            lines.last().unwrap(),
+            "evidence: e7  /Users/example/Sysemble/evidence/e7"
+        );
+        assert_eq!(
+            evidence_unavailable_line("e7", "bad\nthing"),
+            "evidence: e7  (could not be read: bad thing)"
+        );
     }
 }

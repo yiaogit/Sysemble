@@ -136,6 +136,7 @@ fn run(
     let runner_started = Instant::now();
     let spec = RunnerSpec {
         extra_disks: vec![baseline.disk.clone(), snapshot.disk.clone()],
+        share: None,
         config: runner_config,
     };
     let runner = Runner::start(supervisor, spec)?;

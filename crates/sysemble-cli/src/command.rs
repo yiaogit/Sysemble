@@ -392,6 +392,11 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         if let Wait::Seconds(seconds) = invocation.wait {
             params["timeout_s"] = json!(seconds);
         }
+        let endless_check_wait =
+            matches!(spec.name, "check.run" | "verify.run") && invocation.wait == Wait::Default;
+        if endless_check_wait {
+            params["timeout_s"] = json!(60);
+        }
         let mut ignore_events = |_: EventKind, _: &[u8]| {};
         if !invocation.json {
             eprintln!(
@@ -399,17 +404,22 @@ fn run_method(invocation: MethodInvocation) -> u8 {
                  use `sysemble job cancel {job}` to cancel"
             );
         }
-        data = match client.call("job.wait", params, &mut ignore_events) {
-            Ok(data) => data,
-            Err(error) if error.code() == ErrorCode::SysembleTimeout => {
-                let message = format!("{} (job {job})", error.message());
-                let augmented = CliError::new(error.code(), message).with_next(format!(
-                    "job {job} is still running and was not cancelled; check `sysemble job \
-                     status {job}` or wait again with `sysemble job wait {job}`"
-                ));
-                return report_error_with_job(&augmented, invocation.json, Some(&job));
+        data = loop {
+            match client.call("job.wait", params.clone(), &mut ignore_events) {
+                Ok(data) => break data,
+                Err(error) if error.code() == ErrorCode::SysembleTimeout && endless_check_wait => {
+                    continue;
+                }
+                Err(error) if error.code() == ErrorCode::SysembleTimeout => {
+                    let message = format!("{} (job {job})", error.message());
+                    let augmented = CliError::new(error.code(), message).with_next(format!(
+                        "job {job} is still running and was not cancelled; check `sysemble job \
+                         status {job}` or wait again with `sysemble job wait {job}`"
+                    ));
+                    return report_error_with_job(&augmented, invocation.json, Some(&job));
+                }
+                Err(error) => return report_error(&error, invocation.json),
             }
-            Err(error) => return report_error(&error, invocation.json),
         };
     }
 
@@ -419,7 +429,8 @@ fn run_method(invocation: MethodInvocation) -> u8 {
     // it, by either command, is shown what it came to. What `job.wait`
     // returns does not say what kind of job it was, so there the result is
     // known by its shape.
-    let asked_for_a_check = spec.name == "check.run" && invocation.wait != Wait::None;
+    let asked_for_a_check =
+        matches!(spec.name, "check.run" | "verify.run") && invocation.wait != Wait::None;
     let mut printed_check_result = false;
     if (asked_for_a_check || spec.name == "job.wait") && !invocation.json {
         if let Some(result) = data
@@ -427,9 +438,7 @@ fn run_method(invocation: MethodInvocation) -> u8 {
             .filter(|result| asked_for_a_check || format::is_check_result(result))
             .filter(|result| !result.is_null())
         {
-            for line in format::check_result_lines(result) {
-                println!("{line}");
-            }
+            print_check_result(&mut client, result, invocation.json);
             printed_check_result = true;
         }
     }
@@ -679,6 +688,31 @@ fn print_target_exec(data: &Value) {
         let _ = writeln!(stderr_stream, "{note}");
     }
     let _ = stderr_stream.flush();
+}
+
+fn print_check_result(client: &mut RuntimeClient, result: &Value, json: bool) {
+    for line in format::check_result_lines(result) {
+        println!("{line}");
+    }
+    if json {
+        return;
+    }
+    let Some(id) = result
+        .get("evidence")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
+        return;
+    };
+    let mut ignore_events = |_: EventKind, _: &[u8]| {};
+    match client.call("evidence.get", json!({"id": id}), &mut ignore_events) {
+        Ok(detail) => {
+            for line in format::evidence_result_tail(&detail) {
+                println!("{line}");
+            }
+        }
+        Err(error) => println!("{}", format::evidence_unavailable_line(id, error.message())),
+    }
 }
 
 fn print_success(data: &Value, json: bool, method: &str, wait: Wait, long_running: bool) {

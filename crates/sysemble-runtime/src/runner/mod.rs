@@ -82,6 +82,10 @@ pub struct RunnerSpec {
     /// Extra disks, in the order the guest sees them: `/dev/vdb`, `/dev/vdc`, …
     /// They are always attached read-only.
     pub extra_disks: Vec<PathBuf>,
+    /// A directory of the host shown to the machine read-only at
+    /// [`SHARE_MOUNT_POINT`] (design 0014 §1.2: the inputs of a verdict).
+    /// Read-only is enforced by the host side of the share.
+    pub share: Option<PathBuf>,
     pub config: RunnerConfig,
 }
 
@@ -89,10 +93,22 @@ impl RunnerSpec {
     pub fn new(extra_disks: Vec<PathBuf>) -> Self {
         Self {
             extra_disks,
+            share: None,
             config: RunnerConfig::default(),
         }
     }
 }
+
+/// Where a validation machine sees its read-only share: the path a workspace
+/// has its shared directory at, so that a path written for one is a path in
+/// the other.
+pub const SHARE_MOUNT_POINT: &str = "/work";
+
+/// The name the helper gives the share (the same one a workspace's has).
+const SHARE_TAG: &str = "sysemble-repo";
+
+/// How long mounting the share may take.
+const SHARE_MOUNT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The result of one command in the validation machine.
 #[derive(Debug, Clone)]
@@ -186,7 +202,7 @@ impl Runner {
         // The id depends on the atomically generated name above; fill the
         // paths before creating anything.
         runner.paths = supervisor.runner_paths(&runner.id);
-        match runner.start_inner(spec.extra_disks) {
+        match runner.start_inner(spec.extra_disks, spec.share) {
             Ok(()) => Ok(runner),
             Err(error) => {
                 runner.cleanup();
@@ -207,7 +223,22 @@ impl Runner {
         self.access.as_ref()
     }
 
-    fn start_inner(&mut self, extra_disks: Vec<PathBuf>) -> Result<(), ApiError> {
+    fn start_inner(
+        &mut self,
+        extra_disks: Vec<PathBuf>,
+        share: Option<PathBuf>,
+    ) -> Result<(), ApiError> {
+        if let Some(share) = &share {
+            let is_directory = fs::symlink_metadata(share)
+                .map(|metadata| metadata.file_type().is_dir())
+                .unwrap_or(false);
+            if !is_directory {
+                return Err(ApiError::internal(format!(
+                    "the directory to share with the validation machine, {}, is not a directory",
+                    share.display()
+                )));
+            }
+        }
         for disk in &extra_disks {
             let metadata = fs::symlink_metadata(disk).map_err(|error| {
                 ApiError::new(
@@ -271,8 +302,8 @@ impl Runner {
             cpus: self.config.cpus,
             memory_mb: self.config.memory_mb,
             mac: mac_for(&self.id),
-            repo: None,
-            repo_ro: false,
+            repo: share.clone(),
+            repo_ro: share.is_some(),
             mode: Some("runner".to_string()),
             extra_disk: None,
             egress_off: false,
@@ -344,6 +375,43 @@ impl Runner {
             lease_id: self.id.clone(),
         });
         self.registered = true;
+        if share.is_some() {
+            self.mount_share()?;
+        }
+        Ok(())
+    }
+
+    /// Mount the read-only share. The base image's start-up script leaves
+    /// `/work` alone in a validation machine, so the runtime mounts it
+    /// itself; `ro` is said again here although the host already refuses
+    /// writes.
+    fn mount_share(&self) -> Result<(), ApiError> {
+        let argv: Vec<String> = [
+            "sudo",
+            "-n",
+            "mount",
+            "-t",
+            "virtiofs",
+            "-o",
+            "ro,nosuid,nodev",
+            SHARE_TAG,
+            SHARE_MOUNT_POINT,
+        ]
+        .iter()
+        .map(|part| part.to_string())
+        .collect();
+        let events = EventSink::discard(format!("runner-{}", self.id));
+        let output = self.run(&argv, SHARE_MOUNT_TIMEOUT, &events)?;
+        if output.exit_code != 0 {
+            return Err(ApiError::new(
+                ErrorCode::SysembleGuestUnreachable,
+                format!(
+                    "the validation machine could not mount its read-only share (mount exited {}): {}",
+                    output.exit_code,
+                    self.redact(output.stderr.lines().last().unwrap_or("no message"))
+                ),
+            ));
+        }
         Ok(())
     }
 

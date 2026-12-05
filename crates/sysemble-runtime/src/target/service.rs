@@ -21,7 +21,7 @@ use super::driver::{
     Was, SERIAL_READ_DEFAULT,
 };
 use super::launch::{translate, Instance};
-use super::store::{MadeBy, SerialCursor, TargetRecord, TargetStore, RECORD_VERSION};
+use super::store::{EmulatorSeen, MadeBy, SerialCursor, TargetRecord, TargetStore, RECORD_VERSION};
 use super::text::{last_lines, serial_text};
 use crate::stages::Families;
 
@@ -321,6 +321,11 @@ impl Target<'_> {
             boot_timeout_s: definition.boot_timeout_s(),
             last_frame: None,
             made_by,
+            emulator: Some(EmulatorSeen {
+                version: report.emulator.version,
+                machine: report.emulator.machine,
+                accel: report.emulator.accel,
+            }),
         };
         let saved = self
             .store
@@ -548,6 +553,31 @@ impl Target<'_> {
             let _ = self.store.save(record);
         }
         fetched
+    }
+
+    /// Bring the serial output of the current boot to the host, all of it,
+    /// and say which boot that is, how many bytes of it the driver has
+    /// handed over, and whether some were past what is kept. `None` when
+    /// there is no target. For whoever keeps the log (a
+    /// sealed verdict does): a restart discards the log of the boot before.
+    pub fn serial_to_the_end(&self) -> Result<Option<SerialCursor>, ApiError> {
+        let Some(mut record) = self.record()? else {
+            return Ok(None);
+        };
+        // One fetch brings a bounded number of pieces; go on while it still
+        // brings something.
+        loop {
+            let before = record.serial;
+            let fetched = self.fetch_serial(&mut record);
+            match fetched {
+                Ok(()) if record.serial == before => break,
+                Ok(()) => {}
+                Err(error) if error.code == ErrorCode::SysembleNotFound => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        }
+        self.save(&record)?;
+        Ok(Some(record.serial))
     }
 
     fn fetch_serial_bytes(&self, record: &mut TargetRecord) -> Result<(), ApiError> {

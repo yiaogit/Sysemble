@@ -209,6 +209,10 @@ pub struct EvidenceSummary {
     pub verdict: Verdict,
     pub reason: Option<Reason>,
     pub job: String,
+    /// 这条证据登记在链上，但它的目录不在了、或清单读不了时，这里写明是哪一种；
+    /// 这时上面几项来自链上那一行（`reason` 为空）。没有问题时为 `null`。
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 /// Result of `evidence.list`, oldest first.
@@ -418,10 +422,20 @@ mod tests {
                 verdict: Verdict::Inconclusive,
                 reason: Some(Reason::NoAccess),
                 job: "jabcdefghij".to_string(),
+                problem: None,
             }],
         };
         let value = serde_json::to_value(&list).unwrap();
         assert_eq!(value["evidence"][0]["reason"], json!("no_access"));
+        // Nothing wrong with it: the field is there and says so.
+        assert_eq!(value["evidence"][0]["problem"], Value::Null);
+        // A row written before the field existed still reads.
+        let old: EvidenceSummary = serde_json::from_value(json!({
+            "id": "e1", "created_at": "2026-12-04T03:00:00Z", "workspace": "dev",
+            "verdict": "pass", "reason": null, "job": "jabcdefghij"
+        }))
+        .unwrap();
+        assert_eq!(old.problem, None);
         assert_eq!(
             serde_json::from_value::<EvidenceListResult>(value).unwrap(),
             list

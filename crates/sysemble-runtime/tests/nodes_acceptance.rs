@@ -92,10 +92,33 @@ fn listed(client: &Client, all: bool) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A directory under `evidence/` with this manifest. Not evidence until it
+/// is registered.
 fn evidence(fixture: &Fixture, id: &str, text: &str) {
     let dir = fixture.home.path().join("evidence").join(id);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("manifest.json"), text).unwrap();
+}
+
+/// Register `id` in the operation log the way a verdict does when it seals
+/// its evidence.
+fn register(runtime: &sysemble_runtime::RuntimeHandle, id: &str) {
+    use sysemble_runtime::oplog::OplogEntry;
+    runtime
+        .runtime()
+        .oplog()
+        .append(OplogEntry {
+            session: "system".to_string(),
+            actor: sysemble_api::Actor::System,
+            method: sysemble_api::EVIDENCE_SEAL_METHOD.to_string(),
+            target: id.to_string(),
+            params_sha256: "0".repeat(64),
+            summary: "verdict=fail workspace=dev".to_string(),
+            result: "ok".to_string(),
+            duration_ms: 0,
+            job: Some("j0123456789".to_string()),
+        })
+        .unwrap();
 }
 
 // ---------------------------------------------------------------------------
@@ -1025,11 +1048,21 @@ fn evidence_keeps_a_workspace_and_unreadable_evidence_keeps_it_too() {
         "e1",
         r#"{"id":"e1","verdict":"fail","origin":{"workspace":"dev","checkpoint":"c1","stage":null}}"#,
     );
-    // The tree shows the verdict on the node.
+    // A directory nobody registered is not evidence: the tree shows nothing.
+    let tree = client.call("env.tree", json!({"env": "dev"}));
+    assert_eq!(ok(&tree)["nodes"][0]["evidence"], json!([]));
+    register(&runtime, "e1");
+    // Registered, the tree shows the verdict on the node.
     let tree = client.call("env.tree", json!({"env": "dev"}));
     assert_eq!(
         ok(&tree)["nodes"][0]["evidence"],
         json!([{"id": "e1", "verdict": "fail"}])
+    );
+    // Something that only looks like evidence for `plain` keeps nothing.
+    evidence(
+        &fixture,
+        "e5",
+        r#"{"id":"e5","verdict":"pass","origin":{"workspace":"plain","checkpoint":"c1","stage":null}}"#,
     );
 
     let dev = client.call("env.rm", json!({"env": "dev"}));
@@ -1041,6 +1074,7 @@ fn evidence_keeps_a_workspace_and_unreadable_evidence_keeps_it_too() {
     // A manifest that cannot be read: what it refers to is not known, so a
     // workspace with checkpoints is kept rather than removed.
     evidence(&fixture, "e2", "{ damaged");
+    register(&runtime, "e2");
     let other = client.call("env.rm", json!({"env": "other"}));
     assert_eq!(ok(&other)["archived"], true, "{other}");
     assert_eq!(ok(&other)["kept_checkpoints"], json!(["c1"]));

@@ -445,6 +445,16 @@ impl TargetDriver for GuestDriver {
         wire::moved(value)
     }
 
+    fn outbox(&self) -> Result<(String, String), DriverError> {
+        let name = Exchange::fresh_name("out");
+        let path = self.exchange.guest_path(&name);
+        Ok((name, path))
+    }
+
+    fn take_out(&self, name: &str, max: u64) -> Result<Vec<u8>, DriverError> {
+        self.exchange.take(name, max)
+    }
+
     fn file_sha256(
         &self,
         instance: &Instance,

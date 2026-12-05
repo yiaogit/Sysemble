@@ -122,6 +122,19 @@ pub struct TargetRecord {
     /// was kept is an agent's.
     #[serde(default)]
     pub made_by: MadeBy,
+    /// The emulator this target was started in, as the driver reported it.
+    /// Absent in records written before this was kept.
+    #[serde(default)]
+    pub emulator: Option<EmulatorSeen>,
+}
+
+/// What the driver said of the emulator it started (design 0008 §4). Kept
+/// because a verdict's evidence names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmulatorSeen {
+    pub version: String,
+    pub machine: String,
+    pub accel: String,
 }
 
 /// Who a target belongs to (design 0013 §1.3). The next self-test replaces
@@ -157,6 +170,8 @@ impl TargetRecord {
 #[derive(Debug, Clone)]
 pub struct TargetStore {
     dir: PathBuf,
+    /// How many frames are kept (the most recent ones).
+    keep_frames: usize,
 }
 
 fn invalid_data(message: &str) -> io::Error {
@@ -169,7 +184,21 @@ impl TargetStore {
     pub fn new(targets_root: &Path, name: &str) -> Self {
         Self {
             dir: targets_root.join(name),
+            keep_frames: crate::target::frames::KEEP_DEFAULT,
         }
+    }
+
+    /// The same store, keeping up to `frames` frames instead of the few a
+    /// target tried by hand needs: a sealed verdict keeps what it saw
+    /// (design 0014 §3).
+    pub fn keeping_frames(mut self, frames: usize) -> Self {
+        self.keep_frames = frames.max(1);
+        self
+    }
+
+    /// How many frames this store keeps.
+    pub fn frames_kept(&self) -> usize {
+        self.keep_frames
     }
 
     pub fn dir(&self) -> &Path {
@@ -337,6 +366,7 @@ mod tests {
             boot_timeout_s: 300,
             last_frame: None,
             made_by: MadeBy::Agent,
+            emulator: None,
         }
     }
 

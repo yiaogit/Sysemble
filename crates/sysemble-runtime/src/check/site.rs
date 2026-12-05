@@ -1,0 +1,321 @@
+//! A bench made of a real target, wherever that target is (design 0014
+//! §1.3).
+//!
+//! The target of a self-test runs in a workspace; the target of a sealed
+//! verdict runs in a machine no agent can enter. What is done to it is the
+//! same in both — the function behind the `target.*` method of that name —
+//! and is written once, here, as [`SiteBench`]. What differs is how one gets
+//! hold of the target for a call, and that is a [`Site`]: one for a
+//! workspace, one for a verifier.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use sysemble_api::{
+    About, ApiError, ErrorCode, InputSink, Outcome, TargetCopyResult, TargetExecResult,
+    TargetStatusResult, TargetUiResult, TargetWaitResult,
+};
+
+use super::bench::{Bench, Refusal, Stopped};
+use crate::target::driver::{ExecReport, Moved};
+use crate::target::launch::in_workspace;
+use crate::target::reach::{self, Reach, Reaching};
+use crate::target::recognize::Recognizer;
+use crate::target::screen::LastReading;
+use crate::target::service::Target;
+use crate::target::store::{MadeBy, TargetStore};
+use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState};
+
+/// Where the target of a bench is, and what is kept of a run there.
+pub trait Site {
+    /// Do one thing with the target. Whatever must hold still for the call
+    /// (a workspace that must not be stopped underneath, say) is held for
+    /// its length. `action` is also given the memory, in MiB, of the machine
+    /// the emulator runs in.
+    fn with<T>(
+        &self,
+        action: impl FnOnce(&Target<'_>, u64) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError>;
+
+    /// Go into the target: log in the way its definition says, then `run`.
+    /// A failure comes back with what it was about.
+    fn reach<T>(
+        &self,
+        reaching: Reaching<'_>,
+        run: impl FnOnce(&Target<'_>, &Reach) -> Result<T, reach::Outcome>,
+    ) -> Result<T, (ApiError, About)>;
+
+    /// What reads text off a picture of the screen.
+    fn recognizer(&self) -> Arc<dyn Recognizer>;
+    /// The remembered reading of the last frame.
+    fn reading(&self) -> Arc<LastReading>;
+    /// The host's record of the target.
+    fn store(&self) -> TargetStore;
+    /// Where, in the machine the emulator runs in, the file a `copy … from`
+    /// brings out as `dst` is written.
+    fn out_path(&self, dst: &str) -> Result<String, reach::Outcome>;
+
+    /// See [`Bench::out_of_memory`].
+    fn out_of_memory(&self) -> Option<String> {
+        None
+    }
+    /// A command has run in the target. For a site that keeps its output.
+    fn ran(&self, _report: &ExecReport) {}
+    /// A file has been brought out to `path` (what [`out_path`](Self::out_path)
+    /// gave for `dst`). For a site that collects such files.
+    fn brought_out(&self, _dst: &str, _path: &str, _moved: &Moved) {}
+    /// See [`Bench::step_began`].
+    fn step_began(&self, _run: u32, _index: u32, _kind: sysemble_api::StepKind) {}
+    /// See [`Bench::step_ended`].
+    fn step_ended(&self, _run: u32, _index: u32, _outcome: Outcome) -> Vec<u32> {
+        Vec::new()
+    }
+    /// See [`Bench::run_ended`].
+    fn run_ended(&self, _run: u32) {}
+}
+
+/// The target at a [`Site`], as a bench. Every method is the function behind
+/// the `target.*` method of that name: nothing is checked less here than
+/// when an agent calls it.
+pub struct SiteBench<'a, S: Site> {
+    pub site: &'a S,
+    /// The definition every execution creates its target from.
+    pub target_text: &'a [u8],
+}
+
+fn told<T>((error, about): (ApiError, About)) -> Result<T, Refusal> {
+    Err(Refusal { error, about })
+}
+
+fn invalid(outcome: reach::Outcome) -> Refusal {
+    Refusal::from(match outcome {
+        reach::Outcome::Invalid(message) => ApiError::invalid(message),
+        other => ApiError::internal(format!("{other:?}")),
+    })
+}
+
+impl<S: Site> Bench for SiteBench<'_, S> {
+    fn status(&self) -> Result<Option<TargetStatusResult>, ApiError> {
+        match self.site.with(|target, _| target.status()) {
+            Ok(status) => Ok(Some(status)),
+            // "No target" is an answer here, not a failure.
+            Err(error) if error.code == ErrorCode::SysembleNotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn remove(&self) -> Result<(), ApiError> {
+        self.site.with(|target, _| target.down(false)).map(|_| ())
+    }
+
+    fn start_new(&self) -> Result<(), ApiError> {
+        self.site
+            .with(|target, hosting_memory_mb| {
+                target.up_new_for(
+                    self.target_text,
+                    hosting_memory_mb,
+                    &in_workspace,
+                    MadeBy::Check,
+                )
+            })
+            .map(|_| ())
+    }
+
+    fn start_again(&self) -> Result<(), ApiError> {
+        self.site
+            .with(|target, _| target.up_again_for(None))
+            .map(|_| ())
+    }
+
+    fn cut_power(&self) -> Result<(), ApiError> {
+        self.site.with(|target, _| target.down(true)).map(|_| ())
+    }
+
+    fn wait(
+        &self,
+        condition: &Condition,
+        limit: Option<Duration>,
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<TargetWaitResult, Stopped> {
+        let site = self.site;
+        let recognizer = site.recognizer();
+        let reading = site.reading();
+        let unless_told = site
+            .with(|target, _| target.wait_begin(condition))
+            .map_err(Stopped::Failed)?;
+        let limit = limit.unwrap_or(unless_told);
+        let state = std::cell::RefCell::new(WaitState::default());
+        let started = std::time::Instant::now();
+        wait_loop(
+            condition.interval(),
+            limit,
+            &mut || {
+                site.with(|target, _| {
+                    target.wait_round(
+                        condition,
+                        recognizer.as_ref(),
+                        &reading,
+                        &mut state.borrow_mut(),
+                    )
+                })
+            },
+            &mut |waited| {
+                site.with(|target, _| {
+                    Ok(target.wait_timed_out(
+                        condition,
+                        waited,
+                        recognizer.as_ref(),
+                        &reading,
+                        &mut state.borrow_mut(),
+                    ))
+                })
+                .unwrap_or_else(|error| timed_out_without_scene(condition, waited, &error))
+            },
+            wanted,
+            &|| started.elapsed(),
+            &std::thread::sleep,
+        )
+        .map_err(|end| match end {
+            WaitEnd::Failed(error) => Stopped::Failed(error),
+            WaitEnd::CallerGone => Stopped::NotWanted,
+        })
+    }
+
+    fn serial_has(&self, text: &str) -> Result<Option<String>, ApiError> {
+        let condition = Condition::Serial(text.to_string());
+        let recognizer = self.site.recognizer();
+        let reading = self.site.reading();
+        let looked = self.site.with(|target, _| {
+            target.wait_round(
+                &condition,
+                recognizer.as_ref(),
+                &reading,
+                &mut WaitState::default(),
+            )
+        });
+        match looked {
+            Ok(Some(hit)) => Ok(Some(hit.line.unwrap_or_else(|| text.to_string()))),
+            Ok(None) => Ok(None),
+            // A stopped target whose log does not have the text: it is not
+            // there, and that is the whole answer.
+            Err(error) if error.code == ErrorCode::SysembleTargetExited => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn screen(&self) -> Result<TargetUiResult, ApiError> {
+        let recognizer = self.site.recognizer();
+        let reading = self.site.reading();
+        self.site
+            .with(|target, _| target.ui(recognizer.as_ref(), &reading))
+    }
+
+    fn input(
+        &self,
+        text: Option<&str>,
+        keys: &[String],
+        to: InputSink,
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<(), Stopped> {
+        let sent = self
+            .site
+            .with(|target, _| target.input(text, keys, to, wanted));
+        match sent {
+            Ok(_) => Ok(()),
+            Err(_) if !wanted() => Err(Stopped::NotWanted),
+            Err(error) => Err(Stopped::Failed(error)),
+        }
+    }
+
+    fn exec(&self, command: &str, timeout: Duration) -> Result<TargetExecResult, Refusal> {
+        let command = reach::command_line(&[command.to_string()]).map_err(invalid)?;
+        let report = self
+            .site
+            .reach(Reaching::Exec { timeout }, |target, reach| {
+                target.reach_exec(reach, &command, timeout)
+            })
+            .or_else(told)?;
+        self.site.ran(&report);
+        Ok(TargetExecResult {
+            exit_code: report.exit_code,
+            stdout: String::from_utf8_lossy(&report.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&report.stderr).into_owned(),
+            stdout_dropped_bytes: report.stdout_dropped,
+            stderr_dropped_bytes: report.stderr_dropped,
+            duration_ms: report.duration_ms,
+            channel: sysemble_api::AccessChannel::Ssh,
+        })
+    }
+
+    fn put(&self, src: &str, to: &str, timeout: Duration) -> Result<TargetCopyResult, Refusal> {
+        reach::target_path("to", to).map_err(invalid)?;
+        let work = reach::work_path("src", src).map_err(invalid)?;
+        let moved = self
+            .site
+            .reach(Reaching::Into { src, to, timeout }, |target, reach| {
+                target.reach_put(reach, &work, to, timeout)
+            })
+            .or_else(told)?;
+        Ok(TargetCopyResult {
+            bytes: moved.bytes,
+            sha256: moved.sha256,
+        })
+    }
+
+    fn get(&self, from: &str, dst: &str, timeout: Duration) -> Result<TargetCopyResult, Refusal> {
+        reach::target_path("from", from).map_err(invalid)?;
+        // `dst` is checked as a path under `/work` wherever the file ends up:
+        // a definition means the same thing in a self-test and in a verdict.
+        reach::work_path("dst", dst).map_err(invalid)?;
+        let out = self.site.out_path(dst).map_err(invalid)?;
+        let moved = self
+            .site
+            .reach(Reaching::OutOf { from, dst, timeout }, |target, reach| {
+                target.reach_get(reach, from, &out, timeout)
+            })
+            .or_else(told)?;
+        self.site.brought_out(dst, &out, &moved);
+        Ok(TargetCopyResult {
+            bytes: moved.bytes,
+            sha256: moved.sha256,
+        })
+    }
+
+    fn sha256(&self, path: &str, timeout: Duration) -> Result<String, Refusal> {
+        reach::target_path("path", path).map_err(invalid)?;
+        let moved = self
+            .site
+            .reach(Reaching::Digest { path, timeout }, |target, reach| {
+                target.reach_sha256(reach, path, timeout)
+            })
+            .or_else(told)?;
+        Ok(moved.sha256)
+    }
+
+    fn serial_offset(&self) -> Option<u64> {
+        // What has been fetched of this boot's log so far. Read from the
+        // record on the host; no call into the machine for it.
+        self.site
+            .store()
+            .load()
+            .ok()
+            .flatten()
+            .map(|record| record.serial.fetched)
+    }
+
+    fn out_of_memory(&self) -> Option<String> {
+        self.site.out_of_memory()
+    }
+
+    fn step_began(&self, run: u32, index: u32, kind: sysemble_api::StepKind) {
+        self.site.step_began(run, index, kind);
+    }
+
+    fn step_ended(&self, run: u32, index: u32, outcome: Outcome) -> Vec<u32> {
+        self.site.step_ended(run, index, outcome)
+    }
+
+    fn run_ended(&self, run: u32) {
+        self.site.run_ended(run);
+    }
+}

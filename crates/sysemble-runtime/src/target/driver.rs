@@ -508,6 +508,26 @@ pub trait TargetDriver: Send + Sync {
         ))
     }
 
+    /// A place in the hosting machine where one file can be left for the
+    /// host: the name to take it by, and its path in that machine. For
+    /// files brought out of a target that are not to land in a shared
+    /// directory (a sealed verdict's go into its evidence).
+    fn outbox(&self) -> Result<(String, String), DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver has no place to hand a file over",
+        ))
+    }
+
+    /// Take the file left under `name` (from [`outbox`](Self::outbox)), at
+    /// most `max` bytes of it; it is gone from the machine afterwards.
+    fn take_out(&self, _name: &str, _max: u64) -> Result<Vec<u8>, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver has no place to hand a file over",
+        ))
+    }
+
     /// SHA-256 and length of a file inside the target, without writing it.
     fn file_sha256(
         &self,

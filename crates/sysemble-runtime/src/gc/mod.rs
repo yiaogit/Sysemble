@@ -188,7 +188,8 @@ fn collect(
     let mut plan = Plan::default();
     let jobs = job_snapshots(home);
     plan_workspaces(home, supervisor, options, &jobs, &mut plan);
-    plan_kept_checkpoints(home, &mut plan);
+    plan_kept_checkpoints(home, supervisor, &mut plan);
+    plan_artifacts(home, &mut plan);
     plan_runners(home, options, &mut plan);
     plan_jobs(home, options, &jobs, &mut plan);
     plan_leases(home, supervisor, options, &mut plan);
@@ -604,7 +605,7 @@ fn ownership_owner(paths: &WorkspacePaths) -> Result<sysemble_api::Owner, String
 /// listed so that a dry run says which ones are kept on purpose, and why,
 /// and so that a later rule that does reclaim checkpoints cannot overlook
 /// them.
-fn plan_kept_checkpoints(home: &Path, plan: &mut Plan) {
+fn plan_kept_checkpoints(home: &Path, supervisor: Option<&Arc<Supervisor>>, plan: &mut Plan) {
     let mut workspaces = Vec::new();
     if let Ok(entries) = fs::read_dir(home.join("workspaces")) {
         for entry in entries.flatten() {
@@ -627,7 +628,15 @@ fn plan_kept_checkpoints(home: &Path, plan: &mut Plan) {
             });
         }
     }
-    let evidence = crate::nodes::evidence::read_links(&home.join("evidence"));
+    // Evidence is what is registered; the supervisor knows. Without one
+    // there is no operation log to ask, and every directory counts.
+    let evidence = match supervisor {
+        Some(supervisor) => supervisor.evidence_links(),
+        None => crate::nodes::evidence::read_links(
+            &home.join("evidence"),
+            crate::nodes::evidence::Registered::NotAsked,
+        ),
+    };
     for (node, reasons) in crate::nodes::keep::references(&workspaces, &evidence.links) {
         let directory = WorkspacePaths::new(home, &node.workspace)
             .dir
@@ -642,6 +651,22 @@ fn plan_kept_checkpoints(home: &Path, plan: &mut Plan) {
             format!("保留：{}", why.join("；")),
         );
     }
+}
+
+/// The inputs verdicts took (contract D-M2-26): never reclaimed here, and
+/// said so with what they take, so that a dry run shows where the space is.
+fn plan_artifacts(home: &Path, plan: &mut Plan) {
+    let usage = crate::artifacts::usage_of(&home.join("artifacts"));
+    if usage.files == 0 {
+        return;
+    }
+    plan.skip(
+        "artifacts",
+        format!(
+            "保留：判定取出的输入 {} 个文件，共 {} 字节（占用磁盘 {} 字节）；不自动回收。要清，手工删 artifacts/sha256/ 下的文件，不影响已有证据的核对",
+            usage.files, usage.bytes, usage.on_disk
+        ),
+    );
 }
 
 fn collect_workspace_temps(home: &Path, paths: &WorkspacePaths, name: &str, plan: &mut Plan) {
@@ -1165,6 +1190,33 @@ mod tests {
         let mut ids: Vec<String> = result.skipped.iter().map(|item| item.id.clone()).collect();
         ids.sort();
         ids
+    }
+
+    #[test]
+    fn what_verdicts_took_is_reported_and_never_removed() {
+        let home = TempDir::new("artifacts-kept");
+        // Nothing taken yet: nothing to say.
+        assert!(!skipped_ids(&gc(home.path(), options(true))).contains(&"artifacts".to_string()));
+        let stored = home.path().join("artifacts/sha256");
+        write_file(&stored.join("aa"), &[1u8; 300]);
+        write_file(&stored.join("bb"), &[2u8; 700]);
+        // Something half taken is not counted.
+        write_file(&home.path().join("artifacts/incoming/x"), &[3u8; 50]);
+        for dry_run in [true, false] {
+            let result = gc(home.path(), options(dry_run));
+            let said = result
+                .skipped
+                .iter()
+                .find(|item| item.id == "artifacts")
+                .unwrap_or_else(|| panic!("{:?}", result.skipped));
+            assert!(said.reason.contains("2 个文件"), "{}", said.reason);
+            assert!(said.reason.contains("共 1000 字节"), "{}", said.reason);
+            assert!(result
+                .removed
+                .iter()
+                .all(|item| !item.id.contains("artifacts")));
+            assert!(stored.join("aa").exists() && stored.join("bb").exists());
+        }
     }
 
     #[test]

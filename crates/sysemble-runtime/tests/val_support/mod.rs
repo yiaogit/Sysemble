@@ -66,6 +66,14 @@ pub struct ValExecutor {
     pub freeze_calls: Arc<Mutex<usize>>,
     /// Contents of the two extra disks observed at comparison time.
     pub disk_contents: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// Every `mount` the runtime asked for in the machine, as the script it
+    /// sent. The test host never runs them: it answers with `mount_exit`.
+    pub mounts: Arc<Mutex<Vec<String>>>,
+    pub mount_exit: Arc<Mutex<i32>>,
+    /// What the machine's kernel log says when the runtime asks for it
+    /// (`dmesg`), and how often it asked. Never the test host's own log.
+    pub kernel_log: Arc<Mutex<String>>,
+    pub kernel_log_asked: Arc<Mutex<usize>>,
 }
 
 impl ValExecutor {
@@ -79,7 +87,57 @@ impl ValExecutor {
             compare_calls: Arc::new(Mutex::new(0)),
             freeze_calls: Arc::new(Mutex::new(0)),
             disk_contents: Arc::new(Mutex::new(Vec::new())),
+            mounts: Arc::new(Mutex::new(Vec::new())),
+            mount_exit: Arc::new(Mutex::new(0)),
+            kernel_log: Arc::new(Mutex::new(String::new())),
+            kernel_log_asked: Arc::new(Mutex::new(0)),
         })
+    }
+
+    fn is_kernel_log(script: &str) -> bool {
+        script.contains("'dmesg'")
+    }
+
+    /// Answer `dmesg` with the log a test chose, without running anything.
+    fn answer_kernel_log(&self, access: &WorkspaceAccess, script: &str) -> ExecResult {
+        *self.kernel_log_asked.lock().unwrap() += 1;
+        let log = self.kernel_log.lock().unwrap().clone();
+        let names = Self::output_names(script);
+        if names.len() >= 3 {
+            let _ = fs::write(access.control_dir.join(&names[0]), log.as_bytes());
+            let _ = fs::write(access.control_dir.join(&names[1]), b"");
+            let _ = fs::write(access.control_dir.join(&names[2]), b"0");
+        }
+        ExecResult {
+            exit_code: 0,
+            duration_ms: 1,
+        }
+    }
+
+    fn is_mount(script: &str) -> bool {
+        script.contains("'mount'") && script.contains("'virtiofs'")
+    }
+
+    /// Answer a `mount` without running it: the three files the runner
+    /// reads back, with the exit code a test chose.
+    fn answer_mount(&self, access: &WorkspaceAccess, script: &str) -> ExecResult {
+        self.mounts.lock().unwrap().push(script.to_string());
+        let code = *self.mount_exit.lock().unwrap();
+        let names = Self::output_names(script);
+        if names.len() >= 3 {
+            let message: &[u8] = if code == 0 {
+                b""
+            } else {
+                b"mount: /work: unknown filesystem type 'virtiofs'.\n"
+            };
+            let _ = fs::write(access.control_dir.join(&names[0]), b"");
+            let _ = fs::write(access.control_dir.join(&names[1]), message);
+            let _ = fs::write(access.control_dir.join(&names[2]), code.to_string());
+        }
+        ExecResult {
+            exit_code: 0,
+            duration_ms: 1,
+        }
     }
 
     pub fn set_mode(&self, mode: CompareMode) {
@@ -194,6 +252,12 @@ impl Executor for ValExecutor {
         if let Some(script) = request.argv.get(2) {
             if Self::is_compare(script) {
                 return self.simulate(access, script, events);
+            }
+            if Self::is_mount(script) {
+                return Ok(self.answer_mount(access, script));
+            }
+            if Self::is_kernel_log(script) {
+                return Ok(self.answer_kernel_log(access, script));
             }
             // The local executor runs on the host; point the guest control
             // path at the real control directory so output redirection works.

@@ -4429,3 +4429,274 @@ fn check_run_interrupted_has_no_result_text_and_no_wait_shows_only_job() {
     assert!(!stdout(&no_wait).contains("check:"), "{}", stdout(&no_wait));
     assert!(stdout(&no_wait).contains("jcheck"), "{}", stdout(&no_wait));
 }
+
+// ---------------------------------------------------------------------------
+// M2-5: sealed verdicts and evidence
+// ---------------------------------------------------------------------------
+
+fn evidence_manifest_json() -> Value {
+    json!({
+        "id": "e1",
+        "created_at": "2026-12-05T15:34:56Z",
+        "job": "jverify",
+        "workspace": "dev",
+        "inputs": {
+            "files": [{
+                "role": "image",
+                "path": "out/disk.img",
+                "sha256": "3b1f0c0000000000000000000000000000000000000000000000000000000000",
+                "size": 2147483648u64
+            }],
+            "check_sha256": "303d92c719510000000000000000000000000000000000000000000000000000",
+            "target_sha256": "a89077fc05360000000000000000000000000000000000000000000000000000",
+            "base_image": "sysemble-vm:0.4.1",
+            "base_image_sha256": "abc0000000000000000000000000000000000000000000000000000000000000",
+            "runtime_version": "0.0.1",
+            "emulator": {
+                "version": "9.2.0", "machine": "pc-q35", "accel": "hvf", "arch": "x86_64"
+            }
+        },
+        "environment": "simulated",
+        "protection": "sealed",
+        "origin": {"workspace": "dev", "checkpoint": "c2", "stage": null},
+        "verdict": "pass",
+        "reason": null,
+        "tally": {"pass": 1, "fail": 0, "inconclusive": 0},
+        "runs": [{
+            "run": 1, "verdict": "pass", "reason": null,
+            "steps": [check_step_json(1, "boot", json!({}), "pass", None, None)]
+        }],
+        "limitations": [],
+        "previous": {
+            "id": "e0",
+            "digest": "a68182fc612c0000000000000000000000000000000000000000000000000000"
+        }
+    })
+}
+
+fn evidence_get_json() -> Value {
+    json!({
+        "manifest": evidence_manifest_json(),
+        "files": [
+            {"path": "check.yaml", "size": 344, "sha256": "303d92c719510000000000000000000000000000000000000000000000000000"},
+            {"path": "manifest.json", "size": 5381, "sha256": "5fdd382d00190000000000000000000000000000000000000000000000000000"}
+        ],
+        "digest": "a41f970e2b1f0000000000000000000000000000000000000000000000000000",
+        "dir": "/tmp/sysemble-evidence/e1"
+    })
+}
+
+fn sealed_result(
+    verdict: &str,
+    reason: Option<&str>,
+    pass: u64,
+    fail: u64,
+    inconclusive: u64,
+) -> Value {
+    let mut result = check_result_json(
+        verdict,
+        reason,
+        pass,
+        fail,
+        inconclusive,
+        vec![json!({
+            "run": 1, "verdict": verdict, "reason": reason,
+            "steps": [check_step_json(1, "boot", json!({}), verdict, reason, None)]
+        })],
+    );
+    result["protection"] = json!("sealed");
+    result["evidence"] = json!("e1");
+    result
+}
+
+#[test]
+fn verify_wait_prints_sealed_result_and_evidence_inputs() {
+    let home = TempHome::new("verify-wait");
+    let _server = common::FakeServer::start(home.path(), |index, request, stream| {
+        let id = request_id(request).to_string();
+        let result = sealed_result("pass", None, 1, 0, 0);
+        match index {
+            0 => send_frame(stream, &result_frame(&id, &json!({"job": "jverify"}))),
+            1 => send_frame(
+                stream,
+                &result_frame(
+                    &id,
+                    &json!({
+                        "job": "jverify", "state": "succeeded", "exit_code": 0,
+                        "result": result
+                    }),
+                ),
+            ),
+            _ => send_frame(stream, &result_frame(&id, &evidence_get_json())),
+        };
+    });
+    let output = run(
+        home.path(),
+        &["verify", "dev", "--file", "check.yaml", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.starts_with("verdict: pass  (sealed; evidence e1;"),
+        "{text}"
+    );
+    assert!(text.contains("inputs:"), "{text}");
+    assert!(text.contains("out/disk.img"), "{text}");
+    assert!(
+        text.contains("evidence: e1  /tmp/sysemble-evidence/e1"),
+        "{text}"
+    );
+}
+
+#[test]
+fn verify_wait_failure_exits_one() {
+    let home = TempHome::new("verify-wait-fail");
+    let _server = common::FakeServer::start(home.path(), |index, request, stream| {
+        let id = request_id(request).to_string();
+        match index {
+            0 => send_frame(stream, &result_frame(&id, &json!({"job": "jverify"}))),
+            1 => send_frame(
+                stream,
+                &result_frame(
+                    &id,
+                    &json!({
+                        "job": "jverify", "state": "succeeded", "exit_code": 1,
+                        "result": sealed_result("fail", None, 0, 1, 0)
+                    }),
+                ),
+            ),
+            _ => send_frame(stream, &result_frame(&id, &evidence_get_json())),
+        };
+    });
+    let output = run(
+        home.path(),
+        &["verify", "dev", "--file", "check.yaml", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 1, "{}", stderr(&output));
+    assert!(stdout(&output).starts_with("verdict: fail"));
+}
+
+#[test]
+fn evidence_list_show_and_verify_commands() {
+    let home = TempHome::new("evidence-commands");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        let method = request["method"].as_str().unwrap_or("");
+        let response = match method {
+            "evidence.list" => result_frame(
+                &id,
+                &json!({"evidence": [{
+                    "id": "e1", "created_at": "2026-12-05T15:34:56Z",
+                    "workspace": "dev", "verdict": "pass", "reason": null,
+                    "job": "jverify", "problem": null
+                }]}),
+            ),
+            "evidence.get" if request["params"]["id"] == "e1" => {
+                result_frame(&id, &evidence_get_json())
+            }
+            "evidence.get" => {
+                common::error_frame(&id, "SYSEMBLE_NOT_FOUND", "no evidence e9", None)
+            }
+            "evidence.verify" => {
+                if request["params"].get("id").is_some() {
+                    result_frame(&id, &json!({"checked": ["e1"]}))
+                } else {
+                    result_frame(&id, &json!({"checked": ["e1", "e2"]}))
+                }
+            }
+            other => common::error_frame(&id, "SYSEMBLE_INTERNAL", other, None),
+        };
+        send_frame(stream, &response);
+    });
+    let list = run(home.path(), &["evidence", "list"], &[]);
+    assert_eq!(exit_code(&list), 0, "{}", stderr(&list));
+    assert!(stdout(&list).contains("e1"), "{}", stdout(&list));
+    let show = run(home.path(), &["evidence", "show", "e1"], &[]);
+    assert_eq!(exit_code(&show), 0, "{}", stderr(&show));
+    assert!(stdout(&show).contains("evidence e1"), "{}", stdout(&show));
+    for command in [vec!["evidence", "verify"], vec!["evidence", "verify", "e1"]] {
+        let output = run(home.path(), &command, &[]);
+        assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+        assert!(stdout(&output).starts_with("ok:"), "{}", stdout(&output));
+    }
+    let missing = run(home.path(), &["evidence", "show", "e9"], &[]);
+    assert_eq!(exit_code(&missing), 68, "{}", stderr(&missing));
+    assert!(server.request_count() >= 4);
+}
+
+#[test]
+fn check_run_default_wait_retries_a_job_timeout() {
+    let home = TempHome::new("check-run-indefinite-wait");
+    let result = check_result_json(
+        "pass",
+        None,
+        1,
+        0,
+        0,
+        vec![json!({
+            "run": 1, "verdict": "pass", "reason": null,
+            "steps": [check_step_json(1, "boot", json!({}), "pass", None, None)]
+        })],
+    );
+    let server = common::FakeServer::start(home.path(), move |index, request, stream| {
+        let id = request_id(request).to_string();
+        if index == 0 {
+            send_frame(stream, &result_frame(&id, &json!({"job": "jcheck"})));
+        } else if index == 1 {
+            send_frame(
+                stream,
+                &common::error_frame(&id, "SYSEMBLE_TIMEOUT", "still running", None),
+            );
+        } else {
+            send_frame(
+                stream,
+                &result_frame(
+                    &id,
+                    &json!({
+                        "job": "jcheck", "state": "succeeded", "exit_code": 0,
+                        "result": result
+                    }),
+                ),
+            );
+        }
+    });
+    let output = run(
+        home.path(),
+        &["check", "run", "dev", "--file", "check.yaml", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert!(
+        stdout(&output).starts_with("check: pass"),
+        "{}",
+        stdout(&output)
+    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    assert_eq!(requests[1]["method"], "job.wait");
+    assert_eq!(requests[1]["params"]["timeout_s"], 60);
+}
+
+#[test]
+fn check_run_explicit_wait_timeout_does_not_retry() {
+    let home = TempHome::new("check-run-explicit-timeout");
+    let _server = common::FakeServer::start(home.path(), |index, request, stream| {
+        let id = request_id(request).to_string();
+        if index == 0 {
+            send_frame(stream, &result_frame(&id, &json!({"job": "jcheck"})));
+        } else {
+            send_frame(
+                stream,
+                &common::error_frame(&id, "SYSEMBLE_TIMEOUT", "still running", None),
+            );
+        }
+    });
+    let output = run(
+        home.path(),
+        &["check", "run", "dev", "--file", "check.yaml", "--wait=1"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 70, "{}", stderr(&output));
+}

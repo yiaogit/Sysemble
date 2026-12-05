@@ -5,43 +5,25 @@
 //! stands for "the target of this workspace", and the job the run lives in.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use sysemble_api::{
-    About, ApiError, CheckDefinition, CheckRunParams, CheckRunStarted, ErrorCode, InputSink,
-    Protection, Reason, TargetCopyResult, TargetExecResult, TargetStatusResult, TargetUiResult,
-    TargetWaitResult, COPY_MAX_BYTES,
+    About, ApiError, CheckDefinition, CheckRunParams, CheckRunStarted, ErrorCode, Protection,
+    Reason, COPY_MAX_BYTES,
 };
 
 use super::Supervisor;
-use crate::check::{exit_code_of, Bench, Executor, Refusal, Stopped, WallClock};
+use crate::check::site::{Site, SiteBench};
+use crate::check::{exit_code_of, Executor, WallClock};
 use crate::jobs::{HostJobContext, Judged};
 use crate::target::driver::{ProbedKind, PROBE_FILES_MAX};
-use crate::target::launch::in_workspace;
-use crate::target::reach::{self, Reaching};
-use crate::target::service::parse_definition;
+use crate::target::reach::{self, Reach, Reaching};
+use crate::target::recognize::Recognizer;
+use crate::target::screen::LastReading;
+use crate::target::service::{parse_definition, Target};
 use crate::target::store::{MadeBy, TargetStore};
-use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState};
 
 /// What the job of a `check.run` is called.
 const KIND: &str = "check.run";
-
-/// Removes the workspace from the set of those with a self-test in progress
-/// when the job is over, however it ends.
-struct Running {
-    supervisor: Arc<Supervisor>,
-    name: String,
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.supervisor
-            .checks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.name);
-    }
-}
 
 /// A check definition from its YAML text.
 ///
@@ -71,7 +53,7 @@ fn asked_together(files: &[String]) -> Vec<&[String]> {
     groups
 }
 
-fn parse_check(text: &[u8]) -> Result<CheckDefinition, ApiError> {
+pub(super) fn parse_check(text: &[u8]) -> Result<CheckDefinition, ApiError> {
     let unparsable = |error: &dyn std::fmt::Display| {
         ApiError::invalid(format!("the check definition does not parse: {error}"))
     };
@@ -187,41 +169,36 @@ impl Supervisor {
             .with_next(format!("remove it first: sysemble target down {name}")));
         }
 
-        // One self-test at a time in a workspace. The set is held from the
-        // look to the entry, so two calls cannot both find it free; the job,
-        // which leaves the set when it ends, waits for the entry to be made.
-        let mut checks = self
+        // One self-test at a time in a workspace. The place is taken here
+        // and given back when the job's function is dropped — whether it ran
+        // or not.
+        let place = self
             .checks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(job) = checks.get(&name) {
-            return Err(ApiError::new(
-                ErrorCode::SysembleBusy,
-                format!("workspace `{name}` already has a self-test running: job {job}"),
-            )
-            .with_next(format!(
-                "wait for it, or cancel it: sysemble job wait {job}"
-            )));
-        }
+            .take(name.clone())
+            .map_err(|occupied| match occupied.0 {
+                Some(job) => ApiError::new(
+                    ErrorCode::SysembleBusy,
+                    format!("workspace `{name}` already has a self-test running: job {job}"),
+                )
+                .with_next(format!(
+                    "wait for it, or cancel it: sysemble job wait {job}"
+                )),
+                None => ApiError::new(
+                    ErrorCode::SysembleBusy,
+                    format!("workspace `{name}` has a self-test that is just starting"),
+                )
+                .with_next(format!("see which: sysemble job list {name}")),
+            })?;
         let supervisor = Arc::clone(self);
         let (env, owner) = (name.clone(), session.to_string());
+        let held = place.guard();
         let job = self
             .jobs
-            .spawn_host_judged(KIND, Some(name.clone()), session, move |job| {
-                let _running = Running {
-                    supervisor: Arc::clone(&supervisor),
-                    name: env.clone(),
-                };
-                // Entered only once the caller has put this job in the set.
-                drop(
-                    supervisor
-                        .checks
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()),
-                );
+            .spawn_host_judged(KIND, Some(name), session, move |job| {
+                let _held = held;
                 Ok(supervisor.run_check(&env, &owner, &definition, &target_text, repeat, &job))
             })?;
-        checks.insert(name, job.clone());
+        place.named(&job);
         Ok(CheckRunStarted { job })
     }
 
@@ -235,10 +212,13 @@ impl Supervisor {
         repeat: u32,
         job: &HostJobContext,
     ) -> Judged {
-        let bench = WorkspaceBench {
+        let site = WorkspaceSite {
             supervisor: self,
             name,
             session,
+        };
+        let bench = SiteBench {
+            site: &site,
             target_text,
         };
         let clock = WallClock::new();
@@ -270,271 +250,50 @@ impl Supervisor {
     }
 }
 
-/// The target of one workspace, as a bench (design 0013 §3.2). Every method
-/// is the function behind the `target.*` method of that name: nothing is
-/// checked less here than when an agent calls it.
-struct WorkspaceBench<'a> {
+/// Where the target of a self-test is: in this workspace (design 0013
+/// §3.2). Every call goes the way an agent's `target.*` call goes — the
+/// workspace is resolved, must be ready, is held for the call.
+struct WorkspaceSite<'a> {
     supervisor: &'a Supervisor,
     name: &'a str,
     session: &'a str,
-    /// The definition every execution creates its target from.
-    target_text: &'a [u8],
 }
 
-impl WorkspaceBench<'_> {
-    fn told<T>((error, about): (ApiError, About)) -> Result<T, Refusal> {
-        Err(Refusal { error, about })
-    }
-
-    fn invalid(outcome: reach::Outcome) -> Refusal {
-        Refusal::from(match outcome {
-            reach::Outcome::Invalid(message) => ApiError::invalid(message),
-            other => ApiError::internal(format!("{other:?}")),
-        })
-    }
-}
-
-impl Bench for WorkspaceBench<'_> {
-    fn status(&self) -> Result<Option<TargetStatusResult>, ApiError> {
-        let status =
-            self.supervisor
-                .with_target(Some(self.name), self.session, KIND, |target, _| {
-                    target.status()
-                });
-        match status {
-            Ok(status) => Ok(Some(status)),
-            // "No target" is an answer here, not a failure.
-            Err(error) if error.code == ErrorCode::SysembleNotFound => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn remove(&self) -> Result<(), ApiError> {
-        self.supervisor
-            .with_target(Some(self.name), self.session, KIND, |target, _| {
-                target.down(false)
-            })
-            .map(|_| ())
-    }
-
-    fn start_new(&self) -> Result<(), ApiError> {
+impl Site for WorkspaceSite<'_> {
+    fn with<T>(
+        &self,
+        action: impl FnOnce(&Target<'_>, u64) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
         self.supervisor
             .with_target(Some(self.name), self.session, KIND, |target, record| {
-                target.up_new_for(
-                    self.target_text,
-                    record.memory_mb,
-                    &in_workspace,
-                    MadeBy::Check,
-                )
+                action(target, record.memory_mb)
             })
-            .map(|_| ())
     }
 
-    fn start_again(&self) -> Result<(), ApiError> {
-        self.supervisor
-            .with_target(Some(self.name), self.session, KIND, |target, _| {
-                target.up_again_for(None)
-            })
-            .map(|_| ())
-    }
-
-    fn cut_power(&self) -> Result<(), ApiError> {
-        self.supervisor
-            .with_target(Some(self.name), self.session, KIND, |target, _| {
-                target.down(true)
-            })
-            .map(|_| ())
-    }
-
-    fn wait(
+    fn reach<T>(
         &self,
-        condition: &Condition,
-        limit: Option<Duration>,
-        wanted: &dyn Fn() -> bool,
-    ) -> Result<TargetWaitResult, Stopped> {
-        let supervisor = self.supervisor;
-        let (env, session) = (Some(self.name), self.session);
-        let recognizer = supervisor.recognizer();
-        let unless_told = supervisor
-            .with_target(env, session, KIND, |target, _| target.wait_begin(condition))
-            .map_err(Stopped::Failed)?;
-        let limit = limit.unwrap_or(unless_told);
-        let state = std::cell::RefCell::new(WaitState::default());
-        let started = std::time::Instant::now();
-        wait_loop(
-            condition.interval(),
-            limit,
-            &mut || {
-                supervisor.with_target(env, session, KIND, |target, _| {
-                    target.wait_round(
-                        condition,
-                        recognizer.as_ref(),
-                        &supervisor.reading_of(target.name),
-                        &mut state.borrow_mut(),
-                    )
-                })
-            },
-            &mut |waited| {
-                supervisor
-                    .with_target(env, session, KIND, |target, _| {
-                        Ok(target.wait_timed_out(
-                            condition,
-                            waited,
-                            recognizer.as_ref(),
-                            &supervisor.reading_of(target.name),
-                            &mut state.borrow_mut(),
-                        ))
-                    })
-                    .unwrap_or_else(|error| timed_out_without_scene(condition, waited, &error))
-            },
-            wanted,
-            &|| started.elapsed(),
-            &std::thread::sleep,
-        )
-        .map_err(|end| match end {
-            WaitEnd::Failed(error) => Stopped::Failed(error),
-            WaitEnd::CallerGone => Stopped::NotWanted,
-        })
-    }
-
-    fn serial_has(&self, text: &str) -> Result<Option<String>, ApiError> {
-        let condition = Condition::Serial(text.to_string());
-        let recognizer = self.supervisor.recognizer();
-        let looked =
-            self.supervisor
-                .with_target(Some(self.name), self.session, KIND, |target, _| {
-                    target.wait_round(
-                        &condition,
-                        recognizer.as_ref(),
-                        &self.supervisor.reading_of(target.name),
-                        &mut WaitState::default(),
-                    )
-                });
-        match looked {
-            Ok(Some(hit)) => Ok(Some(hit.line.unwrap_or_else(|| text.to_string()))),
-            Ok(None) => Ok(None),
-            // A stopped target whose log does not have the text: it is not
-            // there, and that is the whole answer.
-            Err(error) if error.code == ErrorCode::SysembleTargetExited => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn screen(&self) -> Result<TargetUiResult, ApiError> {
-        let recognizer = self.supervisor.recognizer();
+        reaching: Reaching<'_>,
+        run: impl FnOnce(&Target<'_>, &Reach) -> Result<T, reach::Outcome>,
+    ) -> Result<T, (ApiError, About)> {
         self.supervisor
-            .with_target(Some(self.name), self.session, KIND, |target, _| {
-                target.ui(
-                    recognizer.as_ref(),
-                    &self.supervisor.reading_of(target.name),
-                )
-            })
+            .reach_target_told(Some(self.name), self.session, KIND, reaching, run)
     }
 
-    fn input(
-        &self,
-        text: Option<&str>,
-        keys: &[String],
-        to: InputSink,
-        wanted: &dyn Fn() -> bool,
-    ) -> Result<(), Stopped> {
-        let sent = self
-            .supervisor
-            .with_target(Some(self.name), self.session, KIND, |target, _| {
-                target.input(text, keys, to, wanted)
-            });
-        match sent {
-            Ok(_) => Ok(()),
-            Err(_) if !wanted() => Err(Stopped::NotWanted),
-            Err(error) => Err(Stopped::Failed(error)),
-        }
+    fn recognizer(&self) -> Arc<dyn Recognizer> {
+        self.supervisor.recognizer()
     }
 
-    fn exec(&self, command: &str, timeout: Duration) -> Result<TargetExecResult, Refusal> {
-        let command =
-            reach::command_line(&[command.to_string()]).map_err(WorkspaceBench::invalid)?;
-        let report = self
-            .supervisor
-            .reach_target_told(
-                Some(self.name),
-                self.session,
-                KIND,
-                Reaching::Exec { timeout },
-                |target, reach| target.reach_exec(reach, &command, timeout),
-            )
-            .or_else(WorkspaceBench::told)?;
-        Ok(TargetExecResult {
-            exit_code: report.exit_code,
-            stdout: String::from_utf8_lossy(&report.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&report.stderr).into_owned(),
-            stdout_dropped_bytes: report.stdout_dropped,
-            stderr_dropped_bytes: report.stderr_dropped,
-            duration_ms: report.duration_ms,
-            channel: sysemble_api::AccessChannel::Ssh,
-        })
+    fn reading(&self) -> Arc<LastReading> {
+        self.supervisor.reading_of(self.name)
     }
 
-    fn put(&self, src: &str, to: &str, timeout: Duration) -> Result<TargetCopyResult, Refusal> {
-        reach::target_path("to", to).map_err(WorkspaceBench::invalid)?;
-        let work = reach::work_path("src", src).map_err(WorkspaceBench::invalid)?;
-        let moved = self
-            .supervisor
-            .reach_target_told(
-                Some(self.name),
-                self.session,
-                KIND,
-                Reaching::Into { src, to, timeout },
-                |target, reach| target.reach_put(reach, &work, to, timeout),
-            )
-            .or_else(WorkspaceBench::told)?;
-        Ok(TargetCopyResult {
-            bytes: moved.bytes,
-            sha256: moved.sha256,
-        })
-    }
-
-    fn get(&self, from: &str, dst: &str, timeout: Duration) -> Result<TargetCopyResult, Refusal> {
-        reach::target_path("from", from).map_err(WorkspaceBench::invalid)?;
-        let work = reach::work_path("dst", dst).map_err(WorkspaceBench::invalid)?;
-        let moved = self
-            .supervisor
-            .reach_target_told(
-                Some(self.name),
-                self.session,
-                KIND,
-                Reaching::OutOf { from, dst, timeout },
-                |target, reach| target.reach_get(reach, from, &work, timeout),
-            )
-            .or_else(WorkspaceBench::told)?;
-        Ok(TargetCopyResult {
-            bytes: moved.bytes,
-            sha256: moved.sha256,
-        })
-    }
-
-    fn sha256(&self, path: &str, timeout: Duration) -> Result<String, Refusal> {
-        reach::target_path("path", path).map_err(WorkspaceBench::invalid)?;
-        let moved = self
-            .supervisor
-            .reach_target_told(
-                Some(self.name),
-                self.session,
-                KIND,
-                Reaching::Digest { path, timeout },
-                |target, reach| target.reach_sha256(reach, path, timeout),
-            )
-            .or_else(WorkspaceBench::told)?;
-        Ok(moved.sha256)
-    }
-
-    fn serial_offset(&self) -> Option<u64> {
-        // What has been fetched of this boot's log so far. Read from the
-        // record on the host; no call into the workspace for it.
+    fn store(&self) -> TargetStore {
         TargetStore::new(&self.supervisor.targets_root(), self.name)
-            .load()
-            .ok()
-            .flatten()
-            .map(|record| record.serial.fetched)
+    }
+
+    fn out_path(&self, dst: &str) -> Result<String, reach::Outcome> {
+        // Back into the workspace's shared directory.
+        reach::work_path("dst", dst)
     }
 }
 

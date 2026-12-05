@@ -37,7 +37,7 @@ use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd
 use crate::target::{DriverError, Instance, TargetDriver};
 
 /// What a failed call into the target was about, for a check to judge it by.
-fn about_of(outcome: &Outcome, reaching: Reaching<'_>) -> About {
+pub(super) fn about_of(outcome: &Outcome, reaching: Reaching<'_>) -> About {
     match outcome {
         Outcome::NoAccess(_) => About::NoAccess,
         // Of everything `Invalid` covers, a check can only meet one thing
@@ -264,6 +264,20 @@ impl Supervisor {
         )
     }
 
+    /// The driver for a target in the machine behind `access`, with the
+    /// delivered tool checked first. For a machine that is not a workspace
+    /// (a sealed verifier): nothing is remembered about it.
+    pub(super) fn driver_in(
+        &self,
+        access: &WorkspaceAccess,
+    ) -> Result<Arc<dyn TargetDriver>, ApiError> {
+        if let Some(driver) = &self.config.target_driver {
+            return Ok(Arc::clone(driver));
+        }
+        self.ensure_guest_tool(access)?;
+        self.driver_on(access)
+    }
+
     fn target_driver(
         &self,
         name: &str,
@@ -284,6 +298,12 @@ impl Supervisor {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(name.to_string());
         }
+        self.driver_on(access)
+    }
+
+    /// The driver itself: the delivered tool run through the executor, and
+    /// the exchange directory inside the machine's control directory.
+    fn driver_on(&self, access: &WorkspaceAccess) -> Result<Arc<dyn TargetDriver>, ApiError> {
         let control = access.control_dir.as_path();
         let opened = match (
             control.parent(),

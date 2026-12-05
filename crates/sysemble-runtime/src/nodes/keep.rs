@@ -84,6 +84,12 @@ pub enum RmPlan {
 /// unreadable evidence refers to, and a workspace that has checkpoints is
 /// archived rather than removed: keeping too much can be undone, removing a
 /// checkpoint a verdict rests on cannot.
+///
+/// A workspace without checkpoints is removed whatever is or is not known:
+/// there is nothing in it a verdict could rest on. (The caller holds the
+/// workspace's reservation, so no checkpoint is being made meanwhile; a
+/// verdict under way that has not taken its save point yet will find the
+/// workspace gone and take none.)
 pub fn rm_plan(
     name: &str,
     workspaces: &[WorkspaceNodes],

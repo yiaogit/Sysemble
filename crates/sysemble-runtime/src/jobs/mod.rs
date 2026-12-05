@@ -107,6 +107,10 @@ impl HostJobContext {
     }
 }
 
+/// Kinds of job that go on when their workspace is restored, reset or
+/// stopped.
+const OUTLIVES_ITS_WORKSPACE: &[&str] = &["verify.run"];
+
 /// Starts the thread a host job runs on, under the given name.
 type StartThread = fn(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>;
 
@@ -451,7 +455,9 @@ impl JobManager {
                         manager.finish(&thread_job, |record| {
                             record.state = "cancelled".to_string();
                             record.finished_at = Some(now_timestamp());
-                            record.result = Some(judged.result);
+                            // Stopped before there was anything to hand
+                            // back: cancelled, with no result.
+                            record.result = Some(judged.result).filter(|result| !result.is_null());
                             record.error = Some(ErrorBody::new(
                                 ErrorCode::SysembleCancelled,
                                 "job cancelled by user",
@@ -1030,6 +1036,10 @@ impl JobManager {
             .records()
             .values()
             .filter(|record| record.env.as_deref() == Some(env) && !record.terminal())
+            // A sealed verdict names the workspace it was asked for, but it
+            // runs in a machine of its own on inputs taken beforehand: what
+            // happens to the workspace does not stop it (contract L8).
+            .filter(|record| !OUTLIVES_ITS_WORKSPACE.contains(&record.kind.as_str()))
             .cloned()
             .collect();
         for record in jobs {

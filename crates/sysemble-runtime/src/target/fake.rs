@@ -24,6 +24,9 @@ use crate::oplog::now_timestamp;
 use sysemble_api::Arch;
 use sysemble_api::Firmware;
 
+/// Where the fake's outbox is, in its pretend hosting machine.
+const OUTBOX_DIR: &str = "/run/sysemble/target";
+
 struct Machine {
     launch: LaunchSpec,
     boot: u32,
@@ -46,6 +49,8 @@ struct State {
     fail_next_serial: Option<DriverError>,
     /// Readings of the serial log that still succeed before one fails.
     fail_serial_after: Option<(usize, DriverError)>,
+    /// See [`FakeTarget::last_words_after`].
+    last_words: Option<(usize, Vec<u8>, i32)>,
     fail_next_frame: Option<DriverError>,
     /// How many more bytes the serial port takes before it stalls.
     serial_room: Option<usize>,
@@ -64,6 +69,9 @@ struct State {
     fail_next_exec: Option<DriverError>,
     fail_next_put: Option<DriverError>,
     fail_next_get: Option<DriverError>,
+    fail_next_take_out: Option<DriverError>,
+    /// How many outbox names have been handed out.
+    outbox_next: u32,
     fail_next_save: Option<DriverError>,
     fail_next_load: Option<DriverError>,
     fail_next_diff: Option<DriverError>,
@@ -206,6 +214,15 @@ impl FakeTarget {
         self.lock().fail_serial_after = Some((readings, error));
     }
 
+    /// Once `readings` more readings of the serial log have been answered,
+    /// and the one after them too, the target writes `words` to its serial
+    /// port and shuts itself down with `code` — after that reading, so the
+    /// reading does not have them. For what a target says between one look
+    /// at its log and the next.
+    pub fn last_words_after(&self, readings: usize, words: &[u8], code: i32) {
+        self.lock().last_words = Some((readings, words.to_vec(), code));
+    }
+
     /// The next reading of the serial log fails this way.
     pub fn fail_next_serial(&self, error: DriverError) {
         self.lock().fail_next_serial = Some(error);
@@ -251,6 +268,10 @@ impl FakeTarget {
     /// Read back a file the fake wrote into `/work`.
     pub fn work_file(&self, path: &str) -> Option<Vec<u8>> {
         self.lock().work_files.get(path).cloned()
+    }
+
+    pub fn fail_next_take_out(&self, error: DriverError) {
+        self.lock().fail_next_take_out = Some(error);
     }
 
     pub fn fail_next_exec(&self, error: DriverError) {
@@ -545,17 +566,38 @@ impl TargetDriver for FakeTarget {
             Some((left, error)) => state.fail_serial_after = Some((left - 1, error)),
             None => {}
         }
+        let last_words = match state.last_words.take() {
+            Some((0, words, code)) => Some((words, code)),
+            Some((left, words, code)) => {
+                state.last_words = Some((left - 1, words, code));
+                None
+            }
+            None => None,
+        };
         let machine = named(&mut state, instance).ok_or_else(not_found)?;
         let size = machine.serial.len() as u64;
         let start = since.min(size);
         let end = size.min(start + max_bytes.min(SERIAL_READ_MAX));
-        Ok(SerialChunk {
+        let chunk = SerialChunk {
             boot: machine.boot,
             since,
             next: end,
             size,
             bytes: machine.serial[start as usize..end as usize].to_vec(),
-        })
+        };
+        if let Some((words, code)) = last_words {
+            if machine.running {
+                machine.serial.extend_from_slice(&words);
+                machine.running = false;
+                machine.stopped_at = Some(now_timestamp());
+                machine.exit = Some(ExitInfo {
+                    code: Some(code),
+                    signal: None,
+                    by: ExitBy::Itself,
+                });
+            }
+        }
+        Ok(chunk)
     }
 
     fn frame(&self, instance: &Instance) -> Result<Frame, DriverError> {
@@ -839,6 +881,7 @@ impl TargetDriver for FakeTarget {
             .rsplit_once('/')
             .map_or("", |(parent, _)| parent);
         let parent_there = parent == "/work"
+            || parent == OUTBOX_DIR
             || state
                 .work_files
                 .keys()
@@ -863,6 +906,30 @@ impl TargetDriver for FakeTarget {
             bytes: bytes.len() as u64,
             sha256: digest,
         })
+    }
+
+    fn outbox(&self) -> Result<(String, String), DriverError> {
+        let mut state = self.lock();
+        state.outbox_next += 1;
+        let name = format!("out-{}", state.outbox_next);
+        let path = format!("{OUTBOX_DIR}/{name}");
+        Ok((name, path))
+    }
+
+    fn take_out(&self, name: &str, max: u64) -> Result<Vec<u8>, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("take_out".to_string());
+        if let Some(error) = state.fail_next_take_out.take() {
+            return Err(error);
+        }
+        let bytes = state
+            .work_files
+            .remove(&format!("{OUTBOX_DIR}/{name}"))
+            .ok_or_else(|| DriverError::malformed("nothing was left under that name"))?;
+        if bytes.len() as u64 > max {
+            return Err(DriverError::malformed("the file is larger than allowed"));
+        }
+        Ok(bytes)
     }
 
     fn probe(&self, files: &[String]) -> Result<Vec<Probed>, DriverError> {

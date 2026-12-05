@@ -6,12 +6,14 @@ mod budget;
 mod checkpoint;
 mod checks;
 mod helper;
+mod verdicts;
 
 pub use checkpoint::{CheckpointMeta, CheckpointMs, GUEST_TOOL};
 mod keys;
 mod leases;
 mod locks;
 mod record;
+mod slots;
 mod targets;
 
 pub use awake::{AwakeState, PlatformSleepGuard, SleepAssertion, SleepGuard};
@@ -312,7 +314,25 @@ pub struct Supervisor {
     /// Per workspace, the text read off the frame of its target seen last.
     target_readings: std::sync::Mutex<BTreeMap<String, Arc<crate::target::screen::LastReading>>>,
     /// Workspaces with a self-test (`check.run`) in progress, and its job.
-    checks: std::sync::Mutex<BTreeMap<String, String>>,
+    checks: slots::Slots<String>,
+    /// The job of the sealed verdict in progress, if there is one (one at a
+    /// time: contract L8).
+    verdict: slots::Slots<()>,
+    /// The workspace the verdict under way was asked from, from before it
+    /// takes its save point until after its evidence is registered.
+    verdict_of: std::sync::Mutex<Option<String>>,
+    /// Three answers read from the operation log and the evidence, each
+    /// kept until the log grows.
+    registered: slots::AtLine<Option<Arc<Vec<crate::evidence::Registered>>>>,
+    evidence_links: slots::AtLine<nodes::evidence::EvidenceLinks>,
+    last_not_pass: slots::AtLine<Option<nodes::summary::LastVerdict>>,
+    /// What verdicts were asked to check, by content (design 0014 §1.1).
+    artifacts: crate::artifacts::Store,
+    /// The evidence of verdicts (contract L10).
+    evidence: crate::evidence::EvidenceStore,
+    /// The operation log, where evidence is registered. The runtime that
+    /// owns the log hands it over once, when it starts.
+    oplog: std::sync::OnceLock<Arc<crate::oplog::Oplog>>,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -379,6 +399,16 @@ impl Supervisor {
             .map_err(|error| ApiError::internal(format!("cannot read net/leases.json: {error}")))?;
         let workspaces = load_workspaces(&config.home);
         let jobs = JobManager::new(config.home.join("jobs"), executor, sleeps)?;
+        let artifacts =
+            crate::artifacts::Store::open(config.home.join("artifacts")).map_err(|error| {
+                ApiError::internal(format!("cannot open the artifact store: {error}"))
+            })?;
+        // Nothing can be taking a file yet: what is in there was left by a
+        // runtime that stopped half way.
+        artifacts.sweep_incoming();
+        let evidence = crate::evidence::EvidenceStore::open(config.home.join("evidence")).map_err(
+            |error| ApiError::internal(format!("cannot open the evidence directory: {error}")),
+        )?;
         Ok(Arc::new(Self {
             workspaces: std::sync::Mutex::new(workspaces),
             helpers: std::sync::Mutex::new(BTreeMap::new()),
@@ -392,9 +422,42 @@ impl Supervisor {
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_readings: std::sync::Mutex::new(BTreeMap::new()),
-            checks: std::sync::Mutex::new(BTreeMap::new()),
+            checks: slots::Slots::new(),
+            verdict: slots::Slots::new(),
+            verdict_of: std::sync::Mutex::new(None),
+            registered: slots::AtLine::new(),
+            evidence_links: slots::AtLine::new(),
+            last_not_pass: slots::AtLine::new(),
+            artifacts,
+            evidence,
+            oplog: std::sync::OnceLock::new(),
             config,
         }))
+    }
+
+    /// Give the supervisor the operation log. Called once by the runtime
+    /// that owns it, before any request is served; what an interrupted
+    /// verdict left in the evidence directory is cleared here, now that the
+    /// log can say what is registered.
+    pub fn attach_oplog(&self, oplog: Arc<crate::oplog::Oplog>) {
+        if self.oplog.set(Arc::clone(&oplog)).is_ok() {
+            self.evidence.sweep(&oplog);
+        }
+    }
+
+    /// The operation log, once the runtime has handed it over.
+    pub(crate) fn oplog(&self) -> Result<&Arc<crate::oplog::Oplog>, ApiError> {
+        self.oplog
+            .get()
+            .ok_or_else(|| ApiError::internal("the operation log is not attached"))
+    }
+
+    pub(crate) fn artifacts(&self) -> &crate::artifacts::Store {
+        &self.artifacts
+    }
+
+    pub(crate) fn evidence(&self) -> &crate::evidence::EvidenceStore {
+        &self.evidence
     }
 
     pub fn home(&self) -> &Path {
@@ -870,12 +933,17 @@ impl Supervisor {
         let name = self.resolve_existing(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.rm")?;
         self.stop_workspace(&name)?;
+        // A verdict of this workspace that is under way may have taken a
+        // save point no registered evidence names yet. Asked first, and
+        // only then the evidence: a verdict that is no longer under way has
+        // registered its evidence by now (see `verdict_under_way_of`).
+        let verdict_under_way = self.verdict_under_way_of(&name);
         let evidence = self.evidence_links();
         let plan = nodes::keep::rm_plan(
             &name,
             &self.node_data(),
             &evidence.links,
-            !evidence.unreadable.is_empty(),
+            verdict_under_way || !evidence.unreadable.is_empty(),
         );
         let paths = self.paths(&name);
         self.helpers
@@ -960,9 +1028,36 @@ impl Supervisor {
             .collect()
     }
 
+    /// What the operation log has registered as evidence, oldest first.
+    /// `None` when there is no log to ask or it cannot be read through:
+    /// then it is not known, which is not the same as "nothing".
+    pub(crate) fn registered_evidence(&self) -> Option<Arc<Vec<crate::evidence::Registered>>> {
+        let oplog = self.oplog.get()?;
+        self.registered.at(
+            oplog.last_seq(),
+            || crate::evidence::registrations(oplog).ok().map(Arc::new),
+            Option::is_some,
+        )
+    }
+
     /// The nodes the registered evidence refers to.
     pub fn evidence_links(&self) -> nodes::evidence::EvidenceLinks {
-        nodes::evidence::read_links(&self.config.home.join("evidence"))
+        use nodes::evidence::{read_links, Registered};
+        let dir = self.config.home.join("evidence");
+        let Some(oplog) = self.oplog.get() else {
+            return read_links(&dir, Registered::NotAsked);
+        };
+        self.evidence_links.at(
+            oplog.last_seq(),
+            || match self.registered_evidence() {
+                Some(registered) => {
+                    let ids: Vec<String> = registered.iter().map(|one| one.id.clone()).collect();
+                    read_links(&dir, Registered::Known(&ids))
+                }
+                None => read_links(&dir, Registered::Unknown),
+            },
+            |links| links.unreadable.is_empty(),
+        )
     }
 
     /// `env.tree`: the whole tree a workspace belongs to. Read-only; an
@@ -1011,7 +1106,7 @@ impl Supervisor {
     /// `summary`.
     pub fn summary(&self) -> SummaryResult {
         SummaryResult {
-            text: nodes::summary::summary_text(&self.summary_input(None)),
+            text: nodes::summary::summary_text(&self.summary_input(self.last_not_pass())),
         }
     }
 

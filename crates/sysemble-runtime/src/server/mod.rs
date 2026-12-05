@@ -194,7 +194,7 @@ pub struct Runtime {
     // alive: the instance lock is released when the last reference goes.
     ready: Arc<AtomicBool>,
     shutting_down: Arc<AtomicBool>,
-    oplog: Oplog,
+    oplog: Arc<Oplog>,
     ownership: Arc<dyn OwnershipLookup>,
     supervisor: Option<Arc<crate::supervisor::Supervisor>>,
     handlers: BTreeMap<&'static str, Handler>,
@@ -272,7 +272,8 @@ impl Runtime {
         outcome
     }
 
-    pub(crate) fn oplog(&self) -> &Oplog {
+    /// The operation log of this home.
+    pub fn oplog(&self) -> &Oplog {
         &self.oplog
     }
 
@@ -466,11 +467,14 @@ pub fn start_runtime(config: RuntimeConfig) -> Result<RuntimeHandle, RuntimeErro
     }
 
     let listener = bind_listener(&socket_path)?;
-    let oplog = Oplog::open(layout.oplog_dir())?;
+    let oplog = Arc::new(Oplog::open(layout.oplog_dir())?);
     let supervisor = match config.supervisor {
         Some(supervisor_config) => Some(crate::supervisor::Supervisor::new(supervisor_config)?),
         None => None,
     };
+    if let Some(supervisor) = &supervisor {
+        supervisor.attach_oplog(Arc::clone(&oplog));
+    }
     let ownership: Arc<dyn OwnershipLookup> = match &supervisor {
         Some(supervisor) => Arc::clone(supervisor) as Arc<dyn OwnershipLookup>,
         None => config.ownership,

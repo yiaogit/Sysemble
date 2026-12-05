@@ -1,5 +1,12 @@
 //! Which nodes the registered evidence refers to.
 //!
+//! Evidence is what the operation log has a registration of (contract L10,
+//! amendment 10): a directory `evidence/<id>/` nobody registered is not
+//! evidence and keeps nothing. Which ids are registered is the caller's to
+//! say — see [`Registered`] — because reading the log is its business, and
+//! because "the log could not be read" must not be taken for "nothing is
+//! registered".
+//!
 //! Each verdict has a directory `evidence/<id>/` with a `manifest.json`
 //! (contract L10). Only three things in it matter here: the id, the overall
 //! verdict, and `origin`, the workspace and checkpoint the verdict was asked
@@ -54,20 +61,71 @@ pub struct EvidenceLinks {
 /// directory itself.
 pub const UNREADABLE_DIRECTORY: &str = ".";
 
-/// Read every `evidence/<id>/manifest.json` below `evidence_dir`. A directory
-/// that does not exist is an empty answer: no verdict was ever registered.
-/// A directory that exists but cannot be listed is **not** an empty answer —
-/// the evidence is there and unread — and neither is an entry that fails
-/// while listing; both are reported in `unreadable`. Entries that are not
+/// Which evidence counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Registered<'a> {
+    /// These ids, in the order they were registered. One whose directory is
+    /// not there refers to nothing that can be read and links nothing
+    /// (contract L12: a reference is evidence that is registered **and**
+    /// there); one whose directory is there and cannot be understood is
+    /// reported as unreadable.
+    Known(&'a [String]),
+    /// The operation log could not be read through, so it is not known what
+    /// is registered. Every directory that looks like evidence is read, and
+    /// the answer is marked as not fully known.
+    Unknown,
+    /// There is no operation log to ask (a supervisor on its own, `gc`
+    /// without a runtime): every directory that looks like evidence counts,
+    /// which can only keep more.
+    NotAsked,
+}
+
+/// Read the manifests of the evidence that counts below `evidence_dir`.
+///
+/// With [`Registered::Known`], only those. Otherwise every
+/// `evidence/<id>/manifest.json`: a directory that does not exist is an
+/// empty answer; one that exists but cannot be listed is **not** — the
+/// evidence is there and unread — and neither is an entry that fails while
+/// listing; both are reported in `unreadable`. Entries that are not
 /// evidence ids (temporary directories, stray files) are ignored.
-pub fn read_links(evidence_dir: &Path) -> EvidenceLinks {
+pub fn read_links(evidence_dir: &Path, registered: Registered<'_>) -> EvidenceLinks {
     let mut result = EvidenceLinks::default();
+    let ids: Vec<String> = match registered {
+        Registered::Known(ids) => {
+            let mut seen = std::collections::BTreeSet::new();
+            ids.iter()
+                .filter(|id| is_evidence_id(id) && seen.insert(id.as_str()))
+                // Registered and gone: nothing there to refer to anything.
+                .filter(|id| evidence_dir.join(id).is_dir())
+                .cloned()
+                .collect()
+        }
+        Registered::Unknown | Registered::NotAsked => {
+            if registered == Registered::Unknown {
+                mark_directory_unreadable(&mut result);
+            }
+            listed(evidence_dir, &mut result)
+        }
+    };
+    for id in ids {
+        match read_one(&evidence_dir.join(&id).join(EVIDENCE_MANIFEST_FILE), &id) {
+            Ok(Some(link)) => result.links.push(link),
+            Ok(None) => {}
+            Err(()) => result.unreadable.push(id),
+        }
+    }
+    result
+}
+
+/// Every entry of `evidence_dir` that is named like evidence, in the
+/// numeric order of the ids.
+fn listed(evidence_dir: &Path, result: &mut EvidenceLinks) -> Vec<String> {
     let mut ids: Vec<(u64, String)> = Vec::new();
     match fs::read_dir(evidence_dir) {
         Ok(entries) => {
             for entry in entries {
                 let Ok(entry) = entry else {
-                    mark_directory_unreadable(&mut result);
+                    mark_directory_unreadable(result);
                     continue;
                 };
                 let Some(name) = entry.file_name().to_str().map(str::to_string) else {
@@ -81,18 +139,10 @@ pub fn read_links(evidence_dir: &Path) -> EvidenceLinks {
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => mark_directory_unreadable(&mut result),
+        Err(_) => mark_directory_unreadable(result),
     }
     ids.sort();
-
-    for (_, id) in ids {
-        match read_one(&evidence_dir.join(&id).join(EVIDENCE_MANIFEST_FILE), &id) {
-            Ok(Some(link)) => result.links.push(link),
-            Ok(None) => {}
-            Err(()) => result.unreadable.push(id),
-        }
-    }
-    result
+    ids.into_iter().map(|(_, id)| id).collect()
 }
 
 fn mark_directory_unreadable(result: &mut EvidenceLinks) {
@@ -171,10 +221,13 @@ mod tests {
     fn no_directory_is_no_evidence() {
         let dir = Dir::new("none");
         assert_eq!(
-            read_links(&dir.0.join("evidence")),
+            read_links(&dir.0.join("evidence"), Registered::NotAsked),
             EvidenceLinks::default()
         );
-        assert_eq!(read_links(&dir.0), EvidenceLinks::default());
+        assert_eq!(
+            read_links(&dir.0, Registered::NotAsked),
+            EvidenceLinks::default()
+        );
     }
 
     #[test]
@@ -192,7 +245,7 @@ mod tests {
             "e9",
             r#"{"id":"e9","verdict":"inconclusive","origin":{"workspace":"exp","checkpoint":"c1"}}"#,
         );
-        let found = read_links(&dir.0);
+        let found = read_links(&dir.0, Registered::NotAsked);
         assert!(found.unreadable.is_empty());
         let got: Vec<(&str, Verdict, String)> = found
             .links
@@ -220,7 +273,10 @@ mod tests {
             "e3",
             r#"{"id":"e3","verdict":"fail","origin":{"workspace":"dev","checkpoint":null}}"#,
         );
-        assert_eq!(read_links(&dir.0), EvidenceLinks::default());
+        assert_eq!(
+            read_links(&dir.0, Registered::NotAsked),
+            EvidenceLinks::default()
+        );
     }
 
     #[test]
@@ -249,7 +305,7 @@ mod tests {
             "e7",
             r#"{"id":"e7","verdict":"pass","origin":{"workspace":"dev","checkpoint":"c1"}}"#,
         );
-        let found = read_links(&dir.0);
+        let found = read_links(&dir.0, Registered::NotAsked);
         assert_eq!(found.unreadable, ["e1", "e2", "e3", "e4", "e5", "e6", "e8"]);
         assert_eq!(found.links.len(), 1);
         assert_eq!(found.links[0].id, "e7");
@@ -266,13 +322,16 @@ mod tests {
         // Something that is not a directory where the evidence should be.
         let file = dir.0.join("not-a-directory");
         fs::write(&file, "x").unwrap();
-        assert_eq!(read_links(&file).unreadable, [UNREADABLE_DIRECTORY]);
+        assert_eq!(
+            read_links(&file, Registered::NotAsked).unreadable,
+            [UNREADABLE_DIRECTORY]
+        );
         // A directory without permission to list it. (A process that may
         // read anything, as some test runners are, lists it all the same;
         // then there is nothing to check here.)
         fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o000)).unwrap();
         let listable = fs::read_dir(&dir.0).is_ok();
-        let found = read_links(&dir.0);
+        let found = read_links(&dir.0, Registered::NotAsked);
         fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o700)).unwrap();
         if !listable {
             assert_eq!(found.unreadable, [UNREADABLE_DIRECTORY]);
@@ -287,6 +346,76 @@ mod tests {
         fs::create_dir_all(dir.0.join("notes")).unwrap();
         fs::create_dir_all(dir.0.join("e0")).unwrap();
         fs::write(dir.0.join("README"), "x").unwrap();
-        assert_eq!(read_links(&dir.0), EvidenceLinks::default());
+        assert_eq!(
+            read_links(&dir.0, Registered::NotAsked),
+            EvidenceLinks::default()
+        );
+    }
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn only_what_is_registered_counts_in_the_order_it_was_registered() {
+        let dir = Dir::new("registered");
+        for (id, node) in [("e1", "c1"), ("e2", "c2"), ("e3", "c3"), ("e4", "c4")] {
+            dir.manifest(
+                id,
+                &format!(
+                    r#"{{"id":"{id}","verdict":"pass","origin":{{"workspace":"dev","checkpoint":"{node}"}}}}"#
+                ),
+            );
+        }
+        // e4 is a directory nobody registered; e9 is registered and gone.
+        let registered = ids(&["e3", "e1", "e9", "e2", "e3"]);
+        let found = read_links(&dir.0, Registered::Known(&registered));
+        assert!(found.unreadable.is_empty(), "{:?}", found.unreadable);
+        assert_eq!(
+            found
+                .links
+                .iter()
+                .map(|link| (link.id.as_str(), link.node.id()))
+                .collect::<Vec<_>>(),
+            [
+                ("e3", "dev:c3".to_string()),
+                ("e1", "dev:c1".to_string()),
+                ("e2", "dev:c2".to_string()),
+            ]
+        );
+        // Nothing registered: nothing counts, whatever lies there.
+        assert_eq!(
+            read_links(&dir.0, Registered::Known(&[])),
+            EvidenceLinks::default()
+        );
+    }
+
+    #[test]
+    fn registered_evidence_that_cannot_be_understood_is_reported() {
+        let dir = Dir::new("registered-damaged");
+        dir.manifest("e1", "{ not json");
+        // The directory is there, the manifest is not.
+        fs::create_dir_all(dir.0.join("e2")).unwrap();
+        // Unregistered and damaged: not evidence, so not a doubt either.
+        dir.manifest("e3", "{ not json");
+        let registered = ids(&["e1", "e2"]);
+        let found = read_links(&dir.0, Registered::Known(&registered));
+        assert_eq!(found.unreadable, ["e1", "e2"]);
+        assert!(found.links.is_empty());
+    }
+
+    #[test]
+    fn when_it_is_not_known_what_is_registered_everything_is_read_and_doubted() {
+        let dir = Dir::new("unknown");
+        dir.manifest(
+            "e1",
+            r#"{"id":"e1","verdict":"pass","origin":{"workspace":"dev","checkpoint":"c1"}}"#,
+        );
+        let found = read_links(&dir.0, Registered::Unknown);
+        assert_eq!(found.unreadable, [UNREADABLE_DIRECTORY]);
+        assert_eq!(found.links.len(), 1);
+        // Even with no evidence directory at all.
+        let nothing = read_links(&dir.0.join("none"), Registered::Unknown);
+        assert_eq!(nothing.unreadable, [UNREADABLE_DIRECTORY]);
     }
 }

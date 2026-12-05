@@ -137,6 +137,34 @@ const ARGV_TRAILING: CliArg = CliArg {
 };
 
 const CLI_NONE: &[CliArg] = &[];
+
+const CLI_EVIDENCE_GET: &[CliArg] = &[CliArg {
+    field: "id",
+    option: None,
+    value_name: Some("证据编号"),
+    kind: CliValueKind::String,
+    required: true,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "证据的编号，例如 e7",
+}];
+
+const CLI_EVIDENCE_VERIFY: &[CliArg] = &[CliArg {
+    field: "id",
+    option: None,
+    value_name: Some("证据编号"),
+    kind: CliValueKind::String,
+    required: false,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "只核对这一条；省略时核对全部",
+}];
 const CLI_ENV_POSITIONAL_ONLY: &[CliArg] = &[ENV_POSITIONAL];
 
 const CLI_ENV_UP: &[CliArg] = &[
@@ -1962,6 +1990,95 @@ pub static METHODS: &[MethodSpec] = &[
         cli_args: CLI_CHECK_RUN,
     },
     MethodSpec {
+        name: "verify.run",
+        cli: Some("verify"),
+        summary: "判定：在一台你进不去的虚拟机里执行同一份检验定义，留下进链的证据。",
+        description: "与 `check.run` 执行的是同一份检验定义、同一套规则，区别在被测机在哪：这里它在工具自己起的一台封闭的检验机里，agent 没有任何办法进去或改动它。开始时，定义点名的文件（主盘镜像、现成的盘、私钥、要送进去的文件）由运行时从工位的共享目录里取出一份、算出摘要；之后检验的、证据里记的都是这一份，工位里的文件再怎么变与这一次判定无关。这些文件必须是普通文件、不在符号链接后面、只有一个名字（不是硬链接）；主盘与现成的盘各不超过 64 GiB。不要求工位在运行；工位在运行时会先给它打一个自动保存点，证据的来源指向它。检验机的内存是被测机的 `memory_mb` 加 1024 MiB（不少于 2048），放不进预算返回 `SYSEMBLE_BUDGET_EXCEEDED`；同一时间只有一次判定，检验机也不与 `env.diff` 同时用，否则返回 `SYSEMBLE_BUSY`。耗时操作，返回任务号；任务的结果与 `check.run` 的形状相同，保护级别是 `sealed`，`evidence` 是证据的编号；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。检验机起来之前失败（取文件超过 600 秒、文件又不见了、检验机没起来、这时被取消）的任务以那个错误结束，没有证据；起来之后无论怎样结束——含被取消——都写证据并登记。证据用 `evidence.get` 看、`evidence.verify` 核对。",
+        streaming: false,
+        long_running: true,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleCancelled,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<CheckRunParams>,
+        params_semantic_check: semantic_checks::<CheckRunParams>,
+        example_params: example_params::<CheckRunParams>,
+        result_schema: result_schema::<CheckRunStarted>,
+        cli_args: CLI_CHECK_RUN,
+    },
+    MethodSpec {
+        name: "evidence.list",
+        cli: Some("evidence list"),
+        summary: "列出登记过的证据。",
+        description: "每一次封闭判定留下一条证据，登记在操作记录的链上。这里按登记的先后列出：编号、时间、工位、整体判定与原因、任务号。只认登记过的；证据目录下没有登记的东西不是证据。某一条登记在而它的目录不在了、或清单读不了，照样列出，`problem` 写明是哪一种（这时别的几项来自链上那一行）。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[ErrorCode::SysembleInternal],
+        params_schema: params_schema::<EvidenceListParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EvidenceListParams>,
+        result_schema: result_schema::<EvidenceListResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "evidence.get",
+        cli: Some("evidence show"),
+        summary: "一条证据：清单、文件列表、登记的摘要、目录在哪。",
+        description: "清单里有：检验了什么（每个输入文件的角色、路径、摘要、大小，两份定义的摘要，基础镜像、运行时与模拟器的版本）、在什么环境里（`simulated`）、保护级别（`sealed`）、从哪来（工位与判定前的自动保存点）、每一次执行每一步的结果、整体判定、限制、上一条证据。`files` 是证据目录下每个文件的相对路径、大小与摘要（现算的）；`digest` 是链上登记的那个目录摘要；`dir` 是目录在宿主上的绝对路径——帧、串口日志、每一步的输出都在那里，直接读。它不替你核对摘要，那是 `evidence.verify`。编号没有登记返回 `SYSEMBLE_NOT_FOUND`；登记了而目录不在或清单读不了返回 `SYSEMBLE_INTEGRITY`。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EvidenceGetParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EvidenceGetParams>,
+        result_schema: result_schema::<EvidenceGetResult>,
+        cli_args: CLI_EVIDENCE_GET,
+    },
+    MethodSpec {
+        name: "evidence.verify",
+        cli: Some("evidence verify"),
+        summary: "核对证据目录与链上登记的摘要是否一致。",
+        description: "对一条（给了编号）或全部登记过的证据：重新计算目录的摘要，与登记时写进操作记录的那个比较。一致的编号列在 `checked` 里。有任何一条不一致、或登记在而目录不在，返回 `SYSEMBLE_INTEGRITY`，消息里写明是哪一条、哪一种；操作记录本身读不通（不知道登记了哪些）也返回 `SYSEMBLE_INTEGRITY`。一条登记都没有时成功，`checked` 为空。它核对的是证据与链上那一行；链本身有没有被改过用 `history.verify` 看。只读；不记操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: None,
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EvidenceVerifyParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EvidenceVerifyParams>,
+        result_schema: result_schema::<EvidenceVerifyResult>,
+        cli_args: CLI_EVIDENCE_VERIFY,
+    },
+    MethodSpec {
         name: "gc",
         cli: Some("gc"),
         summary: "回收不再需要的残留、日志、检查点和产物。",
@@ -2015,9 +2132,10 @@ mod tests {
             assert!(find(spec.name).is_some(), "{} is not findable", spec.name);
         }
         // Contract K4 has 26 methods; M2 has added `env.tree`, `summary`,
-        // thirteen `target.*` and `check.run` (contract L5) so far. The other
-        // M2 methods are registered together with their handlers.
-        assert_eq!(count, 42);
+        // thirteen `target.*`, `check.run`, `verify.run` and three
+        // `evidence.*` (contract L5) so far. The other M2 methods are
+        // registered together with their handlers.
+        assert_eq!(count, 46);
     }
 
     #[test]
@@ -2077,6 +2195,9 @@ mod tests {
             "env.list",
             "env.status",
             "env.tree",
+            "evidence.get",
+            "evidence.list",
+            "evidence.verify",
             "hello",
             "history.query",
             "history.verify",

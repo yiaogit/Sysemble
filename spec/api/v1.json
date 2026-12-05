@@ -3229,6 +3229,937 @@
       "summary": "创建并启动一个工位（幂等）；带 --from 时从一个节点另起一台。",
       "target_param": "name"
     },
+    "evidence.get": {
+      "cli": "evidence show",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "id",
+          "help": "证据的编号，例如 e7",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "证据编号"
+        }
+      ],
+      "description": "清单里有：检验了什么（每个输入文件的角色、路径、摘要、大小，两份定义的摘要，基础镜像、运行时与模拟器的版本）、在什么环境里（`simulated`）、保护级别（`sealed`）、从哪来（工位与判定前的自动保存点）、每一次执行每一步的结果、整体判定、限制、上一条证据。`files` 是证据目录下每个文件的相对路径、大小与摘要（现算的）；`digest` 是链上登记的那个目录摘要；`dir` 是目录在宿主上的绝对路径——帧、串口日志、每一步的输出都在那里，直接读。它不替你核对摘要，那是 `evidence.verify`。编号没有登记返回 `SYSEMBLE_NOT_FOUND`；登记了而目录不在或清单读不了返回 `SYSEMBLE_INTEGRITY`。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `evidence.get`.",
+        "properties": {
+          "id": {
+            "pattern": "^e[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `evidence.get`. The contents of the files are read by the caller straight from `dir`.",
+        "properties": {
+          "digest": {
+            "description": "The digest registered in the operation log.",
+            "type": "string"
+          },
+          "dir": {
+            "description": "The evidence directory on the host.",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One file of an evidence directory.",
+              "properties": {
+                "path": {
+                  "description": "Relative to the evidence directory.",
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "size": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "path",
+                "sha256",
+                "size"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "manifest": {
+            "additionalProperties": false,
+            "description": "`manifest.json`.",
+            "properties": {
+              "created_at": {
+                "description": "RFC 3339 UTC.",
+                "type": "string"
+              },
+              "environment": {
+                "description": "What kind of environment the target ran in.",
+                "oneOf": [
+                  {
+                    "description": "An emulated machine. The only kind there is so far.",
+                    "enum": [
+                      "simulated"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              "id": {
+                "description": "`e1`, `e2`, …",
+                "type": "string"
+              },
+              "inputs": {
+                "additionalProperties": false,
+                "description": "Everything the verdict rests on.",
+                "properties": {
+                  "base_image": {
+                    "description": "The base image the verifier ran, as `name:version`, and its digest.",
+                    "type": "string"
+                  },
+                  "base_image_sha256": {
+                    "type": "string"
+                  },
+                  "check_sha256": {
+                    "description": "SHA-256 of the check definition as written.",
+                    "type": "string"
+                  },
+                  "emulator": {
+                    "additionalProperties": false,
+                    "description": "The emulator a target ran in.",
+                    "properties": {
+                      "accel": {
+                        "description": "How instructions were executed, for example `tcg`.",
+                        "type": "string"
+                      },
+                      "arch": {
+                        "description": "CPU architecture of a target.",
+                        "enum": [
+                          "x86_64",
+                          "aarch64"
+                        ],
+                        "type": "string"
+                      },
+                      "machine": {
+                        "description": "The machine type it was started with.",
+                        "type": "string"
+                      },
+                      "version": {
+                        "description": "The version string the emulator reports.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "accel",
+                      "arch",
+                      "machine",
+                      "version"
+                    ],
+                    "type": "object"
+                  },
+                  "files": {
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "A file that went into the verdict, as registered before anything ran.",
+                      "properties": {
+                        "path": {
+                          "description": "The path as written in the definitions, relative to `/work`.",
+                          "type": "string"
+                        },
+                        "role": {
+                          "description": "What the file was used as: `image`, `disk`, `key`, `copy_src`.",
+                          "enum": [
+                            "image",
+                            "disk",
+                            "key",
+                            "copy_src"
+                          ],
+                          "type": "string"
+                        },
+                        "sha256": {
+                          "description": "SHA-256, hex.",
+                          "type": "string"
+                        },
+                        "size": {
+                          "format": "uint64",
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "role",
+                        "sha256",
+                        "size"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "runtime_version": {
+                    "type": "string"
+                  },
+                  "target_sha256": {
+                    "description": "SHA-256 of the target definition as written, before redaction. The copy stored next to the manifest has passwords replaced.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "base_image",
+                  "base_image_sha256",
+                  "check_sha256",
+                  "emulator",
+                  "files",
+                  "runtime_version",
+                  "target_sha256"
+                ],
+                "type": "object"
+              },
+              "job": {
+                "description": "The job that produced it.",
+                "type": "string"
+              },
+              "limitations": {
+                "description": "Approximate sources that were used, and anything that could not be obtained, one line each.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "origin": {
+                "additionalProperties": false,
+                "description": "Where the checked image came from, when the verdict is tied to a node (design 0006 §3).",
+                "properties": {
+                  "checkpoint": {
+                    "description": "The save point taken automatically before the verdict.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "stage": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "workspace"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "previous": {
+                "additionalProperties": false,
+                "description": "`null` for the first evidence ever registered.",
+                "properties": {
+                  "digest": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "digest",
+                  "id"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "protection": {
+                "description": "Always `sealed`: self-tests leave no evidence.",
+                "enum": [
+                  "sealed"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "description": "Why something is inconclusive. The set is closed (L9).",
+                    "oneOf": [
+                      {
+                        "description": "Only an approximate source was available.",
+                        "enum": [
+                          "approximate_only"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "No `access` that can do this, or the login failed.",
+                        "enum": [
+                          "no_access"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "The target was not running and the step needed it to be.",
+                        "enum": [
+                          "target_exited"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "The tool's own failure: anything no other reason covers.",
+                        "enum": [
+                          "tool_error"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "The verifier ran out of memory (L8).",
+                        "enum": [
+                          "verifier_memory"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "The run was cancelled by the time this step was due: it was waiting and stopped, or it had not begun.",
+                        "enum": [
+                          "cancelled"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "Not executed: an earlier step failed, or the run was cancelled.",
+                        "enum": [
+                          "not_run"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "The whole definition contains no assertion. Only ever on a run, never on a step.",
+                        "enum": [
+                          "no_assert"
+                        ],
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "runs": {
+                "items": {
+                  "additionalProperties": false,
+                  "description": "The record of one execution of the definition.",
+                  "properties": {
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "description": "Why something is inconclusive. The set is closed (L9).",
+                          "oneOf": [
+                            {
+                              "description": "Only an approximate source was available.",
+                              "enum": [
+                                "approximate_only"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "No `access` that can do this, or the login failed.",
+                              "enum": [
+                                "no_access"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "The target was not running and the step needed it to be.",
+                              "enum": [
+                                "target_exited"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "The tool's own failure: anything no other reason covers.",
+                              "enum": [
+                                "tool_error"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "The verifier ran out of memory (L8).",
+                              "enum": [
+                                "verifier_memory"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "The run was cancelled by the time this step was due: it was waiting and stopped, or it had not begun.",
+                              "enum": [
+                                "cancelled"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "Not executed: an earlier step failed, or the run was cancelled.",
+                              "enum": [
+                                "not_run"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "The whole definition contains no assertion. Only ever on a run, never on a step.",
+                              "enum": [
+                                "no_assert"
+                              ],
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "run": {
+                      "description": "Which repetition, from 1.",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "steps": {
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "The record of one step.",
+                        "properties": {
+                          "detail": {
+                            "description": "给人看的一句说明：等到了什么、哪条期望不成立、错误的原文。",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "exit_code": {
+                            "description": "`exec` 的退出码。",
+                            "format": "int32",
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "finished_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "frames": {
+                            "description": "相关的帧的序号。",
+                            "items": {
+                              "format": "uint32",
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "type": "array"
+                          },
+                          "index": {
+                            "description": "Position in the definition, from 1.",
+                            "format": "uint32",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "kind": {
+                            "description": "The six kinds of step.",
+                            "enum": [
+                              "boot",
+                              "wait",
+                              "input",
+                              "copy",
+                              "fault",
+                              "assert"
+                            ],
+                            "type": "string"
+                          },
+                          "params": {
+                            "description": "The step as written. A password never appears here: steps do not carry one."
+                          },
+                          "reason": {
+                            "anyOf": [
+                              {
+                                "description": "Why something is inconclusive. The set is closed (L9).",
+                                "oneOf": [
+                                  {
+                                    "description": "Only an approximate source was available.",
+                                    "enum": [
+                                      "approximate_only"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "No `access` that can do this, or the login failed.",
+                                    "enum": [
+                                      "no_access"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "The target was not running and the step needed it to be.",
+                                    "enum": [
+                                      "target_exited"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "The tool's own failure: anything no other reason covers.",
+                                    "enum": [
+                                      "tool_error"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "The verifier ran out of memory (L8).",
+                                    "enum": [
+                                      "verifier_memory"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "The run was cancelled by the time this step was due: it was waiting and stopped, or it had not begun.",
+                                    "enum": [
+                                      "cancelled"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "Not executed: an earlier step failed, or the run was cancelled.",
+                                    "enum": [
+                                      "not_run"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "The whole definition contains no assertion. Only ever on a run, never on a step.",
+                                    "enum": [
+                                      "no_assert"
+                                    ],
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "serial_range": {
+                            "additionalProperties": false,
+                            "description": "相关的串口日志的字节范围。",
+                            "properties": {
+                              "end": {
+                                "format": "uint64",
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "start": {
+                                "format": "uint64",
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "end",
+                              "start"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "source": {
+                            "anyOf": [
+                              {
+                                "description": "Where a piece of text came from (L6). Only the first two are exact.",
+                                "oneOf": [
+                                  {
+                                    "description": "The serial log.",
+                                    "enum": [
+                                      "serial"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "The text buffer of the display.",
+                                    "enum": [
+                                      "textbuf"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "Text recognition on the host. Approximate.",
+                                    "enum": [
+                                      "ocr"
+                                    ],
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "这一步的结果依据的来源级别；不依据文字的步骤是 `null`。"
+                          },
+                          "started_at": {
+                            "description": "RFC 3339 UTC；没有执行的步骤两项都是 `null`。",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "verdict": {
+                            "description": "The only three results there are (L9).",
+                            "enum": [
+                              "pass",
+                              "fail",
+                              "inconclusive"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "frames",
+                          "index",
+                          "kind",
+                          "params",
+                          "verdict"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "verdict": {
+                      "description": "The only three results there are (L9).",
+                      "enum": [
+                        "pass",
+                        "fail",
+                        "inconclusive"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "run",
+                    "steps",
+                    "verdict"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "tally": {
+                "additionalProperties": false,
+                "description": "How many executions ended in each verdict.",
+                "properties": {
+                  "fail": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inconclusive": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pass": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "fail",
+                  "inconclusive",
+                  "pass"
+                ],
+                "type": "object"
+              },
+              "verdict": {
+                "description": "The only three results there are (L9).",
+                "enum": [
+                  "pass",
+                  "fail",
+                  "inconclusive"
+                ],
+                "type": "string"
+              },
+              "workspace": {
+                "description": "The workspace the verdict was asked from.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "created_at",
+              "environment",
+              "id",
+              "inputs",
+              "job",
+              "limitations",
+              "protection",
+              "runs",
+              "tally",
+              "verdict",
+              "workspace"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "digest",
+          "dir",
+          "files",
+          "manifest"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "一条证据：清单、文件列表、登记的摘要、目录在哪。",
+      "target_param": null
+    },
+    "evidence.list": {
+      "cli": "evidence list",
+      "cli_args": [],
+      "description": "每一次封闭判定留下一条证据，登记在操作记录的链上。这里按登记的先后列出：编号、时间、工位、整体判定与原因、任务号。只认登记过的；证据目录下没有登记的东西不是证据。某一条登记在而它的目录不在了、或清单读不了，照样列出，`problem` 写明是哪一种（这时别的几项来自链上那一行）。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `evidence.list`.",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `evidence.list`, oldest first.",
+        "properties": {
+          "evidence": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One row of `evidence.list`.",
+              "properties": {
+                "created_at": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "job": {
+                  "type": "string"
+                },
+                "problem": {
+                  "default": null,
+                  "description": "这条证据登记在链上，但它的目录不在了、或清单读不了时，这里写明是哪一种； 这时上面几项来自链上那一行（`reason` 为空）。没有问题时为 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "description": "Why something is inconclusive. The set is closed (L9).",
+                      "oneOf": [
+                        {
+                          "description": "Only an approximate source was available.",
+                          "enum": [
+                            "approximate_only"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "No `access` that can do this, or the login failed.",
+                          "enum": [
+                            "no_access"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The target was not running and the step needed it to be.",
+                          "enum": [
+                            "target_exited"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The tool's own failure: anything no other reason covers.",
+                          "enum": [
+                            "tool_error"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The verifier ran out of memory (L8).",
+                          "enum": [
+                            "verifier_memory"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The run was cancelled by the time this step was due: it was waiting and stopped, or it had not begun.",
+                          "enum": [
+                            "cancelled"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "Not executed: an earlier step failed, or the run was cancelled.",
+                          "enum": [
+                            "not_run"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The whole definition contains no assertion. Only ever on a run, never on a step.",
+                          "enum": [
+                            "no_assert"
+                          ],
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "verdict": {
+                  "description": "The only three results there are (L9).",
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "inconclusive"
+                  ],
+                  "type": "string"
+                },
+                "workspace": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "created_at",
+                "id",
+                "job",
+                "verdict",
+                "workspace"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出登记过的证据。",
+      "target_param": null
+    },
+    "evidence.verify": {
+      "cli": "evidence verify",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "id",
+          "help": "只核对这一条；省略时核对全部",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "证据编号"
+        }
+      ],
+      "description": "对一条（给了编号）或全部登记过的证据：重新计算目录的摘要，与登记时写进操作记录的那个比较。一致的编号列在 `checked` 里。有任何一条不一致、或登记在而目录不在，返回 `SYSEMBLE_INTEGRITY`，消息里写明是哪一条、哪一种；操作记录本身读不通（不知道登记了哪些）也返回 `SYSEMBLE_INTEGRITY`。一条登记都没有时成功，`checked` 为空。它核对的是证据与链上那一行；链本身有没有被改过用 `history.verify` 看。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `evidence.verify`.",
+        "properties": {
+          "id": {
+            "description": "不给就核对全部。",
+            "pattern": "^e[1-9][0-9]*$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `evidence.verify` when everything matches. A mismatch is the error `SYSEMBLE_INTEGRITY`, which lists the ids that do not match.",
+        "properties": {
+          "checked": {
+            "description": "The ids that were checked, oldest first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "核对证据目录与链上登记的摘要是否一致。",
+      "target_param": null
+    },
     "gc": {
       "cli": "gc",
       "cli_args": [
@@ -6473,6 +7404,113 @@
       },
       "streaming": false,
       "summary": "等到串口或画面上出现一段文字，或者到达一个启动阶段。",
+      "target_param": "env"
+    },
+    "verify.run": {
+      "cli": "verify",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "file",
+          "help": "检验定义，路径相对于工位的 /work",
+          "key_value": false,
+          "kind": "string",
+          "option": "--file",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "check.yaml"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "repeat",
+          "help": "把整份定义从头执行多少次（1 到 100），覆盖定义里的 repeat",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--repeat",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "次数"
+        }
+      ],
+      "description": "与 `check.run` 执行的是同一份检验定义、同一套规则，区别在被测机在哪：这里它在工具自己起的一台封闭的检验机里，agent 没有任何办法进去或改动它。开始时，定义点名的文件（主盘镜像、现成的盘、私钥、要送进去的文件）由运行时从工位的共享目录里取出一份、算出摘要；之后检验的、证据里记的都是这一份，工位里的文件再怎么变与这一次判定无关。这些文件必须是普通文件、不在符号链接后面、只有一个名字（不是硬链接）；主盘与现成的盘各不超过 64 GiB。不要求工位在运行；工位在运行时会先给它打一个自动保存点，证据的来源指向它。检验机的内存是被测机的 `memory_mb` 加 1024 MiB（不少于 2048），放不进预算返回 `SYSEMBLE_BUDGET_EXCEEDED`；同一时间只有一次判定，检验机也不与 `env.diff` 同时用，否则返回 `SYSEMBLE_BUSY`。耗时操作，返回任务号；任务的结果与 `check.run` 的形状相同，保护级别是 `sealed`，`evidence` 是证据的编号；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。检验机起来之前失败（取文件超过 600 秒、文件又不见了、检验机没起来、这时被取消）的任务以那个错误结束，没有证据；起来之后无论怎样结束——含被取消——都写证据并登记。证据用 `evidence.get` 看、`evidence.verify` 核对。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `check.run` and `verify.run`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "description": "检验定义的路径，相对于工位的 `/work`。",
+            "type": "string"
+          },
+          "repeat": {
+            "description": "覆盖定义里的 `repeat`。",
+            "format": "uint32",
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "What `check.run` and `verify.run` return at once: the job that carries the [`CheckResult`].",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "判定：在一台你进不去的虚拟机里执行同一份检验定义，留下进链的证据。",
       "target_param": "env"
     }
   },
