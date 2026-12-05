@@ -69,6 +69,19 @@ pub enum Action {
         timeout_s: u64,
         path: String,
     },
+    Save {
+        timeout_s: u64,
+    },
+    Load {
+        id: String,
+        timeout_s: u64,
+    },
+    Diff {
+        from: String,
+        to: Option<String>,
+        out: PathBuf,
+        timeout_s: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +91,7 @@ pub enum Reason {
 }
 
 pub fn main(args: Vec<OsString>) -> ExitCode {
+    announce_test_hooks();
     if args.is_empty() {
         let failure = Failure::usage("missing target subcommand");
         return ExitCode::from(print_failure(&failure));
@@ -99,6 +113,19 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         Err(_) => ExitCode::from(print_failure(&Failure::internal(
             "target driver panicked; see standard error",
         ))),
+    }
+}
+
+fn announce_test_hooks() {
+    let mut active = Vec::new();
+    if std::env::var_os("SYSEMBLE_TARGET_STOP_AFTER").is_some() {
+        active.push("SYSEMBLE_TARGET_STOP_AFTER");
+    }
+    if std::env::var_os("SYSEMBLE_TARGET_SPACE_RESERVE_BYTES").is_some() {
+        active.push("SYSEMBLE_TARGET_SPACE_RESERVE_BYTES");
+    }
+    if !active.is_empty() {
+        eprintln!("sysemble-guest: test hook active: {}", active.join(", "));
     }
 }
 
@@ -127,6 +154,7 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
     let mut stderr_path: Option<PathBuf> = None;
     let mut to: Option<PathBuf> = None;
     let mut path: Option<PathBuf> = None;
+    let mut id: Option<PathBuf> = None;
     let mut saw_launch = false;
     let mut seen: Vec<&'static str> = Vec::new();
 
@@ -232,6 +260,10 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
             "--path" => {
                 seen.push("--path");
                 path = Some(path_value(value("--path")?, "--path")?);
+            }
+            "--id" => {
+                seen.push("--id");
+                id = Some(path_value(value("--id")?, "--id")?);
             }
             "--out" => {
                 seen.push("--out");
@@ -365,6 +397,40 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
                 max_bytes: max_bytes_for_get(max_bytes),
             }
         }
+        "save" => {
+            check_options(&seen, &["--timeout-s"], "save")?;
+            Action::Save {
+                timeout_s: timeout_or_default(timeout_s)?,
+            }
+        }
+        "load" => {
+            check_options(&seen, &["--timeout-s", "--id"], "load")?;
+            let id = required_string(id, "--id")?;
+            Action::Load {
+                id,
+                timeout_s: timeout_or_default(timeout_s)?,
+            }
+        }
+        "diff" => {
+            check_options(&seen, &["--timeout-s", "--from", "--to", "--out"], "diff")?;
+            let from = required_string(from.take(), "--from")?;
+            let to = match to.take() {
+                Some(value) => Some(
+                    value
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| Failure::usage("--to must be valid UTF-8"))?,
+                ),
+                None => None,
+            };
+            let out = required_path(out, "--out")?;
+            Action::Diff {
+                from,
+                to,
+                out,
+                timeout_s: timeout_or_default(timeout_s)?,
+            }
+        }
         "sha256" => {
             check_options(&seen, &["--login", "--timeout-s", "--path"], "sha256")?;
             let login = required_path(login, "--login")?;
@@ -415,6 +481,14 @@ fn required_string(value: Option<PathBuf>, option: &str) -> Result<String, Failu
         .into_os_string()
         .into_string()
         .map_err(|_| Failure::usage(format!("{option} must be valid UTF-8")))
+}
+
+fn timeout_or_default(value: Option<u64>) -> Result<u64, Failure> {
+    let value = value.unwrap_or(300);
+    if !(1..=3600).contains(&value) {
+        return Err(Failure::usage("--timeout-s must be between 1 and 3600"));
+    }
+    Ok(value)
 }
 
 fn required_timeout(value: Option<u64>) -> Result<u64, Failure> {

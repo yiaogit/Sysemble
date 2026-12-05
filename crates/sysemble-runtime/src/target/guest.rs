@@ -12,9 +12,10 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::driver::{
-    DownReport, DriverError, DriverErrorKind, ExecReport, Frame, Login, LoginSecret, Moved,
-    SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport, KEYS_PER_CALL,
-    KEY_GAP_MS, KEY_HOLD_MS, OUTPUT_MAX, SERIAL_READ_MAX, SERIAL_WRITE_MAX,
+    DownReport, DriverError, DriverErrorKind, ExecReport, Frame, Loaded, Login, LoginSecret, Moved,
+    Saved, SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport,
+    DIFF_REPORT_MAX, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS, OUTPUT_MAX, SAVE_TIME_LIMIT,
+    SERIAL_READ_MAX, SERIAL_WRITE_MAX,
 };
 use super::exchange::{png_dimensions, verified, Exchange};
 use super::launch::{Instance, LaunchSpec};
@@ -454,6 +455,51 @@ impl TargetDriver for GuestDriver {
         )?;
         wire::moved(value)
     }
+
+    fn save(&self, instance: &Instance) -> Result<Saved, DriverError> {
+        wire::saved(self.call("save", instance, &save_limit(), SAVE_WAIT)?)
+    }
+
+    fn load(&self, instance: &Instance, id: &str) -> Result<Loaded, DriverError> {
+        let mut extra = vec!["--id".to_string(), id.to_string()];
+        extra.extend(save_limit());
+        wire::loaded(self.call("load", instance, &extra, SAVE_WAIT)?, id)
+    }
+
+    fn diff(
+        &self,
+        instance: &Instance,
+        from: &str,
+        to: Option<&str>,
+    ) -> Result<serde_json::Value, DriverError> {
+        let output = self.leftover("diff");
+        let mut extra = vec!["--from".to_string(), from.to_string()];
+        if let Some(to) = to {
+            extra.push("--to".to_string());
+            extra.push(to.to_string());
+        }
+        extra.extend(save_limit());
+        extra.push("--out".to_string());
+        extra.push(self.exchange.guest_path(&output.name));
+        let header = wire::diff_header(self.call("diff", instance, &extra, SAVE_WAIT)?)?;
+        let bytes = verified(
+            self.exchange.take(&output.name, DIFF_REPORT_MAX)?,
+            header.bytes,
+            &header.sha256,
+        )?;
+        wire::diff_report(&bytes, from, to)
+    }
+}
+
+/// How long the host waits for `save`, `load` and `diff`: the limit the
+/// tool is given and a margin for it to tidy up and answer.
+const SAVE_WAIT: Duration = Duration::from_secs(SAVE_TIME_LIMIT.as_secs() + 30);
+
+fn save_limit() -> [String; 2] {
+    [
+        "--timeout-s".to_string(),
+        SAVE_TIME_LIMIT.as_secs().to_string(),
+    ]
 }
 
 #[cfg(test)]
@@ -1058,5 +1104,157 @@ mod tests {
         assert_eq!(&args[..3], ["put", "--state-dir", STATE_DIR]);
         assert!(args.windows(2).any(|pair| pair == ["--from", "/work/src"]));
         assert!(args.windows(2).any(|pair| pair == ["--to", "/tmp/dst"]));
+    }
+
+    #[test]
+    fn save_and_load_pass_their_arguments_and_the_kinds_of_refusal_come_through() {
+        let home = Home::new("guest-save");
+        let (driver, seen) = scripted(
+            &home,
+            Box::new(|args, _| match args[0].as_str() {
+                "save" => printed(
+                    0,
+                    json!({"id": "t1", "boot": 2, "bytes": 5, "files": [
+                        {"name": "overlay.qcow2", "bytes": 5, "sha256": sha(b"disk!")}]}),
+                ),
+                _ => printed(0, json!({"id": "t1", "files": 1, "bytes": 5})),
+            }),
+        );
+        let saved = driver.save(&id()).unwrap();
+        assert_eq!((saved.id.as_str(), saved.boot, saved.bytes), ("t1", 2, 5));
+        let loaded = driver.load(&id(), "t1").unwrap();
+        assert_eq!((loaded.files, loaded.bytes), (1, 5));
+        // Asked for t2, answered about t1: not an answer to this call.
+        assert_eq!(
+            driver.load(&id(), "t2").unwrap_err().kind,
+            DriverErrorKind::Malformed
+        );
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(&seen[0][..3], ["save", "--state-dir", STATE_DIR]);
+        assert!(seen[0]
+            .windows(2)
+            .any(|pair| pair == ["--timeout-s", "300"]));
+        assert_eq!(seen[1][0], "load");
+        assert!(seen[1].windows(2).any(|pair| pair == ["--id", "t1"]));
+
+        for (exit, code, kind) in [
+            (31, "no_space", DriverErrorKind::NoSpace),
+            (32, "mismatch", DriverErrorKind::Mismatch),
+            (23, "running", DriverErrorKind::Running),
+            (21, "not_found", DriverErrorKind::NotFound),
+        ] {
+            let (driver, _) = scripted(
+                &home,
+                Box::new(move |_, _| {
+                    printed(
+                        exit,
+                        json!({"error": {"code": code, "message": "said why"}}),
+                    )
+                }),
+            );
+            let error = driver.load(&id(), "t1").unwrap_err();
+            assert_eq!(error.kind, kind);
+            assert_eq!(error.message, "said why");
+        }
+    }
+
+    fn diff_report_bytes(from: &str, to: serde_json::Value) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "version": 1, "from": from, "to": to, "firmware_vars": null,
+            "disks": [{"disk": "main", "partitions": [
+                {"number": 1, "start_sector": 2048, "filesystem": "ext4", "system": true,
+                 "report": {"files": {"added": [{"path": "/etc/new"}]}}}]}],
+            "skipped": [], "timings_ms": {"total": 12}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn diff_reads_back_the_report_it_was_told_about_and_removes_it() {
+        let home = Home::new("guest-diff");
+        let (driver, seen) = scripted(
+            &home,
+            Box::new(|args, shared| {
+                let to = args
+                    .iter()
+                    .position(|arg| arg == "--to")
+                    .map(|at| json!(args[at + 1]))
+                    .unwrap_or(serde_json::Value::Null);
+                let bytes = diff_report_bytes("t1", to);
+                fs::write(shared_file(args, "--out", shared), &bytes).unwrap();
+                printed(
+                    0,
+                    json!({"bytes": bytes.len(), "sha256": sha(&bytes), "compared": 1, "skipped": 0}),
+                )
+            }),
+        );
+        let report = driver.diff(&id(), "t1", None).unwrap();
+        assert!(report["to"].is_null());
+        assert_eq!(
+            report["disks"][0]["partitions"][0]["report"]["files"]["added"][0]["path"],
+            "/etc/new"
+        );
+        let report = driver.diff(&id(), "t1", Some("t2")).unwrap();
+        assert_eq!(report["to"], "t2");
+        assert!(leftovers(&home).is_empty());
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(&seen[0][..3], ["diff", "--state-dir", STATE_DIR]);
+        assert!(seen[0].windows(2).any(|pair| pair == ["--from", "t1"]));
+        assert!(!seen[0].iter().any(|arg| arg == "--to"));
+        assert!(seen[1].windows(2).any(|pair| pair == ["--to", "t2"]));
+    }
+
+    #[test]
+    fn a_diff_report_that_is_not_the_one_described_is_refused() {
+        let home = Home::new("guest-diff-bad");
+        // The file is not what the answer says it is.
+        let (driver, _) = scripted(
+            &home,
+            Box::new(|args, shared| {
+                let bytes = diff_report_bytes("t1", serde_json::Value::Null);
+                fs::write(shared_file(args, "--out", shared), &bytes).unwrap();
+                printed(
+                    0,
+                    json!({"bytes": bytes.len(), "sha256": sha(b"another"), "compared": 1, "skipped": 0}),
+                )
+            }),
+        );
+        assert_eq!(
+            driver.diff(&id(), "t1", None).unwrap_err().kind,
+            DriverErrorKind::Malformed
+        );
+        assert!(leftovers(&home).is_empty());
+
+        // A report about other save points than the ones asked for.
+        let (driver, _) = scripted(
+            &home,
+            Box::new(|args, shared| {
+                let bytes = diff_report_bytes("t9", serde_json::Value::Null);
+                fs::write(shared_file(args, "--out", shared), &bytes).unwrap();
+                printed(
+                    0,
+                    json!({"bytes": bytes.len(), "sha256": sha(&bytes), "compared": 1, "skipped": 0}),
+                )
+            }),
+        );
+        assert_eq!(
+            driver.diff(&id(), "t1", None).unwrap_err().kind,
+            DriverErrorKind::Malformed
+        );
+
+        // No file at all.
+        let (driver, _) = scripted(
+            &home,
+            Box::new(|_, _| {
+                printed(
+                    0,
+                    json!({"bytes": 10, "sha256": sha(b"x"), "compared": 0, "skipped": 0}),
+                )
+            }),
+        );
+        assert_eq!(
+            driver.diff(&id(), "t1", None).unwrap_err().kind,
+            DriverErrorKind::Malformed
+        );
     }
 }

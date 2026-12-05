@@ -9,15 +9,19 @@
 //!
 //! Supported keywords: `type`, `properties`, `required`,
 //! `additionalProperties`, `propertyNames`, `items`, `enum`, `minimum`,
-//! `maximum`, `minItems`, and `pattern` for the two patterns defined in this
-//! crate ([`ENV_NAME_PATTERN`], [`ENV_VAR_PATTERN`]). Anything else in a
-//! generated schema is descriptive and ignored here.
+//! `maximum`, `minItems`, and `pattern` for the three patterns defined in
+//! this crate ([`ENV_NAME_PATTERN`], [`ENV_VAR_PATTERN`],
+//! [`TARGET_CHECKPOINT_PATTERN`]). Anything else in a generated schema is
+//! descriptive and ignored here.
 
 use serde_json::Value;
 
 use crate::error::{ApiError, ErrorBody, ErrorCode};
 use crate::registry::MethodSpec;
-use crate::{is_env_name, is_env_var_name, ENV_NAME_PATTERN, ENV_VAR_PATTERN};
+use crate::{
+    is_env_name, is_env_var_name, is_target_checkpoint_id, ENV_NAME_PATTERN, ENV_VAR_PATTERN,
+    TARGET_CHECKPOINT_PATTERN,
+};
 
 /// Validate `params` against the registered method's parameter schema plus its
 /// method-specific semantic checks. Returns human-readable problems with a
@@ -237,6 +241,7 @@ fn pattern_matches(pattern: &str, text: &str) -> Option<bool> {
     match pattern {
         ENV_NAME_PATTERN => Some(is_env_name(text)),
         ENV_VAR_PATTERN => Some(is_env_var_name(text)),
+        TARGET_CHECKPOINT_PATTERN => Some(is_target_checkpoint_id(text)),
         _ => None,
     }
 }

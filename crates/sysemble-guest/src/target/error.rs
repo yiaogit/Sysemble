@@ -64,6 +64,14 @@ impl Failure {
         Failure::new("refused", message)
     }
 
+    pub fn no_space(message: impl Into<String>) -> Failure {
+        Failure::new("no_space", message)
+    }
+
+    pub fn mismatch(message: impl Into<String>) -> Failure {
+        Failure::new("mismatch", message)
+    }
+
     pub fn start_failed(message: impl Into<String>, tail: Vec<String>) -> Failure {
         Failure {
             code: "start_failed",
@@ -96,6 +104,8 @@ impl Failure {
             "start_failed" => exit::TARGET_START_FAILED,
             "unreachable" => exit::TARGET_UNREACHABLE,
             "refused" => exit::TARGET_REFUSED,
+            "no_space" => exit::TARGET_NO_SPACE,
+            "mismatch" => exit::TARGET_MISMATCH,
             "internal" => exit::TARGET_INTERNAL,
             _ => exit::TARGET_INTERNAL,
         }

@@ -9,6 +9,7 @@
 //! * [`launch`] — the launch description and how a definition becomes one.
 //! * [`driver`] — the driver interface: one method per subcommand.
 //! * [`service`] — what the `target.*` methods do with all of the above.
+//! * [`saves`] — save points: taking one, going back, comparing two.
 //! * [`store`] — what the host keeps about a target.
 //! * [`text`] — serial output as text, control sequences removed.
 //! * [`progress`] — what is seen, handed to the judgment of boot stages.
@@ -32,6 +33,7 @@ pub mod picture;
 pub mod progress;
 pub mod reach;
 pub mod recognize;
+pub mod saves;
 pub mod screen;
 pub mod service;
 pub mod store;

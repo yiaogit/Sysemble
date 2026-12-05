@@ -60,6 +60,12 @@ pub enum DriverErrorKind {
     Timeout,
     /// The emulator did not come up (only `up`).
     StartFailed,
+    /// The state directory's filesystem has no room for what the call
+    /// would write (design 0012 §2.7).
+    NoSpace,
+    /// A save point is not what was recorded when it was taken, or would
+    /// not pass the checks made before a restart (design 0012 §2.7).
+    Mismatch,
     /// Anything else the driver reports.
     Internal,
     /// The driver's answer was not what this runtime understands. Never
@@ -73,7 +79,7 @@ pub enum DriverErrorKind {
 impl DriverErrorKind {
     /// The kinds the tool itself reports, with their wire name and the exit
     /// code that goes with it (design 0008 §4.1).
-    pub const WIRE: [(DriverErrorKind, &'static str, i32); 13] = [
+    pub const WIRE: [(DriverErrorKind, &'static str, i32); 15] = [
         (DriverErrorKind::Usage, "usage", 2),
         (DriverErrorKind::Invalid, "invalid", 20),
         (DriverErrorKind::NotFound, "not_found", 21),
@@ -86,6 +92,8 @@ impl DriverErrorKind {
         (DriverErrorKind::StartFailed, "start_failed", 28),
         (DriverErrorKind::Unreachable, "unreachable", 29),
         (DriverErrorKind::Refused, "refused", 30),
+        (DriverErrorKind::NoSpace, "no_space", 31),
+        (DriverErrorKind::Mismatch, "mismatch", 32),
         (DriverErrorKind::Internal, "internal", 1),
     ];
 
@@ -338,6 +346,42 @@ pub struct TextBuffer {
     pub cells: Vec<u8>,
 }
 
+/// The most files a save point can hold: the overlay, 32 blank disks and
+/// the firmware's variable store (design 0012 §3.1).
+pub const SAVE_FILES_MAX: usize = 34;
+/// The largest comparison report the host reads back (design 0012 §3.1).
+pub const DIFF_REPORT_MAX: u64 = 16 * 1024 * 1024;
+/// The time limit handed to `save`, `load` and `diff` (design 0012 §3.1).
+pub const SAVE_TIME_LIMIT: Duration = Duration::from_secs(300);
+
+/// One file of a save point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFile {
+    /// `overlay.qcow2`, `disk-<k>.qcow2` or `vars.fd`.
+    pub name: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// What `save` made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    /// `t1`, `t2`, …
+    pub id: String,
+    /// How many times the target had been started when it was taken.
+    pub boot: u32,
+    pub bytes: u64,
+    pub files: Vec<SavedFile>,
+}
+
+/// What `load` put back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loaded {
+    pub id: String,
+    pub files: u32,
+    pub bytes: u64,
+}
+
 /// One method per subcommand of `sysemble-guest target` (design 0008 §4).
 ///
 /// Every call names the target it means; a state directory that carries a
@@ -440,6 +484,39 @@ pub trait TargetDriver: Send + Sync {
         Err(DriverError::new(
             DriverErrorKind::Unsupported,
             "this driver cannot reach into its target",
+        ))
+    }
+
+    /// Keep a copy of the stopped target's disks as a new save point.
+    fn save(&self, _instance: &Instance) -> Result<Saved, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver keeps no save points",
+        ))
+    }
+
+    /// Put the disks of the save point `id` back in place of the current
+    /// ones. Either all of them are replaced or none is.
+    fn load(&self, _instance: &Instance, _id: &str) -> Result<Loaded, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver keeps no save points",
+        ))
+    }
+
+    /// What differs between the save point `from` and the save point `to`,
+    /// or the current disks when `to` is `None` (design 0012 §2.5). The
+    /// report is data from inside the workspace: checked for its shape, not
+    /// believed.
+    fn diff(
+        &self,
+        _instance: &Instance,
+        _from: &str,
+        _to: Option<&str>,
+    ) -> Result<serde_json::Value, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver keeps no save points",
         ))
     }
 }

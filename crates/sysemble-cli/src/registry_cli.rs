@@ -518,6 +518,17 @@ fn first_group_argument(spec: &MethodSpec) -> Option<&CliArg> {
     spec.cli_args.iter().find(|arg| arg.field == *field)
 }
 
+/// A text value the argument accepts: most take anything, a target save
+/// point has to look like one.
+#[cfg(test)]
+fn text_sample(arg: &CliArg) -> &'static str {
+    if arg.value_name == Some("保存点") {
+        "t1"
+    } else {
+        "sample"
+    }
+}
+
 #[cfg(test)]
 fn option_sample(spec: &MethodSpec, arg: &CliArg) -> String {
     let option = arg.option.expect("group options have an option name");
@@ -551,7 +562,9 @@ fn sample_arguments_excluding(
                 CliValueKind::Map => args.push(format!("{option}=SAMPLE=value")),
                 CliValueKind::Strings => args.push(format!("{option}=sample")),
                 CliValueKind::FileOrStdin => args.push(format!("{option}={script_path}")),
-                CliValueKind::String | CliValueKind::Path => args.push(format!("{option}=sample")),
+                CliValueKind::String | CliValueKind::Path => {
+                    args.push(format!("{option}={}", text_sample(arg)))
+                }
             }
         }
     }
@@ -563,7 +576,7 @@ fn sample_arguments_excluding(
         if arg.kind == CliValueKind::FileOrStdin {
             args.push(script_path.to_string());
         } else {
-            args.push("sample".to_string());
+            args.push(text_sample(arg).to_string());
         }
     }
     if spec.cli_args.iter().any(|arg| arg.trailing) {
@@ -606,6 +619,9 @@ mod tests {
         if arg.field == "job" {
             return "j0123456789".to_string();
         }
+        if arg.value_name == Some("保存点") {
+            return text_sample(arg).to_string();
+        }
         if arg.field == "checkpoint" || arg.value_name == Some("编号") {
             return "c1".to_string();
         }
@@ -619,7 +635,7 @@ mod tests {
             CliValueKind::Enum => Some(arg.choices.first().copied().unwrap_or("x").to_string()),
             CliValueKind::Map => Some("SAMPLE=value".to_string()),
             CliValueKind::Strings | CliValueKind::String | CliValueKind::Path => {
-                Some("sample".to_string())
+                Some(text_sample(arg).to_string())
             }
             CliValueKind::FileOrStdin => Some("sample".to_string()),
         }
@@ -850,7 +866,7 @@ mod tests {
                             );
                             assert_eq!(params["origin"], script_path, "{}", spec.name);
                         }
-                        _ => assert_eq!(actual.unwrap(), "sample", "{}", spec.name),
+                        _ => assert_eq!(actual.unwrap(), text_sample(arg), "{}", spec.name),
                     }
                 }
                 assert!(

@@ -693,6 +693,52 @@ const CLI_TARGET_EXEC: &[CliArg] = &[
     ARGV_TRAILING,
 ];
 
+const TARGET_CHECKPOINT_REQUIRED: CliArg = CliArg {
+    field: "checkpoint",
+    option: None,
+    value_name: Some("保存点"),
+    kind: CliValueKind::String,
+    required: true,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "保存点编号：t 加递增整数",
+};
+
+const CLI_TARGET_RESTORE: &[CliArg] = &[ENV_POSITIONAL, TARGET_CHECKPOINT_REQUIRED];
+
+const CLI_TARGET_DIFF: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "from",
+        option: Some("--from"),
+        value_name: Some("保存点"),
+        kind: CliValueKind::String,
+        required: true,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "较早的一边",
+    },
+    CliArg {
+        field: "to",
+        option: Some("--to"),
+        value_name: Some("保存点"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "较晚的一边；省略时是现在盘上的内容",
+    },
+];
+
 const CLI_TARGET_COPY: &[CliArg] = &[
     ENV_POSITIONAL,
     CliArg {
@@ -1777,6 +1823,89 @@ pub static METHODS: &[MethodSpec] = &[
         cli_args: CLI_TARGET_COPY,
     },
     MethodSpec {
+        name: "target.checkpoint",
+        cli: Some("target checkpoint"),
+        summary: "给停着的被测机打一个保存点。",
+        description: "把被测机会变的那几样（主盘之上的覆盖层、定义里的空盘、固件的变量区）整份复制一份，编号 `t1`、`t2`…。只在 `stopped` 时可用：在运行时返回 `SYSEMBLE_BUSY`，先 `target.down` 带 `keep`。耗时与占用的空间同这些文件的大小成正比；工位里放不下时返回 `SYSEMBLE_BUDGET_EXCEEDED`。没有会变的盘的被测机（光盘主盘、`bios`、没有空盘）返回 `SYSEMBLE_INVALID_ARGUMENT`。保存点不能单独删，随 `target.down`（不带 `keep`）一起清掉；现有哪几个看 `target.status` 的 `checkpoints`。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetQueryParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetQueryParams>,
+        result_schema: result_schema::<TargetCheckpointResult>,
+        cli_args: CLI_ENV_POSITIONAL_ONLY,
+    },
+    MethodSpec {
+        name: "target.restore",
+        cli: Some("target restore"),
+        summary: "把被测机的盘换回某个保存点。",
+        description: "只换盘：启动次数与以前的串口日志接着原来的，别的保存点都还在。现在盘上的内容会丢掉，想留就先打一个保存点。要么整套换成保存时的内容，要么什么都没换：保存点的内容与当初记下的不符时返回 `SYSEMBLE_INTEGRITY`，现在的盘不动。只在 `stopped` 时可用：在运行时返回 `SYSEMBLE_BUSY`，先 `target.down` 带 `keep`。保存点不存在时返回 `SYSEMBLE_NOT_FOUND`，消息里列出现有的。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetRestoreParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetRestoreParams>,
+        result_schema: result_schema::<TargetRestoreResult>,
+        cli_args: CLI_TARGET_RESTORE,
+    },
+    MethodSpec {
+        name: "target.diff",
+        cli: Some("target diff"),
+        summary: "比较被测机的两个状态。",
+        description: "从保存点 `from` 到保存点 `to`；不给 `to` 就是到现在盘上的内容。比的是被测系统下次启动时会看到的样子（文件系统的日志回放之后）。按分区比：两边编号与起始位置相同的分区算一对，文件系统是 ext4、xfs、vfat 的交给与 `env.diff` 相同的比较程序，其余的记在 `skipped` 里并写明原因。在工位里算，不起检验机；结果是给你自己看的，不是证据。耗时操作，返回任务号，差异内容在任务结果里；取消要等工位里的这一次比较返回才生效。只在 `stopped` 时可用：在运行时返回 `SYSEMBLE_BUSY`，先 `target.down` 带 `keep`。",
+        streaming: false,
+        long_running: true,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleIntegrity,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetDiffParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetDiffParams>,
+        result_schema: result_schema::<TargetDiffResult>,
+        cli_args: CLI_TARGET_DIFF,
+    },
+    MethodSpec {
         name: "gc",
         cli: Some("gc"),
         summary: "回收不再需要的残留、日志、检查点和产物。",
@@ -1830,9 +1959,9 @@ mod tests {
             assert!(find(spec.name).is_some(), "{} is not findable", spec.name);
         }
         // Contract K4 has 26 methods; M2 has added `env.tree`, `summary` and
-        // eight `target.*` (contract L5) so far. The other M2 methods are
+        // thirteen `target.*` (contract L5) so far. The other M2 methods are
         // registered together with their handlers.
-        assert_eq!(count, 38);
+        assert_eq!(count, 41);
     }
 
     #[test]

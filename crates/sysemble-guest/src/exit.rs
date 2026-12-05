@@ -60,6 +60,12 @@ pub const TARGET_UNREACHABLE: u8 = 29;
 /// The target-side operation (`cat`) failed while the connection was healthy.
 #[cfg(target_os = "linux")]
 pub const TARGET_REFUSED: u8 = 30;
+/// The state directory's filesystem has too little free space.
+#[cfg(target_os = "linux")]
+pub const TARGET_NO_SPACE: u8 = 31;
+/// A save point or a current disk does not match what was recorded.
+#[cfg(target_os = "linux")]
+pub const TARGET_MISMATCH: u8 = 32;
 
 /// Conventional shell exit code for "terminated by signal N".
 pub fn interrupted(signal: i32) -> u8 {

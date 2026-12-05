@@ -1108,6 +1108,11 @@ pub struct TargetCopyResult {
 // target.checkpoint / target.restore / target.diff
 // ---------------------------------------------------------------------------
 
+/// The pattern of a target save point's id, as the parameter schemas of
+/// `target.restore` and `target.diff` carry it. [`is_target_checkpoint_id`]
+/// decides it.
+pub const TARGET_CHECKPOINT_PATTERN: &str = "^t[1-9][0-9]*$";
+
 /// Whether `id` looks like a target save point: `t` and a positive integer.
 pub fn is_target_checkpoint_id(id: &str) -> bool {
     id.strip_prefix('t').is_some_and(|digits| {
@@ -1186,6 +1191,32 @@ mod tests {
             "arch": "x86_64",
         }))
         .unwrap()
+    }
+
+    /// The attribute on the fields is a literal; this keeps it and the
+    /// constant the checker knows from drifting apart, and shows the checker
+    /// refuses what the pattern excludes.
+    #[test]
+    fn save_point_ids_are_checked_before_a_handler_sees_them() {
+        let diff = crate::find("target.diff").unwrap();
+        let schema = (diff.params_schema)().to_string();
+        assert!(schema.contains(TARGET_CHECKPOINT_PATTERN), "{schema}");
+        for (params, fine) in [
+            (json!({"from": "t1"}), true),
+            (json!({"from": "t12", "to": "t3"}), true),
+            (json!({"from": "c1"}), false),
+            (json!({"from": "t0"}), false),
+            (json!({"from": "t01"}), false),
+            (json!({"from": "t1", "to": "../t2"}), false),
+            (json!({"to": "t2"}), false),
+        ] {
+            let problems = crate::validate::check_params(diff, &params);
+            assert_eq!(problems.is_empty(), fine, "{params}: {problems:?}");
+        }
+        let restore = crate::find("target.restore").unwrap();
+        assert!(crate::validate::check_params(restore, &json!({"checkpoint": "t2"})).is_empty());
+        assert!(!crate::validate::check_params(restore, &json!({"checkpoint": "2"})).is_empty());
+        assert!(!crate::validate::check_params(restore, &json!({})).is_empty());
     }
 
     #[test]

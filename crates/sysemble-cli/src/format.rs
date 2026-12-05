@@ -74,6 +74,9 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "target.serial" => target_serial(data),
         "target.exec" => Vec::new(),
         "target.copy" => target_copy(data),
+        "target.checkpoint" => vec![text(data, "checkpoint")],
+        "target.restore" => target_restore(data),
+        "target.diff" => kv(&[("job", text(data, "job"))]),
         "target.ui" => target_ui(data),
         "target.wait" => target_wait(data),
         "target.input" => target_input(data),
@@ -464,6 +467,130 @@ fn target_copy(data: &Value) -> Vec<String> {
     )]
 }
 
+fn target_restore(data: &Value) -> Vec<String> {
+    let checkpoint = text(data, "checkpoint");
+    vec![
+        format!("restored {checkpoint}"),
+        format!("the disks are back to {checkpoint}; boot numbers and logs continue"),
+    ]
+}
+
+fn is_target_diff_result(result: &Value) -> bool {
+    result.get("version").and_then(Value::as_u64) == Some(1)
+        && result.get("disks").is_some_and(Value::is_array)
+}
+
+fn target_diff_title(disk: &Value, partition: &Value) -> String {
+    let disk_name = text(disk, "disk");
+    let number = partition.get("number").and_then(Value::as_u64).unwrap_or(0);
+    let filesystem = text(partition, "filesystem");
+    let subject = if number == 0 {
+        "whole disk".to_string()
+    } else {
+        format!("partition {number}")
+    };
+    let mut title = format!("{disk_name}, {subject} ({filesystem})");
+    if partition.get("system").and_then(Value::as_bool) == Some(false) {
+        title.push_str(", files only");
+    }
+    title
+}
+
+fn target_diff_skipped_lines(result: &Value) -> Vec<String> {
+    let Some(items) = result.get("skipped").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    for item in items.iter().take(10) {
+        let disk = text(item, "disk");
+        let reason = text(item, "reason");
+        if let Some(number) = item.get("partition").and_then(Value::as_u64) {
+            lines.push(format!("skipped: {disk}, partition {number}: {reason}"));
+        } else {
+            lines.push(format!("skipped: {disk}: {reason}"));
+        }
+    }
+    if items.len() > 10 {
+        lines.push(format!("… and {} more skipped", items.len() - 10));
+    }
+    lines
+}
+
+/// Render the target-diff report. `max_lines` is the body budget, excluding
+/// the job header. The fixed lines (first line, firmware line, titles and
+/// skipped lines) are reserved before distributing the rest among partitions
+/// that actually differ.
+fn target_diff_lines(result: &Value, max_lines: usize) -> Vec<String> {
+    enum Section<'a> {
+        NoDifference(String),
+        Changed(String, &'a Value),
+    }
+    let from = text(result, "from");
+    let to = match result.get("to").and_then(Value::as_str) {
+        Some(to) => to.to_string(),
+        None => "now".to_string(),
+    };
+    let mut header = vec![format!("target diff: {from} -> {to}")];
+    if result.get("firmware_vars").and_then(Value::as_str) == Some("changed") {
+        header.push("firmware variables: changed".to_string());
+    }
+    let empty = Vec::new();
+    let disks = result
+        .get("disks")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    let mut sections = Vec::new();
+    let mut changed = 0;
+    for disk in disks {
+        let partitions = disk
+            .get("partitions")
+            .and_then(Value::as_array)
+            .unwrap_or(&empty);
+        for partition in partitions {
+            let title = target_diff_title(disk, partition);
+            match partition.get("report") {
+                Some(report) if has_diff_items(report) => {
+                    changed += 1;
+                    sections.push(Section::Changed(title, report));
+                }
+                _ => sections.push(Section::NoDifference(title)),
+            }
+        }
+    }
+    let skipped = target_diff_skipped_lines(result);
+    let nothing = sections.is_empty() && skipped.is_empty();
+    let fixed = header.len() + sections.len() + skipped.len() + usize::from(nothing);
+    let mut available = max_lines.saturating_sub(fixed);
+    let mut per_changed = 3;
+    let mut remainder = 0;
+    if changed > 0 {
+        per_changed = available.checked_div(changed).unwrap_or(0).max(3);
+        available = available.saturating_sub(per_changed * changed);
+        remainder = available;
+    }
+    let mut lines = header;
+    for section in sections {
+        match section {
+            Section::NoDifference(title) => {
+                lines.push(format!("{title}: no differences"));
+            }
+            Section::Changed(title, report) => {
+                lines.push(title);
+                let budget = per_changed + usize::from(remainder > 0);
+                remainder = remainder.saturating_sub(usize::from(remainder > 0));
+                for line in diff_lines(report, budget) {
+                    lines.push(format!("  {line}"));
+                }
+            }
+        }
+    }
+    lines.extend(skipped);
+    if nothing {
+        lines.push("(nothing to compare)".to_string());
+    }
+    lines.into_iter().take(max_lines).collect()
+}
+
 fn target_ui(data: &Value) -> Vec<String> {
     let frame = data.get("frame").unwrap_or(&Value::Null);
     let digest = text(frame, "digest");
@@ -628,8 +755,13 @@ fn job_status(data: &Value) -> Vec<String> {
         ));
     }
     if let Some(result) = data.get("result").filter(|value| !value.is_null()) {
-        lines.push("result:".to_string());
-        lines.extend(indent(pretty(result), 2));
+        if is_target_diff_result(result) {
+            let budget = DIFF_TEXT_MAX_LINES.saturating_sub(lines.len()).max(1);
+            lines.extend(target_diff_lines(result, budget));
+        } else {
+            lines.push("result:".to_string());
+            lines.extend(indent(pretty(result), 2));
+        }
     }
     lines
 }
@@ -702,7 +834,10 @@ fn job_wait(data: &Value) -> Vec<String> {
         ("exit_code", text(data, "exit_code")),
     ]);
     if let Some(result) = data.get("result").filter(|value| !value.is_null()) {
-        if is_diff_result(result) {
+        if is_target_diff_result(result) {
+            let budget = DIFF_TEXT_MAX_LINES.saturating_sub(lines.len()).max(1);
+            lines.extend(target_diff_lines(result, budget));
+        } else if is_diff_result(result) {
             // K9: the whole text presentation of a diff stays at 60 lines,
             // including the job/state/exit-code header above.
             let budget = DIFF_TEXT_MAX_LINES.saturating_sub(lines.len()).max(1);
@@ -1617,5 +1752,185 @@ mod tests {
             }
             assert!(!lines.is_empty(), "{} has no human presentation", spec.name);
         }
+    }
+
+    fn target_partition(number: u64, filesystem: &str, system: bool, added: Vec<Value>) -> Value {
+        json!({
+            "number": number,
+            "filesystem": filesystem,
+            "system": system,
+            "report": {
+                "files": {"added": added, "removed": [], "modified": []},
+                "packages": {"manager": "dpkg", "installed": [], "removed": [], "changed": []},
+                "services": {"manager": "systemd", "enabled": [], "disabled": []},
+                "accounts": {
+                    "users_added": [], "users_removed": [],
+                    "groups_added": [], "groups_removed": []
+                },
+                "skipped": []
+            }
+        })
+    }
+
+    fn target_report(disks: Vec<Value>, skipped: Vec<Value>, to: Value) -> Value {
+        json!({
+            "version": 1,
+            "from": "t1",
+            "to": to,
+            "firmware_vars": "same",
+            "disks": disks,
+            "skipped": skipped
+        })
+    }
+
+    #[test]
+    fn target_checkpoint_and_restore_are_exact() {
+        assert_eq!(
+            method_lines("target.checkpoint", &json!({"checkpoint": "t1"})),
+            ["t1"]
+        );
+        assert_eq!(
+            method_lines("target.restore", &json!({"checkpoint": "t1"})),
+            [
+                "restored t1",
+                "the disks are back to t1; boot numbers and logs continue"
+            ]
+        );
+    }
+
+    #[test]
+    fn target_diff_sections_are_exact() {
+        let changed = target_partition(
+            1,
+            "ext4",
+            true,
+            vec![
+                json!({"path": "a"}),
+                json!({"path": "b"}),
+                json!({"path": "c"}),
+            ],
+        );
+        let unchanged = target_partition(15, "vfat", false, Vec::new());
+        let result = target_report(
+            vec![json!({"disk": "main", "partitions": [changed, unchanged]})],
+            vec![json!({"disk": "main", "partition": 14, "reason": "no filesystem"})],
+            json!("t2"),
+        );
+        let lines = target_diff_lines(&result, 60);
+        assert_eq!(
+            lines,
+            [
+                "target diff: t1 -> t2",
+                "main, partition 1 (ext4)",
+                "  files:",
+                "    added: 3",
+                "      a",
+                "      b",
+                "      c",
+                "  packages (dpkg):",
+                "  services (systemd):",
+                "  accounts:",
+                "main, partition 15 (vfat), files only: no differences",
+                "skipped: main, partition 14: no filesystem",
+            ]
+        );
+    }
+
+    #[test]
+    fn target_diff_first_line_firmware_whole_disk_and_null_partition() {
+        let whole = target_partition(0, "ext4", false, Vec::new());
+        let mut result = target_report(
+            vec![json!({"disk": "main", "partitions": [whole]})],
+            vec![json!({"disk": "disk-1", "partition": null, "reason": "cannot attach"})],
+            Value::Null,
+        );
+        result["firmware_vars"] = json!("changed");
+        let lines = target_diff_lines(&result, 60);
+        assert_eq!(lines[0], "target diff: t1 -> now");
+        assert_eq!(lines[1], "firmware variables: changed");
+        assert_eq!(
+            lines[2],
+            "main, whole disk (ext4), files only: no differences"
+        );
+        assert_eq!(lines[3], "skipped: disk-1: cannot attach");
+
+        result["firmware_vars"] = json!("same");
+        let lines = target_diff_lines(&result, 60);
+        assert!(!lines
+            .iter()
+            .any(|line| line.starts_with("firmware variables")));
+        result["firmware_vars"] = Value::Null;
+        let lines = target_diff_lines(&result, 60);
+        assert!(!lines
+            .iter()
+            .any(|line| line.starts_with("firmware variables")));
+    }
+
+    #[test]
+    fn target_diff_nothing_to_compare_and_job_status() {
+        let empty = target_report(Vec::new(), Vec::new(), json!("t2"));
+        assert_eq!(
+            target_diff_lines(&empty, 60),
+            ["target diff: t1 -> t2", "(nothing to compare)"]
+        );
+        let status = json!({
+            "job": "j1", "kind": "target.diff", "state": "succeeded",
+            "env": "dev", "created_at": "T", "started_at": "T",
+            "finished_at": "T", "exit_code": 0,
+            "result": empty
+        });
+        let lines = method_lines("job.status", &status);
+        assert!(lines.len() <= DIFF_TEXT_MAX_LINES, "{}", lines.len());
+        assert!(
+            lines.contains(&"target diff: t1 -> t2".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"(nothing to compare)".to_string()),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn target_diff_body_stays_within_sixty_lines_with_job_header() {
+        let many: Vec<Value> = (0..500).map(|i| json!({"path": format!("f{i}")})).collect();
+        let one = target_report(
+            vec![json!({"disk": "main", "partitions": [target_partition(1, "ext4", true, many)]})],
+            Vec::new(),
+            json!("t2"),
+        );
+        let data = json!({"job": "j1", "state": "succeeded", "exit_code": 0, "result": one});
+        let lines = method_lines("job.wait", &data);
+        assert!(lines.len() <= DIFF_TEXT_MAX_LINES, "{}", lines.len());
+        assert!(lines.last().unwrap().contains("省略"), "{:?}", lines.last());
+
+        let three = target_report(
+            (0..3)
+                .map(|p| {
+                    let items: Vec<Value> =
+                        (0..200).map(|i| json!({"path": format!("p{p}-f{i}")})).collect();
+                    json!({"disk": "main", "partitions": [target_partition(p + 1, "ext4", true, items)]})
+                })
+                .collect(),
+            Vec::new(),
+            json!("t2"),
+        );
+        let data = json!({"job": "j2", "state": "succeeded", "exit_code": 0, "result": three});
+        let lines = method_lines("job.wait", &data);
+        assert!(lines.len() <= DIFF_TEXT_MAX_LINES, "{}", lines.len());
+        assert!(lines.last().unwrap().contains("省略"), "{:?}", lines.last());
+
+        let skipped: Vec<Value> = (0..40)
+            .map(|i| json!({"disk": "main", "partition": i, "reason": format!("reason {i}")}))
+            .collect();
+        let no_disks = target_report(Vec::new(), skipped, json!("t2"));
+        let data = json!({"job": "j3", "state": "succeeded", "exit_code": 0, "result": no_disks});
+        let lines = method_lines("job.wait", &data);
+        assert!(lines.len() <= DIFF_TEXT_MAX_LINES, "{}", lines.len());
+        assert!(
+            lines.last().unwrap().contains("more skipped"),
+            "{:?}",
+            lines.last()
+        );
     }
 }

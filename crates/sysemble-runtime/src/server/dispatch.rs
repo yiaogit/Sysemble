@@ -87,6 +87,9 @@ fn select_handler(name: &'static str) -> Handler {
         "target.input" => handle_target_input,
         "target.exec" => handle_target_exec,
         "target.copy" => handle_target_copy,
+        "target.checkpoint" => handle_target_checkpoint,
+        "target.restore" => handle_target_restore,
+        "target.diff" => handle_target_diff,
         "target.wait" => handle_target_wait,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
@@ -270,6 +273,21 @@ fn handle_target_exec(context: &mut RequestContext<'_>) -> Result<Value, ApiErro
 fn handle_target_copy(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetCopyParams = context.parse_params()?;
     encode(supervisor(context)?.target_copy(&params, &context.client.session)?)
+}
+
+fn handle_target_checkpoint(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetQueryParams = context.parse_params()?;
+    encode(supervisor(context)?.target_checkpoint(&params, &context.client.session)?)
+}
+
+fn handle_target_restore(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetRestoreParams = context.parse_params()?;
+    encode(supervisor(context)?.target_restore(&params, &context.client.session)?)
+}
+
+fn handle_target_diff(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetDiffParams = context.parse_params()?;
+    encode(supervisor(context)?.target_diff(&params, &context.client.session)?)
 }
 
 fn handle_target_wait(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -500,11 +518,11 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
             .get("label")
             .and_then(Value::as_str)
             .map(str::to_string),
-        "env.restore" => params
+        "env.restore" | "target.restore" => params
             .get("checkpoint")
             .and_then(Value::as_str)
             .map(str::to_string),
-        "env.diff" => params
+        "env.diff" | "target.diff" => params
             .get("from")
             .and_then(Value::as_str)
             .map(str::to_string),

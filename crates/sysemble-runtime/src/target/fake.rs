@@ -14,14 +14,15 @@ use sha2::{Digest, Sha256};
 
 use super::driver::{
     DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Frame,
-    Login, LoginSecret, Moved, PresentStatus, SerialChunk, StatusReport, StopReason, TargetDriver,
-    TextBuffer, UpReport, Was, COPY_MAX, KEYS_PER_CALL, OUTPUT_MAX, SERIAL_READ_MAX,
-    SERIAL_WRITE_MAX,
+    Loaded, Login, LoginSecret, Moved, PresentStatus, Saved, SavedFile, SerialChunk, StatusReport,
+    StopReason, TargetDriver, TextBuffer, UpReport, Was, COPY_MAX, KEYS_PER_CALL, OUTPUT_MAX,
+    SERIAL_READ_MAX, SERIAL_WRITE_MAX,
 };
 use super::launch::{Instance, LaunchSpec, Media, HOST_SSH_PORT};
 use super::wire::{TEXTBUF_BYTES, TEXTBUF_COLS, TEXTBUF_ROWS};
 use crate::oplog::now_timestamp;
 use sysemble_api::Arch;
+use sysemble_api::Firmware;
 
 struct Machine {
     launch: LaunchSpec,
@@ -33,7 +34,8 @@ struct Machine {
     serial: Vec<u8>,
     frame: Option<(u32, u32, Vec<u8>)>,
     textbuf: Vec<u8>,
-    saves: Vec<String>,
+    /// The save points: for each number, the files the disk held then.
+    saves: BTreeMap<u32, BTreeMap<String, Vec<u8>>>,
 }
 
 #[derive(Default)]
@@ -59,6 +61,11 @@ struct State {
     fail_next_exec: Option<DriverError>,
     fail_next_put: Option<DriverError>,
     fail_next_get: Option<DriverError>,
+    fail_next_save: Option<DriverError>,
+    fail_next_load: Option<DriverError>,
+    fail_next_diff: Option<DriverError>,
+    /// Holds `diff` until a test lets it go on.
+    hold_diff: Option<std::sync::Arc<std::sync::Barrier>>,
 }
 
 /// The stand-in. Cheap to share: every method takes `&self`.
@@ -251,6 +258,30 @@ impl FakeTarget {
         self.lock().fail_next_put = Some(error);
     }
 
+    pub fn fail_next_save(&self, error: DriverError) {
+        self.lock().fail_next_save = Some(error);
+    }
+
+    pub fn fail_next_load(&self, error: DriverError) {
+        self.lock().fail_next_load = Some(error);
+    }
+
+    pub fn fail_next_diff(&self, error: DriverError) {
+        self.lock().fail_next_diff = Some(error);
+    }
+
+    /// The next `diff` waits at `barrier` (twice: when it starts and before
+    /// it answers), so a test can look around while it is under way.
+    pub fn hold_next_diff(&self, barrier: std::sync::Arc<std::sync::Barrier>) {
+        self.lock().hold_diff = Some(barrier);
+    }
+
+    /// What is on the target's disk right now: the files tests and `put`
+    /// placed there. Save points are copies of this.
+    pub fn disk_files(&self) -> BTreeMap<String, Vec<u8>> {
+        self.lock().files.clone()
+    }
+
     pub fn fail_next_get(&self, error: DriverError) {
         self.lock().fail_next_get = Some(error);
     }
@@ -360,7 +391,7 @@ impl TargetDriver for FakeTarget {
             serial: Vec::new(),
             frame: None,
             textbuf: vec![0; TEXTBUF_BYTES as usize],
-            saves: Vec::new(),
+            saves: BTreeMap::new(),
         };
         let report = Self::report(&machine);
         state.machine = Some(machine);
@@ -410,7 +441,7 @@ impl TargetDriver for FakeTarget {
             exit: machine.exit,
             serial_bytes: machine.serial.len() as u64,
             ssh_port: machine.launch.ssh_guest_port.map(|_| HOST_SSH_PORT),
-            saves: machine.saves.clone(),
+            saves: machine.saves.keys().map(|n| format!("t{n}")).collect(),
         }))
     }
 
@@ -841,6 +872,163 @@ impl TargetDriver for FakeTarget {
             sha256: hex(&Sha256::digest(&bytes)),
         })
     }
+
+    fn save(&self, instance: &Instance) -> Result<Saved, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("save".to_string());
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        if let Some(error) = state.fail_next_save.take() {
+            return Err(error);
+        }
+        let disk = state.files.clone();
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if machine.running {
+            return Err(running());
+        }
+        if !has_changing_disks(&machine.launch) {
+            return Err(DriverError::new(
+                DriverErrorKind::Invalid,
+                "this target has no disk that changes",
+            ));
+        }
+        let number = machine.saves.keys().next_back().map_or(1, |last| last + 1);
+        let image = disk_image(&disk);
+        machine.saves.insert(number, disk);
+        Ok(Saved {
+            id: format!("t{number}"),
+            boot: machine.boot,
+            bytes: image.len() as u64,
+            files: vec![SavedFile {
+                name: "overlay.qcow2".to_string(),
+                bytes: image.len() as u64,
+                sha256: hex(&Sha256::digest(&image)),
+            }],
+        })
+    }
+
+    fn load(&self, instance: &Instance, id: &str) -> Result<Loaded, DriverError> {
+        let mut state = self.lock();
+        state.calls.push(format!("load {id}"));
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        if let Some(error) = state.fail_next_load.take() {
+            return Err(error);
+        }
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if machine.running {
+            return Err(running());
+        }
+        let disk = save_of(machine, id)?.clone();
+        let bytes = disk_image(&disk).len() as u64;
+        state.files = disk;
+        Ok(Loaded {
+            id: id.to_string(),
+            files: 1,
+            bytes,
+        })
+    }
+
+    fn diff(
+        &self,
+        instance: &Instance,
+        from: &str,
+        to: Option<&str>,
+    ) -> Result<serde_json::Value, DriverError> {
+        let hold = {
+            let mut state = self.lock();
+            state.calls.push(match to {
+                Some(to) => format!("diff {from} {to}"),
+                None => format!("diff {from}"),
+            });
+            state.hold_diff.take()
+        };
+        if let Some(barrier) = &hold {
+            barrier.wait();
+            barrier.wait();
+        }
+        let mut state = self.lock();
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        if let Some(error) = state.fail_next_diff.take() {
+            return Err(error);
+        }
+        let current = state.files.clone();
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if machine.running {
+            return Err(running());
+        }
+        let old = save_of(machine, from)?;
+        let new = match to {
+            Some(to) => save_of(machine, to)?,
+            None => &current,
+        };
+        let paths = |keep: &dyn Fn(&String, &Vec<u8>) -> bool, side: &BTreeMap<String, Vec<u8>>| {
+            side.iter()
+                .filter(|(path, bytes)| keep(path, bytes))
+                .map(|(path, _)| serde_json::json!({"path": path}))
+                .collect::<Vec<_>>()
+        };
+        let added = paths(&|path, _| !old.contains_key(path), new);
+        let removed = paths(&|path, _| !new.contains_key(path), old);
+        let modified = paths(
+            &|path, bytes| old.get(path).is_some_and(|before| before != bytes),
+            new,
+        );
+        Ok(serde_json::json!({
+            "version": 1,
+            "from": from,
+            "to": to,
+            "firmware_vars": null,
+            "disks": [{"disk": "main", "partitions": [{
+                "number": 1, "start_sector": 2048, "filesystem": "ext4", "system": true,
+                "report": {
+                    "files": {"added": added, "removed": removed, "modified": modified},
+                    "skipped": [],
+                },
+            }]}],
+            "skipped": [],
+            "timings_ms": {"total": 1.0},
+        }))
+    }
+}
+
+fn running() -> DriverError {
+    DriverError::new(DriverErrorKind::Running, "the target is running")
+}
+
+/// Whether a target started from `launch` has anything a save point could
+/// hold: an overlay, a blank disk, or the firmware's variable store.
+fn has_changing_disks(launch: &LaunchSpec) -> bool {
+    launch.main.media == Media::Disk
+        || launch.firmware == Firmware::Uefi
+        || launch.disks.iter().any(|disk| disk.blank_gb.is_some())
+}
+
+/// One byte string that stands for the whole disk, so a save point has a
+/// length and a digest.
+fn disk_image(disk: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    let mut image = Vec::new();
+    for (path, bytes) in disk {
+        image.extend_from_slice(path.as_bytes());
+        image.push(0);
+        image.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+        image.extend_from_slice(bytes);
+    }
+    image
+}
+
+fn save_of<'a>(
+    machine: &'a Machine,
+    id: &str,
+) -> Result<&'a BTreeMap<String, Vec<u8>>, DriverError> {
+    id.strip_prefix('t')
+        .and_then(|digits| digits.parse::<u32>().ok())
+        .and_then(|number| machine.saves.get(&number))
+        .ok_or_else(|| DriverError::new(DriverErrorKind::NotFound, format!("no save point {id}")))
 }
 
 #[cfg(test)]

@@ -285,6 +285,17 @@ mod platform {
 }
 
 #[cfg(target_os = "linux")]
+pub fn sniff_filesystem(header: &[u8]) -> Option<&'static str> {
+    platform::match_magic(header).map(|filesystem| filesystem.name)
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code)] // the Linux-only target comparison is the caller
+pub fn sniff_filesystem(_header: &[u8]) -> Option<&'static str> {
+    None
+}
+
+#[cfg(target_os = "linux")]
 pub fn mount_block_device(source: &Path) -> Result<MountedSide, String> {
     platform::mount_read_only(source)
 }

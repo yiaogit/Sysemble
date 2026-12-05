@@ -3932,3 +3932,154 @@ fn target_exec_help_documents_exit_code_caveats() {
         assert!(help.contains(expected), "missing {expected}:\n{help}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// M2-8: target checkpoint / restore / diff
+// ---------------------------------------------------------------------------
+
+fn target_saves_diff_payload(path: &str) -> Value {
+    json!({
+        "version": 1,
+        "from": "t1",
+        "to": null,
+        "firmware_vars": "same",
+        "disks": [{
+            "disk": "main",
+            "partitions": [{
+                "number": 1,
+                "filesystem": "ext4",
+                "system": true,
+                "report": {
+                    "files": {
+                        "added": [{"path": path}],
+                        "removed": [],
+                        "modified": []
+                    }
+                }
+            }]
+        }],
+        "skipped": []
+    })
+}
+
+#[test]
+fn target_checkpoint_and_restore_human_output() {
+    let home = TempHome::new("target-checkpoint-restore");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(stream, &result_frame(&id, &json!({"checkpoint": "t1"})));
+    });
+    let checkpoint = run(home.path(), &["target", "checkpoint", "dev"], &[]);
+    assert_eq!(exit_code(&checkpoint), 0, "{}", stderr(&checkpoint));
+    assert_eq!(stdout(&checkpoint), "t1\n");
+    let restore = run(home.path(), &["target", "restore", "dev", "t1"], &[]);
+    assert_eq!(exit_code(&restore), 0, "{}", stderr(&restore));
+    assert_eq!(
+        stdout(&restore),
+        "restored t1\nthe disks are back to t1; boot numbers and logs continue\n"
+    );
+    let requests = server.requests();
+    assert_eq!(requests[0]["method"], "target.checkpoint");
+    assert_eq!(requests[1]["method"], "target.restore");
+    assert_eq!(requests[1]["params"]["checkpoint"], "t1");
+}
+
+#[test]
+fn target_diff_wait_renders_its_report() {
+    let home = TempHome::new("target-diff-wait");
+    let _server = common::FakeServer::start(home.path(), |index, request, stream| {
+        let id = request_id(request).to_string();
+        if index == 0 {
+            send_frame(stream, &result_frame(&id, &json!({"job": "jtarget"})));
+        } else {
+            send_frame(
+                stream,
+                &result_frame(
+                    &id,
+                    &json!({
+                        "job": "jtarget",
+                        "state": "succeeded",
+                        "exit_code": 0,
+                        "result": target_saves_diff_payload("new-file")
+                    }),
+                ),
+            );
+        }
+    });
+    let output = run(
+        home.path(),
+        &["target", "diff", "dev", "--from", "t1", "--wait"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.len() <= 60, "{}", lines.len());
+    assert!(lines[0].contains("jtarget"), "{}", lines[0]);
+    assert_eq!(lines[3], "target diff: t1 -> now");
+    assert!(stdout(&output).contains("new-file"), "{}", stdout(&output));
+}
+
+#[test]
+fn target_saves_errors_keep_their_codes() {
+    let home = TempHome::new("target-saves-errors");
+    let busy = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &common::error_frame(
+                &id,
+                "SYSEMBLE_BUSY",
+                "the target is running; run `target down dev --keep`",
+                None,
+            ),
+        );
+    });
+    let output = run(home.path(), &["target", "checkpoint", "dev"], &[]);
+    assert_eq!(exit_code(&output), 75, "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("target down dev --keep"),
+        "{}",
+        stderr(&output)
+    );
+    drop(busy);
+
+    let missing = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &common::error_frame(&id, "SYSEMBLE_NOT_FOUND", "no save point t9", None),
+        );
+    });
+    let output = run(home.path(), &["target", "restore", "dev", "t9"], &[]);
+    assert_eq!(exit_code(&output), 68, "{}", stderr(&output));
+    assert!(stderr(&output).contains("t9"), "{}", stderr(&output));
+    drop(missing);
+
+    let invalid = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &common::error_frame(&id, "SYSEMBLE_INVALID_ARGUMENT", "same save point", None),
+        );
+    });
+    let output = run(
+        home.path(),
+        &["target", "diff", "dev", "--from", "t1", "--to", "t1"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 64, "{}", stderr(&output));
+    drop(invalid);
+
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &common::error_frame(&id, "SYSEMBLE_INVALID_ARGUMENT", "bad checkpoint", None),
+        );
+    });
+    let output = run(home.path(), &["target", "restore", "dev", "c1"], &[]);
+    assert_eq!(exit_code(&output), 64, "{}", stderr(&output));
+    // The registry's pattern rejects this before the socket.
+    assert_eq!(server.request_count(), 0);
+}

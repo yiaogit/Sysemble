@@ -11,11 +11,13 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::target::cli::{Action, Common, Reason};
+use crate::target::compare;
 use crate::target::error::Failure;
 use crate::target::launch::{self, Launch, MainDisk};
 use crate::target::lock;
 use crate::target::qmp;
 use crate::target::reach;
+use crate::target::saves;
 use crate::target::state;
 use crate::target::util;
 use crate::target::watcher;
@@ -103,6 +105,21 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             timeout_s,
             path,
         } => reach::sha256_command(state_dir, &common.instance, login, *timeout_s, path),
+        Action::Save { timeout_s } => saves::save(state_dir, &common.instance, *timeout_s),
+        Action::Load { id, timeout_s } => saves::load(state_dir, &common.instance, id, *timeout_s),
+        Action::Diff {
+            from,
+            to,
+            out,
+            timeout_s,
+        } => compare::diff(
+            state_dir,
+            &common.instance,
+            from,
+            to.as_deref(),
+            out,
+            *timeout_s,
+        ),
     }
 }
 
@@ -125,6 +142,7 @@ fn up(
     if resume {
         return resume_target(state_dir, instance);
     }
+    let _ = saves::cleanup_diff_only(state_dir);
     let launch_path = launch_path.ok_or_else(|| Failure::usage("--launch is required"))?;
     let raw = fs::read(launch_path).map_err(|_| {
         Failure::not_found(format!(
@@ -221,6 +239,9 @@ fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
     if state::running(&old_state) {
         return Err(Failure::running("the target is already running"));
     }
+    // This target, stopped: finish or clear what an interrupted restore,
+    // save or comparison left, before the disks are looked at and used.
+    saves::cleanup(state_dir)?;
     let launch_bytes = fs::read(state::launch_path(state_dir))
         .map_err(|_| Failure::invalid("the target state has no launch.json"))?;
     let launch = launch::parse(launch_bytes)?;
@@ -522,6 +543,7 @@ fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
         .metadata()
         .map(|metadata| metadata.len())
         .unwrap_or(0);
+    let saves = saves::list_saves(state_dir);
     if running {
         return Ok(json!({
             "state": "running",
@@ -532,7 +554,7 @@ fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
             "exit": Value::Null,
             "serial_bytes": serial_bytes,
             "ssh_port": state.get("ssh_port").cloned().unwrap_or(Value::Null),
-            "saves": [],
+            "saves": saves,
         }));
     }
     let (exit, stopped_at) = match state.get("exit") {
@@ -554,7 +576,7 @@ fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
         "exit": exit,
         "serial_bytes": serial_bytes,
         "ssh_port": state.get("ssh_port").cloned().unwrap_or(Value::Null),
-        "saves": [],
+        "saves": saves,
     }))
 }
 
@@ -565,6 +587,12 @@ fn down(state_dir: &Path, instance: &str, keep: bool, reason: Reason) -> Result<
         MAIN_LOCK,
         "the target state directory",
     )?;
+    if !keep {
+        // Everything is about to be removed, and a directory with something
+        // mounted in it cannot be. Nothing else is tidied: a broken state
+        // directory still has to go.
+        let _ = saves::cleanup_diff_only(state_dir);
+    }
     let state = state::read_state(state_dir).map(|state| {
         if state::instance_of(&state) == Some(instance) {
             // One that has just ended by itself: let its watcher say how.
@@ -645,6 +673,9 @@ fn down(state_dir: &Path, instance: &str, keep: bool, reason: Reason) -> Result<
         let _ = fs::remove_dir_all(state_dir);
         return Ok(json!({"state": "absent", "was": was, "exit": null}));
     }
+    // Stopped first, tidied second: whatever the tidying finds, the emulator
+    // is not left running because of it.
+    saves::cleanup(state_dir)?;
     Ok(json!({"state": "stopped", "was": was, "exit": exit}))
 }
 

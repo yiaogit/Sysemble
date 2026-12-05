@@ -12,11 +12,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sysemble_api::{
-    AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, TargetCopyParams,
-    TargetCopyResult, TargetDownParams, TargetDownResult, TargetExecParams, TargetExecResult,
-    TargetFrameParams, TargetFrameResult, TargetInputParams, TargetInputResult, TargetQueryParams,
-    TargetSerialParams, TargetSerialResult, TargetStatusResult, TargetUiResult, TargetUpParams,
-    TargetUpResult, TargetWaitParams, TargetWaitResult,
+    AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, TargetCheckpointResult,
+    TargetCopyParams, TargetCopyResult, TargetDiffParams, TargetDiffResult, TargetDownParams,
+    TargetDownResult, TargetExecParams, TargetExecResult, TargetFrameParams, TargetFrameResult,
+    TargetInputParams, TargetInputResult, TargetQueryParams, TargetRestoreParams,
+    TargetRestoreResult, TargetSerialParams, TargetSerialResult, TargetStatusResult,
+    TargetUiResult, TargetUpParams, TargetUpResult, TargetWaitParams, TargetWaitResult,
 };
 
 use super::{checkpoint, Supervisor};
@@ -28,11 +29,12 @@ use crate::target::guest::{GuestDriver, ToolRunner, EXCHANGE_NAME, GUEST_EXCHANG
 use crate::target::launch::in_workspace;
 use crate::target::reach::{self, Outcome, Reach, Reaching};
 use crate::target::recognize::{HelperRecognizer, Recognizer};
+use crate::target::saves::Keeping;
 use crate::target::screen::LastReading;
 use crate::target::service::{Target, DEFINITION_MAX_BYTES};
 use crate::target::store::TargetStore;
 use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState};
-use crate::target::TargetDriver;
+use crate::target::{DriverError, Instance, TargetDriver};
 
 /// How long a `target.*` call waits for another one in the same workspace to
 /// finish before it answers "busy". A wait holds the workspace for one short
@@ -573,6 +575,176 @@ impl Supervisor {
             bytes: moved.bytes,
             sha256: moved.sha256,
         })
+    }
+
+    /// The target's driver and which target is meant, found with the
+    /// one-target-call-at-a-time lock held and handed back without it
+    /// (design 0012 §3.2). `prepare` decides what "which target" takes.
+    fn kept_target(
+        &self,
+        name: &str,
+        prepare: impl FnOnce(&Target<'_>) -> Result<Instance, ApiError>,
+    ) -> Result<(Arc<dyn TargetDriver>, Instance), ApiError> {
+        let (_record, access) = self.ready_access(name)?;
+        let _call = self.begin_target_call(name)?;
+        let driver = self.target_driver(name, &access)?;
+        let instance = prepare(&Target {
+            name,
+            store: TargetStore::new(&self.targets_root(), name),
+            driver: driver.as_ref(),
+        })?;
+        Ok((driver, instance))
+    }
+
+    /// Word a failed driver call of the save-point family. The target is
+    /// looked at again for that — which needs the lock; when it cannot be
+    /// had, the failure is reported as the tool gave it rather than replaced
+    /// by "busy".
+    fn kept_failure(
+        &self,
+        name: &str,
+        driver: &dyn TargetDriver,
+        instance: &Instance,
+        keeping: Keeping<'_>,
+        error: DriverError,
+    ) -> ApiError {
+        let target = Target {
+            name,
+            store: TargetStore::new(&self.targets_root(), name),
+            driver,
+        };
+        let call = self.begin_target_call(name).ok();
+        target.saves_error(error, instance, keeping, call.is_some())
+    }
+
+    /// `target.checkpoint` and `target.restore` (design 0012 §3.2). The
+    /// workspace stays reserved from start to end; the driver call — a copy
+    /// of the target's disks — runs without the target-call lock, so status
+    /// and the serial log are served meanwhile.
+    fn keep_target<T>(
+        &self,
+        env: Option<&str>,
+        session: &str,
+        kind: &str,
+        keeping: Keeping<'_>,
+        run: impl FnOnce(&Target<'_>, &Instance) -> Result<T, DriverError>,
+    ) -> Result<T, ApiError> {
+        let name = self.resolve_for_operation(env, session)?;
+        let _reservation = self.reserve_shared(&name, kind)?;
+        let (driver, instance) = self.kept_target(&name, |target| target.saves_prepare())?;
+        let target = Target {
+            name: &name,
+            store: TargetStore::new(&self.targets_root(), &name),
+            driver: driver.as_ref(),
+        };
+        run(&target, &instance)
+            .map_err(|error| self.kept_failure(&name, driver.as_ref(), &instance, keeping, error))
+    }
+
+    /// `target.checkpoint`.
+    pub fn target_checkpoint(
+        &self,
+        params: &TargetQueryParams,
+        session: &str,
+    ) -> Result<TargetCheckpointResult, ApiError> {
+        self.keep_target(
+            params.env.as_deref(),
+            session,
+            "target.checkpoint",
+            Keeping::Checkpoint,
+            |target, instance| target.checkpoint(instance),
+        )
+    }
+
+    /// `target.restore`.
+    pub fn target_restore(
+        &self,
+        params: &TargetRestoreParams,
+        session: &str,
+    ) -> Result<TargetRestoreResult, ApiError> {
+        let id = params.checkpoint.as_str();
+        self.keep_target(
+            params.env.as_deref(),
+            session,
+            "target.restore",
+            Keeping::Restore { id },
+            |target, instance| target.restore(instance, id),
+        )
+    }
+
+    /// `target.diff` (design 0012 §3.3): answers at once what can be seen at
+    /// once — no target, a running target, a save point that is not there —
+    /// and hands the comparison to a job.
+    pub fn target_diff(
+        self: &Arc<Self>,
+        params: &TargetDiffParams,
+        session: &str,
+    ) -> Result<TargetDiffResult, ApiError> {
+        if params.to.as_deref() == Some(params.from.as_str()) {
+            return Err(ApiError::invalid(format!(
+                "`from` and `to` are the same save point (`{}`); leave `to` out to compare with the disks as they are now",
+                params.from
+            )));
+        }
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
+        {
+            let _reservation = self.reserve_shared(&name, "target.diff")?;
+            let (from, to) = (params.from.as_str(), params.to.as_deref());
+            self.kept_target(&name, |target| target.diff_check(from, to))?;
+        }
+        let supervisor = Arc::clone(self);
+        let (env, from, to) = (name.clone(), params.from.clone(), params.to.clone());
+        let job = self
+            .jobs
+            .spawn_host("target.diff", Some(name), session, move |job| {
+                supervisor.run_target_diff(&env, &from, to.as_deref(), &job)
+            })?;
+        Ok(TargetDiffResult { job })
+    }
+
+    /// The job behind `target.diff`. What was checked when the job was made
+    /// is checked again by the tool: the target may have been started, or
+    /// taken down, since.
+    fn run_target_diff(
+        &self,
+        name: &str,
+        from: &str,
+        to: Option<&str>,
+        job: &crate::jobs::HostJobContext,
+    ) -> Result<serde_json::Value, ApiError> {
+        let cancelled =
+            || ApiError::new(ErrorCode::SysembleCancelled, "the diff job was cancelled");
+        if job.cancelled() {
+            return Err(cancelled());
+        }
+        let started = std::time::Instant::now();
+        let _reservation = self.reserve_shared(name, "target.diff")?;
+        let (driver, instance) = self.kept_target(name, |target| target.saves_prepare())?;
+        job.progress("comparing")?;
+        let target = Target {
+            name,
+            store: TargetStore::new(&self.targets_root(), name),
+            driver: driver.as_ref(),
+        };
+        let keeping = Keeping::Diff { from, to };
+        let mut report = target
+            .diff(&instance, from, to)
+            .map_err(|error| self.kept_failure(name, driver.as_ref(), &instance, keeping, error))?;
+        // The tool's call cannot be interrupted from here; a cancellation
+        // that came meanwhile takes effect now (design 0012 §3.3).
+        if job.cancelled() {
+            return Err(cancelled());
+        }
+        if let Some(timings) = report
+            .get_mut("timings_ms")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            timings.insert(
+                "host_total".to_string(),
+                serde_json::json!(started.elapsed().as_millis() as u64),
+            );
+        }
+        Ok(report)
     }
 
     /// `target.wait`. The workspace is held for one round at a time, not for

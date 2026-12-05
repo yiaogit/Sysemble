@@ -4492,6 +4492,70 @@
       "summary": "给 agent 的一次性文字概况。",
       "target_param": null
     },
+    "target.checkpoint": {
+      "cli": "target checkpoint",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "把被测机会变的那几样（主盘之上的覆盖层、定义里的空盘、固件的变量区）整份复制一份，编号 `t1`、`t2`…。只在 `stopped` 时可用：在运行时返回 `SYSEMBLE_BUSY`，先 `target.down` 带 `keep`。耗时与占用的空间同这些文件的大小成正比；工位里放不下时返回 `SYSEMBLE_BUDGET_EXCEEDED`。没有会变的盘的被测机（光盘主盘、`bios`、没有空盘）返回 `SYSEMBLE_INVALID_ARGUMENT`。保存点不能单独删，随 `target.down`（不带 `keep`）一起清掉；现有哪几个看 `target.status` 的 `checkpoints`。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters shared by the read-only target queries that take nothing but the workspace: `target.status`, `target.ui`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.checkpoint` (its parameters are [`TargetQueryParams`]).",
+        "properties": {
+          "checkpoint": {
+            "description": "`t1`、`t2`…",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkpoint"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "给停着的被测机打一个保存点。",
+      "target_param": "env"
+    },
     "target.copy": {
       "cli": "target copy",
       "cli_args": [
@@ -4663,6 +4727,111 @@
       },
       "streaming": false,
       "summary": "把文件送进被测机，或从被测机取出来。",
+      "target_param": "env"
+    },
+    "target.diff": {
+      "cli": "target diff",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "from",
+          "help": "较早的一边",
+          "key_value": false,
+          "kind": "string",
+          "option": "--from",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "保存点"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "to",
+          "help": "较晚的一边；省略时是现在盘上的内容",
+          "key_value": false,
+          "kind": "string",
+          "option": "--to",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "保存点"
+        }
+      ],
+      "description": "从保存点 `from` 到保存点 `to`；不给 `to` 就是到现在盘上的内容。比的是被测系统下次启动时会看到的样子（文件系统的日志回放之后）。按分区比：两边编号与起始位置相同的分区算一对，文件系统是 ext4、xfs、vfat 的交给与 `env.diff` 相同的比较程序，其余的记在 `skipped` 里并写明原因。在工位里算，不起检验机；结果是给你自己看的，不是证据。耗时操作，返回任务号，差异内容在任务结果里；取消要等工位里的这一次比较返回才生效。只在 `stopped` 时可用：在运行时返回 `SYSEMBLE_BUSY`，先 `target.down` 带 `keep`。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.diff`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "pattern": "^t[1-9][0-9]*$",
+            "type": "string"
+          },
+          "to": {
+            "description": "不给就是到覆盖层当前的内容。",
+            "pattern": "^t[1-9][0-9]*$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "from"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.diff`: the job that carries the comparison.",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "比较被测机的两个状态。",
       "target_param": "env"
     },
     "target.down": {
@@ -5262,6 +5431,90 @@
       },
       "streaming": false,
       "summary": "向被测机键入文字或按键。",
+      "target_param": "env"
+    },
+    "target.restore": {
+      "cli": "target restore",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "checkpoint",
+          "help": "保存点编号：t 加递增整数",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "保存点"
+        }
+      ],
+      "description": "只换盘：启动次数与以前的串口日志接着原来的，别的保存点都还在。现在盘上的内容会丢掉，想留就先打一个保存点。要么整套换成保存时的内容，要么什么都没换：保存点的内容与当初记下的不符时返回 `SYSEMBLE_INTEGRITY`，现在的盘不动。只在 `stopped` 时可用：在运行时返回 `SYSEMBLE_BUSY`，先 `target.down` 带 `keep`。保存点不存在时返回 `SYSEMBLE_NOT_FOUND`，消息里列出现有的。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.restore`.",
+        "properties": {
+          "checkpoint": {
+            "pattern": "^t[1-9][0-9]*$",
+            "type": "string"
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "checkpoint"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.restore`.",
+        "properties": {
+          "checkpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkpoint"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把被测机的盘换回某个保存点。",
       "target_param": "env"
     },
     "target.serial": {

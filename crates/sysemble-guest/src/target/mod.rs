@@ -12,6 +12,8 @@ mod cli;
 #[cfg(target_os = "linux")]
 mod commands;
 #[cfg(target_os = "linux")]
+mod compare;
+#[cfg(target_os = "linux")]
 mod error;
 #[cfg(target_os = "linux")]
 mod launch;
@@ -21,6 +23,8 @@ mod lock;
 mod qmp;
 #[cfg(target_os = "linux")]
 mod reach;
+#[cfg(target_os = "linux")]
+mod saves;
 #[cfg(target_os = "linux")]
 mod state;
 #[cfg(target_os = "linux")]
@@ -61,6 +65,9 @@ usage:
   sysemble-guest target put --state-dir <DIR> --instance <ID> --login <FILE> --timeout-s <N> --from <FILE> --to <TARGET-PATH>
   sysemble-guest target get --state-dir <DIR> --instance <ID> --login <FILE> --timeout-s <N> --from <TARGET-PATH> --to <FILE> [--max-bytes <N>]
   sysemble-guest target sha256 --state-dir <DIR> --instance <ID> --login <FILE> --timeout-s <N> --path <TARGET-PATH>
+  sysemble-guest target save --state-dir <DIR> --instance <ID> [--timeout-s <N>]
+  sysemble-guest target load --state-dir <DIR> --instance <ID> --id <t<N>> [--timeout-s <N>]
+  sysemble-guest target diff --state-dir <DIR> --instance <ID> --from <t<N>> [--to <t<N>>] --out <FILE> [--timeout-s <N>]
 
 Every subcommand prints exactly one JSON object on success or failure.
 See docs/design/0008-target-driver.md section 4 for the fields and exit codes.",

@@ -19,7 +19,7 @@ pub mod services;
 pub mod textdiff;
 pub mod xattr;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -51,6 +51,7 @@ struct Options {
     new: PathBuf,
     json: bool,
     full: bool,
+    files_only: bool,
     exclude_file: Option<PathBuf>,
 }
 
@@ -97,6 +98,7 @@ fn parse(args: Vec<OsString>) -> Result<Parsed, String> {
     let mut new = None;
     let mut json = false;
     let mut full = false;
+    let mut files_only = false;
     let mut exclude_file = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -107,6 +109,7 @@ fn parse(args: Vec<OsString>) -> Result<Parsed, String> {
             "-h" | "--help" => return Ok(Parsed::Help),
             "--json" => json = true,
             "--full" => full = true,
+            "--files-only" => files_only = true,
             "--old" => {
                 old = Some(PathBuf::from(
                     iter.next()
@@ -143,13 +146,14 @@ fn parse(args: Vec<OsString>) -> Result<Parsed, String> {
         new: new.ok_or("--new is required")?,
         json,
         full,
+        files_only,
         exclude_file,
     }))
 }
 
 fn help() -> String {
     "sysemble-guest diff --old <DEVICE|DIR> --new <DEVICE|DIR> [--json] [--full]
-                    [--exclude-file <FILE>]
+                    [--files-only] [--exclude-file <FILE>]
 
 Compare two Linux root filesystems (checkpoints) and report what changed.
 
@@ -278,35 +282,78 @@ fn execute(options: &Options) -> Result<Option<String>, Failure> {
     .map_err(Failure::Interrupted)?;
     let compare_ms = compare_started.elapsed().as_secs_f64() * 1000.0;
 
-    let packages_started = Instant::now();
-    let packages = packages::compare(&old_root, &new_root);
-    let packages_ms = packages_started.elapsed().as_secs_f64() * 1000.0;
-    check_cancel()?;
-
-    let services_started = Instant::now();
-    let services = services::compare(&old_root, &new_root);
-    let services_ms = services_started.elapsed().as_secs_f64() * 1000.0;
-    check_cancel()?;
-
-    let accounts_started = Instant::now();
-    let accounts = accounts::compare(&old_root, &new_root);
-    let accounts_ms = accounts_started.elapsed().as_secs_f64() * 1000.0;
-    check_cancel()?;
+    let (packages, services, accounts, packages_ms, services_ms, accounts_ms) = if options
+        .files_only
+    {
+        (
+            packages::PackagesDiff::skipped("--files-only: semantic views disabled".to_string()),
+            services::ServicesDiff {
+                managers: Vec::new(),
+                ok: false,
+                status_detail: "--files-only: semantic views disabled".to_string(),
+                enabled: Vec::new(),
+                disabled: Vec::new(),
+                enablement_paths: HashSet::new(),
+            },
+            accounts::AccountsDiff {
+                ok: false,
+                status_detail: "--files-only: semantic views disabled".to_string(),
+                users_added: Vec::new(),
+                users_removed: Vec::new(),
+                users_modified: Vec::new(),
+                groups_added: Vec::new(),
+                groups_removed: Vec::new(),
+                groups_modified: Vec::new(),
+                id_ranges: Vec::new(),
+                suppress_paths: Vec::new(),
+                notes: Vec::new(),
+            },
+            0.0,
+            0.0,
+            0.0,
+        )
+    } else {
+        let started = Instant::now();
+        let packages = packages::compare(&old_root, &new_root);
+        let packages_ms = started.elapsed().as_secs_f64() * 1000.0;
+        check_cancel()?;
+        let started = Instant::now();
+        let services = services::compare(&old_root, &new_root);
+        let services_ms = started.elapsed().as_secs_f64() * 1000.0;
+        check_cancel()?;
+        let started = Instant::now();
+        let accounts = accounts::compare(&old_root, &new_root);
+        let accounts_ms = started.elapsed().as_secs_f64() * 1000.0;
+        check_cancel()?;
+        (
+            packages,
+            services,
+            accounts,
+            packages_ms,
+            services_ms,
+            accounts_ms,
+        )
+    };
 
     // Fold what the semantic sections already express, so the file section
-    // never repeats a package, service or account change.
+    // never repeats a package, service or account change. --files-only
+    // compares no semantic views and therefore folds nothing.
     let mut counters = Counters::default();
     let mut folded_per_package: BTreeMap<String, usize> = BTreeMap::new();
-    let mut files = fold_files(
-        comparison.changes,
-        &packages,
-        &services,
-        &accounts,
-        &old_root,
-        &new_root,
-        &mut counters,
-        &mut folded_per_package,
-    );
+    let mut files = if options.files_only {
+        comparison.changes
+    } else {
+        fold_files(
+            comparison.changes,
+            &packages,
+            &services,
+            &accounts,
+            &old_root,
+            &new_root,
+            &mut counters,
+            &mut folded_per_package,
+        )
+    };
     check_cancel()?;
 
     let content_started = Instant::now();
@@ -358,14 +405,16 @@ fn execute(options: &Options) -> Result<Option<String>, Failure> {
         skipped.push(format!("new: {message}"));
     }
     skipped.extend(comparison.skipped.iter().cloned());
-    if !packages.ok {
-        skipped.push(format!("packages: {}", packages.status_detail));
-    }
-    if !services.ok {
-        skipped.push(format!("services: {}", services.status_detail));
-    }
-    if !accounts.ok {
-        skipped.push(format!("accounts: {}", accounts.status_detail));
+    if !options.files_only {
+        if !packages.ok {
+            skipped.push(format!("packages: {}", packages.status_detail));
+        }
+        if !services.ok {
+            skipped.push(format!("services: {}", services.status_detail));
+        }
+        if !accounts.ok {
+            skipped.push(format!("accounts: {}", accounts.status_detail));
+        }
     }
 
     let timings = Timings {

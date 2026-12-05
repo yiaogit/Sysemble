@@ -15,8 +15,9 @@ use sysemble_api::is_target_checkpoint_id;
 use std::time::Duration;
 
 use super::driver::{
-    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Moved,
-    PresentStatus, StatusReport, UpReport, Was, COPY_MAX, OUTPUT_MAX, SERIAL_READ_MAX,
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Loaded,
+    Moved, PresentStatus, Saved, SavedFile, StatusReport, UpReport, Was, COPY_MAX, DIFF_REPORT_MAX,
+    OUTPUT_MAX, SAVE_FILES_MAX, SERIAL_READ_MAX,
 };
 use super::launch::HOST_SSH_PORT;
 
@@ -1058,5 +1059,451 @@ mod reach_tests {
         assert!(moved(serde_json::json!({"bytes": 1, "sha256": sha()})).is_ok());
         assert!(moved(serde_json::json!({"bytes": COPY_MAX + 1, "sha256": sha()})).is_err());
         assert!(moved(serde_json::json!({"bytes": 1, "sha256": "bad"})).is_err());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// save / load / diff (design 0012 §3.1)
+// ---------------------------------------------------------------------------
+
+/// The most blank disks a definition can have, and so the highest `<k>` in
+/// `disk-<k>`.
+const BLANK_DISKS_MAX: u32 = 32;
+/// Partitions looked at on one disk, and the highest partition number.
+const PARTITIONS_MAX: usize = 128;
+/// Entries of `skipped` in one comparison.
+const SKIPPED_MAX: usize = 4096;
+const REASON_MAX_CHARS: usize = 400;
+
+/// `disk-<k>` with k from 1 through 32 and no leading zero, between `prefix`
+/// and `suffix`.
+fn is_numbered(name: &str, prefix: &str, suffix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(suffix))
+        .is_some_and(|digits| {
+            !digits.is_empty()
+                && !digits.starts_with('0')
+                && digits.bytes().all(|byte| byte.is_ascii_digit())
+                && digits
+                    .parse::<u32>()
+                    .is_ok_and(|number| (1..=BLANK_DISKS_MAX).contains(&number))
+        })
+}
+
+/// A name a file of a save point may have.
+fn is_save_file_name(name: &str) -> bool {
+    name == "overlay.qcow2" || name == "vars.fd" || is_numbered(name, "disk-", ".qcow2")
+}
+
+/// A name a compared disk may have.
+fn is_disk_name(name: &str) -> bool {
+    name == "main" || is_numbered(name, "disk-", "")
+}
+
+/// The answer of `save`.
+pub fn saved(value: Value) -> Result<Saved, DriverError> {
+    #[derive(Deserialize)]
+    struct WireFile {
+        name: String,
+        bytes: u64,
+        sha256: String,
+    }
+    #[derive(Deserialize)]
+    struct WireSaved {
+        id: String,
+        boot: u32,
+        bytes: u64,
+        files: Vec<WireFile>,
+    }
+    let wire: WireSaved = shaped(value, "save")?;
+    if !is_target_checkpoint_id(&wire.id) {
+        return Err(DriverError::malformed("a save point id that is not one"));
+    }
+    if wire.files.is_empty() || wire.files.len() > SAVE_FILES_MAX {
+        return Err(DriverError::malformed(
+            "a save point with no files or with too many",
+        ));
+    }
+    let mut total = 0u64;
+    let mut files: Vec<SavedFile> = Vec::with_capacity(wire.files.len());
+    for file in wire.files {
+        if !is_save_file_name(&file.name) || files.iter().any(|seen| seen.name == file.name) {
+            return Err(DriverError::malformed(
+                "a save point file with a name it may not have",
+            ));
+        }
+        if !is_sha256(&file.sha256) {
+            return Err(DriverError::malformed("a file digest that is not one"));
+        }
+        total = total
+            .checked_add(file.bytes)
+            .ok_or_else(|| DriverError::malformed("file sizes that do not add up"))?;
+        files.push(SavedFile {
+            name: file.name,
+            bytes: file.bytes,
+            sha256: file.sha256,
+        });
+    }
+    if total != wire.bytes {
+        return Err(DriverError::malformed("file sizes that do not add up"));
+    }
+    Ok(Saved {
+        id: wire.id,
+        boot: boot(wire.boot)?,
+        bytes: wire.bytes,
+        files,
+    })
+}
+
+/// The answer of `load` for the save point `id`.
+pub fn loaded(value: Value, id: &str) -> Result<Loaded, DriverError> {
+    #[derive(Deserialize)]
+    struct WireLoaded {
+        id: String,
+        files: u32,
+        bytes: u64,
+    }
+    let wire: WireLoaded = shaped(value, "load")?;
+    if wire.id != id {
+        return Err(DriverError::malformed(
+            "a save point other than the one asked for",
+        ));
+    }
+    if wire.files == 0 || wire.files as usize > SAVE_FILES_MAX {
+        return Err(DriverError::malformed(
+            "a save point with no files or with too many",
+        ));
+    }
+    Ok(Loaded {
+        id: wire.id,
+        files: wire.files,
+        bytes: wire.bytes,
+    })
+}
+
+/// What `diff` prints: the length and digest of the report it wrote.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DiffHeader {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// The answer of `diff`.
+pub fn diff_header(value: Value) -> Result<DiffHeader, DriverError> {
+    #[derive(Deserialize)]
+    struct WireDiff {
+        bytes: u64,
+        sha256: String,
+    }
+    let wire: WireDiff = shaped(value, "diff")?;
+    if wire.bytes == 0 || wire.bytes > DIFF_REPORT_MAX {
+        return Err(DriverError::malformed(
+            "a comparison report that is empty or larger than it may be",
+        ));
+    }
+    if !is_sha256(&wire.sha256) {
+        return Err(DriverError::malformed("a report digest that is not one"));
+    }
+    Ok(DiffHeader {
+        bytes: wire.bytes,
+        sha256: wire.sha256,
+    })
+}
+
+/// The report `diff` wrote, for the comparison of `from` with `to`.
+///
+/// Rebuilt field by field: what is not part of the documented shape is
+/// dropped, texts are cut and cleaned. The `report` of each partition is the
+/// comparison program's own output and is passed on as data; nothing in it
+/// is used as a path or looked at by the host.
+pub fn diff_report(bytes: &[u8], from: &str, to: Option<&str>) -> Result<Value, DriverError> {
+    #[derive(Deserialize)]
+    struct WirePartition {
+        number: u32,
+        start_sector: u64,
+        filesystem: String,
+        system: bool,
+        report: serde_json::Map<String, Value>,
+    }
+    #[derive(Deserialize)]
+    struct WireDisk {
+        disk: String,
+        partitions: Vec<WirePartition>,
+    }
+    #[derive(Deserialize)]
+    struct WireSkipped {
+        disk: String,
+        partition: Option<u32>,
+        reason: String,
+    }
+    #[derive(Deserialize)]
+    struct WireReport {
+        version: u32,
+        from: String,
+        to: Option<String>,
+        firmware_vars: Option<String>,
+        disks: Vec<WireDisk>,
+        skipped: Vec<WireSkipped>,
+        #[serde(default)]
+        timings_ms: std::collections::BTreeMap<String, f64>,
+    }
+    let wire: WireReport = serde_json::from_slice(bytes)
+        .map_err(|_| DriverError::malformed("the comparison report has the wrong shape"))?;
+    if wire.version != 1 {
+        return Err(DriverError::malformed(
+            "a comparison report of another version",
+        ));
+    }
+    if wire.from != from || wire.to.as_deref() != to {
+        return Err(DriverError::malformed(
+            "a comparison of other save points than the ones asked for",
+        ));
+    }
+    if !matches!(
+        wire.firmware_vars.as_deref(),
+        None | Some("same" | "changed")
+    ) {
+        return Err(DriverError::malformed(
+            "a word about the firmware variables that is not one of the agreed ones",
+        ));
+    }
+    if wire.disks.len() > 1 + BLANK_DISKS_MAX as usize || wire.skipped.len() > SKIPPED_MAX {
+        return Err(DriverError::malformed(
+            "a comparison report with more entries than it may have",
+        ));
+    }
+    let bad_disk = || DriverError::malformed("a disk with a name it may not have");
+    let bad_partition = || DriverError::malformed("a partition number out of range");
+    let mut names: Vec<&str> = Vec::new();
+    let mut disks = Vec::with_capacity(wire.disks.len());
+    for disk in &wire.disks {
+        if !is_disk_name(&disk.disk) || names.contains(&disk.disk.as_str()) {
+            return Err(bad_disk());
+        }
+        names.push(&disk.disk);
+        if disk.partitions.len() > PARTITIONS_MAX {
+            return Err(DriverError::malformed(
+                "a comparison report with more entries than it may have",
+            ));
+        }
+        let mut partitions = Vec::with_capacity(disk.partitions.len());
+        for partition in &disk.partitions {
+            if partition.number as usize > PARTITIONS_MAX {
+                return Err(bad_partition());
+            }
+            if !matches!(partition.filesystem.as_str(), "ext4" | "xfs" | "vfat") {
+                return Err(DriverError::malformed(
+                    "a filesystem the comparison does not mount",
+                ));
+            }
+            partitions.push(serde_json::json!({
+                "number": partition.number,
+                "start_sector": partition.start_sector,
+                "filesystem": partition.filesystem,
+                "system": partition.system,
+                "report": partition.report,
+            }));
+        }
+        disks.push(serde_json::json!({"disk": disk.disk, "partitions": partitions}));
+    }
+    let mut skipped = Vec::with_capacity(wire.skipped.len());
+    for entry in &wire.skipped {
+        if !is_disk_name(&entry.disk) {
+            return Err(bad_disk());
+        }
+        if entry
+            .partition
+            .is_some_and(|number| number as usize > PARTITIONS_MAX)
+        {
+            return Err(bad_partition());
+        }
+        skipped.push(serde_json::json!({
+            "disk": entry.disk,
+            "partition": entry.partition,
+            "reason": clean_chars(&entry.reason, REASON_MAX_CHARS),
+        }));
+    }
+    let mut timings = serde_json::Map::new();
+    for (name, value) in &wire.timings_ms {
+        let plain = !name.is_empty()
+            && name.len() <= 32
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+        if plain && value.is_finite() && *value >= 0.0 && timings.len() < 16 {
+            timings.insert(name.clone(), serde_json::json!(value));
+        }
+    }
+    Ok(serde_json::json!({
+        "version": 1,
+        "from": from,
+        "to": to,
+        "firmware_vars": wire.firmware_vars,
+        "disks": disks,
+        "skipped": skipped,
+        "timings_ms": timings,
+    }))
+}
+
+#[cfg(test)]
+mod saves_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sha() -> String {
+        "b".repeat(64)
+    }
+
+    fn save_value() -> Value {
+        json!({"id": "t3", "boot": 2, "bytes": 30, "files": [
+            {"name": "overlay.qcow2", "bytes": 10, "sha256": sha()},
+            {"name": "disk-1.qcow2", "bytes": 12, "sha256": sha()},
+            {"name": "vars.fd", "bytes": 8, "sha256": sha()},
+        ]})
+    }
+
+    #[test]
+    fn a_save_is_checked_name_by_name_and_has_to_add_up() {
+        let saved = saved(save_value()).unwrap();
+        assert_eq!(saved.id, "t3");
+        assert_eq!(saved.boot, 2);
+        assert_eq!(saved.bytes, 30);
+        assert_eq!(saved.files.len(), 3);
+        assert_eq!(saved.files[1].name, "disk-1.qcow2");
+
+        for (pointer, bad) in [
+            ("/id", json!("t03")),
+            ("/id", json!("../t1")),
+            ("/boot", json!(0)),
+            ("/bytes", json!(31)),
+            ("/files", json!([])),
+            ("/files/0/name", json!("../overlay.qcow2")),
+            ("/files/0/name", json!("state.json")),
+            ("/files/1/name", json!("disk-0.qcow2")),
+            ("/files/1/name", json!("disk-01.qcow2")),
+            ("/files/1/name", json!("disk-33.qcow2")),
+            ("/files/1/name", json!("overlay.qcow2")),
+            ("/files/2/sha256", json!("B".repeat(64))),
+            ("/files/2/bytes", json!(-1)),
+        ] {
+            let mut value = save_value();
+            *value.pointer_mut(pointer).unwrap() = bad.clone();
+            assert!(saved_is_refused(value), "{pointer} = {bad} was accepted");
+        }
+        let mut many = save_value();
+        many["files"] = Value::Array(
+            (1..=35)
+                .map(|k| json!({"name": format!("disk-{}.qcow2", k % 32 + 1), "bytes": 0, "sha256": sha()}))
+                .collect(),
+        );
+        assert!(saved_is_refused(many));
+    }
+
+    fn saved_is_refused(value: Value) -> bool {
+        matches!(saved(value), Err(error) if error.kind == DriverErrorKind::Malformed)
+    }
+
+    #[test]
+    fn a_load_has_to_be_of_the_save_point_asked_for() {
+        let loaded = loaded(json!({"id": "t2", "files": 2, "bytes": 99}), "t2").unwrap();
+        assert_eq!((loaded.files, loaded.bytes), (2, 99));
+        assert!(super::loaded(json!({"id": "t1", "files": 2, "bytes": 99}), "t2").is_err());
+        assert!(super::loaded(json!({"id": "t2", "files": 0, "bytes": 0}), "t2").is_err());
+        assert!(super::loaded(json!({"id": "t2", "files": 35, "bytes": 0}), "t2").is_err());
+        assert!(super::loaded(json!({"id": "t2", "bytes": 0}), "t2").is_err());
+    }
+
+    #[test]
+    fn a_diff_header_has_a_bound_and_a_digest() {
+        assert!(
+            diff_header(json!({"bytes": 2, "sha256": sha(), "compared": 1, "skipped": 0})).is_ok()
+        );
+        assert!(diff_header(json!({"bytes": 0, "sha256": sha()})).is_err());
+        assert!(diff_header(json!({"bytes": DIFF_REPORT_MAX + 1, "sha256": sha()})).is_err());
+        assert!(diff_header(json!({"bytes": 2, "sha256": "x"})).is_err());
+    }
+
+    fn report_value() -> Value {
+        json!({
+            "version": 1, "from": "t1", "to": null, "firmware_vars": "same",
+            "disks": [{"disk": "main", "partitions": [
+                {"number": 1, "start_sector": 262144, "filesystem": "ext4", "system": true,
+                 "report": {"files": {"added": [{"path": "/home/u/a.txt"}], "removed": [], "modified": []},
+                            "skipped": []},
+                 "extra": "dropped"},
+                {"number": 15, "start_sector": 2048, "filesystem": "vfat", "system": false,
+                 "report": {}}]}],
+            "skipped": [{"disk": "main", "partition": 14, "reason": "no filesystem\u{1b}[31m here"},
+                        {"disk": "disk-2", "partition": null, "reason": "could not be attached"}],
+            "timings_ms": {"expose": 310.5, "total": 1400, "Bad Key": 1, "negative": -1},
+            "not_part_of_it": true
+        })
+    }
+
+    fn report(value: &Value, from: &str, to: Option<&str>) -> Result<Value, DriverError> {
+        diff_report(&serde_json::to_vec(value).unwrap(), from, to)
+    }
+
+    #[test]
+    fn a_report_is_rebuilt_from_the_documented_fields_only() {
+        let rebuilt = report(&report_value(), "t1", None).unwrap();
+        assert_eq!(rebuilt["version"], 1);
+        assert_eq!(rebuilt["from"], "t1");
+        assert!(rebuilt["to"].is_null());
+        assert_eq!(rebuilt["firmware_vars"], "same");
+        assert!(rebuilt.get("not_part_of_it").is_none());
+        let first = &rebuilt["disks"][0]["partitions"][0];
+        assert!(first.get("extra").is_none());
+        assert_eq!(first["filesystem"], "ext4");
+        assert_eq!(first["system"], true);
+        assert_eq!(
+            first["report"]["files"]["added"][0]["path"],
+            "/home/u/a.txt"
+        );
+        let reason = rebuilt["skipped"][0]["reason"].as_str().unwrap();
+        assert!(!reason.contains('\u{1b}'), "{reason:?}");
+        assert!(rebuilt["skipped"][1]["partition"].is_null());
+        let timings = rebuilt["timings_ms"].as_object().unwrap();
+        assert_eq!(timings.len(), 2, "{timings:?}");
+        assert_eq!(timings["expose"], 310.5);
+    }
+
+    #[test]
+    fn a_report_that_is_not_the_documented_shape_is_refused() {
+        // Of other save points than the ones asked for.
+        assert!(report(&report_value(), "t2", None).is_err());
+        assert!(report(&report_value(), "t1", Some("t2")).is_err());
+        let mut to = report_value();
+        to["to"] = json!("t2");
+        assert!(report(&to, "t1", Some("t2")).is_ok());
+        assert!(report(&to, "t1", None).is_err());
+
+        for (pointer, bad) in [
+            ("/version", json!(2)),
+            ("/firmware_vars", json!("maybe")),
+            ("/disks/0/disk", json!("../main")),
+            ("/disks/0/disk", json!("disk-0")),
+            ("/disks/0/partitions/0/number", json!(129)),
+            ("/disks/0/partitions/0/filesystem", json!("btrfs")),
+            ("/disks/0/partitions/0/system", json!("yes")),
+            ("/disks/0/partitions/0/report", json!([1, 2])),
+            ("/skipped/0/disk", json!("/dev/sda")),
+            ("/skipped/0/partition", json!(4096)),
+            ("/skipped", json!("none")),
+            ("/disks", json!({})),
+        ] {
+            let mut value = report_value();
+            *value.pointer_mut(pointer).unwrap() = bad.clone();
+            assert!(
+                report(&value, "t1", None).is_err(),
+                "{pointer} = {bad} was accepted"
+            );
+        }
+        let mut twice = report_value();
+        let disk = twice["disks"][0].clone();
+        twice["disks"].as_array_mut().unwrap().push(disk);
+        assert!(report(&twice, "t1", None).is_err());
+        assert!(diff_report(b"[]", "t1", None).is_err());
+        assert!(diff_report(b"not json", "t1", None).is_err());
     }
 }
