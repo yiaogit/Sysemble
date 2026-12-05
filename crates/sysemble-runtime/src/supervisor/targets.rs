@@ -12,10 +12,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sysemble_api::{
-    ApiError, ErrorCode, InputSink, TargetDownParams, TargetDownResult, TargetFrameParams,
-    TargetFrameResult, TargetInputParams, TargetInputResult, TargetQueryParams, TargetSerialParams,
-    TargetSerialResult, TargetStatusResult, TargetUiResult, TargetUpParams, TargetUpResult,
-    TargetWaitParams, TargetWaitResult,
+    AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, TargetCopyParams,
+    TargetCopyResult, TargetDownParams, TargetDownResult, TargetExecParams, TargetExecResult,
+    TargetFrameParams, TargetFrameResult, TargetInputParams, TargetInputResult, TargetQueryParams,
+    TargetSerialParams, TargetSerialResult, TargetStatusResult, TargetUiResult, TargetUpParams,
+    TargetUpResult, TargetWaitParams, TargetWaitResult,
 };
 
 use super::{checkpoint, Supervisor};
@@ -25,6 +26,7 @@ use crate::server::event::EventSink;
 use crate::target::exchange::Exchange;
 use crate::target::guest::{GuestDriver, ToolRunner, EXCHANGE_NAME, GUEST_EXCHANGE_DIR};
 use crate::target::launch::in_workspace;
+use crate::target::reach::{self, Outcome, Reach, Reaching};
 use crate::target::recognize::{HelperRecognizer, Recognizer};
 use crate::target::screen::LastReading;
 use crate::target::service::{Target, DEFINITION_MAX_BYTES};
@@ -36,6 +38,10 @@ use crate::target::TargetDriver;
 /// finish before it answers "busy". A wait holds the workspace for one short
 /// round at a time, so whoever comes in between is served within moments.
 const TARGET_CALL_WAIT: Duration = Duration::from_secs(5);
+
+/// The time limit of `target.exec` and `target.copy` when none is given
+/// (contract L5).
+const REACH_TIMEOUT_S: u64 = 60;
 
 /// Runs the delivered tool in a workspace through the executor.
 struct ExecutorRunner {
@@ -443,6 +449,130 @@ impl Supervisor {
                 )
             },
         )
+    }
+
+    /// A call into the target (design 0011 §1.5). The workspace stays
+    /// reserved from start to end, so it cannot be stopped or replaced
+    /// underneath. The one-target-call-at-a-time lock is held only while the
+    /// call is prepared, and again briefly to word a failure: the driver call
+    /// in between lasts as long as the command does, and status, the screen
+    /// and other commands have to be served meanwhile.
+    fn reach_target<T>(
+        &self,
+        env: Option<&str>,
+        session: &str,
+        kind: &str,
+        reaching: Reaching<'_>,
+        run: impl FnOnce(&Target<'_>, &Reach) -> Result<T, Outcome>,
+    ) -> Result<T, ApiError> {
+        let name = self.resolve_for_operation(env, session)?;
+        let (_record, access) = self.ready_access(&name)?;
+        let _reservation = self.reserve_shared(&name, kind)?;
+        let (driver, reach) = {
+            let _call = self.begin_target_call(&name)?;
+            let driver = self.target_driver(&name, &access)?;
+            let target = Target {
+                name: &name,
+                store: TargetStore::new(&self.targets_root(), &name),
+                driver: driver.as_ref(),
+            };
+            let reach = target
+                .reach_prepare()
+                .map_err(|outcome| target.reach_error(outcome, reaching))?;
+            (driver, reach)
+        };
+        let target = Target {
+            name: &name,
+            store: TargetStore::new(&self.targets_root(), &name),
+            driver: driver.as_ref(),
+        };
+        run(&target, &reach).map_err(|outcome| {
+            // Nothing held the target still while the driver was at work, so
+            // what a failure means is settled by looking at it again; that
+            // writes its record and needs the lock. If the lock cannot be
+            // had, the failure is reported as the tool gave it rather than
+            // replaced by "busy".
+            let outcome = match self.begin_target_call(&name) {
+                Ok(_call) => target.reach_settle(&reach, outcome),
+                Err(_) => outcome,
+            };
+            target.reach_error(outcome, reaching)
+        })
+    }
+
+    /// `target.exec`. A command that returns non-zero is not an error: the
+    /// result carries its exit code.
+    pub fn target_exec(
+        &self,
+        params: &TargetExecParams,
+        session: &str,
+    ) -> Result<TargetExecResult, ApiError> {
+        let timeout = Duration::from_secs(params.timeout_s.unwrap_or(REACH_TIMEOUT_S));
+        let reaching = Reaching::Exec { timeout };
+        let command = match reach::command_line(&params.argv) {
+            Ok(command) => command,
+            Err(Outcome::Invalid(message)) => return Err(ApiError::invalid(message)),
+            Err(other) => return Err(ApiError::internal(format!("{other:?}"))),
+        };
+        let report = self.reach_target(
+            params.env.as_deref(),
+            session,
+            "target.exec",
+            reaching,
+            |target, reach| target.reach_exec(reach, &command, timeout),
+        )?;
+        Ok(TargetExecResult {
+            exit_code: report.exit_code,
+            stdout: String::from_utf8_lossy(&report.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&report.stderr).into_owned(),
+            stdout_dropped_bytes: report.stdout_dropped,
+            stderr_dropped_bytes: report.stderr_dropped,
+            duration_ms: report.duration_ms,
+            channel: AccessChannel::Ssh,
+        })
+    }
+
+    /// `target.copy`. The workspace's side of the copy is read or written
+    /// inside the workspace; the host hands over two paths and gets back a
+    /// length and a digest.
+    pub fn target_copy(
+        &self,
+        params: &TargetCopyParams,
+        session: &str,
+    ) -> Result<TargetCopyResult, ApiError> {
+        let timeout = Duration::from_secs(params.timeout_s.unwrap_or(REACH_TIMEOUT_S));
+        let invalid = |outcome: Outcome| match outcome {
+            Outcome::Invalid(message) => ApiError::invalid(message),
+            other => ApiError::internal(format!("{other:?}")),
+        };
+        let moved = match params.direction().map_err(ApiError::invalid)? {
+            CopyDirection::Into { to, src } => {
+                reach::target_path("to", to).map_err(invalid)?;
+                let work = reach::work_path("src", src).map_err(invalid)?;
+                self.reach_target(
+                    params.env.as_deref(),
+                    session,
+                    "target.copy",
+                    Reaching::Into { src, to, timeout },
+                    |target, reach| target.reach_put(reach, &work, to, timeout),
+                )?
+            }
+            CopyDirection::OutOf { from, dst } => {
+                reach::target_path("from", from).map_err(invalid)?;
+                let work = reach::work_path("dst", dst).map_err(invalid)?;
+                self.reach_target(
+                    params.env.as_deref(),
+                    session,
+                    "target.copy",
+                    Reaching::OutOf { from, dst, timeout },
+                    |target, reach| target.reach_get(reach, from, &work, timeout),
+                )?
+            }
+        };
+        Ok(TargetCopyResult {
+            bytes: moved.bytes,
+            sha256: moved.sha256,
+        })
     }
 
     /// `target.wait`. The workspace is held for one round at a time, not for

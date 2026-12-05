@@ -54,6 +54,12 @@ pub const TARGET_TIMEOUT: u8 = 27;
 /// The emulator did not start or answer in time.
 #[cfg(target_os = "linux")]
 pub const TARGET_START_FAILED: u8 = 28;
+/// The target could not be reached or logged into.
+#[cfg(target_os = "linux")]
+pub const TARGET_UNREACHABLE: u8 = 29;
+/// The target-side operation (`cat`) failed while the connection was healthy.
+#[cfg(target_os = "linux")]
+pub const TARGET_REFUSED: u8 = 30;
 
 /// Conventional shell exit code for "terminated by signal N".
 pub fn interrupted(signal: i32) -> u8 {

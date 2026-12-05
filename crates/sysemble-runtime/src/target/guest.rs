@@ -12,9 +12,9 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::driver::{
-    DownReport, DriverError, DriverErrorKind, Frame, SerialChunk, StatusReport, StopReason,
-    TargetDriver, TextBuffer, UpReport, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS, SERIAL_READ_MAX,
-    SERIAL_WRITE_MAX,
+    DownReport, DriverError, DriverErrorKind, ExecReport, Frame, Login, LoginSecret, Moved,
+    SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport, KEYS_PER_CALL,
+    KEY_GAP_MS, KEY_HOLD_MS, OUTPUT_MAX, SERIAL_READ_MAX, SERIAL_WRITE_MAX,
 };
 use super::exchange::{png_dimensions, verified, Exchange};
 use super::launch::{Instance, LaunchSpec};
@@ -137,6 +137,25 @@ impl GuestDriver {
 
     fn started(&self, instance: &Instance, extra: &[String]) -> Result<UpReport, DriverError> {
         wire::up_report(self.call("up", instance, extra, START_TIMEOUT)?)
+    }
+}
+
+impl GuestDriver {
+    fn write_login(&self, name: &str, login: &Login) -> Result<(), DriverError> {
+        let mut object = serde_json::Map::new();
+        object.insert("version".to_string(), serde_json::json!(1));
+        object.insert("user".to_string(), serde_json::json!(login.user));
+        match &login.secret {
+            LoginSecret::Password(password) => {
+                object.insert("password".to_string(), serde_json::json!(password));
+            }
+            LoginSecret::Key(path) => {
+                object.insert("key".to_string(), serde_json::json!(path));
+            }
+        }
+        let bytes = serde_json::to_vec(&serde_json::Value::Object(object))
+            .map_err(|_| DriverError::malformed("the login cannot be written"))?;
+        self.exchange.put_private(name, &bytes)
     }
 }
 
@@ -310,6 +329,131 @@ impl TargetDriver for GuestDriver {
         )?;
         wire::serial_written(value, bytes.len())
     }
+
+    fn exec(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<ExecReport, DriverError> {
+        let login_file = self.leftover("login");
+        let command_file = self.leftover("command");
+        let stdout_file = self.leftover("stdout");
+        let stderr_file = self.leftover("stderr");
+        self.write_login(&login_file.name, login)?;
+        self.exchange.put(&command_file.name, command.as_bytes())?;
+        let value = self.call(
+            "exec",
+            instance,
+            &[
+                "--login".to_string(),
+                self.exchange.guest_path(&login_file.name),
+                "--timeout-s".to_string(),
+                timeout.as_secs().to_string(),
+                "--command".to_string(),
+                self.exchange.guest_path(&command_file.name),
+                "--stdout".to_string(),
+                self.exchange.guest_path(&stdout_file.name),
+                "--stderr".to_string(),
+                self.exchange.guest_path(&stderr_file.name),
+            ],
+            timeout + Duration::from_secs(30),
+        )?;
+        let mut report = wire::exec_report(value, timeout)?;
+        report.stdout = verified(
+            self.exchange.take(&stdout_file.name, OUTPUT_MAX)?,
+            report.stdout_bytes,
+            &report.stdout_sha256,
+        )?;
+        report.stderr = verified(
+            self.exchange.take(&stderr_file.name, OUTPUT_MAX)?,
+            report.stderr_bytes,
+            &report.stderr_sha256,
+        )?;
+        Ok(report)
+    }
+
+    fn put(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        from_guest_path: &str,
+        to: &str,
+        timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        let login_file = self.leftover("login");
+        self.write_login(&login_file.name, login)?;
+        let value = self.call(
+            "put",
+            instance,
+            &[
+                "--login".to_string(),
+                self.exchange.guest_path(&login_file.name),
+                "--timeout-s".to_string(),
+                timeout.as_secs().to_string(),
+                "--from".to_string(),
+                from_guest_path.to_string(),
+                "--to".to_string(),
+                to.to_string(),
+            ],
+            timeout + Duration::from_secs(30),
+        )?;
+        wire::moved(value)
+    }
+
+    fn get(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        from: &str,
+        to_guest_path: &str,
+        timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        let login_file = self.leftover("login");
+        self.write_login(&login_file.name, login)?;
+        let value = self.call(
+            "get",
+            instance,
+            &[
+                "--login".to_string(),
+                self.exchange.guest_path(&login_file.name),
+                "--timeout-s".to_string(),
+                timeout.as_secs().to_string(),
+                "--from".to_string(),
+                from.to_string(),
+                "--to".to_string(),
+                to_guest_path.to_string(),
+            ],
+            timeout + Duration::from_secs(30),
+        )?;
+        wire::moved(value)
+    }
+
+    fn file_sha256(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        let login_file = self.leftover("login");
+        self.write_login(&login_file.name, login)?;
+        let value = self.call(
+            "sha256",
+            instance,
+            &[
+                "--login".to_string(),
+                self.exchange.guest_path(&login_file.name),
+                "--timeout-s".to_string(),
+                timeout.as_secs().to_string(),
+                "--path".to_string(),
+                path.to_string(),
+            ],
+            timeout + Duration::from_secs(30),
+        )?;
+        wire::moved(value)
+    }
 }
 
 #[cfg(test)]
@@ -320,6 +464,7 @@ mod tests {
     use serde_json::json;
     use sha2::{Digest, Sha256};
     use std::fs;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use sysemble_api::TargetDefinition;
@@ -798,5 +943,120 @@ mod tests {
             (error.kind, error.sent),
             (DriverErrorKind::Invalid, Some(1))
         );
+    }
+    fn login() -> Login {
+        Login {
+            user: "dev".to_string(),
+            secret: LoginSecret::Password("test-only".to_string()),
+        }
+    }
+
+    #[test]
+    fn exec_hands_over_a_private_login_and_reads_the_checked_outputs() {
+        let home = Home::new("guest-exec");
+        let (driver, seen) = scripted(
+            &home,
+            Box::new(|args, shared| {
+                let login_path = shared_file(args, "--login", shared);
+                let mode = fs::metadata(&login_path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o077, 0, "login note is not private: {mode:o}");
+                assert_eq!(
+                    fs::read(shared_file(args, "--command", shared)).unwrap(),
+                    b"echo hi"
+                );
+                // The real tool removes the note after reading it; the host
+                // must tolerate that.
+                fs::remove_file(&login_path).unwrap();
+                let out = b"hello\n";
+                let err = b"oops\n";
+                fs::write(shared_file(args, "--stdout", shared), out).unwrap();
+                fs::write(shared_file(args, "--stderr", shared), err).unwrap();
+                printed(
+                    0,
+                    json!({"exit_code": 3,
+                           "stdout_bytes": out.len(), "stdout_sha256": sha(out), "stdout_dropped": 0,
+                           "stderr_bytes": err.len(), "stderr_sha256": sha(err), "stderr_dropped": 0,
+                           "duration_ms": 12}),
+                )
+            }),
+        );
+        let report = driver
+            .exec(&id(), &login(), "echo hi", Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(
+            (
+                report.exit_code,
+                report.stdout.as_slice(),
+                report.stderr.as_slice()
+            ),
+            (3, &b"hello\n"[..], &b"oops\n"[..])
+        );
+        let args = seen.lock().unwrap()[0].clone();
+        assert_eq!(&args[..4], ["exec", "--state-dir", STATE_DIR, "--instance"]);
+        assert!(args.iter().any(|arg| arg == "--login"));
+        assert!(leftovers(&home).is_empty(), "{:?}", leftovers(&home));
+    }
+
+    #[test]
+    fn exec_rejects_a_swapped_output_and_maps_refused() {
+        let home = Home::new("guest-exec-bad");
+        let (driver, _) = scripted(
+            &home,
+            Box::new(|args, shared| {
+                let out = b"not what was reported";
+                fs::write(shared_file(args, "--stdout", shared), out).unwrap();
+                fs::write(shared_file(args, "--stderr", shared), b"").unwrap();
+                printed(
+                    0,
+                    json!({"exit_code": 0,
+                           "stdout_bytes": out.len(), "stdout_sha256": sha(b"other"), "stdout_dropped": 0,
+                           "stderr_bytes": 0, "stderr_sha256": sha(b""), "stderr_dropped": 0,
+                           "duration_ms": 1}),
+                )
+            }),
+        );
+        let error = driver
+            .exec(&id(), &login(), "true", Duration::from_secs(2))
+            .unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Malformed);
+        assert!(leftovers(&home).is_empty());
+
+        let (driver, _) = scripted(
+            &home,
+            Box::new(|_, _| {
+                printed(
+                    30,
+                    json!({"error": {"code": "refused", "message": "cat failed"}}),
+                )
+            }),
+        );
+        let error = driver
+            .exec(&id(), &login(), "true", Duration::from_secs(2))
+            .unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Refused);
+    }
+
+    #[test]
+    fn put_get_and_sha_pass_their_arguments_and_clean_up_the_login() {
+        let home = Home::new("guest-copy");
+        let (driver, seen) = scripted(
+            &home,
+            Box::new(|_args, _| printed(0, json!({"bytes": 4, "sha256": sha(b"data")}))),
+        );
+        let moved = driver
+            .put(
+                &id(),
+                &login(),
+                "/work/src",
+                "/tmp/dst",
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        assert_eq!(moved.bytes, 4);
+        assert!(leftovers(&home).is_empty());
+        let args = seen.lock().unwrap()[0].clone();
+        assert_eq!(&args[..3], ["put", "--state-dir", STATE_DIR]);
+        assert!(args.windows(2).any(|pair| pair == ["--from", "/work/src"]));
+        assert!(args.windows(2).any(|pair| pair == ["--to", "/tmp/dst"]));
     }
 }

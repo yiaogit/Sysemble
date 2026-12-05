@@ -372,6 +372,8 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "target.frame"
                         | "target.input"
                         | "target.wait"
+                        | "target.exec"
+                        | "target.copy"
                         | "env.restore"
                         | "env.reset"
                         | "env.diff"

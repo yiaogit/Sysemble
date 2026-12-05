@@ -4492,6 +4492,179 @@
       "summary": "给 agent 的一次性文字概况。",
       "target_param": null
     },
+    "target.copy": {
+      "cli": "target copy",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "to",
+          "help": "送进去：被测机里的绝对路径",
+          "key_value": false,
+          "kind": "string",
+          "option": "--to",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "路径"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "src",
+          "help": "送进去：工位 /work 下的路径",
+          "key_value": false,
+          "kind": "string",
+          "option": "--src",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "路径"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "from",
+          "help": "取出来：被测机里的绝对路径",
+          "key_value": false,
+          "kind": "string",
+          "option": "--from",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "路径"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "dst",
+          "help": "取出来：工位 /work 下的路径",
+          "key_value": false,
+          "kind": "string",
+          "option": "--dst",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "路径"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "timeout_s",
+          "help": "超时秒数，1 到 3600，默认 60",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--timeout",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "秒"
+        }
+      ],
+      "description": "恰好给一对：`to` 与 `src` 送进去（`src` 相对于工位的 `/work`），或 `from` 与 `dst` 取出来（`dst` 相对于工位的 `/work`）。送进去不是原子的：中途失败会在被测机里留下半截文件，原内容已经没了；取出来先写临时文件再改名。工位这一头的文件在工位里读写，不超过 64 MiB，`src` 必须是普通文件，`dst` 所在的目录必须已经在。`NOT_FOUND` 有五种来历（没有被测机、工位里没有 `src`、工位里没有 `dst` 的目录、被测机里读不成、被测机里写不成），靠消息分清：消息开头写明是 `in the workspace` 还是 `in the target`；只有“没有被测机”的 `next` 指向 `target up`。只用 SSH 通道。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.copy`. Exactly one pair: `to` with `src` (into the target), or `from` with `dst` (out of it).",
+        "properties": {
+          "dst": {
+            "description": "取出来：工位 `/work` 下的路径。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "取出来：被测机里的绝对路径。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "src": {
+            "description": "送进去：工位 `/work` 下的路径。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout_s": {
+            "description": "上限，单位秒，默认 60。",
+            "format": "uint64",
+            "maximum": 3600,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "to": {
+            "description": "送进去：被测机里的绝对路径。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.copy`.",
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "description": "SHA-256 of the file that was moved, hex.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bytes",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把文件送进被测机，或从被测机取出来。",
+      "target_param": "env"
+    },
     "target.down": {
       "cli": "target down",
       "cli_args": [
@@ -4581,6 +4754,153 @@
       },
       "streaming": false,
       "summary": "停掉被测机；默认连同它的盘、保存点、帧与日志一起清掉。",
+      "target_param": "env"
+    },
+    "target.exec": {
+      "cli": "target exec",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "timeout_s",
+          "help": "超时秒数，1 到 3600，默认 60",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--timeout",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "秒"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "argv",
+          "help": "写在 -- 之后的命令和参数",
+          "key_value": false,
+          "kind": "strings",
+          "option": null,
+          "repeatable": true,
+          "required": true,
+          "trailing": true,
+          "value_name": "ARG"
+        }
+      ],
+      "description": "命令只有一项时原样交给被测机的登录 shell；多项时逐项按 POSIX 单引号规则加引号后用空格连起来。拼出来超过 65536 字节返回 `SYSEMBLE_INVALID_ARGUMENT`。命令返回非 0 不是接口错误：回执照给，`exit_code` 是命令的退出码。退出码 255 有两种来历：命令自己返回 255，或在被测机里被信号结束。超时后命令在被测机里可能还在跑。命令把后台进程留在标准输出或标准错误上不放（`sleep 100 &` 而不重定向）时，要等到时限才返回：留后台进程就把它的输出重定向走。返回的两路文字各保留最后 64 KiB，`*_dropped_bytes` 是前面丢掉的字节数。执行期间同一台被测机的其它方法照常回答，几条命令可以同时在跑；执行到一半被测机被停掉、拿掉、停了又起或换成另一台，都答 `SYSEMBLE_TARGET_EXITED`，消息写明是哪一种。命令原文会进操作记录，不要把秘密写在命令里。只用 SSH 通道；串口上不能执行命令。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.exec`.",
+        "properties": {
+          "argv": {
+            "description": "命令。只有一项时原样交给被测机的 shell；多项时逐项加引号后连起来。",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout_s": {
+            "description": "上限，单位秒，默认 60。",
+            "format": "uint64",
+            "maximum": 3600,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "argv"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.exec`.",
+        "properties": {
+          "channel": {
+            "description": "用的通道。M2 里只会是 `ssh`：串口上不执行命令（契约 L4，修订 1）。",
+            "enum": [
+              "ssh",
+              "serial"
+            ],
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "stderr_dropped_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stdout_dropped_bytes": {
+            "description": "各自被截掉的字节数（每路保留 64 KiB）。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "duration_ms",
+          "exit_code",
+          "stderr",
+          "stderr_dropped_bytes",
+          "stdout",
+          "stdout_dropped_bytes"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "在被测机里执行一条命令。",
       "target_param": "env"
     },
     "target.frame": {

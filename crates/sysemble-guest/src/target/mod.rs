@@ -20,6 +20,8 @@ mod lock;
 #[cfg(target_os = "linux")]
 mod qmp;
 #[cfg(target_os = "linux")]
+mod reach;
+#[cfg(target_os = "linux")]
 mod state;
 #[cfg(target_os = "linux")]
 mod util;
@@ -55,6 +57,10 @@ usage:
   sysemble-guest target textbuf --state-dir <DIR> --instance <ID> --out <FILE>
   sysemble-guest target keys --state-dir <DIR> --instance <ID> --from <FILE> [--gap-ms <N>] [--hold-ms <N>]
   sysemble-guest target serial-write --state-dir <DIR> --instance <ID> --from <FILE>
+  sysemble-guest target exec --state-dir <DIR> --instance <ID> --login <FILE> --timeout-s <N> --command <FILE> --stdout <FILE> --stderr <FILE>
+  sysemble-guest target put --state-dir <DIR> --instance <ID> --login <FILE> --timeout-s <N> --from <FILE> --to <TARGET-PATH>
+  sysemble-guest target get --state-dir <DIR> --instance <ID> --login <FILE> --timeout-s <N> --from <TARGET-PATH> --to <FILE> [--max-bytes <N>]
+  sysemble-guest target sha256 --state-dir <DIR> --instance <ID> --login <FILE> --timeout-s <N> --path <TARGET-PATH>
 
 Every subcommand prints exactly one JSON object on success or failure.
 See docs/design/0008-target-driver.md section 4 for the fields and exit codes.",

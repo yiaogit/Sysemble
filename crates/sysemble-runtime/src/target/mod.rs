@@ -30,6 +30,7 @@ pub mod launch;
 pub mod look;
 pub mod picture;
 pub mod progress;
+pub mod reach;
 pub mod recognize;
 pub mod screen;
 pub mod service;

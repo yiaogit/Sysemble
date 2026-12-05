@@ -231,6 +231,7 @@ impl Target<'_> {
             TargetState::Stopped
         };
         record.exit_code = status.exit.and_then(|exit| exit.code);
+        record.ended_by = status.exit.map(|exit| exit.by.into());
         record.stopped_at = status.stopped_at.clone();
     }
 
@@ -298,6 +299,7 @@ impl Target<'_> {
             started_at: report.started_at,
             state: TargetState::Running,
             exit_code: None,
+            ended_by: None,
             stopped_at: None,
             serial: SerialCursor {
                 boot: report.boot,
@@ -362,6 +364,7 @@ impl Target<'_> {
         record.started_at = report.started_at;
         record.state = TargetState::Running;
         record.exit_code = None;
+        record.ended_by = None;
         record.stopped_at = None;
         // The frames kept on the host were of the boot before.
         let _ = self.frames().clear();
@@ -495,6 +498,7 @@ impl Target<'_> {
         }
         record.state = TargetState::Stopped;
         record.exit_code = report.exit.and_then(|exit: ExitInfo| exit.code);
+        record.ended_by = report.exit.map(|exit: ExitInfo| exit.by.into());
         self.save(&record)?;
         Ok(TargetDownResult { was, kept: true })
     }

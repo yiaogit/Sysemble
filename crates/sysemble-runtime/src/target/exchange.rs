@@ -86,8 +86,17 @@ impl Exchange {
         format!("{}/{name}", self.guest_dir)
     }
 
+    /// Write an input file readable only by its owner (a login note).
+    pub fn put_private(&self, name: &str, bytes: &[u8]) -> Result<(), DriverError> {
+        self.put_mode(name, bytes, 0o600)
+    }
+
     /// Write an input file. It must not exist yet.
     pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), DriverError> {
+        self.put_mode(name, bytes, 0o644)
+    }
+
+    fn put_mode(&self, name: &str, bytes: &[u8], mode: u32) -> Result<(), DriverError> {
         let c = c_name(name)?;
         // SAFETY: `self.dir` is an open directory and `c` a valid C string.
         let fd = unsafe {
@@ -95,7 +104,7 @@ impl Exchange {
                 self.dir.as_raw_fd(),
                 c.as_ptr(),
                 libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                0o644 as libc::c_uint,
+                mode as libc::c_uint,
             )
         };
         if fd < 0 {

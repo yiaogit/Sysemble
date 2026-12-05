@@ -450,7 +450,7 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         invocation.wait,
         spec.long_running,
     );
-    if spec.name == "env.exec" {
+    if spec.name == "env.exec" || spec.name == "target.exec" {
         if let Some(code) = data.get("exit_code").and_then(Value::as_i64) {
             return exit_status(code);
         }
@@ -615,6 +615,41 @@ fn write_frame_file(out: &str, bytes: &[u8]) -> Result<(), CliError> {
     }
 }
 
+/// `target.exec` in text mode: both streams are sent verbatim, then the
+/// drop notes (if any) are appended to standard error. No key/value header is
+/// printed, and the process exit code comes from the receipt.
+fn print_target_exec(data: &Value) {
+    let stdout = data.get("stdout").and_then(Value::as_str).unwrap_or("");
+    let stderr = data.get("stderr").and_then(Value::as_str).unwrap_or("");
+    if !stdout.is_empty() {
+        write_stream(EventKind::Stdout, stdout.as_bytes());
+    }
+    if !stderr.is_empty() {
+        write_stream(EventKind::Stderr, stderr.as_bytes());
+    }
+    let mut notes = Vec::new();
+    for (label, field) in [
+        ("stdout", "stdout_dropped_bytes"),
+        ("stderr", "stderr_dropped_bytes"),
+    ] {
+        let dropped = data.get(field).and_then(Value::as_u64).unwrap_or(0);
+        if dropped > 0 {
+            notes.push(format!("{label} dropped: {dropped} bytes"));
+        }
+    }
+    if notes.is_empty() {
+        return;
+    }
+    let mut stderr_stream = std::io::stderr();
+    if !stderr.is_empty() && !stderr.ends_with('\n') {
+        let _ = stderr_stream.write_all(b"\n");
+    }
+    for note in notes {
+        let _ = writeln!(stderr_stream, "{note}");
+    }
+    let _ = stderr_stream.flush();
+}
+
 fn print_success(data: &Value, json: bool, method: &str, wait: Wait, long_running: bool) {
     if json {
         let envelope = format::success_envelope(data);
@@ -622,6 +657,10 @@ fn print_success(data: &Value, json: bool, method: &str, wait: Wait, long_runnin
             Ok(text) => println!("{text}"),
             Err(error) => eprintln!("error: cannot encode the JSON envelope: {error}"),
         }
+        return;
+    }
+    if method == "target.exec" {
+        print_target_exec(data);
         return;
     }
     let display_method = if wait == Wait::None {

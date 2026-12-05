@@ -72,6 +72,8 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "target.status" => target_status(data),
         "target.down" => kv(&[("was", text(data, "was")), ("kept", boolean(data, "kept"))]),
         "target.serial" => target_serial(data),
+        "target.exec" => Vec::new(),
+        "target.copy" => target_copy(data),
         "target.ui" => target_ui(data),
         "target.wait" => target_wait(data),
         "target.input" => target_input(data),
@@ -453,6 +455,15 @@ fn target_status(data: &Value) -> Vec<String> {
 }
 
 /// The serial text as it is, then one line saying where to continue from.
+fn target_copy(data: &Value) -> Vec<String> {
+    let digest = text(data, "sha256");
+    let short: String = digest.chars().take(12).collect();
+    vec![format!(
+        "copied {} bytes, sha256 {short}",
+        number(data, "bytes")
+    )]
+}
+
 fn target_ui(data: &Value) -> Vec<String> {
     let frame = data.get("frame").unwrap_or(&Value::Null);
     let digest = text(frame, "digest");
@@ -1599,9 +1610,9 @@ mod tests {
     fn each_method_has_a_human_rendering() {
         for spec in sysemble_api::METHODS {
             let lines = method_lines(spec.name, &json!({}));
-            if spec.streaming {
-                // A streaming method with no output and no job has nothing to
-                // print; its output already went to stdout/stderr.
+            if spec.streaming || spec.name == "target.exec" {
+                // Streaming output, or target.exec's two raw streams, are
+                // written directly rather than through this presentation.
                 continue;
             }
             assert!(!lines.is_empty(), "{} has no human presentation", spec.name);

@@ -3710,3 +3710,225 @@ fn target_status_prints_stages_with_rule_and_line() {
     assert_eq!(value["data"]["stages"][1]["line"], "kernel line");
     assert_eq!(server.request_count(), 2);
 }
+
+// ---------------------------------------------------------------------------
+// M2-7: target exec / target copy
+// ---------------------------------------------------------------------------
+
+fn target_exec_receipt(
+    exit_code: i64,
+    stdout: &str,
+    stderr: &str,
+    stdout_dropped: u64,
+    stderr_dropped: u64,
+) -> Value {
+    json!({
+        "exit_code": exit_code,
+        "stdout": stdout,
+        "stderr": stderr,
+        "stdout_dropped_bytes": stdout_dropped,
+        "stderr_dropped_bytes": stderr_dropped,
+        "duration_ms": 1,
+        "channel": "ssh"
+    })
+}
+
+#[test]
+fn target_exec_streams_and_uses_the_remote_exit_code() {
+    let home = TempHome::new("target-exec");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        let first = request["params"]["argv"][0].as_str().unwrap_or("");
+        let result = match first {
+            "zero" => target_exec_receipt(0, "out", "err", 0, 0),
+            "three" => target_exec_receipt(3, "three\n", "", 0, 0),
+            "signal" => target_exec_receipt(255, "", "boom", 0, 0),
+            "drop" => target_exec_receipt(0, "ok", "bad", 5, 7),
+            _ => target_exec_receipt(0, "", "", 0, 0),
+        };
+        send_frame(stream, &result_frame(&id, &result));
+    });
+    let output = run(home.path(), &["target", "exec", "dev", "--", "zero"], &[]);
+    assert_eq!(exit_code(&output), 0);
+    assert_eq!(output.stdout, b"out");
+    assert_eq!(output.stderr, b"err");
+
+    let output = run(
+        home.path(),
+        &["target", "exec", "dev", "--timeout", "5", "--", "three"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 3);
+    assert_eq!(output.stdout, b"three\n");
+    assert!(output.stderr.is_empty());
+
+    let output = run(home.path(), &["target", "exec", "dev", "--", "signal"], &[]);
+    assert_eq!(exit_code(&output), 255);
+    assert_eq!(output.stderr, b"boom");
+
+    let output = run(home.path(), &["target", "exec", "dev", "--", "drop"], &[]);
+    assert_eq!(exit_code(&output), 0);
+    assert_eq!(output.stdout, b"ok");
+    assert_eq!(
+        output.stderr,
+        b"bad\nstdout dropped: 5 bytes\nstderr dropped: 7 bytes\n"
+    );
+
+    let output = run(
+        home.path(),
+        &["target", "exec", "dev", "--", "echo", "a b"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0);
+    assert_eq!(output.stdout, b"");
+    assert_eq!(output.stderr, b"");
+
+    let output = run(
+        home.path(),
+        &["target", "exec", "dev", "--json", "--", "three"],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 3);
+    let value = one_json_object(&output);
+    assert_eq!(value["data"]["exit_code"], 3);
+    assert_eq!(value["data"]["stdout"], "three\n");
+    assert_eq!(value["data"]["stderr"], "");
+
+    let requests = server.requests();
+    assert_eq!(
+        requests[0]["params"],
+        json!({"env": "dev", "argv": ["zero"]})
+    );
+    assert_eq!(
+        requests[1]["params"],
+        json!({"env": "dev", "timeout_s": 5, "argv": ["three"]})
+    );
+    assert_eq!(
+        requests[4]["params"],
+        json!({"env": "dev", "argv": ["echo", "a b"]})
+    );
+}
+
+#[test]
+fn target_exec_errors_keep_their_codes_and_text() {
+    for (code, expected) in [
+        ("SYSEMBLE_GUEST_UNREACHABLE", 72),
+        ("SYSEMBLE_TARGET_EXITED", 78),
+        ("SYSEMBLE_TIMEOUT", 70),
+    ] {
+        let home = TempHome::new(&format!("target-exec-error-{code}"));
+        let _server = common::FakeServer::start(home.path(), |_, request, stream| {
+            let id = request_id(request).to_string();
+            send_frame(
+                stream,
+                &common::error_frame(&id, code, "first line\nsecond line", None),
+            );
+        });
+        let output = run(home.path(), &["target", "exec", "dev", "--", "true"], &[]);
+        assert_eq!(exit_code(&output), expected, "{code}: {}", stderr(&output));
+        let message = stderr(&output);
+        assert!(message.contains("first line\nsecond line"), "{message}");
+    }
+}
+
+#[test]
+fn target_copy_prints_size_and_digest_for_both_directions() {
+    let home = TempHome::new("target-copy");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(
+            stream,
+            &result_frame(
+                &id,
+                &json!({"bytes": 42, "sha256": "0123456789abcdef0123456789abcdef"}),
+            ),
+        );
+    });
+    let output = run(
+        home.path(),
+        &[
+            "target",
+            "copy",
+            "dev",
+            "--to",
+            "/tmp/inside",
+            "--src",
+            "inside",
+        ],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(stdout(&output), "copied 42 bytes, sha256 0123456789ab\n");
+    let output = run(
+        home.path(),
+        &[
+            "target",
+            "copy",
+            "dev",
+            "--from",
+            "/tmp/inside",
+            "--dst",
+            "outside",
+        ],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    assert_eq!(stdout(&output), "copied 42 bytes, sha256 0123456789ab\n");
+    let output = run(
+        home.path(),
+        &[
+            "target",
+            "copy",
+            "dev",
+            "--to",
+            "/tmp/inside",
+            "--src",
+            "inside",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let value = one_json_object(&output);
+    assert_eq!(value["data"]["bytes"], 42);
+    assert_eq!(value["data"]["sha256"], "0123456789abcdef0123456789abcdef");
+    let requests = server.requests();
+    assert_eq!(
+        requests[0]["params"],
+        json!({"env": "dev", "to": "/tmp/inside", "src": "inside"})
+    );
+    assert_eq!(
+        requests[1]["params"],
+        json!({"env": "dev", "from": "/tmp/inside", "dst": "outside"})
+    );
+}
+
+#[test]
+fn target_copy_rejects_bad_pairs_before_sending() {
+    let home = TempHome::new("target-copy-invalid");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(stream, &result_frame(&id, &json!({})));
+    });
+    for args in [
+        vec![
+            "target", "copy", "dev", "--to", "/tmp/a", "--src", "a", "--from", "/tmp/b",
+        ],
+        vec!["target", "copy", "dev", "--to", "/tmp/a"],
+    ] {
+        let output = run(home.path(), &args, &[]);
+        assert_eq!(exit_code(&output), 64, "{args:?}: {}", stderr(&output));
+    }
+    assert_eq!(server.request_count(), 0);
+}
+
+#[test]
+fn target_exec_help_documents_exit_code_caveats() {
+    let home = TempHome::new("target-exec-help");
+    let output = run(home.path(), &["target", "exec", "--help"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let help = stdout(&output);
+    for expected in ["退出码", "--json", "`ok`", "255", "超时", "重定向"] {
+        assert!(help.contains(expected), "missing {expected}:\n{help}");
+    }
+}

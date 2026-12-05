@@ -11,14 +11,18 @@
 
 mod support;
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use support::target::Target;
+use support::target::{sha_hex, Target};
 use sysemble_runtime::exec::{CapturedOutput, ExecError};
 use sysemble_runtime::target::driver::{
-    DriverErrorKind, ExitBy, StatusReport, StopReason, TargetDriver, Was,
+    DriverError, DriverErrorKind, ExecReport, ExitBy, Login, LoginSecret, StatusReport, StopReason,
+    TargetDriver, Was,
 };
 use sysemble_runtime::target::exchange::Exchange;
 use sysemble_runtime::target::launch::{
@@ -26,14 +30,28 @@ use sysemble_runtime::target::launch::{
 };
 use sysemble_runtime::target::{GuestDriver, ToolRunner};
 
+/// Each login note the tool was handed, with the permissions it had just
+/// before the tool read it (`None`: it was not there).
+type LoginModes = Arc<Mutex<Vec<(PathBuf, Option<u32>)>>>;
+
 /// Runs the built tool on this machine, with the stand-in emulator.
 struct Local {
     env: Vec<(String, String)>,
-    seen: Mutex<Vec<Vec<String>>>,
+    seen: Arc<Mutex<Vec<Vec<String>>>>,
+    login_modes: LoginModes,
 }
 
 impl ToolRunner for Local {
     fn run(&self, args: &[String], _timeout: Duration) -> Result<CapturedOutput, ExecError> {
+        if let Some(index) = args.iter().position(|arg| arg == "--login") {
+            if let Some(path) = args.get(index + 1) {
+                let path = PathBuf::from(path);
+                let mode = fs::metadata(&path)
+                    .ok()
+                    .map(|metadata| metadata.permissions().mode() & 0o777);
+                self.login_modes.lock().unwrap().push((path, mode));
+            }
+        }
         self.seen.lock().unwrap().push(args.to_vec());
         let mut command = Command::new(support::bin());
         command.arg("target").args(args);
@@ -54,6 +72,8 @@ struct Pair {
     target: Target,
     driver: GuestDriver,
     instance: Instance,
+    seen: Arc<Mutex<Vec<Vec<String>>>>,
+    login_modes: LoginModes,
 }
 
 impl Pair {
@@ -75,9 +95,12 @@ impl Pair {
             exchange_dir.to_str().unwrap(),
         )
         .expect("open the exchange directory");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let login_modes = Arc::new(Mutex::new(Vec::new()));
         let runner = Local {
             env: target.env.clone(),
-            seen: Mutex::new(Vec::new()),
+            seen: seen.clone(),
+            login_modes: login_modes.clone(),
         };
         let driver = GuestDriver::new(Box::new(runner), exchange)
             .with_state_dir(target.state_dir.to_str().unwrap());
@@ -85,6 +108,8 @@ impl Pair {
             target,
             driver,
             instance,
+            seen,
+            login_modes,
         }
     }
 
@@ -122,6 +147,36 @@ impl Pair {
             .map(|mut entries| entries.next().is_none())
             .unwrap_or(false)
     }
+
+    fn ssh_dir_is_empty(&self) -> bool {
+        fs::read_dir(self.target.state_dir.join("ssh"))
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(true)
+    }
+
+    fn assert_no_reach_leftovers(&self) {
+        assert!(self.exchange_is_empty(), "an exchange file was left behind");
+        assert!(self.ssh_dir_is_empty(), "a call directory was left behind");
+    }
+
+    fn assert_login_permissions(&self) {
+        let modes = self.login_modes.lock().unwrap();
+        assert!(!modes.is_empty(), "no login file was seen");
+        for (path, mode) in modes.iter() {
+            let mode =
+                mode.unwrap_or_else(|| panic!("login file was not seen: {}", path.display()));
+            assert_eq!(
+                mode & 0o077,
+                0,
+                "login file {} was not owner-only: {mode:o}",
+                path.display()
+            );
+        }
+    }
+
+    fn seen_args(&self) -> Vec<Vec<String>> {
+        self.seen.lock().unwrap().clone()
+    }
 }
 
 impl Drop for Pair {
@@ -134,6 +189,68 @@ fn present(report: StatusReport) -> sysemble_runtime::target::driver::PresentSta
     match report {
         StatusReport::Present(status) => status,
         StatusReport::Absent => panic!("the target is reported absent"),
+    }
+}
+
+fn fake_ssh() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-ssh.sh")
+}
+
+fn pair_with_fake_ssh(label: &str) -> Pair {
+    let fake = fake_ssh();
+    Pair::new(label, &[("SYSEMBLE_TARGET_SSH", fake.to_str().unwrap())])
+}
+
+fn start(pair: &Pair) {
+    let up = pair
+        .driver
+        .up(&pair.launch(true, Some(22)))
+        .expect("start the target");
+    assert_eq!(up.ssh_port, Some(2222));
+}
+
+fn configure(pair: &Pair, lines: &[String]) {
+    fs::write(
+        pair.target.state_dir.join("fake-ssh.conf"),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    let _ = fs::remove_file(pair.target.state_dir.join("fake-ssh.log"));
+}
+
+fn password_login(secret: &str) -> Login {
+    Login {
+        user: "dev".to_string(),
+        secret: LoginSecret::Password(secret.to_string()),
+    }
+}
+
+fn output_file(pair: &Pair, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = pair.target.dir.join(name);
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+fn random_bytes(count: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(count);
+    let mut file = fs::File::open("/dev/urandom").expect("random source");
+    let mut chunk = [0u8; 8192];
+    while bytes.len() < count {
+        let take = chunk.len().min(count - bytes.len());
+        let read = std::io::Read::read(&mut file, &mut chunk[..take]).expect("random bytes");
+        assert!(read > 0, "random source ended");
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+    bytes
+}
+
+fn error_kind<T>(result: Result<T, DriverError>, expected: DriverErrorKind) -> DriverError {
+    match result {
+        Ok(_) => panic!("expected {expected:?}, got success"),
+        Err(error) => {
+            assert_eq!(error.kind, expected, "{error:?}");
+            error
+        }
     }
 }
 
@@ -447,4 +564,549 @@ fn a_missing_image_and_a_wrong_instance_are_read_as_what_they_are() {
     pair.driver
         .down(&pair.instance, false, StopReason::Down)
         .expect("down");
+}
+
+#[test]
+fn exec_answer_survives_the_hosts_reading() {
+    let pair = pair_with_fake_ssh("pair-reach-exec");
+    start(&pair);
+    let stdout = output_file(&pair, "fake-exec.out", b"hello");
+    let stderr = output_file(&pair, "fake-exec.err", b"oops");
+    configure(
+        &pair,
+        &[
+            "exit_code=3".to_string(),
+            format!("stdout_file={}", stdout.display()),
+            format!("stderr_file={}", stderr.display()),
+        ],
+    );
+    let login = password_login("pair-exec-secret");
+    let report: ExecReport = pair
+        .driver
+        .exec(
+            &pair.instance,
+            &login,
+            "ignored by the stand-in",
+            Duration::from_secs(10),
+        )
+        .expect("exec");
+    assert_eq!(report.exit_code, 3);
+    assert_eq!(report.stdout, b"hello");
+    assert_eq!(report.stderr, b"oops");
+    assert_eq!(report.stdout_bytes, 5);
+    assert_eq!(report.stderr_bytes, 4);
+    assert_eq!(report.stdout_sha256, sha_hex(b"hello"));
+    assert_eq!(report.stderr_sha256, sha_hex(b"oops"));
+    assert_eq!(report.stdout_dropped, 0);
+    assert_eq!(report.stderr_dropped, 0);
+    pair.assert_login_permissions();
+    pair.assert_no_reach_leftovers();
+}
+
+#[test]
+fn exec_output_over_64k_is_the_tail_with_the_right_dropped_count() {
+    let pair = pair_with_fake_ssh("pair-reach-large");
+    start(&pair);
+    let output = output_file(&pair, "fake-large.out", &vec![b'z'; 200_000]);
+    configure(
+        &pair,
+        &[
+            "exit_code=0".to_string(),
+            format!("stdout_file={}", output.display()),
+        ],
+    );
+    let login = password_login("pair-large-secret");
+    let report = pair
+        .driver
+        .exec(&pair.instance, &login, "ignored", Duration::from_secs(10))
+        .expect("exec");
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(report.stdout.len(), 65_536);
+    assert_eq!(report.stdout_bytes, 65_536);
+    assert_eq!(report.stdout_dropped, 134_464);
+    assert!(report.stdout.iter().all(|byte| *byte == b'z'));
+    assert_eq!(report.stderr_bytes, 0);
+    assert_eq!(report.stderr_dropped, 0);
+    pair.assert_login_permissions();
+    pair.assert_no_reach_leftovers();
+}
+
+#[test]
+fn put_file_sha256_and_get_agree_with_the_bytes_on_disk() {
+    let pair = pair_with_fake_ssh("pair-reach-copy");
+    start(&pair);
+    let source_bytes = random_bytes(1_048_576);
+    let source = output_file(&pair, "copy-source.bin", &source_bytes);
+    // Like the target's `cat`, the stand-in takes all of what it is sent.
+    let arrived = pair.target.dir.join("copy-arrived.bin");
+    configure(
+        &pair,
+        &[
+            "exit_code=0".to_string(),
+            format!("stdout_file={}", source.display()),
+            format!("capture_stdin={}", arrived.display()),
+        ],
+    );
+    let login = password_login("pair-copy-secret");
+    let put = pair
+        .driver
+        .put(
+            &pair.instance,
+            &login,
+            source.to_str().unwrap(),
+            "/tmp/pair-target-file",
+            Duration::from_secs(20),
+        )
+        .expect("put");
+    assert_eq!(put.bytes, source_bytes.len() as u64);
+    assert_eq!(put.sha256, sha_hex(&source_bytes));
+    assert_eq!(fs::read(&arrived).unwrap(), source_bytes);
+    pair.assert_no_reach_leftovers();
+
+    let reported = pair
+        .driver
+        .file_sha256(
+            &pair.instance,
+            &login,
+            "/tmp/pair-target-file",
+            Duration::from_secs(20),
+        )
+        .expect("file_sha256");
+    assert_eq!(reported.bytes, source_bytes.len() as u64);
+    assert_eq!(reported.sha256, sha_hex(&source_bytes));
+    pair.assert_no_reach_leftovers();
+
+    let back = pair.target.dir.join("copy-back.bin");
+    let got = pair
+        .driver
+        .get(
+            &pair.instance,
+            &login,
+            "/tmp/pair-target-file",
+            back.to_str().unwrap(),
+            Duration::from_secs(20),
+        )
+        .expect("get");
+    assert_eq!(got.bytes, source_bytes.len() as u64);
+    assert_eq!(got.sha256, sha_hex(&source_bytes));
+    assert_eq!(fs::read(&back).unwrap(), source_bytes);
+    pair.assert_login_permissions();
+    pair.assert_no_reach_leftovers();
+}
+
+#[test]
+fn every_reach_call_leaves_no_login_note_or_call_directory() {
+    let pair = pair_with_fake_ssh("pair-reach-leftovers");
+    start(&pair);
+    let payload = output_file(&pair, "leftover-payload.bin", b"payload");
+    configure(
+        &pair,
+        &[
+            "exit_code=0".to_string(),
+            format!("stdout_file={}", payload.display()),
+        ],
+    );
+    let login = password_login("pair-leftover-secret");
+    pair.driver
+        .exec(&pair.instance, &login, "ignored", Duration::from_secs(10))
+        .expect("exec");
+    pair.assert_no_reach_leftovers();
+
+    let source = output_file(&pair, "leftover-source.bin", b"source");
+    pair.driver
+        .put(
+            &pair.instance,
+            &login,
+            source.to_str().unwrap(),
+            "/tmp/pair-leftover",
+            Duration::from_secs(10),
+        )
+        .expect("put");
+    pair.assert_no_reach_leftovers();
+
+    pair.driver
+        .file_sha256(
+            &pair.instance,
+            &login,
+            "/tmp/pair-leftover",
+            Duration::from_secs(10),
+        )
+        .expect("file_sha256");
+    pair.assert_no_reach_leftovers();
+
+    let back = pair.target.dir.join("leftover-back.bin");
+    pair.driver
+        .get(
+            &pair.instance,
+            &login,
+            "/tmp/pair-leftover",
+            back.to_str().unwrap(),
+            Duration::from_secs(10),
+        )
+        .expect("get");
+    pair.assert_login_permissions();
+    pair.assert_no_reach_leftovers();
+}
+
+#[test]
+fn the_login_note_is_owner_only_before_the_tool_reads_it() {
+    let pair = pair_with_fake_ssh("pair-reach-login-mode");
+    start(&pair);
+    let output = output_file(&pair, "login-mode.out", b"ok");
+    configure(
+        &pair,
+        &[
+            "exit_code=0".to_string(),
+            format!("stdout_file={}", output.display()),
+        ],
+    );
+    let login = password_login("pair-login-mode-secret");
+    pair.driver
+        .exec(&pair.instance, &login, "ignored", Duration::from_secs(10))
+        .expect("exec");
+    let modes = pair.login_modes.lock().unwrap();
+    assert_eq!(modes.len(), 1);
+    for (path, mode) in modes.iter() {
+        assert!(
+            !path.exists(),
+            "the login note was left at {}",
+            path.display()
+        );
+        assert_eq!(
+            mode.expect("the login note was seen") & 0o077,
+            0,
+            "the login note at {} was not owner-only",
+            path.display()
+        );
+    }
+    drop(modes);
+    pair.assert_no_reach_leftovers();
+}
+
+#[test]
+fn reach_failures_arrive_as_the_hosts_own_kinds() {
+    let pair = pair_with_fake_ssh("pair-reach-failures");
+    start(&pair);
+    let login = password_login("pair-failures-secret");
+
+    configure(&pair, &["master_fail=1".to_string()]);
+    let error = error_kind(
+        pair.driver
+            .exec(&pair.instance, &login, "ignored", Duration::from_secs(10)),
+        DriverErrorKind::Unreachable,
+    );
+    assert!(error.message.contains("fake ssh"), "{error:?}");
+    pair.assert_no_reach_leftovers();
+
+    let stderr_file = output_file(&pair, "fake-refused.err", b"cat: no such file\n");
+    configure(
+        &pair,
+        &[
+            "exit_code=1".to_string(),
+            format!("stderr_file={}", stderr_file.display()),
+        ],
+    );
+    let source = output_file(&pair, "refused-source.bin", b"source");
+    error_kind(
+        pair.driver.put(
+            &pair.instance,
+            &login,
+            source.to_str().unwrap(),
+            "/tmp/refused-target",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::Refused,
+    );
+    pair.assert_no_reach_leftovers();
+    error_kind(
+        pair.driver.get(
+            &pair.instance,
+            &login,
+            "/tmp/refused-target",
+            pair.target.dir.join("refused-back").to_str().unwrap(),
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::Refused,
+    );
+    pair.assert_no_reach_leftovers();
+    error_kind(
+        pair.driver.file_sha256(
+            &pair.instance,
+            &login,
+            "/tmp/refused-target",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::Refused,
+    );
+    pair.assert_no_reach_leftovers();
+
+    configure(
+        &pair,
+        &["exit_code=0".to_string(), "sleep_ms=5".to_string()],
+    );
+    error_kind(
+        pair.driver
+            .exec(&pair.instance, &login, "ignored", Duration::from_secs(1)),
+        DriverErrorKind::Timeout,
+    );
+    pair.assert_no_reach_leftovers();
+
+    let missing_parent = pair.target.dir.join("no-such-parent/file");
+    error_kind(
+        pair.driver.get(
+            &pair.instance,
+            &login,
+            "/tmp/source",
+            missing_parent.to_str().unwrap(),
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::NotFound,
+    );
+    pair.assert_no_reach_leftovers();
+
+    let missing_source = pair.target.dir.join("no-such-source");
+    error_kind(
+        pair.driver.put(
+            &pair.instance,
+            &login,
+            missing_source.to_str().unwrap(),
+            "/tmp/target",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::NotFound,
+    );
+    pair.assert_no_reach_leftovers();
+
+    let source_dir = pair.target.dir.join("source-directory");
+    fs::create_dir(&source_dir).unwrap();
+    error_kind(
+        pair.driver.put(
+            &pair.instance,
+            &login,
+            source_dir.to_str().unwrap(),
+            "/tmp/target",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::Invalid,
+    );
+    pair.assert_no_reach_leftovers();
+
+    pair.driver
+        .down(&pair.instance, true, StopReason::Down)
+        .expect("down --keep");
+    error_kind(
+        pair.driver
+            .exec(&pair.instance, &login, "ignored", Duration::from_secs(10)),
+        DriverErrorKind::NotRunning,
+    );
+    pair.assert_no_reach_leftovers();
+
+    let other = Instance::generate();
+    error_kind(
+        pair.driver
+            .exec(&other, &login, "ignored", Duration::from_secs(10)),
+        DriverErrorKind::NotFound,
+    );
+    pair.assert_login_permissions();
+    pair.assert_no_reach_leftovers();
+}
+
+#[test]
+fn a_password_never_appears_in_arguments_errors_or_debug_output() {
+    let pair = pair_with_fake_ssh("pair-reach-password");
+    start(&pair);
+    let secret = "pair-password-0f6b1a94";
+    let login = password_login(secret);
+    let mut errors: Vec<DriverError> = Vec::new();
+
+    configure(&pair, &["master_fail=1".to_string()]);
+    errors.push(error_kind(
+        pair.driver
+            .exec(&pair.instance, &login, "ignored", Duration::from_secs(10)),
+        DriverErrorKind::Unreachable,
+    ));
+
+    let stderr_file = output_file(&pair, "password-refused.err", b"cat: no\n");
+    configure(
+        &pair,
+        &[
+            "exit_code=1".to_string(),
+            format!("stderr_file={}", stderr_file.display()),
+        ],
+    );
+    errors.push(error_kind(
+        pair.driver.file_sha256(
+            &pair.instance,
+            &login,
+            "/tmp/password-file",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::Refused,
+    ));
+
+    configure(
+        &pair,
+        &["exit_code=0".to_string(), "sleep_ms=5".to_string()],
+    );
+    errors.push(error_kind(
+        pair.driver
+            .exec(&pair.instance, &login, "ignored", Duration::from_secs(1)),
+        DriverErrorKind::Timeout,
+    ));
+
+    pair.driver
+        .down(&pair.instance, true, StopReason::Down)
+        .expect("down --keep");
+    errors.push(error_kind(
+        pair.driver
+            .exec(&pair.instance, &login, "ignored", Duration::from_secs(10)),
+        DriverErrorKind::NotRunning,
+    ));
+    errors.push(error_kind(
+        pair.driver.exec(
+            &Instance::generate(),
+            &login,
+            "ignored",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::NotFound,
+    ));
+
+    let source_dir = pair.target.dir.join("password-source-directory");
+    fs::create_dir(&source_dir).unwrap();
+    errors.push(error_kind(
+        pair.driver.put(
+            &pair.instance,
+            &login,
+            source_dir.to_str().unwrap(),
+            "/tmp/target",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::Invalid,
+    ));
+
+    for record in pair.seen_args() {
+        assert!(
+            !record.iter().any(|argument| argument.contains(secret)),
+            "the password appeared in arguments: {record:?}"
+        );
+    }
+    for error in &errors {
+        assert!(
+            !error.message.contains(secret),
+            "the password appeared in an error message: {error:?}"
+        );
+        assert!(
+            !format!("{error:?}").contains(secret),
+            "the password appeared in an error Debug: {error:?}"
+        );
+    }
+    assert!(!format!("{login:?}").contains(secret));
+    pair.assert_login_permissions();
+    pair.assert_no_reach_leftovers();
+}
+
+/// The host reads the tool's "not found" on a copy as "the workspace's file
+/// or directory is not there" whenever the target the call began with is
+/// still known to it. That reading is right only as long as the tool looks at
+/// the workspace's side before it looks at the target — so that a target that
+/// has stopped meanwhile cannot turn "not found" into anything but the truth
+/// about the file. This holds the tool to that order.
+#[test]
+fn the_workspace_side_of_a_copy_is_judged_before_the_target_is() {
+    let pair = pair_with_fake_ssh("pair-reach-order");
+    start(&pair);
+    let login = password_login("pair-order-secret");
+    let source = output_file(&pair, "order-source.bin", b"content");
+    let missing_source = pair.target.dir.join("order-no-such-source");
+    let missing_parent = pair.target.dir.join("order-no-such-dir").join("out.bin");
+    let destination = pair.target.dir.join("order-out.bin");
+    pair.driver
+        .down(&pair.instance, true, StopReason::Down)
+        .expect("down --keep");
+
+    // Stopped, and the file is not there: the file is what is said.
+    error_kind(
+        pair.driver.put(
+            &pair.instance,
+            &login,
+            missing_source.to_str().unwrap(),
+            "/tmp/target",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::NotFound,
+    );
+    error_kind(
+        pair.driver.get(
+            &pair.instance,
+            &login,
+            "/tmp/source",
+            missing_parent.to_str().unwrap(),
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::NotFound,
+    );
+    // Stopped, and the file is there: then it is the target.
+    error_kind(
+        pair.driver.put(
+            &pair.instance,
+            &login,
+            source.to_str().unwrap(),
+            "/tmp/target",
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::NotRunning,
+    );
+    error_kind(
+        pair.driver.get(
+            &pair.instance,
+            &login,
+            "/tmp/source",
+            destination.to_str().unwrap(),
+            Duration::from_secs(10),
+        ),
+        DriverErrorKind::NotRunning,
+    );
+    assert!(!destination.exists());
+    pair.assert_no_reach_leftovers();
+}
+
+/// A large file to a place the target cannot write: its `cat` ends at once
+/// and nothing takes what is being sent. The call must not wait for that.
+#[test]
+fn a_large_put_the_target_refuses_at_once_does_not_wait_on_the_sender() {
+    let pair = pair_with_fake_ssh("pair-reach-refused-large");
+    start(&pair);
+    let source = output_file(&pair, "refused-source.bin", &random_bytes(4 * 1_048_576));
+    let said = output_file(
+        &pair,
+        "refused-stderr.txt",
+        b"sh: cannot create /no/dir/x\n",
+    );
+    configure(
+        &pair,
+        &[
+            "exit_code=2".to_string(),
+            format!("stderr_file={}", said.display()),
+        ],
+    );
+    let login = password_login("pair-refused-secret");
+    let started = std::time::Instant::now();
+    let error = error_kind(
+        pair.driver.put(
+            &pair.instance,
+            &login,
+            source.to_str().unwrap(),
+            "/no/dir/x",
+            Duration::from_secs(30),
+        ),
+        DriverErrorKind::Refused,
+    );
+    assert!(error.message.contains("cannot create"), "{error:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the refused put took {:?}",
+        started.elapsed()
+    );
+    pair.assert_no_reach_leftovers();
 }

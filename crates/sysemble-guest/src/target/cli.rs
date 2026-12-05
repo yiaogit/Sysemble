@@ -44,6 +44,31 @@ pub enum Action {
     SerialWrite {
         from: PathBuf,
     },
+    Exec {
+        login: PathBuf,
+        timeout_s: u64,
+        command: PathBuf,
+        stdout: PathBuf,
+        stderr: PathBuf,
+    },
+    Put {
+        login: PathBuf,
+        timeout_s: u64,
+        from: PathBuf,
+        to: String,
+    },
+    Get {
+        login: PathBuf,
+        timeout_s: u64,
+        from: String,
+        to: PathBuf,
+        max_bytes: u64,
+    },
+    Sha256 {
+        login: PathBuf,
+        timeout_s: u64,
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +104,7 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
 
 fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
     let mut iter = args.into_iter();
-    let command = iter
+    let subcommand = iter
         .next()
         .and_then(|value| value.to_str().map(str::to_string))
         .ok_or_else(|| Failure::usage("missing target subcommand"))?;
@@ -90,11 +115,18 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
     let mut keep = false;
     let mut reason = Reason::Down;
     let mut since: Option<u64> = None;
-    let mut max_bytes = 1_048_576u64;
+    let mut max_bytes: Option<u64> = None;
     let mut out: Option<PathBuf> = None;
     let mut from: Option<PathBuf> = None;
     let mut gap_ms = 50u64;
     let mut hold_ms = 50u64;
+    let mut login: Option<PathBuf> = None;
+    let mut timeout_s: Option<u64> = None;
+    let mut command: Option<PathBuf> = None;
+    let mut stdout_path: Option<PathBuf> = None;
+    let mut stderr_path: Option<PathBuf> = None;
+    let mut to: Option<PathBuf> = None;
+    let mut path: Option<PathBuf> = None;
     let mut saw_launch = false;
     let mut seen: Vec<&'static str> = Vec::new();
 
@@ -171,7 +203,35 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
             }
             "--max-bytes" => {
                 seen.push("--max-bytes");
-                max_bytes = parse_u64(value("--max-bytes")?, "--max-bytes")?;
+                max_bytes = Some(parse_u64(value("--max-bytes")?, "--max-bytes")?);
+            }
+            "--login" => {
+                seen.push("--login");
+                login = Some(path_value(value("--login")?, "--login")?);
+            }
+            "--timeout-s" => {
+                seen.push("--timeout-s");
+                timeout_s = Some(parse_u64(value("--timeout-s")?, "--timeout-s")?);
+            }
+            "--command" => {
+                seen.push("--command");
+                command = Some(path_value(value("--command")?, "--command")?);
+            }
+            "--stdout" => {
+                seen.push("--stdout");
+                stdout_path = Some(path_value(value("--stdout")?, "--stdout")?);
+            }
+            "--stderr" => {
+                seen.push("--stderr");
+                stderr_path = Some(path_value(value("--stderr")?, "--stderr")?);
+            }
+            "--to" => {
+                seen.push("--to");
+                to = Some(path_value(value("--to")?, "--to")?);
+            }
+            "--path" => {
+                seen.push("--path");
+                path = Some(path_value(value("--path")?, "--path")?);
             }
             "--out" => {
                 seen.push("--out");
@@ -198,7 +258,7 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
 
     let state_dir = state_dir.ok_or_else(|| Failure::usage("--state-dir is required"))?;
     let instance = instance.ok_or_else(|| Failure::usage("--instance is required"))?;
-    let action = match command.as_str() {
+    let action = match subcommand.as_str() {
         "up" => {
             if saw_launch == resume {
                 return Err(Failure::usage(
@@ -222,14 +282,14 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
             let out = out.ok_or_else(|| Failure::usage("--out is required"))?;
             Action::Serial {
                 since,
-                max_bytes,
+                max_bytes: max_bytes.unwrap_or(1_048_576),
                 out,
             }
         }
         "frame" | "textbuf" => {
-            check_options(&seen, &["--out"], &command)?;
+            check_options(&seen, &["--out"], &subcommand)?;
             let out = out.ok_or_else(|| Failure::usage("--out is required"))?;
-            if command == "frame" {
+            if subcommand == "frame" {
                 Action::Frame { out }
             } else {
                 Action::Textbuf { out }
@@ -249,9 +309,76 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
             let from = from.ok_or_else(|| Failure::usage("--from is required"))?;
             Action::SerialWrite { from }
         }
-        other => {
+        "exec" => {
+            check_options(
+                &seen,
+                &[
+                    "--login",
+                    "--timeout-s",
+                    "--command",
+                    "--stdout",
+                    "--stderr",
+                ],
+                "exec",
+            )?;
+            let login = required_path(login, "--login")?;
+            let timeout_s = required_timeout(timeout_s)?;
+            let command = required_path(command, "--command")?;
+            let stdout = required_path(stdout_path, "--stdout")?;
+            let stderr = required_path(stderr_path, "--stderr")?;
+            Action::Exec {
+                login,
+                timeout_s,
+                command,
+                stdout,
+                stderr,
+            }
+        }
+        "put" => {
+            check_options(&seen, &["--login", "--timeout-s", "--from", "--to"], "put")?;
+            let login = required_path(login, "--login")?;
+            let timeout_s = required_timeout(timeout_s)?;
+            let from = required_path(from, "--from")?;
+            let to = required_string(to, "--to")?;
+            Action::Put {
+                login,
+                timeout_s,
+                from,
+                to,
+            }
+        }
+        "get" => {
+            check_options(
+                &seen,
+                &["--login", "--timeout-s", "--from", "--to", "--max-bytes"],
+                "get",
+            )?;
+            let login = required_path(login, "--login")?;
+            let timeout_s = required_timeout(timeout_s)?;
+            let from = required_string(from, "--from")?;
+            let to = required_path(to, "--to")?;
+            Action::Get {
+                login,
+                timeout_s,
+                from,
+                to,
+                max_bytes: max_bytes_for_get(max_bytes),
+            }
+        }
+        "sha256" => {
+            check_options(&seen, &["--login", "--timeout-s", "--path"], "sha256")?;
+            let login = required_path(login, "--login")?;
+            let timeout_s = required_timeout(timeout_s)?;
+            let path = required_string(path, "--path")?;
+            Action::Sha256 {
+                login,
+                timeout_s,
+                path,
+            }
+        }
+        _ => {
             return Err(Failure::usage(format!(
-                "unknown target subcommand: {other}"
+                "unknown target subcommand: {subcommand}"
             )))
         }
     };
@@ -276,6 +403,30 @@ fn check_options(seen: &[&str], allowed: &[&str], command: &str) -> Result<(), F
         }
     }
     Ok(())
+}
+
+fn required_path(value: Option<PathBuf>, option: &str) -> Result<PathBuf, Failure> {
+    value.ok_or_else(|| Failure::usage(format!("{option} is required")))
+}
+
+fn required_string(value: Option<PathBuf>, option: &str) -> Result<String, Failure> {
+    let value = required_path(value, option)?;
+    value
+        .into_os_string()
+        .into_string()
+        .map_err(|_| Failure::usage(format!("{option} must be valid UTF-8")))
+}
+
+fn required_timeout(value: Option<u64>) -> Result<u64, Failure> {
+    let value = value.ok_or_else(|| Failure::usage("--timeout-s is required"))?;
+    if !(1..=3600).contains(&value) {
+        return Err(Failure::usage("--timeout-s must be between 1 and 3600"));
+    }
+    Ok(value)
+}
+
+fn max_bytes_for_get(value: Option<u64>) -> u64 {
+    value.unwrap_or(67_108_864)
 }
 
 fn path_value(value: OsString, option: &str) -> Result<PathBuf, Failure> {

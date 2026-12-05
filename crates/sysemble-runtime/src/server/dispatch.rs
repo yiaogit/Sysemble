@@ -85,6 +85,8 @@ fn select_handler(name: &'static str) -> Handler {
         "target.ui" => handle_target_ui,
         "target.frame" => handle_target_frame,
         "target.input" => handle_target_input,
+        "target.exec" => handle_target_exec,
+        "target.copy" => handle_target_copy,
         "target.wait" => handle_target_wait,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
@@ -258,6 +260,16 @@ fn handle_target_frame(context: &mut RequestContext<'_>) -> Result<Value, ApiErr
 fn handle_target_input(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetInputParams = context.parse_params()?;
     encode(supervisor(context)?.target_input(&params, &context.client.session, &context.events)?)
+}
+
+fn handle_target_exec(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetExecParams = context.parse_params()?;
+    encode(supervisor(context)?.target_exec(&params, &context.client.session)?)
+}
+
+fn handle_target_copy(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetCopyParams = context.parse_params()?;
+    encode(supervisor(context)?.target_copy(&params, &context.client.session)?)
 }
 
 fn handle_target_wait(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -474,7 +486,7 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
             .and_then(Value::as_str)
             .or_else(|| params.get("repo").and_then(Value::as_str))
             .map(str::to_string),
-        "env.exec" => params.get("argv").and_then(Value::as_array).map(|argv| {
+        "env.exec" | "target.exec" => params.get("argv").and_then(Value::as_array).map(|argv| {
             argv.iter()
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()

@@ -7,6 +7,8 @@
 //! every time whether it is running — what the host remembered from last time
 //! is never taken for the present state.
 
+use std::time::Duration;
+
 use super::launch::{Instance, LaunchSpec};
 
 /// Most keys one `keys` call may carry (design 0008 §4.8). A longer text is
@@ -19,6 +21,11 @@ pub const SERIAL_WRITE_MAX: usize = 65_536;
 /// Default and largest size of one `serial` read.
 pub const SERIAL_READ_DEFAULT: u64 = 1_048_576;
 pub const SERIAL_READ_MAX: u64 = 16_777_216;
+
+/// Most bytes of one command's output the tool keeps on each stream.
+pub const OUTPUT_MAX: u64 = 65_536;
+/// Most bytes one copy may move in either direction.
+pub const COPY_MAX: u64 = 67_108_864;
 
 /// Pause between two key presses, and how long each is held (contract L6;
 /// design 0008 §4.8).
@@ -46,6 +53,9 @@ pub enum DriverErrorKind {
     Unsupported,
     /// A lock could not be taken.
     Busy,
+    /// The target is reachable, but the shell command it ran refused the
+    /// operation (for example `cat` could not read a path).
+    Refused,
     /// The subcommand's own time limit ran out.
     Timeout,
     /// The emulator did not come up (only `up`).
@@ -63,7 +73,7 @@ pub enum DriverErrorKind {
 impl DriverErrorKind {
     /// The kinds the tool itself reports, with their wire name and the exit
     /// code that goes with it (design 0008 §4.1).
-    pub const WIRE: [(DriverErrorKind, &'static str, i32); 11] = [
+    pub const WIRE: [(DriverErrorKind, &'static str, i32); 13] = [
         (DriverErrorKind::Usage, "usage", 2),
         (DriverErrorKind::Invalid, "invalid", 20),
         (DriverErrorKind::NotFound, "not_found", 21),
@@ -74,6 +84,8 @@ impl DriverErrorKind {
         (DriverErrorKind::Busy, "busy", 26),
         (DriverErrorKind::Timeout, "timeout", 27),
         (DriverErrorKind::StartFailed, "start_failed", 28),
+        (DriverErrorKind::Unreachable, "unreachable", 29),
+        (DriverErrorKind::Refused, "refused", 30),
         (DriverErrorKind::Internal, "internal", 1),
     ];
 
@@ -133,6 +145,58 @@ impl std::fmt::Display for DriverError {
 }
 
 impl std::error::Error for DriverError {}
+
+/// One login to a target: a user and either a password or a private-key path
+/// inside the hosting workspace.
+///
+/// The password is never part of `Debug`: callers may log a driver call or an
+/// error, and none of those may carry it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Login {
+    pub user: String,
+    pub secret: LoginSecret,
+}
+
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Login")
+            .field("user", &self.user)
+            .field("secret", &"<redacted>")
+            .finish()
+    }
+}
+
+/// The secret half of a [`Login`].
+#[derive(Clone, PartialEq, Eq)]
+pub enum LoginSecret {
+    Password(String),
+    /// Absolute path inside the hosting workspace.
+    Key(String),
+}
+
+/// What one `exec` reported. Outputs are the last [`OUTPUT_MAX`] bytes of
+/// each stream; the counts are the bytes the target wrote and the bytes the
+/// tool dropped before the tail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecReport {
+    pub exit_code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub stdout_bytes: u64,
+    pub stdout_sha256: String,
+    pub stderr_bytes: u64,
+    pub stderr_sha256: String,
+    pub stdout_dropped: u64,
+    pub stderr_dropped: u64,
+    pub duration_ms: u64,
+}
+
+/// What one `put`, `get` or `file_sha256` moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub bytes: u64,
+    pub sha256: String,
+}
 
 /// Who ended the emulator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,6 +383,65 @@ pub trait TargetDriver: Send + Sync {
     /// Write bytes to the serial port as they are. At most
     /// [`SERIAL_WRITE_MAX`]. Returns how many were written.
     fn serial_write(&self, instance: &Instance, bytes: &[u8]) -> Result<u64, DriverError>;
+
+    /// Run one command in the target's login shell. Outputs are cut to their
+    /// last [`OUTPUT_MAX`] bytes; a non-zero command exit is not an error.
+    fn exec(
+        &self,
+        _instance: &Instance,
+        _login: &Login,
+        _command: &str,
+        _timeout: Duration,
+    ) -> Result<ExecReport, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver cannot reach into its target",
+        ))
+    }
+
+    /// Copy a file from the hosting workspace into the target.
+    fn put(
+        &self,
+        _instance: &Instance,
+        _login: &Login,
+        _from_guest_path: &str,
+        _to: &str,
+        _timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver cannot reach into its target",
+        ))
+    }
+
+    /// Copy a file out of the target into the hosting workspace.
+    fn get(
+        &self,
+        _instance: &Instance,
+        _login: &Login,
+        _from: &str,
+        _to_guest_path: &str,
+        _timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver cannot reach into its target",
+        ))
+    }
+
+    /// SHA-256 and length of a file inside the target, without writing it.
+    fn file_sha256(
+        &self,
+        _instance: &Instance,
+        _login: &Login,
+        _path: &str,
+        _timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver cannot reach into its target",
+        ))
+    }
 }
 
 #[cfg(test)]

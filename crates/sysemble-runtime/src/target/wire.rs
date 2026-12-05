@@ -12,9 +12,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use sysemble_api::is_target_checkpoint_id;
 
+use std::time::Duration;
+
 use super::driver::{
-    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExitBy, ExitInfo, PresentStatus,
-    StatusReport, UpReport, Was, SERIAL_READ_MAX,
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Moved,
+    PresentStatus, StatusReport, UpReport, Was, COPY_MAX, OUTPUT_MAX, SERIAL_READ_MAX,
 };
 use super::launch::HOST_SSH_PORT;
 
@@ -940,5 +942,121 @@ mod tests {
         assert_eq!(serial_written(json!({"bytes": 12}), 12).unwrap(), 12);
         malformed(serial_written(json!({"bytes": 13}), 12));
         malformed(serial_written(json!({}), 12));
+    }
+}
+
+/// The answer of `exec`.
+pub fn exec_report(value: Value, timeout: Duration) -> Result<ExecReport, DriverError> {
+    #[derive(Deserialize)]
+    struct WireExec {
+        exit_code: i64,
+        stdout_bytes: u64,
+        stdout_sha256: String,
+        stdout_dropped: u64,
+        stderr_bytes: u64,
+        stderr_sha256: String,
+        stderr_dropped: u64,
+        duration_ms: u64,
+    }
+    let wire: WireExec = shaped(value, "exec")?;
+    if !(0..=255).contains(&wire.exit_code) {
+        return Err(DriverError::malformed("an exit code outside 0 through 255"));
+    }
+    for (bytes, sha) in [
+        (wire.stdout_bytes, &wire.stdout_sha256),
+        (wire.stderr_bytes, &wire.stderr_sha256),
+    ] {
+        if bytes > OUTPUT_MAX {
+            return Err(DriverError::malformed("an output larger than it may be"));
+        }
+        if !is_sha256(sha) {
+            return Err(DriverError::malformed("an output digest that is not one"));
+        }
+    }
+    let limit = timeout
+        .as_secs()
+        .saturating_mul(1000)
+        .saturating_add(60_000);
+    if wire.duration_ms > limit {
+        return Err(DriverError::malformed(
+            "a duration longer than the call may have taken",
+        ));
+    }
+    Ok(ExecReport {
+        exit_code: wire.exit_code as i32,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        stdout_bytes: wire.stdout_bytes,
+        stdout_sha256: wire.stdout_sha256,
+        stderr_bytes: wire.stderr_bytes,
+        stderr_sha256: wire.stderr_sha256,
+        stdout_dropped: wire.stdout_dropped,
+        stderr_dropped: wire.stderr_dropped,
+        duration_ms: wire.duration_ms,
+    })
+}
+
+/// The answer of `put`, `get` and `sha256`.
+pub fn moved(value: Value) -> Result<Moved, DriverError> {
+    #[derive(Deserialize)]
+    struct WireMoved {
+        bytes: u64,
+        sha256: String,
+    }
+    let wire: WireMoved = shaped(value, "copy")?;
+    if wire.bytes > COPY_MAX {
+        return Err(DriverError::malformed("a file larger than a copy may move"));
+    }
+    if !is_sha256(&wire.sha256) {
+        return Err(DriverError::malformed("a file digest that is not one"));
+    }
+    Ok(Moved {
+        bytes: wire.bytes,
+        sha256: wire.sha256,
+    })
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    fn sha() -> String {
+        "a".repeat(64)
+    }
+
+    fn exec_value() -> Value {
+        serde_json::json!({
+            "exit_code": 7,
+            "stdout_bytes": 3, "stdout_sha256": sha(), "stdout_dropped": 2,
+            "stderr_bytes": 0, "stderr_sha256": sha(), "stderr_dropped": 0,
+            "duration_ms": 5
+        })
+    }
+
+    #[test]
+    fn exec_answers_are_checked_field_by_field() {
+        assert!(exec_report(exec_value(), Duration::from_secs(1)).is_ok());
+        for (field, bad) in [
+            ("exit_code", serde_json::json!(256)),
+            ("stdout_bytes", serde_json::json!(65537)),
+            ("stdout_sha256", serde_json::json!("A".repeat(64))),
+            ("stderr_sha256", serde_json::json!("not a digest")),
+            ("stdout_dropped", serde_json::json!(-1)),
+            ("duration_ms", serde_json::json!(61_001)),
+        ] {
+            let mut value = exec_value();
+            value[field] = bad;
+            assert!(
+                exec_report(value, Duration::from_secs(1)).is_err(),
+                "{field} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn moved_answers_have_a_bound_and_a_digest() {
+        assert!(moved(serde_json::json!({"bytes": 1, "sha256": sha()})).is_ok());
+        assert!(moved(serde_json::json!({"bytes": COPY_MAX + 1, "sha256": sha()})).is_err());
+        assert!(moved(serde_json::json!({"bytes": 1, "sha256": "bad"})).is_err());
     }
 }

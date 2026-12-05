@@ -21,6 +21,7 @@ use sysemble_api::{
     AccessChannel, Arch, DisplayMode, StageReached, TargetState, DEFAULT_BOOT_TIMEOUT_S,
 };
 
+use super::driver::ExitBy;
 use super::launch::Instance;
 use crate::stages::Families;
 use crate::supervisor::{write_bytes_atomic, write_json_atomic};
@@ -59,6 +60,27 @@ pub struct FrameMark {
     pub mode: DisplayMode,
 }
 
+/// Who ended the emulator, as the record keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndedBy {
+    Itself,
+    Down,
+    Cut,
+    Unknown,
+}
+
+impl From<ExitBy> for EndedBy {
+    fn from(by: ExitBy) -> Self {
+        match by {
+            ExitBy::Itself => EndedBy::Itself,
+            ExitBy::Down => EndedBy::Down,
+            ExitBy::Cut => EndedBy::Cut,
+            ExitBy::Unknown => EndedBy::Unknown,
+        }
+    }
+}
+
 /// `target.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetRecord {
@@ -76,6 +98,10 @@ pub struct TargetRecord {
     /// What the driver said last time it was asked.
     pub state: TargetState,
     pub exit_code: Option<i32>,
+    /// Who ended the emulator, when it has ended and somebody recorded it.
+    /// Absent in records written before this was kept.
+    #[serde(default)]
+    pub ended_by: Option<EndedBy>,
     pub stopped_at: Option<String>,
     #[serde(default)]
     pub serial: SerialCursor,
@@ -288,6 +314,7 @@ mod tests {
             started_at: "2026-12-04T06:00:00.000Z".to_string(),
             state: TargetState::Running,
             exit_code: None,
+            ended_by: None,
             stopped_at: None,
             serial: SerialCursor::default(),
             stages: Vec::new(),

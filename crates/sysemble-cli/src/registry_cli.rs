@@ -479,31 +479,28 @@ pub fn left_out_of_samples(spec: &MethodSpec, arg: &CliArg) -> bool {
     spec.name == "env.up" && arg.field == "from"
 }
 
-/// Build a small valid command line for a spec, used by the registry-wide
-/// parser test. Every option is exercised (flags included, except the ones
-/// [`left_out_of_samples`] names), every positional is filled, and a trailing
-/// argument gets a dash-leading, spaced and empty value.
-#[cfg(test)]
-pub fn sample_arguments(spec: &'static MethodSpec, script_path: &str) -> Vec<String> {
-    let mut args = sample_arguments_excluding_groups(spec, script_path);
-    if let Some(arg) = first_group_argument(spec) {
-        args.push(option_sample(spec, arg));
-    }
-    args
-}
-
-/// One valid sample line per member of each mutually exclusive group. Methods
-/// without such a group have exactly one sample.
+/// One valid sample line per mutually exclusive choice. Methods without such
+/// a choice have exactly one sample.
 #[cfg(test)]
 pub fn sample_argument_variants(spec: &'static MethodSpec, script_path: &str) -> Vec<Vec<String>> {
+    if spec.name == "target.copy" {
+        let base = sample_arguments_excluding(spec, script_path, &["to", "src", "from", "dst"]);
+        let mut into = base.clone();
+        into.push("--to=/tmp/inside".to_string());
+        into.push("--src=inside".to_string());
+        let mut out_of = base;
+        out_of.push("--from=/tmp/inside".to_string());
+        out_of.push("--dst=outside".to_string());
+        return vec![into, out_of];
+    }
     let group = one_of_fields(spec);
     if group.is_empty() {
-        return vec![sample_arguments(spec, script_path)];
+        return vec![sample_arguments_excluding(spec, script_path, &[])];
     }
     group
         .iter()
         .map(|field| {
-            let mut args = sample_arguments_excluding_groups(spec, script_path);
+            let mut args = sample_arguments_excluding(spec, script_path, group);
             let arg = spec
                 .cli_args
                 .iter()
@@ -534,11 +531,14 @@ fn option_sample(spec: &MethodSpec, arg: &CliArg) -> String {
 }
 
 #[cfg(test)]
-fn sample_arguments_excluding_groups(spec: &'static MethodSpec, script_path: &str) -> Vec<String> {
-    let group = one_of_fields(spec);
+fn sample_arguments_excluding(
+    spec: &'static MethodSpec,
+    script_path: &str,
+    excluded: &[&str],
+) -> Vec<String> {
     let mut args = Vec::new();
     for arg in spec.cli_args {
-        if left_out_of_samples(spec, arg) || group.contains(&arg.field) {
+        if left_out_of_samples(spec, arg) || excluded.contains(&arg.field) {
             continue;
         }
         if let Some(option) = arg.option {
@@ -574,7 +574,6 @@ fn sample_arguments_excluding_groups(spec: &'static MethodSpec, script_path: &st
     }
     args
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,7 +636,10 @@ mod tests {
                 }
             }
         }
-        if let Some(arg) = first_group_argument(spec) {
+        if spec.name == "target.copy" {
+            args.push("--to=/tmp/inside".to_string());
+            args.push("--src=inside".to_string());
+        } else if let Some(arg) = first_group_argument(spec) {
             args.push(option_sample(spec, arg));
         }
         let positionals: Vec<&CliArg> = spec
@@ -787,6 +789,11 @@ mod tests {
                     if left_out_of_samples(spec, arg) {
                         continue;
                     }
+                    if spec.name == "target.copy"
+                        && ["to", "src", "from", "dst"].contains(&arg.field)
+                    {
+                        continue;
+                    }
                     if group.contains(&arg.field) {
                         if selected == Some(&arg.field) {
                             assert!(
@@ -878,6 +885,32 @@ mod tests {
                     assert!(
                         params.get(*other).is_none(),
                         "{name}: {other} unexpectedly present in {variant:?}"
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn target_copy_samples_cover_both_pairs() {
+        let (script, script_path) = temp_script("target-copy-samples");
+        let spec = sysemble_api::find("target.copy").unwrap();
+        let variants = sample_argument_variants(spec, &script_path);
+        assert_eq!(variants.len(), 2);
+        for (variant, selected) in variants.iter().zip([["to", "src"], ["from", "dst"]]) {
+            let refs: Vec<&str> = variant.iter().map(String::as_str).collect();
+            let params = parse(spec, &refs).unwrap();
+            for field in ["to", "src", "from", "dst"] {
+                if selected.contains(&field) {
+                    assert!(
+                        params.get(field).is_some(),
+                        "{field} missing from {variant:?}"
+                    );
+                } else {
+                    assert!(
+                        params.get(field).is_none(),
+                        "{field} present in {variant:?}"
                     );
                 }
             }

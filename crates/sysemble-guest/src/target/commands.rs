@@ -15,6 +15,7 @@ use crate::target::error::Failure;
 use crate::target::launch::{self, Launch, MainDisk};
 use crate::target::lock;
 use crate::target::qmp;
+use crate::target::reach;
 use crate::target::state;
 use crate::target::util;
 use crate::target::watcher;
@@ -51,6 +52,57 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             hold_ms,
         } => keys(state_dir, &common.instance, from, *gap_ms, *hold_ms),
         Action::SerialWrite { from } => serial_write(state_dir, &common.instance, from),
+        Action::Exec {
+            login,
+            timeout_s,
+            command,
+            stdout,
+            stderr,
+        } => reach::exec(
+            state_dir,
+            &common.instance,
+            login,
+            *timeout_s,
+            &reach::ExecOptions {
+                command_file: command,
+                stdout,
+                stderr,
+            },
+        ),
+        Action::Put {
+            login,
+            timeout_s,
+            from,
+            to,
+        } => reach::put(
+            state_dir,
+            &common.instance,
+            login,
+            *timeout_s,
+            &reach::PutOptions { from, to },
+        ),
+        Action::Get {
+            login,
+            timeout_s,
+            from,
+            to,
+            max_bytes,
+        } => reach::get(
+            state_dir,
+            &common.instance,
+            login,
+            *timeout_s,
+            &reach::GetOptions {
+                from,
+                to,
+                max_bytes: *max_bytes,
+            },
+        ),
+        Action::Sha256 {
+            login,
+            timeout_s,
+            path,
+        } => reach::sha256_command(state_dir, &common.instance, login, *timeout_s, path),
     }
 }
 
@@ -64,6 +116,7 @@ fn up(
     launch_path: Option<&Path>,
     resume: bool,
 ) -> Result<Value, Failure> {
+    reach::cleanup_stale(state_dir);
     let _lock = lock::lock(
         &lock::state_lock_path(state_dir),
         MAIN_LOCK,
@@ -506,6 +559,7 @@ fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
 }
 
 fn down(state_dir: &Path, instance: &str, keep: bool, reason: Reason) -> Result<Value, Failure> {
+    reach::cleanup_stale(state_dir);
     let _lock = lock::lock(
         &lock::state_lock_path(state_dir),
         MAIN_LOCK,

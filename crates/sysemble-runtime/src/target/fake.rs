@@ -6,14 +6,17 @@
 //! when it exits; the stand-in answers the driver calls the way the real tool
 //! is specified to.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
 use super::driver::{
-    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExitBy, ExitInfo, Frame, PresentStatus,
-    SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport, Was, KEYS_PER_CALL,
-    SERIAL_READ_MAX, SERIAL_WRITE_MAX,
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Frame,
+    Login, LoginSecret, Moved, PresentStatus, SerialChunk, StatusReport, StopReason, TargetDriver,
+    TextBuffer, UpReport, Was, COPY_MAX, KEYS_PER_CALL, OUTPUT_MAX, SERIAL_READ_MAX,
+    SERIAL_WRITE_MAX,
 };
 use super::launch::{Instance, LaunchSpec, Media, HOST_SSH_PORT};
 use super::wire::{TEXTBUF_BYTES, TEXTBUF_COLS, TEXTBUF_ROWS};
@@ -48,6 +51,14 @@ struct State {
     calls: Vec<String>,
     keys: Vec<Vec<String>>,
     serial_in: Vec<u8>,
+    /// What a successful login has to look like. `None` accepts any login.
+    login: Option<(String, String)>,
+    commands: BTreeMap<String, (Vec<u8>, Vec<u8>, i32, Duration)>,
+    files: BTreeMap<String, Vec<u8>>,
+    work_files: BTreeMap<String, Vec<u8>>,
+    fail_next_exec: Option<DriverError>,
+    fail_next_put: Option<DriverError>,
+    fail_next_get: Option<DriverError>,
 }
 
 /// The stand-in. Cheap to share: every method takes `&self`.
@@ -195,6 +206,55 @@ impl FakeTarget {
         self.lock().busy = busy;
     }
 
+    /// Require this password (or key path) for the next login.
+    pub fn set_login(&self, user: &str, secret: &str) {
+        self.lock().login = Some((user.to_string(), secret.to_string()));
+    }
+
+    /// What one exact command returns; duration is spent inside `exec`.
+    pub fn set_command(
+        &self,
+        command: &str,
+        stdout: &[u8],
+        stderr: &[u8],
+        exit_code: i32,
+        duration: Duration,
+    ) {
+        self.lock().commands.insert(
+            command.to_string(),
+            (stdout.to_vec(), stderr.to_vec(), exit_code, duration),
+        );
+    }
+
+    /// A file that exists inside the target.
+    pub fn set_file(&self, path: &str, bytes: &[u8]) {
+        self.lock().files.insert(path.to_string(), bytes.to_vec());
+    }
+
+    /// A file that exists in the workspace's `/work`.
+    pub fn set_work_file(&self, path: &str, bytes: &[u8]) {
+        self.lock()
+            .work_files
+            .insert(path.to_string(), bytes.to_vec());
+    }
+
+    /// Read back a file the fake wrote into `/work`.
+    pub fn work_file(&self, path: &str) -> Option<Vec<u8>> {
+        self.lock().work_files.get(path).cloned()
+    }
+
+    pub fn fail_next_exec(&self, error: DriverError) {
+        self.lock().fail_next_exec = Some(error);
+    }
+
+    pub fn fail_next_put(&self, error: DriverError) {
+        self.lock().fail_next_put = Some(error);
+    }
+
+    pub fn fail_next_get(&self, error: DriverError) {
+        self.lock().fail_next_get = Some(error);
+    }
+
     // ---- what a test can look at ----------------------------------------
 
     /// The driver calls made so far, by name.
@@ -238,6 +298,19 @@ impl FakeTarget {
             },
             ssh_port: machine.launch.ssh_guest_port.map(|_| HOST_SSH_PORT),
         }
+    }
+}
+
+fn login_matches(state: &State, login: &Login) -> bool {
+    let Some((user, secret)) = &state.login else {
+        return true;
+    };
+    if user != &login.user {
+        return false;
+    }
+    match &login.secret {
+        LoginSecret::Password(password) => password == secret,
+        LoginSecret::Key(key) => key == secret,
     }
 }
 
@@ -552,6 +625,221 @@ impl TargetDriver for FakeTarget {
         }
         state.serial_in.extend_from_slice(bytes);
         Ok(bytes.len() as u64)
+    }
+    fn exec(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<ExecReport, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("exec".to_string());
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        if let Some(error) = state.fail_next_exec.take() {
+            return Err(error);
+        }
+        if !login_matches(&state, login) {
+            return Err(DriverError::new(
+                DriverErrorKind::Unreachable,
+                "login failed",
+            ));
+        }
+        if named(&mut state, instance).is_none() {
+            return Err(not_found());
+        }
+        if !named(&mut state, instance).is_some_and(|machine| machine.running) {
+            return Err(not_running());
+        }
+        let (out, err, code, duration) = state
+            .commands
+            .get(command)
+            .cloned()
+            .unwrap_or_else(|| (Vec::new(), Vec::new(), 0, Duration::ZERO));
+        drop(state);
+        let started = std::time::Instant::now();
+        if duration > timeout {
+            std::thread::sleep(timeout);
+            return Err(DriverError::new(
+                DriverErrorKind::Timeout,
+                "the command did not finish within the time limit",
+            ));
+        }
+        while started.elapsed() < duration {
+            std::thread::sleep(Duration::from_millis(10));
+            let state = self.lock();
+            if !state
+                .machine
+                .as_ref()
+                .is_some_and(|machine| &machine.launch.instance == instance && machine.running)
+            {
+                return Err(not_running());
+            }
+        }
+        let mut out = out;
+        let mut err = err;
+        let stdout_dropped = out.len().saturating_sub(OUTPUT_MAX as usize) as u64;
+        let stderr_dropped = err.len().saturating_sub(OUTPUT_MAX as usize) as u64;
+        if stdout_dropped > 0 {
+            out = out[out.len() - OUTPUT_MAX as usize..].to_vec();
+        }
+        if stderr_dropped > 0 {
+            err = err[err.len() - OUTPUT_MAX as usize..].to_vec();
+        }
+        let stdout_bytes = out.len() as u64;
+        let stderr_bytes = err.len() as u64;
+        let stdout_sha256 = hex(&Sha256::digest(&out));
+        let stderr_sha256 = hex(&Sha256::digest(&err));
+        Ok(ExecReport {
+            exit_code: code.clamp(0, 255),
+            stdout: out,
+            stderr: err,
+            stdout_bytes,
+            stdout_sha256,
+            stderr_bytes,
+            stderr_sha256,
+            stdout_dropped,
+            stderr_dropped,
+            duration_ms: started.elapsed().as_millis() as u64,
+        })
+    }
+
+    fn put(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        from_guest_path: &str,
+        to: &str,
+        _timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("put".to_string());
+        if let Some(error) = state.fail_next_put.take() {
+            return Err(error);
+        }
+        if !named(&mut state, instance).is_some_and(|machine| machine.running) {
+            return Err(not_running());
+        }
+        if !login_matches(&state, login) {
+            return Err(DriverError::new(
+                DriverErrorKind::Unreachable,
+                "login failed",
+            ));
+        }
+        let bytes = state
+            .work_files
+            .get(from_guest_path)
+            .cloned()
+            .ok_or_else(|| {
+                DriverError::new(
+                    DriverErrorKind::NotFound,
+                    format!("the source file does not exist: {from_guest_path}"),
+                )
+            })?;
+        if bytes.len() as u64 > COPY_MAX {
+            return Err(DriverError::new(
+                DriverErrorKind::Invalid,
+                "source file too large",
+            ));
+        }
+        let digest = hex(&Sha256::digest(&bytes));
+        state.files.insert(to.to_string(), bytes.clone());
+        Ok(Moved {
+            bytes: bytes.len() as u64,
+            sha256: digest,
+        })
+    }
+
+    fn get(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        from: &str,
+        to_guest_path: &str,
+        _timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("get".to_string());
+        if let Some(error) = state.fail_next_get.take() {
+            return Err(error);
+        }
+        if !named(&mut state, instance).is_some_and(|machine| machine.running) {
+            return Err(not_running());
+        }
+        if !login_matches(&state, login) {
+            return Err(DriverError::new(
+                DriverErrorKind::Unreachable,
+                "login failed",
+            ));
+        }
+        let bytes = state.files.get(from).cloned().ok_or_else(|| {
+            DriverError::new(
+                DriverErrorKind::Refused,
+                "the target could not read the file",
+            )
+        })?;
+        // Like the tool: the directory to write into has to be there. `/work`
+        // itself is, and so is any directory a file was put in.
+        let parent = to_guest_path
+            .rsplit_once('/')
+            .map_or("", |(parent, _)| parent);
+        let parent_there = parent == "/work"
+            || state
+                .work_files
+                .keys()
+                .any(|path| path.starts_with(&format!("{parent}/")));
+        if !parent_there {
+            return Err(DriverError::new(
+                DriverErrorKind::NotFound,
+                format!("the destination directory does not exist: {parent}"),
+            ));
+        }
+        if bytes.len() as u64 > COPY_MAX {
+            return Err(DriverError::new(
+                DriverErrorKind::Invalid,
+                format!("the received file exceeds the {COPY_MAX}-byte limit"),
+            ));
+        }
+        let digest = hex(&Sha256::digest(&bytes));
+        state
+            .work_files
+            .insert(to_guest_path.to_string(), bytes.clone());
+        Ok(Moved {
+            bytes: bytes.len() as u64,
+            sha256: digest,
+        })
+    }
+
+    fn file_sha256(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        path: &str,
+        _timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("sha256".to_string());
+        if !named(&mut state, instance).is_some_and(|machine| machine.running) {
+            return Err(not_running());
+        }
+        if !login_matches(&state, login) {
+            return Err(DriverError::new(
+                DriverErrorKind::Unreachable,
+                "login failed",
+            ));
+        }
+        let bytes = state.files.get(path).cloned().ok_or_else(|| {
+            DriverError::new(
+                DriverErrorKind::Refused,
+                "the target could not read the file",
+            )
+        })?;
+        Ok(Moved {
+            bytes: bytes.len() as u64,
+            sha256: hex(&Sha256::digest(&bytes)),
+        })
     }
 }
 

@@ -127,6 +127,14 @@ pub fn method(spec: &MethodSpec) -> String {
     if spec.name == "target.frame" {
         usage_text.push_str(" --out <路径>");
     }
+    if spec.name == "target.exec" {
+        text.push_str(
+            "退出码是被测机里那条命令的退出码；它返回的数恰好等于某个接口错误的退出码时，\
+             两者从退出码上分不开，要分清用 `--json` 看回执的 `ok`。被测机里的命令被信号\
+             结束时报 255。超时之后被测机里的命令可能还在跑。命令把后台进程留在标准输出或\
+             标准错误上不放时要等到时限才返回：留后台进程就把它的输出重定向走。\n\n",
+        );
+    }
     text.push_str(&format!("usage: {usage_text}\n\n"));
     text.push_str("arguments:\n");
     let mut any = false;
@@ -232,7 +240,7 @@ fn exit_codes() -> String {
             if code.retryable() { "yes" } else { "no" }
         ));
     }
-    text.push_str("  remote  `env exec` 成功送达时是远端命令的退出码\n");
+    text.push_str("  remote  `env exec`、`target exec` 成功送达时是远端命令的退出码\n");
     text
 }
 

@@ -56,6 +56,14 @@ impl Failure {
         Failure::new("busy", message)
     }
 
+    pub fn unreachable(message: impl Into<String>) -> Failure {
+        Failure::new("unreachable", message)
+    }
+
+    pub fn refused(message: impl Into<String>) -> Failure {
+        Failure::new("refused", message)
+    }
+
     pub fn start_failed(message: impl Into<String>, tail: Vec<String>) -> Failure {
         Failure {
             code: "start_failed",
@@ -86,6 +94,8 @@ impl Failure {
             "busy" => exit::TARGET_BUSY,
             "timeout" => exit::TARGET_TIMEOUT,
             "start_failed" => exit::TARGET_START_FAILED,
+            "unreachable" => exit::TARGET_UNREACHABLE,
+            "refused" => exit::TARGET_REFUSED,
             "internal" => exit::TARGET_INTERNAL,
             _ => exit::TARGET_INTERNAL,
         }

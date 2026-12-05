@@ -16,7 +16,7 @@ use crate::target::look::{self, Look, LookError};
 use crate::target::picture::Picture;
 use crate::target::recognize::{cell_of, read_frame, Found, Recognizer};
 use crate::target::service::{common, Target};
-use crate::target::store::TargetRecord;
+use crate::target::store::{EndedBy, TargetRecord};
 use crate::target::text::{last_lines, serial_text};
 
 /// The most lines `target.ui` gives.
@@ -156,9 +156,12 @@ impl Target<'_> {
         if self.fetch_serial(record).is_ok() {
             let _ = self.save(record);
         }
-        let how = match record.exit_code {
-            Some(code) => format!("the emulator ended with exit code {code}"),
-            None => "how the emulator ended is not known".to_string(),
+        let how = match (record.ended_by, record.exit_code) {
+            (Some(EndedBy::Down), _) => "it was stopped with `target down`".to_string(),
+            (Some(EndedBy::Cut), _) => "its power was cut by a check".to_string(),
+            (_, Some(code)) => format!("the emulator ended with exit code {code}"),
+            (Some(EndedBy::Itself), None) => "the emulator was ended by a signal".to_string(),
+            _ => "how the emulator ended is not known".to_string(),
         };
         let mut message = format!("the target of `{}` is not running: {how}", self.name);
         let serial = self
@@ -173,10 +176,15 @@ impl Target<'_> {
                 tail.lines().count()
             ));
         }
-        ApiError::new(ErrorCode::SysembleTargetExited, message).with_next(format!(
+        ApiError::new(ErrorCode::SysembleTargetExited, message).with_next(self.exited_next())
+    }
+
+    /// What to do about a target that is not running.
+    pub(super) fn exited_next(&self) -> String {
+        format!(
             "start it again on the same disk: sysemble target up {name}; or remove it: sysemble target down {name}",
             name = self.name
-        ))
+        )
     }
 
     /// The record of a target that is running and has a display, or the
