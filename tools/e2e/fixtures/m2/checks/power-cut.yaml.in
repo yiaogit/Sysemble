@@ -1,0 +1,33 @@
+# A power cut, as the M2 contract (L11) fixes the procedure: a writer in the
+# target appends a sequence to a file and reports on the serial port what it
+# has synced; the power is cut some seconds later; the target is started
+# again and the end of the file is read.
+#
+# This is a template. Whoever runs it replaces:
+#   @TARGET@   the target definition, a path under /work
+#   @WRITER@   tools/e2e/fixtures/seq-writer.sh, as a path under /work
+#   @AFTER_S@  how long after the writer's first report the power is cut;
+#              the contract asks for a random 5 to 20 seconds
+#
+# The verdict of this definition says only that the procedure ran. Whether
+# the cut was a faithful one is read from the evidence afterwards, by
+# tools/e2e/m2_power_cut_check.py: the last number reported on the serial
+# port of the first boot (r), and the last complete line of the file after
+# the second (n), must satisfy r <= n <= r + 10.
+#
+# The login user must be able to `sudo -n`. /var/tmp is on the root
+# filesystem and is not cleared at boot.
+apiVersion: sysemble.dev/check/v1
+target: @TARGET@
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - copy: {to: /var/tmp/seq-writer.sh, src: @WRITER@}
+  - assert:
+      exec: "sudo -n sh -c 'nohup sh /var/tmp/seq-writer.sh /var/tmp/seq.txt /dev/ttyS0 </dev/null >/dev/null 2>&1 &' && echo started"
+      expect_stdout: "started"
+  - wait: {serial: "SEQ-SYNCED 10", timeout: 120}
+  - fault: {power_cut: {after_s: @AFTER_S@}}
+  - boot: {}
+  - wait: {stage: login}
+  - assert: {exec: "sudo -n tail -c 200 /var/tmp/seq.txt"}

@@ -301,6 +301,35 @@ impl Site for WorkspaceSite<'_> {
 mod tests {
     use super::*;
 
+    /// The power-cut procedure of the real-machine suite is a template in
+    /// the repository; filled in, it must be a definition that can be run.
+    #[test]
+    fn the_power_cut_template_is_a_runnable_definition_once_filled_in() {
+        let template = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/e2e/fixtures/m2/checks/power-cut.yaml.in"),
+        )
+        .expect("the template is in the repository");
+        let text = template
+            .replace("@TARGET@", "m2/target.yaml")
+            .replace("@WRITER@", "m2/seq-writer.sh")
+            .replace("@AFTER_S@", "13");
+        assert!(!text.contains('@'), "something was left to fill in: {text}");
+        let definition = parse_check(text.as_bytes()).expect("it parses");
+        let target = crate::target::service::parse_definition(
+            b"apiVersion: sysemble.dev/target/v1\nimage: m2/cloud.qcow2\narch: x86_64\naccess:\n  ssh:\n    user: tester\n    password: test-only-password\n",
+        )
+        .expect("a target one can log in to");
+        assert_eq!(definition.problems(&target), Vec::<String>::new());
+        assert_eq!(definition.target, "m2/target.yaml");
+        assert_eq!(definition.referenced_files(), ["m2/seq-writer.sh"]);
+        assert_eq!(definition.steps.len(), 9);
+        // The cut is the sixth step, and the file is read in the ninth: the
+        // program that judges the cut from the evidence goes by these.
+        assert_eq!(definition.steps[5].kind(), sysemble_api::StepKind::Fault);
+        assert_eq!(definition.steps[8].kind(), sysemble_api::StepKind::Assert);
+    }
+
     #[test]
     fn paths_are_asked_about_in_groups_a_probe_can_answer() {
         let few: Vec<String> = (0..3).map(|n| format!("out/{n}.img")).collect();

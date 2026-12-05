@@ -1556,6 +1556,48 @@ fn repeat_all_pass_is_a_pass_with_no_reason() {
     );
 }
 
+/// Acceptance item 8 of the M2 contract (L13), the half a real machine
+/// cannot show: every repetition starts from a new overlay there, so a
+/// target cannot fail on one repetition only.
+#[test]
+fn one_fail_among_five_does_not_stop_the_others_and_fails_the_lot() {
+    let bench = FakeBench::new();
+    for exit in [0, 0, 1, 0, 0] {
+        bench.on("exec", Reply::Ran(ran(exit, "")));
+    }
+    let definition = definition(json!([{"assert": {"exec": "probe"}}]));
+    let result = run_all(&bench, &definition, 5);
+    assert_eq!(
+        result
+            .runs
+            .iter()
+            .map(|run| (run.run, run.verdict))
+            .collect::<Vec<_>>(),
+        [
+            (1, Verdict::Pass),
+            (2, Verdict::Pass),
+            (3, Verdict::Fail),
+            (4, Verdict::Pass),
+            (5, Verdict::Pass),
+        ]
+    );
+    // All five were executed: each has its step, judged.
+    assert!(result
+        .runs
+        .iter()
+        .all(|run| run.steps.len() == 1 && run.steps[0].started_at.is_some()));
+    assert_eq!(
+        (
+            result.tally.pass,
+            result.tally.fail,
+            result.tally.inconclusive
+        ),
+        (4, 1, 0)
+    );
+    assert_eq!(result.verdict, Verdict::Fail);
+    assert_eq!(result.reason, None);
+}
+
 #[test]
 fn repeat_with_inconclusive_but_no_fail_is_inconclusive_with_the_first_reason() {
     let bench = FakeBench::new();
