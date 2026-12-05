@@ -38,7 +38,7 @@ stop-reason              `down` 在结束模拟器之前写下的一个词（§4
 qmp.sock                 模拟器的管理接口
 serial.in                串口输入用的命名管道（看护进程一直开着它）
 qmp.lock  serial.lock    管理接口与串口输入各自的互斥锁（§2.2）
-saves/t<n>/              被测机的保存点（M2-8；本文只占名字）
+saves/t<n>/              被测机的保存点（设计 0012；那里还列了另外几样临时的东西）
 ```
 
 状态目录**旁边**另有一个锁文件 `<状态目录>.lock`（§2.2）；它不在目录里面，因为目录会被整个删掉。
@@ -232,7 +232,7 @@ target status --state-dir D --instance I
 - 怎样算 `running`：`state.json` 里 `exit` 为 `null`、`pid` 不为 `null`，`/proc/<pid>/stat` 在、状态不是“已结束而没人收”（`Z`）、并且第 22 项等于记下的 `pid_start`（定稿后补充，真模拟器上发现的：看护进程没了之后模拟器的父进程变成那台机器的 1 号进程，在它来收之前这一项一直在、启动时刻也没变），而且虚拟机的 `boot_id` 等于记下的 `vm_boot_id`。四条有一条不成立就是 `stopped`。这是**每次现算**的，不改记录。模拟器刚结束、看护进程还没来得及记下的那一小段时间里问到，`status`（与 `down`）先等看护进程记完再回答，最多等 2 秒，只读不写；“看护进程还在”按进程号加命令行里的状态目录认，免得进程号被别的进程占了之后每次都白等——否则会把一次正常的自己退出答成“没人知道怎么停的”（定稿后补充，并发压测时出现过）。
 - `exit`：`running` 时 `null`；`stopped` 时 `{"code":0,"signal":null,"by":"self"}`。`code` 与 `signal` 恰有一个不为 `null`（正常退出给 `code`，被信号结束给 `signal`）。`by` 是 `self`（被测系统自己关机或模拟器自己退出）、`down`、`cut`（§4.4）、`unknown`。记录里 `exit` 是 `null` 而现算出来是 `stopped`（看护进程没来得及记，例如虚拟机被重启）时，输出 `{"code":null,"signal":null,"by":"unknown"}`，`stopped_at` 为 `null`——这是唯一两项都为 `null` 的情况。
 - `serial_bytes`：这次启动的串口日志现在的字节数。
-- `saves`：现有保存点的编号（M2-8 之前恒为空数组）。
+- `saves`：现有保存点的编号，按数字大小排（设计 0012 §2.3）。
 - 再启动的 `up` 还没有返回时（处理器停着、等着放行），按上面的判据 `status` 答的已经是 `running`；这是可以接受的，这段时间很短，而这时来的 `down` 会因为拿不到锁得到 `busy`。新建的 `up` 返回之前宿主还没有记录，对外是“不存在”。
 - 输出里没有画面的尺寸与显示模式：模拟器的管理接口没有查询它们的命令（S8b），它们由宿主从最近取到的一帧得出（§5.6）。
 
@@ -310,7 +310,7 @@ target serial-write --state-dir D --instance I --from <文件>
 
 ### 4.9 留给后续包的名字
 
-`target save` / `target load` / `target saves`（被测机的保存点，M2-8；只在停着时可用，在运行 → `running`，保存点不存在 → `not_found`）、`target exec` / `target put` / `target get` / `target sha256`（经 SSH 进出被测机，M2-7；口令经一个只有属主可读的文件交给驱动，不上命令行）。它们的规定各自另写，遵守 §4.1 的约定。
+`target save` / `target load` / `target diff`（被测机的保存点与差异，设计 0012；只在停着时可用，在运行 → `running`，保存点不存在 → `not_found`；`target saves` 这个名字没有用上，现有哪几个保存点由 `status` 的 `saves` 给出）、`target exec` / `target put` / `target get` / `target sha256`（经 SSH 进出被测机，M2-7；口令经一个只有属主可读的文件交给驱动，不上命令行）。它们的规定各自另写，遵守 §4.1 的约定。
 
 ## 5. 宿主一侧
 

@@ -121,8 +121,8 @@ access:                      # 可选；serial 与 ssh 只能写一种
 | `target.input` | `sysemble target input <工位> --type <文字> \| --key <键名>… [--to keyboard\|serial]` | 注入文字或按键；默认送到模拟键盘，`--to serial` 送到串口（只支持 `--type`） | 否 | 否 |
 | `target.exec` | `sysemble target exec <工位> [--timeout <秒>] -- <命令>` | 经 `access.ssh` 在被测机里执行命令；默认 60 秒；两路输出各截到 64 KiB 并注明。`--` 之后只有一项时，原样交给被测机的 shell（可以写管道与重定向）；有多项时，每一项加引号后用空格连起来再交给 shell（每一项是一个参数）（修订 1）。被测机里的命令被信号结束时，报的退出码是 255，与命令自己返回 255 分不开（修订 7） | 否 | 否 |
 | `target.copy` | `sysemble target copy <工位> --to <被测机里的绝对路径> --src <工位 /work 下的路径>`；`… --from <被测机里的绝对路径> --dst <工位 /work 下的路径>` | 经 `access.ssh` 送进或取出一个文件；不超过 64 MiB；默认 60 秒 | 否 | 否 |
-| `target.checkpoint` / `target.restore` | `sysemble target checkpoint <工位>`；`sysemble target restore <工位> <保存点>` | 被测机覆盖层的保存点，编号 `t1`、`t2`…；只在 `stopped` 时可用；随 `target.down`（不带 `--keep`）一起清掉 | 否 | 否 |
-| `target.diff` | `sysemble target diff <工位> --from <保存点> [--to <保存点>]` | 从 `--from` 到 `--to` 的差异；不给 `--to` 时是到覆盖层当前内容。只在 `stopped` 时可用。复用 K9 的比较程序；认不出的分区或文件系统记进 `skipped` | 否 | 是 |
+| `target.checkpoint` / `target.restore` | `sysemble target checkpoint <工位>`；`sysemble target restore <工位> <保存点>` | 被测机覆盖层的保存点，编号 `t1`、`t2`…；只在 `stopped` 时可用；随 `target.down`（不带 `--keep`）一起清掉。保存点里是被测机会变的那几样：主盘之上的覆盖层、定义里的各块空盘、固件的变量区；`restore` 只把这几样换回保存时的内容，启动次数、各次启动的日志与别的保存点都不变，现在盘上的内容不留（修订 8） | 否 | 否 |
+| `target.diff` | `sysemble target diff <工位> --from <保存点> [--to <保存点>]` | 从 `--from` 到 `--to` 的差异；不给 `--to` 时是到现在的内容——与保存点里相同的那几样，不只是覆盖层（修订 8）。只在 `stopped` 时可用。复用 K9 的比较程序；认不出的分区或文件系统记进 `skipped`。在工位里算：不起封闭检验机，不占 L8 说的那个名额；结果不是证据，不进任何判定。比的是文件系统的日志回放之后的内容，即被测系统下次启动会看到的；按分区比，两边编号与起始位置相同的算一对；会挂的文件系统是 ext4（含 ext2、ext3）、xfs、vfat，其余的记进 `skipped` 并写明原因。取消在工位里的这一次比较返回时才生效（修订 8） | 否 | 是 |
 | `check.run` | `sysemble check run <工位> --file check.yaml` | **自测**：在工位里执行检验定义。结果的保护级别是“自测”，不产生进链的证据 | 否 | 是 |
 | `verify.run` | `sysemble verify <工位> --file check.yaml` | **判定**：在封闭检验机里执行同一份检验定义，产生证据（L8、L10） | 否 | 是 |
 | `evidence.list` / `evidence.get` | `sysemble evidence list`；`sysemble evidence show <编号>` | 证据清单；一条证据的清单内容、文件列表（大小与摘要）、链上登记的摘要、证据目录在宿主上的路径。文件的内容由调用方直接从那个目录读 | 是 | 否 |
@@ -149,6 +149,10 @@ access:                      # 可选；serial 与 ssh 只能写一种
 | 被测机处于 `stopped` | `wait` `ui` `frame` `input` `exec` `copy` | `TARGET_EXITED`。`status` 与 `serial` 照常回答。`wait --serial` 要等的文字已经在这次启动的串口日志里时仍算命中（修订 5） |
 | 被测机正在运行 | `checkpoint` `restore` `diff` | `BUSY`，`next` 指向 `target down --keep` |
 | 保存点不存在 | `restore` `diff` | `NOT_FOUND` |
+| 工位里放不下（保存点、放回去时的那一份、比较时垫的两层）（修订 8） | `checkpoint` `restore` `diff` | `BUDGET_EXCEEDED`，消息给出要多少、有多少 |
+| 保存点的内容与打的时候记下的不符，或它过不了再次启动之前的那套检查（修订 8） | `restore` `diff` | `INTEGRITY`；现在的盘不动 |
+| 被测机没有会变的盘（光盘主盘、`bios`、没有空盘）（修订 8） | `checkpoint` | `INVALID_ARGUMENT` |
+| `--from` 与 `--to` 是同一个保存点（修订 8） | `diff` | `INVALID_ARGUMENT` |
 | 定义里 `display: false` | `ui` `frame`；送到键盘的 `input`；`wait --text` | `INVALID_ARGUMENT` |
 | 取不到画面（模拟器对截屏答了错误，而被测机还在运行） | `ui` `frame` | `BUSY`，`next` 为稍后重试，消息带模拟器的原话。`wait --text` 把它当作“这一眼没看到”，继续等（修订 5） |
 | 键名不认识 | `input` | `INVALID_ARGUMENT`，指出是哪个 |
@@ -492,7 +496,7 @@ steps/              每一步的输出片段（命令的标准输出与标准错
 9. **预算。** 取一个让检验机放不下的 `memory_mb`（在 16 GiB 的验收机上，工位 4096 时取 6144，检验机要 7168，两者之和超过默认预算；这个 `memory_mb` 在判定时不触发 L4 的上限，因为检验机的内存随它取），`verify.run` 返回 `SYSEMBLE_BUDGET_EXCEEDED` 并列出占用者；`runners/` 下没有留下目录，也没有证据。
 10. **节点。** 打里程碑；从节点另起一台（`env.up --from <工位>:<检查点> --name <新名字>`，修订 2）；对被证据引用的工位 `env.rm` 后它是 `archived`、`env.list` 不列而 `--all` 列；没有引用的工位 `env.rm` 后整体删除；`gc --dry-run` 把被引用的检查点列为保留；`env.tree` 与 `summary` 的输出符合 L12；`env.restore` 的回执说明仓库没有回退并给出提交号。
 11. **不退步。** M1 真机套件的全部检查项在新镜像上通过。
-12. **自测时的停、起、保存点与差异。** 云镜像到登录后，依次：`target.checkpoint` 返回 `SYSEMBLE_BUSY`；`target.down --keep` 后 `status` 是 `stopped`；`target.checkpoint` 得到 `t1`；不带定义文件的 `target.up` 再次启动；经 `exec` 建一个文件并 `sync`；`target.down --keep`；`target.diff --from t1` 列出这个文件（云镜像的根分区必须认得出，不许记进 `skipped`）；`target.restore t1` 后再启动，这个文件不在；`target.down` 之后 `status` 返回 `SYSEMBLE_NOT_FOUND`。
+12. **自测时的停、起、保存点与差异。** 云镜像到登录后，依次：`target.checkpoint` 返回 `SYSEMBLE_BUSY`；经 `exec` 在被测机里 `sync`（修订 8 第 6 项）；`target.down --keep` 后 `status` 是 `stopped`；`target.checkpoint` 得到 `t1`；不带定义文件的 `target.up` 再次启动；经 `exec` 建一个文件并 `sync`；`target.down --keep`；`target.diff --from t1` 列出这个文件（云镜像的根分区必须认得出，不许记进 `skipped`）；`target.restore t1` 后再启动，这个文件不在；`target.down` 之后 `status` 返回 `SYSEMBLE_NOT_FOUND`。
 13. **取帧的裁剪与放大。** 文本模式的 720×400 画面上，`target.frame --out <路径> --region 0,0,360,200 --scale 2` 得到 720×400 的 PNG，它的每个 2×2 小块都等于整帧左上四分之一里对应的那个像素；带 `--out` 的 `--region 700,0,100,100` 与 `--scale 5` 都返回 `SYSEMBLE_INVALID_ARGUMENT`，不写出文件。
 14. **串口文字从启动开头算起。** 到登录之后，`target.wait --serial "Linux version" --timeout 1` 立即成功；一份在等到登录之后才写 `fault: {power_cut: {when_serial: "Linux version"}}` 的检验定义，这一步立即触发、结果是 `pass`，随后被测机是停着的。
 
@@ -652,3 +656,19 @@ steps/              每一步的输出片段（命令的标准输出与标准错
 | 4 | L9“开始之前先查引用的文件”与“解析时就拒绝的” | 前者：`copy` 的 `src` 还必须是普通文件，不是就返回 `SYSEMBLE_INVALID_ARGUMENT`、不开始。后者加一项：`assert exec` 的命令（多项时加引号连起来之后）超过 65536 字节 | 这两种情形在执行到那一步时才发现的话，检验已经跑了一半；它们都是看定义与文件就能知道的 |
 
 没有改的：L4；L5 其余各行；L9 的 `assert exec`、`assert file_sha256` 与 `reason` 的取值表。取出来时工位里 `dst` 的目录不存在，在检验里不是 `fail`，是“没有结论”、`tool_error`（那是检验定义或工位的事，不是被测系统的事）——这一句是 L9 `reason` 表里 `tool_error` 原有含义的应用，不是修订。
+
+### 修订 8（2026-12-05，已生效）
+
+起因：被测机的保存点与差异这一包的设计（0012）。L5 对这三个方法各只有一句话，设计要先定下几件从外面看得见、而契约没有写的事；做法先在真实工位里量过（`docs/experiments/2026-12-05-m2-8-saves.md`）。独立评审两轮（`docs/acceptance/A-m2-8-design.md`）：第一轮五行都是“可以生效”，并要求改第 2 行里的一处措辞（已改）；第二轮五行仍然都是“可以生效”。L5 正文里相应的地方都已改成下面的写法并标了“修订 8”。
+
+| # | 改了哪一条 | 改成什么 | 为什么 |
+|---|---|---|---|
+| 1 | L5 方法表里 `target.checkpoint` / `target.restore` 一行 | 写明保存点里有什么（覆盖层、各块空盘、固件的变量区），`restore` 只换这几样：启动次数、日志与别的保存点不变，现在盘上的内容不留 | 原文只说“覆盖层的保存点”。主盘是安装光盘时系统装在空盘上，没有覆盖层；`uefi` 的启动项存在变量区里，安装器会改它——只存覆盖层的保存点，放回去之后是一台启动不了、或者启动到别处去的机器 |
+| 2 | L5 方法表里 `target.diff` 一行 | 在工位里算，不起封闭检验机，不占 L8 的名额；结果不是证据。“不给 `--to` 时是到覆盖层当前内容”改成“到现在的内容——与保存点里相同的那几样，不只是覆盖层” | “复用 K9 的比较程序”没有说在哪里跑。两边的文件都在工位的盘上、在 agent 手里，起一台检验机并不能让结果更可信；L8“名额与 `env.diff` 共用”一句容易被读成也管它。后一处是独立评审第一轮指出的：第 1 行把保存点从“覆盖层”扩成了三样，这一句还只说覆盖层 |
+| 3 | 同上 | 比的是日志回放之后的内容；按分区比，编号与起始位置相同的算一对；会挂的是 ext4（含 ext2、ext3）、xfs、vfat，其余记进 `skipped` | 被测机是断电停下的。实验里一个只做过 `fsync` 的文件，不回放日志时看不到，而系统重启之后它一定在——不回放的差异会说它没有。原文“认不出的分区或文件系统记进 `skipped`”没有说哪些认得出 |
+| 4 | 同上 | 取消在工位里的这一次比较返回时才生效 | 比较是工位里的一条命令，宿主没有办法从中间打断它；通常整件事是几秒，工具自己的时限是 300 秒 |
+| 5 | L5 的失败表 | 加四行：工位里放不下 → `BUDGET_EXCEEDED`；保存点与当初记下的不符 → `INTEGRITY`，现在的盘不动；没有会变的盘 → `INVALID_ARGUMENT`；`--from` 与 `--to` 相同 → `INVALID_ARGUMENT` | 原表对这三个方法只有“没有被测机”“在运行”“保存点不存在”。这四种都会真的发生，都用已有的错误码（L5“能复用的都复用”） |
+
+| 6 | L13 第 12 条（真实工位两轮之后补的，2026-12-05） | 第一次 `target.down --keep` 之前加一步：经 `exec` 在被测机里 `sync` | `--keep` 的停法就是断电（L5），没落盘的会丢。真实工位里“刚能登录就停”三次里有两次，重启之后登录不进去：云镜像第一次启动时生成的 SSH 主机密钥还没落盘，重启后八个密钥文件都是 0 字节，被测系统自己的日志写着 `sshd: no hostkeys available`（`docs/acceptance/M2-8-real-machine.md` 第二轮 D 段）。这不是保存点的毛病，是这一条的步骤写得会碰上它；先 `sync` 之后没有再出现 |
+
+没有改的：三个方法的名字、命令行、“只读”“长任务”两栏；保存点的编号规则；“只在 `stopped` 时可用”与在运行时返回 `BUSY`；L13 第 12 条除第 6 项那一步之外的内容；`target.down --keep` 的停法（仍然是断电，不替使用者 `sync`——要测断电的人需要它原样）。保存点不能单独删除、只随 `target.down` 一起清掉，是原文已有的意思（“随 `target.down`（不带 `--keep`）一起清掉”），不是修订。
