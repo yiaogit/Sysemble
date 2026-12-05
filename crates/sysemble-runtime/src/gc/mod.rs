@@ -62,8 +62,40 @@ pub fn is_ssh_socket_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-/// One `gc` invocation is allowed at a time in this process.
-static GC_LOCK: Mutex<()> = Mutex::new(());
+/// The homes a `gc` is at work in. One at a time in each: two in the same
+/// home would be deleting the same things. Keyed by home, not one lock for
+/// the process — a process normally serves one home, but it need not, and
+/// the tests start several runtimes side by side.
+static GC_RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// The claim of one home for one `gc`; given up when dropped.
+struct Running(PathBuf);
+
+impl Running {
+    fn claim(home: &Path) -> Option<Running> {
+        // The same home under two spellings is still one home.
+        let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+        let mut running = GC_RUNNING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A claim exists only once it is in the set: one made and dropped
+        // for a home that was taken would release somebody else's.
+        if running.insert(home.clone()) {
+            Some(Running(home))
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        GC_RUNNING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.0);
+    }
+}
 
 /// Tunables, injectable for tests.
 #[derive(Debug, Clone)]
@@ -123,7 +155,7 @@ pub fn run_with(
     supervisor: Option<Arc<Supervisor>>,
     options: GcOptions,
 ) -> Result<GcResult, ApiError> {
-    let _guard = GC_LOCK.try_lock().map_err(|_| {
+    let _running = Running::claim(home).ok_or_else(|| {
         ApiError::new(ErrorCode::SysembleBusy, "another `gc` is already running")
             .with_next("wait for the running gc to finish, then retry")
     })?;
@@ -1686,10 +1718,21 @@ mod tests {
     }
 
     #[test]
-    fn a_second_gc_gets_busy() {
+    fn a_second_gc_in_the_same_home_gets_busy_and_one_in_another_home_does_not() {
         let home = TempDir::new("busy-lock");
-        let _guard = GC_LOCK.lock().unwrap();
+        let other = TempDir::new("busy-lock-other");
+        let running = Running::claim(home.path()).expect("the first claim");
         let error = run_with(home.path(), None, options(false)).unwrap_err();
         assert_eq!(error.code, ErrorCode::SysembleBusy);
+        // The same home, spelled another way.
+        let spelled = home.path().join(".");
+        assert_eq!(
+            run_with(&spelled, None, options(false)).unwrap_err().code,
+            ErrorCode::SysembleBusy
+        );
+        // Another home is nobody's business but its own.
+        run_with(other.path(), None, options(false)).expect("gc in another home");
+        drop(running);
+        run_with(home.path(), None, options(false)).expect("gc once the first is done");
     }
 }
