@@ -119,7 +119,7 @@ access:                      # 可选；serial 与 ssh 只能写一种
 | `target.frame` | `sysemble target frame <工位> --out <路径> [--region <x>,<y>,<宽>,<高>] [--scale <1–4>]` | 取当前画面的图片（PNG），可以只取一块、可以整数倍放大（L6）。方法返回图片本身；写到 `--out` 是命令行在调用方一侧做的，运行时的状态不变 | 是 | 否 |
 | `target.serial` | `sysemble target serial <工位> --since <偏移> --tail <行数>` | 串口日志（已去掉终端控制序列） | 是 | 否 |
 | `target.input` | `sysemble target input <工位> --type <文字> \| --key <键名>… [--to keyboard\|serial]` | 注入文字或按键；默认送到模拟键盘，`--to serial` 送到串口（只支持 `--type`） | 否 | 否 |
-| `target.exec` | `sysemble target exec <工位> [--timeout <秒>] -- <命令>` | 经 `access.ssh` 在被测机里执行命令；默认 60 秒；两路输出各截到 64 KiB 并注明。`--` 之后只有一项时，原样交给被测机的 shell（可以写管道与重定向）；有多项时，每一项加引号后用空格连起来再交给 shell（每一项是一个参数）（修订 1） | 否 | 否 |
+| `target.exec` | `sysemble target exec <工位> [--timeout <秒>] -- <命令>` | 经 `access.ssh` 在被测机里执行命令；默认 60 秒；两路输出各截到 64 KiB 并注明。`--` 之后只有一项时，原样交给被测机的 shell（可以写管道与重定向）；有多项时，每一项加引号后用空格连起来再交给 shell（每一项是一个参数）（修订 1）。被测机里的命令被信号结束时，报的退出码是 255，与命令自己返回 255 分不开（修订 7） | 否 | 否 |
 | `target.copy` | `sysemble target copy <工位> --to <被测机里的绝对路径> --src <工位 /work 下的路径>`；`… --from <被测机里的绝对路径> --dst <工位 /work 下的路径>` | 经 `access.ssh` 送进或取出一个文件；不超过 64 MiB；默认 60 秒 | 否 | 否 |
 | `target.checkpoint` / `target.restore` | `sysemble target checkpoint <工位>`；`sysemble target restore <工位> <保存点>` | 被测机覆盖层的保存点，编号 `t1`、`t2`…；只在 `stopped` 时可用；随 `target.down`（不带 `--keep`）一起清掉 | 否 | 否 |
 | `target.diff` | `sysemble target diff <工位> --from <保存点> [--to <保存点>]` | 从 `--from` 到 `--to` 的差异；不给 `--to` 时是到覆盖层当前内容。只在 `stopped` 时可用。复用 K9 的比较程序；认不出的分区或文件系统记进 `skipped` | 否 | 是 |
@@ -159,6 +159,7 @@ access:                      # 可选；serial 与 ssh 只能写一种
 | 超过时限 | `wait` `exec` `copy` | `TIMEOUT` |
 | 做到一半被测机退出 | `wait` `exec` `copy` | `TARGET_EXITED` |
 | 文件不存在或读不了；超过 64 MiB | `copy` | `NOT_FOUND`；`INVALID_ARGUMENT` |
+| 送进去时被测机里写不成（目录不存在、没有权限、盘满）；取出来时工位里 `dst` 的目录不存在（修订 7） | `copy` | `NOT_FOUND`，消息写明是哪一头的哪个路径 |
 | 编号不存在 | `evidence.get` `evidence.verify <编号>` | `NOT_FOUND` |
 | 摘要不一致，或链上登记了而目录不在 | `evidence.verify` | `INTEGRITY`，列出不一致的编号 |
 | 工位不存在 | `env.tree` | `NOT_FOUND`；已归档的工位照常回答 |
@@ -261,9 +262,9 @@ steps:
 repeat: 1
 ```
 
-**开始之前先查引用的文件。** `check.run` 与 `verify.run` 都在开始前确认定义引用的每个文件存在且可读（主盘镜像、`disks` 里的现成镜像、私钥、每个 `copy` 的 `src`）；有一个不在就返回 `SYSEMBLE_NOT_FOUND`、指出是哪个，不开始执行，也没有证据。所以“要送进去的文件不存在”不会成为某一步的结果；开始之后它才消失的，那一步按“其余任何错误”算。同一次检查里也看每个 `copy` 的 `src` 的大小：超过 64 MiB 返回 `SYSEMBLE_INVALID_ARGUMENT`，同样不开始（修订 1：这一条原来写在下一段“解析时”里，但大小要看到文件才知道）。
+**开始之前先查引用的文件。** `check.run` 与 `verify.run` 都在开始前确认定义引用的每个文件存在且可读（主盘镜像、`disks` 里的现成镜像、私钥、每个 `copy` 的 `src`——它还必须是普通文件，不是就按 `SYSEMBLE_INVALID_ARGUMENT` 拒绝，修订 7）；有一个不在就返回 `SYSEMBLE_NOT_FOUND`、指出是哪个，不开始执行，也没有证据。所以“要送进去的文件不存在”不会成为某一步的结果；开始之后它才消失的，那一步按“其余任何错误”算。同一次检查里也看每个 `copy` 的 `src` 的大小：超过 64 MiB 返回 `SYSEMBLE_INVALID_ARGUMENT`，同样不开始（修订 1：这一条原来写在下一段“解析时”里，但大小要看到文件才知道）。
 
-**解析时就拒绝的**（`SYSEMBLE_INVALID_ARGUMENT`，不开始执行，也没有证据）：不认识的步骤或断言；缺参数；`repeat` 不是 1 到 100 的整数；`display: false` 而定义里有画面类的步骤（`wait`/`assert` 的 `text`、送到键盘的 `input`）；送到串口的 `input` 用了 `key`；第一步不是 `boot`，或者一步都没有；不合 L4 路径规定的路径；不认识的键名。修订 1 写明的几条：各步骤的 `timeout` 是 1 到 3600 秒，`after_s` 是 0 到 3600；`fault` 的 `timeout` 只能与 `when_serial` 同用；`assert` 的 `expect_exit`、`expect_stdout`、`expect_stdout_contains`、`timeout` 只能与 `exec` 同用；`input` 的 `key` 可以写一个键名或一组。
+**解析时就拒绝的**（`SYSEMBLE_INVALID_ARGUMENT`，不开始执行，也没有证据）：不认识的步骤或断言；缺参数；`repeat` 不是 1 到 100 的整数；`display: false` 而定义里有画面类的步骤（`wait`/`assert` 的 `text`、送到键盘的 `input`）；送到串口的 `input` 用了 `key`；第一步不是 `boot`，或者一步都没有；不合 L4 路径规定的路径；不认识的键名；`assert exec` 的命令拼出来超过 65536 字节（修订 7）。修订 1 写明的几条：各步骤的 `timeout` 是 1 到 3600 秒，`after_s` 是 0 到 3600；`fault` 的 `timeout` 只能与 `when_serial` 同用；`assert` 的 `expect_exit`、`expect_stdout`、`expect_stdout_contains`、`timeout` 只能与 `exec` 同用；`input` 的 `key` 可以写一个键名或一组。
 
 **步骤**只有六种。结果只有三种：`pass` 通过、`fail` 不通过、`inconclusive` 没有结论（必须带 `reason`）。
 
@@ -272,7 +273,7 @@ repeat: 1
 | `boot` | — | 被测机在运行：没在运行就启动它，模拟器的管理接口在 20 秒内应答；已经在运行则什么也不做。**不等任何启动阶段**，等阶段用 `wait` | 不会 | 模拟器起不来：`target_exited` |
 | `wait` | `serial` / `text` / `stage` 之一；`timeout`（默认：阶段取 `boot_timeout_s`，文字 60 秒） | 被测机在运行，且条件成立，来自哪一级来源都算。**只用于同步，不是断言** | 超时 | 这一步开始时被测机没在运行，或等的时候它退出：`target_exited` |
 | `input` | `type` 或 `key`；`to`（`keyboard` 默认，或 `serial`） | 已发出 | 不会 | 被测机没在运行：`target_exited` |
-| `copy` | `{to, src}` 或 `{from, dst}`（含义同 `target.copy`）；`timeout` 默认 60 秒 | 传完 | 被测机里的文件不存在或读不了；超时 | 没有 `access` 或通道是串口、登录不上：`no_access`；被测机没在运行或传的时候退出：`target_exited`；取出的文件超过 64 MiB：`tool_error` |
+| `copy` | `{to, src}` 或 `{from, dst}`（含义同 `target.copy`）；`timeout` 默认 60 秒 | 传完 | 被测机里的文件不存在或读不了；送进去时被测机里写不成（修订 7）；超时 | 没有 `access` 或通道是串口、登录不上：`no_access`；被测机没在运行或传的时候退出：`target_exited`；取出的文件超过 64 MiB：`tool_error` |
 | `fault` | `power_cut: {after_s}` 或 `{when_serial, timeout}`（L11） | 模拟器的进程已确认不在 | `when_serial` 等到超时也没出现 | 这一步开始时被测机没在运行，或触发之前它自己退出了：`target_exited` |
 | `assert` | 见下表 | 见下表 | 见下表 | 见下表 |
 
@@ -638,3 +639,16 @@ steps/              每一步的输出片段（命令的标准输出与标准错
 | 4 | L9“断言的种类”里 `stage` 一行的 `pass` | 最近一次启动已到达该阶段——至少到了那里，更后面的阶段到了也算——且该阶段或更后面的某个阶段有 `serial` 或 `textbuf` 上的规则命中作依据。`inconclusive` 一格相应是：到达了，但该阶段及其后各阶段的命中全部来自 `ocr` | 原文没有说依据必须是这个阶段自己的命中。精确地看到了登录提示，内核阶段当然过了；要求内核自己那一行也在，等于把“跳过的中间阶段不算失败”在断言里又收了回去 |
 
 没有改的：L7 其余各条；验收的 14 条。0010 里另外几处是原文没有写到的细节，不是修订：等一个阶段以“至少到了那里”为成立（“跳过的中间阶段不算失败”的直接后果）；阶段的记录多出命中的规则与那一行；阶段的时刻是宿主注意到的时刻；`status` 不为阶段做文字识别；被测系统自己重启（模拟器没有退出）时阶段不回退，`wait stage`、`assert stage`、`assert serial` 在那之后沿用重启之前的记录。
+
+### 修订 7（2026-12-04，已生效）
+
+起因：进出被测机这一包的设计（0011）。独立评审两轮（`docs/acceptance/A-m2-7-design.md`）：第一轮指出设计里有几种结局契约没有写、不能由设计自己定，于是有了前三行；第二轮三行都是“可以生效”，并要求把第 4 行补进 L9。L5、L9 正文里相应的地方都已改成下面的写法并标了“修订 7”。
+
+| # | 改了哪一条 | 改成什么 | 为什么 |
+|---|---|---|---|
+| 1 | L5 的失败表 | 加一行：送进去时被测机里写不成（目录不存在、没有权限、盘满），或取出来时工位里 `dst` 的目录不存在 → `copy` 返回 `SYSEMBLE_NOT_FOUND`，消息写明是哪一头的哪个路径 | 原表只有“文件不存在或读不了”，没有写不成。两者是同一类事——那个路径用不了——用同一个错误码，靠消息分 |
+| 2 | L9“步骤”表里 `copy` 的 `fail` 一格 | 加上“送进去时被测机里写不成” | 写不成是被测系统的状态造成的（目录没建、盘满了），是检验要抓的，不是工具自己的错误；不写的话它会落进 `tool_error`，变成“没有结论” |
+| 3 | L5 方法表里 `target.exec` 一行 | 加一句：被测机里的命令被信号结束时，报的退出码是 255，与命令自己返回 255 分不开 | 登录用的程序对这两种情况给出同一个退出码（真实工位里确认过），工具没有别的来源可以分 |
+| 4 | L9“开始之前先查引用的文件”与“解析时就拒绝的” | 前者：`copy` 的 `src` 还必须是普通文件，不是就返回 `SYSEMBLE_INVALID_ARGUMENT`、不开始。后者加一项：`assert exec` 的命令（多项时加引号连起来之后）超过 65536 字节 | 这两种情形在执行到那一步时才发现的话，检验已经跑了一半；它们都是看定义与文件就能知道的 |
+
+没有改的：L4；L5 其余各行；L9 的 `assert exec`、`assert file_sha256` 与 `reason` 的取值表。取出来时工位里 `dst` 的目录不存在，在检验里不是 `fail`，是“没有结论”、`tool_error`（那是检验定义或工位的事，不是被测系统的事）——这一句是 L9 `reason` 表里 `tool_error` 原有含义的应用，不是修订。
