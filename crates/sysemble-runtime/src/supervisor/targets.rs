@@ -248,14 +248,40 @@ impl Supervisor {
         self.config.home.join("targets")
     }
 
-    /// Drop what the host knows about the target of `name`. Called whenever
-    /// the workspace's machine goes away or its disk is replaced: the target
-    /// ran inside it and is gone with it. A state directory the disk may
-    /// still carry is cleared by the driver the next time one is created.
+    /// Drop what the host knows about the targets and networks of `name`.
+    /// Called when the workspace's disk is replaced or the workspace goes
+    /// away (restore, reset, removal, archiving) and when the runtime
+    /// recovers: what the targets ran on is not there any more, or may not
+    /// be the disk they were made on. A state directory the disk may still
+    /// carry is cleared by the driver the next time one is created.
     pub(crate) fn forget_target(&self, name: &str) {
         let _ = TargetStore::new(&self.targets_root(), name).remove();
-        // The machine is going away or coming back: the tool has to be
-        // looked at again before it is next used.
+        self.machine_gone(name);
+    }
+
+    /// The workspace's machine stopped, its disk kept (contract N5, N14
+    /// item 15): every target in it is stopped and stays, with its record,
+    /// its definition and the networks of the workspace, to be started
+    /// again with `target.up` once the workspace is up. The state
+    /// directories are on that disk; the bridges and taps went with the
+    /// machine and are made again before a target that needs them starts.
+    pub(crate) fn stop_targets(&self, name: &str) {
+        if let Ok(roster) = Roster::open(&self.targets_root(), name) {
+            for (target, record) in roster.records().unwrap_or_default() {
+                let Some(mut record) = record else { continue };
+                if record.state != sysemble_api::TargetState::Stopped {
+                    record.state = sysemble_api::TargetState::Stopped;
+                    let _ = roster.store(&target).save(&record);
+                }
+            }
+        }
+        self.machine_gone(name);
+    }
+
+    /// The machine is going away or coming back: the tool has to be looked
+    /// at again before it is next used, and what was read from the targets
+    /// in it no longer holds.
+    fn machine_gone(&self, name: &str) {
         self.target_tool_ready
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

@@ -576,3 +576,166 @@ fn fault_clock_to_on_a_stopped_target_sets_the_offset_to_that_time() {
     let answered = moved["result"]["clock_offset_ms"].as_i64().unwrap();
     assert!((answered - offset).abs() <= 1000, "{moved} {status}");
 }
+
+#[test]
+fn targets_and_networks_stay_across_a_restart_of_the_workspace() {
+    // Contract N5 ("工位重启后被测机也都停了", rebuilt from the
+    // registration) and N14 item 15.
+    let (fixture, driver, client, _runtime) = setup("m3m-restart");
+    // Registered with the workspace on it. Written directly: `net.create
+    // --attach` reads the workspace's routes with a command this host may
+    // not have, and how it does that is not what is tested here.
+    let dir = fixture.home.path().join("targets/dev");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("networks.json"),
+        serde_json::to_vec(&json!({
+            "version": 1,
+            "networks": [{"name":"lan","subnet":"10.80.0.0/24","id":1,"attach":true,"made_by":"agent"}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(fixture.repo.join("t.yaml"), definition(512, &["lan"])).unwrap();
+    for name in ["server", "client"] {
+        let started = up(&client, name, "t.yaml");
+        assert!(started.get("error").is_none(), "{name}: {started}");
+    }
+    let down = client.call("env.down", json!({"env":"dev"}));
+    assert!(down.get("error").is_none(), "{down}");
+
+    // While the workspace is stopped: both targets listed as stopped, the
+    // network still registered.
+    let listed = client.call("target.list", json!({"env":"dev"}));
+    let states: Vec<(String, String)> = listed["result"]["targets"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{listed}"))
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap().to_string(),
+                t["state"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        vec![
+            ("client".to_string(), "stopped".to_string()),
+            ("server".to_string(), "stopped".to_string())
+        ],
+        "{listed}"
+    );
+    let nets = client.call("net.list", json!({"env":"dev"}));
+    assert_eq!(nets["result"]["networks"][0]["net"], "lan", "{nets}");
+    assert_eq!(
+        nets["result"]["networks"][0]["workspace_address"], "10.80.0.254",
+        "{nets}"
+    );
+
+    // The machine came back without its bridges, taps and emulators (the
+    // stand-in is told so).
+    driver.lose_networks();
+    for name in ["server", "client"] {
+        driver.sibling(name).lose_the_emulator();
+    }
+    let waited = client.up("dev", &fixture.repo, json!({"memory_mb": 4096}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    let nets = client.call("net.list", json!({"env":"dev"}));
+    assert_eq!(
+        nets["result"]["networks"].as_array().map(Vec::len),
+        Some(1),
+        "{nets}"
+    );
+    for name in ["server", "client"] {
+        let status = client.call("target.status", json!({"env":"dev","name":name}));
+        assert_eq!(status["result"]["state"], "stopped", "{name}: {status}");
+        let again = client.call("target.up", json!({"env":"dev","name":name}));
+        assert!(again.get("error").is_none(), "{name}: {again}");
+        assert_eq!(
+            client.call("target.status", json!({"env":"dev","name":name}))["result"]["state"],
+            "running",
+            "{name}"
+        );
+    }
+    // Made again as registered, the workspace's address included.
+    assert_eq!(
+        driver.networks().get(&1),
+        Some(&("10.80.0.0/24".to_string(), true)),
+        "{:?}",
+        driver.net_calls()
+    );
+}
+
+#[test]
+fn removing_restoring_or_resetting_still_forgets_targets_and_networks() {
+    let (fixture, _driver, client, _runtime) = setup("m3m-forget");
+    let made = client.call(
+        "net.create",
+        json!({"env":"dev","net":"lan","subnet":"10.80.0.0/24"}),
+    );
+    assert!(made.get("error").is_none(), "{made}");
+    fs::write(fixture.repo.join("t.yaml"), definition(512, &["lan"])).unwrap();
+    let checkpoint = client.call("env.checkpoint", json!({"env":"dev"}));
+    let id = checkpoint["result"]["checkpoint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let dir = fixture.home.path().join("targets/dev");
+
+    // Restored while stopped: the disk is another one, so nothing stays.
+    assert!(up(&client, "server", "t.yaml").get("error").is_none());
+    client.call("env.down", json!({"env":"dev"}));
+    assert!(dir.join("server/target.json").is_file());
+    let restored = client.call("env.restore", json!({"env":"dev","checkpoint":id}));
+    assert!(restored.get("error").is_none(), "{restored}");
+    assert!(!dir.exists(), "after env.restore of a stopped workspace");
+
+    // Reset while stopped: the same.
+    let waited = client.up("dev", &fixture.repo, json!({"memory_mb": 4096}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    let made = client.call(
+        "net.create",
+        json!({"env":"dev","net":"lan","subnet":"10.80.0.0/24"}),
+    );
+    assert!(made.get("error").is_none(), "{made}");
+    assert!(up(&client, "server", "t.yaml").get("error").is_none());
+    client.call("env.down", json!({"env":"dev"}));
+    let reset = client.call("env.reset", json!({"env":"dev"}));
+    assert!(reset.get("error").is_none(), "{reset}");
+    assert!(!dir.exists(), "after env.reset of a stopped workspace");
+
+    // Removed: the same.
+    let waited = client.up("dev", &fixture.repo, json!({"memory_mb": 4096}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    let made = client.call(
+        "net.create",
+        json!({"env":"dev","net":"lan","subnet":"10.80.0.0/24"}),
+    );
+    assert!(made.get("error").is_none(), "{made}");
+    let started = up(&client, "server", "t.yaml");
+    assert!(started.get("error").is_none(), "{started}");
+    client.call("env.down", json!({"env":"dev"}));
+    let removed = client.call("env.rm", json!({"env":"dev"}));
+    assert!(removed.get("error").is_none(), "{removed}");
+    assert!(!dir.exists(), "after env.rm");
+}
+
+#[test]
+fn finishing_a_session_keeps_the_targets_of_the_workspaces_it_stops() {
+    let (fixture, _driver, client, _runtime) = setup("m3m-finish");
+    fs::write(fixture.repo.join("t.yaml"), definition(512, &[])).unwrap();
+    assert!(up(&client, "server", "t.yaml").get("error").is_none());
+    let finished = client.call("env.finish", json!({}));
+    assert_eq!(
+        finished["result"]["outcomes"][0]["action"], "stopped",
+        "{finished}"
+    );
+    let record = fixture.home.path().join("targets/dev/server/target.json");
+    assert!(record.is_file(), "env.finish forgot the target");
+    let listed = client.call("target.list", json!({"env":"dev"}));
+    assert_eq!(
+        listed["result"]["targets"][0]["state"], "stopped",
+        "{listed}"
+    );
+}

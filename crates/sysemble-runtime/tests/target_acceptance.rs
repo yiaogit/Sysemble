@@ -197,25 +197,44 @@ fn the_workspace_is_checked_before_the_target() {
 }
 
 #[test]
-fn stopping_the_workspace_takes_its_target_with_it() {
+fn stopping_the_workspace_stops_its_target_and_keeps_it() {
+    // M3 contract N5 and N14 item 15: the target stops with the machine it
+    // runs in and is started again, without its definition, once the
+    // workspace is back. (In M2 the host forgot it; design 0008 §8.6.)
     let (bench, client) = Bench::with_workspace("tg-stop");
     ok(&up_new(&client));
     assert!(bench.target_dir().join("target.json").is_file());
     ok(&client.call("env.down", json!({"env": "dev"})));
-    assert!(!bench.target_dir().exists(), "the host forgets the target");
+    assert!(
+        bench.target_dir().join("target.json").is_file(),
+        "the host keeps the target"
+    );
+    // While the workspace is stopped the list answers from the record.
+    let listed = ok(&client.call("target.list", json!({"env": "dev"}))).clone();
+    assert_eq!(
+        listed["targets"],
+        json!([{"name": "main", "state": "stopped", "memory_mb": 256, "networks": [], "made_by": "agent"}]),
+        "{listed}"
+    );
+    // The stand-in driver does not know its machine stopped: told here.
+    bench.driver.lose_the_emulator();
     let waited = client.up("dev", &bench.fixture.repo, json!({}));
     assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
     assert_eq!(
-        error_code(&client.call("target.status", json!({"env": "dev"}))),
-        "SYSEMBLE_NOT_FOUND"
+        ok(&client.call("target.status", json!({"env": "dev"})))["state"],
+        "stopped"
     );
+    let calls_before = bench.driver.calls().len();
+    ok(&client.call("target.up", json!({"env": "dev"})));
     assert_eq!(
-        error_code(&client.call("target.up", json!({"env": "dev"}))),
-        "SYSEMBLE_NOT_FOUND"
+        bench.driver.calls()[calls_before..]
+            .iter()
+            .filter(|call| *call == "resume")
+            .count(),
+        1,
+        "{:?}",
+        bench.driver.calls()
     );
-    // A new one can be created; what the old one left in the driver is not
-    // mistaken for it.
-    ok(&up_new(&client));
     assert_eq!(
         ok(&client.call("target.status", json!({"env": "dev"})))["state"],
         "running"

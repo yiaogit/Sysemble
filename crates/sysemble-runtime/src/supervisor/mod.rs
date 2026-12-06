@@ -932,6 +932,8 @@ impl Supervisor {
         let name = self.resolve_existing(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.rm")?;
         self.stop_workspace(&name)?;
+        // Removed or archived: no disk is left for a target to run on.
+        self.forget_target(&name);
         // A verdict of this workspace that is under way may have taken a
         // save point no registered evidence names yet. Asked first, and
         // only then the evidence: a verdict that is no longer under way has
@@ -1260,8 +1262,9 @@ impl Supervisor {
     }
 
     fn stop_workspace(&self, name: &str) -> Result<(), ApiError> {
-        // Whatever target ran inside goes with the machine it ran in.
-        self.forget_target(name);
+        // Whatever target ran inside stops with the machine it ran in and
+        // stays (contract N5); what replaces or removes the disk forgets it.
+        self.stop_targets(name);
         // An archived workspace has nothing running, and its record must
         // keep saying `archived`.
         if self
@@ -3086,6 +3089,9 @@ impl Supervisor {
                 "cannot replace vm-disk.img: {error}; the original disk is unchanged"
             )));
         }
+        // Another disk: the targets were made on the one replaced (an older
+        // copy of a state directory may even have come back with it).
+        self.forget_target(&name);
         record.head = Some(params.checkpoint.clone());
         record.host_public_key = None;
         if was_ready {
@@ -3202,6 +3208,8 @@ impl Supervisor {
                 "cannot replace vm-disk.img: {error}"
             )));
         }
+        // A fresh disk: nothing the targets ran on is left.
+        self.forget_target(&name);
         record.head = None;
         record.host_public_key = None;
         record.state = "stopped".to_string();
@@ -3247,7 +3255,9 @@ impl Supervisor {
         let names: Vec<String> = self.records().keys().cloned().collect();
         for name in names {
             // No workspace is left running by a recovery, so no target is
-            // either.
+            // either. Unlike a stop, the records go: whether the disk was
+            // being replaced when the runtime went away cannot be told
+            // (design 0008 §8.6).
             self.forget_target(&name);
             let paths = self.paths(&name);
             let mut record = match self.records().get(&name).cloned() {
