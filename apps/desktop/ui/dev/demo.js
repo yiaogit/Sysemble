@@ -159,8 +159,81 @@
     },
   };
 
+  // Trees for the Progress view, shaped like `TreesView` in dashboard.rs.
+  function treeNode(id, parent, minutes, extra) {
+    const [workspace, checkpoint] = id.split(":");
+    return {
+      id,
+      workspace,
+      checkpoint,
+      parent,
+      kind: "manual",
+      stage: null,
+      label: null,
+      created_at: ago(minutes),
+      repo_commit: "4d2760d1c0ffee00000000000000000000000000",
+      repo_dirty: false,
+      evidence: [],
+      current_of: [],
+      ...(extra || {}),
+    };
+  }
+
+  function trees(name) {
+    if (name === "empty" || name === "setup" || name === "starting") return { trees: [], left_out: 0, errors: [] };
+    const milestone = (stage) => ({ kind: "milestone", stage });
+    const auto = (verdicts) => ({ kind: "auto", label: "before a verdict", evidence: verdicts });
+    // dev: a long line with milestones and verdicts; exp parted from the
+    // kernel milestone, failed once, and is where it stopped.
+    const dev = [
+      treeNode("dev:c1", null, 600, milestone("base-ready")),
+      treeNode("dev:c2", "dev:c1", 560, { label: "toolchain unpacked" }),
+      treeNode("dev:c3", "dev:c2", 500, milestone("kernel-built")),
+      treeNode("dev:c4", "dev:c3", 420),
+      treeNode("dev:c5", "dev:c4", 400, auto([{ id: "e1", verdict: "fail" }])),
+      treeNode("dev:c6", "dev:c5", 330, { repo_dirty: true, label: "fixed the initramfs hook" }),
+      treeNode("dev:c7", "dev:c6", 300, auto([{ id: "e3", verdict: "inconclusive" }, { id: "e4", verdict: "pass" }])),
+      treeNode("dev:c8", "dev:c7", 240, milestone("boots-to-login")),
+      treeNode("dev:c9", "dev:c8", 90, { repo_dirty: true }),
+      treeNode("dev:c10", "dev:c9", 12, { ...auto([{ id: "e6", verdict: "pass" }]), current_of: ["dev"] }),
+      treeNode("exp:c1", "dev:c3", 380, { label: "try the 6.12 config" }),
+      treeNode("exp:c2", "exp:c1", 350, { ...auto([{ id: "e2", verdict: "fail" }]), current_of: ["exp"] }),
+    ];
+    const first = {
+      env: "dev",
+      nodes: dev.slice().sort((a, b) => a.created_at.localeCompare(b.created_at)),
+      workspaces: [
+        { name: "dev", state: "ready", origin: null, position: "dev:c10" },
+        { name: "exp", state: "stopped", origin: "dev:c3", position: "exp:c2" },
+      ],
+    };
+    const old = {
+      env: "probe",
+      nodes: [
+        treeNode("probe:c1", null, 3000, { ...auto([{ id: "e0", verdict: "pass" }]), current_of: ["probe"] }),
+      ],
+      workspaces: [{ name: "probe", state: "archived", origin: null, position: "probe:c1" }],
+    };
+    const all = [first, old];
+    if (name === "many") {
+      for (let n = 1; n <= 4; n += 1) {
+        all.push({
+          env: `run-${n}`,
+          nodes: [treeNode(`run-${n}:c1`, null, 4000 + n * 60, auto([{ id: `e${10 + n}`, verdict: n === 2 ? "fail" : "pass" }]))],
+          workspaces: [{ name: `run-${n}`, state: "archived", origin: null, position: `run-${n}:c1` }],
+        });
+      }
+      return { trees: all, left_out: 3, errors: [] };
+    }
+    if (name === "trouble") {
+      return { trees: all, left_out: 0, errors: [{ method: "env.tree", code: "SYSEMBLE_INTERNAL", message: "cannot read checkpoints", retryable: false, next: null }] };
+    }
+    return { trees: all, left_out: 0, errors: [] };
+  }
+
   function connect(name) {
     const snap = (scenarios[name] || scenarios.busy)();
+    const forest = trees(name);
     let reads = 0;
     const find = (env) => snap.stations.find((view) => view.list.name === env);
     return async (command, args) => {
@@ -172,6 +245,7 @@
         if (name === "down") throw { code: "SYSEMBLE_INTERNAL", message: "snapshot task failed" };
         return JSON.parse(JSON.stringify(snap));
       }
+      if (command === "tree_snapshot") return JSON.parse(JSON.stringify(forest));
       if (command === "station_action") {
         const view = find(args.env);
         if (!view) return { ok: false, data: null, error: { method: "env.status", code: "SYSEMBLE_NOT_FOUND", message: "no such workspace", retryable: false, next: null } };

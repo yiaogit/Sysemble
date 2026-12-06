@@ -1,7 +1,8 @@
-// The main window: To do, Workspaces, History, Settings & health.
+// The main window: To do, Workspaces, Progress, History, Settings & health.
 //
 // Everything shown here is derived from one `runtime_snapshot` call, polled
-// every 1.5 s. The order of the views is the order of the questions a person
+// every 1.5 s; the Progress view adds a `tree_snapshot` call, made only while
+// that view is open. The order of the views is the order of the questions a person
 // has: what needs me, how are things now, what happened. Identifiers, paths
 // and error codes stay behind "Details"; states are sentences.
 //
@@ -29,7 +30,9 @@
   const LOG_PAGE = 20;
   const STOP_CONFIRM_MS = 4000;
   const DAY_MS = 86400000;
-  const VIEWS = ["inbox", "stations", "log", "settings", "builder"];
+  const TREE_FIRST = 3; // trees shown before "show more"
+  const TREE_VERDICTS = 5; // verdict lines in a checkpoint's detail
+  const VIEWS = ["inbox", "stations", "tree", "log", "settings", "builder"];
   const ACTIVE_JOB = new Set(["queued", "running"]);
   const LINK_OK = new Set(["created", "updated", "unchanged"]);
   const SKILL_OK = new Set(["installed", "updated", "unchanged", "missing_parent"]);
@@ -39,6 +42,9 @@
   const ui = {
     view: "inbox",
     selected: null,
+    treeNode: null, // id of the checkpoint whose detail is shown
+    treeFull: new Set(), // trees drawn whole, by the workspace they were asked by
+    treeAll: false,
     logFilter: "all",
     logShown: LOG_FIRST,
     inboxAll: false,
@@ -49,6 +55,7 @@
     dismissed: loadDismissed(),
   };
   let snapshot = null;
+  let trees = null; // the last `tree_snapshot`; null until the Progress view was opened
   let lastSignature = "";
   let polling = false;
   let stale = false; // the last snapshot read failed
@@ -743,6 +750,279 @@
     );
   }
 
+  /* ------------------------------------------------------------- progress */
+
+  // Geometry of the rails, in CSS pixels. One row is one checkpoint: two
+  // lines of text beside a dot on its rail.
+  const RAIL_GAP = 22;
+  const RAIL_PAD = 16;
+  const ROW_H = 56;
+  const GAP_H = 30;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function svg(tag, attrs) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+    return node;
+  }
+
+  const railX = (rail) => RAIL_PAD + rail * RAIL_GAP;
+
+  function railsOf(row, width, height) {
+    const mid = height / 2;
+    const x = railX(row.rail);
+    const pic = svg("svg", {
+      class: "rails",
+      width: RAIL_PAD * 2 + Math.max(0, width - 1) * RAIL_GAP,
+      height,
+      "aria-hidden": "true",
+    });
+    for (const rail of row.through) pic.append(svg("path", { class: "rail", d: `M${railX(rail)} 0V${height}` }));
+    if (row.type === "gap") {
+      pic.append(svg("path", { class: "rail dashed", d: `M${x} 0V${row.tail ? height - 6 : height}` }));
+      return pic;
+    }
+    if (row.up) pic.append(svg("path", { class: "rail", d: `M${x} 0V${mid}` }));
+    if (row.down) pic.append(svg("path", { class: "rail", d: `M${x} ${mid}V${height}` }));
+    for (const rail of row.joins) {
+      const from = railX(rail);
+      pic.append(svg("path", { class: "rail", d: `M${from} 0C${from} ${mid * 0.8} ${from} ${mid} ${x + 8} ${mid}` }));
+    }
+    const here = list(row.node.current_of).length > 0;
+    if (here) pic.append(svg("circle", { class: "halo", cx: x, cy: mid, r: 10.5 }));
+    const kind = row.node.kind;
+    pic.append(svg("circle", { class: `dot ${kind}`, cx: x, cy: mid, r: kind === "milestone" ? 6 : kind === "auto" ? 3 : 4.5 }));
+    return pic;
+  }
+
+  function nodeTitle(node) {
+    if (node.kind === "milestone" && node.stage) return node.stage;
+    if (node.kind === "manual" && node.label) return node.label;
+    return t(`tree.kind.${node.kind === "auto" ? "auto" : node.kind === "milestone" ? "milestone" : "manual"}`);
+  }
+
+  const VERDICT_ICON = { pass: "ok", fail: "err", inconclusive: "warn" };
+
+  function verdictMark(verdict) {
+    const level = VERDICT_ICON[verdict];
+    if (!level) return null;
+    return h("span", { class: `verdict ${level}` }, icon(level), h("span", { text: t(`tree.verdict.${verdict}`) }));
+  }
+
+  function hereMark(node) {
+    const names = list(node.current_of);
+    if (names.length === 0) return null;
+    // No count on the page (0007 §6): the other names are there on hover.
+    const text = names.length === 1 ? t("tree.here", { name: names[0] }) : t("tree.here.many", { name: names[0] });
+    return h("span", { class: "here", text, title: names.join(t("list.sep")) });
+  }
+
+  function treeNames(tree) {
+    const owners = new Set(list(tree.nodes).map((node) => node.workspace));
+    const names = list(tree.workspaces)
+      .filter((workspace) => owners.has(workspace.name) || workspace.state !== "archived")
+      .map((workspace) => workspace.name);
+    return names.length > 0 ? names : [...owners];
+  }
+
+  // At most three names on the page, no count (0007 §6); all of them on hover.
+  function treeTitle(tree) {
+    const all = treeNames(tree);
+    const shown = all.slice(0, 3).join(t("list.sep"));
+    return h("h2", { text: all.length > 3 ? t("tree.names.more", { names: shown }) : shown, title: all.join(t("list.sep")) });
+  }
+
+  function nodeDetail(tree, node, now) {
+    const kind = node.kind === "milestone" || node.kind === "auto" ? node.kind : "manual";
+    const when = I.relative(node.created_at, now);
+    const children = [
+      h(
+        "div",
+        null,
+        h("h2", { text: nodeTitle(node) }),
+        h("div", { class: "muted", text: t(`tree.of.${kind}`, { name: node.workspace, when }) }),
+      ),
+    ];
+    const marks = [hereMark(node)].filter(Boolean);
+    if (marks.length > 0) children.push(h("div", { class: "marks" }, ...marks));
+
+    const verdicts = h("div", null, h("div", { class: "section-label", text: t("tree.verdicts") }));
+    const evidence = list(node.evidence);
+    if (evidence.length === 0) verdicts.append(h("div", { class: "output", text: t("tree.verdicts.none") }));
+    else {
+      // Newest first. No numbers here (0007 §6): the evidence IDs are under Details.
+      const shown = evidence.slice().reverse().slice(0, TREE_VERDICTS);
+      for (const item of shown) {
+        const level = VERDICT_ICON[item.verdict] || "warn";
+        const word = I.has(`tree.verdict.${item.verdict}`) ? t(`tree.verdict.${item.verdict}`) : String(item.verdict);
+        verdicts.append(h("div", { class: "line-row" }, icon(level, level), h("span", { class: "text", text: word })));
+      }
+      if (evidence.length > shown.length) {
+        verdicts.append(h("div", { class: "muted small", text: t("tree.verdicts.rest") }));
+      }
+    }
+    children.push(verdicts);
+
+    const repo = h("div", null, h("div", { class: "section-label", text: t("tree.repo") }));
+    if (node.repo_dirty === true) repo.append(h("p", { text: t("tree.repo.dirty") }));
+    else if (node.repo_dirty === false) repo.append(h("p", { text: t("tree.repo.clean") }));
+    repo.append(h("p", { class: "muted small", text: t("tree.repo.note") }));
+    children.push(repo);
+
+    const copy = h("button", { class: "button small", type: "button", text: t("tree.copy.id") });
+    copy.addEventListener("click", () => {
+      const done = () => showToast("ok", t("tree.copied", { id: node.id }));
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(node.id).then(done, () => {});
+    });
+    const created = new Date(node.created_at);
+    children.push(
+      details(
+        `tree:${node.id}`,
+        h("summary", { text: t("station.details") }),
+        facts([
+          [t("tree.detail.id"), node.id],
+          [t("tree.detail.kind"), t(`tree.kind.${kind}`)],
+          [t("tree.detail.stage"), node.stage],
+          [t("tree.detail.label"), node.label],
+          [t("tree.detail.created"), Number.isNaN(created.getTime()) ? "" : created.toLocaleString(I.lang() === "zh" ? "zh-CN" : "en-GB")],
+          [t("tree.detail.parent"), node.parent],
+          [t("tree.detail.commit"), node.repo_commit],
+          [t("tree.detail.evidence"), evidence.map((item) => item.id).join(t("list.sep"))],
+        ]),
+        h("div", { class: "row" }, copy),
+      ),
+    );
+    return h("div", { class: "card station-detail tree-detail" }, ...children);
+  }
+
+  function treeCard(tree, now) {
+    const full = ui.treeFull.has(tree.env);
+    const layout = logic.treeRows(tree, { all: full });
+    const states = new Map(list(tree.workspaces).map((workspace) => [workspace.name, workspace.state]));
+    const selected = list(tree.nodes).find((node) => node.id === ui.treeNode) || null;
+
+    const rows = layout.rows.map((row) => {
+      if (row.type === "gap") {
+        return h(
+          "div",
+          // How many are left out is there on hover, not on the page (0007 §6).
+          { class: "tree-gap", title: t("tree.gap.title", { n: row.skipped }) },
+          railsOf(row, layout.width, GAP_H),
+          h("span", { class: "muted small", text: t("tree.gap") }),
+        );
+      }
+      const node = row.node;
+      const second = [node.kind === "milestone" ? t("tree.kind.milestone") : null, node.workspace];
+      if (states.get(node.workspace) === "archived") second.push(t("tree.archived"));
+      second.push(I.relative(node.created_at, now));
+      return h(
+        "button",
+        {
+          class: `tree-row ${node.kind}`,
+          type: "button",
+          "aria-current": selected && selected.id === node.id ? "true" : null,
+          onclick: () => {
+            ui.treeNode = node.id;
+            render(true);
+            // The redraw replaced the row that was clicked; keep the keyboard on it.
+            const again = $("view-tree").querySelector('.tree-row[aria-current="true"]');
+            if (again) again.focus();
+          },
+        },
+        railsOf(row, layout.width, ROW_H),
+        h(
+          "span",
+          { class: "grow" },
+          h("span", { class: "first" }, h("span", { class: "name", text: nodeTitle(node) }), verdictMark(logic.nodeVerdict(node)), hereMark(node)),
+          h("span", { class: "line", text: second.filter(Boolean).join(" · ") }),
+        ),
+      );
+    });
+
+    const graph = h("div", { class: "tree-graph" }, ...rows);
+    // Up and down walk the checkpoints of the whole page, tree after tree.
+    graph.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const all = [...$("view-tree").querySelectorAll(".tree-row")];
+      const at = all.indexOf(document.activeElement);
+      const next = all[at + (event.key === "ArrowDown" ? 1 : -1)];
+      if (at < 0 || !next) return;
+      event.preventDefault();
+      next.focus();
+    });
+    if (full || layout.drawn < layout.total) {
+      graph.append(
+        h("button", {
+          class: "show-more",
+          type: "button",
+          text: t(full ? "tree.recent" : "tree.all"),
+          onclick: () => {
+            if (full) ui.treeFull.delete(tree.env);
+            else ui.treeFull.add(tree.env);
+            render(true);
+          },
+        }),
+      );
+    }
+    return h(
+      "section",
+      { class: "tree-block" },
+      h("div", { class: "tree-head" }, treeTitle(tree)),
+      h("div", { class: "split" }, h("div", { class: "card tree-card" }, graph), selected ? nodeDetail(tree, selected, now) : null),
+    );
+  }
+
+  function renderTree(now) {
+    const root = $("view-tree");
+    const head = viewHead(t("tree.title"), t("tree.sub"));
+    if (!trees) {
+      root.replaceChildren(head, h("p", { class: "muted", text: invoke ? t("tree.loading") : "" }));
+      return;
+    }
+    const ordered = logic.treeOrder(trees.trees);
+    const notes = [];
+    if (list(trees.errors).length > 0) notes.push(h("div", { class: "note", role: "status", text: t("tree.errors") }));
+    if (ordered.length === 0) {
+      root.replaceChildren(
+        head,
+        ...notes,
+        h(
+          "div",
+          { class: "card empty-state" },
+          icon("tree", "huge"),
+          h("div", { class: "title", text: t("tree.empty.title") }),
+          h("div", { class: "sub", text: t("tree.empty.sub") }),
+        ),
+      );
+      return;
+    }
+    // Something is always selected, as in Workspaces: by default where the
+    // first tree's workspace is now, or its newest checkpoint.
+    const known = ordered.some((tree) => list(tree.nodes).some((node) => node.id === ui.treeNode));
+    if (!known) {
+      const first = list(ordered[0].nodes);
+      const here = first.filter((node) => list(node.current_of).length > 0).pop();
+      ui.treeNode = (here || first[first.length - 1]).id;
+    }
+    const shown = ui.treeAll ? ordered : ordered.slice(0, TREE_FIRST);
+    const children = [head, ...notes, ...shown.map((tree) => treeCard(tree, now))];
+    if (ordered.length > shown.length) {
+      children.push(
+        h("button", {
+          class: "show-more",
+          type: "button",
+          text: t("tree.more"),
+          onclick: () => {
+            ui.treeAll = true;
+            render(true);
+          },
+        }),
+      );
+    }
+    if (trees.left_out > 0) children.push(h("p", { class: "muted small", text: t("tree.leftout") }));
+    root.replaceChildren(...children);
+  }
+
   function renderLog(snap, now) {
     const root = $("view-log");
     const records = snap ? list(snap.history).slice().reverse() : [];
@@ -1052,12 +1332,14 @@
       lang: I.lang(),
       inboxIds: inbox.map((item) => item.id),
       nowMs: now.getTime(),
+      trees,
     });
     if (!force && signature === lastSignature) return;
     lastSignature = signature;
     renderShell(snapshot, inbox);
     if (ui.view === "inbox") renderInbox(snapshot, inbox);
     else if (ui.view === "stations") renderStations(snapshot, now);
+    else if (ui.view === "tree") renderTree(now);
     else if (ui.view === "log") renderLog(snapshot, now);
     else if (ui.view === "settings") renderSettings(snapshot);
     if (snapshot) renderQuit(snapshot.quit);
@@ -1072,6 +1354,7 @@
     if (view === "builder" && window.SysembleBuilder) window.SysembleBuilder.ensureStarted();
     render(true);
     $("main").scrollTop = 0;
+    if (view === "tree") refresh(); // do not wait for the next tick to read the trees
   }
 
   function openStation(name) {
@@ -1111,7 +1394,9 @@
     const code = error && typeof error === "object" && error.code ? String(error.code) : "";
     const message = typeof error === "string" ? error : (error && error.message) || "";
     const hintKey = `hint.${code}`;
-    const hint = I.has(hintKey) ? t(hintKey) : (error && error.next) || t("hint.default");
+    // The runtime's own "next" hint is written for the command line and for
+    // agents (it names commands); this window words its own.
+    const hint = I.has(hintKey) ? t(hintKey) : t("hint.default");
     showToast("err", title, hint, [code, message].filter(Boolean).join(" · "));
   }
 
@@ -1179,6 +1464,15 @@
     polling = true;
     try {
       snapshot = await invoke("runtime_snapshot");
+      if (ui.view === "tree") {
+        // Its own failure is not the runtime's: keep what was read last and
+        // try again on the next tick.
+        try {
+          trees = await invoke("tree_snapshot");
+        } catch {
+          if (!trees) trees = { trees: [], left_out: 0, errors: [{ method: "tree_snapshot" }] };
+        }
+      }
       if (stale) {
         stale = false;
         render(true);
@@ -1206,6 +1500,7 @@
     const commands = [
       ["inbox", "nav.inbox"],
       ["stations", "nav.stations"],
+      ["tree", "nav.tree"],
       ["log", "nav.log"],
       ["settings", "nav.settings"],
       ["builder", "settings.builder"],

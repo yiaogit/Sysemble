@@ -36,7 +36,8 @@ use self::components::{
     expected_image_ref, image_root, resolve_components, ComponentKind, ComponentStatus, Components,
 };
 use self::dashboard::{
-    build_dashboard, DashboardSnapshot, InProcessCaller, QuitView, RuntimeView, UiError,
+    build_dashboard, build_trees, DashboardSnapshot, InProcessCaller, QuitView, RuntimeView,
+    TreesView, UiError,
 };
 use self::options::HostOptions;
 use self::quit::{QuitAction, QuitMachine, QuitPlan};
@@ -392,6 +393,12 @@ impl DesktopApp {
         snapshot.quit = self.quit_view();
         snapshot.setup = self.setup.view();
         snapshot
+    }
+
+    /// The trees of checkpoints, for the Progress view. Read-only calls as
+    /// `user`; asked for only while that view is open.
+    pub fn trees(&self) -> TreesView {
+        build_trees(self)
     }
 
     pub fn setup_view(&self) -> self::setup::SetupView {

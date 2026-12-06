@@ -6,9 +6,11 @@
 
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
 use sysemble_api::{
-    ApiError, EnvListItem, EnvStatusResult, HistoryQueryResult, HistoryRecord, JobListResult,
-    JobSummary,
+    ApiError, EnvListItem, EnvState, EnvStatusResult, EnvTreeResult, HistoryQueryResult,
+    HistoryRecord, JobListResult, JobSummary,
 };
 
 use super::components::ComponentStatus;
@@ -200,6 +202,91 @@ pub fn build_dashboard<C: InProcessCaller + ?Sized>(
     }
 }
 
+/// How many trees one refresh asks for at most. Archived workspaces are kept
+/// for as long as evidence names their checkpoints, so their number only
+/// grows; the view is refreshed every second or two while it is open and must
+/// not turn that into an unbounded number of calls.
+pub const TREES_MAX: usize = 32;
+
+/// What the Progress view draws: the `env.tree` answers, one per tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TreesView {
+    /// Whole answers, so no field is dropped on the way to the page. No two
+    /// of them hold the same workspace.
+    pub trees: Vec<EnvTreeResult>,
+    /// Workspaces that were not asked about because [`TREES_MAX`] trees had
+    /// already been read. Zero when everything is here.
+    pub left_out: usize,
+    pub errors: Vec<UiError>,
+}
+
+/// Read every tree with read-only calls: `env.list` with archived workspaces
+/// included, then one `env.tree` per workspace that no earlier answer already
+/// covered. Workspaces that are alive are asked first, so they are the last
+/// to be left out.
+pub fn build_trees<C: InProcessCaller + ?Sized>(caller: &C) -> TreesView {
+    let mut view = TreesView {
+        trees: Vec::new(),
+        left_out: 0,
+        errors: Vec::new(),
+    };
+    let listed = match caller.call_in_process("env.list", json!({ "all": true })) {
+        Ok(value) => match serde_json::from_value::<sysemble_api::EnvListResult>(value) {
+            Ok(list) => list.envs,
+            Err(error) => {
+                view.errors.push(UiError::internal(
+                    "env.list",
+                    format!("unexpected result shape: {error}"),
+                ));
+                return view;
+            }
+        },
+        Err(error) => {
+            view.errors.push(UiError::from_api("env.list", error));
+            return view;
+        }
+    };
+    let at_rest = |state: EnvState| {
+        matches!(
+            state,
+            EnvState::Stopped | EnvState::Failed | EnvState::Archived
+        )
+    };
+    let (resting, alive): (Vec<_>, Vec<_>) =
+        listed.into_iter().partition(|item| at_rest(item.state));
+
+    let mut covered = BTreeSet::new();
+    for item in alive.into_iter().chain(resting) {
+        if covered.contains(&item.name) {
+            continue;
+        }
+        if view.trees.len() >= TREES_MAX {
+            view.left_out += 1;
+            continue;
+        }
+        // Whatever comes back, this name has had its turn.
+        covered.insert(item.name.clone());
+        match caller.call_in_process("env.tree", json!({ "env": item.name })) {
+            Ok(value) => match serde_json::from_value::<EnvTreeResult>(value) {
+                Ok(tree) => {
+                    covered.extend(
+                        tree.workspaces
+                            .iter()
+                            .map(|workspace| workspace.name.clone()),
+                    );
+                    view.trees.push(tree);
+                }
+                Err(error) => push_error(
+                    &mut view.errors,
+                    UiError::internal("env.tree", format!("unexpected result shape: {error}")),
+                ),
+            },
+            Err(error) => push_error(&mut view.errors, UiError::from_api("env.tree", error)),
+        }
+    }
+    view
+}
+
 fn push_error(errors: &mut Vec<UiError>, error: UiError) {
     if errors.iter().any(|existing| {
         existing.method == error.method
@@ -362,5 +449,186 @@ mod tests {
             .expect("job.list error");
         assert_eq!(job_error.code, "SYSEMBLE_NOT_READY");
         assert!(job_error.retryable);
+    }
+
+    /// Answers `env.list` with the given rows and `env.tree` per workspace,
+    /// and writes down what was asked.
+    struct TreeCaller {
+        envs: Vec<(&'static str, &'static str)>,
+        /// Workspace -> the workspaces of its tree. Missing means "fails".
+        trees: BTreeMap<&'static str, Vec<&'static str>>,
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl TreeCaller {
+        fn new(
+            envs: &[(&'static str, &'static str)],
+            trees: &[(&'static str, &[&'static str])],
+        ) -> Self {
+            Self {
+                envs: envs.to_vec(),
+                trees: trees
+                    .iter()
+                    .map(|(name, members)| (*name, members.to_vec()))
+                    .collect(),
+                asked: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    fn tree_node(id: &str, parent: Option<&str>) -> Value {
+        let (workspace, checkpoint) = id.split_once(':').unwrap();
+        json!({
+            "id": id, "workspace": workspace, "checkpoint": checkpoint, "parent": parent,
+            "kind": "milestone", "stage": "built", "label": "after the build",
+            "created_at": "2026-12-05T10:00:00.000Z",
+            "repo_commit": "0123456789abcdef0123456789abcdef01234567", "repo_dirty": true,
+            "evidence": [{"id": "e3", "verdict": "fail"}], "current_of": [workspace]
+        })
+    }
+
+    impl InProcessCaller for TreeCaller {
+        fn call_in_process(&self, method: &str, params: Value) -> Result<Value, ApiError> {
+            match method {
+                "env.list" => {
+                    assert_eq!(params, json!({"all": true}), "archived ones must be listed");
+                    let envs: Vec<Value> = self
+                        .envs
+                        .iter()
+                        .map(|(name, state)| {
+                            json!({
+                                "name": name, "state": state, "address": null,
+                                "owner": "agent", "session": "s-1", "memory_mb": 0
+                            })
+                        })
+                        .collect();
+                    Ok(json!({ "envs": envs }))
+                }
+                "env.tree" => {
+                    let env = params["env"].as_str().expect("env.tree names a workspace");
+                    self.asked.lock().unwrap().push(env.to_string());
+                    let Some(members) = self.trees.get(env) else {
+                        return Err(ApiError::new(ErrorCode::SysembleNotFound, "gone meanwhile"));
+                    };
+                    let workspaces: Vec<Value> = members
+                        .iter()
+                        .map(|name| {
+                            json!({"name": name, "state": "stopped", "origin": null, "position": null})
+                        })
+                        .collect();
+                    Ok(json!({
+                        "env": env,
+                        "nodes": [tree_node(&format!("{}:c1", members[0]), None)],
+                        "workspaces": workspaces
+                    }))
+                }
+                other => panic!("the tree view may only read: {other}"),
+            }
+        }
+    }
+
+    #[test]
+    fn each_tree_is_read_once_however_many_workspaces_share_it() {
+        let caller = TreeCaller::new(
+            &[
+                ("a", "stopped"),
+                ("b", "archived"),
+                ("c", "ready"),
+                ("d", "stopped"),
+            ],
+            &[
+                ("a", &["a", "b"]),
+                ("b", &["a", "b"]),
+                ("c", &["c", "d"]),
+                ("d", &["c", "d"]),
+            ],
+        );
+        let view = build_trees(&caller);
+        assert!(view.errors.is_empty(), "{:?}", view.errors);
+        // The one that is alive is asked first; `b` and `d` came with others.
+        assert_eq!(caller.asked(), ["c", "a"]);
+        assert_eq!(view.trees.len(), 2);
+        assert_eq!(view.left_out, 0);
+    }
+
+    #[test]
+    fn a_tree_answer_reaches_the_page_whole() {
+        let caller = TreeCaller::new(&[("dev", "ready")], &[("dev", &["dev"])]);
+        let view = build_trees(&caller);
+        let expected = json!({
+            "env": "dev",
+            "nodes": [tree_node("dev:c1", None)],
+            "workspaces": [{"name": "dev", "state": "stopped", "origin": null, "position": null}]
+        });
+        assert_eq!(serde_json::to_value(&view.trees[0]).unwrap(), expected);
+    }
+
+    #[test]
+    fn one_tree_that_cannot_be_read_does_not_hide_the_others() {
+        let caller = TreeCaller::new(
+            &[("gone", "stopped"), ("dev", "stopped")],
+            &[("dev", &["dev"])],
+        );
+        let view = build_trees(&caller);
+        assert_eq!(caller.asked(), ["gone", "dev"]);
+        assert_eq!(view.trees.len(), 1);
+        assert_eq!(view.errors.len(), 1);
+        assert_eq!(view.errors[0].method, "env.tree");
+        assert_eq!(view.errors[0].code, "SYSEMBLE_NOT_FOUND");
+    }
+
+    #[test]
+    fn the_number_of_trees_read_in_one_refresh_is_bounded() {
+        let names: Vec<&'static str> = (0..TREES_MAX + 5)
+            .map(|n| &*Box::leak(format!("w{n:03}").into_boxed_str()))
+            .collect();
+        let envs: Vec<(&'static str, &'static str)> =
+            names.iter().map(|name| (*name, "archived")).collect();
+        let mut caller = TreeCaller::new(&envs, &[]);
+        for name in &names {
+            caller.trees.insert(name, vec![name]);
+        }
+        let view = build_trees(&caller);
+        assert_eq!(caller.asked().len(), TREES_MAX);
+        assert_eq!(view.trees.len(), TREES_MAX);
+        assert_eq!(view.left_out, 5);
+    }
+
+    #[test]
+    fn a_workspace_whose_tree_was_already_read_is_not_counted_as_left_out() {
+        // TREES_MAX trees are read; one more workspace belongs to the first
+        // of them, so its tree is already on the page.
+        let mut names: Vec<&'static str> = (0..TREES_MAX)
+            .map(|n| &*Box::leak(format!("w{n:03}").into_boxed_str()))
+            .collect();
+        names.push("x");
+        let envs: Vec<(&'static str, &'static str)> =
+            names.iter().map(|name| (*name, "archived")).collect();
+        let mut caller = TreeCaller::new(&envs, &[]);
+        for name in &names[..TREES_MAX] {
+            caller.trees.insert(name, vec![name]);
+        }
+        caller.trees.insert(names[0], vec![names[0], "x"]);
+        let view = build_trees(&caller);
+        assert_eq!(caller.asked().len(), TREES_MAX);
+        assert_eq!(view.left_out, 0);
+    }
+
+    #[test]
+    fn a_failed_listing_is_an_error_and_no_tree_is_asked_for() {
+        struct Down;
+        impl InProcessCaller for Down {
+            fn call_in_process(&self, method: &str, _params: Value) -> Result<Value, ApiError> {
+                assert_eq!(method, "env.list");
+                Err(ApiError::new(ErrorCode::SysembleNotReady, "starting"))
+            }
+        }
+        let view = build_trees(&Down);
+        assert!(view.trees.is_empty());
+        assert_eq!(view.errors[0].code, "SYSEMBLE_NOT_READY");
     }
 }

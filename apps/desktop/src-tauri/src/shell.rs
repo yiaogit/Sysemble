@@ -15,7 +15,7 @@ use tauri::{
 };
 
 use crate::host::activation;
-use crate::host::dashboard::{DashboardSnapshot, QuitView};
+use crate::host::dashboard::{DashboardSnapshot, QuitView, TreesView};
 use crate::host::quit::QuitAction;
 use crate::host::{ActionResult, DesktopApp};
 #[cfg(target_os = "macos")]
@@ -156,6 +156,7 @@ pub fn run(host: DesktopApp) {
             crate::get_build_log,
             crate::cancel_build,
             runtime_snapshot,
+            tree_snapshot,
             station_action,
             job_cancel,
             set_language,
@@ -808,6 +809,14 @@ async fn runtime_snapshot(
     tauri::async_runtime::spawn_blocking(move || state.host.snapshot())
         .await
         .map_err(|error| format!("snapshot task failed: {error}"))
+}
+
+#[tauri::command]
+async fn tree_snapshot(state: tauri::State<'_, Arc<ShellState>>) -> Result<TreesView, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.trees())
+        .await
+        .map_err(|error| format!("tree task failed: {error}"))
 }
 
 #[tauri::command]

@@ -3288,7 +3288,10 @@ dependencies = [
 name = "sysemble-runtime"
 version = "0.0.1"
 dependencies = [
+ "base64 0.23.1",
  "libc",
+ "png",
+ "regex",
  "serde",
  "serde_json",
  "serde_yaml",

@@ -3,7 +3,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { redrawKey, newestFirst } = require("../ui/logic.js");
+const { redrawKey, newestFirst, treeRows, nodeVerdict, treeOrder } = require("../ui/logic.js");
 
 const MINUTE = 60000;
 const base = {
@@ -23,7 +23,7 @@ test("the settings view is not redrawn because time passed", () => {
 });
 
 test("views that show relative times are redrawn when the minute changes, and only then", () => {
-  for (const view of ["inbox", "stations", "log"]) {
+  for (const view of ["inbox", "stations", "tree", "log"]) {
     const start = 10 * MINUTE;
     assert.equal(key({ view, nowMs: start }), key({ view, nowMs: start + 59999 }), view);
     assert.notEqual(key({ view, nowMs: start }), key({ view, nowMs: start + MINUTE }), view);
@@ -76,4 +76,276 @@ test("the page asks logic.js when to redraw and how to order jobs", () => {
   const logicAt = page.indexOf('<script src="logic.js">');
   const appAt = page.indexOf('<script src="app.js">');
   assert.ok(logicAt > 0 && appAt > logicAt, "index.html loads logic.js before app.js");
+});
+
+/* ------------------------------------------------------------------ tree */
+
+// node("dev:c2", "dev:c1", 2): id, parent, minute it was made.
+function node(id, parent, minute, extra) {
+  return {
+    id,
+    workspace: id.split(":")[0],
+    checkpoint: id.split(":")[1],
+    parent: parent || null,
+    kind: "manual",
+    stage: null,
+    label: null,
+    created_at: new Date(Date.UTC(2026, 11, 5, 10, minute)).toISOString(),
+    repo_commit: null,
+    repo_dirty: null,
+    evidence: [],
+    current_of: [],
+    ...(extra || {}),
+  };
+}
+
+function chain(workspace, count, start) {
+  const nodes = [];
+  for (let n = 1; n <= count; n += 1) {
+    nodes.push(node(`${workspace}:c${n}`, n > 1 ? `${workspace}:c${n - 1}` : null, (start || 0) + n));
+  }
+  return nodes;
+}
+
+const ids = (layout) => layout.rows.map((row) => (row.type === "node" ? row.node.id : `gap ${row.skipped}`));
+
+test("an empty tree draws nothing", () => {
+  for (const tree of [null, {}, { nodes: [] }]) {
+    assert.deepEqual(treeRows(tree), { rows: [], width: 0, total: 0, drawn: 0 });
+  }
+});
+
+test("a short line is drawn whole, newest first, on one rail", () => {
+  const layout = treeRows({ nodes: chain("dev", 3) });
+  assert.deepEqual(ids(layout), ["dev:c3", "dev:c2", "dev:c1"]);
+  assert.equal(layout.width, 1);
+  assert.deepEqual(
+    layout.rows.map((row) => [row.rail, row.up, row.down]),
+    [
+      [0, false, true],
+      [0, true, true],
+      [0, true, false],
+    ],
+  );
+  assert.equal(layout.total, 3);
+  assert.equal(layout.drawn, 3);
+});
+
+test("a long line keeps its newest five and ends in a gap that counts the rest", () => {
+  const layout = treeRows({ nodes: chain("dev", 9) });
+  assert.deepEqual(ids(layout), ["dev:c9", "dev:c8", "dev:c7", "dev:c6", "dev:c5", "gap 4"]);
+  // The oldest drawn one has ancestors, none of them kept: the rail goes on
+  // into the gap and stops there.
+  assert.equal(layout.rows[4].down, true);
+  assert.equal(layout.rows[5].tail, true);
+  assert.equal(layout.total, 9);
+  assert.equal(layout.drawn, 5);
+});
+
+test("a line of exactly five has no gap", () => {
+  const layout = treeRows({ nodes: chain("dev", 5) });
+  assert.equal(layout.rows.length, 5);
+  assert.equal(layout.rows[4].down, false);
+});
+
+test("the trees take part in the redraw decision only on the view that shows them", () => {
+  const trees = { trees: [{ env: "dev", nodes: [], workspaces: [] }], left_out: 0, errors: [] };
+  assert.equal(key({ view: "stations" }), key({ view: "stations", trees }));
+  assert.notEqual(key({ view: "tree" }), key({ view: "tree", trees }));
+  assert.equal(key({ view: "tree", trees }), key({ view: "tree", trees: JSON.parse(JSON.stringify(trees)) }));
+});
+
+test("everything is drawn when asked for all of it", () => {
+  const layout = treeRows({ nodes: chain("dev", 9) }, { all: true });
+  assert.equal(layout.rows.length, 9);
+  assert.equal(layout.drawn, 9);
+});
+
+test("the checkpoint a workspace is on is kept, with a gap row counting what lies between", () => {
+  const nodes = chain("dev", 9);
+  nodes[1].current_of = ["dev"]; // restored to c2, nothing made since
+  const layout = treeRows({ nodes });
+  assert.deepEqual(ids(layout), ["dev:c9", "dev:c8", "dev:c7", "dev:c6", "dev:c5", "gap 2", "dev:c2", "gap 1"]);
+  const gap = layout.rows[5];
+  assert.equal(gap.rail, 0);
+  assert.equal(gap.tail, false);
+  assert.equal(layout.rows[4].down, true);
+  assert.equal(layout.rows[6].up, true);
+  // c1 lies beyond c2 and is not kept: one more gap, the last of the line.
+  assert.equal(layout.rows.length, 8);
+  assert.deepEqual(ids(layout).slice(-1), ["gap 1"]);
+});
+
+test("where two lines part is kept, and the second line gets its own rail until it joins", () => {
+  // dev: c1 - c2 - c3 - c4 ; exp started from dev:c2 and made two of its own.
+  const nodes = [
+    ...chain("dev", 4),
+    node("exp:c1", "dev:c2", 10),
+    node("exp:c2", "exp:c1", 11),
+  ];
+  const layout = treeRows({ nodes });
+  assert.deepEqual(ids(layout), ["exp:c2", "exp:c1", "dev:c4", "dev:c3", "dev:c2", "dev:c1"]);
+  const row = Object.fromEntries(layout.rows.map((r) => [r.node.id, r]));
+  assert.equal(row["exp:c2"].rail, 0);
+  assert.equal(row["dev:c4"].rail, 1);
+  assert.deepEqual(row["dev:c4"].through, [0]);
+  // Both rails arrive at dev:c2: it sits on the first and the other ends here.
+  assert.equal(row["dev:c2"].rail, 0);
+  assert.deepEqual(row["dev:c2"].joins, [1]);
+  assert.deepEqual(row["dev:c2"].through, []);
+  assert.equal(row["dev:c1"].rail, 0);
+  assert.equal(layout.width, 2);
+});
+
+test("a fork far above the drawn part is still drawn, so no line claims a parent it does not have", () => {
+  // Two lines of eight each, parting at dev:c1.
+  const nodes = [node("dev:c1", null, 0)];
+  for (let n = 2; n <= 9; n += 1) nodes.push(node(`dev:c${n}`, `dev:c${n - 1}`, n));
+  nodes.push(node("exp:c1", "dev:c1", 20));
+  for (let n = 2; n <= 8; n += 1) nodes.push(node(`exp:c${n}`, `exp:c${n - 1}`, 20 + n));
+  const layout = treeRows({ nodes });
+  assert.deepEqual(ids(layout), [
+    "exp:c8", "exp:c7", "exp:c6", "exp:c5", "exp:c4", "gap 3",
+    "dev:c9", "dev:c8", "dev:c7", "dev:c6", "dev:c5", "gap 3",
+    "dev:c1",
+  ]);
+  const last = layout.rows[layout.rows.length - 1];
+  assert.equal(last.joins.length, 1);
+  // The first gap row is passed by nothing; the second by the first rail.
+  assert.deepEqual(layout.rows[5].through, []);
+  assert.deepEqual(layout.rows[11].through, [0]);
+  assert.equal(layout.total, 17);
+  assert.equal(layout.drawn, 11);
+});
+
+test("a rail that ended is used again by a later line", () => {
+  // Two unrelated roots in one answer (a forest): each takes rail 0 in turn.
+  const layout = treeRows({ nodes: [...chain("a", 2, 0), ...chain("b", 2, 10)] });
+  assert.deepEqual(ids(layout), ["b:c2", "b:c1", "a:c2", "a:c1"]);
+  assert.deepEqual(layout.rows.map((row) => row.rail), [0, 0, 0, 0]);
+  assert.equal(layout.width, 1);
+});
+
+test("a child is never drawn below its parent, whatever the clocks said", () => {
+  // Same millisecond, and listed child first.
+  const child = node("dev:c2", "dev:c1", 5);
+  const parent = node("dev:c1", null, 5);
+  assert.deepEqual(ids(treeRows({ nodes: [child, parent] })), ["dev:c2", "dev:c1"]);
+  // A parent stamped later than its child.
+  const late = node("dev:c1", null, 9);
+  assert.deepEqual(ids(treeRows({ nodes: [child, late] })), ["dev:c2", "dev:c1"]);
+});
+
+test("damaged answers do not hang or throw: unknown parents, a node naming itself, a ring, a repeated id", () => {
+  assert.deepEqual(ids(treeRows({ nodes: [node("dev:c2", "dev:gone", 1)] })), ["dev:c2"]);
+  assert.deepEqual(ids(treeRows({ nodes: [node("dev:c1", "dev:c1", 1)] })), ["dev:c1"]);
+  const ring = treeRows({ nodes: [node("a:c1", "a:c2", 1), node("a:c2", "a:c1", 2)] }, { all: true });
+  assert.equal(ring.rows.filter((row) => row.type === "node").length, 2);
+  const twice = treeRows({ nodes: [node("a:c1", null, 1), node("a:c1", null, 2)] });
+  assert.equal(twice.total, 1);
+});
+
+test("a checkpoint shows the verdict of the latest evidence naming it", () => {
+  assert.equal(nodeVerdict(node("a:c1", null, 1)), null);
+  assert.equal(
+    nodeVerdict(node("a:c1", null, 1, { evidence: [{ id: "e1", verdict: "fail" }, { id: "e4", verdict: "pass" }] })),
+    "pass",
+  );
+  assert.equal(nodeVerdict(null), null);
+});
+
+test("trees with a workspace still alive come first, then the most recently touched; empty ones are left out", () => {
+  const tree = (name, state, nodes) => ({ env: name, nodes, workspaces: [{ name, state, origin: null, position: null }] });
+  const order = treeOrder([
+    tree("old", "archived", chain("old", 1, 50)),
+    tree("empty", "ready", []),
+    tree("live", "ready", chain("live", 1, 1)),
+    tree("older", "stopped", chain("older", 1, 20)),
+  ]).map((entry) => entry.env);
+  assert.deepEqual(order, ["live", "old", "older"]);
+  assert.deepEqual(treeOrder(null), []);
+});
+
+// A small generator with a fixed seed: the same forests every run.
+function forests(seed, count) {
+  let state = seed;
+  const next = (n) => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return state % n;
+  };
+  const out = [];
+  for (let f = 0; f < count; f += 1) {
+    const size = 1 + next(40);
+    const nodes = [];
+    for (let i = 0; i < size; i += 1) {
+      // Mostly continue the newest line, sometimes branch off anywhere, sometimes start a new root.
+      const roll = next(10);
+      const parent = i === 0 || roll === 0 ? null : roll < 7 ? nodes[i - 1].id : nodes[next(i)].id;
+      // Minutes repeat on purpose: equal timestamps must not break the order.
+      const extra = next(9) === 0 ? { current_of: ["w"] } : {};
+      nodes.push(node(`w:c${i + 1}`, parent, Math.floor(i / 2), extra));
+    }
+    out.push({ nodes });
+  }
+  return out;
+}
+
+test("on any forest: every drawn line leads to a real ancestor, and nothing is drawn twice or lost", () => {
+  for (const tree of forests(20261205, 400)) {
+    for (const all of [false, true]) {
+      const layout = treeRows(tree, { all });
+      const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+      const ancestors = (id) => {
+        const seen = [];
+        for (let at = byId.get(id).parent; at; at = byId.get(at).parent) seen.push(at);
+        return seen;
+      };
+      const drawn = layout.rows.filter((row) => row.type === "node");
+      const where = new Map(drawn.map((row, index) => [row.node.id, index]));
+      assert.equal(where.size, drawn.length, "a checkpoint is drawn at most once");
+      assert.equal(layout.drawn, drawn.length);
+      assert.equal(layout.total, tree.nodes.length);
+      if (all) assert.equal(drawn.length, tree.nodes.length);
+
+      // Walk the rails the way the page draws them. `open[rail]` is the row
+      // whose line is going down that rail and has not arrived yet.
+      const open = new Map();
+      let gaps = 0;
+      for (const row of layout.rows) {
+        assert.ok(row.rail < layout.width);
+        for (const rail of row.through) assert.ok(open.has(rail), "a rail that passes by is one that is open");
+        if (row.type === "gap") {
+          gaps += row.skipped;
+          assert.ok(open.has(row.rail), "a gap continues an open rail");
+          if (row.tail) open.delete(row.rail);
+          continue;
+        }
+        const arriving = [row.rail, ...row.joins].filter((rail) => open.has(rail));
+        assert.equal(row.up, open.has(row.rail));
+        assert.equal(arriving.length, (row.up ? 1 : 0) + row.joins.length, "every joining rail was open");
+        for (const rail of arriving) {
+          const child = open.get(rail);
+          const line = ancestors(child.node.id);
+          // The line from `child` lands on its nearest drawn ancestor, no other.
+          const nearest = line.find((id) => where.has(id));
+          assert.equal(nearest, row.node.id, `${child.node.id} is joined to ${row.node.id}`);
+          open.delete(rail);
+        }
+        // Whoever is open on a rail that passes by is still open afterwards.
+        if (row.down) open.set(row.rail, row);
+        else assert.ok(!ancestors(row.node.id).some((id) => where.has(id)), "a line ends only where no drawn ancestor is left");
+        assert.equal(row.through.length, [...open.keys()].filter((rail) => rail !== row.rail).length);
+      }
+      assert.equal(open.size, 0, "no rail is left hanging at the bottom");
+      if (all) assert.equal(gaps, 0);
+      // Kept without being asked: forks, positions, and five from every end.
+      if (!all) {
+        const kids = new Map();
+        for (const n of tree.nodes) if (n.parent) kids.set(n.parent, (kids.get(n.parent) || 0) + 1);
+        for (const n of tree.nodes) {
+          if ((kids.get(n.id) || 0) >= 2 || n.current_of.length > 0 || !kids.has(n.id)) assert.ok(where.has(n.id), n.id);
+        }
+      }
+    }
+  }
 });
