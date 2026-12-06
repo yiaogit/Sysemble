@@ -1,0 +1,21 @@
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+enp0s1           UP             02:4a:41:54:ff:d7 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+sx-m30           UP             a6:9d:80:b8:81:86 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+sx-m30-a         DOWN           22:09:9d:0e:34:63 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+sx-m30-b         DOWN           3e:51:9e:9d:90:c3 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+sx-m30-p0@if6    UP             26:ed:d1:38:c6:d6 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+---
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+enp0s1           UP             192.168.64.200/24 
+sx-m30           UP             fe80::a49d:80ff:feb8:8186/64 
+sx-m30-a         DOWN           
+sx-m30-b         DOWN           
+sx-m30-p0@if6    UP             fe80::24ed:d1ff:fe38:c6d6/64 
+---
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+sx-m30-p1@if7    UP             10.80.0.253/24 fe80::fc97:21ff:fe51:18d4/64 
+---
+State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+---
+net.ipv4.ip_forward = 0
+[exit 0]

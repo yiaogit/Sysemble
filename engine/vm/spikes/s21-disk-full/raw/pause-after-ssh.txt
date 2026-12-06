@@ -1,0 +1,9 @@
+Warning: Permanently added '[127.0.0.1]:2201' (ED25519) to the list of known hosts.
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1       2.8G  795M  1.9G  30% /
+-rw-r--r-- 1 root root 100M Dec  6 06:53 /fill
+[   19.380415] audit: type=1400 audit(1796540005.044:8): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/{,usr/}sbin/dhclient" pid=343 comm="apparmor_parser"
+[   20.809240] audit: type=1400 audit(1796540006.532:9): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/usr/bin/man" pid=362 comm="apparmor_parser"
+[   20.847714] audit: type=1400 audit(1796540006.552:10): apparmor="STATUS" operation="profile_load" profile="unconfined" name="man_filter" pid=362 comm="apparmor_parser"
+[   20.889925] audit: type=1400 audit(1796540006.560:11): apparmor="STATUS" operation="profile_load" profile="unconfined" name="man_groff" pid=362 comm="apparmor_parser"
+[   22.441531] audit: type=1400 audit(1796540008.164:12): apparmor="STATUS" operation="profile_load" profile="unconfined" name="tcpdump" pid=372 comm="apparmor_parser"

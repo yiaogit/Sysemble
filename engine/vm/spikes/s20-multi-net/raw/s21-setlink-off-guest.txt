@@ -1,0 +1,7 @@
+Warning: Permanently added '[127.0.0.1]:2201' (ED25519) to the list of known hosts.
+eth1             DOWN           52:54:00:20:00:0a <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+[   20.676009] audit: type=1400 audit(1796537012.941:8): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/{,usr/}sbin/dhclient" pid=343 comm="apparmor_parser"
+[   22.000814] audit: type=1400 audit(1796537014.341:9): apparmor="STATUS" operation="profile_load" profile="unconfined" name="/usr/bin/man" pid=364 comm="apparmor_parser"
+[   22.040229] audit: type=1400 audit(1796537014.361:10): apparmor="STATUS" operation="profile_load" profile="unconfined" name="man_filter" pid=364 comm="apparmor_parser"
+[   22.080333] audit: type=1400 audit(1796537014.369:11): apparmor="STATUS" operation="profile_load" profile="unconfined" name="man_groff" pid=364 comm="apparmor_parser"
+[   24.139284] audit: type=1400 audit(1796537016.477:12): apparmor="STATUS" operation="profile_load" profile="unconfined" name="tcpdump" pid=366 comm="apparmor_parser"

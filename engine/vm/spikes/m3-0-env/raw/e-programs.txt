@@ -1,0 +1,13 @@
+ip                   /usr/bin/ip
+tc                   /usr/sbin/tc
+sudo                 /usr/bin/sudo
+modprobe             /usr/sbin/modprobe
+mkfs.vfat            /usr/sbin/mkfs.vfat
+mcopy                /usr/bin/mcopy
+mdir                 /usr/bin/mdir
+qemu-system-x86_64   /usr/bin/qemu-system-x86_64
+qemu-img             /usr/bin/qemu-img
+python3              /usr/bin/python3
+ssh                  /usr/bin/ssh
+ssh-keygen           /usr/bin/ssh-keygen
+[exit 0]

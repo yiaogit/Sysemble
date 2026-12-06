@@ -1,0 +1,4 @@
+sx-n1            UP             9a:f4:e5:1c:dd:13 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+sxA              UP             26:6a:e2:5e:95:18 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+sxB              UP             3a:a1:8d:c1:52:d1 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+sxC              UP             6a:80:4a:aa:72:16 <BROADCAST,MULTICAST,UP,LOWER_UP> 

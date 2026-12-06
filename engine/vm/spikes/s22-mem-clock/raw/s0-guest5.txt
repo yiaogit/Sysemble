@@ -1,0 +1,41 @@
+09:00:29 14 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00222138 s, 1.8 MB/s
+09:00:30 15 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00191421 s, 2.1 MB/s
+09:00:31 16 rc=1 0 bytes copied, 0.00836491 s, 0.0 kB/s
+09:00:32 17 rc=1 0 bytes copied, 0.0101844 s, 0.0 kB/s
+09:00:33 18 rc=1 0 bytes copied, 0.0158472 s, 0.0 kB/s
+09:00:34 19 rc=1 0 bytes copied, 0.0151796 s, 0.0 kB/s
+09:00:35 20 rc=2 
+09:00:36 21 rc=2 
+09:00:37 22 rc=2 
+09:00:38 23 rc=2 
+09:00:40 24 rc=2 
+09:00:41 25 rc=2 
+---
+[   64.462583] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+[   64.466701] EXT4-fs (vda1): I/O error while writing superblock
+[   64.469867] EXT4-fs (vda1): Remounting filesystem read-only
+[   64.472638] EXT4-fs error (device vda1) in ext4_setattr:5728: Journal has aborted
+[   64.476588] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm systemd-journal: Detected aborted journal
+[   64.481996] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+[   64.485491] EXT4-fs (vda1): I/O error while writing superblock
+[   64.488322] EXT4-fs (vda1): Remounting filesystem read-only
+[   64.490996] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+[   64.494521] EXT4-fs (vda1): I/O error while writing superblock
+[   64.497166] EXT4-fs (vda1): Remounting filesystem read-only
+[   64.500471] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm systemd-journal: Detected aborted journal
+[   64.510788] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+[   64.514323] EXT4-fs (vda1): I/O error while writing superblock
+[   64.516767] EXT4-fs (vda1): Remounting filesystem read-only
+[   64.523157] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm systemd-journal: Detected aborted journal
+[   64.534239] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm sh: Detected aborted journal
+[   64.539877] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+[   64.544460] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm systemd-journal: Detected aborted journal
+[   64.549817] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+[   64.553073] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm sh: Detected aborted journal
+[   64.557871] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+[   64.561291] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm systemd-journal: Detected aborted journal
+[   64.566815] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+[   64.574698] Buffer I/O error on dev vda1, logical block 0, lost sync page write
+---
+rw,relatime,discard,errors=remount-ro
+[exit 0]

@@ -1,0 +1,9 @@
+Tue Jan  1 00:00:46 UTC 2030
+               Local time: Tue 2030-01-01 00:00:47 UTC
+           Universal time: Tue 2030-01-01 00:00:47 UTC
+                 RTC time: Tue 2030-01-01 00:00:47
+                Time zone: Etc/UTC (UTC, +0000)
+System clock synchronized: no
+              NTP service: active
+          RTC in local TZ: no
+[exit 0]

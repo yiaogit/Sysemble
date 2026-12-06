@@ -1,0 +1,2 @@
+sxB              DOWN           3a:a1:8d:c1:52:d1 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+sx-n1            UP             9a:f4:e5:1c:dd:13 <BROADCAST,MULTICAST,UP,LOWER_UP> 

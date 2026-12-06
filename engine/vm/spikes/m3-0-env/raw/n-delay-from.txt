@@ -1,0 +1,4 @@
+qdisc netem 8001: root refcnt 2 limit 1000 delay 100ms seed 6579638102306667686
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+qdisc netem 8002: root refcnt 2 limit 1000 delay 100ms seed 12304661742087414297
+[exit 0]

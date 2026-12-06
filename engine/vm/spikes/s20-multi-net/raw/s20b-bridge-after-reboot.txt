@@ -1,0 +1,8 @@
+Device "sx-n1" does not exist.
+rc=1
+Device "sxA" does not exist.
+rc=1
+Device "sxB" does not exist.
+rc=1
+Device "sxC" does not exist.
+rc=1

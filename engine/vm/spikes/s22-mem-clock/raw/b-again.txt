@@ -1,0 +1,6 @@
+held
+               total        used        free      shared  buff/cache   available
+Mem:            1978        1669         357           0          51         309
+Swap:              0           0           0
+[   63.594964] Out of memory: Killed process 535 (python3) total-vm:1549848kB, anon-rss:1538536kB, file-rss:0kB, shmem-rss:0kB, UID:1000 pgtables:3072kB oom_score_adj:0
+[exit 0]

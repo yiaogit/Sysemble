@@ -1,0 +1,6 @@
+GREETING {"QMP": {"version": {"qemu": {"micro": 13, "minor": 0, "major": 10}, "package": "Debian 1:10.0.13+ds-0+deb13u1"}, "capabilities": ["oob"]}}
+CAPS {"return": {}}
+SEND {"execute":"blockdev-reopen","arguments":{"options":[{"driver":"raw","node-name":"sel","file":"ov"}],"force":true}}
+RECV {"error": {"class": "GenericError", "desc": "Parameter 'force' is unexpected"}}
+SEND {"execute":"query-status"}
+RECV {"return": {"status": "io-error", "running": false}}

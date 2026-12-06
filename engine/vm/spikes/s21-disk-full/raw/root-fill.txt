@@ -1,0 +1,6 @@
+Warning: Permanently added '[127.0.0.1]:2201' (ED25519) to the list of known hosts.
+dd: error writing '/fill': No space left on device
+dd-rc=1
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1       2.8G  2.8G     0 100% /
+[    3.747799] Write protecting the kernel read-only data: 26624k

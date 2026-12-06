@@ -1,0 +1,9 @@
+ Volume in drive : is CIDATA     
+ Volume Serial Number is 3F58-EE4E
+Directory for ::/
+
+USER-D~1           240 2026-12-06   8:59  user-data
+META-D~1            69 2026-12-06   8:59  meta-data
+        2 files                 309 bytes
+                          8 353 792 bytes free
+

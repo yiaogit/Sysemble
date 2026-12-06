@@ -1,0 +1,9 @@
+Tue Jan  1 00:02:41 UTC 2030
+ 00:02:41 up 0 min,  0 user,  load average: 2.01, 0.49, 0.16
+Hint: You are currently not seeing messages from other users and the system.
+      Users in groups 'adm', 'systemd-journal' can see all messages.
+      Pass -q to turn off this notice.
+IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY
+ -1 0c17fa2f88c94024aa4c4c705d7215b3 Tue 2030-01-01 00:00:45 UTC Tue 2030-01-01 00:00:57 UTC
+  0 6fe41313c0834d00b9a80cbc336a5b1a Tue 2030-01-01 00:02:40 UTC Tue 2030-01-01 00:02:41 UTC
+[exit 0]

@@ -1,0 +1,6 @@
+held
+               total        used        free      shared  buff/cache   available
+Mem:            1978        1730         262           0         118         247
+Swap:              0           0           0
+535 python3 -c import time; b = bytearray(1500 * 1024 * 1024) for i in range(0, len(b), 4096): b[i] = 1 print("held", flush=True); time.sleep(900)
+[exit 0]

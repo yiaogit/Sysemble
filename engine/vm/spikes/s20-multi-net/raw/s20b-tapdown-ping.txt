@@ -1,0 +1,7 @@
+Warning: Permanently added '[127.0.0.1]:2201' (ED25519) to the list of known hosts.
+eth1             UP             52:54:00:20:00:0a <BROADCAST,MULTICAST,UP,LOWER_UP> 
+PING 10.20.0.2 (10.20.0.2) 56(84) bytes of data.
+
+--- 10.20.0.2 ping statistics ---
+6 packets transmitted, 0 received, 100% packet loss, time 2550ms
+

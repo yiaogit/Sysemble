@@ -1,0 +1,13 @@
+22 ConnectionRefusedError [Errno 111] Connection refused
+2311 ConnectionRefusedError [Errno 111] Connection refused
+22 OSError [Errno 101] Network is unreachable
+PING 10.0.2.2 (10.0.2.2) 56(84) bytes of data.
+64 bytes from 10.0.2.2: icmp_seq=1 ttl=255 time=0.217 ms
+64 bytes from 10.0.2.2: icmp_seq=2 ttl=255 time=1.43 ms
+
+--- 10.0.2.2 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1003ms
+rtt min/avg/max/mdev = 0.217/0.822/1.427/0.605 ms
+ping: connect: Network is unreachable
+443 OSError [Errno 101] Network is unreachable
+[exit 0]

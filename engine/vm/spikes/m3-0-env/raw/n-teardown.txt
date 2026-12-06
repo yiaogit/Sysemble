@@ -1,0 +1,2 @@
+no sx-m30 links left
+[exit 0]

@@ -1,0 +1,9 @@
+               total        used        free      shared  buff/cache   available
+Mem:            5924        2249        3352           0         466        3675
+Swap:              0           0           0
+---
+699212 qemu-system-x86
+696232 qemu-system-x86
+676724 qemu-system-x86
+---
+ 04:23:03 up 12 min,  0 users,  load average: 0.94, 0.89, 0.51

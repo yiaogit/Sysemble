@@ -1,0 +1,8 @@
+               total        used        free      shared  buff/cache   available
+Mem:            5924        1623        3990           0         453        4300
+Swap:              0           0           0
+---
+   1162 693092 4165732 qemu-system-x86 qemu-system-x86_64 -machine q35 -cpu max -smp 1 -m 1024 -drive file=overlay-A.qcow2,if=virtio -drive file=seed-A.img,format=raw,if=virtio,readonly=on -netdev user,id=mgmt,hostfwd=tcp:127.0.0.1:2201-:22 -device virtio-net-pci,netdev=mgmt,mac=52:54:00:10:00:0a -netdev tap,id=n1,ifname=sxA,script=no,downscript=no -device virtio-net-pci,netdev=n1,mac=52:54:00:20:00:0a -display none -serial file:/work/spike/serial-A.log -monitor unix:/work/spike/monitor-A.sock,server,nowait -pidfile /work/spike/qemu-A.pid -daemonize
+   1305 704360 4180060 qemu-system-x86 qemu-system-x86_64 -machine q35 -cpu max -smp 1 -m 1024 -drive file=overlay-B.qcow2,if=virtio -drive file=seed-B.img,format=raw,if=virtio,readonly=on -netdev user,id=mgmt,hostfwd=tcp:127.0.0.1:2202-:22 -device virtio-net-pci,netdev=mgmt,mac=52:54:00:10:00:0b -netdev tap,id=n1,ifname=sxB,script=no,downscript=no -device virtio-net-pci,netdev=n1,mac=52:54:00:20:00:0b -display none -serial file:/work/spike/serial-B.log -monitor unix:/work/spike/monitor-B.sock,server,nowait -pidfile /work/spike/qemu-B.pid -daemonize
+---
+ 04:21:01 up 10 min,  0 users,  load average: 1.36, 0.89, 0.45

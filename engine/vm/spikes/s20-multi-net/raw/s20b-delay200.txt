@@ -1,0 +1,16 @@
+Warning: Permanently added '[127.0.0.1]:2201' (ED25519) to the list of known hosts.
+PING 10.20.0.2 (10.20.0.2) 56(84) bytes of data.
+64 bytes from 10.20.0.2: icmp_seq=1 ttl=64 time=203 ms
+64 bytes from 10.20.0.2: icmp_seq=2 ttl=64 time=201 ms
+64 bytes from 10.20.0.2: icmp_seq=3 ttl=64 time=201 ms
+64 bytes from 10.20.0.2: icmp_seq=4 ttl=64 time=201 ms
+64 bytes from 10.20.0.2: icmp_seq=5 ttl=64 time=201 ms
+64 bytes from 10.20.0.2: icmp_seq=6 ttl=64 time=202 ms
+64 bytes from 10.20.0.2: icmp_seq=7 ttl=64 time=202 ms
+64 bytes from 10.20.0.2: icmp_seq=8 ttl=64 time=203 ms
+64 bytes from 10.20.0.2: icmp_seq=9 ttl=64 time=203 ms
+64 bytes from 10.20.0.2: icmp_seq=10 ttl=64 time=203 ms
+
+--- 10.20.0.2 ping statistics ---
+10 packets transmitted, 10 received, 0% packet loss, time 485ms
+rtt min/avg/max/mdev = 200.803/202.061/203.303/0.937 ms, pipe 4

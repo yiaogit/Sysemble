@@ -1,0 +1,2 @@
+qdisc netem 8001: root refcnt 2 limit 1000 delay 100ms seed 6579638102306667686
+[exit 0]

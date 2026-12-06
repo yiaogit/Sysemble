@@ -1,0 +1,18 @@
+guest lan interface: enp0s5
+bridge link-local: fe80::a49d:80ff:feb8:8186
+lo               UNKNOWN        ::1/128 
+sx-m30           UP             fe80::a49d:80ff:feb8:8186/64 
+sx-m30-a         UP             fe80::2009:9dff:fe0e:3463/64 
+sx-m30-b         UP             fe80::3c51:9eff:fe9d:90c3/64 
+sx-m30-p0@if6    UP             fe80::24ed:d1ff:fe38:c6d6/64 
+---
+State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess                                   
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*    users:(("systemd-resolve",pid=314,fd=21))
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*    users:(("systemd-resolve",pid=314,fd=19))
+LISTEN 0      128          0.0.0.0:22        0.0.0.0:*    users:(("sshd",pid=535,fd=6))            
+LISTEN 0      1          127.0.0.1:2311      0.0.0.0:*    users:(("qemu-system-x86",pid=719,fd=14))
+LISTEN 0      1          127.0.0.1:2312      0.0.0.0:*    users:(("qemu-system-x86",pid=736,fd=14))
+LISTEN 0      4096         0.0.0.0:5355      0.0.0.0:*    users:(("systemd-resolve",pid=314,fd=12))
+LISTEN 0      128             [::]:22           [::]:*    users:(("sshd",pid=535,fd=7))            
+LISTEN 0      4096            [::]:5355         [::]:*    users:(("systemd-resolve",pid=314,fd=14))
+[exit 0]

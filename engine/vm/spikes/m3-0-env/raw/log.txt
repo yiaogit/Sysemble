@@ -1,0 +1,57 @@
+09:44:55.889 === m30.sh all on sysemble-vm, QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+09:44:55.890 === environment
+09:44:55.893 e-uname.txt: exit 0
+09:45:00.958 e-egress.txt: exit 0
+09:45:00.964 e-programs.txt: exit 0
+09:45:00.972 e-sudo.txt: exit 0
+09:45:01.021 e-modules.txt: exit 0
+09:45:01.030 e-qemu-version.txt: exit 0
+09:45:01.053 e-qemu-devices.txt: exit 0
+09:45:01.085 try start: exit 0
+09:45:01.101 e-try-qmp.txt: exit 0
+09:45:02.172 e-netns.txt: exit 0
+09:45:02.173 === network and probe
+09:45:02.326 n-setup.txt: exit 0
+09:45:02.349 start a port=2311 tap=sx-m30-a: exit 0
+09:45:02.377 start b port=2312 tap=sx-m30-b: exit 0
+09:45:54.452 ssh on 2311 after 52 s
+09:45:59.399 ssh on 2312 after 5 s
+09:45:59.846 n-guest-a.txt: exit 0
+09:46:00.569 n-guest-b.txt: exit 0
+09:46:04.821 n-ping-ab.txt: exit 0
+09:46:07.287 n-probe-to-a.txt: exit 0
+09:46:07.891 n-a-to-probe.txt: exit 0
+09:46:10.315 n-a-to-probe-ping.txt: exit 0
+09:46:10.323 n-workspace-ip.txt: exit 0
+09:46:12.220 n-a-to-vm.txt: exit 0
+09:46:16.972 n-rtt-base.txt: exit 0
+09:46:16.987 n-delay-to.txt: exit 0
+09:46:21.354 n-rtt-to.txt: exit 0
+09:46:21.399 n-delay-from.txt: exit 0
+09:46:25.839 n-rtt-both.txt: exit 0
+09:46:25.880 n-clear.txt: exit 0
+09:46:30.124 n-rtt-after.txt: exit 0
+09:46:30.306 n-teardown.txt: exit 0
+09:46:30.344 === done
+
+09:55:07.241 === m30.sh round2 on sysemble-vm, QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+09:55:07.242 === round 2: IPv6 on the bridge side, balloon without its driver
+09:55:07.414 r2-setup.txt: exit 0
+09:55:07.452 start a port=2311 tap=sx-m30-a: exit 0
+09:55:07.480 start b port=2312 tap=sx-m30-b: exit 0
+09:55:59.320 ssh on 2311 after 52 s
+09:56:01.527 ssh on 2312 after 2 s
+09:56:02.092 r2-v6-before-vm.txt: exit 0
+09:56:10.775 r2-v6-before-guest.txt: exit 0
+09:56:10.799 r2-v6-off.txt: exit 0
+09:56:21.525 r2-v6-after-guest.txt: exit 0
+09:56:24.126 r2-v4-still.txt: exit 0
+09:56:24.164 r2-probe-still.txt: exit 0
+09:56:24.743 r2-rmmod.txt: exit 0
+09:56:24.758 r2-balloon-ask.txt: exit 0
+09:56:54.793 r2-balloon-30s.txt: exit 0
+09:56:55.875 r2-modprobe.txt: exit 0
+09:57:15.915 r2-balloon-reloaded.txt: exit 0
+09:57:16.763 r2-guest-free.txt: exit 0
+09:57:17.132 r2-teardown.txt: exit 0
+09:57:17.173 === done

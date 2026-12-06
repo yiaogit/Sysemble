@@ -1,0 +1,7 @@
+>> {"execute": "qmp_capabilities"}
+<< {"return": {}}
+>> {"execute": "blockdev-reopen", "arguments": {"options": [{"driver": "raw", "node-name": "sel", "file": "ov"}]}}
+<< {"return": {}}
+>> {"execute": "blockdev-del", "arguments": {"node-name": "wfault"}}
+<< {"return": {}}
+[exit 0]

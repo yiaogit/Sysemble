@@ -1,0 +1,12 @@
+bridge     loaded
+tun        loaded
+sch_netem  loaded
+ifb        loaded
+veth       loaded
+---
+veth                   36864  0
+ifb                    12288  0
+sch_netem              24576  0
+tun                    61440  0
+bridge                315392  0
+[exit 0]

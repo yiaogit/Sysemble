@@ -1,0 +1,26 @@
+Sun Dec  6 09:09:17 UTC 2026
+               Local time: Sun 2026-12-06 09:09:18 UTC
+           Universal time: Sun 2026-12-06 09:09:18 UTC
+                 RTC time: Sun 2026-12-06 09:09:18
+                Time zone: Etc/UTC (UTC, +0000)
+System clock synchronized: yes
+              NTP service: active
+          RTC in local TZ: no
+       Server: 162.159.200.123 (2.debian.pool.ntp.org)
+Poll interval: 2min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 3
+    Reference: A670804
+    Precision: 1us (-26)
+Root distance: 15.410ms (max: 5s)
+       Offset: -431us
+        Delay: 10.945ms
+       Jitter: 13.484ms
+ Packet count: 3
+    Frequency: -1.686ppm
+Hint: You are currently not seeing messages from other users and the system.
+      Users in groups 'adm', 'systemd-journal' can see all messages.
+      Pass -q to turn off this notice.
+-- No entries --
+[exit 0]

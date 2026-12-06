@@ -1,0 +1,7 @@
+>> {"execute": "qmp_capabilities"}
+<< {"return": {}}
+>> {"execute": "blockdev-add", "arguments": {"driver": "blkdebug", "node-name": "wfault", "image": "ov", "inject-error": [{"event": "pwritev", "iotype": "write", "errno": 5}]}}
+<< {"return": {}}
+>> {"execute": "blockdev-reopen", "arguments": {"options": [{"driver": "raw", "node-name": "sel", "file": "wfault"}]}}
+<< {"return": {}}
+[exit 0]

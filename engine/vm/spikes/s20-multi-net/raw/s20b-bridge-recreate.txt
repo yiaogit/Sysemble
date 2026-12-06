@@ -1,0 +1,2 @@
+sx-n1            DOWN           9a:f4:e5:1c:dd:13 <NO-CARRIER,BROADCAST,MULTICAST,UP> 
+sxA              DOWN           26:6a:e2:5e:95:18 <NO-CARRIER,BROADCAST,MULTICAST,UP> 

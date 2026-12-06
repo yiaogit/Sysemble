@@ -1,0 +1,9 @@
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+enp0s4           UP             10.0.2.15/24 metric 100 fec0::5054:ff:fe12:3456/64 fe80::5054:ff:fe12:3456/64 
+enp0s5           UP             10.80.0.2/24 fe80::5054:ff:fe80:2/64 
+10.0.2.0/24 dev enp0s4 proto kernel scope link src 10.0.2.15 metric 100 
+10.80.0.0/24 dev enp0s5 proto kernel scope link src 10.80.0.2 
+52:54:00:12:34:56
+52:54:00:80:00:02
+00:00:00:00:00:00
+[exit 0]

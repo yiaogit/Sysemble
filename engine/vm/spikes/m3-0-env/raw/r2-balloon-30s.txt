@@ -1,0 +1,5 @@
+>> {"execute": "qmp_capabilities"}
+<< {"return": {}}
+>> {"execute": "query-balloon"}
+<< {"return": {"actual": 1073741824}}
+[exit 0]

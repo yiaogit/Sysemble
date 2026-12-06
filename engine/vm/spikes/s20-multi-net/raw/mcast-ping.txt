@@ -1,0 +1,26 @@
+Warning: Permanently added '[127.0.0.1]:2211' (ED25519) to the list of known hosts.
+PING 10.20.0.2 (10.20.0.2) 56(84) bytes of data.
+64 bytes from 10.20.0.2: icmp_seq=1 ttl=64 time=2.78 ms
+64 bytes from 10.20.0.2: icmp_seq=2 ttl=64 time=0.526 ms
+64 bytes from 10.20.0.2: icmp_seq=3 ttl=64 time=0.562 ms
+64 bytes from 10.20.0.2: icmp_seq=4 ttl=64 time=0.531 ms
+64 bytes from 10.20.0.2: icmp_seq=5 ttl=64 time=0.541 ms
+64 bytes from 10.20.0.2: icmp_seq=6 ttl=64 time=0.553 ms
+64 bytes from 10.20.0.2: icmp_seq=7 ttl=64 time=0.532 ms
+64 bytes from 10.20.0.2: icmp_seq=8 ttl=64 time=0.706 ms
+64 bytes from 10.20.0.2: icmp_seq=9 ttl=64 time=0.543 ms
+64 bytes from 10.20.0.2: icmp_seq=10 ttl=64 time=0.520 ms
+64 bytes from 10.20.0.2: icmp_seq=11 ttl=64 time=0.702 ms
+64 bytes from 10.20.0.2: icmp_seq=12 ttl=64 time=0.829 ms
+64 bytes from 10.20.0.2: icmp_seq=13 ttl=64 time=0.658 ms
+64 bytes from 10.20.0.2: icmp_seq=14 ttl=64 time=0.675 ms
+64 bytes from 10.20.0.2: icmp_seq=15 ttl=64 time=0.723 ms
+64 bytes from 10.20.0.2: icmp_seq=16 ttl=64 time=6.12 ms
+64 bytes from 10.20.0.2: icmp_seq=17 ttl=64 time=0.720 ms
+64 bytes from 10.20.0.2: icmp_seq=18 ttl=64 time=0.947 ms
+64 bytes from 10.20.0.2: icmp_seq=19 ttl=64 time=0.730 ms
+64 bytes from 10.20.0.2: icmp_seq=20 ttl=64 time=0.743 ms
+
+--- 10.20.0.2 ping statistics ---
+20 packets transmitted, 20 received, 0% packet loss, time 1936ms
+rtt min/avg/max/mdev = 0.520/1.032/6.124/1.261 ms

@@ -1,0 +1,168 @@
+09:01:57 t=1 << {"return": {}}
+<< {"return": {"actual": 2145386496}}
+09:01:58 t=2 << {"return": {}}
+<< {"return": {"actual": 1893728256}}
+09:01:59 t=3 << {"return": {}}
+<< {"return": {"actual": 1865416704}}
+09:02:00 t=4 << {"return": {}}
+<< {"return": {"actual": 1821376512}}
+09:02:01 t=5 << {"return": {}}
+<< {"return": {"actual": 1806696448}}
+-- free at t=5
+               total        used        free      shared  buff/cache   available
+Mem:            1298         202        1148           0          41        1095
+Swap:              0           0           0
+09:02:08 t=6 << {"return": {}}
+<< {"return": {"actual": 972554240}}
+09:02:09 t=7 << {"return": {}}
+<< {"return": {"actual": 547880960}}
+09:02:10 t=8 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:11 t=9 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:12 t=10 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=10
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         292           0          42         239
+Swap:              0           0           0
+09:02:13 t=11 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:14 t=12 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:15 t=13 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:16 t=14 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:17 t=15 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=15
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         291           0          42         239
+Swap:              0           0           0
+09:02:19 t=16 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:20 t=17 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:21 t=18 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:22 t=19 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:23 t=20 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=20
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         291           0          42         239
+Swap:              0           0           0
+09:02:24 t=21 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:25 t=22 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:26 t=23 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:28 t=24 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:29 t=25 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=25
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         291           0          42         239
+Swap:              0           0           0
+09:02:30 t=26 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:31 t=27 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:32 t=28 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:33 t=29 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:34 t=30 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=30
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         291           0          43         239
+Swap:              0           0           0
+09:02:36 t=31 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:37 t=32 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:38 t=33 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:39 t=34 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:40 t=35 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=35
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         291           0          43         239
+Swap:              0           0           0
+09:02:41 t=36 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:42 t=37 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:43 t=38 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:44 t=39 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:45 t=40 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=40
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         291           0          43         239
+Swap:              0           0           0
+09:02:47 t=41 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:48 t=42 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:49 t=43 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:50 t=44 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:51 t=45 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=45
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         291           0          43         239
+Swap:              0           0           0
+09:02:52 t=46 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:53 t=47 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:54 t=48 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:55 t=49 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:56 t=50 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=50
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         291           0          43         239
+Swap:              0           0           0
+09:02:58 t=51 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:02:59 t=52 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:03:00 t=53 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:03:01 t=54 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:03:02 t=55 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=55
+               total        used        free      shared  buff/cache   available
+Mem:             442         203         290           0          44         238
+Swap:              0           0           0
+09:03:03 t=56 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:03:04 t=57 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:03:05 t=58 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:03:06 t=59 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+09:03:07 t=60 << {"return": {}}
+<< {"return": {"actual": 536870912}}
+-- free at t=60
+               total        used        free      shared  buff/cache   available
+Mem:             442         204         290           0          44         238
+Swap:              0           0           0

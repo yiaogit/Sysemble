@@ -1,0 +1,19 @@
+QEMU 10.0.13 monitor - type 'help' for more information
+(qemu) i[K[Din[K[D[Dinf[K[D[D[Dinfo[K[D[D[D[Dinfo [K[D[D[D[D[Dinfo s[K[D[D[D[D[D[Dinfo st[K[D[D[D[D[D[D[Dinfo sta[K[D[D[D[D[D[D[D[Dinfo stat[K[D[D[D[D[D[D[D[D[Dinfo statu[K[D[D[D[D[D[D[D[D[D[Dinfo status[K
+VM status: running
+(qemu) 
+QEMU 10.0.13 monitor - type 'help' for more information
+(qemu) i[K[Din[K[D[Dinf[K[D[D[Dinfo[K[D[D[D[Dinfo [K[D[D[D[D[Dinfo b[K[D[D[D[D[D[Dinfo bl[K[D[D[D[D[D[D[Dinfo blo[K[D[D[D[D[D[D[D[Dinfo bloc[K[D[D[D[D[D[D[D[D[Dinfo block[K
+virtio0 (#block103): overlay-A.qcow2 (qcow2)
+    Attached to:      /machine/peripheral-anon/device[2]/virtio-backend
+    Cache mode:       writeback
+    Backing file:     cloud.qcow2 (chain depth: 1)
+
+virtio1 (#block563): seed-A.img (raw, read-only)
+    Attached to:      /machine/peripheral-anon/device[3]/virtio-backend
+    Cache mode:       writeback
+
+ide2-cd0: [not inserted]
+    Attached to:      /machine/unattached/device[15]
+    Removable device: not locked, tray closed
+(qemu) 

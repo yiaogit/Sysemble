@@ -1,0 +1,6 @@
+GREETING {"QMP": {"version": {"qemu": {"micro": 13, "minor": 0, "major": 10}, "package": "Debian 1:10.0.13+ds-0+deb13u1"}, "capabilities": ["oob"]}}
+CAPS {"return": {}}
+SEND {"execute":"cont"}
+RECV {"timestamp": {"seconds": 1796540217, "microseconds": 47748}, "event": "RESUME"}
+SEND {"execute":"query-status"}
+RECV {"return": {}}

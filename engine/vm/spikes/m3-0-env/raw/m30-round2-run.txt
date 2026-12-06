@@ -1,0 +1,21 @@
+09:55:07.241 === m30.sh round2 on sysemble-vm, QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+09:55:07.242 === round 2: IPv6 on the bridge side, balloon without its driver
+09:55:07.414 r2-setup.txt: exit 0
+09:55:07.452 start a port=2311 tap=sx-m30-a: exit 0
+09:55:07.480 start b port=2312 tap=sx-m30-b: exit 0
+09:55:59.320 ssh on 2311 after 52 s
+09:56:01.527 ssh on 2312 after 2 s
+09:56:02.092 r2-v6-before-vm.txt: exit 0
+09:56:10.775 r2-v6-before-guest.txt: exit 0
+09:56:10.799 r2-v6-off.txt: exit 0
+09:56:21.525 r2-v6-after-guest.txt: exit 0
+09:56:24.126 r2-v4-still.txt: exit 0
+09:56:24.164 r2-probe-still.txt: exit 0
+09:56:24.743 r2-rmmod.txt: exit 0
+09:56:24.758 r2-balloon-ask.txt: exit 0
+09:56:54.793 r2-balloon-30s.txt: exit 0
+09:56:55.875 r2-modprobe.txt: exit 0
+09:57:15.915 r2-balloon-reloaded.txt: exit 0
+09:57:16.763 r2-guest-free.txt: exit 0
+09:57:17.132 r2-teardown.txt: exit 0
+09:57:17.173 === done

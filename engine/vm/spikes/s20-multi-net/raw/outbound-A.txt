@@ -1,0 +1,8 @@
+Warning: Permanently added '[127.0.0.1]:2201' (ED25519) to the list of known hosts.
+PING 1.1.1.1 (1.1.1.1) from 10.20.0.1 eth1: 56(84) bytes of data.
+
+--- 1.1.1.1 ping statistics ---
+3 packets transmitted, 0 received, 100% packet loss, time 2055ms
+
+ping-rc=1
+tcp-rc=0

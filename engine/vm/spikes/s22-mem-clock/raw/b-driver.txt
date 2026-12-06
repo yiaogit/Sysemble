@@ -1,0 +1,10 @@
+virtio_balloon
+virtio_blk
+virtio_net
+virtio_balloon         24576  0
+virtio                 20480  4 virtio_balloon,virtio_pci,virtio_blk,virtio_net
+virtio_ring            49152  5 virtio_balloon,virtio_pci,virtio_blk,virtio,virtio_net
+               total        used        free      shared  buff/cache   available
+Mem:            1978         232        1761           0         117        1746
+Swap:              0           0           0
+[exit 0]

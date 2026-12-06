@@ -1,0 +1,50 @@
+08:59:33.579 === s22.sh all on sysemble-vm, QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+08:59:33.589 === step 0: write fault on a real guest
+08:59:33.646 start A port=2301 mem=2048 extra=[]: exit 0
+09:00:13.584 ssh on 2301 after 40 s
+09:00:14.509 s0-guest.txt: exit 0
+09:00:21.701 s0-loop-before.txt: exit 0
+09:00:21.732 s0-on28.txt: exit 0
+09:00:31.775 s0-status28.txt: exit 0
+09:00:31.794 s0-off28.txt: exit 0
+09:00:31.810 s0-cont.txt: exit 0
+09:00:39.845 s0-status-after-cont.txt: exit 0
+09:00:40.225 s0-loop-after28.txt: exit 0
+09:00:40.239 s0-on5.txt: exit 0
+09:00:50.255 s0-status5.txt: exit 0
+09:00:50.747 s0-guest5.txt: exit 0
+09:00:50.760 s0-off5.txt: exit 0
+09:00:59.246 s0-guest-after5.txt: exit 0
+09:00:59.257 === balloon
+09:00:59.301 start B port=2302 mem=2048 extra=[-device virtio-balloon-pci,id=bal0]: exit 0
+09:01:39.224 ssh on 2302 after 40 s
+09:01:39.751 b-driver.txt: exit 0
+09:01:57.435 b-held.txt: exit 0
+09:01:57.455 b-query-before.txt: exit 0
+09:01:57.466 b-shrink.txt: exit 0
+09:03:09.835 b-after.txt: exit 0
+09:03:09.847 b-grow.txt: exit 0
+09:03:29.886 b-query-grown.txt: exit 0
+09:03:42.752 b-again.txt: exit 0
+09:03:42.986 === 512 MiB from the start, no balloon
+09:03:43.061 start C port=2303 mem=512 extra=[]: exit 0
+09:04:25.971 ssh on 2303 after 42 s
+09:04:26.728 c-free.txt: exit 0
+09:05:28.550 c-after.txt: exit 0
+09:05:28.562 === clock
+09:05:28.618 start D port=2304 mem=1024 extra=[-rtc base=2030-01-01T00:00:00]: exit 0
+09:06:15.396 ssh on 2304 after 47 s
+09:06:16.895 k-start.txt: exit 0
+09:09:18.242 k-after3min.txt: exit 0
+09:09:18.320 k-qom.txt: exit 0
+09:09:18.826 k-date-s.txt: exit 0
+09:09:18.837 === clock, no way out for the guest, then a power cut
+09:09:18.879 start E port=2305 mem=1024 extra=[-rtc base=2030-01-01T00:00:00]: exit 0
+09:10:05.315 ssh on 2305 after 47 s
+09:10:06.862 k2-start.txt: exit 0
+09:12:07.843 k2-after2min.txt: exit 0
+09:12:07.851 k2-cut.txt: exit 0
+09:12:37.953 start E port=2305 mem=1024 extra=[-rtc base=2030-01-01T00:00:00]: exit 0
+09:13:05.854 ssh on 2305 after 28 s
+09:13:06.713 k2-after-cut.txt: exit 0
+09:13:06.729 === done

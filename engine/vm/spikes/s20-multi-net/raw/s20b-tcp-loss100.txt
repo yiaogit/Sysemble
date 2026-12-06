@@ -1,0 +1,11 @@
+Warning: Permanently added '[127.0.0.1]:2202' (ED25519) to the list of known hosts.
+Warning: Permanently added '[127.0.0.1]:2201' (ED25519) to the list of known hosts.
+Traceback (most recent call last):
+  File "/home/dev/tcp-client.py", line 2, in <module>
+    s=socket.create_connection(('10.20.0.2',9999),5); s.settimeout(5)
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/socket.py", line 851, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.11/socket.py", line 836, in create_connection
+    sock.connect(sa)
+TimeoutError: timed out

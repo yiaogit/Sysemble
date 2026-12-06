@@ -1,0 +1,6 @@
+09:00:17 3 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00154042 s, 2.7 MB/s
+09:00:18 4 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.0018553 s, 2.2 MB/s
+09:00:19 5 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00240555 s, 1.7 MB/s
+09:00:20 6 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00216072 s, 1.9 MB/s
+09:00:21 7 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00474406 s, 863 kB/s
+[exit 0]

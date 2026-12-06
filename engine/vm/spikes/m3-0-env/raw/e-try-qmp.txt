@@ -1,0 +1,22 @@
+>> {"execute": "qmp_capabilities"}
+<< {"return": {}}
+>> {"execute": "query-status"}
+<< {"return": {"status": "prelaunch", "running": false}}
+>> {"execute": "query-balloon"}
+<< {"return": {"actual": 268435456}}
+>> {"execute": "blockdev-add", "arguments": {"driver": "blkdebug", "node-name": "wfault", "image": "ov", "inject-error": [{"event": "pwritev", "iotype": "write", "errno": 5}]}}
+<< {"return": {}}
+>> {"execute": "blockdev-reopen", "arguments": {"options": [{"driver": "raw", "node-name": "sel", "file": "wfault"}]}}
+<< {"return": {}}
+>> {"execute": "blockdev-reopen", "arguments": {"options": [{"driver": "raw", "node-name": "sel", "file": "ov"}]}}
+<< {"return": {}}
+>> {"execute": "blockdev-del", "arguments": {"node-name": "wfault"}}
+<< {"return": {}}
+>> {"execute": "set_link", "arguments": {"name": "lan", "up": false}}
+<< {"return": {}}
+>> {"execute": "set_link", "arguments": {"name": "lan", "up": true}}
+<< {"return": {}}
+>> {"execute": "quit"}
+event {"timestamp": {"seconds": 1796550301, "microseconds": 98419}, "event": "SHUTDOWN", "data": {"guest": false, "reason": "host-qmp-quit"}}
+<< {"return": {}}
+[exit 0]

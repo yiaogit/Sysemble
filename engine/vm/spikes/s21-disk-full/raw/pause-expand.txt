@@ -1,0 +1,5 @@
+resize2fs 1.47.2 (1-Jan-2025)
+Filesystem at /dev/loop0 is mounted on /mnt/ov; on-line resizing required
+old_desc_blocks = 1, new_desc_blocks = 2
+The filesystem on /dev/loop0 is now 262144 (1k) blocks long.
+

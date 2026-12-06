@@ -1,0 +1,2 @@
+ping: SO_BINDTODEVICE eth1: No such device
+rc=2

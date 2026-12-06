@@ -1,0 +1,4 @@
+ready
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+eth0             UP             10.0.2.15/24 metric 100 fec0::5054:ff:fe10:b/64 fe80::5054:ff:fe10:b/64 
+eth1             UP             10.20.0.2/24 fe80::5054:ff:fe20:b/64 

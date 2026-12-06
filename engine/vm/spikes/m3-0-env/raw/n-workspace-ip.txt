@@ -1,0 +1,4 @@
+workspace address: 192.168.64.200
+1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever
+2: enp0s1    inet 192.168.64.200/24 brd 192.168.64.255 scope global enp0s1\       valid_lft forever preferred_lft forever
+[exit 0]

@@ -1,0 +1,15 @@
+Warning: Permanently added '[127.0.0.1]:2201' (ED25519) to the list of known hosts.
+NAME    MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+vda     254:0    0    3G  0 disk 
+├─vda1  254:1    0  2.9G  0 part /
+├─vda14 254:14   0    3M  0 part 
+└─vda15 254:15   0  124M  0 part /boot/efi
+vdb     254:16   0    8M  1 disk 
+vdc     254:32   0   64M  0 disk 
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vdc         55M   14K   51M   1% /mnt/small
+dd: error writing '/mnt/small/fill': No space left on device
+dd-rc=1
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vdc         55M   54M     0 100% /mnt/small
+[    3.305401] Write protecting the kernel read-only data: 26624k

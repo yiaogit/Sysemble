@@ -1,0 +1,6 @@
+net.ipv6.conf.sx-m30.disable_ipv6 = 1
+net.ipv6.conf.sx-m30-a.disable_ipv6 = 1
+net.ipv6.conf.sx-m30-b.disable_ipv6 = 1
+net.ipv6.conf.sx-m30-p0.disable_ipv6 = 1
+lo               UNKNOWN        ::1/128 
+[exit 0]

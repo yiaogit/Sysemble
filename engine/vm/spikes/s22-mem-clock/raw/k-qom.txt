@@ -1,0 +1,8 @@
+rtc objects: [('/machine/unattached/device[2]/rtc', 'child<mc146818rtc>')]
+>> {"execute": "qom-list", "arguments": {"path": "/machine/unattached/device[2]/rtc"}}
+<< {"return": [{"name": "type", "type": "string"}, {"name": "parent_bus", "type": "link<bus>"}, {"name": "realized", "type": "bool"}, {"name": "hotplugged", "type": "bool"}, {"name": "hotpluggable", "type": "bool"}, {"name": "lost_tick_policy", "type": "LostTickPolicy"}, {"name": "irq", "type": "uint8"}, {"name": "iobase", "type": "uint16"}, {"name": "base_year", "type": "int32"}, {"name": "unnamed-gpio-out[0]", "type": "link<irq>"}, {"name": "rtc-index[0]", "type": "child<memory-region>"}, {"name": "rtc[0]", "type": "child<memory-region>"}, {"name": "date", "type": "struct tm"}]}
+>> {"execute": "qom-get", "arguments": {"path": "/machine/unattached/device[2]/rtc", "property": "date"}}
+<< {"return": {"tm_year": 126, "tm_sec": 18, "tm_hour": 9, "tm_min": 9, "tm_mon": 11, "tm_mday": 6}}
+>> {"execute": "qom-set", "arguments": {"path": "/machine/unattached/device[2]/rtc", "property": "date", "value": {"tm_year": 135, "tm_mon": 5, "tm_mday": 1, "tm_hour": 0, "tm_min": 0, "tm_sec": 0}}}
+<< {"error": {"class": "GenericError", "desc": "Property 'mc146818rtc.date' is not writable"}}
+[exit 0]

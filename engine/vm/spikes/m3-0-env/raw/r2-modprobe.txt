@@ -1,0 +1,5 @@
+rc=0
+virtio_balloon         24576  0
+virtio                 20480  4 virtio_balloon,virtio_pci,virtio_blk,virtio_net
+virtio_ring            49152  5 virtio_balloon,virtio_pci,virtio_blk,virtio,virtio_net
+[exit 0]

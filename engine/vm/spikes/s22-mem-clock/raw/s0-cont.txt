@@ -1,0 +1,6 @@
+>> {"execute": "qmp_capabilities"}
+<< {"return": {}}
+>> {"execute": "cont"}
+event {"timestamp": {"seconds": 1796547631, "microseconds": 804843}, "event": "RESUME"}
+<< {"return": {}}
+[exit 0]

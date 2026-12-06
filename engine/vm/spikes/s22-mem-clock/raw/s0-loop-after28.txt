@@ -1,0 +1,16 @@
+09:00:15 1 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.0091592 s, 447 kB/s
+09:00:16 2 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.0039571 s, 1.0 MB/s
+09:00:17 3 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00154042 s, 2.7 MB/s
+09:00:18 4 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.0018553 s, 2.2 MB/s
+09:00:19 5 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00240555 s, 1.7 MB/s
+09:00:20 6 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00216072 s, 1.9 MB/s
+09:00:21 7 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00474406 s, 863 kB/s
+09:00:22 8 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00216892 s, 1.9 MB/s
+09:00:23 9 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00231534 s, 1.8 MB/s
+09:00:24 10 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00191613 s, 2.1 MB/s
+09:00:25 11 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00186447 s, 2.2 MB/s
+09:00:27 12 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00242884 s, 1.7 MB/s
+09:00:28 13 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00207367 s, 2.0 MB/s
+09:00:29 14 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00222138 s, 1.8 MB/s
+09:00:30 15 rc=0 4096 bytes (4.1 kB, 4.0 KiB) copied, 0.00191421 s, 2.1 MB/s
+[exit 0]

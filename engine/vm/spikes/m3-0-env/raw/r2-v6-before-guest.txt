@@ -1,0 +1,20 @@
+PING ff02::1%enp0s5(ff02::1%enp0s5) 56 data bytes
+64 bytes from fe80::5054:ff:fe80:2%enp0s5: icmp_seq=1 ttl=64 time=0.755 ms
+64 bytes from fe80::fc97:21ff:fe51:18d4%enp0s5: icmp_seq=1 ttl=64 time=2.09 ms
+64 bytes from fe80::5054:ff:fe80:3%enp0s5: icmp_seq=1 ttl=64 time=2.73 ms
+64 bytes from fe80::5054:ff:fe80:2%enp0s5: icmp_seq=2 ttl=64 time=0.390 ms
+64 bytes from fe80::fc97:21ff:fe51:18d4%enp0s5: icmp_seq=2 ttl=64 time=0.729 ms
+64 bytes from fe80::5054:ff:fe80:3%enp0s5: icmp_seq=2 ttl=64 time=4.37 ms
+64 bytes from fe80::5054:ff:fe80:2%enp0s5: icmp_seq=3 ttl=64 time=0.259 ms
+
+--- ff02::1%enp0s5 ping statistics ---
+3 packets transmitted, 3 received, +4 duplicates, 0% packet loss, time 2005ms
+rtt min/avg/max/mdev = 0.259/1.618/4.372/1.411 ms
+---
+fe80::5054:ff:fe80:3 dev enp0s5 lladdr 52:54:00:80:00:03 DELAY 
+fe80::2 dev enp0s4 lladdr 52:56:00:00:00:02 router STALE 
+fe80::fc97:21ff:fe51:18d4 dev enp0s5 lladdr fe:97:21:51:18:d4 DELAY 
+---
+22 TimeoutError timed out
+2311 TimeoutError timed out
+[exit 0]

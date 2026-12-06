@@ -1,0 +1,5 @@
+>> {"execute": "qmp_capabilities"}
+<< {"return": {}}
+>> {"execute": "balloon", "arguments": {"value": 2147483648}}
+<< {"return": {}}
+[exit 0]

@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+MemoryError
+               total        used        free      shared  buff/cache   available
+Mem:             469          70         293           0         117         398
+Swap:              0           0           0
+[exit 0]

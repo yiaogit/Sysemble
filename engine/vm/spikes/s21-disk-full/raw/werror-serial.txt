@@ -1,0 +1,40 @@
+[[0;32m  OK  [0m] Finished [0;1;39muser-runtime-dir@… Runtime Directory /run/user/1000.
+         Starting [0;1;39muser@1000.service[0m - User Manager for UID 1000...
+[   34.341690] cloud-init[452]: Cloud-init v. 22.4.2 running 'modules:config' at Sun, 06 Dec 2026 06:50:55 +0000. Up 33.98 seconds.
+[[0;32m  OK  [0m] Started [0;1;39muser@1000.service[0m - User Manager for UID 1000.
+[[0;32m  OK  [0m] Started [0;1;39msession-1.scope[0m - Session 1 of User dev.
+         Stopping [0;1;39mssh.service[0m - OpenBSD Secure Shell server...
+[[0;32m  OK  [0m] Stopped [0;1;39mssh.service[0m - OpenBSD Secure Shell server.
+         Starting [0;1;39mssh.service[0m - OpenBSD Secure Shell server...
+[[0;32m  OK  [0m] Started [0;1;39mssh.service[0m - OpenBSD Secure Shell server.
+[[0;32m  OK  [0m] Finished [0;1;39me2scrub_reap.serv…ine ext4 Metadata Check Snapshots.
+[[0;32m  OK  [0m] Reached target [0;1;39mmulti-user.target[0m - Multi-User System.
+[[0;32m  OK  [0m] Reached target [0;1;39mgraphical.target[0m - Graphical Interface.
+         Starting [0;1;39msystemd-update-ut… Record Runlevel Change in UTMP...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-update-ut… - Record Runlevel Change in UTMP.
+[[0;32m  OK  [0m] Finished [0;1;39mcloud-config.serv…ettings specified in cloud-config.
+         Starting [0;1;39mcloud-final.servi…xecute cloud user/final scripts...
+
+Debian GNU/Linux 12 s21b-a ttyS0
+
+s21b-a login: [   37.876038] cloud-init[493]: Cloud-init v. 22.4.2 running 'modules:final' at Sun, 06 Dec 2026 06:50:59 +0000. Up 37.72 seconds.
+ci-info: ++++++++++++++++++++++++++++++++++++++Authorized keys from /home/dev/.ssh/authorized_keys for user dev+++++++++++++++++++++++++++++++++++++++
+ci-info: +-------------+-------------------------------------------------------------------------------------------------+---------+-----------------+
+ci-info: |   Keytype   |                                       Fingerprint (sha256)                                      | Options |     Comment     |
+ci-info: +-------------+-------------------------------------------------------------------------------------------------+---------+-----------------+
+ci-info: | ssh-ed25519 | 4a:39:aa:25:05:84:cc:e2:ac:77:71:31:e0:d1:20:c1:43:06:9a:55:0b:d8:3c:7a:d6:05:b6:c9:a0:f2:17:3a |    -    | dev@sysemble-vm |
+ci-info: +-------------+-------------------------------------------------------------------------------------------------+---------+-----------------+
+<14>Dec  6 06:50:59 cloud-init: #############################################################
+<14>Dec  6 06:50:59 cloud-init: -----BEGIN SSH HOST KEY FINGERPRINTS-----
+<14>Dec  6 06:50:59 cloud-init: 1024 SHA256:vTkAMFD5YIod+ry/W+PgyUsdnfxqnD6l4Rfz7gYcPxY root@s21b-a (DSA)
+<14>Dec  6 06:51:00 cloud-init: 256 SHA256:m/wi5c/0i6gRTPLxB9womBLtwmluox/Dt3POCnZSaDg root@s21b-a (ECDSA)
+<14>Dec  6 06:51:00 cloud-init: 256 SHA256:MAPC387/h4sSBqYEn0s1o/77cKJH7jfX0E4e8J8xQgY root@s21b-a (ED25519)
+<14>Dec  6 06:51:00 cloud-init: 3072 SHA256:uk1b6ZtkXub2zSnl5gD7AerJULomMz5sukqhMIJXqFE root@s21b-a (RSA)
+<14>Dec  6 06:51:00 cloud-init: -----END SSH HOST KEY FINGERPRINTS-----
+<14>Dec  6 06:51:00 cloud-init: #############################################################
+-----BEGIN SSH HOST KEY KEYS-----
+ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCEjLyV6MB9EW+cVcA9ZH4reGkDDjEAiV77l4s8781ZPJxNQspv6ab4jpDNXhaezStIV5YKl4GZ4F6rzs7FFkBc= root@s21b-a
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ/kokOabZ9HXfSyoqbk/bhHQ291Ud7yBwpnfPCk+Fkq root@s21b-a
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC/pn/joNckhIX5/vw0/mkcmcmjTj9M9OXcmw05WETmEXt32ipz53KrQsCOWzBdEGbVqqmVyIaHTQ3yR1JjorqJB2PbK4Yd5vmINMBkI1SKEJdBIy+bnN43GnVZQRbqXZO00VxTRM8ZRAxlexBThfljT5ELZ28p/Pf00F+zu4QF8kRQe4xP4oZPJKmAfVBqXGdicfjP9ZpssHSXhce0u4XDrnjXlIl+iRKKpluCiojNvMj8PR4tyvFjRuqGPerWsumSYH4kCKdyCXWMbKfRCVt0cH2xycORhHj0YyToqbNoqatZxakDXdlKHqtltwPdHb/PrLgEywC7eLZi+0QPuTLXJhrDR49wiDS1UgLsz1fi7xk+WYPvqoblk2b2FYAN60kCKe5KFocUfo9ejUflM58pGHch1jxywf4JMRVCflNc8xi0Ms9jOPiblA0dOYpXilaba6CMbeYVq6QRoPhO8gnJNa/I2kAiBL+in/QOTJVwr1tv363grKLEMXM9mKsZT7U= root@s21b-a
+-----END SSH HOST KEY KEYS-----
+[   38.582369] cloud-init[493]: Cloud-init v. 22.4.2 finished at Sun, 06 Dec 2026 06:51:00 +0000. Datasource DataSourceNoCloud [seed=/dev/vdb][dsmode=net].  Up 38.55 seconds

@@ -1,0 +1,15 @@
+08:19:14.327 === s22.sh all on sysemble-vm, QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)
+08:19:14.329 installing dosfstools and mtools
+08:19:14.363 === step 0: write fault on a real guest
+08:19:14.411 start A port=2301 mem=2048 extra=[]: exit 0
+08:25:58.369 ssh on 2301: not reachable after 400 s
+08:25:58.373 === balloon
+08:25:58.686 start B port=2302 mem=2048 extra=[-device virtio-balloon-pci,id=bal0]: exit 0
+08:32:42.716 ssh on 2302: not reachable after 400 s
+08:32:42.720 === 512 MiB from the start, no balloon
+08:32:43.052 start C port=2303 mem=512 extra=[]: exit 0
+08:39:27.013 ssh on 2303: not reachable after 400 s
+08:39:27.017 === clock
+08:39:27.099 start D port=2304 mem=1024 extra=[-rtc base=2030-01-01T00:00:00]: exit 0
+08:46:11.098 ssh on 2304: not reachable after 400 s
+08:46:11.129 === done

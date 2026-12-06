@@ -1,0 +1,4 @@
+22 open
+8080 open
+5999 ConnectionRefusedError [Errno 111] Connection refused
+[exit 0]

@@ -1,0 +1,23 @@
+name "virtio-blk-pci", bus PCI, alias "virtio-blk"
+name "virtio-blk-pci-non-transitional", bus PCI
+name "virtio-blk-pci-transitional", bus PCI
+name "virtio-net-pci", bus PCI, alias "virtio-net"
+name "virtio-net-pci-non-transitional", bus PCI
+name "virtio-net-pci-transitional", bus PCI
+name "virtio-balloon-pci", bus PCI, alias "virtio-balloon"
+name "virtio-balloon-pci-non-transitional", bus PCI
+name "virtio-balloon-pci-transitional", bus PCI
+---
+Available netdev backend types:
+socket
+stream
+dgram
+hubport
+tap
+user
+l2tpv3
+vde
+bridge
+vhost-user
+vhost-vdpa
+[exit 0]

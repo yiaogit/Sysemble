@@ -1,0 +1,5 @@
+Tue Jan  1 00:02:48 UTC 2030
+       Server: n/a (3.debian.pool.ntp.org)
+Poll interval: 0 (min: 32s; max 34min 8s)
+ Packet count: 0
+[exit 0]

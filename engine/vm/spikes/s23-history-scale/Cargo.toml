@@ -1,0 +1,13 @@
+[package]
+name = "s23-history-scale"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# 独立工作区：不进入仓库根 Cargo.toml 的 workspace，构建产物留在本目录 target/。
+[dependencies]
+sysemble-runtime = { path = "../../../../crates/sysemble-runtime" }
+sysemble-api = { path = "../../../../crates/sysemble-api" }
+[workspace]
+[profile.release]
+debug = 0

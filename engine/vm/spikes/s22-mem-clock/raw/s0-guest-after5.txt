@@ -1,0 +1,24 @@
+09:00:40 24 rc=2 
+09:00:41 25 rc=2 
+09:00:42 26 rc=2 
+09:00:43 27 rc=2 
+09:00:53 28 rc=2 
+09:00:54 29 rc=2 
+09:00:55 30 rc=2 
+09:00:56 31 rc=2 
+09:00:57 32 rc=2 
+09:00:58 33 rc=2 
+---
+rw,relatime,discard,errors=remount-ro
+---
+[   69.921659] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm sh: Detected aborted journal
+[   69.927926] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm systemd-journal: Detected aborted journal
+[   69.937141] EXT4-fs (vda1): Remounting filesystem read-only
+[   69.941937] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm sh: Detected aborted journal
+[   69.947968] EXT4-fs (vda1): Remounting filesystem read-only
+[   69.952617] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm systemd-journal: Detected aborted journal
+[   69.958731] EXT4-fs (vda1): Remounting filesystem read-only
+[   69.967090] EXT4-fs (vda1): Remounting filesystem read-only
+[   69.970815] EXT4-fs error (device vda1): ext4_journal_check_start:83: comm systemd-journal: Detected aborted journal
+[   69.977749] EXT4-fs (vda1): Remounting filesystem read-only
+[exit 0]

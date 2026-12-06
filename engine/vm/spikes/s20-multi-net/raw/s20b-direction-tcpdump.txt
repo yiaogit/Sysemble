@@ -1,0 +1,26 @@
+Warning: Permanently added '[127.0.0.1]:2202' (ED25519) to the list of known hosts.
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on eth1, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+05:17:48.909293 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 1, length 64
+05:17:48.909541 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 1, length 64
+05:17:49.918907 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 2, length 64
+05:17:49.919321 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 2, length 64
+05:17:50.943582 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 3, length 64
+05:17:50.944356 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 3, length 64
+05:17:51.970549 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 4, length 64
+05:17:51.971191 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 4, length 64
+05:17:52.991997 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 5, length 64
+05:17:52.992661 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 5, length 64
+05:17:54.015686 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 6, length 64
+05:17:54.016406 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 6, length 64
+05:17:55.039216 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 7, length 64
+05:17:55.039895 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 7, length 64
+05:17:56.063388 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 8, length 64
+05:17:56.064035 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 8, length 64
+05:17:57.087691 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 9, length 64
+05:17:57.088301 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 9, length 64
+05:17:58.111851 IP 10.20.0.1 > 10.20.0.2: ICMP echo request, id 670, seq 10, length 64
+05:17:58.112224 IP 10.20.0.2 > 10.20.0.1: ICMP echo reply, id 670, seq 10, length 64
+20 packets captured
+20 packets received by filter
+0 packets dropped by kernel
