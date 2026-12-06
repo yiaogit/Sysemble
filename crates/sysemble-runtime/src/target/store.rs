@@ -1,4 +1,5 @@
-//! What the host keeps about a target (design 0008 §5.3): `targets/<name>/`.
+//! What the host keeps about a target (design 0008 §5.3, §8.6):
+//! `targets/<workspace>/<target>/` (see `roster`).
 //!
 //! ```text
 //! target.yaml          the definition as the user gave it
@@ -16,9 +17,12 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sysemble_api::{
-    AccessChannel, Arch, DisplayMode, StageReached, TargetState, DEFAULT_BOOT_TIMEOUT_S,
+    AccessChannel, Arch, DisplayMode, LinkConditions, StageReached, TargetState,
+    DEFAULT_BOOT_TIMEOUT_S, DEFAULT_TARGET_NAME,
 };
 
 use super::driver::ExitBy;
@@ -126,6 +130,56 @@ pub struct TargetRecord {
     /// Absent in records written before this was kept.
     #[serde(default)]
     pub emulator: Option<EmulatorSeen>,
+    /// The version of the launch description it was created with: 1 for a
+    /// target of M2, 2 from M3 on (design 0008 §8.2).
+    #[serde(default = "launch_version_of_m2")]
+    pub launch_version: u32,
+    /// Its number in the virtual machine, 1 to 8 (design 0008 §8.1); a
+    /// record of M2 has none and is the one target there was, number 1.
+    #[serde(default = "slot_of_m2")]
+    pub slot: u8,
+    /// Its interfaces on named networks, in the order of the definition.
+    #[serde(default)]
+    pub nics: Vec<NicRecord>,
+    /// How far its hardware clock is ahead of real time (contract N7.4).
+    #[serde(default)]
+    pub clock_offset_ms: i64,
+    /// What was set on it while it runs, for `target.status` to report.
+    #[serde(default)]
+    pub applied: Applied,
+}
+
+/// One interface of a target on a named network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NicRecord {
+    /// The network's name.
+    pub net: String,
+    pub mac: String,
+    pub tap: String,
+}
+
+/// What the host set on a running target (design 0008 §8.6). It belongs to
+/// one boot: the driver's taps and balloon go with the emulator, so this is
+/// cleared when a new boot begins or the target is seen stopped.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Applied {
+    /// The boot these belong to.
+    #[serde(default)]
+    pub boot: u32,
+    /// The last conditions set, by network name. Absent: none set.
+    #[serde(default)]
+    pub conditions: BTreeMap<String, LinkConditions>,
+    /// The last size the balloon was asked for.
+    #[serde(default)]
+    pub balloon_target_mb: Option<u64>,
+}
+
+fn launch_version_of_m2() -> u32 {
+    1
+}
+
+fn slot_of_m2() -> u8 {
+    crate::target::roster::M2_SLOT
 }
 
 /// What the driver said of the emulator it started (design 0008 §4). Kept
@@ -135,6 +189,10 @@ pub struct EmulatorSeen {
     pub version: String,
     pub machine: String,
     pub accel: String,
+    /// The command line it was started with the first time (contract N11:
+    /// a `check/v2` verdict names it). Absent in records of M2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub argv: Vec<String>,
 }
 
 /// Who a target belongs to (design 0013 §1.3). The next self-test replaces
@@ -156,6 +214,10 @@ impl TargetRecord {
     /// The caller forgets the frames and the serial log kept on the host.
     pub fn begin_boot(&mut self, boot: u32) {
         self.boot = boot;
+        self.applied = Applied {
+            boot,
+            ..Applied::default()
+        };
         self.stages.clear();
         self.families = Families::default();
         self.last_frame = None;
@@ -172,6 +234,9 @@ pub struct TargetStore {
     dir: PathBuf,
     /// How many frames are kept (the most recent ones).
     keep_frames: usize,
+    /// The target's name, where it was given (see `roster`). Only for the
+    /// way back that messages suggest.
+    name: Option<String>,
 }
 
 fn invalid_data(message: &str) -> io::Error {
@@ -185,7 +250,29 @@ impl TargetStore {
         Self {
             dir: targets_root.join(name),
             keep_frames: crate::target::frames::KEEP_DEFAULT,
+            name: None,
         }
+    }
+
+    /// The same store, knowing the target's name.
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = Some(name.to_string());
+        self
+    }
+
+    /// What a suggested command adds to address this target: nothing for
+    /// `main` (or a target whose name was not given), ` --name <name>` for
+    /// any other.
+    pub fn name_option(&self) -> String {
+        match self.name.as_deref() {
+            Some(name) if name != DEFAULT_TARGET_NAME => format!(" --name {name}"),
+            _ => String::new(),
+        }
+    }
+
+    /// The target's name, `main` when none was given.
+    pub fn target_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(DEFAULT_TARGET_NAME)
     }
 
     /// The same store, keeping up to `frames` frames instead of the few a
@@ -367,6 +454,11 @@ mod tests {
             last_frame: None,
             made_by: MadeBy::Agent,
             emulator: None,
+            launch_version: 2,
+            slot: 1,
+            nics: Vec::new(),
+            clock_offset_ms: 0,
+            applied: Applied::default(),
         }
     }
 

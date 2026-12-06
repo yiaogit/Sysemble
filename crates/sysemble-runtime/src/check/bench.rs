@@ -1,4 +1,5 @@
-//! What the executor works on: a bench with one target on it.
+//! What the executor works on: a bench with one target on it, and the rig
+//! that holds the benches of one definition (design 0013 §10).
 //!
 //! Every method is one of the capabilities of the M2 contract's method table
 //! and answers what that capability answers. A self-test's bench is the
@@ -9,8 +10,8 @@
 use std::time::Duration;
 
 use sysemble_api::{
-    About, ApiError, InputSink, Outcome, TargetCopyResult, TargetExecResult, TargetStatusResult,
-    TargetUiResult, TargetWaitResult,
+    About, ApiError, ErrorCode, InputSink, Outcome, TargetCopyResult, TargetExecResult,
+    TargetStatusResult, TargetUiResult, TargetWaitResult, DEFAULT_TARGET_NAME,
 };
 
 use crate::target::wait::Condition;
@@ -99,6 +100,36 @@ pub trait Bench {
         None
     }
 
+    // The faults of `check/v2` that act on one target (contract N6, N7). A
+    // bench of `check/v1` keeps these as they are: the definitions it runs
+    // cannot contain them.
+
+    /// The memory the target's definition gives it, in MiB.
+    fn memory_mb(&self) -> u64 {
+        0
+    }
+    /// Change the interface on network `net` (`target link`). Returns what
+    /// was read back, as lines for the record.
+    fn link(&self, _net: &str, _change: &LinkChange) -> Result<Vec<String>, ApiError> {
+        Err(not_here("change a link"))
+    }
+    /// Make writes to disk `disk` fail, or not (`target fault disk-error`).
+    /// Returns what was read back.
+    fn disk_error(&self, _disk: u32, _on: bool) -> Result<Vec<String>, ApiError> {
+        Err(not_here("make a disk fail"))
+    }
+    /// Ask the balloon for `mb` MiB, or with `None` only read it. Returns
+    /// its actual size. Does not wait for it to get there.
+    fn balloon(&self, _mb: Option<u64>) -> Result<u64, ApiError> {
+        Err(not_here("press on memory"))
+    }
+    /// Move the hardware clock of the target, which is stopped or has not
+    /// been created yet (then it takes effect when it is). Returns the
+    /// offset from real time it will start with, in milliseconds.
+    fn clock(&self, _change: &ClockChange) -> Result<i64, ApiError> {
+        Err(not_here("move a clock"))
+    }
+
     // What follows is for a bench that keeps a record of the run (a sealed
     // verdict's does: design 0014 §1.3). None of it takes part in judging:
     // the executor tells the bench where it is, and takes back only the
@@ -115,6 +146,81 @@ pub trait Bench {
     /// One execution of the definition is over; the next one, if any, will
     /// begin by removing the target.
     fn run_ended(&self, _run: u32) {}
+}
+
+pub use crate::target::change::{ClockChange, LinkChange, Probe, ProbeOutcome};
+
+pub(crate) fn not_here(what: &str) -> ApiError {
+    ApiError::internal(format!("this bench cannot {what}"))
+}
+
+/// The targets of one definition and the networks between them (design
+/// 0013 §10.1). A `check/v1` definition's rig is [`Lone`]: one bench,
+/// called `main`, and no networks.
+pub trait Rig {
+    /// The bench of the target called `name`.
+    fn bench(&self, name: &str) -> Option<&dyn Bench>;
+    /// A new execution begins: whatever an earlier one (or an earlier
+    /// self-test) left of this definition's targets and networks is
+    /// removed, and its networks are made anew.
+    fn begin_run(&self, run: u32) -> Result<(), ApiError>;
+    /// Connect from the probe of network `net` to `address`:`port`.
+    fn probe(
+        &self,
+        _net: &str,
+        _address: &str,
+        _port: u16,
+        _timeout: Duration,
+    ) -> Result<Probe, ApiError> {
+        Err(not_here("probe a port"))
+    }
+    /// See [`Bench::out_of_memory`]: for any of the targets.
+    fn out_of_memory(&self) -> Option<String> {
+        None
+    }
+    /// See [`Bench::step_began`]; `target` is the target the step acts on.
+    fn step_began(&self, _run: u32, _index: u32, _kind: sysemble_api::StepKind, _target: &str) {}
+    /// See [`Bench::step_ended`].
+    fn step_ended(&self, _run: u32, _index: u32, _outcome: Outcome, _target: &str) -> Vec<u32> {
+        Vec::new()
+    }
+    /// See [`Bench::run_ended`].
+    fn run_ended(&self, _run: u32) {}
+}
+
+/// The rig of a `check/v1` definition: its one bench, as M2 had it.
+pub struct Lone<'a>(pub &'a dyn Bench);
+
+impl Rig for Lone<'_> {
+    fn bench(&self, name: &str) -> Option<&dyn Bench> {
+        (name == DEFAULT_TARGET_NAME).then_some(self.0)
+    }
+
+    fn begin_run(&self, _run: u32) -> Result<(), ApiError> {
+        self.0.remove()
+    }
+
+    fn out_of_memory(&self) -> Option<String> {
+        self.0.out_of_memory()
+    }
+
+    fn step_began(&self, run: u32, index: u32, kind: sysemble_api::StepKind, _target: &str) {
+        self.0.step_began(run, index, kind);
+    }
+
+    fn step_ended(&self, run: u32, index: u32, outcome: Outcome, _target: &str) -> Vec<u32> {
+        self.0.step_ended(run, index, outcome)
+    }
+
+    fn run_ended(&self, run: u32) {
+        self.0.run_ended(run);
+    }
+}
+
+/// Whether an error means "there is no such target" — for a fault on a
+/// target that has not been created yet.
+pub fn is_absent(error: &ApiError) -> bool {
+    error.code == ErrorCode::SysembleNotFound
 }
 
 /// Time, so that a test need not wait for it.

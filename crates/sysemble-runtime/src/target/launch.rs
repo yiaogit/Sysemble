@@ -12,8 +12,12 @@ use sysemble_api::TargetDefinition;
 /// The two types of a launch description that the definition already has.
 pub use sysemble_api::{Arch, Firmware};
 
-/// The only version of the launch description there is.
-pub const LAUNCH_VERSION: u32 = 1;
+/// The version of the launch description of M2. A target created then is
+/// started again from the description it has; the host never writes one.
+pub const LAUNCH_VERSION_V1: u32 = 1;
+
+/// The version the host writes from M3 on (design 0008 §8.2).
+pub const LAUNCH_VERSION: u32 = 2;
 
 /// Where the target's SSH port is forwarded to inside the hosting virtual
 /// machine (loopback only).
@@ -137,6 +141,76 @@ pub struct LaunchSpec {
     /// definition gives SSH access; only then is a port forwarded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_guest_port: Option<u16>,
+    /// Version 2: the port it is forwarded to inside the hosting machine,
+    /// one per target (design 0008 §8.1). Present exactly when
+    /// `ssh_guest_port` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_host_port: Option<u16>,
+    /// Version 2: the interfaces on named networks, in the definition's
+    /// order (always present, maybe empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nics: Option<Vec<LaunchNic>>,
+    /// Version 2: how far the hardware clock is ahead of real time, in
+    /// milliseconds (always present, 0 without a clock).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<i64>,
+}
+
+/// One interface on a named network (design 0008 §8.2). The names of the
+/// tap and the bridge are the host's; nothing of the definition is in them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchNic {
+    pub net: String,
+    pub tap: String,
+    pub bridge: String,
+    pub mac: String,
+}
+
+/// What a launch description takes besides the definition: where the target
+/// sits in the hosting machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    /// The target's number, 1 to 8 (design 0008 §8.1).
+    pub slot: u8,
+    pub nics: Vec<LaunchNic>,
+    pub clock_offset_ms: i64,
+}
+
+impl Seat {
+    /// The seat of a lone target: number 1, no networks, the clock of the
+    /// definition taken at `now_ms` (Unix milliseconds).
+    pub fn lone(definition: &TargetDefinition, now_ms: i64) -> Seat {
+        Seat {
+            slot: 1,
+            nics: Vec::new(),
+            clock_offset_ms: clock_offset_ms(definition, now_ms),
+        }
+    }
+}
+
+/// The milliseconds since the Unix epoch, now.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// How far ahead of real time the hardware clock of a target being created
+/// at `now_ms` starts (contract N7.4): `start` minus now, `offset_s`, or 0.
+/// The definition has been checked, so `start` parses.
+pub fn clock_offset_ms(definition: &TargetDefinition, now_ms: i64) -> i64 {
+    match &definition.clock {
+        Some(clock) => match (&clock.start, clock.offset_s) {
+            (Some(start), _) => sysemble_api::parse_utc_seconds(start)
+                .map(|seconds| seconds.saturating_mul(1000).saturating_sub(now_ms))
+                .unwrap_or(0),
+            (None, Some(seconds)) => seconds.saturating_mul(1000),
+            (None, None) => 0,
+        },
+        None => 0,
+    }
 }
 
 /// Whether the main image is an optical image. Only the file name decides
@@ -167,7 +241,13 @@ pub fn translate(
     definition: &TargetDefinition,
     instance: &Instance,
     place: &dyn Fn(&str) -> String,
+    seat: &Seat,
 ) -> LaunchSpec {
+    let ssh_guest_port = definition
+        .access
+        .as_ref()
+        .and_then(|access| access.ssh.as_ref())
+        .map(|ssh| ssh.port());
     LaunchSpec {
         version: LAUNCH_VERSION,
         instance: instance.clone(),
@@ -194,11 +274,10 @@ pub fn translate(
                 },
             })
             .collect(),
-        ssh_guest_port: definition
-            .access
-            .as_ref()
-            .and_then(|access| access.ssh.as_ref())
-            .map(|ssh| ssh.port()),
+        ssh_guest_port,
+        ssh_host_port: ssh_guest_port.map(|_| super::roster::ssh_host_port_of(seat.slot)),
+        nics: Some(seat.nics.clone()),
+        clock_offset_ms: Some(seat.clock_offset_ms),
     }
 }
 
@@ -276,11 +355,16 @@ mod tests {
             "{:?}",
             definition.problems()
         );
-        let launch = translate(&definition, &fixed(), &in_workspace);
+        let launch = translate(
+            &definition,
+            &fixed(),
+            &in_workspace,
+            &Seat::lone(&definition, 0),
+        );
         assert_eq!(
             serde_json::to_value(&launch).unwrap(),
             json!({
-                "version": 1,
+                "version": 2,
                 "instance": "5f0c2a9e7b1d4c3a8e6f0a1b2c3d4e5f",
                 "arch": "x86_64",
                 "firmware": "uefi",
@@ -293,7 +377,10 @@ mod tests {
                     // An existing image stays a disk whatever it is called.
                     {"path": "/work/out/seed.iso"}
                 ],
-                "ssh_guest_port": 22
+                "ssh_guest_port": 22,
+                "ssh_host_port": 2222,
+                "nics": [],
+                "clock_offset_ms": 0
             })
         );
         let text = serde_json::to_string(&launch).unwrap();
@@ -314,9 +401,12 @@ mod tests {
             "display": false,
             "access": {"serial": {"user": "root", "password": ""}}
         }));
-        let launch = translate(&definition, &fixed(), &|relative| {
-            format!("/dev/disk/{relative}")
-        });
+        let launch = translate(
+            &definition,
+            &fixed(),
+            &|relative| format!("/dev/disk/{relative}"),
+            &Seat::lone(&definition, 0),
+        );
         assert_eq!(launch.arch, Arch::Aarch64);
         assert_eq!(launch.firmware, Firmware::Uefi);
         assert_eq!(
@@ -329,6 +419,7 @@ mod tests {
         assert_eq!(launch.ssh_guest_port, None);
         let value = serde_json::to_value(&launch).unwrap();
         assert!(value.get("ssh_guest_port").is_none(), "{value}");
+        assert!(value.get("ssh_host_port").is_none(), "{value}");
 
         let with_port = self::definition(json!({
             "apiVersion": "sysemble.dev/target/v1",
@@ -337,24 +428,99 @@ mod tests {
             "firmware": "bios",
             "access": {"ssh": {"user": "u", "key": "keys/id", "port": 2200}}
         }));
-        let launch = translate(&with_port, &fixed(), &in_workspace);
+        let launch = translate(
+            &with_port,
+            &fixed(),
+            &in_workspace,
+            &Seat::lone(&with_port, 0),
+        );
         assert_eq!(launch.firmware, Firmware::Bios);
         assert_eq!(launch.ssh_guest_port, Some(2200));
     }
 
     #[test]
     fn a_launch_description_with_an_unknown_field_is_not_read() {
+        let plain = definition(json!({
+            "apiVersion": "sysemble.dev/target/v1",
+            "image": "disk.img",
+            "arch": "x86_64"
+        }));
         let mut value = serde_json::to_value(translate(
-            &definition(json!({
-                "apiVersion": "sysemble.dev/target/v1",
-                "image": "disk.img",
-                "arch": "x86_64"
-            })),
+            &plain,
             &fixed(),
             &in_workspace,
+            &Seat::lone(&plain, 0),
         ))
         .unwrap();
         value["extra"] = json!(1);
         assert!(serde_json::from_value::<LaunchSpec>(value).is_err());
+    }
+
+    #[test]
+    fn a_seat_with_networks_and_a_clock_goes_into_version_2() {
+        let definition = definition(json!({
+            "apiVersion": "sysemble.dev/target/v2",
+            "image": "out/disk.img",
+            "arch": "x86_64",
+            "access": {"ssh": {"user": "dev", "key": "keys/id"}},
+            "networks": [{"name": "lan"}, {"name": "wan", "mac": "52:54:00:aa:bb:01"}],
+            "clock": {"start": "2030-01-01T00:00:00Z"}
+        }));
+        assert!(
+            definition.problems().is_empty(),
+            "{:?}",
+            definition.problems()
+        );
+        // 2026-12-06T12:00:00Z
+        let now = 1_796_558_400_000;
+        let seat = Seat {
+            slot: 3,
+            nics: vec![
+                LaunchNic {
+                    net: "lan".into(),
+                    tap: "sxt-3-1".into(),
+                    bridge: "sxb-2".into(),
+                    mac: definition.mac_on("client", "lan").unwrap(),
+                },
+                LaunchNic {
+                    net: "wan".into(),
+                    tap: "sxt-3-2".into(),
+                    bridge: "sxb-1".into(),
+                    mac: definition.mac_on("client", "wan").unwrap(),
+                },
+            ],
+            clock_offset_ms: clock_offset_ms(&definition, now),
+        };
+        let launch = translate(&definition, &fixed(), &in_workspace, &seat);
+        let value = serde_json::to_value(&launch).unwrap();
+        assert_eq!(value["version"], 2);
+        assert_eq!(value["ssh_host_port"], 2224);
+        assert_eq!(value["nics"][1]["mac"], "52:54:00:aa:bb:01");
+        assert_eq!(value["nics"][0]["tap"], "sxt-3-1");
+        assert_eq!(value["clock_offset_ms"], 1_893_456_000_000_i64 - now);
+        assert_eq!(serde_json::from_value::<LaunchSpec>(value).unwrap(), launch);
+    }
+
+    #[test]
+    fn the_clock_offset_is_start_minus_now_or_the_offset_or_nothing() {
+        let with = |clock: serde_json::Value| {
+            definition(json!({
+                "apiVersion": "sysemble.dev/target/v2",
+                "image": "disk.img",
+                "arch": "x86_64",
+                "clock": clock
+            }))
+        };
+        assert_eq!(clock_offset_ms(&with(json!({"offset_s": -60})), 5), -60_000);
+        assert_eq!(
+            clock_offset_ms(&with(json!({"start": "1970-01-01T00:01:00Z"})), 1_000),
+            59_000
+        );
+        let none = definition(json!({
+            "apiVersion": "sysemble.dev/target/v1",
+            "image": "disk.img",
+            "arch": "x86_64"
+        }));
+        assert_eq!(clock_offset_ms(&none, 123), 0);
     }
 }

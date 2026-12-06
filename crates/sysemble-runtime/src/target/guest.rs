@@ -11,11 +11,12 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::change::{LinkChange, Probe};
 use super::driver::{
-    DownReport, DriverError, DriverErrorKind, ExecReport, Frame, Loaded, Login, LoginSecret, Moved,
-    Probed, Saved, SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport,
-    DIFF_REPORT_MAX, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS, OUTPUT_MAX, SAVE_TIME_LIMIT,
-    SERIAL_READ_MAX, SERIAL_WRITE_MAX,
+    DownReport, DriverError, DriverErrorKind, ExecReport, Frame, LinkReport, Loaded, Login,
+    LoginSecret, Moved, NetUp, NetUpReport, Probed, Saved, SerialChunk, StatusReport, StopReason,
+    TargetDriver, TextBuffer, UpReport, DIFF_REPORT_MAX, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS,
+    OUTPUT_MAX, SAVE_TIME_LIMIT, SERIAL_READ_MAX, SERIAL_WRITE_MAX,
 };
 use super::exchange::{png_dimensions, verified, Exchange};
 use super::launch::{Instance, LaunchSpec};
@@ -48,7 +49,19 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// its exit code and standard output.
 pub trait ToolRunner: Send + Sync {
     fn run(&self, args: &[String], timeout: Duration) -> Result<CapturedOutput, ExecError>;
+
+    /// Run `sysemble-guest net <args…>` (design 0008 §8.4). A runner that
+    /// only knows `target` cannot.
+    fn run_net(&self, _args: &[String], _timeout: Duration) -> Result<CapturedOutput, ExecError> {
+        Err(ExecError::Failed(
+            "this runner cannot run the network subcommands".to_string(),
+        ))
+    }
 }
+
+/// How long `net up` and `net down` may take: a few `ip` commands, a module
+/// or two loaded.
+const NET_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The driver that talks to the real tool.
 pub struct GuestDriver {
@@ -118,22 +131,33 @@ impl GuestDriver {
         args: &[String],
         timeout: Duration,
     ) -> Result<Value, DriverError> {
-        let output = self
-            .runner
-            .run(args, timeout)
-            .map_err(|error| match error {
-                ExecError::Timeout => DriverError::new(
-                    DriverErrorKind::Timeout,
-                    format!("the target driver did not answer `{subcommand}` in time"),
+        self.answer(subcommand, self.runner.run(args, timeout))
+    }
+
+    /// Run `net <args…>` and read its one line of answer.
+    fn run_net(&self, subcommand: &str, args: &[String]) -> Result<Value, DriverError> {
+        self.answer(subcommand, self.runner.run_net(args, NET_TIMEOUT))
+    }
+
+    /// Read the one line of answer of a run.
+    fn answer(
+        &self,
+        subcommand: &str,
+        ran: Result<CapturedOutput, ExecError>,
+    ) -> Result<Value, DriverError> {
+        let output = ran.map_err(|error| match error {
+            ExecError::Timeout => DriverError::new(
+                DriverErrorKind::Timeout,
+                format!("the target driver did not answer `{subcommand}` in time"),
+            ),
+            other => DriverError::new(
+                DriverErrorKind::Unreachable,
+                format!(
+                    "the target driver could not be run: {}",
+                    clean_chars(&other.to_string(), MESSAGE_MAX_CHARS)
                 ),
-                other => DriverError::new(
-                    DriverErrorKind::Unreachable,
-                    format!(
-                        "the target driver could not be run: {}",
-                        clean_chars(&other.to_string(), MESSAGE_MAX_CHARS)
-                    ),
-                ),
-            })?;
+            ),
+        })?;
         wire::read_answer(output.exit_code, &output.stdout).map_err(|mut error| {
             // A tool that printed nothing was most likely never started (not
             // there, not executable, refused by `sudo`); say so, with the one
@@ -526,6 +550,107 @@ impl TargetDriver for GuestDriver {
         )?;
         wire::diff_report(&bytes, from, to)
     }
+
+    fn net_up(&self, net: &NetUp) -> Result<NetUpReport, DriverError> {
+        let mut args = vec![
+            "up".to_string(),
+            "--id".to_string(),
+            net.id.to_string(),
+            "--subnet".to_string(),
+            net.subnet.to_string(),
+        ];
+        if net.attach {
+            args.push("--attach".to_string());
+        }
+        wire::net_up_report(self.run_net("net up", &args)?, net)
+    }
+
+    fn link(
+        &self,
+        instance: &Instance,
+        nic: u8,
+        change: &LinkChange,
+    ) -> Result<LinkReport, DriverError> {
+        let mut extra = vec!["--nic".to_string(), nic.to_string()];
+        match change {
+            LinkChange::Set(conditions) => {
+                let set = serde_json::json!({
+                    "delay_ms": conditions.delay_ms.unwrap_or(0),
+                    "jitter_ms": conditions.jitter_ms.unwrap_or(0),
+                    "loss_pct": conditions.loss_pct.unwrap_or_default(),
+                    "direction": conditions.direction.unwrap_or_default(),
+                });
+                extra.push("--set".to_string());
+                extra.push(set.to_string());
+            }
+            LinkChange::Clear => extra.push("--clear".to_string()),
+            LinkChange::Unplug => extra.push("--unplug".to_string()),
+            LinkChange::Plug => extra.push("--plug".to_string()),
+        }
+        wire::link_report(
+            self.call("link", instance, &extra, CALL_TIMEOUT)?,
+            nic,
+            change,
+        )
+    }
+
+    fn disk_error(&self, instance: &Instance, disk: u32, on: bool) -> Result<bool, DriverError> {
+        let extra = [
+            "--disk".to_string(),
+            disk.to_string(),
+            if on { "--on" } else { "--off" }.to_string(),
+        ];
+        wire::disk_error_report(
+            self.call("disk-error", instance, &extra, CALL_TIMEOUT)?,
+            disk,
+            on,
+        )
+    }
+
+    fn balloon(&self, instance: &Instance, mb: Option<u64>) -> Result<u64, DriverError> {
+        let extra = match mb {
+            Some(mb) => vec!["--mb".to_string(), mb.to_string()],
+            None => vec!["--query".to_string()],
+        };
+        wire::balloon_report(self.call("balloon", instance, &extra, CALL_TIMEOUT)?)
+    }
+
+    fn clock(&self, instance: &Instance, offset_ms: i64) -> Result<i64, DriverError> {
+        let extra = ["--offset-ms".to_string(), offset_ms.to_string()];
+        wire::clock_report(
+            self.call("clock", instance, &extra, CALL_TIMEOUT)?,
+            offset_ms,
+        )
+    }
+
+    fn net_probe(
+        &self,
+        id: u8,
+        address: std::net::Ipv4Addr,
+        port: u16,
+        timeout: Duration,
+    ) -> Result<Probe, DriverError> {
+        let args = [
+            "probe".to_string(),
+            "--id".to_string(),
+            id.to_string(),
+            "--address".to_string(),
+            address.to_string(),
+            "--port".to_string(),
+            port.to_string(),
+            "--timeout-ms".to_string(),
+            timeout.as_millis().to_string(),
+        ];
+        wire::probe_report(self.run_net("net probe", &args)?, timeout)
+    }
+
+    fn net_down(&self, id: u8) -> Result<(), DriverError> {
+        self.run_net(
+            "net down",
+            &["down".to_string(), "--id".to_string(), id.to_string()],
+        )
+        .map(|_| ())
+    }
 }
 
 /// How long the host waits for `save`, `load` and `diff`: the limit the
@@ -630,7 +755,12 @@ mod tests {
             "apiVersion": "sysemble.dev/target/v1", "image": "out/disk.img", "arch": "x86_64"
         }))
         .unwrap();
-        translate(&definition, &id(), &in_workspace)
+        translate(
+            &definition,
+            &id(),
+            &in_workspace,
+            &crate::target::launch::Seat::lone(&definition, 0),
+        )
     }
 
     fn up_answer() -> serde_json::Value {

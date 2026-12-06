@@ -29,25 +29,32 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use sysemble_api::{
-    About, ApiError, Arch, CheckDefinition, CheckRunParams, CheckRunStarted, EmulatorInfo,
-    ErrorCode, EvidenceEnvironment, EvidenceInputs, EvidenceManifest, EvidenceOrigin, InputFile,
-    InputRole, Outcome, Protection, Reason, Sealed, TargetDefinition, Verdict, COPY_MAX_BYTES,
+    definitions_of_cell, matrix_verdict, About, ApiError, Arch, CheckDefinition, CheckResult,
+    CheckRunParams, CheckRunStarted, EmulatorInfo, ErrorCode, EvidenceEnvironment, EvidenceInputs,
+    EvidenceManifest, EvidenceOrigin, InputFile, InputRole, MatrixCellResult, Outcome, Protection,
+    Reason, Sealed, TargetDefinition, Verdict, COPY_MAX_BYTES,
 };
 
 use super::checks::parse_check;
 use super::targets::about_of;
 use super::Supervisor;
 use crate::artifacts::{self, TakeError};
+use crate::check::bench::{Bench, Lone, Rig};
 use crate::check::site::{Site, SiteBench};
-use crate::check::{exit_code_of, Executor, WallClock};
+use crate::check::{exit_code_of, RigExecutor, WallClock};
 use crate::evidence::Staging;
 use crate::jobs::{HostJobContext, Judged};
 use crate::runner::{Runner, RunnerConfig, RunnerSpec};
+use crate::target::change::{ClockChange, Probe};
 use crate::target::driver::{ExecReport, Moved, ProbedKind, TargetDriver};
+use crate::target::launch::in_workspace;
 use crate::target::reach::{self, Reach, Reaching};
 use crate::target::recognize::Recognizer;
+use crate::target::roster::{NetworkBook, NetworkEntry};
 use crate::target::screen::LastReading;
 use crate::target::service::{parse_definition, Target};
+use crate::target::service::{Placement, SlotChoice};
+use crate::target::store::MadeBy;
 use crate::target::store::{EmulatorSeen, TargetStore};
 use crate::target::text::serial_text;
 
@@ -82,10 +89,10 @@ pub fn verifier_memory_mb(target_mb: u64) -> u64 {
 
 /// One file the definitions name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Wanted {
-    role: InputRole,
-    path: String,
-    limit: u64,
+pub(super) struct Wanted {
+    pub(super) role: InputRole,
+    pub(super) path: String,
+    pub(super) limit: u64,
 }
 
 fn role_name(role: InputRole) -> &'static str {
@@ -97,38 +104,53 @@ fn role_name(role: InputRole) -> &'static str {
     }
 }
 
-/// Every file the two definitions name, once each, in a fixed order: the
-/// image, the disks, the key, the files to copy in.
-fn wanted(target: &TargetDefinition, check: &CheckDefinition) -> Vec<Wanted> {
-    let mut all = vec![Wanted {
-        role: InputRole::Image,
-        path: target.image.clone(),
-        limit: IMAGE_MAX_BYTES,
-    }];
-    for disk in target.disks.iter().filter_map(|disk| disk.image.as_deref()) {
+/// Every file the definitions name, once each, in a fixed order: for each
+/// target (by name) its image, disks and key; then the files to copy in;
+/// then the images a matrix names (contract N9, N10). For `check/v1` that
+/// is M2's order.
+pub(super) fn wanted<'t>(
+    targets: impl IntoIterator<Item = &'t TargetDefinition>,
+    check: &CheckDefinition,
+) -> Vec<Wanted> {
+    let mut all = Vec::new();
+    for target in targets {
         all.push(Wanted {
-            role: InputRole::Disk,
-            path: disk.to_string(),
+            role: InputRole::Image,
+            path: target.image.clone(),
             limit: IMAGE_MAX_BYTES,
         });
-    }
-    if let Some(key) = target
-        .access
-        .as_ref()
-        .and_then(|access| access.ssh.as_ref())
-        .and_then(|ssh| ssh.key.as_deref())
-    {
-        all.push(Wanted {
-            role: InputRole::Key,
-            path: key.to_string(),
-            limit: KEY_MAX_BYTES,
-        });
+        for disk in target.disks.iter().filter_map(|disk| disk.image.as_deref()) {
+            all.push(Wanted {
+                role: InputRole::Disk,
+                path: disk.to_string(),
+                limit: IMAGE_MAX_BYTES,
+            });
+        }
+        if let Some(key) = target
+            .access
+            .as_ref()
+            .and_then(|access| access.ssh.as_ref())
+            .and_then(|ssh| ssh.key.as_deref())
+        {
+            all.push(Wanted {
+                role: InputRole::Key,
+                path: key.to_string(),
+                limit: KEY_MAX_BYTES,
+            });
+        }
     }
     for source in check.referenced_files() {
         all.push(Wanted {
             role: InputRole::CopySrc,
             path: source.to_string(),
             limit: COPY_MAX_BYTES,
+        });
+    }
+    for image in check.matrix_images() {
+        all.push(Wanted {
+            role: InputRole::Image,
+            path: image.to_string(),
+            limit: IMAGE_MAX_BYTES,
         });
     }
     // A file named twice is one input, under the role named first.
@@ -138,7 +160,7 @@ fn wanted(target: &TargetDefinition, check: &CheckDefinition) -> Vec<Wanted> {
 }
 
 /// Why a file cannot be an input, as the method's or the job's error.
-fn not_an_input(one: &Wanted, error: &TakeError) -> ApiError {
+pub(super) fn not_an_input(one: &Wanted, error: &TakeError) -> ApiError {
     let what = format!("`{}` ({})", one.path, role_name(one.role));
     match error {
         TakeError::NotPlain => ApiError::new(
@@ -182,21 +204,110 @@ fn hex(digest: impl AsRef<[u8]>) -> String {
 }
 
 /// What the method worked out and the job needs.
-struct Plan {
-    workspace: String,
+#[derive(Clone)]
+pub(super) struct Plan {
+    pub(super) workspace: String,
     /// Whether the workspace was running when the verdict was asked for.
-    running: bool,
-    shared_root: PathBuf,
-    check_text: Vec<u8>,
-    target_text: Vec<u8>,
-    definition: CheckDefinition,
-    target: TargetDefinition,
-    wanted: Vec<Wanted>,
-    repeat: u32,
-    memory_mb: u64,
+    pub(super) running: bool,
+    pub(super) shared_root: PathBuf,
+    /// Where the inputs are read, below the shared root: empty for
+    /// `verify.run`, one step's source directory in a bisection (contract
+    /// N9, "input root"; design 0015 §5.1). Each input is read at
+    /// `<shared root>/<below>/<path>`, every level opened without following
+    /// a link, and recorded under `<path>`.
+    pub(super) below: String,
+    pub(super) check_text: Vec<u8>,
+    pub(super) definition: CheckDefinition,
+    /// Each target's definition, as written and as read. `check/v1` has
+    /// one, `main`.
+    pub(super) targets: BTreeMap<String, (Vec<u8>, TargetDefinition)>,
+    pub(super) wanted: Vec<Wanted>,
+    pub(super) repeat: u32,
+}
+
+impl Plan {
+    /// Where `path` of a definition is read, relative to the shared root.
+    pub(super) fn source(&self, path: &str) -> String {
+        if self.below.is_empty() {
+            path.to_string()
+        } else {
+            format!("{}/{path}", self.below)
+        }
+    }
+}
+
+/// What a verdict is called by, and what it says it is part of.
+pub(super) struct Tag {
+    /// The name of its layout and of its evidence while it is written: the
+    /// job, or `<job>-<step>` for a step of a bisection. A matrix adds
+    /// `-<cell>`.
+    pub(super) name: String,
+    /// The bisection step it is (contract N11).
+    pub(super) bisect: Option<sysemble_api::BisectLabel>,
+}
+
+/// The definitions a verdict reads from the shared root, read and checked
+/// as `verify.run` does (M2 L8 step 2): the check definition, then every
+/// target definition it names.
+pub(super) struct Definitions {
+    pub(super) check_text: Vec<u8>,
+    pub(super) definition: CheckDefinition,
+    pub(super) targets: BTreeMap<String, (Vec<u8>, TargetDefinition)>,
 }
 
 impl Supervisor {
+    /// The check definition `file` and the target definitions it names, read
+    /// from the shared root at `host` and checked, as `verify.run` reads
+    /// them (M2 L8 step 2). The answers are `verify.run`'s.
+    pub(super) fn read_definitions(&self, host: &str, file: &str) -> Result<Definitions, ApiError> {
+        let check_text = self.read_definition(host, file)?;
+        let definition = parse_check(&check_text)?;
+        if !definition.is_v2() && definition.v1_target().is_none() {
+            return Err(ApiError::invalid("target: missing"));
+        }
+        let mut targets: BTreeMap<String, (Vec<u8>, TargetDefinition)> = BTreeMap::new();
+        for (target, path) in definition.target_paths() {
+            let field = if definition.is_v2() {
+                format!("targets.{target}")
+            } else {
+                "target".to_string()
+            };
+            if !sysemble_api::is_work_relative_path(&path) {
+                return Err(ApiError::invalid(format!(
+                    "{field}: `{path}` must be a path under /work (not absolute, no `..`)"
+                )));
+            }
+            let text = self.read_definition(host, &path)?;
+            let parsed = parse_definition(&text).map_err(|error| {
+                if definition.is_v2() {
+                    ApiError::new(error.code, format!("{field}: {}", error.message))
+                } else {
+                    error
+                }
+            })?;
+            targets.insert(target, (text, parsed));
+        }
+        let parsed: BTreeMap<String, TargetDefinition> = targets
+            .iter()
+            .map(|(name, (_, target))| (name.clone(), target.clone()))
+            .collect();
+        let problems = match parsed.values().next() {
+            Some(only) if !definition.is_v2() => definition.problems(only),
+            _ => definition.problems_with(&parsed),
+        };
+        if !problems.is_empty() {
+            return Err(ApiError::invalid(format!(
+                "the check definition `{file}` cannot be run: {}",
+                problems.join("; ")
+            )));
+        }
+        Ok(Definitions {
+            check_text,
+            definition,
+            targets,
+        })
+    }
+
     /// `verify.run`. Everything that keeps a verdict from starting and can
     /// be told at once is answered here, in the contract's order (L8); the
     /// rest is the job's.
@@ -222,37 +333,20 @@ impl Supervisor {
         }
         let shared_root = PathBuf::from(&record.repo.host);
 
-        // The two definitions.
-        let check_text = self.read_definition(&record.repo.host, &params.file)?;
-        let definition = parse_check(&check_text)?;
-        // `check/v2` (several targets, networks, a matrix) is run by the
-        // executor of work package M3-4; until then it is refused here.
-        let Some(target_path) = definition.v1_target() else {
-            return Err(ApiError::invalid(if definition.is_v2() {
-                "check/v2 definitions cannot be run by this version yet".to_string()
-            } else {
-                "target: missing".to_string()
-            }));
-        };
-        if !sysemble_api::is_work_relative_path(target_path) {
-            return Err(ApiError::invalid(format!(
-                "target: `{target_path}` must be a path under /work (not absolute, no `..`)"
-            )));
-        }
-        let target_text = self.read_definition(&record.repo.host, target_path)?;
-        let target = parse_definition(&target_text)?;
-        let problems = definition.problems(&target);
-        if !problems.is_empty() {
-            return Err(ApiError::invalid(format!(
-                "the check definition `{}` cannot be run: {}",
-                params.file,
-                problems.join("; ")
-            )));
-        }
+        // The definitions.
+        let Definitions {
+            check_text,
+            definition,
+            targets,
+        } = self.read_definitions(&record.repo.host, &params.file)?;
+        let parsed: BTreeMap<String, TargetDefinition> = targets
+            .iter()
+            .map(|(name, (_, target))| (name.clone(), target.clone()))
+            .collect();
         let repeat = params.repeat.unwrap_or_else(|| definition.repeat());
 
         // The files they name: opened the careful way, looked at, closed.
-        let wanted = wanted(&target, &definition);
+        let wanted = wanted(parsed.values(), &definition);
         for one in &wanted {
             let seen = artifacts::look(&shared_root, &one.path)
                 .map_err(|error| not_an_input(one, &error))?;
@@ -267,22 +361,25 @@ impl Supervisor {
             }
         }
 
-        // Room for the verifier.
-        let memory_mb = verifier_memory_mb(target.memory_mb());
+        // Room for the verifier. With a matrix each cell is a verifier of
+        // its own, and one that does not fit is recorded as such (N10).
+        let memory_mb = verifier_memory_mb(parsed.values().map(TargetDefinition::memory_mb).sum());
         let active: Vec<(String, u64)> = self
             .records()
             .values()
             .filter(|record| record.is_active())
             .map(|record| (record.name.clone(), record.memory_mb))
             .collect();
-        super::budget::check(
-            self.config.limits,
-            &active
-                .iter()
-                .map(|(name, memory)| (name.as_str(), *memory))
-                .collect::<Vec<_>>(),
-            memory_mb,
-        )?;
+        if definition.matrix.is_empty() {
+            super::budget::check(
+                self.config.limits,
+                &active
+                    .iter()
+                    .map(|(name, memory)| (name.as_str(), *memory))
+                    .collect::<Vec<_>>(),
+                memory_mb,
+            )?;
+        }
 
         // One verdict at a time; and the one validation machine there may
         // be is not in use by a comparison. The place is given back when
@@ -311,13 +408,12 @@ impl Supervisor {
             workspace: name.clone(),
             running: record.is_active(),
             shared_root,
+            below: String::new(),
             check_text,
-            target_text,
             definition,
-            target,
+            targets,
             wanted,
             repeat,
-            memory_mb,
         };
         let supervisor = Arc::clone(self);
         let job = self
@@ -351,6 +447,45 @@ impl Supervisor {
     }
 
     fn judge(self: &Arc<Self>, plan: &Plan, job: &HostJobContext) -> Result<Judged, ApiError> {
+        let tag = Tag {
+            name: job.job.clone(),
+            bisect: None,
+        };
+        let result = self.verdict_of(plan, job, &tag)?;
+
+        // Stopped because it was asked to: a step was cut short, or an
+        // execution never began. A cancel that came too late to leave
+        // anything undone is not one.
+        let stopped_on_request = job.cancelled()
+            && (result
+                .cells
+                .iter()
+                .any(|cell| cell.not_started.as_deref() == Some("cancelled"))
+                || result.runs.iter().any(|run| {
+                    run.steps.is_empty()
+                        || run
+                            .steps
+                            .iter()
+                            .any(|step| step.reason == Some(Reason::Cancelled))
+                }));
+        Ok(Judged {
+            exit_code: exit_code_of(result.verdict),
+            result: serde_json::to_value(&result)
+                .map_err(|error| ApiError::internal(error.to_string()))?,
+            stopped_on_request,
+        })
+    }
+
+    /// One verdict, all of it: the inputs taken from the plan's input root,
+    /// a save point, the verifier (one for each cell of a matrix), the
+    /// executor, the evidence. A failure before a verifier is up is the
+    /// error; from then on there is a result and evidence.
+    pub(super) fn verdict_of(
+        self: &Arc<Self>,
+        plan: &Plan,
+        job: &HostJobContext,
+        tag: &Tag,
+    ) -> Result<CheckResult, ApiError> {
         // From before the save point is made until after the evidence that
         // names it is registered, this workspace's checkpoints are spoken
         // for: `env.rm` must not decide from the evidence registered so far.
@@ -374,7 +509,7 @@ impl Supervisor {
         let mut inputs: Vec<InputFile> = Vec::with_capacity(plan.wanted.len());
         for one in &plan.wanted {
             let taken = store
-                .take(&plan.shared_root, &one.path, Some(one.limit), &|| {
+                .take(&plan.shared_root, &plan.source(&one.path), Some(one.limit), &|| {
                     !job.cancelled() && started.elapsed() < TAKE_TIME_LIMIT
                 })
                 .map_err(|error| match error {
@@ -427,8 +562,8 @@ impl Supervisor {
             }
         }
 
-        // The verifier, with exactly these inputs as its read-only /work.
-        let layout = store.layout_of(&job.job);
+        // Exactly these inputs, as every verifier's read-only /work.
+        let layout = store.layout_of(&tag.name);
         let _laid_out = RemovedOnDrop(layout.clone());
         store
             .lay_out(
@@ -443,11 +578,209 @@ impl Supervisor {
                     "the inputs could not be laid out for the verifier: {error}"
                 ))
             })?;
+
+        let matrix = !plan.definition.matrix.is_empty();
+        let cells = if plan.definition.is_v2() {
+            plan.definition.matrix_cells()
+        } else {
+            vec![Vec::new()]
+        };
+        let count = cells.len() as u32;
+        let base: BTreeMap<String, TargetDefinition> = plan
+            .targets
+            .iter()
+            .map(|(name, (_, target))| (name.clone(), target.clone()))
+            .collect();
+        let mut done: Vec<(MatrixCellResult, Option<CheckResult>)> = Vec::new();
+        for (index, settings) in cells.iter().enumerate() {
+            let cell = index as u32 + 1;
+            let not_started = |why: &str| MatrixCellResult {
+                cell,
+                settings: settings.clone(),
+                verdict: Verdict::Inconclusive,
+                reason: Some(Reason::NotRun),
+                tally: sysemble_api::Tally {
+                    inconclusive: plan.repeat,
+                    ..sysemble_api::Tally::default()
+                },
+                evidence: None,
+                not_started: Some(why.to_string()),
+            };
+            if matrix && job.cancelled() {
+                done.push((not_started("cancelled"), None));
+                continue;
+            }
+            let definitions = definitions_of_cell(&base, settings);
+            let texts: BTreeMap<String, Vec<u8>> = definitions
+                .iter()
+                .map(|(name, definition)| {
+                    let changed = settings.iter().any(|setting| &setting.target == name);
+                    let text = if changed {
+                        serde_json::to_vec(definition).unwrap_or_default()
+                    } else {
+                        plan.targets[name].0.clone()
+                    };
+                    (name.clone(), text)
+                })
+                .collect();
+            let memory_mb =
+                verifier_memory_mb(definitions.values().map(TargetDefinition::memory_mb).sum());
+            if matrix {
+                let active: Vec<(String, u64)> = self
+                    .records()
+                    .values()
+                    .filter(|record| record.is_active())
+                    .map(|record| (record.name.clone(), record.memory_mb))
+                    .collect();
+                let fits = super::budget::check(
+                    self.config.limits,
+                    &active
+                        .iter()
+                        .map(|(name, memory)| (name.as_str(), *memory))
+                        .collect::<Vec<_>>(),
+                    memory_mb,
+                );
+                if let Err(error) = fits {
+                    say(&format!("cell {cell}/{count}: no room: {}", error.message));
+                    done.push((not_started("budget"), None));
+                    continue;
+                }
+                say(&format!(
+                    "cell {cell}/{count}: {}",
+                    settings
+                        .iter()
+                        .map(|setting| format!(
+                            "{}.{}={}",
+                            setting.target, setting.field, setting.value
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            let label =
+                matrix.then(|| sysemble_api::MatrixLabel::of(&job.job, cell, count, settings));
+            let judged = self.judge_one(
+                plan,
+                job,
+                &layout,
+                &inputs,
+                &origin,
+                &limitations,
+                &definitions,
+                &texts,
+                memory_mb,
+                label,
+                tag.bisect.clone(),
+                if matrix {
+                    format!("{}-{cell}", tag.name)
+                } else {
+                    tag.name.clone()
+                },
+            );
+            match judged {
+                Ok(result) => done.push((
+                    MatrixCellResult {
+                        cell,
+                        settings: settings.clone(),
+                        verdict: result.verdict,
+                        reason: result.reason,
+                        tally: result.tally,
+                        evidence: result.evidence.clone(),
+                        not_started: None,
+                    },
+                    Some(result),
+                )),
+                // Without a matrix a failure before the verifier was up ends
+                // the job as in M2; in a matrix it ends the cell.
+                Err(error) if !matrix => return Err(error),
+                Err(error) => {
+                    say(&format!("cell {cell}/{count}: {}", error.message));
+                    let why = if error.code == ErrorCode::SysembleCancelled {
+                        "cancelled"
+                    } else {
+                        "tool_error"
+                    };
+                    done.push((not_started(why), None));
+                }
+            }
+        }
+
+        let result = if matrix {
+            let cells: Vec<MatrixCellResult> = done.iter().map(|(cell, _)| cell.clone()).collect();
+            let (verdict, reason) = matrix_verdict(&cells);
+            let mut tally = sysemble_api::Tally::default();
+            for cell in &cells {
+                tally.pass += cell.tally.pass;
+                tally.fail += cell.tally.fail;
+                tally.inconclusive += cell.tally.inconclusive;
+            }
+            CheckResult {
+                protection: Protection::Sealed,
+                verdict,
+                reason,
+                tally,
+                runs: Vec::new(),
+                evidence: None,
+                limitations: done
+                    .iter()
+                    .filter_map(|(cell, result)| result.as_ref().map(|result| (cell.cell, result)))
+                    .flat_map(|(cell, result)| {
+                        result
+                            .limitations
+                            .iter()
+                            .map(move |text| format!("cell {cell}: {text}"))
+                    })
+                    .collect(),
+                cells,
+            }
+        } else {
+            done.pop()
+                .and_then(|(_, result)| result)
+                .ok_or_else(|| ApiError::internal("the verdict produced no result"))?
+        };
+
+        Ok(result)
+    }
+
+    /// One verdict: a verifier for these targets, the executor, evidence.
+    #[allow(clippy::too_many_arguments)]
+    fn judge_one(
+        self: &Arc<Self>,
+        plan: &Plan,
+        job: &HostJobContext,
+        layout: &std::path::Path,
+        inputs: &[InputFile],
+        origin: &EvidenceOrigin,
+        limitations_before: &[String],
+        definitions: &BTreeMap<String, TargetDefinition>,
+        texts: &BTreeMap<String, Vec<u8>>,
+        memory_mb: u64,
+        matrix: Option<sysemble_api::MatrixLabel>,
+        bisect: Option<sysemble_api::BisectLabel>,
+        staging_name: String,
+    ) -> Result<CheckResult, ApiError> {
+        let say = |line: &str| {
+            let _ = job.progress(line);
+        };
+        let cancelled = || {
+            ApiError::new(
+                ErrorCode::SysembleCancelled,
+                "cancelled before the verifier was up; there is no evidence",
+            )
+        };
+        let v2 = plan.definition.is_v2();
+        let targets_memory_mb: u64 = definitions.values().map(TargetDefinition::memory_mb).sum();
+        let mut limitations: Vec<String> = limitations_before.to_vec();
         let mut spec = RunnerSpec::new(Vec::new());
-        spec.share = Some(layout);
+        spec.share = Some(layout.to_path_buf());
         spec.config = RunnerConfig {
-            memory_mb: plan.memory_mb,
-            cpus: plan.target.cpus().max(2),
+            memory_mb,
+            cpus: definitions
+                .values()
+                .map(TargetDefinition::cpus)
+                .max()
+                .unwrap_or(2)
+                .max(2),
             ..RunnerConfig::default()
         };
         let runner = Runner::start(self, spec)?;
@@ -455,10 +788,14 @@ impl Supervisor {
             .access()
             .cloned()
             .ok_or_else(|| ApiError::internal("the verifier has no access"))?;
-        let driver = self.driver_in(&access)?;
+        let main_driver = self.driver_in(&access)?;
         // What the verifier sees under /work is what was taken.
-        let image = &inputs[0];
-        let seen = driver
+        let image = definitions
+            .values()
+            .next()
+            .and_then(|first| inputs.iter().find(|input| input.path == first.image))
+            .unwrap_or(&inputs[0]);
+        let seen = main_driver
             .probe(std::slice::from_ref(&image.path))
             .map_err(crate::target::service::common)?;
         let as_taken = seen.first().is_some_and(|probed| {
@@ -479,89 +816,221 @@ impl Supervisor {
             return Err(cancelled());
         }
         say(&format!(
-            "verifier ready: {} MiB for a target of {} MiB",
-            plan.memory_mb,
-            plan.target.memory_mb()
+            "verifier ready: {memory_mb} MiB for targets of {targets_memory_mb} MiB"
         ));
 
         // ---- From here on there will be evidence.
 
-        let staging = self.evidence().staging(&job.job).map_err(|error| {
+        let staging = self.evidence().staging(&staging_name).map_err(|error| {
             ApiError::internal(format!("the evidence could not be begun: {error}"))
         })?;
-        let (mut result, kept) = {
-            let site = VerifierSite {
-                supervisor: self,
-                driver,
-                store: TargetStore::new(&runner.paths().dir.join("host"), "target")
-                    .keeping_frames(FRAMES_MAX as usize),
-                runner: &runner,
-                memory_mb: plan.memory_mb,
-                target_memory_mb: plan.target.memory_mb(),
-                reading: Arc::new(LastReading::new()),
-                staging: &staging,
-                repeated: plan.repeat > 1,
-                kept: RefCell::new(Kept::default()),
+        // The networks of the definition, numbered in the verifier.
+        let book = NetworkBook {
+            version: crate::target::roster::NETWORKS_VERSION,
+            networks: plan
+                .definition
+                .networks
+                .iter()
+                .enumerate()
+                .map(|(index, (name, spec))| NetworkEntry {
+                    name: name.clone(),
+                    subnet: spec.subnet.clone(),
+                    id: index as u8 + 1,
+                    attach: false,
+                    made_by: MadeBy::Check,
+                })
+                .collect(),
+        };
+        let host = runner.paths().dir.join("host");
+        let shared = RefCell::new(SharedKept::default());
+        let mut sites: BTreeMap<String, VerifierSite<'_>> = BTreeMap::new();
+        for (slot, name) in definitions.keys().enumerate() {
+            let (store, prefix, driver) = if v2 {
+                (
+                    TargetStore::new(&host.join("targets"), name).named(name),
+                    format!("targets/{name}/"),
+                    self.driver_beside(&access, name)?,
+                )
+            } else {
+                (
+                    TargetStore::new(&host, "target"),
+                    String::new(),
+                    Arc::clone(&main_driver),
+                )
             };
-            let bench = SiteBench {
-                site: &site,
-                target_text: &plan.target_text,
+            sites.insert(
+                name.clone(),
+                VerifierSite {
+                    supervisor: self,
+                    driver,
+                    store: store.keeping_frames(FRAMES_MAX as usize),
+                    runner: &runner,
+                    memory_mb,
+                    targets_memory_mb,
+                    reading: Arc::new(LastReading::new()),
+                    staging: &staging,
+                    repeated: plan.repeat > 1,
+                    prefix,
+                    slot: slot as u8 + 1,
+                    networks: &book,
+                    shared: &shared,
+                    kept: RefCell::new(Kept::default()),
+                },
+            );
+        }
+        let benches: BTreeMap<String, SiteBench<'_, VerifierSite<'_>>> = sites
+            .iter()
+            .map(|(name, site)| (name.clone(), SiteBench::new(site, &texts[name])))
+            .collect();
+        let clock = WallClock::new();
+        let mut result = if v2 {
+            let rig = VerifierRig {
+                benches: &benches,
+                shared: &shared,
+                networks: &book,
+                driver: Arc::clone(&main_driver),
             };
-            let clock = WallClock::new();
-            let executor = Executor {
-                bench: &bench,
+            RigExecutor {
+                rig: &rig,
                 clock: &clock,
                 cancelled: &|| job.cancelled(),
                 progress: &say,
-            };
-            let result = executor.run_all(&plan.definition, plan.repeat, Protection::Sealed);
-            (result, site.kept.into_inner())
+            }
+            .run_all(&plan.definition, plan.repeat, Protection::Sealed)
+        } else {
+            let bench = benches
+                .values()
+                .next()
+                .ok_or_else(|| ApiError::internal("a check/v1 verdict without its target"))?;
+            let rig = Lone(bench);
+            RigExecutor {
+                rig: &rig,
+                clock: &clock,
+                cancelled: &|| job.cancelled(),
+                progress: &say,
+            }
+            .run_all(&plan.definition, plan.repeat, Protection::Sealed)
         };
+        // What the evidence needs of each target, before the verifier — and
+        // the host's records of its targets with it — goes.
+        let facts: BTreeMap<String, (Option<EmulatorSeen>, i64)> = sites
+            .iter()
+            .map(|(name, site)| {
+                let offset = site
+                    .store
+                    .load()
+                    .ok()
+                    .flatten()
+                    .map_or(0, |record| record.clock_offset_ms);
+                (name.clone(), (site.kept.borrow().emulator.clone(), offset))
+            })
+            .collect();
+        drop(benches);
+        drop(sites);
         // The verifier is done with; what was to be kept of it is on the
         // host already.
         runner.destroy();
 
         limitations.extend(result.limitations.iter().cloned());
-        limitations.extend(kept.limitations);
-        let emulator = match kept.emulator {
+        limitations.extend(shared.borrow().limitations.iter().cloned());
+        let seen_of = |name: &str| facts.get(name).and_then(|(seen, _)| seen.clone());
+        let first_arch = definitions
+            .values()
+            .next()
+            .map(|definition| definition.arch)
+            .unwrap_or(Arch::X86_64);
+        let emulator = match definitions.keys().find_map(|name| seen_of(name)) {
             Some(seen) => EmulatorInfo {
                 version: seen.version,
                 machine: seen.machine,
                 accel: seen.accel,
-                arch: plan.target.arch,
+                arch: first_arch,
             },
             None => {
                 limitations.push(
-                    "the target never started, so the emulator's version, machine and acceleration are unknown"
+                    "no target started, so the emulator's version, machine and acceleration are unknown"
                         .to_string(),
                 );
-                unknown_emulator(plan.target.arch)
+                unknown_emulator(first_arch)
             }
         };
         result.limitations = limitations.clone();
 
+        // What goes into the evidence besides what the steps kept.
         let (base_image, base_image_sha256) = self.verifier_image();
-        let written = staging
-            .write("check.yaml", &plan.check_text)
-            .and_then(|()| {
-                let redacted = serde_yaml::to_string(&plan.target.redacted())
-                    .map_err(std::io::Error::other)?;
-                staging.write("target.yaml", redacted.as_bytes())
-            });
+        let mut written = staging.write("check.yaml", &plan.check_text);
+        let mut records: Vec<sysemble_api::TargetRecord> = Vec::new();
+        for (name, definition) in definitions {
+            let redacted =
+                serde_yaml::to_string(&definition.redacted()).map_err(std::io::Error::other);
+            let path = if v2 {
+                format!("targets/{name}/target.yaml")
+            } else {
+                "target.yaml".to_string()
+            };
+            written = written.and_then(|()| staging.write(&path, redacted?.as_bytes()));
+            if v2 {
+                let seen = seen_of(name);
+                records.push(sysemble_api::TargetRecord {
+                    name: name.clone(),
+                    definition_sha256: hex(Sha256::digest(&texts[name])),
+                    emulator: match &seen {
+                        Some(seen) => EmulatorInfo {
+                            version: seen.version.clone(),
+                            machine: seen.machine.clone(),
+                            accel: seen.accel.clone(),
+                            arch: definition.arch,
+                        },
+                        None => unknown_emulator(definition.arch),
+                    },
+                    argv: seen.map(|seen| seen.argv).unwrap_or_default(),
+                    clock_offset_ms: facts.get(name).map_or(0, |(_, offset)| *offset),
+                    interfaces: definition
+                        .networks
+                        .iter()
+                        .map(|nic| sysemble_api::InterfaceRecord {
+                            net: nic.name.clone(),
+                            mac: definition.mac_on(name, &nic.name).unwrap_or_default(),
+                        })
+                        .collect(),
+                });
+            }
+        }
         if let Err(error) = written {
             return Err(ApiError::internal(format!(
                 "the evidence could not be written, so none was registered: {error}"
             )));
         }
+        let target_sha256 = if v2 {
+            targets_sha256(
+                records
+                    .iter()
+                    .map(|record| (record.name.as_str(), record.definition_sha256.as_str())),
+            )
+        } else {
+            texts
+                .values()
+                .next()
+                .map(|text| hex(Sha256::digest(text)))
+                .unwrap_or_default()
+        };
         let manifest_inputs = EvidenceInputs {
-            files: inputs,
+            files: inputs.to_vec(),
             check_sha256: hex(Sha256::digest(&plan.check_text)),
-            target_sha256: hex(Sha256::digest(&plan.target_text)),
+            target_sha256,
             base_image,
             base_image_sha256,
             runtime_version: env!("CARGO_PKG_VERSION").to_string(),
             emulator,
         };
+        let networks: Vec<sysemble_api::NetworkRecord> = book
+            .networks
+            .iter()
+            .map(|entry| sysemble_api::NetworkRecord {
+                name: entry.name.clone(),
+                subnet: entry.subnet.clone(),
+            })
+            .collect();
         let seal = staging.seal(self.evidence(), self.oplog()?, |id, previous| {
             EvidenceManifest {
                 id,
@@ -571,39 +1040,22 @@ impl Supervisor {
                 inputs: manifest_inputs,
                 environment: EvidenceEnvironment::Simulated,
                 protection: Sealed::Sealed,
-                origin: Some(origin),
+                origin: Some(origin.clone()),
                 verdict: result.verdict,
                 reason: result.reason,
                 tally: result.tally,
                 runs: result.runs.clone(),
                 limitations,
                 previous,
-                targets: Vec::new(),
-                networks: Vec::new(),
-                matrix: None,
-                bisect: None,
+                targets: records,
+                networks,
+                matrix,
+                bisect,
             }
         })?;
         say(&format!("evidence {} registered", seal.id));
         result.evidence = Some(seal.id);
-
-        // Stopped because it was asked to: a step was cut short, or an
-        // execution never began. A cancel that came too late to leave
-        // anything undone is not one.
-        let stopped_on_request = job.cancelled()
-            && result.runs.iter().any(|run| {
-                run.steps.is_empty()
-                    || run
-                        .steps
-                        .iter()
-                        .any(|step| step.reason == Some(Reason::Cancelled))
-            });
-        Ok(Judged {
-            exit_code: exit_code_of(result.verdict),
-            result: serde_json::to_value(&result)
-                .map_err(|error| ApiError::internal(error.to_string()))?,
-            stopped_on_request,
-        })
+        Ok(result)
     }
 
     /// The base image a verifier runs, by name and by the digest of its
@@ -623,6 +1075,18 @@ impl Supervisor {
             Err(_) => ("unknown".to_string(), "unknown".to_string()),
         }
     }
+}
+
+/// The digest that stands for the definitions of all the targets of a
+/// `check/v2` verdict (design 0014 §11.3): each target's own digest is in
+/// `targets`; this one is the digest of `<name>\t<digest>\n` lines in name
+/// order.
+fn targets_sha256<'a>(targets: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let mut lines: Vec<String> = targets
+        .map(|(name, digest)| format!("{name}\t{digest}\n"))
+        .collect();
+    lines.sort();
+    hex(Sha256::digest(lines.concat().as_bytes()))
 }
 
 /// How much of the end of a serial log is read for `summary`.
@@ -839,16 +1303,31 @@ impl Drop for RemovedOnDrop {
     }
 }
 
-/// What the site keeps track of while a verdict runs.
+/// What the verdict as a whole keeps track of while it runs (shared by the
+/// sites of all its targets).
 #[derive(Default)]
-struct Kept {
+struct SharedKept {
     /// The execution and the step in progress.
     run: u32,
     index: u32,
-    /// Frames kept in this execution, and in the verdict so far.
-    frames_in_run: u32,
+    /// Frames kept in the verdict so far, all targets together (the limit
+    /// is the whole evidence's: contract N11).
     frames: u32,
     frame_bytes: u64,
+    /// Files being brought out: `dst` → the name to take it by.
+    coming_out: BTreeMap<String, String>,
+    limitations: Vec<String>,
+    /// Limitations that are said once however often they apply.
+    said: BTreeSet<&'static str>,
+}
+
+/// What the site of one target keeps track of while a verdict runs.
+#[derive(Default)]
+struct Kept {
+    /// The execution this target's per-execution state belongs to.
+    run: u32,
+    /// Frames of this target kept in this execution.
+    frames_in_run: u32,
     /// Frames of the target's store already looked at, by name, with the
     /// number each was kept under (`None`: not kept, the verdict was full).
     frames_seen: BTreeMap<String, Option<u32>>,
@@ -858,15 +1337,10 @@ struct Kept {
     looked: bool,
     /// Per boot of this execution: how much of its serial log is kept.
     serial: BTreeMap<u32, u64>,
-    /// Files being brought out: `dst` → the name to take it by.
-    coming_out: BTreeMap<String, String>,
     emulator: Option<EmulatorSeen>,
-    limitations: Vec<String>,
-    /// Limitations that are said once however often they apply.
-    said: BTreeSet<&'static str>,
 }
 
-/// Where the target of a verdict is: in the verifier. Nothing here is
+/// Where a target of a verdict is: in the verifier. Nothing here is
 /// addressed by a workspace's name, and no agent's call can reach it.
 struct VerifierSite<'a> {
     supervisor: &'a Supervisor,
@@ -874,12 +1348,22 @@ struct VerifierSite<'a> {
     store: TargetStore,
     runner: &'a Runner,
     memory_mb: u64,
-    target_memory_mb: u64,
+    /// The memory of all the targets together, for the words about a
+    /// verifier that ran out of it.
+    targets_memory_mb: u64,
     reading: Arc<LastReading>,
     staging: &'a Staging,
     /// Whether the definition is executed more than once (then everything
     /// kept is under `run-<n>/`).
     repeated: bool,
+    /// Where this target's frames and serial logs go in the evidence:
+    /// nothing for `check/v1` (as in M2), `targets/<name>/` for `check/v2`.
+    prefix: String,
+    /// Its number in the verifier (design 0008 §8.1).
+    slot: u8,
+    /// The networks of the verdict, for a target that joins them.
+    networks: &'a NetworkBook,
+    shared: &'a RefCell<SharedKept>,
     kept: RefCell<Kept>,
 }
 
@@ -892,30 +1376,54 @@ impl VerifierSite<'_> {
         }
     }
 
-    /// `frames`, `serial` or `steps`, with `run-<n>/` when repeated.
+    /// `frames` or `serial` of this target, with `run-<n>/` when repeated.
     fn under(&self, top: &str, run: u32) -> String {
         if self.repeated {
-            format!("{top}/run-{run}")
+            format!("{}{top}/run-{run}", self.prefix)
         } else {
-            top.to_string()
+            format!("{}{top}", self.prefix)
+        }
+    }
+
+    /// `steps`, shared by all targets, with `run-<n>/` when repeated.
+    fn steps_under(&self, run: u32) -> String {
+        if self.repeated {
+            format!("steps/run-{run}")
+        } else {
+            "steps".to_string()
         }
     }
 
     /// Note something that could not be kept. It changes no result.
     fn limitation(&self, text: String) {
-        self.kept.borrow_mut().limitations.push(text);
+        self.shared.borrow_mut().limitations.push(text);
     }
 
     fn limitation_once(&self, key: &'static str, text: String) {
-        let mut kept = self.kept.borrow_mut();
-        if kept.said.insert(key) {
-            kept.limitations.push(text);
+        let mut shared = self.shared.borrow_mut();
+        if shared.said.insert(key) {
+            shared.limitations.push(text);
         }
     }
 
     fn step_label(&self) -> String {
-        let kept = self.kept.borrow();
-        format!("run {} step {}", kept.run, kept.index)
+        let shared = self.shared.borrow();
+        format!("run {} step {}", shared.run, shared.index)
+    }
+
+    /// A new execution: this target is a new one.
+    fn enter_run(&self, run: u32) -> bool {
+        let mut kept = self.kept.borrow_mut();
+        let same_execution = kept.run == run;
+        if !same_execution {
+            kept.frames_in_run = 0;
+            kept.frames_seen.clear();
+            kept.serial.clear();
+            kept.run = run;
+        }
+        kept.looked = false;
+        kept.frames_of_step.clear();
+        same_execution
     }
 
     /// Bring what the current boot has written to its serial port to the
@@ -926,20 +1434,22 @@ impl VerifierSite<'_> {
             Ok(None) => return,
             Err(error) => {
                 self.limitation(format!(
-                    "{}: the serial log could not be fetched to its end: {}",
+                    "{}: the serial log{} could not be fetched to its end: {}",
                     self.step_label(),
+                    self.whose(),
                     error.message
                 ));
                 return;
             }
         };
-        let (run, have) = {
-            let kept = self.kept.borrow();
-            (
-                kept.run,
-                kept.serial.get(&cursor.boot).copied().unwrap_or(0),
-            )
-        };
+        let run = self.shared.borrow().run;
+        let have = self
+            .kept
+            .borrow()
+            .serial
+            .get(&cursor.boot)
+            .copied()
+            .unwrap_or(0);
         let on_host = self.store.serial_len(cursor.boot);
         if on_host > have {
             let appended = self.store.read_serial(cursor.boot, have).and_then(|bytes| {
@@ -953,8 +1463,9 @@ impl VerifierSite<'_> {
                     self.kept.borrow_mut().serial.insert(cursor.boot, on_host);
                 }
                 Err(error) => self.limitation(format!(
-                    "{}: the serial log of boot {} could not be kept: {error}",
+                    "{}: the serial log{} of boot {} could not be kept: {error}",
                     self.step_label(),
+                    self.whose(),
                     cursor.boot
                 )),
             }
@@ -963,17 +1474,27 @@ impl VerifierSite<'_> {
             self.limitation_once(
                 "serial-truncated",
                 format!(
-                    "the serial log of a boot (run {run}, boot {}) is longer than is kept; its end is missing",
-                    cursor.boot
+                    "the serial log of a boot (run {run}, boot {}{}) is longer than is kept; its end is missing",
+                    cursor.boot,
+                    self.whose()
                 ),
             );
+        }
+    }
+
+    /// ` of target <name>`, for `check/v2`; nothing for `check/v1`.
+    fn whose(&self) -> String {
+        if self.prefix.is_empty() {
+            String::new()
+        } else {
+            format!(" of target {}", self.store.target_name())
         }
     }
 
     /// Add the frames the target's store has gained to the evidence.
     fn keep_frames(&self) {
         let frames = self.target().frames_stored();
-        let run = self.kept.borrow().run;
+        let run = self.shared.borrow().run;
         // A (re)start empties the target's store and numbers its frames
         // from one again: a name that is no longer there is forgotten, so
         // that a frame of the next boot under the same name is a new one.
@@ -996,8 +1517,8 @@ impl VerifierSite<'_> {
                 .insert(name.clone(), None);
             let size = std::fs::metadata(&frame.path).map(|m| m.len()).unwrap_or(0);
             let full = {
-                let kept = self.kept.borrow();
-                kept.frames >= FRAMES_MAX || kept.frame_bytes + size > FRAMES_MAX_BYTES
+                let shared = self.shared.borrow();
+                shared.frames >= FRAMES_MAX || shared.frame_bytes + size > FRAMES_MAX_BYTES
             };
             if full {
                 self.limitation_once(
@@ -1015,16 +1536,20 @@ impl VerifierSite<'_> {
                 .and_then(|place| std::fs::copy(&frame.path, place));
             match copied {
                 Ok(_) => {
+                    {
+                        let mut shared = self.shared.borrow_mut();
+                        shared.frames += 1;
+                        shared.frame_bytes += size;
+                    }
                     let mut kept = self.kept.borrow_mut();
                     kept.frames_in_run = number;
-                    kept.frames += 1;
-                    kept.frame_bytes += size;
                     kept.frames_of_step.push(number);
                     kept.frames_seen.insert(name, Some(number));
                 }
                 Err(error) => self.limitation(format!(
-                    "{}: a frame could not be kept: {error}",
-                    self.step_label()
+                    "{}: a frame{} could not be kept: {error}",
+                    self.step_label(),
+                    self.whose()
                 )),
             }
         }
@@ -1053,7 +1578,8 @@ impl VerifierSite<'_> {
             }
             Err(error) => {
                 self.limitation(format!(
-                    "{when}: the screen could not be looked at once more: {}",
+                    "{when}: the screen{} could not be looked at once more: {}",
+                    self.whose(),
                     error.message
                 ));
                 false
@@ -1085,6 +1611,96 @@ impl VerifierSite<'_> {
         if let Ok(Some(record)) = self.store.load() {
             self.kept.borrow_mut().emulator = record.emulator;
         }
+    }
+
+    /// A step begins. On this target, when it is the one the step acts on
+    /// and the step is a boot: a restart discards the log of the boot
+    /// before, and what that boot wrote since the last step ended — a
+    /// target that shut itself down after a command returned, say — is
+    /// fetched now, or it would be in no evidence. (Not at the first step
+    /// of an execution: the target there is the one of the execution
+    /// before, whose log was kept when that ended.)
+    fn began(&self, run: u32, kind: sysemble_api::StepKind, acting: bool) {
+        let same_execution = self.enter_run(run);
+        if acting && same_execution && kind == sysemble_api::StepKind::Boot {
+            self.keep_serial();
+        }
+    }
+
+    /// A step has ended. Returns the frames kept for it on this target.
+    fn ended(&self, outcome: Outcome, acting: bool) -> Vec<u32> {
+        self.note_emulator();
+        let mut seen = false;
+        if acting {
+            // What the screen showed when a step did not pass is what one
+            // wants to see afterwards.
+            if outcome.verdict != Verdict::Pass {
+                seen = self.look_once_more(&self.step_label());
+                // "Just looked" is a look that saw the screen: one that
+                // failed leaves the look at the end of the execution to be
+                // taken.
+                self.kept.borrow_mut().looked = seen;
+            }
+            self.keep_frames();
+            if seen {
+                self.name_the_latest_frame();
+            }
+        }
+        // Before the next step: a restart discards the log of this boot.
+        self.keep_serial();
+        std::mem::take(&mut self.kept.borrow_mut().frames_of_step)
+    }
+
+    /// An execution is over: how the screen was left, the frames and the
+    /// serial log to their end, and the logs without control sequences.
+    fn finished(&self, run: u32) {
+        let looked = {
+            let mut kept = self.kept.borrow_mut();
+            if kept.run != run {
+                // Not one step of it touched this target: nothing to keep.
+                return;
+            }
+            kept.frames_of_step.clear();
+            kept.looked
+        };
+        // How the screen was left — unless the last step executed has just
+        // had that look taken.
+        if !looked {
+            let _ = self.look_once_more(&format!("run {run}, at its end"));
+        }
+        self.keep_frames();
+        self.keep_serial();
+        self.note_emulator();
+        let boots: Vec<u32> = self.kept.borrow().serial.keys().copied().collect();
+        for boot in boots {
+            let stem = format!("{}/boot-{boot}", self.under("serial", run));
+            let plain =
+                std::fs::read(self.staging.dir().join(format!("{stem}.raw"))).and_then(|raw| {
+                    self.staging
+                        .write(&format!("{stem}.log"), serial_text(&raw).as_bytes())
+                });
+            if let Err(error) = plain {
+                self.limitation(format!(
+                    "run {run}: the readable copy of the serial log of boot {boot}{} could not be written: {error}",
+                    self.whose()
+                ));
+            }
+        }
+    }
+
+    fn shortage(&self) -> Option<String> {
+        let argv: Vec<String> = ["sudo", "-n", "dmesg"]
+            .iter()
+            .map(|part| part.to_string())
+            .collect();
+        let events = crate::server::event::EventSink::discard("verifier-kernel-log");
+        let output = self.runner.run(&argv, KERNEL_LOG_TIMEOUT, &events).ok()?;
+        emulator_killed_for_memory(&output.stdout).then(|| {
+            format!(
+                "the verifier ({} MiB) ran out of memory and its kernel killed the emulator of a target; the targets have {} MiB together; this says nothing about them — the verifier's memory is theirs plus {VERIFIER_MEMORY_OVERHEAD_MB} MiB (at least {VERIFIER_MEMORY_MIN_MB}), and that was not enough here",
+                self.memory_mb, self.targets_memory_mb
+            )
+        })
     }
 }
 
@@ -1129,34 +1745,42 @@ impl Site for VerifierSite<'_> {
             .driver
             .outbox()
             .map_err(|error| reach::Outcome::Tool(error.message))?;
-        self.kept
+        self.shared
             .borrow_mut()
             .coming_out
             .insert(dst.to_string(), name);
         Ok(path)
     }
 
+    fn start(
+        &self,
+        target: &Target<'_>,
+        hosting_memory_mb: u64,
+        text: &[u8],
+        clocks: Vec<ClockChange>,
+    ) -> Result<(), ApiError> {
+        let mut placement = Placement::alone(hosting_memory_mb, &in_workspace);
+        placement.clocks = clocks;
+        placement.slot = SlotChoice::Known(self.slot);
+        placement.networks = self.networks;
+        target.up_placed(text, &placement, MadeBy::Check)?;
+        // The command line of the first start is the one the evidence
+        // keeps (design 0014 §11.3); a start after a power cut has another
+        // `-rtc base=`.
+        self.note_emulator();
+        Ok(())
+    }
+
     fn out_of_memory(&self) -> Option<String> {
-        let argv: Vec<String> = ["sudo", "-n", "dmesg"]
-            .iter()
-            .map(|part| part.to_string())
-            .collect();
-        let events = crate::server::event::EventSink::discard("verifier-kernel-log");
-        let output = self.runner.run(&argv, KERNEL_LOG_TIMEOUT, &events).ok()?;
-        emulator_killed_for_memory(&output.stdout).then(|| {
-            format!(
-                "the verifier ({} MiB) ran out of memory and its kernel killed the emulator of a target of {} MiB; this says nothing about the target — the verifier's memory is the target's plus {VERIFIER_MEMORY_OVERHEAD_MB} MiB (at least {VERIFIER_MEMORY_MIN_MB}), and that was not enough here",
-                self.memory_mb, self.target_memory_mb
-            )
-        })
+        self.shortage()
     }
 
     fn ran(&self, report: &ExecReport) {
         let (run, index) = {
-            let kept = self.kept.borrow();
-            (kept.run, kept.index)
+            let shared = self.shared.borrow();
+            (shared.run, shared.index)
         };
-        let dir = format!("{}/{index}", self.under("steps", run));
+        let dir = format!("{}/{index}", self.steps_under(run));
         let mut written = self
             .staging
             .write(&format!("{dir}/stdout"), &report.stdout)
@@ -1182,12 +1806,12 @@ impl Site for VerifierSite<'_> {
     }
 
     fn brought_out(&self, dst: &str, _path: &str, moved: &Moved) {
-        let Some(name) = self.kept.borrow_mut().coming_out.remove(dst) else {
+        let Some(name) = self.shared.borrow_mut().coming_out.remove(dst) else {
             return;
         };
         let (run, index) = {
-            let kept = self.kept.borrow();
-            (kept.run, kept.index)
+            let shared = self.shared.borrow();
+            (shared.run, shared.index)
         };
         let kept = self
             .driver
@@ -1200,7 +1824,7 @@ impl Site for VerifierSite<'_> {
                 }
                 self.staging
                     .write(
-                        &format!("{}/{index}/files/{dst}", self.under("steps", run)),
+                        &format!("{}/{index}/files/{dst}", self.steps_under(run)),
                         &bytes,
                     )
                     .map_err(|error| error.to_string())
@@ -1214,84 +1838,119 @@ impl Site for VerifierSite<'_> {
     }
 
     fn step_began(&self, run: u32, index: u32, kind: sysemble_api::StepKind) {
-        let same_execution = {
-            let mut kept = self.kept.borrow_mut();
-            let same_execution = kept.run == run;
-            if !same_execution {
-                // A new execution: its target is a new one.
-                kept.frames_in_run = 0;
-                kept.frames_seen.clear();
-                kept.serial.clear();
-            }
-            kept.run = run;
-            kept.index = index;
-            kept.looked = false;
-            kept.frames_of_step.clear();
-            kept.coming_out.clear();
-            same_execution
-        };
-        // A boot may start the target again, and starting it discards the
-        // log of the boot before. What that boot wrote since the last step
-        // ended — a target that shut itself down after a command returned,
-        // say — is fetched now, or it would be in no evidence. (Not at the
-        // first step of an execution: the target there is the one of the
-        // execution before, whose log was kept when that ended.)
-        if same_execution && kind == sysemble_api::StepKind::Boot {
-            self.keep_serial();
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.run = run;
+            shared.index = index;
+            shared.coming_out.clear();
         }
+        self.began(run, kind, true);
     }
 
     fn step_ended(&self, _run: u32, _index: u32, outcome: Outcome) -> Vec<u32> {
-        self.note_emulator();
-        // What the screen showed when a step did not pass is what one wants
-        // to see afterwards.
-        let mut seen = false;
-        if outcome.verdict != Verdict::Pass {
-            seen = self.look_once_more(&self.step_label());
-            // "Just looked" is a look that saw the screen: one that failed
-            // leaves the look at the end of the execution to be taken.
-            self.kept.borrow_mut().looked = seen;
-        }
-        self.keep_frames();
-        if seen {
-            self.name_the_latest_frame();
-        }
-        // Before the next step: a restart discards the log of this boot.
-        self.keep_serial();
-        std::mem::take(&mut self.kept.borrow_mut().frames_of_step)
+        self.ended(outcome, true)
     }
 
     fn run_ended(&self, run: u32) {
-        let looked = {
-            let mut kept = self.kept.borrow_mut();
-            if kept.run != run {
-                // Not one step of it was executed: there is nothing to keep.
-                return;
-            }
-            kept.frames_of_step.clear();
-            kept.looked
-        };
-        // How the screen was left — unless the last step executed has just
-        // had that look taken.
-        if !looked {
-            let _ = self.look_once_more(&format!("run {run}, at its end"));
+        self.finished(run);
+    }
+}
+
+/// The targets of a `check/v2` verdict and the networks between them, in
+/// the verifier (design 0014 §11.2).
+struct VerifierRig<'a> {
+    benches: &'a BTreeMap<String, SiteBench<'a, VerifierSite<'a>>>,
+    shared: &'a RefCell<SharedKept>,
+    /// The definition's networks, in the verifier's numbering.
+    networks: &'a NetworkBook,
+    /// Any target's driver: the networks are the machine's.
+    driver: Arc<dyn TargetDriver>,
+}
+
+impl VerifierRig<'_> {
+    fn sites(&self) -> impl Iterator<Item = (&String, &VerifierSite<'_>)> {
+        self.benches.iter().map(|(name, bench)| (name, bench.site))
+    }
+}
+
+impl Rig for VerifierRig<'_> {
+    fn bench(&self, name: &str) -> Option<&dyn Bench> {
+        self.benches.get(name).map(|bench| bench as &dyn Bench)
+    }
+
+    fn begin_run(&self, _run: u32) -> Result<(), ApiError> {
+        for bench in self.benches.values() {
+            bench.remove()?;
         }
-        self.keep_frames();
-        self.keep_serial();
-        // The same logs with the control sequences taken out, to read.
-        let boots: Vec<u32> = self.kept.borrow().serial.keys().copied().collect();
-        for boot in boots {
-            let stem = format!("{}/boot-{boot}", self.under("serial", run));
-            let plain =
-                std::fs::read(self.staging.dir().join(format!("{stem}.raw"))).and_then(|raw| {
-                    self.staging
-                        .write(&format!("{stem}.log"), serial_text(&raw).as_bytes())
-                });
-            if let Err(error) = plain {
-                self.limitation(format!(
-                    "run {run}: the readable copy of the serial log of boot {boot} could not be written: {error}"
-                ));
+        for entry in &self.networks.networks {
+            let subnet = entry.subnet().ok_or_else(|| {
+                ApiError::internal(format!(
+                    "network `{}` has a subnet that is not one",
+                    entry.name
+                ))
+            })?;
+            self.driver
+                .net_down(entry.id)
+                .map_err(crate::target::service::common)?;
+            self.driver
+                .net_up(&crate::target::driver::NetUp {
+                    id: entry.id,
+                    subnet,
+                    attach: false,
+                })
+                .map_err(crate::target::service::common)?;
+        }
+        Ok(())
+    }
+
+    fn probe(
+        &self,
+        net: &str,
+        address: &str,
+        port: u16,
+        timeout: Duration,
+    ) -> Result<Probe, ApiError> {
+        let entry = self.networks.get(net).ok_or_else(|| {
+            ApiError::new(ErrorCode::SysembleNotFound, format!("no network `{net}`"))
+        })?;
+        let parsed: std::net::Ipv4Addr = address
+            .parse()
+            .map_err(|_| ApiError::invalid(format!("`{address}` is not an IPv4 address")))?;
+        self.driver
+            .net_probe(entry.id, parsed, port, timeout)
+            .map_err(crate::target::service::common)
+    }
+
+    fn out_of_memory(&self) -> Option<String> {
+        self.sites().next().and_then(|(_, site)| site.shortage())
+    }
+
+    fn step_began(&self, run: u32, index: u32, kind: sysemble_api::StepKind, target: &str) {
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.run = run;
+            shared.index = index;
+            shared.coming_out.clear();
+        }
+        for (name, site) in self.sites() {
+            site.began(run, kind, name == target);
+        }
+    }
+
+    fn step_ended(&self, _run: u32, _index: u32, outcome: Outcome, target: &str) -> Vec<u32> {
+        let mut frames = Vec::new();
+        for (name, site) in self.sites() {
+            let kept = site.ended(outcome, name == target);
+            if name == target {
+                frames = kept;
             }
+        }
+        frames
+    }
+
+    fn run_ended(&self, run: u32) {
+        for (_, site) in self.sites() {
+            site.finished(run);
         }
     }
 }
@@ -1324,6 +1983,26 @@ pub fn emulator_killed_for_memory(kernel_log: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_digest_of_several_targets_is_that_of_their_lines_in_name_order() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let expected = hex(Sha256::digest(
+            format!("client\t{b}\nserver\t{a}\n").as_bytes(),
+        ));
+        assert_eq!(
+            targets_sha256([("server", a.as_str()), ("client", b.as_str())].into_iter()),
+            expected
+        );
+        assert_eq!(
+            targets_sha256([("client", b.as_str()), ("server", a.as_str())].into_iter()),
+            expected
+        );
+        // Not the digest of either line alone, nor of the two without the
+        // separators.
+        assert_ne!(expected, hex(Sha256::digest(format!("{b}{a}").as_bytes())));
+    }
 
     #[test]
     fn the_verifier_gets_the_targets_memory_and_a_gigabyte_and_never_less_than_two() {
@@ -1425,7 +2104,7 @@ mod tests {
                 {"copy": {"src": "out/disk.img", "to": "/root/copy.img"}},
             ]),
         );
-        let all = wanted(&target, &check);
+        let all = wanted([&target], &check);
         assert_eq!(
             all.iter()
                 .map(|one| (one.role, one.path.as_str(), one.limit))

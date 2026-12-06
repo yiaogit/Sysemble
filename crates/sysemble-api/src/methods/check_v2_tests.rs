@@ -624,3 +624,86 @@ fn a_matrix_label_names_each_value_by_its_key() {
                "values": {"client.firmware": "bios", "server.memory_mb": 512}})
     );
 }
+
+#[test]
+fn a_cell_replaces_the_fields_it_names_and_nothing_else() {
+    let base: TargetDefinition = serde_json::from_value(json!({
+        "apiVersion": "sysemble.dev/target/v2",
+        "image": "out/a.img",
+        "arch": "x86_64",
+        "memory_mb": 1024
+    }))
+    .unwrap();
+    let targets: BTreeMap<String, TargetDefinition> = [
+        ("server".to_string(), base.clone()),
+        ("client".to_string(), base.clone()),
+    ]
+    .into_iter()
+    .collect();
+    let settings = vec![
+        MatrixSetting {
+            target: "server".into(),
+            field: "memory_mb".into(),
+            value: MatrixValue::Number(512),
+        },
+        MatrixSetting {
+            target: "server".into(),
+            field: "firmware".into(),
+            value: MatrixValue::Text("bios".into()),
+        },
+        MatrixSetting {
+            target: "client".into(),
+            field: "image".into(),
+            value: MatrixValue::Text("out/b.img".into()),
+        },
+        MatrixSetting {
+            target: "client".into(),
+            field: "cpus".into(),
+            value: MatrixValue::Number(4),
+        },
+    ];
+    let cell = definitions_of_cell(&targets, &settings);
+    assert_eq!(cell["server"].memory_mb, Some(512));
+    assert_eq!(cell["server"].firmware, Some(super::target::Firmware::Bios));
+    assert_eq!(cell["server"].image, "out/a.img");
+    assert_eq!(cell["client"].image, "out/b.img");
+    assert_eq!(cell["client"].cpus, Some(4));
+    assert_eq!(cell["client"].memory_mb, Some(1024));
+    assert_eq!(definitions_of_cell(&targets, &[]), targets);
+}
+
+#[test]
+fn a_matrix_passes_only_when_every_cell_does() {
+    let cell = |verdict, reason| MatrixCellResult {
+        cell: 1,
+        settings: Vec::new(),
+        verdict,
+        reason,
+        tally: Tally::default(),
+        evidence: None,
+        not_started: None,
+    };
+    assert_eq!(
+        matrix_verdict(&[cell(Verdict::Pass, None), cell(Verdict::Pass, None)]),
+        (Verdict::Pass, None)
+    );
+    assert_eq!(
+        matrix_verdict(&[
+            cell(Verdict::Inconclusive, Some(Reason::TargetExited)),
+            cell(Verdict::Fail, None)
+        ]),
+        (Verdict::Fail, None)
+    );
+    assert_eq!(
+        matrix_verdict(&[
+            cell(Verdict::Pass, None),
+            cell(Verdict::Inconclusive, None),
+            cell(Verdict::Inconclusive, Some(Reason::TargetExited))
+        ]),
+        (Verdict::Inconclusive, Some(Reason::NotRun))
+    );
+    assert_eq!(
+        matrix_verdict(&[]),
+        (Verdict::Inconclusive, Some(Reason::NotRun))
+    );
+}

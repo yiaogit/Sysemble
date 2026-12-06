@@ -46,8 +46,10 @@ impl Bench {
         (bench, client)
     }
 
+    /// Where the host keeps the target `main` of workspace `dev` (design
+    /// 0008 §8.6: one directory per target).
     fn target_dir(&self) -> std::path::PathBuf {
-        self.fixture.home.path().join("targets/dev")
+        self.fixture.home.path().join("targets/dev/main")
     }
 }
 

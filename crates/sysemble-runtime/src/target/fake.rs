@@ -1,4 +1,6 @@
-//! A stand-in driver: one target kept in memory (design 0008 §5.1).
+//! A stand-in driver: one target kept in memory (design 0008 §5.1); the
+//! other targets of the same pretend machine are stand-ins of their own
+//! ([`FakeTarget::beside`]), and the machine's named networks are shared.
 //!
 //! It lets everything above the driver — the state machine, waiting, stage
 //! rules, the check executor — be tested without an emulator. A test decides
@@ -7,16 +9,17 @@
 //! is specified to.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
 use super::driver::{
     DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Frame,
-    Loaded, Login, LoginSecret, Moved, PresentStatus, Probed, ProbedKind, Saved, SavedFile,
-    SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport, Was, COPY_MAX,
-    KEYS_PER_CALL, OUTPUT_MAX, SERIAL_READ_MAX, SERIAL_WRITE_MAX,
+    LinkReport, LinkSeen, Loaded, Login, LoginSecret, Moved, NetUp, NetUpReport, PresentStatus,
+    Probed, ProbedKind, Saved, SavedFile, SerialChunk, StatusReport, StopReason, TargetDriver,
+    TextBuffer, UpReport, Was, COPY_MAX, KEYS_PER_CALL, OUTPUT_MAX, SERIAL_READ_MAX,
+    SERIAL_WRITE_MAX,
 };
 use super::launch::{Instance, LaunchSpec, Media, HOST_SSH_PORT};
 use super::wire::{TEXTBUF_BYTES, TEXTBUF_COLS, TEXTBUF_ROWS};
@@ -39,6 +42,20 @@ struct Machine {
     textbuf: Vec<u8>,
     /// The save points: for each number, the files the disk held then.
     saves: BTreeMap<u32, BTreeMap<String, Vec<u8>>>,
+    /// What goes with the emulator: set while it runs, gone when it ends.
+    live: Live,
+}
+
+/// What a running emulator has that a stopped one does not (design 0008
+/// §8.5): its interfaces' state, the disks that fail, the balloon.
+#[derive(Default)]
+struct Live {
+    /// By interface: unplugged, and how many `netem` queues it has.
+    links: BTreeMap<u8, (bool, usize)>,
+    disk_errors: Vec<u32>,
+    balloon_goal: Option<u64>,
+    balloon_actual: Option<u64>,
+    paused: bool,
 }
 
 #[derive(Default)]
@@ -79,10 +96,26 @@ struct State {
     hold_diff: Option<std::sync::Arc<std::sync::Barrier>>,
 }
 
+/// The named networks of the pretend machine: number → (subnet, attached).
+type Networks = BTreeMap<u8, (String, bool)>;
+
+/// What the probe answers, by address and port; anything else is refused.
+type Probes = BTreeMap<(std::net::Ipv4Addr, u16), super::change::ProbeOutcome>;
+
 /// The stand-in. Cheap to share: every method takes `&self`.
 #[derive(Default)]
 pub struct FakeTarget {
     state: Mutex<State>,
+    /// The other targets of the same pretend machine, by name.
+    beside: Mutex<BTreeMap<String, Arc<FakeTarget>>>,
+    /// Shared by every target of the pretend machine.
+    networks: Arc<Mutex<Networks>>,
+    /// `net up` and `net down` as they were called, shared likewise.
+    net_calls: Arc<Mutex<Vec<String>>>,
+    probes: Arc<Mutex<Probes>>,
+    /// How far a balloon moves each time it is read; `Some(0)`: never
+    /// (no driver in the target); `None`: there at once.
+    balloon_step: Mutex<Option<u64>>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -336,6 +369,85 @@ impl FakeTarget {
         self.lock().calls.clone()
     }
 
+    /// The stand-in for another target, called `name`, in the same pretend
+    /// machine, made the first time it is asked for. (Which target this
+    /// stand-in itself is, the caller decides: the supervisor takes it for
+    /// `main`.)
+    pub fn sibling(&self, name: &str) -> Arc<FakeTarget> {
+        let mut beside = self
+            .beside
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(beside.entry(name.to_string()).or_insert_with(|| {
+            Arc::new(FakeTarget {
+                networks: Arc::clone(&self.networks),
+                net_calls: Arc::clone(&self.net_calls),
+                probes: Arc::clone(&self.probes),
+                ..FakeTarget::default()
+            })
+        }))
+    }
+
+    /// The named networks there are: number → (subnet, attached).
+    pub fn networks(&self) -> BTreeMap<u8, (String, bool)> {
+        self.networks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// `net up 1`, `net down 2`, … in the order they came.
+    pub fn net_calls(&self) -> Vec<String> {
+        self.net_calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// The probe of any network gets `outcome` from `address`:`port`.
+    pub fn answer_probe(
+        &self,
+        address: std::net::Ipv4Addr,
+        port: u16,
+        outcome: super::change::ProbeOutcome,
+    ) {
+        self.probes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert((address, port), outcome);
+    }
+
+    /// How far the balloon moves each time it is read (`Some(0)`: never).
+    pub fn set_balloon_step(&self, step: Option<u64>) {
+        *self
+            .balloon_step
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = step;
+    }
+
+    /// The running target's storage filled up: its emulator holds it.
+    pub fn pause(&self) {
+        if let Some(machine) = self.lock().machine.as_mut().filter(|m| m.running) {
+            machine.live.paused = true;
+        }
+    }
+
+    /// The clock offset the target's launch description has now.
+    pub fn clock_offset_ms(&self) -> Option<i64> {
+        self.lock()
+            .machine
+            .as_ref()
+            .and_then(|machine| machine.launch.clock_offset_ms)
+    }
+
+    /// The pretend machine restarted: every named network is gone.
+    pub fn lose_networks(&self) {
+        self.networks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
     /// Every key press handed over, in order.
     pub fn keys_received(&self) -> Vec<Vec<String>> {
         self.lock().keys.clone()
@@ -368,9 +480,19 @@ impl FakeTarget {
                 version: "0.0.0-fake".to_string(),
                 machine: "fake".to_string(),
                 accel: "tcg".to_string(),
-                argv: vec![binary.to_string(), "-S".to_string()],
+                // Like the real command line, it differs from one target
+                // to the next (the real one by its directories and its
+                // `-rtc base=`).
+                argv: vec![
+                    binary.to_string(),
+                    "-S".to_string(),
+                    format!("instance={}", machine.launch.instance),
+                ],
             },
-            ssh_port: machine.launch.ssh_guest_port.map(|_| HOST_SSH_PORT),
+            ssh_port: machine
+                .launch
+                .ssh_guest_port
+                .map(|_| machine.launch.ssh_host_port.unwrap_or(HOST_SSH_PORT)),
         }
     }
 }
@@ -419,6 +541,22 @@ impl TargetDriver for FakeTarget {
                 format!("{} does not exist", launch.main.path),
             ));
         }
+        if let Some(nics) = &launch.nics {
+            let networks = self
+                .networks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(nic) = nics.iter().find(|nic| {
+                !networks
+                    .keys()
+                    .any(|id| super::roster::bridge_of(*id) == nic.bridge)
+            }) {
+                return Err(DriverError::new(
+                    DriverErrorKind::Invalid,
+                    format!("bridge {} is not there; run net up first", nic.bridge),
+                ));
+            }
+        }
         // Whatever was there belongs to nobody now.
         state.machine = None;
         if let Some(error) = state.fail_next_start.take() {
@@ -435,6 +573,7 @@ impl TargetDriver for FakeTarget {
             frame: None,
             textbuf: vec![0; TEXTBUF_BYTES as usize],
             saves: BTreeMap::new(),
+            live: Live::default(),
         };
         let report = Self::report(&machine);
         state.machine = Some(machine);
@@ -461,6 +600,7 @@ impl TargetDriver for FakeTarget {
         }
         machine.boot += 1;
         machine.running = true;
+        machine.live = Live::default();
         machine.started_at = now_timestamp();
         machine.stopped_at = None;
         machine.exit = None;
@@ -483,8 +623,38 @@ impl TargetDriver for FakeTarget {
             stopped_at: machine.stopped_at.clone(),
             exit: machine.exit,
             serial_bytes: machine.serial.len() as u64,
-            ssh_port: machine.launch.ssh_guest_port.map(|_| HOST_SSH_PORT),
+            ssh_port: machine
+                .launch
+                .ssh_guest_port
+                .map(|_| machine.launch.ssh_host_port.unwrap_or(HOST_SSH_PORT)),
             saves: machine.saves.keys().map(|n| format!("t{n}")).collect(),
+            paused: machine.running && machine.live.paused,
+            balloon_mb: (machine.running && machine.launch.version >= 2).then(|| {
+                machine
+                    .live
+                    .balloon_actual
+                    .unwrap_or(machine.launch.memory_mb)
+            }),
+            disk_errors: if machine.running {
+                machine.live.disk_errors.clone()
+            } else {
+                Vec::new()
+            },
+            links: if machine.running {
+                (1..=machine.launch.nics.as_ref().map_or(0, Vec::len) as u8)
+                    .map(|nic| {
+                        let (unplugged, netem) =
+                            machine.live.links.get(&nic).copied().unwrap_or((false, 0));
+                        LinkSeen {
+                            nic,
+                            unplugged,
+                            conditions: netem > 0,
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         }))
     }
 
@@ -1105,6 +1275,249 @@ impl TargetDriver for FakeTarget {
             "timings_ms": {"total": 1.0},
         }))
     }
+
+    fn net_up(&self, net: &NetUp) -> Result<NetUpReport, DriverError> {
+        self.net_calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(format!("net up {}", net.id));
+        let mut networks = self
+            .networks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let subnet = net.subnet.to_string();
+        let mut created = Vec::new();
+        match networks.get_mut(&net.id) {
+            Some((there, _)) if *there != subnet => {
+                return Err(DriverError::new(
+                    DriverErrorKind::Invalid,
+                    format!("network {} is there with another subnet", net.id),
+                ))
+            }
+            Some((_, attached)) => {
+                if net.attach && !*attached {
+                    created.push("workspace".to_string());
+                }
+                *attached = net.attach;
+            }
+            None => {
+                created.extend(["bridge".to_string(), "probe".to_string()]);
+                if net.attach {
+                    created.push("workspace".to_string());
+                }
+                networks.insert(net.id, (subnet, net.attach));
+            }
+        }
+        Ok(NetUpReport {
+            bridge: super::roster::bridge_of(net.id),
+            probe: net.subnet.probe_address(),
+            workspace: net.attach.then(|| net.subnet.workspace_address()),
+            created,
+        })
+    }
+
+    fn net_down(&self, id: u8) -> Result<(), DriverError> {
+        self.net_calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(format!("net down {id}"));
+        let on_it = |driver: &FakeTarget| {
+            driver.lock().machine.as_ref().is_some_and(|machine| {
+                machine.running
+                    && machine.launch.nics.as_ref().is_some_and(|nics| {
+                        nics.iter()
+                            .any(|nic| nic.bridge == super::roster::bridge_of(id))
+                    })
+            })
+        };
+        let siblings: Vec<Arc<FakeTarget>> = self
+            .beside
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        if on_it(self) || siblings.iter().any(|sibling| on_it(sibling)) {
+            return Err(DriverError::new(
+                DriverErrorKind::Running,
+                "a target is still on the network",
+            ));
+        }
+        self.networks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&id);
+        Ok(())
+    }
+
+    fn beside(&self, name: &str) -> Option<Arc<dyn TargetDriver>> {
+        Some(self.sibling(name))
+    }
+
+    fn link(
+        &self,
+        instance: &Instance,
+        nic: u8,
+        change: &super::change::LinkChange,
+    ) -> Result<LinkReport, DriverError> {
+        use super::change::LinkChange;
+        let mut state = self.lock();
+        state.calls.push(format!("link {nic}"));
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if !machine.running {
+            return Err(not_running());
+        }
+        let nics = machine.launch.nics.as_ref().map_or(0, Vec::len);
+        if nic == 0 || nic as usize > nics {
+            return Err(DriverError::new(
+                DriverErrorKind::Invalid,
+                format!("the target has no interface {nic}"),
+            ));
+        }
+        let entry = machine.live.links.entry(nic).or_insert((false, 0));
+        match change {
+            LinkChange::Set(conditions) => {
+                entry.1 = match conditions.direction.unwrap_or_default() {
+                    sysemble_api::LinkDirection::Both => 2,
+                    _ => 1,
+                }
+            }
+            LinkChange::Clear => entry.1 = 0,
+            LinkChange::Unplug => entry.0 = true,
+            LinkChange::Plug => entry.0 = false,
+        }
+        let mut qdisc = vec!["qdisc pfifo_fast 0: root refcnt 2".to_string()];
+        qdisc.extend((0..entry.1).map(|n| format!("qdisc netem 800{n}: root refcnt 2 limit 1000")));
+        Ok(LinkReport {
+            nic,
+            unplugged: entry.0,
+            qdisc,
+        })
+    }
+
+    fn disk_error(&self, instance: &Instance, disk: u32, on: bool) -> Result<bool, DriverError> {
+        let mut state = self.lock();
+        state.calls.push(format!("disk-error {disk} {on}"));
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if !machine.running {
+            return Err(not_running());
+        }
+        if machine.launch.version < 2 {
+            return Err(DriverError::new(
+                DriverErrorKind::Unsupported,
+                "this target has no writable block nodes",
+            ));
+        }
+        let writable = match disk {
+            0 => machine.launch.main.media == Media::Disk,
+            k => machine
+                .launch
+                .disks
+                .get(k as usize - 1)
+                .is_some_and(|disk| disk.blank_gb.is_some()),
+        };
+        if !writable {
+            return Err(DriverError::new(
+                DriverErrorKind::Invalid,
+                format!("disk {disk} is not writable"),
+            ));
+        }
+        machine.live.disk_errors.retain(|other| *other != disk);
+        if on {
+            machine.live.disk_errors.push(disk);
+            machine.live.disk_errors.sort_unstable();
+        }
+        Ok(on)
+    }
+
+    fn balloon(&self, instance: &Instance, mb: Option<u64>) -> Result<u64, DriverError> {
+        let step = *self
+            .balloon_step
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.lock();
+        state.calls.push(format!("balloon {mb:?}"));
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if !machine.running {
+            return Err(not_running());
+        }
+        if machine.launch.version < 2 {
+            return Err(DriverError::new(
+                DriverErrorKind::Unsupported,
+                "this target has no balloon",
+            ));
+        }
+        let full = machine.launch.memory_mb;
+        let actual = machine.live.balloon_actual.unwrap_or(full);
+        if let Some(goal) = mb {
+            machine.live.balloon_goal = Some(goal);
+            machine.live.balloon_actual = Some(actual);
+            return Ok(actual);
+        }
+        let goal = machine.live.balloon_goal.unwrap_or(full);
+        let moved = match step {
+            None => goal,
+            Some(step) if actual > goal => actual.saturating_sub(step).max(goal),
+            Some(step) => (actual + step).min(goal),
+        };
+        machine.live.balloon_actual = Some(moved);
+        Ok(moved)
+    }
+
+    fn clock(&self, instance: &Instance, offset_ms: i64) -> Result<i64, DriverError> {
+        let mut state = self.lock();
+        state.calls.push(format!("clock {offset_ms}"));
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if machine.running {
+            return Err(DriverError::new(
+                DriverErrorKind::Running,
+                "the target is running",
+            ));
+        }
+        if machine.launch.version < 2 {
+            return Err(DriverError::new(
+                DriverErrorKind::Unsupported,
+                "this target's launch description has no clock",
+            ));
+        }
+        machine.launch.clock_offset_ms = Some(offset_ms);
+        Ok(offset_ms)
+    }
+
+    fn net_probe(
+        &self,
+        id: u8,
+        address: std::net::Ipv4Addr,
+        port: u16,
+        _timeout: Duration,
+    ) -> Result<super::change::Probe, DriverError> {
+        self.net_calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(format!("net probe {id} {address}:{port}"));
+        if !self
+            .networks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(&id)
+        {
+            return Err(DriverError::new(
+                DriverErrorKind::NotFound,
+                "no such network",
+            ));
+        }
+        let outcome = self
+            .probes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&(address, port))
+            .copied()
+            .unwrap_or(super::change::ProbeOutcome::Refused);
+        Ok(super::change::Probe {
+            outcome,
+            elapsed_ms: 2,
+        })
+    }
 }
 
 fn running() -> DriverError {
@@ -1159,7 +1572,12 @@ mod tests {
             value[key] = item.clone();
         }
         let definition: TargetDefinition = serde_json::from_value(value).unwrap();
-        translate(&definition, instance, &in_workspace)
+        translate(
+            &definition,
+            instance,
+            &in_workspace,
+            &crate::target::launch::Seat::lone(&definition, 0),
+        )
     }
 
     fn present(driver: &FakeTarget, instance: &Instance) -> PresentStatus {

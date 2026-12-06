@@ -231,7 +231,7 @@ fn a_frame_can_be_had_whole_or_as_a_region_enlarged_pixel_for_pixel() {
         );
     }
     // What is kept on the host is the whole frame, once.
-    let kept: Vec<_> = fs::read_dir(bench.fixture.home.path().join("targets/dev/frames"))
+    let kept: Vec<_> = fs::read_dir(bench.fixture.home.path().join("targets/dev/main/frames"))
         .unwrap()
         .collect();
     assert_eq!(kept.len(), 1);

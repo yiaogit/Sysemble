@@ -588,6 +588,57 @@ pub struct MatrixSetting {
     pub value: MatrixValue,
 }
 
+/// The target definitions of one matrix cell: every setting replaces the
+/// field it names in its target's definition (N10). The settings have been
+/// checked (`CheckDefinition::problems_with`); one that names a target or a
+/// field that is not there is left out.
+pub fn definitions_of_cell(
+    targets: &BTreeMap<String, TargetDefinition>,
+    settings: &[MatrixSetting],
+) -> BTreeMap<String, TargetDefinition> {
+    let mut cell = targets.clone();
+    for setting in settings {
+        let Some(definition) = cell.get_mut(&setting.target) else {
+            continue;
+        };
+        match (setting.field.as_str(), &setting.value) {
+            ("image", MatrixValue::Text(path)) => definition.image = path.clone(),
+            ("firmware", MatrixValue::Text(text)) if text == "uefi" => {
+                definition.firmware = Some(super::target::Firmware::Uefi)
+            }
+            ("firmware", MatrixValue::Text(text)) if text == "bios" => {
+                definition.firmware = Some(super::target::Firmware::Bios)
+            }
+            ("cpus", MatrixValue::Number(cpus)) => definition.cpus = Some(*cpus as u32),
+            ("memory_mb", MatrixValue::Number(memory)) => definition.memory_mb = Some(*memory),
+            _ => {}
+        }
+    }
+    cell
+}
+
+/// The verdict of a whole matrix (N10): every cell `pass` is a pass; any
+/// cell `fail` is a fail; anything else is inconclusive, for the reason of
+/// the first cell without a conclusion (`not_run` for one that never began).
+pub fn matrix_verdict(cells: &[MatrixCellResult]) -> (Verdict, Option<Reason>) {
+    if cells.is_empty() {
+        return (Verdict::Inconclusive, Some(Reason::NotRun));
+    }
+    if cells.iter().any(|cell| cell.verdict == Verdict::Fail) {
+        return (Verdict::Fail, None);
+    }
+    match cells
+        .iter()
+        .find(|cell| cell.verdict == Verdict::Inconclusive)
+    {
+        Some(cell) => (
+            Verdict::Inconclusive,
+            Some(cell.reason.unwrap_or(Reason::NotRun)),
+        ),
+        None => (Verdict::Pass, None),
+    }
+}
+
 /// A check definition (`check.yaml`), `check/v1` or `check/v2`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

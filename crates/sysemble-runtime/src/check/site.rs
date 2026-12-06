@@ -17,12 +17,15 @@ use sysemble_api::{
 };
 
 use super::bench::{Bench, Refusal, Stopped};
+use crate::target::change::{ClockChange, LinkChange};
 use crate::target::driver::{ExecReport, Moved};
 use crate::target::launch::in_workspace;
+use crate::target::launch::{clock_offset_ms, now_ms};
 use crate::target::reach::{self, Reach, Reaching};
 use crate::target::recognize::Recognizer;
 use crate::target::screen::LastReading;
 use crate::target::service::Target;
+use crate::target::service::{parse_definition, Placement};
 use crate::target::store::{MadeBy, TargetStore};
 use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState};
 
@@ -55,6 +58,24 @@ pub trait Site {
     /// brings out as `dst` is written.
     fn out_path(&self, dst: &str) -> Result<String, reach::Outcome>;
 
+    /// Create the target from `text` and start it, its clock moved by
+    /// `clocks` first (0013 §10.3). A target alone in its machine, with no
+    /// networks, unless the site knows better (a workspace's targets and
+    /// networks; a verifier's networks).
+    fn start(
+        &self,
+        target: &Target<'_>,
+        hosting_memory_mb: u64,
+        text: &[u8],
+        clocks: Vec<ClockChange>,
+    ) -> Result<(), ApiError> {
+        let mut placement = Placement::alone(hosting_memory_mb, &in_workspace);
+        placement.clocks = clocks;
+        target
+            .up_placed(text, &placement, MadeBy::Check)
+            .map(|_| ())
+    }
+
     /// See [`Bench::out_of_memory`].
     fn out_of_memory(&self) -> Option<String> {
         None
@@ -81,6 +102,19 @@ pub struct SiteBench<'a, S: Site> {
     pub site: &'a S,
     /// The definition every execution creates its target from.
     pub target_text: &'a [u8],
+    /// Clock moves made before the target of this execution was created
+    /// (0013 §10.3), in order: taken when it is.
+    pub pending_clock: std::cell::RefCell<Vec<ClockChange>>,
+}
+
+impl<'a, S: Site> SiteBench<'a, S> {
+    pub fn new(site: &'a S, target_text: &'a [u8]) -> Self {
+        SiteBench {
+            site,
+            target_text,
+            pending_clock: std::cell::RefCell::new(Vec::new()),
+        }
+    }
 }
 
 fn told<T>((error, about): (ApiError, About)) -> Result<T, Refusal> {
@@ -105,20 +139,16 @@ impl<S: Site> Bench for SiteBench<'_, S> {
     }
 
     fn remove(&self) -> Result<(), ApiError> {
+        self.pending_clock.borrow_mut().clear();
         self.site.with(|target, _| target.down(false)).map(|_| ())
     }
 
     fn start_new(&self) -> Result<(), ApiError> {
-        self.site
-            .with(|target, hosting_memory_mb| {
-                target.up_new_for(
-                    self.target_text,
-                    hosting_memory_mb,
-                    &in_workspace,
-                    MadeBy::Check,
-                )
-            })
-            .map(|_| ())
+        let clock = std::mem::take(&mut *self.pending_clock.borrow_mut());
+        self.site.with(|target, hosting_memory_mb| {
+            self.site
+                .start(target, hosting_memory_mb, self.target_text, clock)
+        })
     }
 
     fn start_again(&self) -> Result<(), ApiError> {
@@ -290,6 +320,62 @@ impl<S: Site> Bench for SiteBench<'_, S> {
             })
             .or_else(told)?;
         Ok(moved.sha256)
+    }
+
+    fn memory_mb(&self) -> u64 {
+        parse_definition(self.target_text).map_or(0, |definition| definition.memory_mb())
+    }
+
+    fn link(&self, net: &str, change: &LinkChange) -> Result<Vec<String>, ApiError> {
+        let changed = self
+            .site
+            .with(|target, _| target.link_change(net, change))?;
+        let mut readback = vec![format!(
+            "unplugged {}; conditions {}",
+            changed.interface.unplugged,
+            changed
+                .interface
+                .conditions
+                .as_ref()
+                .and_then(|conditions| serde_json::to_string(conditions).ok())
+                .unwrap_or_else(|| "none".to_string())
+        )];
+        readback.extend(changed.qdisc);
+        Ok(readback)
+    }
+
+    fn disk_error(&self, disk: u32, on: bool) -> Result<Vec<String>, ApiError> {
+        let failing = self.site.with(|target, _| target.disk_error(disk, on))?;
+        Ok(vec![format!("disks whose writes fail: {failing:?}")])
+    }
+
+    fn balloon(&self, mb: Option<u64>) -> Result<u64, ApiError> {
+        self.site.with(|target, _| target.balloon(mb))
+    }
+
+    fn clock(&self, change: &ClockChange) -> Result<i64, ApiError> {
+        match self.site.with(|target, _| target.clock_change(change)) {
+            // Not created yet in this execution: it starts with the clock
+            // moved (the definition was checked: the next step on it is its
+            // first `boot`).
+            Err(error) if error.code == ErrorCode::SysembleNotFound => {
+                let from_definition = parse_definition(self.target_text)
+                    .map(|definition| clock_offset_ms(&definition, now_ms()))
+                    .unwrap_or(0);
+                let mut pending = self.pending_clock.borrow_mut();
+                pending.push(change.clone());
+                let now = now_ms();
+                pending
+                    .iter()
+                    .try_fold(from_definition, |offset, change| {
+                        change.applied_to(offset, now)
+                    })
+                    .ok_or_else(|| {
+                        ApiError::invalid("the clock is to be moved to a time that is not one")
+                    })
+            }
+            other => other,
+        }
     }
 
     fn serial_offset(&self) -> Option<u64> {

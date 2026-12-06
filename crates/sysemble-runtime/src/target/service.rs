@@ -12,18 +12,35 @@
 
 use sha2::{Digest, Sha256};
 use sysemble_api::{
-    ApiError, DisplayMode, ErrorCode, TargetDefinition, TargetDownResult, TargetSerialResult,
-    TargetState, TargetStatusResult, TargetUpResult,
+    ApiError, BalloonStatus, DisplayMode, ErrorCode, InterfaceStatus, PausedReason,
+    TargetDefinition, TargetDownResult, TargetSerialResult, TargetState, TargetStatusResult,
+    TargetUpResult, CLOCK_OFFSET_MAX_S,
 };
 
+use super::change::{ClockChange, LinkChange};
+use super::driver::NetUp;
 use super::driver::{
     DriverError, DriverErrorKind, ExitInfo, PresentStatus, StatusReport, StopReason, TargetDriver,
     Was, SERIAL_READ_DEFAULT,
 };
-use super::launch::{translate, Instance};
-use super::store::{EmulatorSeen, MadeBy, SerialCursor, TargetRecord, TargetStore, RECORD_VERSION};
+use super::launch::{
+    clock_offset_ms, now_ms, translate, Instance, LaunchNic, Seat, LAUNCH_VERSION,
+};
+use super::roster::{tap_of, NetworkBook};
+use super::store::{
+    Applied, EmulatorSeen, MadeBy, NicRecord, SerialCursor, TargetRecord, TargetStore,
+    RECORD_VERSION,
+};
 use super::text::{last_lines, serial_text};
 use crate::stages::Families;
+
+/// The smallest size a balloon may be asked for: the least memory a target
+/// can have (contract N7.3, M2 L4).
+pub const BALLOON_MIN_MB: u64 = 128;
+
+/// A target definition, as the host reads it (for code outside this crate
+/// that does not name the interface crate).
+pub type Definition = TargetDefinition;
 
 /// A definition file larger than this is not read.
 pub const DEFINITION_MAX_BYTES: u64 = 64 * 1024;
@@ -118,6 +135,117 @@ pub struct Target<'a> {
     pub driver: &'a dyn TargetDriver,
 }
 
+/// What changing a link came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkChanged {
+    pub interface: InterfaceStatus,
+    /// What `tc` showed afterwards, line by line: data only.
+    pub qdisc: Vec<String>,
+}
+
+/// Another target of the same workspace, as far as starting one needs to
+/// know it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Beside {
+    pub name: String,
+    pub running: bool,
+    pub memory_mb: u64,
+    pub nics: Vec<NicRecord>,
+}
+
+/// The number of a new target: known, or the next free one, asked for only
+/// once everything that is reported before "no number left" has passed
+/// (design 0008 §8.6).
+pub enum SlotChoice<'p> {
+    Known(u8),
+    Next(&'p dyn Fn() -> Result<u8, ApiError>),
+}
+
+/// Where a target starts and what is beside it (contract N4, N5).
+pub struct Placement<'p> {
+    /// The memory of the virtual machine it runs in.
+    pub hosting_memory_mb: u64,
+    /// Where a path of the definition is in that machine.
+    pub place: &'p dyn Fn(&str) -> String,
+    /// For a new target: its number (see `roster`). Not used to start one
+    /// again: it has its number.
+    pub slot: SlotChoice<'p>,
+    /// The named networks there are.
+    pub networks: &'p NetworkBook,
+    /// Every other target of the workspace, stopped ones included.
+    pub beside: Vec<Beside>,
+    /// For a new target: its clock moved before it was ever started (the
+    /// `clock` steps ahead of a check's first `boot`, contract N9), in
+    /// order.
+    pub clocks: Vec<ClockChange>,
+}
+
+impl<'p> Placement<'p> {
+    /// A target alone in its machine, with no networks: what M2 had.
+    pub fn alone(hosting_memory_mb: u64, place: &'p dyn Fn(&str) -> String) -> Placement<'p> {
+        static NONE: std::sync::OnceLock<NetworkBook> = std::sync::OnceLock::new();
+        Placement {
+            hosting_memory_mb,
+            place,
+            slot: SlotChoice::Known(1),
+            networks: NONE.get_or_init(NetworkBook::default),
+            beside: Vec::new(),
+            clocks: Vec::new(),
+        }
+    }
+
+    /// Whether `memory_mb` more fits beside the targets that run (contract
+    /// N4): the sum may not exceed the machine's memory less 512.
+    fn room_for(&self, memory_mb: u64) -> Result<(), ApiError> {
+        let running: Vec<&Beside> = self.beside.iter().filter(|other| other.running).collect();
+        let used: u64 = running.iter().map(|other| other.memory_mb).sum();
+        let limit = self
+            .hosting_memory_mb
+            .saturating_sub(sysemble_api::HOST_MEMORY_RESERVE_MB);
+        if used + memory_mb <= limit {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::SysembleBudgetExceeded,
+            format!(
+                "{memory_mb} MiB more does not fit: the targets running here use {used} MiB ({}), and targets may use {limit} MiB of this machine's {} MiB",
+                running
+                    .iter()
+                    .map(|other| format!("{} {} MiB", other.name, other.memory_mb))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                self.hosting_memory_mb
+            ),
+        )
+        .with_next("stop one of them first, or give this target less memory"))
+    }
+}
+
+/// Each interface on a named network, as `target.status` reports it
+/// (design 0008 §8.6): network and MAC from the record, the cable from the
+/// driver, the conditions as the host last set them in this boot.
+fn interfaces_of(record: &TargetRecord, status: &PresentStatus) -> Vec<InterfaceStatus> {
+    record
+        .nics
+        .iter()
+        .enumerate()
+        .map(|(index, nic)| {
+            let seen = status
+                .links
+                .iter()
+                .find(|link| usize::from(link.nic) == index + 1);
+            InterfaceStatus {
+                net: nic.net.clone(),
+                mac: nic.mac.clone(),
+                unplugged: status.running && seen.is_some_and(|link| link.unplugged),
+                conditions: (status.running && record.applied.boot == record.boot)
+                    .then(|| record.applied.conditions.get(&nic.net).cloned())
+                    .flatten(),
+            }
+        })
+        .collect()
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -145,27 +273,45 @@ pub(crate) fn common(error: DriverError) -> ApiError {
 }
 
 impl Target<'_> {
-    pub(super) fn no_target(&self) -> ApiError {
+    pub(crate) fn no_target(&self) -> ApiError {
+        let named = self.store.name_option();
         ApiError::new(
             ErrorCode::SysembleNotFound,
-            format!("workspace `{}` has no target", self.name),
+            if named.is_empty() {
+                format!("workspace `{}` has no target", self.name)
+            } else {
+                format!(
+                    "workspace `{}` has no target called `{}`",
+                    self.name,
+                    self.store.target_name()
+                )
+            },
         )
         .with_next(format!(
-            "start one: sysemble target up {} --file target.yaml",
+            "start one: sysemble target up {}{named} --file target.yaml",
             self.name
         ))
     }
 
     fn busy_with_one(&self, state: &str) -> ApiError {
+        let named = self.store.name_option();
         ApiError::new(
             ErrorCode::SysembleBusy,
-            format!(
-                "workspace `{}` already has a target ({state}); a workspace holds one at a time",
-                self.name
-            ),
+            if named.is_empty() {
+                format!(
+                    "workspace `{}` already has a target ({state}); a workspace holds one at a time",
+                    self.name
+                )
+            } else {
+                format!(
+                    "workspace `{}` already has a target called `{}` ({state})",
+                    self.name,
+                    self.store.target_name()
+                )
+            },
         )
         .with_next(format!(
-            "stop and remove it first: sysemble target down {}",
+            "stop and remove it first: sysemble target down {}{named}",
             self.name
         ))
     }
@@ -225,11 +371,18 @@ impl Target<'_> {
             self.store.keep_only_serial_of(status.boot);
         }
         record.started_at = status.started_at.clone();
-        record.state = if status.running {
-            TargetState::Running
-        } else {
-            TargetState::Stopped
+        record.state = match (status.running, status.paused) {
+            (true, true) => TargetState::Paused,
+            (true, false) => TargetState::Running,
+            (false, _) => TargetState::Stopped,
         };
+        if !status.running {
+            // Its interfaces and balloon went with the emulator.
+            record.applied = Applied {
+                boot: record.boot,
+                ..Applied::default()
+            };
+        }
         record.exit_code = status.exit.and_then(|exit| exit.code);
         record.ended_by = status.exit.map(|exit| exit.by.into());
         record.stopped_at = status.stopped_at.clone();
@@ -280,6 +433,114 @@ impl Target<'_> {
         place: &dyn Fn(&str) -> String,
         made_by: MadeBy,
     ) -> Result<TargetUpResult, ApiError> {
+        self.up_placed(text, &Placement::alone(hosting_memory_mb, place), made_by)
+    }
+
+    /// The interfaces a new target with number `slot` gets on the named
+    /// networks its definition joins (design 0008 §8.2, §8.4).
+    fn interfaces(
+        &self,
+        definition: &TargetDefinition,
+        placement: &Placement<'_>,
+        slot: u8,
+    ) -> Result<Vec<LaunchNic>, ApiError> {
+        let mut nics = Vec::new();
+        for (index, nic) in definition.networks.iter().enumerate() {
+            let Some(entry) = placement.networks.get(&nic.name) else {
+                return Err(ApiError::new(
+                    ErrorCode::SysembleNotFound,
+                    format!(
+                        "the definition joins network `{}`, which workspace `{}` does not have",
+                        nic.name, self.name
+                    ),
+                )
+                .with_next(format!(
+                    "make it first: sysemble net create {} {} --subnet <CIDR>",
+                    self.name, nic.name
+                )));
+            };
+            let mac = definition
+                .mac_on(self.store.target_name(), &nic.name)
+                .unwrap_or_default();
+            // Two interfaces with one MAC on one network (contract N4).
+            for other in &placement.beside {
+                if other
+                    .nics
+                    .iter()
+                    .any(|theirs| theirs.net == nic.name && theirs.mac.eq_ignore_ascii_case(&mac))
+                {
+                    return Err(ApiError::invalid(format!(
+                        "networks: the interface on `{}` would have MAC {mac}, which target `{}` already has there; write another one in the definition",
+                        nic.name, other.name
+                    )));
+                }
+            }
+            nics.push(LaunchNic {
+                net: nic.name.clone(),
+                tap: tap_of(slot, index + 1),
+                bridge: entry.bridge(),
+                mac,
+            });
+        }
+        Ok(nics)
+    }
+
+    /// Make every named network that `nets` names exist in the hosting
+    /// machine before a target is started on it (contract N5 "rebuilding";
+    /// design 0008 §8.4: a restarted workspace has lost them all).
+    fn networks_up<'n>(
+        &self,
+        nets: impl IntoIterator<Item = &'n str>,
+        networks: &NetworkBook,
+    ) -> Result<(), ApiError> {
+        let mut done: Vec<&str> = Vec::new();
+        for net in nets {
+            if done.contains(&net) {
+                continue;
+            }
+            done.push(net);
+            let Some(entry) = networks.get(net) else {
+                return Err(ApiError::new(
+                    ErrorCode::SysembleNotFound,
+                    format!(
+                        "the target is on network `{net}`, which workspace `{}` no longer has",
+                        self.name
+                    ),
+                ));
+            };
+            let Some(subnet) = entry.subnet() else {
+                return Err(ApiError::internal(format!(
+                    "the record of network `{net}` has a subnet that is not one"
+                )));
+            };
+            self.driver
+                .net_up(&NetUp {
+                    id: entry.id,
+                    subnet,
+                    attach: entry.attach,
+                })
+                .map_err(|error| match error.kind {
+                    DriverErrorKind::Invalid => ApiError::invalid(format!(
+                        "network `{net}` cannot be made in the workspace: {}",
+                        error.message
+                    )),
+                    _ => common(error),
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Create a new target from the definition in `text`, where `placement`
+    /// says (contract N4, N5).
+    /// The answers a new target gets before the targets beside it and the
+    /// networks are looked at, in the order of design 0008 §8.6: the
+    /// definition, its memory against the hosting machine's, the name
+    /// taken. The definition, read.
+    pub(crate) fn before_placing(
+        &self,
+        text: &[u8],
+        hosting_memory_mb: u64,
+    ) -> Result<TargetDefinition, ApiError> {
         let definition = parse_definition(text)?;
         if let Some(problem) = definition.memory_problem(hosting_memory_mb) {
             return Err(ApiError::invalid(problem));
@@ -287,10 +548,43 @@ impl Target<'_> {
         if let Some((_, status)) = self.present()? {
             return Err(self.busy_with_one(if status.running { "running" } else { "stopped" }));
         }
+        Ok(definition)
+    }
+
+    pub fn up_placed(
+        &self,
+        text: &[u8],
+        placement: &Placement<'_>,
+        made_by: MadeBy,
+    ) -> Result<TargetUpResult, ApiError> {
+        let definition = self.before_placing(text, placement.hosting_memory_mb)?;
+        placement.room_for(definition.memory_mb())?;
+        let slot = match &placement.slot {
+            SlotChoice::Known(slot) => *slot,
+            SlotChoice::Next(next) => next()?,
+        };
+        let nics = self.interfaces(&definition, placement, slot)?;
+        self.networks_up(nics.iter().map(|nic| nic.net.as_str()), placement.networks)?;
         // Nothing of an earlier target may be mixed into the new one.
         self.forget();
         let instance = Instance::generate();
-        let launch = translate(&definition, &instance, place);
+        let now = now_ms();
+        let from_definition = clock_offset_ms(&definition, now);
+        let clock_offset_ms = placement
+            .clocks
+            .iter()
+            .try_fold(from_definition, |offset, change| {
+                change.applied_to(offset, now)
+            })
+            .ok_or_else(|| {
+                ApiError::invalid("the clock is to be moved to a time that is not one")
+            })?;
+        let seat = Seat {
+            slot,
+            nics,
+            clock_offset_ms,
+        };
+        let launch = translate(&definition, &instance, placement.place, &seat);
         let report = self.driver.up(&launch).map_err(|error| match error.kind {
             DriverErrorKind::Invalid => ApiError::invalid(error.message),
             DriverErrorKind::NotFound => ApiError::new(ErrorCode::SysembleNotFound, error.message),
@@ -325,7 +619,24 @@ impl Target<'_> {
                 version: report.emulator.version,
                 machine: report.emulator.machine,
                 accel: report.emulator.accel,
+                argv: report.emulator.argv,
             }),
+            launch_version: LAUNCH_VERSION,
+            slot: seat.slot,
+            nics: seat
+                .nics
+                .iter()
+                .map(|nic| NicRecord {
+                    net: nic.net.clone(),
+                    mac: nic.mac.clone(),
+                    tap: nic.tap.clone(),
+                })
+                .collect(),
+            clock_offset_ms: seat.clock_offset_ms,
+            applied: Applied {
+                boot: report.boot,
+                ..Applied::default()
+            },
         };
         let saved = self
             .store
@@ -345,7 +656,11 @@ impl Target<'_> {
                     "the target was started but its record could not be written ({error}), and stopping it again failed too ({}); it may still be running in the workspace",
                     down_error.message
                 ))
-                .with_next(format!("remove it: sysemble target down {}", self.name)),
+                .with_next(format!(
+                    "remove it: sysemble target down {}{}",
+                    self.name,
+                    self.store.name_option()
+                )),
             });
         }
         Ok(Self::up_result(&record, true))
@@ -364,12 +679,28 @@ impl Target<'_> {
     /// when it starts, `None` leaving it whose it was (a self-test's own
     /// `boot` step).
     pub fn up_again_for(&self, takes: Option<MadeBy>) -> Result<TargetUpResult, ApiError> {
+        self.up_again_placed(takes, &Placement::alone(u64::MAX, &|path| path.to_string()))
+    }
+
+    /// [`up_again_for`](Self::up_again_for), with the other targets and the
+    /// networks of the workspace: it must fit beside the ones running, and
+    /// its networks are made again first when the workspace has lost them.
+    pub fn up_again_placed(
+        &self,
+        takes: Option<MadeBy>,
+        placement: &Placement<'_>,
+    ) -> Result<TargetUpResult, ApiError> {
         let Some((mut record, status)) = self.present()? else {
             return Err(self.no_target());
         };
         if status.running {
             return Err(self.busy_with_one("running"));
         }
+        placement.room_for(record.memory_mb)?;
+        self.networks_up(
+            record.nics.iter().map(|nic| nic.net.as_str()),
+            placement.networks,
+        )?;
         let report = self.driver.resume(&record.instance).map_err(|error| match error.kind {
             DriverErrorKind::NotFound => {
                 self.forget();
@@ -382,8 +713,9 @@ impl Target<'_> {
                 error.message
             ))
             .with_next(format!(
-                "remove it and start a new one: sysemble target down {0}; sysemble target up {0} --file target.yaml",
-                self.name
+                "remove it and start a new one: sysemble target down {0}{1}; sysemble target up {0}{1} --file target.yaml",
+                self.name,
+                self.store.name_option()
             )),
             _ => common(error),
         })?;
@@ -483,13 +815,233 @@ impl Target<'_> {
                 .as_ref()
                 .map(|frame| frame.taken_at.clone()),
             access: record.access,
-            checkpoints: status.saves,
-            paused_reason: None,
-            interfaces: Vec::new(),
-            disk_errors: Vec::new(),
-            balloon: None,
-            clock_offset_ms: None,
+            checkpoints: status.saves.clone(),
+            paused_reason: status.paused.then_some(PausedReason::IoError),
+            interfaces: interfaces_of(&record, &status),
+            disk_errors: if status.running {
+                status.disk_errors.clone()
+            } else {
+                Vec::new()
+            },
+            balloon: (status.running && record.applied.boot == record.boot)
+                .then_some(record.applied.balloon_target_mb)
+                .flatten()
+                .map(|target_mb| BalloonStatus {
+                    target_mb,
+                    actual_mb: status.balloon_mb.unwrap_or(target_mb),
+                }),
+            clock_offset_ms: (record.launch_version >= 2 && record.clock_offset_ms != 0)
+                .then_some(record.clock_offset_ms),
         })
+    }
+
+    fn not_running(&self) -> ApiError {
+        ApiError::new(
+            ErrorCode::SysembleTargetExited,
+            format!(
+                "the target{} of `{}` is not running",
+                self.store.name_option().replace(" --name", ""),
+                self.name
+            ),
+        )
+        .with_next(format!(
+            "start it: sysemble target up {}{}",
+            self.name,
+            self.store.name_option()
+        ))
+    }
+
+    /// What a driver call on a target that should run says when it fails.
+    fn on_a_running_one(&self, error: DriverError) -> ApiError {
+        match error.kind {
+            DriverErrorKind::NotRunning => self.not_running(),
+            DriverErrorKind::NotFound => {
+                self.forget();
+                self.no_target()
+            }
+            DriverErrorKind::Invalid => ApiError::invalid(error.message),
+            _ => common(error),
+        }
+    }
+
+    /// The record and status of a target that has to be running for what
+    /// comes next.
+    fn running_one(&self) -> Result<(TargetRecord, PresentStatus), ApiError> {
+        let Some((record, status)) = self.present()? else {
+            return Err(self.no_target());
+        };
+        if !status.running {
+            return Err(self.not_running());
+        }
+        Ok((record, status))
+    }
+
+    /// Change the interface on network `net` (contract N6; `target.link`
+    /// and the check executor): conditions set or cleared, the cable out or
+    /// in. Returns the interface as it is now, and what `tc` read back.
+    pub fn link_change(&self, net: &str, change: &LinkChange) -> Result<LinkChanged, ApiError> {
+        let Some((mut record, status)) = self.present()? else {
+            return Err(self.no_target());
+        };
+        let Some(index) = record.nics.iter().position(|nic| nic.net == net) else {
+            return Err(ApiError::invalid(format!(
+                "target `{}` of `{}` is not on network `{net}`",
+                self.store.target_name(),
+                self.name
+            )));
+        };
+        if let LinkChange::Set(conditions) = change {
+            if conditions.is_empty() {
+                return Err(ApiError::invalid(
+                    "give at least one of delay, jitter and loss (or clear the conditions)",
+                ));
+            }
+            if let Some(problem) = conditions.problems("link").into_iter().next() {
+                return Err(ApiError::invalid(problem));
+            }
+        }
+        if !status.running {
+            return Err(self.not_running());
+        }
+        let report = self
+            .driver
+            .link(&record.instance, index as u8 + 1, change)
+            .map_err(|error| self.on_a_running_one(error))?;
+        if record.applied.boot != record.boot {
+            record.applied = Applied {
+                boot: record.boot,
+                ..Applied::default()
+            };
+        }
+        match change {
+            LinkChange::Set(conditions) => {
+                record
+                    .applied
+                    .conditions
+                    .insert(net.to_string(), conditions.clone());
+            }
+            LinkChange::Clear => {
+                record.applied.conditions.remove(net);
+            }
+            LinkChange::Unplug | LinkChange::Plug => {}
+        }
+        self.save(&record)?;
+        Ok(LinkChanged {
+            interface: InterfaceStatus {
+                net: net.to_string(),
+                mac: record.nics[index].mac.clone(),
+                unplugged: report.unplugged,
+                conditions: record.applied.conditions.get(net).cloned(),
+            },
+            qdisc: report.qdisc,
+        })
+    }
+
+    /// Make writes to disk `disk` fail, or not (contract N7.2). Returns the
+    /// disks writes to which fail now.
+    pub fn disk_error(&self, disk: u32, on: bool) -> Result<Vec<u32>, ApiError> {
+        let (record, _) = self.running_one()?;
+        let writable = self
+            .store
+            .definition()
+            .ok()
+            .and_then(|text| parse_definition(&text).ok())
+            .is_some_and(|definition| definition.disk_is_writable(disk));
+        if !writable {
+            return Err(ApiError::invalid(format!(
+                "disk {disk} is not a writable disk of this target (0 is the main disk when it is a disk, k the k-th blank disk)"
+            )));
+        }
+        if record.launch_version < 2 {
+            return Err(ApiError::invalid(
+                "this target was created by an earlier version, whose disks cannot be made to fail; create it again",
+            ));
+        }
+        self.driver
+            .disk_error(&record.instance, disk, on)
+            .map_err(|error| self.on_a_running_one(error))?;
+        match self.driver.status(&record.instance).map_err(common)? {
+            StatusReport::Present(status) => Ok(status.disk_errors),
+            StatusReport::Absent => Err(self.no_target()),
+        }
+    }
+
+    /// Ask the balloon for `mb` MiB, or with `None` only read it (contract
+    /// N7.3). Returns its actual size; does not wait for it.
+    pub fn balloon(&self, mb: Option<u64>) -> Result<u64, ApiError> {
+        let (mut record, _) = self.running_one()?;
+        if record.launch_version < 2 {
+            return Err(ApiError::invalid(
+                "this target was created by an earlier version and has no balloon; create it again",
+            ));
+        }
+        if let Some(mb) = mb {
+            if !(BALLOON_MIN_MB..=record.memory_mb).contains(&mb) {
+                return Err(ApiError::invalid(format!(
+                    "{mb} MiB is not between {} and the target's {} MiB",
+                    BALLOON_MIN_MB, record.memory_mb
+                )));
+            }
+        }
+        let actual = self
+            .driver
+            .balloon(&record.instance, mb)
+            .map_err(|error| self.on_a_running_one(error))?;
+        if let Some(mb) = mb {
+            if record.applied.boot != record.boot {
+                record.applied = Applied {
+                    boot: record.boot,
+                    ..Applied::default()
+                };
+            }
+            record.applied.balloon_target_mb = Some(mb);
+            self.save(&record)?;
+        }
+        Ok(actual)
+    }
+
+    /// Move the hardware clock of the stopped target (contract N7.4).
+    /// Returns the offset it will start with.
+    pub fn clock_change(&self, change: &ClockChange) -> Result<i64, ApiError> {
+        let Some((mut record, status)) = self.present()? else {
+            return Err(self.no_target());
+        };
+        if status.running {
+            return Err(ApiError::new(
+                ErrorCode::SysembleBusy,
+                "the clock of a running target cannot be moved; it takes effect at the next start",
+            )
+            .with_next(format!(
+                "stop it first, keeping it: sysemble target down {}{} --keep",
+                self.name,
+                self.store.name_option()
+            )));
+        }
+        if record.launch_version < 2 {
+            return Err(ApiError::invalid(
+                "this target was created by an earlier version, whose clock cannot be moved; create it again",
+            ));
+        }
+        let offset = change
+            .applied_to(record.clock_offset_ms, now_ms())
+            .filter(|offset| offset.unsigned_abs() <= CLOCK_OFFSET_MAX_S as u64 * 1000)
+            .ok_or_else(|| {
+                ApiError::invalid(
+                    "the clock would be more than 100 years from real time, or the time is not one",
+                )
+            })?;
+        self.driver
+            .clock(&record.instance, offset)
+            .map_err(|error| match error.kind {
+                DriverErrorKind::Running => ApiError::new(
+                    ErrorCode::SysembleBusy,
+                    "the target was started meanwhile; its clock cannot be moved now",
+                ),
+                _ => self.on_a_running_one(error),
+            })?;
+        record.clock_offset_ms = offset;
+        self.save(&record)?;
+        Ok(offset)
     }
 
     /// `target.down`: stop the target — the same as cutting its power — and,
@@ -1402,3 +1954,7 @@ mod tests {
         assert!(!error.message.contains("many"), "{}", error.message);
     }
 }
+
+#[cfg(test)]
+#[path = "service_m3_tests.rs"]
+mod m3_tests;

@@ -13,12 +13,14 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use sysemble_api::{
-    About, AccessChannel, ApiError, DisplayMode, ErrorCode, FrameInfo, InputSink, Stage,
-    StageReached, TargetCopyResult, TargetExecResult, TargetState, TargetStatusResult,
+    About, AccessChannel, ApiError, DisplayMode, ErrorCode, FrameInfo, InputSink, LinkConditions,
+    Stage, StageReached, TargetCopyResult, TargetExecResult, TargetState, TargetStatusResult,
     TargetUiResult, TargetWaitResult, TextSource, UiLine,
 };
 
-use super::bench::{Bench, Clock, Refusal, Stopped};
+use super::bench::{
+    Bench, Clock, ClockChange, LinkChange, Probe, ProbeOutcome, Refusal, Rig, Stopped,
+};
 use crate::target::wait::Condition;
 
 /// One scripted answer.
@@ -48,6 +50,22 @@ type Queue = VecDeque<(Reply, Option<Change>)>;
 pub struct State {
     pub present: bool,
     pub running: bool,
+    /// Held by its emulator after the storage filled up.
+    pub paused: bool,
+    /// Its interfaces, by network: unplugged, and the conditions set.
+    pub links: BTreeMap<String, (bool, Option<LinkConditions>)>,
+    pub disk_errors: Vec<u32>,
+    /// The memory of its definition.
+    pub memory_mb: u64,
+    /// What the balloon was asked for, and where it is.
+    pub balloon_goal: Option<u64>,
+    pub balloon_actual: Option<u64>,
+    /// How far the balloon moves each time it is read; `Some(0)`: it does
+    /// not move at all (no driver in the target). `None`: it is there at
+    /// once.
+    pub balloon_step: Option<u64>,
+    /// The clock offset it has, or will be created with.
+    pub clock_offset_ms: i64,
     pub stages: Vec<StageReached>,
     pub serial: Vec<String>,
     pub screen_mode: Option<DisplayMode>,
@@ -225,10 +243,10 @@ impl Bench for FakeBench {
             return Ok(None);
         }
         Ok(Some(TargetStatusResult {
-            state: if state.running {
-                TargetState::Running
-            } else {
-                TargetState::Stopped
+            state: match (state.running, state.paused) {
+                (true, true) => TargetState::Paused,
+                (true, false) => TargetState::Running,
+                _ => TargetState::Stopped,
             },
             exit_code: None,
             stopped_at: None,
@@ -248,7 +266,13 @@ impl Bench for FakeBench {
 
     fn remove(&self) -> Result<(), ApiError> {
         self.plain("remove", "remove".to_string())?;
-        *self.state.borrow_mut() = State::default();
+        let memory_mb = self.state.borrow().memory_mb;
+        let balloon_step = self.state.borrow().balloon_step;
+        *self.state.borrow_mut() = State {
+            memory_mb,
+            balloon_step,
+            ..State::default()
+        };
         Ok(())
     }
 
@@ -271,7 +295,14 @@ impl Bench for FakeBench {
 
     fn cut_power(&self) -> Result<(), ApiError> {
         self.plain("cut_power", "cut_power".to_string())?;
-        self.state.borrow_mut().running = false;
+        let mut state = self.state.borrow_mut();
+        state.running = false;
+        state.paused = false;
+        // Its interfaces and balloon went with the emulator.
+        state.links.clear();
+        state.disk_errors.clear();
+        state.balloon_goal = None;
+        state.balloon_actual = None;
         Ok(())
     }
 
@@ -398,6 +429,93 @@ impl Bench for FakeBench {
         self.state.borrow().serial_offset
     }
 
+    fn memory_mb(&self) -> u64 {
+        self.state.borrow().memory_mb
+    }
+
+    fn link(&self, net: &str, change: &LinkChange) -> Result<Vec<String>, ApiError> {
+        self.plain("link", format!("link({net}, {change:?})"))?;
+        let mut state = self.state.borrow_mut();
+        if !state.running {
+            return Err(error(
+                ErrorCode::SysembleTargetExited,
+                "the target is not running",
+            ));
+        }
+        let entry = state.links.entry(net.to_string()).or_insert((false, None));
+        match change {
+            LinkChange::Set(conditions) => entry.1 = Some(conditions.clone()),
+            LinkChange::Clear => entry.1 = None,
+            LinkChange::Unplug => entry.0 = true,
+            LinkChange::Plug => entry.0 = false,
+        }
+        Ok(vec![format!(
+            "unplugged {} conditions {}",
+            entry.0,
+            entry.1.is_some()
+        )])
+    }
+
+    fn disk_error(&self, disk: u32, on: bool) -> Result<Vec<String>, ApiError> {
+        self.plain("disk_error", format!("disk_error({disk}, {on})"))?;
+        let mut state = self.state.borrow_mut();
+        if !state.running {
+            return Err(error(
+                ErrorCode::SysembleTargetExited,
+                "the target is not running",
+            ));
+        }
+        state.disk_errors.retain(|other| *other != disk);
+        if on {
+            state.disk_errors.push(disk);
+        }
+        Ok(vec![format!("disk {disk} on {on}")])
+    }
+
+    fn balloon(&self, mb: Option<u64>) -> Result<u64, ApiError> {
+        self.plain("balloon", format!("balloon({mb:?})"))?;
+        let mut state = self.state.borrow_mut();
+        if !state.running {
+            return Err(error(
+                ErrorCode::SysembleTargetExited,
+                "the target is not running",
+            ));
+        }
+        let full = state.memory_mb;
+        let actual = state.balloon_actual.unwrap_or(full);
+        match mb {
+            Some(goal) => {
+                state.balloon_goal = Some(goal);
+                state.balloon_actual = Some(actual);
+                Ok(actual)
+            }
+            None => {
+                let goal = state.balloon_goal.unwrap_or(full);
+                let moved = match state.balloon_step {
+                    None => goal,
+                    Some(step) if actual > goal => actual.saturating_sub(step).max(goal),
+                    Some(step) => (actual + step).min(goal),
+                };
+                state.balloon_actual = Some(moved);
+                Ok(moved)
+            }
+        }
+    }
+
+    fn clock(&self, change: &ClockChange) -> Result<i64, ApiError> {
+        self.plain("clock", format!("clock({change:?})"))?;
+        let mut state = self.state.borrow_mut();
+        if state.running {
+            return Err(error(ErrorCode::SysembleBusy, "the target is running"));
+        }
+        state.clock_offset_ms = match change {
+            // The stand-in's "now" is the epoch.
+            ClockChange::To(to) => sysemble_api::parse_utc_seconds(to).unwrap_or(0) * 1000,
+            ClockChange::By(seconds) => state.clock_offset_ms + seconds * 1000,
+        };
+        Ok(state.clock_offset_ms)
+    }
+
     fn out_of_memory(&self) -> Option<String> {
         self.asked_about_memory
             .set(self.asked_about_memory.get() + 1);
@@ -422,6 +540,104 @@ impl Bench for FakeBench {
             .get(&(run, index))
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn run_ended(&self, run: u32) {
+        self.told.borrow_mut().push(format!("run-ended {run}"));
+    }
+}
+
+/// The benches of several targets and a pretend probe: the rig of a
+/// `check/v2` definition, for tests.
+#[derive(Default)]
+pub struct FakeRig {
+    pub benches: BTreeMap<String, FakeBench>,
+    /// What the probe answers, by `net address:port`; unscripted: open.
+    probes: RefCell<BTreeMap<String, Result<Probe, ApiError>>>,
+    /// What the executor did to the rig, in order.
+    told: RefCell<Vec<String>>,
+    /// The next `begin_run` fails with this.
+    fail_begin: RefCell<Option<ApiError>>,
+    shortage: RefCell<Option<String>>,
+}
+
+impl FakeRig {
+    /// A rig with a bench for each name, each with `memory_mb`.
+    pub fn of(names: &[&str], memory_mb: u64) -> FakeRig {
+        let rig = FakeRig::default();
+        let mut rig = rig;
+        for name in names {
+            let bench = FakeBench::new();
+            bench.set(|state| state.memory_mb = memory_mb);
+            rig.benches.insert(name.to_string(), bench);
+        }
+        rig
+    }
+
+    pub fn get(&self, name: &str) -> &FakeBench {
+        &self.benches[name]
+    }
+
+    pub fn answer(&self, net: &str, address: &str, port: u16, answer: Result<Probe, ApiError>) {
+        self.probes
+            .borrow_mut()
+            .insert(format!("{net} {address}:{port}"), answer);
+    }
+
+    pub fn fail_next_begin(&self, error: ApiError) {
+        *self.fail_begin.borrow_mut() = Some(error);
+    }
+
+    pub fn set_shortage(&self, words: &str) {
+        *self.shortage.borrow_mut() = Some(words.to_string());
+    }
+
+    pub fn told(&self) -> Vec<String> {
+        self.told.borrow().clone()
+    }
+}
+
+impl Rig for FakeRig {
+    fn bench(&self, name: &str) -> Option<&dyn Bench> {
+        self.benches.get(name).map(|bench| bench as &dyn Bench)
+    }
+
+    fn begin_run(&self, run: u32) -> Result<(), ApiError> {
+        self.told.borrow_mut().push(format!("begin {run}"));
+        if let Some(error) = self.fail_begin.borrow_mut().take() {
+            return Err(error);
+        }
+        for bench in self.benches.values() {
+            bench.remove()?;
+        }
+        Ok(())
+    }
+
+    fn probe(
+        &self,
+        net: &str,
+        address: &str,
+        port: u16,
+        timeout: Duration,
+    ) -> Result<Probe, ApiError> {
+        let key = format!("{net} {address}:{port}");
+        self.told
+            .borrow_mut()
+            .push(format!("probe {key} {}", timeout.as_secs()));
+        self.probes.borrow().get(&key).cloned().unwrap_or(Ok(Probe {
+            outcome: ProbeOutcome::Open,
+            elapsed_ms: 3,
+        }))
+    }
+
+    fn out_of_memory(&self) -> Option<String> {
+        self.shortage.borrow().clone()
+    }
+
+    fn step_began(&self, run: u32, index: u32, _kind: sysemble_api::StepKind, target: &str) {
+        self.told
+            .borrow_mut()
+            .push(format!("began {run}.{index} {target}"));
     }
 
     fn run_ended(&self, run: u32) {

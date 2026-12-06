@@ -1,0 +1,198 @@
+//! `verify.run` of a `check/v2` definition through the socket (contract N9,
+//! N10, N11; design 0014 §11–§12): several targets and a network in the
+//! verifier, a matrix of two cells, the evidence of each.
+
+mod support;
+mod val_support;
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use support::*;
+use sysemble_runtime::target::change::ProbeOutcome;
+use sysemble_runtime::target::FakeTarget;
+use val_support::ValExecutor;
+
+const IMAGE: &[u8] = b"not a real disk image, but the same bytes every time\n";
+
+fn target(memory_mb: u64) -> String {
+    format!(
+        "apiVersion: sysemble.dev/target/v2\nimage: out/disk.img\narch: x86_64\nmemory_mb: {memory_mb}\nnetworks:\n  - {{name: lan}}\naccess:\n  ssh:\n    user: root\n    password: test-only-password\n"
+    )
+}
+
+const CHECK: &str = r#"apiVersion: sysemble.dev/check/v2
+networks:
+  lan: {subnet: 10.80.0.0/24}
+targets:
+  server: server.yaml
+  client: client.yaml
+steps:
+  - boot: {target: server}
+  - boot: {target: client}
+  - assert: {port: {net: lan, address: 10.80.0.2, port: 8080}}
+  - assert: {target: client, exec: "cat /etc/version", expect_stdout: "1.0"}
+matrix:
+  server.memory_mb: [256, 512]
+"#;
+
+struct Bench {
+    _fixture: Fixture,
+    _runtime: sysemble_runtime::RuntimeHandle,
+    _driver: Arc<FakeTarget>,
+    _executor: Arc<ValExecutor>,
+}
+
+fn new(tag: &str) -> (Bench, Client) {
+    let fixture = Fixture::new(tag);
+    val_support::write_runtime_key(fixture.home.path());
+    let driver = Arc::new(FakeTarget::new());
+    let executor = ValExecutor::new("");
+    let mut config = fixture.config().with_target_driver(driver.clone());
+    config.executor = executor.clone();
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    let waited = client.up("dev", &fixture.repo, json!({}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    fs::create_dir_all(fixture.repo.join("out")).unwrap();
+    fs::write(fixture.repo.join("out/disk.img"), IMAGE).unwrap();
+    fs::write(fixture.repo.join("server.yaml"), target(256)).unwrap();
+    fs::write(fixture.repo.join("client.yaml"), target(256)).unwrap();
+    fs::write(fixture.repo.join("check.yaml"), CHECK).unwrap();
+    driver.set_work_file("/work/out/disk.img", IMAGE);
+    driver.answer_probe("10.80.0.2".parse().unwrap(), 8080, ProbeOutcome::Open);
+    driver
+        .sibling("client")
+        .set_command("cat /etc/version", b"1.0\n", b"", 0, Duration::ZERO);
+    (
+        Bench {
+            _fixture: fixture,
+            _runtime: runtime,
+            _driver: driver,
+            _executor: executor,
+        },
+        client,
+    )
+}
+
+fn evidence_dir(client: &Client, id: &str) -> PathBuf {
+    let got = client.call("evidence.get", json!({"id": id}));
+    PathBuf::from(
+        result(&got)["dir"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no dir in {got}")),
+    )
+}
+
+#[test]
+fn each_cell_is_a_verdict_of_two_targets_and_a_network_with_its_own_evidence() {
+    let (_bench, client) = new("m3v-matrix");
+    let started = client.call("verify.run", json!({"env": "dev", "file": "check.yaml"}));
+    let job = result(&started)["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no job in {started}"))
+        .to_string();
+    let waited = result(&client.wait_job(&job, 120)).clone();
+    let outcome = &waited["result"];
+    assert_eq!(outcome["verdict"], "pass", "{waited}");
+    let cells = outcome["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 2);
+    let ids: Vec<String> = cells
+        .iter()
+        .map(|cell| cell["evidence"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["e1", "e2"]);
+
+    for (index, id) in ids.iter().enumerate() {
+        let dir = evidence_dir(&client, id);
+        for name in ["server", "client"] {
+            let written = fs::read_to_string(dir.join(format!("targets/{name}/target.yaml")))
+                .unwrap_or_else(|error| panic!("{id} {name}: {error}"));
+            assert!(!written.contains("test-only-password"), "{written}");
+            assert!(written.contains("<redacted>"), "{written}");
+        }
+        assert!(!dir.join("target.yaml").exists());
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        let names: Vec<&str> = manifest["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|target| target["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["client", "server"]);
+        assert_eq!(manifest["targets"][0]["interfaces"][0]["net"], "lan");
+        assert_eq!(
+            manifest["networks"],
+            json!([{"name": "lan", "subnet": "10.80.0.0/24"}])
+        );
+        assert_eq!(manifest["matrix"]["job"], job.as_str());
+        assert_eq!(manifest["matrix"]["cell"], index + 1);
+        assert_eq!(manifest["matrix"]["cells"], 2);
+        assert_eq!(
+            manifest["matrix"]["values"]["server.memory_mb"],
+            if index == 0 { 256 } else { 512 }
+        );
+        let steps = manifest["runs"][0]["steps"].as_array().unwrap();
+        assert_eq!(steps[0]["target"], "server");
+        assert_eq!(steps[2]["probe"]["outcome"], "open");
+    }
+    let listed = client.call("evidence.list", json!({"job": job}));
+    assert_eq!(
+        result(&listed)["evidence"].as_array().unwrap().len(),
+        2,
+        "{listed}"
+    );
+    let verified = client.call("evidence.verify", json!({}));
+    assert!(verified.get("result").is_some(), "{verified}");
+}
+
+#[test]
+fn the_command_line_kept_is_the_one_of_the_first_start() {
+    // Two runs: the second starts both targets anew, with another command
+    // line; the evidence keeps the first (design 0014 §11.3).
+    let (bench, client) = new("m3v-argv");
+    let check = CHECK.replace("matrix:\n  server.memory_mb: [256, 512]\n", "repeat: 2\n");
+    fs::write(bench._fixture.repo.join("check.yaml"), check).unwrap();
+    let started = client.call("verify.run", json!({"env": "dev", "file": "check.yaml"}));
+    let job = result(&started)["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no job in {started}"))
+        .to_string();
+    let waited = result(&client.wait_job(&job, 120)).clone();
+    let outcome = &waited["result"];
+    assert_eq!(outcome["verdict"], "pass", "{waited}");
+    assert_eq!(outcome["runs"].as_array().unwrap().len(), 2, "{waited}");
+    let id = outcome["evidence"].as_str().unwrap().to_string();
+    let dir = evidence_dir(&client, &id);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let server = manifest["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["name"] == "server")
+        .unwrap();
+    let kept = server["argv"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no argv in {server}"))
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|word| word.starts_with("instance="))
+        .unwrap_or_else(|| panic!("no instance in {server}"))
+        .to_string();
+    let last = bench
+        ._driver
+        .sibling("server")
+        .launch()
+        .map(|launch| format!("instance={}", launch.instance))
+        .unwrap_or_default();
+    assert!(!last.is_empty());
+    assert_ne!(
+        kept, last,
+        "the evidence keeps the last start's command line"
+    );
+}

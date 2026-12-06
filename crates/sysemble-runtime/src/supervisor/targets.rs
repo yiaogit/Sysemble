@@ -12,29 +12,32 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sysemble_api::{
-    About, AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, TargetCheckpointResult,
-    TargetCopyParams, TargetCopyResult, TargetDiffParams, TargetDiffResult, TargetDownParams,
-    TargetDownResult, TargetExecParams, TargetExecResult, TargetFrameParams, TargetFrameResult,
-    TargetInputParams, TargetInputResult, TargetQueryParams, TargetRestoreParams,
-    TargetRestoreResult, TargetSerialParams, TargetSerialResult, TargetStatusResult,
-    TargetUiResult, TargetUpParams, TargetUpResult, TargetWaitParams, TargetWaitResult,
+    is_env_name, About, AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink,
+    TargetCheckpointResult, TargetCopyParams, TargetCopyResult, TargetDiffParams, TargetDiffResult,
+    TargetDownParams, TargetDownResult, TargetExecParams, TargetExecResult, TargetFrameParams,
+    TargetFrameResult, TargetInputParams, TargetInputResult, TargetQueryParams,
+    TargetRestoreParams, TargetRestoreResult, TargetSerialParams, TargetSerialResult,
+    TargetStatusResult, TargetUiResult, TargetUpParams, TargetUpResult, TargetWaitParams,
+    TargetWaitResult, DEFAULT_TARGET_NAME,
 };
 
 use super::{checkpoint, Supervisor};
 use crate::exec::{CapturedOutput, ExecError, ExecRequest, Executor, WorkspaceAccess};
 use crate::nodes::repo::{open_root, read_small};
 use crate::server::event::EventSink;
+use crate::target::change::{ClockChange, Probe};
 use crate::target::exchange::Exchange;
-use crate::target::guest::{GuestDriver, ToolRunner, EXCHANGE_NAME, GUEST_EXCHANGE_DIR};
+use crate::target::guest::{GuestDriver, ToolRunner, EXCHANGE_NAME, GUEST_EXCHANGE_DIR, STATE_DIR};
 use crate::target::launch::in_workspace;
 use crate::target::reach::{self, Outcome, Reach, Reaching};
 use crate::target::recognize::{HelperRecognizer, Recognizer};
+use crate::target::roster::{state_dir_of, NetworkEntry, Roster};
 use crate::target::saves::Keeping;
 use crate::target::screen::LastReading;
-use crate::target::service::{Target, DEFINITION_MAX_BYTES};
-use crate::target::store::TargetStore;
+use crate::target::service::{Beside, Placement, SlotChoice, Target, DEFINITION_MAX_BYTES};
+use crate::target::store::{MadeBy, TargetStore};
 use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState};
-use crate::target::{DriverError, Instance, TargetDriver};
+use crate::target::{DriverError, Instance, StatusReport, TargetDriver};
 
 /// What a failed call into the target was about, for a check to judge it by.
 pub(super) fn about_of(outcome: &Outcome, reaching: Reaching<'_>) -> About {
@@ -75,12 +78,19 @@ struct ExecutorRunner {
 /// accident. `-n`: never wait for a password that nobody will type. (Found
 /// on the first run in a real workspace: started as the workspace's user,
 /// the tool could not even be executed.)
+#[cfg(test)]
 fn tool_argv(args: &[String]) -> Vec<String> {
+    tool_argv_of("target", args)
+}
+
+/// [`tool_argv`] for `sysemble-guest <group> <args…>`: `target`, or `net`
+/// for the named networks (design 0008 §8.4).
+fn tool_argv_of(group: &str, args: &[String]) -> Vec<String> {
     let mut argv = vec![
         "sudo".to_string(),
         "-n".to_string(),
         checkpoint::GUEST_TOOL.to_string(),
-        "target".to_string(),
+        group.to_string(),
     ];
     argv.extend_from_slice(args);
     argv
@@ -118,14 +128,26 @@ const TOOL_PRESENCE_TIMEOUT: Duration = Duration::from_secs(10);
 /// root reports a missing program with a plain failure). So the workspace is
 /// asked: only the answer "absent" allows a second run. Any other answer, or
 /// none, and the first result stands and is reported as it is.
+#[cfg(test)]
 fn run_tool(
     capture: &dyn Fn(&ExecRequest) -> Result<CapturedOutput, ExecError>,
     put_back: &dyn Fn() -> Result<bool, ExecError>,
     args: &[String],
     timeout: Duration,
 ) -> Result<CapturedOutput, ExecError> {
+    run_tool_of("target", capture, put_back, args, timeout)
+}
+
+/// [`run_tool`] for `sysemble-guest <group> …`.
+fn run_tool_of(
+    group: &str,
+    capture: &dyn Fn(&ExecRequest) -> Result<CapturedOutput, ExecError>,
+    put_back: &dyn Fn() -> Result<bool, ExecError>,
+    args: &[String],
+    timeout: Duration,
+) -> Result<CapturedOutput, ExecError> {
     let request = ExecRequest {
-        argv: tool_argv(args),
+        argv: tool_argv_of(group, args),
         env: BTreeMap::new(),
         timeout: Some(timeout),
     };
@@ -151,7 +173,23 @@ fn run_tool(
 
 impl ToolRunner for ExecutorRunner {
     fn run(&self, args: &[String], timeout: Duration) -> Result<CapturedOutput, ExecError> {
-        run_tool(
+        self.run_group("target", args, timeout)
+    }
+
+    fn run_net(&self, args: &[String], timeout: Duration) -> Result<CapturedOutput, ExecError> {
+        self.run_group("net", args, timeout)
+    }
+}
+
+impl ExecutorRunner {
+    fn run_group(
+        &self,
+        group: &str,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<CapturedOutput, ExecError> {
+        run_tool_of(
+            group,
             &|request| self.executor.capture(&self.access, request),
             &|| {
                 self.executor
@@ -220,10 +258,276 @@ impl Supervisor {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(name);
+        let prefix = format!("{name}/");
         self.target_readings
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(name);
+            .retain(|key, _| key != name && !key.starts_with(&prefix));
+    }
+
+    /// The targets and networks of workspace `name`, an M2 target moved to
+    /// `main` first (see `roster`).
+    pub(super) fn roster(&self, name: &str) -> Result<Roster, ApiError> {
+        Roster::open(&self.targets_root(), name).map_err(|error| {
+            ApiError::internal(format!(
+                "what is kept about the targets of `{name}` cannot be read: {error}"
+            ))
+        })
+    }
+
+    /// The workspace a `target.*` call means and which of its targets
+    /// (contract N4): the one `asked` names, else the only one there is,
+    /// else `main` — whose absence each method answers as in M2.
+    pub(super) fn addressed(
+        &self,
+        env: Option<&str>,
+        session: &str,
+        asked: Option<&str>,
+    ) -> Result<(String, String), ApiError> {
+        let name = self.resolve_for_operation(env, session)?;
+        let target = self
+            .roster(&name)?
+            .resolve(asked)?
+            .unwrap_or_else(|| DEFAULT_TARGET_NAME.to_string());
+        Ok((name, target))
+    }
+
+    /// Every target of workspace `name` but `except`, as starting one needs
+    /// to know them: whether it runs is asked of the driver. One the driver
+    /// cannot answer for is counted as running.
+    pub(super) fn beside(
+        &self,
+        name: &str,
+        roster: &Roster,
+        access: &WorkspaceAccess,
+        except: &str,
+    ) -> Result<Vec<Beside>, ApiError> {
+        let records = roster.records().map_err(|error| {
+            ApiError::internal(format!(
+                "the targets of workspace `{name}` cannot be listed: {error}"
+            ))
+        })?;
+        let mut beside = Vec::new();
+        for (other, record) in records {
+            if other == except {
+                continue;
+            }
+            let Some(record) = record else {
+                return Err(ApiError::internal(format!(
+                    "the record of target `{other}` in workspace `{name}` cannot be read"
+                ))
+                .with_next(format!(
+                    "remove what is left of it: sysemble target down {name} --name {other}"
+                )));
+            };
+            let driver = self.target_driver(name, &other, access)?;
+            let running = match driver.status(&record.instance) {
+                Ok(StatusReport::Present(status)) => status.running,
+                Ok(StatusReport::Absent) => false,
+                Err(_) => true,
+            };
+            beside.push(Beside {
+                name: other,
+                running,
+                memory_mb: record.memory_mb,
+                nics: record.nics,
+            });
+        }
+        Ok(beside)
+    }
+
+    /// Start target `target` of workspace `name` for a self-test (design
+    /// 0013 §10.4): placed the way `target.up` places one — its number, the
+    /// networks it joins made first, the memory of the targets that run —
+    /// with its clock moved first by `clocks`. Called with the target call
+    /// of the workspace held (from inside `with_target`).
+    pub(super) fn start_for_check(
+        &self,
+        name: &str,
+        target: &Target<'_>,
+        hosting_memory_mb: u64,
+        text: &[u8],
+        clocks: Vec<ClockChange>,
+    ) -> Result<(), ApiError> {
+        let (_record, access) = self.ready_access(name)?;
+        let roster = self.roster(name)?;
+        let which = target.store.target_name().to_string();
+        let networks = roster.networks().map_err(|error| {
+            ApiError::internal(format!(
+                "the networks of workspace `{name}` cannot be read: {error}"
+            ))
+        })?;
+        let beside = self.beside(name, &roster, &access, &which)?;
+        let next = || roster.slot_for_new();
+        let placement = Placement {
+            hosting_memory_mb,
+            place: &in_workspace,
+            slot: match target.store.load().ok().flatten() {
+                Some(existing) => SlotChoice::Known(existing.slot),
+                None => SlotChoice::Next(&next),
+            },
+            networks: &networks,
+            beside,
+            clocks,
+        };
+        target
+            .up_placed(text, &placement, MadeBy::Check)
+            .map(|_| ())
+    }
+
+    /// Connect from the probe of network `net` of workspace `name` to
+    /// `address`:`port` (contract N9, the port assertion). The address must
+    /// be one a target may have on that network.
+    pub(crate) fn probe_in(
+        &self,
+        name: &str,
+        net: &str,
+        address: &str,
+        port: u16,
+        timeout: Duration,
+    ) -> Result<Probe, ApiError> {
+        let (_record, access) = self.ready_access(name)?;
+        let book = self.roster(name)?.networks().map_err(|error| {
+            ApiError::internal(format!(
+                "the networks of workspace `{name}` cannot be read: {error}"
+            ))
+        })?;
+        let Some(entry) = book.get(net) else {
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("workspace `{name}` has no network `{net}`"),
+            ));
+        };
+        let subnet = entry.subnet().ok_or_else(|| {
+            ApiError::internal(format!(
+                "the record of network `{net}` has a subnet that is not one"
+            ))
+        })?;
+        let parsed: std::net::Ipv4Addr = address
+            .parse()
+            .map_err(|_| ApiError::invalid(format!("`{address}` is not an IPv4 address")))?;
+        if !subnet.is_target_address(parsed) {
+            return Err(ApiError::invalid(format!(
+                "`{address}` is not an address a target can have on `{net}` ({})",
+                entry.subnet
+            )));
+        }
+        let driver = self.target_driver(name, DEFAULT_TARGET_NAME, &access)?;
+        driver
+            .net_probe(entry.id, parsed, port, timeout)
+            .map_err(crate::target::service::common)
+    }
+
+    /// Make the named networks of a self-test anew (design 0013 §10.4):
+    /// each one the definition names is taken down and made again, recorded
+    /// as the self-test's; on the first execution of the job, the networks
+    /// an earlier self-test left that nobody is on go too. A network of the
+    /// same name that an agent made is not touched: that is an error.
+    pub(super) fn networks_for_check(
+        &self,
+        name: &str,
+        wanted: &[(String, String)],
+        first: bool,
+    ) -> Result<(), ApiError> {
+        let (_record, access) = self.ready_access(name)?;
+        let _call = self.begin_target_call(name)?;
+        let roster = self.roster(name)?;
+        let unreadable = |error: std::io::Error| {
+            ApiError::internal(format!(
+                "the networks of workspace `{name}` cannot be read or written: {error}"
+            ))
+        };
+        let mut book = roster.networks().map_err(unreadable)?;
+        let driver = self.target_driver(name, DEFAULT_TARGET_NAME, &access)?;
+        let wanted_names: Vec<&str> = wanted.iter().map(|(net, _)| net.as_str()).collect();
+        let mut going: Vec<NetworkEntry> = Vec::new();
+        for entry in &book.networks {
+            let named = wanted_names.contains(&entry.name.as_str());
+            if named && entry.made_by == MadeBy::Agent {
+                return Err(ApiError::new(
+                    ErrorCode::SysembleBusy,
+                    format!(
+                        "workspace `{name}` has a network `{}` that a self-test did not make",
+                        entry.name
+                    ),
+                )
+                .with_next(format!(
+                    "remove it first: sysemble net rm {name} {}",
+                    entry.name
+                )));
+            }
+            let left_over = first
+                && entry.made_by == MadeBy::Check
+                && roster.users_of(&entry.name).map_err(unreadable)?.is_empty();
+            if named || left_over {
+                going.push(entry.clone());
+            }
+        }
+        for entry in &going {
+            driver
+                .net_down(entry.id)
+                .map_err(crate::target::service::common)?;
+            book.networks.retain(|other| other.name != entry.name);
+        }
+        roster.save_networks(&book).map_err(unreadable)?;
+        for (net, subnet) in wanted {
+            let id = book.free_id().ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::SysembleBudgetExceeded,
+                    format!("workspace `{name}` has no room for network `{net}`: it has four"),
+                )
+            })?;
+            let entry = NetworkEntry {
+                name: net.clone(),
+                subnet: subnet.clone(),
+                id,
+                attach: false,
+                made_by: MadeBy::Check,
+            };
+            let parsed = entry.subnet().ok_or_else(|| {
+                ApiError::invalid(format!("network `{net}`: `{subnet}` is not a subnet"))
+            })?;
+            book.networks.push(entry);
+            roster.save_networks(&book).map_err(unreadable)?;
+            driver
+                .net_up(&crate::target::driver::NetUp {
+                    id,
+                    subnet: parsed,
+                    attach: false,
+                })
+                .map_err(|error| match error.kind {
+                    crate::target::DriverErrorKind::Invalid => ApiError::invalid(format!(
+                        "network `{net}` cannot be made in the workspace: {}",
+                        error.message
+                    )),
+                    _ => crate::target::service::common(error),
+                })?;
+        }
+        Ok(())
+    }
+
+    /// The named networks a target started by an agent is on become the
+    /// agent's (contract N5): a self-test does not replace them any more.
+    /// Best effort: a self-test also looks at who is on a network.
+    fn adopt_networks(&self, roster: &Roster, target: &TargetStore) {
+        let Ok(Some(record)) = target.load() else {
+            return;
+        };
+        let Ok(mut book) = roster.networks() else {
+            return;
+        };
+        let mut changed = false;
+        for nic in &record.nics {
+            if let Some(entry) = book.get_mut(&nic.net) {
+                if entry.made_by == MadeBy::Check {
+                    entry.made_by = MadeBy::Agent;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = roster.save_networks(&book);
+        }
     }
 
     fn begin_target_call(&self, name: &str) -> Result<TargetCall<'_>, ApiError> {
@@ -253,7 +557,8 @@ impl Supervisor {
         ))
     }
 
-    /// The remembered reading of the last frame of the target of `name`.
+    /// The remembered reading of the last frame of a target: `key` is
+    /// `<workspace>/<target>` (see [`Supervisor::reading_key`]).
     pub(super) fn reading_of(&self, name: &str) -> Arc<LastReading> {
         Arc::clone(
             self.target_readings
@@ -262,6 +567,11 @@ impl Supervisor {
                 .entry(name.to_string())
                 .or_default(),
         )
+    }
+
+    /// The key of a target's remembered reading.
+    pub(super) fn reading_key(target: &Target<'_>) -> String {
+        format!("{}/{}", target.name, target.store.target_name())
     }
 
     /// The driver for a target in the machine behind `access`, with the
@@ -275,16 +585,41 @@ impl Supervisor {
             return Ok(Arc::clone(driver));
         }
         self.ensure_guest_tool(access)?;
-        self.driver_on(access)
+        self.driver_on(access, STATE_DIR)
     }
 
-    fn target_driver(
+    /// The driver of target `target` in the machine behind `access`, whose
+    /// tool [`Supervisor::driver_in`] has checked already: a sealed
+    /// verifier's targets of a `check/v2` definition.
+    pub(super) fn driver_beside(
+        &self,
+        access: &WorkspaceAccess,
+        target: &str,
+    ) -> Result<Arc<dyn TargetDriver>, ApiError> {
+        if let Some(driver) = &self.config.target_driver {
+            return Ok(if target == DEFAULT_TARGET_NAME {
+                Arc::clone(driver)
+            } else {
+                driver.beside(target).unwrap_or_else(|| Arc::clone(driver))
+            });
+        }
+        self.driver_on(access, &state_dir_of(target))
+    }
+
+    /// The driver of target `target` of workspace `name` (design 0008 §8.1:
+    /// a state directory per target).
+    pub(super) fn target_driver(
         &self,
         name: &str,
+        target: &str,
         access: &WorkspaceAccess,
     ) -> Result<Arc<dyn TargetDriver>, ApiError> {
         if let Some(driver) = &self.config.target_driver {
-            return Ok(Arc::clone(driver));
+            return Ok(if target == DEFAULT_TARGET_NAME {
+                Arc::clone(driver)
+            } else {
+                driver.beside(target).unwrap_or_else(|| Arc::clone(driver))
+            });
         }
         let ready = self
             .target_tool_ready
@@ -298,12 +633,16 @@ impl Supervisor {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(name.to_string());
         }
-        self.driver_on(access)
+        self.driver_on(access, &state_dir_of(target))
     }
 
     /// The driver itself: the delivered tool run through the executor, and
     /// the exchange directory inside the machine's control directory.
-    fn driver_on(&self, access: &WorkspaceAccess) -> Result<Arc<dyn TargetDriver>, ApiError> {
+    fn driver_on(
+        &self,
+        access: &WorkspaceAccess,
+        state_dir: &str,
+    ) -> Result<Arc<dyn TargetDriver>, ApiError> {
         let control = access.control_dir.as_path();
         let opened = match (
             control.parent(),
@@ -317,14 +656,17 @@ impl Supervisor {
             )),
         };
         let exchange = opened.map_err(|error| ApiError::internal(error.message))?;
-        Ok(Arc::new(GuestDriver::new(
-            Box::new(ExecutorRunner {
-                executor: Arc::clone(&self.config.executor),
-                access: access.clone(),
-                tool: self.guest_tool()?,
-            }),
-            exchange,
-        )))
+        Ok(Arc::new(
+            GuestDriver::new(
+                Box::new(ExecutorRunner {
+                    executor: Arc::clone(&self.config.executor),
+                    access: access.clone(),
+                    tool: self.guest_tool()?,
+                }),
+                exchange,
+            )
+            .with_state_dir(state_dir),
+        ))
     }
 
     /// The text of the definition file `relative` (a path under the
@@ -364,45 +706,106 @@ impl Supervisor {
         read_small(&root, &components, DEFINITION_MAX_BYTES).ok_or_else(unreadable)
     }
 
-    /// Run `action` on the target of the workspace `env` names.
+    /// Run `action` on the target of the workspace `env` names that `asked`
+    /// names (contract N4; see [`Supervisor::addressed`]).
     pub(super) fn with_target<T>(
         &self,
         env: Option<&str>,
+        asked: Option<&str>,
         session: &str,
         kind: &str,
         action: impl FnOnce(&Target<'_>, &super::WorkspaceRecord) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
-        let name = self.resolve_for_operation(env, session)?;
+        let (name, which) = self.addressed(env, session, asked)?;
         let (record, access) = self.ready_access(&name)?;
         // Keeps the workspace from being stopped or replaced underneath.
         let _reservation = self.reserve_shared(&name, kind)?;
         let _call = self.begin_target_call(&name)?;
-        let driver = self.target_driver(&name, &access)?;
+        let driver = self.target_driver(&name, &which, &access)?;
         let target = Target {
             name: &name,
-            store: TargetStore::new(&self.targets_root(), &name),
+            store: self.roster(&name)?.store(&which),
             driver: driver.as_ref(),
         };
         action(&target, &record)
     }
 
+    /// The store of target `target` of workspace `name`.
+    fn store_of(&self, name: &str, target: &str) -> Result<TargetStore, ApiError> {
+        Ok(self.roster(name)?.store(target))
+    }
+
+    /// `target.up` (contract N4, N5): a new target from a definition, or the
+    /// stopped one started again; either must fit beside the targets that
+    /// run, and its networks are made first.
     pub fn target_up(
         &self,
         params: &TargetUpParams,
         session: &str,
     ) -> Result<TargetUpResult, ApiError> {
-        self.with_target(
-            params.env.as_deref(),
-            session,
-            "target.up",
-            |target, record| match &params.file {
-                Some(file) => {
-                    let text = self.read_definition(&record.repo.host, file)?;
-                    target.up_new(&text, record.memory_mb, &in_workspace)
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
+        let (record, access) = self.ready_access(&name)?;
+        let _reservation = self.reserve_shared(&name, "target.up")?;
+        let _call = self.begin_target_call(&name)?;
+        let roster = self.roster(&name)?;
+        let which = match (&params.file, params.name.as_deref()) {
+            (Some(_), asked) => {
+                let which = asked.unwrap_or(DEFAULT_TARGET_NAME);
+                if !is_env_name(which) {
+                    return Err(ApiError::invalid(format!(
+                        "`{which}` is not a valid target name: lowercase letters, digits and `-`, starting with a letter, at most 32 characters"
+                    )));
                 }
-                None => target.up_again(),
+                which.to_string()
+            }
+            (None, asked) => roster
+                .resolve(asked)?
+                .unwrap_or_else(|| DEFAULT_TARGET_NAME.to_string()),
+        };
+        let driver = self.target_driver(&name, &which, &access)?;
+        let target = Target {
+            name: &name,
+            store: roster.store(&which),
+            driver: driver.as_ref(),
+        };
+        // What design 0008 §8.6 answers first is answered before the other
+        // targets and the networks are looked at: a list that cannot be
+        // read must not hide a definition that is wrong.
+        let text = match &params.file {
+            Some(file) => {
+                let text = self.read_definition(&record.repo.host, file)?;
+                target.before_placing(&text, record.memory_mb)?;
+                Some(text)
+            }
+            None => None,
+        };
+        let networks = roster.networks().map_err(|error| {
+            ApiError::internal(format!(
+                "the networks of workspace `{name}` cannot be read: {error}"
+            ))
+        })?;
+        let beside = self.beside(&name, &roster, &access, &which)?;
+        // A name that is taken is answered by `up_placed` (busy), and a
+        // record the driver no longer knows is cleared there; either way the
+        // number it had is the one to use. Only a new name takes a number.
+        let next = || roster.slot_for_new();
+        let placement = Placement {
+            hosting_memory_mb: record.memory_mb,
+            place: &in_workspace,
+            slot: match target.store.load().ok().flatten() {
+                Some(existing) => SlotChoice::Known(existing.slot),
+                None => SlotChoice::Next(&next),
             },
-        )
+            networks: &networks,
+            beside,
+            clocks: Vec::new(),
+        };
+        let result = match &text {
+            Some(text) => target.up_placed(text, &placement, MadeBy::Agent)?,
+            None => target.up_again_placed(Some(MadeBy::Agent), &placement)?,
+        };
+        self.adopt_networks(&roster, &target.store);
+        Ok(result)
     }
 
     pub fn target_status(
@@ -412,6 +815,7 @@ impl Supervisor {
     ) -> Result<TargetStatusResult, ApiError> {
         self.with_target(
             params.env.as_deref(),
+            params.name.as_deref(),
             session,
             "target.status",
             |target, _| target.status(),
@@ -425,9 +829,21 @@ impl Supervisor {
     ) -> Result<TargetDownResult, ApiError> {
         self.with_target(
             params.env.as_deref(),
+            params.name.as_deref(),
             session,
             "target.down",
-            |target, _| target.down(params.keep),
+            |target, _| {
+                // A target that is named and has no record: whatever its
+                // state directory holds is cleared as M2 L5 does, and the
+                // answer is the one N8 gives for a name that is not there.
+                let named_and_absent =
+                    params.name.is_some() && matches!(target.store.load(), Ok(None));
+                let result = target.down(params.keep)?;
+                if named_and_absent {
+                    return Err(target.no_target());
+                }
+                Ok(result)
+            },
         )
     }
 
@@ -438,6 +854,7 @@ impl Supervisor {
     ) -> Result<TargetSerialResult, ApiError> {
         self.with_target(
             params.env.as_deref(),
+            params.name.as_deref(),
             session,
             "target.serial",
             |target, _| target.serial(params.since, params.tail),
@@ -450,9 +867,18 @@ impl Supervisor {
         session: &str,
     ) -> Result<TargetUiResult, ApiError> {
         let recognizer = self.recognizer();
-        self.with_target(params.env.as_deref(), session, "target.ui", |target, _| {
-            target.ui(recognizer.as_ref(), &self.reading_of(target.name))
-        })
+        self.with_target(
+            params.env.as_deref(),
+            params.name.as_deref(),
+            session,
+            "target.ui",
+            |target, _| {
+                target.ui(
+                    recognizer.as_ref(),
+                    &self.reading_of(&Self::reading_key(target)),
+                )
+            },
+        )
     }
 
     pub fn target_frame(
@@ -462,6 +888,7 @@ impl Supervisor {
     ) -> Result<TargetFrameResult, ApiError> {
         self.with_target(
             params.env.as_deref(),
+            params.name.as_deref(),
             session,
             "target.frame",
             |target, _| target.frame(params.region.as_deref(), params.scale),
@@ -478,6 +905,7 @@ impl Supervisor {
     ) -> Result<TargetInputResult, ApiError> {
         self.with_target(
             params.env.as_deref(),
+            params.name.as_deref(),
             session,
             "target.input",
             |target, _| {
@@ -500,12 +928,13 @@ impl Supervisor {
     fn reach_target<T>(
         &self,
         env: Option<&str>,
+        asked: Option<&str>,
         session: &str,
         kind: &str,
         reaching: Reaching<'_>,
         run: impl FnOnce(&Target<'_>, &Reach) -> Result<T, Outcome>,
     ) -> Result<T, ApiError> {
-        self.reach_target_told(env, session, kind, reaching, run)
+        self.reach_target_told(env, asked, session, kind, reaching, run)
             .map_err(|(error, _)| error)
     }
 
@@ -516,21 +945,23 @@ impl Supervisor {
     pub(super) fn reach_target_told<T>(
         &self,
         env: Option<&str>,
+        asked: Option<&str>,
         session: &str,
         kind: &str,
         reaching: Reaching<'_>,
         run: impl FnOnce(&Target<'_>, &Reach) -> Result<T, Outcome>,
     ) -> Result<T, (ApiError, About)> {
         let plain = |error: ApiError| (error, About::Other);
-        let name = self.resolve_for_operation(env, session).map_err(plain)?;
+        let (name, which) = self.addressed(env, session, asked).map_err(plain)?;
         let (_record, access) = self.ready_access(&name).map_err(plain)?;
         let _reservation = self.reserve_shared(&name, kind).map_err(plain)?;
+        let store = self.store_of(&name, &which).map_err(plain)?;
         let (driver, reach) = {
             let _call = self.begin_target_call(&name).map_err(plain)?;
-            let driver = self.target_driver(&name, &access).map_err(plain)?;
+            let driver = self.target_driver(&name, &which, &access).map_err(plain)?;
             let target = Target {
                 name: &name,
-                store: TargetStore::new(&self.targets_root(), &name),
+                store: store.clone(),
                 driver: driver.as_ref(),
             };
             let reach = target.reach_prepare().map_err(|outcome| {
@@ -541,7 +972,7 @@ impl Supervisor {
         };
         let target = Target {
             name: &name,
-            store: TargetStore::new(&self.targets_root(), &name),
+            store,
             driver: driver.as_ref(),
         };
         run(&target, &reach).map_err(|outcome| {
@@ -575,6 +1006,7 @@ impl Supervisor {
         };
         let report = self.reach_target(
             params.env.as_deref(),
+            params.name.as_deref(),
             session,
             "target.exec",
             reaching,
@@ -610,6 +1042,7 @@ impl Supervisor {
                 let work = reach::work_path("src", src).map_err(invalid)?;
                 self.reach_target(
                     params.env.as_deref(),
+                    params.name.as_deref(),
                     session,
                     "target.copy",
                     Reaching::Into { src, to, timeout },
@@ -621,6 +1054,7 @@ impl Supervisor {
                 let work = reach::work_path("dst", dst).map_err(invalid)?;
                 self.reach_target(
                     params.env.as_deref(),
+                    params.name.as_deref(),
                     session,
                     "target.copy",
                     Reaching::OutOf { from, dst, timeout },
@@ -640,14 +1074,15 @@ impl Supervisor {
     fn kept_target(
         &self,
         name: &str,
+        which: &str,
         prepare: impl FnOnce(&Target<'_>) -> Result<Instance, ApiError>,
     ) -> Result<(Arc<dyn TargetDriver>, Instance), ApiError> {
         let (_record, access) = self.ready_access(name)?;
         let _call = self.begin_target_call(name)?;
-        let driver = self.target_driver(name, &access)?;
+        let driver = self.target_driver(name, which, &access)?;
         let instance = prepare(&Target {
             name,
-            store: TargetStore::new(&self.targets_root(), name),
+            store: self.store_of(name, which)?,
             driver: driver.as_ref(),
         })?;
         Ok((driver, instance))
@@ -659,6 +1094,7 @@ impl Supervisor {
     /// by "busy".
     fn kept_failure(
         &self,
+        store: TargetStore,
         name: &str,
         driver: &dyn TargetDriver,
         instance: &Instance,
@@ -667,7 +1103,7 @@ impl Supervisor {
     ) -> ApiError {
         let target = Target {
             name,
-            store: TargetStore::new(&self.targets_root(), name),
+            store,
             driver,
         };
         let call = self.begin_target_call(name).ok();
@@ -681,21 +1117,25 @@ impl Supervisor {
     fn keep_target<T>(
         &self,
         env: Option<&str>,
+        asked: Option<&str>,
         session: &str,
         kind: &str,
         keeping: Keeping<'_>,
         run: impl FnOnce(&Target<'_>, &Instance) -> Result<T, DriverError>,
     ) -> Result<T, ApiError> {
-        let name = self.resolve_for_operation(env, session)?;
+        let (name, which) = self.addressed(env, session, asked)?;
         let _reservation = self.reserve_shared(&name, kind)?;
-        let (driver, instance) = self.kept_target(&name, |target| target.saves_prepare())?;
+        let (driver, instance) =
+            self.kept_target(&name, &which, |target| target.saves_prepare())?;
+        let store = self.store_of(&name, &which)?;
         let target = Target {
             name: &name,
-            store: TargetStore::new(&self.targets_root(), &name),
+            store: store.clone(),
             driver: driver.as_ref(),
         };
-        run(&target, &instance)
-            .map_err(|error| self.kept_failure(&name, driver.as_ref(), &instance, keeping, error))
+        run(&target, &instance).map_err(|error| {
+            self.kept_failure(store, &name, driver.as_ref(), &instance, keeping, error)
+        })
     }
 
     /// `target.checkpoint`.
@@ -706,6 +1146,7 @@ impl Supervisor {
     ) -> Result<TargetCheckpointResult, ApiError> {
         self.keep_target(
             params.env.as_deref(),
+            params.name.as_deref(),
             session,
             "target.checkpoint",
             Keeping::Checkpoint,
@@ -722,6 +1163,7 @@ impl Supervisor {
         let id = params.checkpoint.as_str();
         self.keep_target(
             params.env.as_deref(),
+            params.name.as_deref(),
             session,
             "target.restore",
             Keeping::Restore { id },
@@ -743,18 +1185,19 @@ impl Supervisor {
                 params.from
             )));
         }
-        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
+        let (name, which) =
+            self.addressed(params.env.as_deref(), session, params.name.as_deref())?;
         {
             let _reservation = self.reserve_shared(&name, "target.diff")?;
             let (from, to) = (params.from.as_str(), params.to.as_deref());
-            self.kept_target(&name, |target| target.diff_check(from, to))?;
+            self.kept_target(&name, &which, |target| target.diff_check(from, to))?;
         }
         let supervisor = Arc::clone(self);
         let (env, from, to) = (name.clone(), params.from.clone(), params.to.clone());
         let job = self
             .jobs
             .spawn_host("target.diff", Some(name), session, move |job| {
-                supervisor.run_target_diff(&env, &from, to.as_deref(), &job)
+                supervisor.run_target_diff(&env, &which, &from, to.as_deref(), &job)
             })?;
         Ok(TargetDiffResult { job })
     }
@@ -765,6 +1208,7 @@ impl Supervisor {
     fn run_target_diff(
         &self,
         name: &str,
+        which: &str,
         from: &str,
         to: Option<&str>,
         job: &crate::jobs::HostJobContext,
@@ -776,17 +1220,18 @@ impl Supervisor {
         }
         let started = std::time::Instant::now();
         let _reservation = self.reserve_shared(name, "target.diff")?;
-        let (driver, instance) = self.kept_target(name, |target| target.saves_prepare())?;
+        let (driver, instance) = self.kept_target(name, which, |target| target.saves_prepare())?;
         job.progress("comparing")?;
+        let store = self.store_of(name, which)?;
         let target = Target {
             name,
-            store: TargetStore::new(&self.targets_root(), name),
+            store: store.clone(),
             driver: driver.as_ref(),
         };
         let keeping = Keeping::Diff { from, to };
-        let mut report = target
-            .diff(&instance, from, to)
-            .map_err(|error| self.kept_failure(name, driver.as_ref(), &instance, keeping, error))?;
+        let mut report = target.diff(&instance, from, to).map_err(|error| {
+            self.kept_failure(store, name, driver.as_ref(), &instance, keeping, error)
+        })?;
         // The tool's call cannot be interrupted from here; a cancellation
         // that came meanwhile takes effect now (design 0012 §3.3).
         if job.cancelled() {
@@ -818,8 +1263,11 @@ impl Supervisor {
             params.stage,
         )?;
         let recognizer = self.recognizer();
-        let env = params.env.as_deref();
-        let unless_told = self.with_target(env, session, "target.wait", |target, _| {
+        // Which target is settled once, not again every round.
+        let (env, which) =
+            self.addressed(params.env.as_deref(), session, params.name.as_deref())?;
+        let (env, asked) = (Some(env.as_str()), Some(which.as_str()));
+        let unless_told = self.with_target(env, asked, session, "target.wait", |target, _| {
             target.wait_begin(&condition)
         })?;
         let limit = params.timeout_s.map_or(unless_told, Duration::from_secs);
@@ -829,22 +1277,22 @@ impl Supervisor {
             condition.interval(),
             limit,
             &mut || {
-                self.with_target(env, session, "target.wait", |target, _| {
+                self.with_target(env, asked, session, "target.wait", |target, _| {
                     target.wait_round(
                         &condition,
                         recognizer.as_ref(),
-                        &self.reading_of(target.name),
+                        &self.reading_of(&Self::reading_key(target)),
                         &mut state.borrow_mut(),
                     )
                 })
             },
             &mut |waited| {
-                self.with_target(env, session, "target.wait", |target, _| {
+                self.with_target(env, asked, session, "target.wait", |target, _| {
                     Ok(target.wait_timed_out(
                         &condition,
                         waited,
                         recognizer.as_ref(),
-                        &self.reading_of(target.name),
+                        &self.reading_of(&Self::reading_key(target)),
                         &mut state.borrow_mut(),
                     ))
                 })

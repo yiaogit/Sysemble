@@ -6072,6 +6072,19 @@
           "required": false,
           "trailing": false,
           "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
         }
       ],
       "description": "把被测机会变的那几样（主盘之上的覆盖层、定义里的空盘、固件的变量区）整份复制一份，编号 `t1`、`t2`…。只在 `stopped` 时可用：在运行时返回 `SYSEMBLE_BUSY`，先 `target.down` 带 `keep`。耗时与占用的空间同这些文件的大小成正比；工位里放不下时返回 `SYSEMBLE_BUDGET_EXCEEDED`。没有会变的盘的被测机（光盘主盘、`bios`、没有空盘）返回 `SYSEMBLE_INVALID_ARGUMENT`。保存点不能单独删，随 `target.down`（不带 `keep`）一起清掉；现有哪几个看 `target.status` 的 `checkpoints`。",
@@ -6093,6 +6106,13 @@
         "description": "Parameters shared by the read-only target queries that take nothing but the workspace: `target.status`, `target.ui`.",
         "properties": {
           "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
             "type": [
               "string",
               "null"
@@ -6136,6 +6156,19 @@
           "required": false,
           "trailing": false,
           "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
         },
         {
           "choices": [],
@@ -6241,6 +6274,13 @@
               "null"
             ]
           },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "src": {
             "description": "送进去：工位 `/work` 下的路径。",
             "type": [
@@ -6313,6 +6353,19 @@
         {
           "choices": [],
           "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
           "field": "from",
           "help": "较早的一边",
           "key_value": false,
@@ -6366,6 +6419,13 @@
             "pattern": "^t[1-9][0-9]*$",
             "type": "string"
           },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "to": {
             "description": "不给就是到覆盖层当前的内容。",
             "pattern": "^t[1-9][0-9]*$",
@@ -6417,6 +6477,19 @@
         },
         {
           "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
           "default": "false",
           "field": "keep",
           "help": "只停掉，覆盖层、保存点、帧与日志都留着",
@@ -6455,6 +6528,13 @@
           "keep": {
             "description": "只停掉，覆盖层、保存点、帧与日志都保留。",
             "type": "boolean"
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -6525,6 +6605,19 @@
         {
           "choices": [],
           "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
           "field": "timeout_s",
           "help": "超时秒数，1 到 3600，默认 60",
           "key_value": false,
@@ -6576,6 +6669,13 @@
             "type": "array"
           },
           "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
             "type": [
               "string",
               "null"
@@ -6672,6 +6772,19 @@
         {
           "choices": [],
           "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
           "field": "region",
           "help": "只取一块，单位是帧的像素；不给就是整帧",
           "key_value": false,
@@ -6714,6 +6827,13 @@
         "description": "Parameters of `target.frame`.",
         "properties": {
           "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
             "type": [
               "string",
               "null"
@@ -6864,6 +6984,19 @@
         {
           "choices": [],
           "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
           "field": "text",
           "help": "要键入的文字；\\n、\\r、\\t、\\\\ 换成对应的字符",
           "key_value": false,
@@ -6934,6 +7067,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "text": {
             "description": "要键入的文字（命令行 `--type`）。",
@@ -7033,6 +7173,19 @@
         {
           "choices": [],
           "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
           "field": "checkpoint",
           "help": "保存点编号：t 加递增整数",
           "key_value": false,
@@ -7068,6 +7221,13 @@
             "type": "string"
           },
           "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
             "type": [
               "string",
               "null"
@@ -7117,6 +7277,19 @@
         {
           "choices": [],
           "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
           "field": "since",
           "help": "从这个偏移开始（上一次返回的 offset）",
           "key_value": false,
@@ -7158,6 +7331,13 @@
         "description": "Parameters of `target.serial`.",
         "properties": {
           "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
             "type": [
               "string",
               "null"
@@ -7227,6 +7407,19 @@
           "required": false,
           "trailing": false,
           "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
         }
       ],
       "description": "`running` 或 `stopped`（附退出码与时间）、这次启动已到的阶段（按阶段的先后）、显示模式、最后一帧的时间、通道、保存点。每次都当场去问，不凭上次记的。阶段是有人看的时候才认出来的：每一条带着依据的来源（`serial`、`textbuf` 是精确的，`ocr` 是近似的）、命中的规则与那一行、宿主注意到它的时刻；没有列出的阶段是没有观察到，不是没有经过。这个方法只看串口输出与文本模式的画面，不为阶段做文字识别：只有靠识别才看得出的阶段（图形画面、串口又不说话）不会因为问了状态而出现，要它们用 `target.wait` 等阶段或 `target.ui`。被测系统自己重启（模拟器没有退出）时阶段不回退。没有被测机时返回 `SYSEMBLE_NOT_FOUND`。只读；不记操作记录。",
@@ -7246,6 +7439,13 @@
         "description": "Parameters shared by the read-only target queries that take nothing but the workspace: `target.status`, `target.ui`.",
         "properties": {
           "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
             "type": [
               "string",
               "null"
@@ -7303,7 +7503,7 @@
             "type": "array"
           },
           "clock_offset_ms": {
-            "description": "硬件时钟比真实时间快多少毫秒（M3 N7.4）；没有设过时钟时是 `null`。",
+            "description": "硬件时钟比真实时间快多少毫秒（M3 N7.4）；与真实时间相同（没有设过时钟，或偏移是 0）时是 `null`，这时启动的命令行里也没有 `-rtc base`。",
             "format": "int64",
             "type": [
               "integer",
@@ -7600,6 +7800,19 @@
           "required": false,
           "trailing": false,
           "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
         }
       ],
       "description": "文本模式：文本缓冲里的 25 行原文（`source` 为 `textbuf`），保留行内的空格，去掉行尾空白。图形模式：文字识别到的每一行（`source` 为 `ocr`，近似），带它在画面九格里的位置与一个只在画面变化前有效的编号；识别失败时照样成功，`lines` 为空、原因在 `note`。最多 60 行，省掉的行数在 `omitted_lines`。都带这一帧的摘要、尺寸与时间。用 UEFI 启动的系统画面是图形；要精确读屏，定义里写 `firmware: bios`。只读；不记操作记录。",
@@ -7620,6 +7833,13 @@
         "description": "Parameters shared by the read-only target queries that take nothing but the workspace: `target.status`, `target.ui`.",
         "properties": {
           "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
             "type": [
               "string",
               "null"
@@ -7803,6 +8023,19 @@
         {
           "choices": [],
           "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
           "field": "file",
           "help": "被测机定义，路径相对于工位的 /work；给了就新建，不给就把已停止的那一台再启动一次",
           "key_value": false,
@@ -7841,6 +8074,13 @@
           },
           "file": {
             "description": "被测机定义的路径，相对于工位的 `/work`。给了就新建一台；不给就把已停止的那一台在原来的覆盖层上再次启动。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）。带 `file` 时不给就是 `main`；不带时工位里只有一台可以不给。",
             "type": [
               "string",
               "null"
@@ -7914,6 +8154,19 @@
           "required": false,
           "trailing": false,
           "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
         },
         {
           "choices": [],
@@ -7993,6 +8246,13 @@
         "description": "Parameters of `target.wait`. Exactly one of `serial`, `text`, `stage`.",
         "properties": {
           "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
             "type": [
               "string",
               "null"

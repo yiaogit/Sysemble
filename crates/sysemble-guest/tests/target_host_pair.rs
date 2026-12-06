@@ -26,7 +26,7 @@ use sysemble_runtime::target::driver::{
 };
 use sysemble_runtime::target::exchange::Exchange;
 use sysemble_runtime::target::launch::{
-    Arch, Firmware, Instance, LaunchDisk, LaunchSpec, MainImage, Media, LAUNCH_VERSION,
+    Arch, Firmware, Instance, LaunchDisk, LaunchSpec, MainImage, Media, LAUNCH_VERSION_V1,
 };
 use sysemble_runtime::target::{GuestDriver, ToolRunner};
 
@@ -117,7 +117,7 @@ impl Pair {
         let main = self.target.write("images/main.img", b"main image\n");
         let seed = self.target.write("images/seed.img", b"seed\n");
         LaunchSpec {
-            version: LAUNCH_VERSION,
+            version: LAUNCH_VERSION_V1,
             instance: self.instance.clone(),
             arch: Arch::X86_64,
             firmware: Firmware::Uefi,
@@ -139,6 +139,9 @@ impl Pair {
                 },
             ],
             ssh_guest_port: ssh,
+            ssh_host_port: None,
+            nics: None,
+            clock_offset_ms: None,
         }
     }
 

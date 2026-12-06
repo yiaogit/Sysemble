@@ -272,6 +272,34 @@ pub struct PresentStatus {
     pub ssh_port: Option<u16>,
     /// The target's own save points, `t1`, `t2`, …
     pub saves: Vec<String>,
+    /// Launch version 2 only (design 0008 §8.5), and only while running:
+    /// held by the emulator because its storage filled up.
+    pub paused: bool,
+    /// The balloon's actual size, MiB.
+    pub balloon_mb: Option<u64>,
+    /// The disks writes to which fail.
+    pub disk_errors: Vec<u32>,
+    /// Each interface on a named network.
+    pub links: Vec<LinkSeen>,
+}
+
+/// One interface on a named network, as `status` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkSeen {
+    /// 1 to 4, the order of the definition's `networks`.
+    pub nic: u8,
+    pub unplugged: bool,
+    /// Whether any conditions are on it (the values are the host's).
+    pub conditions: bool,
+}
+
+/// What `link` read back (design 0008 §8.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkReport {
+    pub nic: u8,
+    pub unplugged: bool,
+    /// `tc qdisc show` of the tap and the `ifb`, line by line: data only.
+    pub qdisc: Vec<String>,
 }
 
 /// What a target was before `down`.
@@ -574,6 +602,105 @@ pub trait TargetDriver: Send + Sync {
             "this driver keeps no save points",
         ))
     }
+
+    /// The driver of another target, called `name`, in the same hosting
+    /// machine — for a driver that keeps its targets itself (the stand-in).
+    /// `None`: the caller makes one (the real driver: another state
+    /// directory).
+    fn beside(&self, _name: &str) -> Option<std::sync::Arc<dyn TargetDriver>> {
+        None
+    }
+
+    /// Make named network `net.id` exist in the hosting machine as asked:
+    /// what is there decides, what is missing is made (design 0008 §8.4).
+    /// Not about any one target; every target's driver can do it.
+    fn net_up(&self, _net: &NetUp) -> Result<NetUpReport, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver makes no networks",
+        ))
+    }
+
+    /// Change interface `nic` of a running target (design 0008 §8.5).
+    fn link(
+        &self,
+        _instance: &Instance,
+        _nic: u8,
+        _change: &super::change::LinkChange,
+    ) -> Result<LinkReport, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver changes no links",
+        ))
+    }
+
+    /// Make writes to disk `disk` fail, or not. Returns whether they do.
+    fn disk_error(&self, _instance: &Instance, _disk: u32, _on: bool) -> Result<bool, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver makes no disk fail",
+        ))
+    }
+
+    /// Ask the balloon for `mb` MiB (`None`: only read it). Returns its
+    /// actual size; does not wait.
+    fn balloon(&self, _instance: &Instance, _mb: Option<u64>) -> Result<u64, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver has no balloon",
+        ))
+    }
+
+    /// Set the clock offset a stopped target starts with next time.
+    fn clock(&self, _instance: &Instance, _offset_ms: i64) -> Result<i64, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver moves no clock",
+        ))
+    }
+
+    /// Connect from the probe of network `id` (design 0008 §8.4).
+    fn net_probe(
+        &self,
+        _id: u8,
+        _address: std::net::Ipv4Addr,
+        _port: u16,
+        _timeout: Duration,
+    ) -> Result<super::change::Probe, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver has no probe",
+        ))
+    }
+
+    /// Take named network `id` apart; nothing there is not an error.
+    /// [`DriverErrorKind::Running`] while a target's interface is on it.
+    fn net_down(&self, _id: u8) -> Result<(), DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver makes no networks",
+        ))
+    }
+}
+
+/// What `net up` is asked to make (design 0008 §8.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetUp {
+    /// 1 to 4: the network's number in the hosting machine.
+    pub id: u8,
+    pub subnet: sysemble_api::Ipv4Subnet,
+    /// The workspace takes the highest address of the subnet.
+    pub attach: bool,
+}
+
+/// What `net up` found or made. Checked against what was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetUpReport {
+    pub bridge: String,
+    pub probe: std::net::Ipv4Addr,
+    pub workspace: Option<std::net::Ipv4Addr>,
+    /// Which of `bridge`, `probe`, `workspace` this call made.
+    pub created: Vec<String>,
 }
 
 #[cfg(test)]

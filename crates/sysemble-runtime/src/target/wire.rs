@@ -14,12 +14,16 @@ use sysemble_api::is_target_checkpoint_id;
 
 use std::time::Duration;
 
+use super::change::{LinkChange, Probe, ProbeOutcome};
 use super::driver::{
-    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Loaded,
-    Moved, PresentStatus, Probed, ProbedKind, Saved, SavedFile, StatusReport, UpReport, Was,
-    COPY_MAX, DIFF_REPORT_MAX, OUTPUT_MAX, SAVE_FILES_MAX, SERIAL_READ_MAX,
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo,
+    LinkReport, LinkSeen, Loaded, Moved, NetUp, NetUpReport, PresentStatus, Probed, ProbedKind,
+    Saved, SavedFile, StatusReport, UpReport, Was, COPY_MAX, DIFF_REPORT_MAX, OUTPUT_MAX,
+    SAVE_FILES_MAX, SERIAL_READ_MAX,
 };
 use super::launch::HOST_SSH_PORT;
+use super::roster::{bridge_of, ssh_host_port_of, TARGETS_MAX};
+use sysemble_api::LinkDirection;
 
 /// Most bytes of standard output that are looked at.
 pub const STDOUT_MAX: usize = 64 * 1024;
@@ -180,12 +184,15 @@ fn optional_time(text: Option<String>) -> Option<String> {
     text.filter(|text| is_wire_time(text))
 }
 
+/// One of the ports a target's SSH service can be forwarded to: 2222 for
+/// target number 1 and the seven after it (design 0008 §8.1).
 fn ssh_port(port: Option<u32>) -> Result<Option<u16>, DriverError> {
+    let agreed = u32::from(HOST_SSH_PORT)..=u32::from(ssh_host_port_of(TARGETS_MAX as u8));
     match port {
         None => Ok(None),
-        Some(port) if port == u32::from(HOST_SSH_PORT) => Ok(Some(HOST_SSH_PORT)),
+        Some(port) if agreed.contains(&port) => Ok(Some(port as u16)),
         Some(_) => Err(DriverError::malformed(
-            "an SSH port other than the agreed one",
+            "an SSH port other than the agreed ones",
         )),
     }
 }
@@ -291,14 +298,63 @@ pub fn status_report(value: Value) -> Result<StatusReport, DriverError> {
         serial_bytes: Option<u64>,
         ssh_port: Option<u32>,
         saves: Option<Vec<String>>,
+        // Launch version 2 (design 0008 §8.5).
+        #[serde(default)]
+        paused_reason: Option<String>,
+        #[serde(default)]
+        balloon_mb: Option<u64>,
+        #[serde(default)]
+        disk_errors: Vec<u32>,
+        #[serde(default)]
+        links: Vec<WireLink>,
+    }
+    #[derive(Deserialize)]
+    struct WireLink {
+        nic: u8,
+        unplugged: bool,
+        #[serde(default)]
+        conditions: bool,
     }
     let wire: WireStatus = shaped(value, "status")?;
-    let running = match wire.state.as_str() {
+    let (running, paused) = match wire.state.as_str() {
         "absent" => return Ok(StatusReport::Absent),
-        "running" => true,
-        "stopped" => false,
+        "running" => (true, false),
+        "paused" => (true, true),
+        "stopped" => (false, false),
         _ => return Err(DriverError::malformed("an unknown state")),
     };
+    if paused != (wire.paused_reason.as_deref() == Some("io_error")) {
+        return Err(DriverError::malformed(
+            "a paused target without its reason, or a reason without a pause",
+        ));
+    }
+    if wire.disk_errors.len() > DISKS_MAX
+        || wire
+            .disk_errors
+            .iter()
+            .any(|disk| *disk as usize > DISKS_MAX)
+        || wire.links.len() > NICS_MAX
+        || wire
+            .links
+            .iter()
+            .any(|link| link.nic == 0 || link.nic as usize > NICS_MAX)
+        || wire.balloon_mb.is_some_and(|mb| mb > BALLOON_MAX_MB)
+    {
+        return Err(DriverError::malformed(
+            "a `status` answer whose disks, links or balloon are out of range",
+        ));
+    }
+    let mut disks: Vec<u32> = wire.disk_errors.clone();
+    disks.sort_unstable();
+    disks.dedup();
+    let mut nics: Vec<u8> = wire.links.iter().map(|link| link.nic).collect();
+    nics.sort_unstable();
+    nics.dedup();
+    if disks.len() != wire.disk_errors.len() || nics.len() != wire.links.len() {
+        return Err(DriverError::malformed(
+            "a `status` answer that names a disk or an interface twice",
+        ));
+    }
     let missing = || DriverError::malformed("a `status` answer with a field missing");
     let exit = wire.exit.map(exit_info).transpose()?;
     if running != exit.is_none() {
@@ -325,7 +381,209 @@ pub fn status_report(value: Value) -> Result<StatusReport, DriverError> {
         serial_bytes: wire.serial_bytes.ok_or_else(missing)?,
         ssh_port: ssh_port(wire.ssh_port)?,
         saves,
+        paused,
+        balloon_mb: wire.balloon_mb,
+        disk_errors: wire.disk_errors,
+        links: wire
+            .links
+            .into_iter()
+            .map(|link| LinkSeen {
+                nic: link.nic,
+                unplugged: link.unplugged,
+                conditions: link.conditions,
+            })
+            .collect(),
     }))
+}
+
+/// At most this many extra disks (design 0012 §3.1: 32 blank disks).
+const DISKS_MAX: usize = 32;
+/// At most this many interfaces on named networks (contract N4).
+const NICS_MAX: usize = 4;
+/// No target has more memory than this.
+const BALLOON_MAX_MB: u64 = 1024 * 1024;
+/// At most this many lines of `tc` output are taken.
+const QDISC_LINES_MAX: usize = 64;
+
+/// The answer of `link`, checked against what was asked: the interface,
+/// the cable, and — for conditions — how many `netem` queues there are
+/// (`to` one on the tap, `from` one on the `ifb`, `both` one on each;
+/// cleared, none).
+pub fn link_report(value: Value, nic: u8, change: &LinkChange) -> Result<LinkReport, DriverError> {
+    #[derive(Deserialize)]
+    struct WireLinkReport {
+        nic: u8,
+        unplugged: bool,
+        qdisc: Vec<String>,
+    }
+    let wire: WireLinkReport = shaped(value, "link")?;
+    if wire.nic != nic {
+        return Err(DriverError::malformed(
+            "`link` answers for another interface",
+        ));
+    }
+    if wire.qdisc.len() > QDISC_LINES_MAX {
+        return Err(DriverError::malformed("`link` gives too many queue lines"));
+    }
+    let qdisc: Vec<String> = wire
+        .qdisc
+        .iter()
+        .map(|line| clean_bytes(line, SHORT_TEXT_MAX_BYTES))
+        .collect();
+    let netem = qdisc.iter().filter(|line| line.contains("netem")).count();
+    let consistent = match change {
+        LinkChange::Set(conditions) => {
+            let expected = match conditions.direction.unwrap_or_default() {
+                LinkDirection::Both => 2,
+                _ => 1,
+            };
+            netem == expected
+        }
+        LinkChange::Clear => netem == 0,
+        LinkChange::Unplug => wire.unplugged,
+        LinkChange::Plug => !wire.unplugged,
+    };
+    if !consistent {
+        return Err(DriverError::malformed(
+            "what `link` read back is not what was asked for",
+        ));
+    }
+    Ok(LinkReport {
+        nic,
+        unplugged: wire.unplugged,
+        qdisc,
+    })
+}
+
+/// The answer of `disk-error`: the disk asked about, switched as asked.
+pub fn disk_error_report(value: Value, disk: u32, on: bool) -> Result<bool, DriverError> {
+    #[derive(Deserialize)]
+    struct WireDisk {
+        disk: u32,
+        on: bool,
+    }
+    let wire: WireDisk = shaped(value, "disk-error")?;
+    if wire.disk != disk || wire.on != on {
+        return Err(DriverError::malformed(
+            "what `disk-error` read back is not what was asked for",
+        ));
+    }
+    Ok(wire.on)
+}
+
+/// The answer of `balloon`: its actual size.
+pub fn balloon_report(value: Value) -> Result<u64, DriverError> {
+    #[derive(Deserialize)]
+    struct WireBalloon {
+        actual_mb: u64,
+    }
+    let wire: WireBalloon = shaped(value, "balloon")?;
+    if wire.actual_mb > BALLOON_MAX_MB {
+        return Err(DriverError::malformed("a balloon larger than any target"));
+    }
+    Ok(wire.actual_mb)
+}
+
+/// The answer of `clock`: the offset asked for.
+pub fn clock_report(value: Value, offset_ms: i64) -> Result<i64, DriverError> {
+    #[derive(Deserialize)]
+    struct WireClock {
+        clock_offset_ms: i64,
+    }
+    let wire: WireClock = shaped(value, "clock")?;
+    if wire.clock_offset_ms != offset_ms {
+        return Err(DriverError::malformed(
+            "`clock` set another offset than was asked for",
+        ));
+    }
+    Ok(offset_ms)
+}
+
+/// The answer of `net probe`.
+pub fn probe_report(value: Value, timeout: Duration) -> Result<Probe, DriverError> {
+    #[derive(Deserialize)]
+    struct WireProbe {
+        outcome: String,
+        elapsed_ms: u64,
+    }
+    let wire: WireProbe = shaped(value, "net probe")?;
+    let outcome = match wire.outcome.as_str() {
+        "open" => ProbeOutcome::Open,
+        "refused" => ProbeOutcome::Refused,
+        "timeout" => ProbeOutcome::Timeout,
+        "unreachable" => ProbeOutcome::Unreachable,
+        _ => return Err(DriverError::malformed("an unknown outcome of the probe")),
+    };
+    // The probe is given the limit; an answer far beyond it is not one.
+    if wire.elapsed_ms > timeout.as_millis() as u64 + 60_000 {
+        return Err(DriverError::malformed(
+            "the probe took longer than it could",
+        ));
+    }
+    Ok(Probe {
+        outcome,
+        elapsed_ms: wire.elapsed_ms,
+    })
+}
+
+/// The answer of `net up` (design 0008 §8.4), checked against what was
+/// asked: the bridge has the name the host gave it, the probe and the
+/// workspace have the addresses the subnet sets aside, the workspace has
+/// one exactly when it was asked to.
+pub fn net_up_report(value: Value, asked: &NetUp) -> Result<NetUpReport, DriverError> {
+    #[derive(Deserialize)]
+    struct WireNetUp {
+        bridge: String,
+        probe: String,
+        workspace: Option<String>,
+        created: Vec<String>,
+    }
+    let wire: WireNetUp = shaped(value, "net up")?;
+    if wire.bridge != bridge_of(asked.id) {
+        return Err(DriverError::malformed("`net up` names another bridge"));
+    }
+    let probe: std::net::Ipv4Addr = wire
+        .probe
+        .parse()
+        .map_err(|_| DriverError::malformed("`net up` gives a probe that is not an address"))?;
+    if probe != asked.subnet.probe_address() {
+        return Err(DriverError::malformed(
+            "`net up` gives the probe another address",
+        ));
+    }
+    let workspace = match wire.workspace {
+        None => None,
+        Some(text) => Some(text.parse::<std::net::Ipv4Addr>().map_err(|_| {
+            DriverError::malformed("`net up` gives the workspace an address that is not one")
+        })?),
+    };
+    let expected = asked.attach.then(|| asked.subnet.workspace_address());
+    if workspace != expected {
+        return Err(DriverError::malformed(
+            "`net up` attached the workspace otherwise than asked",
+        ));
+    }
+    let known = ["bridge", "probe", "workspace"];
+    let mut created = Vec::new();
+    for item in wire.created {
+        if !known.contains(&item.as_str()) || created.contains(&item) {
+            return Err(DriverError::malformed(
+                "`net up` lists something it cannot have made",
+            ));
+        }
+        if item == "workspace" && !asked.attach {
+            return Err(DriverError::malformed(
+                "`net up` made a workspace address nobody asked for",
+            ));
+        }
+        created.push(item);
+    }
+    Ok(NetUpReport {
+        bridge: wire.bridge,
+        probe,
+        workspace,
+        created,
+    })
 }
 
 /// The answer of `down`. `keep` is what was asked for.
@@ -1561,5 +1819,216 @@ mod saves_tests {
         assert!(report(&twice, "t1", None).is_err());
         assert!(diff_report(b"[]", "t1", None).is_err());
         assert!(diff_report(b"not json", "t1", None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod m3_tests {
+    use super::*;
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn malformed<T: std::fmt::Debug>(result: Result<T, DriverError>) {
+        match result {
+            Err(error) => assert_eq!(error.kind, DriverErrorKind::Malformed, "{error:?}"),
+            Ok(value) => panic!("accepted: {value:?}"),
+        }
+    }
+
+    fn up_value() -> Value {
+        json!({
+            "state": "running", "boot": 1, "pid": 4242,
+            "started_at": "2026-12-06T12:00:00.000Z",
+            "emulator": {
+                "binary": "/usr/bin/qemu-system-x86_64", "version": "10.0.13",
+                "machine": "q35", "accel": "tcg", "argv": ["qemu-system-x86_64", "-S"]
+            },
+            "ssh_port": 2222
+        })
+    }
+
+    #[test]
+    fn the_ssh_port_is_one_of_the_eight_set_aside() {
+        for (port, accepted) in [(2222, true), (2229, true), (2230, false), (2221, false)] {
+            let mut value = up_value();
+            value["ssh_port"] = json!(port);
+            assert_eq!(up_report(value).is_ok(), accepted, "{port}");
+        }
+    }
+
+    #[test]
+    fn a_net_up_answer_must_match_what_was_asked() {
+        let asked = NetUp {
+            id: 2,
+            subnet: sysemble_api::Ipv4Subnet::parse("10.80.0.0/24").unwrap(),
+            attach: true,
+        };
+        let good = json!({
+            "bridge": "sxb-2",
+            "probe": "10.80.0.253",
+            "workspace": "10.80.0.254",
+            "created": ["bridge", "probe", "workspace"]
+        });
+        let report = net_up_report(good.clone(), &asked).unwrap();
+        assert_eq!(report.workspace, Some("10.80.0.254".parse().unwrap()));
+        assert_eq!(report.created.len(), 3);
+        for (field, bad) in [
+            ("bridge", json!("sxb-1")),
+            ("bridge", json!("eth0")),
+            ("probe", json!("10.80.0.254")),
+            ("probe", json!("nowhere")),
+            ("workspace", json!(null)),
+            ("workspace", json!("10.80.0.1")),
+            ("created", json!(["routes"])),
+            ("created", json!(["bridge", "bridge"])),
+        ] {
+            let mut value = good.clone();
+            value[field] = bad;
+            malformed(net_up_report(value, &asked));
+        }
+        let unattached = NetUp {
+            attach: false,
+            ..asked.clone()
+        };
+        let mut value = good.clone();
+        value["workspace"] = json!(null);
+        value["created"] = json!([]);
+        assert!(net_up_report(value.clone(), &unattached).is_ok());
+        value["created"] = json!(["workspace"]);
+        malformed(net_up_report(value, &unattached));
+        malformed(net_up_report(good, &unattached));
+    }
+
+    fn status_value() -> Value {
+        json!({
+            "state": "running", "boot": 2, "pid": 77, "started_at": "2026-12-06T12:00:00.000Z",
+            "stopped_at": null, "exit": null, "serial_bytes": 10, "ssh_port": 2223, "saves": [],
+            "paused_reason": null, "balloon_mb": 1024, "disk_errors": [0],
+            "links": [{"nic": 1, "unplugged": true, "conditions": false}]
+        })
+    }
+
+    #[test]
+    fn the_status_of_a_version_2_target_carries_its_pause_disks_balloon_and_links() {
+        let StatusReport::Present(status) = status_report(status_value()).unwrap() else {
+            panic!("absent");
+        };
+        assert!(status.running && !status.paused);
+        assert_eq!(status.ssh_port, Some(2223));
+        assert_eq!(status.balloon_mb, Some(1024));
+        assert_eq!(status.disk_errors, [0]);
+        assert_eq!(
+            status.links,
+            [LinkSeen {
+                nic: 1,
+                unplugged: true,
+                conditions: false
+            }]
+        );
+        let mut paused = status_value();
+        paused["state"] = json!("paused");
+        paused["paused_reason"] = json!("io_error");
+        let StatusReport::Present(status) = status_report(paused).unwrap() else {
+            panic!("absent");
+        };
+        assert!(status.running && status.paused);
+        for (field, bad) in [
+            ("paused_reason", json!("io_error")),
+            ("state", json!("paused")),
+            ("disk_errors", json!([33])),
+            ("links", json!([{"nic": 5, "unplugged": false}])),
+            ("links", json!([{"nic": 0, "unplugged": false}])),
+            ("disk_errors", json!([1, 1])),
+            (
+                "links",
+                json!([{"nic": 1, "unplugged": false}, {"nic": 1, "unplugged": true}]),
+            ),
+            ("balloon_mb", json!(2_000_000)),
+        ] {
+            let mut value = status_value();
+            value[field] = bad;
+            malformed(status_report(value));
+        }
+        // An M2 driver's answer, without any of it, is still read.
+        let mut old = status_value();
+        for field in ["paused_reason", "balloon_mb", "disk_errors", "links"] {
+            old.as_object_mut().unwrap().remove(field);
+        }
+        assert!(status_report(old).is_ok());
+    }
+
+    #[test]
+    fn a_link_answer_must_be_for_the_interface_and_show_what_was_asked() {
+        let netem = "qdisc netem 8001: root refcnt 2 limit 1000 delay 100ms";
+        let answer = |unplugged: bool, lines: &[&str]| json!({"nic": 2, "unplugged": unplugged, "qdisc": lines});
+        let set = |direction: &str| {
+            LinkChange::Set(
+                serde_json::from_value(json!({"delay_ms": 100, "direction": direction})).unwrap(),
+            )
+        };
+        assert!(link_report(answer(false, &[netem]), 2, &set("to")).is_ok());
+        assert!(link_report(
+            answer(false, &["qdisc ingress ffff:", netem]),
+            2,
+            &set("from")
+        )
+        .is_ok());
+        assert!(link_report(answer(false, &[netem, netem]), 2, &set("both")).is_ok());
+        malformed(link_report(answer(false, &[netem]), 2, &set("both")));
+        malformed(link_report(answer(false, &[]), 2, &set("to")));
+        malformed(link_report(answer(false, &[netem]), 2, &LinkChange::Clear));
+        assert!(link_report(
+            answer(false, &["qdisc fq_codel 0: root"]),
+            2,
+            &LinkChange::Clear
+        )
+        .is_ok());
+        assert!(link_report(answer(true, &[]), 2, &LinkChange::Unplug).is_ok());
+        malformed(link_report(answer(false, &[]), 2, &LinkChange::Unplug));
+        malformed(link_report(answer(true, &[]), 2, &LinkChange::Plug));
+        malformed(link_report(answer(true, &[]), 1, &LinkChange::Unplug));
+        let many: Vec<String> = (0..65).map(|_| "qdisc x".to_string()).collect();
+        malformed(link_report(
+            json!({"nic": 2, "unplugged": false, "qdisc": many}),
+            2,
+            &LinkChange::Clear,
+        ));
+        // What is passed on is cleaned.
+        let dirty =
+            link_report(answer(false, &["qdisc \u{1b}[31mx"]), 2, &LinkChange::Clear).unwrap();
+        assert!(!dirty.qdisc[0].contains('\u{1b}'), "{:?}", dirty.qdisc);
+    }
+
+    #[test]
+    fn disk_balloon_clock_and_probe_answers_are_checked() {
+        assert_eq!(
+            disk_error_report(json!({"disk": 0, "on": true}), 0, true),
+            Ok(true)
+        );
+        malformed(disk_error_report(json!({"disk": 1, "on": true}), 0, true));
+        malformed(disk_error_report(json!({"disk": 0, "on": false}), 0, true));
+        assert_eq!(balloon_report(json!({"actual_mb": 512})), Ok(512));
+        malformed(balloon_report(json!({"actual_mb": -1})));
+        malformed(balloon_report(json!({"actual_mb": 4_000_000})));
+        assert_eq!(clock_report(json!({"clock_offset_ms": -5}), -5), Ok(-5));
+        malformed(clock_report(json!({"clock_offset_ms": 5}), -5));
+        let limit = Duration::from_secs(10);
+        for (outcome, expected) in [
+            ("open", ProbeOutcome::Open),
+            ("refused", ProbeOutcome::Refused),
+            ("timeout", ProbeOutcome::Timeout),
+            ("unreachable", ProbeOutcome::Unreachable),
+        ] {
+            let probe = probe_report(json!({"outcome": outcome, "elapsed_ms": 3}), limit).unwrap();
+            assert_eq!(probe.outcome, expected);
+        }
+        malformed(probe_report(
+            json!({"outcome": "maybe", "elapsed_ms": 3}),
+            limit,
+        ));
+        malformed(probe_report(
+            json!({"outcome": "open", "elapsed_ms": 900_000}),
+            limit,
+        ));
     }
 }

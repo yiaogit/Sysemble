@@ -11,6 +11,7 @@
 //! * [`service`] — what the `target.*` methods do with all of the above.
 //! * [`saves`] — save points: taking one, going back, comparing two.
 //! * [`store`] — what the host keeps about a target.
+//! * [`roster`] — the targets and named networks of one workspace.
 //! * [`text`] — serial output as text, control sequences removed.
 //! * [`progress`] — what is seen, handed to the judgment of boot stages.
 //! * [`wire`] — reading the tool's one-line answers, strictly.
@@ -19,6 +20,7 @@
 //! * [`guest`] — the real driver: the tool run inside the virtual machine.
 //! * [`fake`] — a stand-in driver that keeps one target in memory, for tests.
 
+pub mod change;
 pub mod cp437;
 pub mod driver;
 pub mod exchange;
@@ -33,6 +35,7 @@ pub mod picture;
 pub mod progress;
 pub mod reach;
 pub mod recognize;
+pub mod roster;
 pub mod saves;
 pub mod screen;
 pub mod service;
@@ -42,11 +45,13 @@ pub mod wait;
 pub mod wire;
 
 pub use driver::{
-    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExitBy, ExitInfo, Frame, PresentStatus,
-    SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer, UpReport, Was,
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExitBy, ExitInfo, Frame, NetUp,
+    NetUpReport, PresentStatus, SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer,
+    UpReport, Was,
 };
 pub use fake::FakeTarget;
 pub use guest::{GuestDriver, ToolRunner};
 pub use launch::{
-    in_workspace, media_of, translate, Instance, LaunchDisk, LaunchSpec, MainImage, Media,
+    in_workspace, media_of, translate, Instance, LaunchDisk, LaunchNic, LaunchSpec, MainImage,
+    Media, Seat, LAUNCH_VERSION, LAUNCH_VERSION_V1,
 };

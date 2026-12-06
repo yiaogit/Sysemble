@@ -636,8 +636,26 @@ const CLI_HISTORY_QUERY: &[CliArg] = &[
     },
 ];
 
+/// `--name` of every `target.*` command (contract N4).
+const TARGET_NAME: CliArg = CliArg {
+    field: "name",
+    option: Some("--name"),
+    value_name: Some("被测机"),
+    kind: CliValueKind::String,
+    required: false,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+};
+
+const CLI_TARGET_QUERY: &[CliArg] = &[ENV_POSITIONAL, TARGET_NAME];
+
 const CLI_TARGET_UP: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "file",
         option: Some("--file"),
@@ -655,6 +673,7 @@ const CLI_TARGET_UP: &[CliArg] = &[
 
 const CLI_TARGET_DOWN: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "keep",
         option: Some("--keep"),
@@ -672,6 +691,7 @@ const CLI_TARGET_DOWN: &[CliArg] = &[
 
 const CLI_TARGET_SERIAL: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "since",
         option: Some("--since"),
@@ -702,6 +722,7 @@ const CLI_TARGET_SERIAL: &[CliArg] = &[
 
 const CLI_TARGET_WAIT: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "serial",
         option: Some("--serial"),
@@ -765,6 +786,7 @@ const CLI_TARGET_WAIT: &[CliArg] = &[
 
 const CLI_TARGET_FRAME: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "region",
         option: Some("--region"),
@@ -795,6 +817,7 @@ const CLI_TARGET_FRAME: &[CliArg] = &[
 
 const CLI_TARGET_INPUT: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "text",
         option: Some("--type"),
@@ -838,6 +861,7 @@ const CLI_TARGET_INPUT: &[CliArg] = &[
 
 const CLI_TARGET_EXEC: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "timeout_s",
         option: Some("--timeout"),
@@ -868,10 +892,11 @@ const TARGET_CHECKPOINT_REQUIRED: CliArg = CliArg {
     help: "保存点编号：t 加递增整数",
 };
 
-const CLI_TARGET_RESTORE: &[CliArg] = &[ENV_POSITIONAL, TARGET_CHECKPOINT_REQUIRED];
+const CLI_TARGET_RESTORE: &[CliArg] = &[ENV_POSITIONAL, TARGET_NAME, TARGET_CHECKPOINT_REQUIRED];
 
 const CLI_TARGET_DIFF: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "from",
         option: Some("--from"),
@@ -932,6 +957,7 @@ const CLI_CHECK_RUN: &[CliArg] = &[
 
 const CLI_TARGET_COPY: &[CliArg] = &[
     ENV_POSITIONAL,
+    TARGET_NAME,
     CliArg {
         field: "to",
         option: Some("--to"),
@@ -1801,7 +1827,7 @@ pub static METHODS: &[MethodSpec] = &[
         params_semantic_check: no_checks,
         example_params: example_params::<TargetQueryParams>,
         result_schema: result_schema::<TargetStatusResult>,
-        cli_args: CLI_ENV_POSITIONAL_ONLY,
+        cli_args: CLI_TARGET_QUERY,
     },
     MethodSpec {
         name: "target.down",
@@ -1904,7 +1930,7 @@ pub static METHODS: &[MethodSpec] = &[
         params_semantic_check: no_checks,
         example_params: example_params::<TargetQueryParams>,
         result_schema: result_schema::<TargetUiResult>,
-        cli_args: CLI_ENV_POSITIONAL_ONLY,
+        cli_args: CLI_TARGET_QUERY,
     },
     MethodSpec {
         name: "target.frame",
@@ -2038,7 +2064,7 @@ pub static METHODS: &[MethodSpec] = &[
         params_semantic_check: no_checks,
         example_params: example_params::<TargetQueryParams>,
         result_schema: result_schema::<TargetCheckpointResult>,
-        cli_args: CLI_ENV_POSITIONAL_ONLY,
+        cli_args: CLI_TARGET_QUERY,
     },
     MethodSpec {
         name: "target.restore",

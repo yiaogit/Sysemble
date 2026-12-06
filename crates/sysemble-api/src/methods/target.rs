@@ -889,6 +889,9 @@ pub struct TargetUpParams {
     /// 工位名。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）。带 `file` 时不给就是 `main`；不带时工位里只有一台可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 被测机定义的路径，相对于工位的 `/work`。给了就新建一台；不给就把已停止的那一台在原来的覆盖层上再次启动。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -928,6 +931,9 @@ pub struct TargetUpResult {
 pub struct TargetDownParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 只停掉，覆盖层、保存点、帧与日志都保留。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep: bool,
@@ -956,6 +962,9 @@ pub struct TargetDownResult {
 pub struct TargetQueryParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl MethodParams for TargetQueryParams {
@@ -1011,7 +1020,7 @@ pub struct TargetStatusResult {
     /// 气球的目标与实际大小（M3 N7.3）；没有动过气球时是 `null`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub balloon: Option<BalloonStatus>,
-    /// 硬件时钟比真实时间快多少毫秒（M3 N7.4）；没有设过时钟时是 `null`。
+    /// 硬件时钟比真实时间快多少毫秒（M3 N7.4）；与真实时间相同（没有设过时钟，或偏移是 0）时是 `null`，这时启动的命令行里也没有 `-rtc base`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_offset_ms: Option<i64>,
 }
@@ -1034,6 +1043,9 @@ pub enum PausedReason {
 pub struct TargetWaitParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 等串口日志里出现这段文字（从这次启动的开头算起）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<String>,
@@ -1117,6 +1129,9 @@ pub struct TargetUiResult {
 pub struct TargetFrameParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 只取一块：`x,y,宽,高`，单位是帧的像素。不给就是整帧。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = "^[0-9]+,[0-9]+,[0-9]+,[0-9]+$"))]
@@ -1156,6 +1171,9 @@ pub struct TargetFrameResult {
 pub struct TargetSerialParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 从这个偏移开始（上一次返回的 `offset`）。超过末尾时返回空内容。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
@@ -1191,6 +1209,9 @@ pub struct TargetSerialResult {
 pub struct TargetInputParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 要键入的文字（命令行 `--type`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -1247,6 +1268,9 @@ pub struct TargetInputResult {
 pub struct TargetExecParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 命令。只有一项时原样交给被测机的 shell；多项时逐项加引号后连起来。
     #[schemars(length(min = 1))]
     pub argv: Vec<String>,
@@ -1284,6 +1308,9 @@ pub struct TargetExecResult {
 pub struct TargetCopyParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// 送进去：被测机里的绝对路径。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
@@ -1416,6 +1443,9 @@ pub struct TargetCheckpointResult {
 pub struct TargetRestoreParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[schemars(regex(pattern = "^t[1-9][0-9]*$"))]
     pub checkpoint: String,
 }
@@ -1439,6 +1469,9 @@ pub struct TargetRestoreResult {
 pub struct TargetDiffParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[schemars(regex(pattern = "^t[1-9][0-9]*$"))]
     pub from: String,
     /// 不给就是到覆盖层当前的内容。
