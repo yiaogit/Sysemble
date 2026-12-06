@@ -294,3 +294,54 @@ S19 顺带看到一件与判定无关、但两个方法都受影响的事：**`c
 接口类型的改动只有一处，只加不删：`EvidenceSummary` 加 `problem`（可以为空）。`CheckResult.evidence`、`EvidenceManifest` 等都已经有了。
 
 不动的：L9 的全部；L8 的内存规则、`verifier_memory`、取消、名额、“什么时候有证据”；L10 的清单内容、摘要的算法、进链的字段、`evidence.verify` 的两种 `INTEGRITY`；四个方法的名字与命令行。
+
+## 11. M3 的改动：`check/v2` 的判定（M3-5）
+
+依据：M3 契约 N9（`verify.run`、输入根）、N11（证据）；0013 §10（一组台子）。`check/v1` 的判定与证据一个字节不变。
+
+### 11.1 输入
+
+§1.1 的“取出来的那一份”推广到多台：要取的是检验定义、`targets` 里每一份被测机定义、每台的主盘与 `disks` 里的现成镜像与私钥、每个 `copy` 的 `src`、矩阵里出现的每一个 `image`。同一个文件被几处引用只取一次（按路径去重，`wanted` 的写法照旧，角色取第一处的）。读的起点是**输入根**：对外的 `verify.run` 是共享目录的根（与 M2 相同）；二分的每一步（M3-8）是那一步的源码目录——从共享目录的根逐级走到输入根，每一级都用加固的读法（不跟随符号链接，一级走不通就是 `NOT_FOUND`）。
+
+### 11.2 检验机与一组台子
+
+- **内存**：这一格（没有矩阵时就是整份定义）各台 `memory_mb` 之和加 1024，且不少于 2048（N9）。放不进预算：没有矩阵时照 M2 `BUDGET_EXCEEDED`；有矩阵时这一格记 `budget`、接着做下一格（§12）。
+- **`VerifierRig`**：每台被测机一个 `VerifierSite`（§1.3 那一种，宿主记录在 `runners/<编号>/targets/<名>/`，驱动的状态目录照 0008 §8.1 按名字分开）；`begin_run` 先 `target down` 每一台，再照定义建网络（编号 1 起按网络名的顺序，`net up`，不带 `--attach`：检验机里没有“工位接入”），失败是这次执行的 `tool_error`；`probe` 是检验机里的 `net probe`。检验机不出网的那几条规则（M1“断网的工位”）照旧，具名网络本来也出不去（N5）。
+- **内存不足的认法**（§1.7）推广到任何一台：被杀的进程名以 `qemu-system-` 开头就算，不论是哪台的。
+
+### 11.3 证据
+
+`check/v2` 的目录照 N11：
+
+```
+manifest.json
+check.yaml
+targets/<名>/target.yaml                   口令换成 <redacted>
+targets/<名>/frames/[run-<r>/]<序号>.png
+targets/<名>/serial/[run-<r>/]boot-<k>.raw、.log
+steps/[run-<r>/]<序号>/stdout、stderr、files/<dst>
+```
+
+- 帧与串口按台分开存，**上限是整条证据合计**（2000 帧、512 MiB；每次启动 64 MiB 照旧按台、按启动算），到了上限之后哪一台都不再存，限制里记一条。帧的序号每台从 1 起；`StepRecord.frames` 是那一步作用的那台的帧序号（`target` 已写在同一条记录里）。
+- 台子多取一帧（一步不是 `pass` 时、一次执行结束时）只取这一步作用的那一台；一次执行结束时每一台各取一帧、各收一次串口到末尾。
+- **清单**（M3-1 已定的 `EvidenceManifest` 新字段）：`targets`（每台：名字、定义原文的摘要、模拟器的版本／机型／加速方式、完整的命令行——驱动 `up` 的回答里的 `argv`，`-rtc base=` 的实际值在里面——、时钟的偏移、各网卡的网络与 MAC）、`networks`（名字与子网）、`matrix`（有矩阵时：任务号、第几格、共几格、各键的取值）、`bisect`（M3-8）。每一步的 `target`、`fault`、`probe` 来自执行器（0013 §10.3），台子不改它们。
+- M2 清单里单数的 `emulator` 一项（`inputs.emulator`）是必填的：`check/v2` 写第一台起来过的被测机的（按名字），各台自己的在 `targets` 里；`inputs.target_sha256` 在 `check/v2` 里是“各台的名字、制表符、定义原文摘要、换行”按名字排好拼起来之后的摘要，各台自己的摘要在 `targets` 里。`targets[].argv` 是那台第一次启动时的命令行（宿主记录里的 `emulator.argv`）。
+
+### 11.4 代码
+
+`supervisor/verdicts.rs` 的 `VerifierSite` 从“一台”改成“一台中的一台”：共享的部分（检验机的执行通道、证据暂存目录、帧与串口的合计计数、限制）提到一个 `VerifierShared` 里，每台的 `VerifierSite` 持有它的引用和自己的名字与宿主记录；`VerifierRig` 实现 `Rig`。`check/v1` 用 `Lone(VerifierSite("target"))`，宿主记录的位置与证据的写法都与 M2 相同（`runners/<编号>/target/`、顶层 `target.yaml`、`frames/`、`serial/`）。
+
+### 11.5 怎样测
+
+替身检验机加替身驱动：两台被测机一个网络的定义判定一次，看证据目录的每一层与清单的每一个新字段；一台意外退出之后其余步骤没有执行、两台的串口都收到了末尾；帧的合计上限按两台合算；`check/v1` 的证据与这一包之前逐字节相同（用 M2 的测试与 `evidence_listing` 比对）；内存按各台之和算、放不进时的回答。
+
+## 12. 矩阵（M3-6）
+
+依据：M3 契约 N10。矩阵是任务层的循环，执行器（0013）不知道它。
+
+- **展开**：`CheckDefinition::matrix_cells()`（M3-1）给出每一格的设定，次序同 N10；`definitions_of_cell(各台的定义, 这一格的设定)` 给出这一格的各台定义（只换 `image`、`firmware`、`cpus`、`memory_mb`）。静态检查（M3-1 的 `problems_with`）已经按每一格检查过 `mb` 等规则。
+- **一格就是一次完整的判定**（`verify.run`）：自己的检验机（内存按这一格算）、自己的输入（这一格的 `image` 进输入）、自己的证据（清单的 `matrix` 写明是第几格、各键的取值）。格子依次做，同一时间一格（检验机的名额照旧是 1）。一格的检验机放不进预算：这一格 `inconclusive`、`not_started: "budget"`，不产生证据，接着下一格。被取消：正在做的那一格照 0013 §1.6 结束并封存证据，之后的格子 `not_started: "cancelled"`、`reason: not_run`。
+- **自测**（`check.run`）同样逐格做，在工位里；每一格开始前照 0013 §10.4 清掉上一格留下的，一格放不进工位（N4 的内存之和）就 `budget`。最后一格的被测机与网络留在最后的样子。
+- **任务的结果**：`CheckResult.cells` 每格一行（设定、判定、原因、合计、证据编号或 `null`、没开始的原因）；顶层的 `verdict`/`reason` 用 `matrix_verdict`（全部 `pass` 才 `pass`；任何一格 `fail` 就 `fail`；否则 `inconclusive`，原因取第一个没有结论的格子的）；顶层的 `runs` 为空（每格的执行记录在各自的证据里）；`tally` 是各格合计之和。退出码照总判定。
+- **命令行**把 `cells` 打成一张表：每格一行，列是各键的取值、判定、`pass/fail/inconclusive` 次数、证据编号。
+- **测**：两个键各两个值的四格，用替身检验机：四格依次判定、四条证据各自的 `matrix` 标注、`evidence.list --job` 找回四条；一格预算放不下时它记 `budget`、其余照做；中途取消时后面的格子 `not_started`；总判定三种情形各一。

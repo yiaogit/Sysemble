@@ -289,3 +289,69 @@ limitations:
 5. **L9 整体判定第 2 条**（代码验收时加）：取消不改写一步已经得出的结果——在等的一步停下来记 `cancelled`；执行命令或送取文件的一步做完、照结果记，接下来本该执行的那一步记 `cancelled`。取消没有让任何事少做时，任务照常是成功结束、带退出码。理由见 §1.6。
 
 不动的：六种步骤、三种结果、原因的取值、整体判定的四条规则（第 2 条的字改了，见上面第 5 处；“已经有 `fail` 就是 `fail`”这句没有动，改的是让实现真的做到它）、解析时的拒绝（代码补上原来漏查的一条，契约的字不动）、`repeat` 的含义、L8、L10、L11 的其余部分。
+
+## 10. M3 的改动：`check/v2`（M3-4）
+
+依据：M3 契约 N4–N10（已冻结）；0008 §8（驱动与宿主一侧的多台被测机、网络、故障）。下面只写执行器与自测这一层；判定（检验机、证据）在 0014 §11，矩阵在 0014 §12。
+
+### 10.1 一组台子（`Rig`）
+
+§1.1 的“台子”仍是一台被测机。`check/v2` 的定义有几台被测机、几个网络，执行器对着它们的集合工作，叫**一组台子**（`Rig`，`crates/sysemble-runtime/src/check/bench.rs`）：
+
+| 方法 | 做什么 |
+|---|---|
+| `bench(名字)` | 名叫这个的那台被测机的台子 |
+| `begin_run(第几次)` | 一次执行开始：清掉这份定义的被测机与网络里上一次（或上一次自测）留下的，再照定义把网络建好（N9“执行”） |
+| `probe(网络, 地址, 端口, 时限)` | 从那个网络的探针发起一次 TCP 连接（0008 §8.4 `net probe`），回答 `open`／`refused`／`timeout`／`unreachable` 与用时 |
+| `out_of_memory()` | §2.3 那一条（L8），对任何一台被测机都算 |
+| `step_began`／`step_ended`／`run_ended` | 同 `Bench` 上的同名方法，多带一个“这一步作用在哪台被测机上”（端口断言作用在网络上，给空） |
+
+`check/v1` 的定义用 `Lone`：只有一台、名叫 `main`、没有网络，`begin_run` 就是原来的 `remove`，其余照转给那一台的台子——M2 的执行器原样跑在它上面，`check/v1` 的结果（含证据里的每一步记录）一个字节也不变。原来的 `Executor { bench, … }` 保留，内部就是 `RigExecutor { rig: Lone(bench), … }`。
+
+台子（`Bench`）多出五个方法，`check/v1` 的台子不用实现（缺省回答“做不到”，`check/v1` 的定义也写不出这些步骤）：`memory_mb`、`link(网络, 改动)`、`disk_error(盘号, 开关)`、`balloon(Some(目标) | None)`（只发出或只读，**不等**）、`clock(改动)`。它们背后是 M3-3b 的服务层函数（`Target::link_change`、`disk_error`、`balloon`、`clock_change`）——与 agent 调用 `target.link`、`target.fault` 时是同一套代码。
+
+### 10.2 一次执行
+
+与 §2.2 相同，只多三处：
+
+- 开头是 `begin_run`，失败时第一步记 `tool_error`（说明写原因：清不掉、或网络建不成），其余 `not_run`。
+- 每一步先定它作用在哪台被测机上：步骤里写的 `target`，没写就是定义里唯一的那一台（`check/v1` 是 `main`）；静态检查已经保证不止一台时每一步都写了。`check/v2` 的每一步记录写上 `target`（端口断言不写）；`check/v1` 不写（N11：证据与 M2 相同）。
+- 任何一台意外退出（`target_exited`）之后，余下的步骤全部不执行——这就是 `runs_after` 原有的规则，不分是哪一台（N9）。`fault_not_applied` 不在“让执行停下”的原因里（M3-1 已在 `Reason::stops_the_run` 里体现），之后继续。
+
+被测机在 `paused`（存储满被模拟器停住，N7.2）时，凡是要求“在运行”的步骤都把它当作在：`boot` 是“已经在运行”，故障照常加上去；等它的 `wait` 照常超时。
+
+### 10.3 新的步骤
+
+错误一律照 `outcome_of_error(这一步在做什么, 错误码, 标记)` 换算（M3-1 已加 `FaultLink`、`FaultDisk`、`FaultMemory`、`FaultClock`、`AssertPort` 几行）；下面只写执行器自己判断的部分。
+
+| 步骤 | 做法 |
+|---|---|
+| `fault link`、`unplug`、`plug` | 先看那台在不在运行（不在 → `target_exited`）。`台子.link(网络, 设条件／撤掉／拔线／插回)`；读回成功即 `pass`，读回的各行记进这一步的 `fault.readback` |
+| `fault disk_error` | 同上看运行；`台子.disk_error(盘号, 开／关)`；读回成功即 `pass` |
+| `fault memory` | 同上看运行。目标：`mb`，`clear` 时是定义的 `memory_mb`。先 `台子.balloon(Some(目标))`，然后每秒读一次实际大小，直到到位（`mb` 时不超过 `mb+16`，`clear` 时不少于 `memory_mb−16`）——`pass`，记下实际大小；时限（默认 120 秒）到了还没到位 → `inconclusive`／`fault_not_applied`，并且（不是 `clear` 时）**立即**把气球放回 `memory_mb`、只发出不等，`fault.released` 记下放回的时刻与放回之前、之后各读一次的实际大小（N7.3）。读的时候那台退出了 → `target_exited`；被取消 → `cancelled` |
+| `fault clock` | `台子.clock(拨到 to／加 by_s)`，成功即 `pass`，记下新的偏移。静态检查保证这时那台停着或还没建：还没建的，台子记下这次拨动，等这次执行里第一次 `boot` 新建它时一起算进启动说明的偏移（`Placement::clock`，`ClockChange::applied_to`） |
+| `assert port` | `一组台子.probe(网络, 地址, 端口, 时限默认 10 秒)`：`expect: open`（默认）时连上是 `pass`，其余三种是 `fail`；`expect: closed` 反过来。`unreachable`（目标在网段上没有应答）与 `refused`、`timeout` 一样算“没连上”：网段上没有那台机器，对“它的端口开着吗”的回答就是没有。探针自己出错 → 换算成 `tool_error`。结果的 `probe` 记网络、地址、端口、结果与用时 |
+
+断电（`power_cut`）照 §2.3，只是作用在点名的那一台上；别的被测机与网络照常。
+
+### 10.4 自测（`check.run`）的 `check/v2`
+
+在 §3.1 的流程上：
+
+1. 读检验定义与它的每一份被测机定义；`CheckDefinition::problems_with(各台的定义)`（M3-1：N9、N10 的全部静态规则）不为空 → `INVALID_ARGUMENT`。
+2. 引用的文件：各台的主盘、`disks` 里的现成镜像、私钥，加上每个 `copy` 的 `src`，照 §3.3 问一遍。
+3. **工位里已有的东西**（N9“自测的留下的东西”）：
+   - 定义里的每一台被测机，若工位里有同名的、而它不是自测留下的（`made_by: agent`，或被动过）→ `BUSY`，`next` 指向 `target down --name <名>`。
+   - 定义里的每个网络，若工位里有同名的、而它记为 `agent`，或者接着它的被测机里有不是自测留下的 → `BUSY`，`next` 指向 `net rm`。
+   - 自测留下的被测机与网络，不论名字在不在这份定义里，开始之后整个换掉（第一次执行的 `begin_run` 删掉它们）：“下一次自测把记为 check 的整个换掉”。agent 的不动。
+4. 一台工位同一时间一次自测（同 §3.1 第 6 步）。
+5. 起任务。任务里的一组台子是 `WorkspaceRig`：`bench(名字)` 是那台被测机的 `SiteBench`（§3.2，经 `with_target(工位, 名字)`）；`begin_run` 先 `target down` 这份定义的每一台与第 3 步说的那些留下的被测机，再删掉第 3 步说的那些网络（`net down` 加删登记），然后照定义建网络（登记记 `made_by: check`，编号取空闲的，`net up`），失败就是这次执行的 `tool_error`；`probe` 是 M3-3b 的 `probe_in`。起被测机时的 `Placement` 照 `target.up`：内存之和算上工位里 agent 正在运行的被测机，放不下 → `boot` 那一步按换算表得到 `tool_error`（`BUDGET_EXCEEDED`），消息写明。
+6. 自测结束后，各台被测机与网络留在最后的样子（同 §1.3），可以接着用 `target.* --name`、`net list` 去看。
+
+`check/v1` 的自测完全照 §3 原样，不受这一节影响（它的被测机是 `main`，没有网络）。
+
+### 10.5 怎样测
+
+- `check/fake.rs` 的 `FakeBench` 多了这五个方法的替身（拔线与条件、写错误的盘、气球每读一次挪多少——挪 0 就是“被测系统没有驱动”、拨表），`FakeRig` 装几台 `FakeBench`，探针的回答可以逐个摆。
+- `check/v2_tests.rs`：每一步作用在点名的那台上并记下 `target`；一台退出之后全部停下；链路三种与撤掉、在没运行的那台上是 `target_exited`；写错误开关；气球按时到位、不到位时 `fault_not_applied`、放回并记下前后大小、之后的步骤照常执行；拨表在第一次启动之前与断电之后；端口断言四种结果对两种期望；`begin_run` 失败；`paused` 算作在运行；重复与合计。`check/v1` 原有的全部测试（含 `cells.rs` 逐格的那些）不改、照样通过。
+- 自测台子的部分在 M3-3b 之后加：经套接字、替身驱动的 `check.run` 两台被测机加一个网络，覆盖第 3 步的每一种 `BUSY` 与“整个换掉”。

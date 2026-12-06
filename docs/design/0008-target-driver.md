@@ -471,7 +471,7 @@ M3 契约（`docs/plan/M3-contract.md`，已冻结）在这一层上要四样东
 ### 8.1 多台被测机
 
 - **状态目录一台一个。** `--state-dir` 照旧由宿主给：名叫 `main` 的被测机仍是 `/var/tmp/sysemble-target`（与 M2 相同，升级之前停着的那一台接着能用），别的是 `/var/tmp/sysemble-target-<名字>`。锁文件照旧在各自目录的旁边。D-M2-10（“一台虚拟机里同时只有一台”）由 M3 契约 N4 取代。
-- **SSH 的转发端口一台一个。** 启动说明多一项 `ssh_host_port`，由宿主分配：`main` 是 2222，别的从 2223 起取最小的、这台虚拟机里没有别的被测机用着的端口（宿主记在每台的记录里，停着的也算占着）；上限 2229（8 台）。驱动照它写 `hostfwd`，`status` 的 `ssh_port` 报它。
+- **编号与 SSH 的转发端口一台一个。** 宿主给每台新建的被测机一个编号 `<m>`：1 到 8 里最小的、这台工位里没有别的被测机占着的（宿主记在每台的记录里，停着的也算占着；M2 留下、搬到 `main/` 的那一台记录里没有编号，算 1）。启动说明多一项 `ssh_host_port`，是 2221 加编号（编号 1 是 2222，与 M2 相同）；上限 2229（8 台）。驱动照它写 `hostfwd`，`status` 的 `ssh_port` 报它。（修订：审阅通过的稿子写的是“`main` 恒为 1、别的从 2 起”——那样工位里八台都不叫 `main` 时第八台没有编号可取，而 `check/v2` 的被测机名字随意；M3-3 实现时改成上面的样子。驱动不受影响：它只核对端口在 2222–2229、名字合规。）
 - 其余子命令不变：它们都只认 `--state-dir` 与 `--instance`，本来就不知道别的被测机。
 
 ### 8.2 启动说明 `version: 2`
@@ -519,7 +519,7 @@ M3 契约（`docs/plan/M3-contract.md`，已冻结）在这一层上要四样东
 
 工具在虚拟机里以 root 运行（§5.1），网桥、tap、`ifb`、网络命名空间都由驱动直接建，不需要另外提权；模拟器照旧由看护进程起，同样是 root（M2 起就是这样）。用到的程序只有 `ip` 与 `tc`（M3-0：在 `/usr/bin/ip`、`/usr/sbin/tc`；驱动按名字在 `PATH` 加 `/usr/sbin:/sbin` 里找，测试用 `SYSEMBLE_TARGET_IP`、`SYSEMBLE_TARGET_TC` 换成别的程序），内核模块用 `modprobe` 按名字加载（`bridge`、`tun`、`sch_netem`、`ifb`、`veth`）。
 
-**名字。** 宿主起，只含工具生成的字符，长度合 Linux 接口名的 15 字节上限：网桥 `sxb-<n>`、探针那对虚拟网卡 `sxp-<n>`（网桥一侧）与 `sxq-<n>`（命名空间里）、探针命名空间 `sxns-<n>`，`<n>` 是这个网络在这台虚拟机里的编号（宿主分配，1 到 4）；tap `sxt-<m>-<i>`，`<m>` 是被测机的编号（1 到 8，宿主分配，`main` 恒为 1），`<i>` 是网卡的序号；`ifb` `sxf-<m>-<i>`。定义里的网络名与被测机名不进任何接口名。
+**名字。** 宿主起，只含工具生成的字符，长度合 Linux 接口名的 15 字节上限：网桥 `sxb-<n>`、探针那对虚拟网卡 `sxp-<n>`（网桥一侧）与 `sxq-<n>`（命名空间里）、探针命名空间 `sxns-<n>`，`<n>` 是这个网络在这台虚拟机里的编号（宿主分配，1 到 4）；tap `sxt-<m>-<i>`，`<m>` 是被测机的编号（1 到 8，宿主分配，§8.1），`<i>` 是网卡的序号；`ifb` `sxf-<m>-<i>`。定义里的网络名与被测机名不进任何接口名。
 
 **新子命令 `sysemble-guest net`**（与 `target` 并列，同样的输出约定 §4.1；状态在 `/var/tmp/sysemble-net/<n>.json`，写法同 `state.json`）：
 
@@ -530,7 +530,7 @@ net probe --id <n> --address <IPv4> --port <端口> --timeout-ms <毫秒>
 ```
 
 - `net up`：**让这台虚拟机里的实际设备与请求一致**，以实际设备为准，状态文件只用来记子网以便比对（工位重启之后状态文件还在、设备已经没了——`/var/tmp` 不随重启清空——所以不能只看文件）。逐样检查、缺什么建什么：网桥（不配 IPv4，`disable_ipv6=1`）、探针命名空间与那对虚拟网卡（网桥一侧 `disable_ipv6=1`、接到网桥；命名空间里的一端配子网次高的地址、`disable_ipv6=1`；命名空间里的 `lo` 起来）。**工位接入照请求来**：带 `--attach` 时网桥上要有子网最高的那个地址，没有就配上；不带时网桥上不能有它，有就去掉（N5 的工位接入；只在自测，宿主在检验机里从不带它；宿主每次都按登记带同样的选项，所以这一条平时什么也不改）。设备在而子网与请求不同 → `invalid`。`net.ipv4.ip_forward` 不碰（M3-0：工位与检验机里是 0），但**每次** `net up` 都读它（宿主在起每一台接着网络的被测机之前都调用 `net up`），不是 0 就 `invalid`，消息写明——网桥一侧要是能被转发出去，“不出网”就不成立。输出 `{"bridge":"sxb-1","probe":"10.80.0.253","workspace":"10.80.0.254"|null,"created":["bridge","probe"]}`，`created` 列出这一次建了的，取 `bridge`、`probe`、`workspace` 三样（`workspace` 指这一次配上了工位地址；去掉工位地址不列；全有就是空的）。
-- `net down`：拆掉上面建的全部；不在也成功。网桥上还接着 tap（有被测机在用）→ `running`。
+- `net down`：拆掉上面建的全部；不在也成功。网桥上还接着 tap（有被测机在用）→ `running`。输出 `{"id":n,"removed":true}`（实现时补上的形状）。
 - `net probe`：在探针命名空间里发起一次 TCP 连接。做法：驱动以 `ip netns exec sxns-<n> <自己> net probe-connect --address <IPv4> --port <端口> --timeout-ms <毫秒>` 运行一个子进程，由它连、由它报（输出与 `net probe` 相同）；父进程核对它的输出合规之后原样转交。`probe-connect` 是内部用的，宿主从不直接调用它。输出 `{"outcome":"open"|"refused"|"timeout"|"unreachable","elapsed_ms":…}`。`open` 之后立即关掉连接，不收发任何数据。命名空间不在 → `not_found`。
 - 工位重启之后这些都没了（S20）；宿主在起一台接着网络的被测机之前先 `net up`（N5“重建”）。
 
@@ -555,11 +555,17 @@ target clock      --state-dir D --instance I --offset-ms <N>
 
 ### 8.6 宿主一侧（M3-3）
 
-- `targets/<工位名>/` 变成 `targets/<工位名>/<被测机名>/`；升级时原有的那一份搬到 `…/main/`（运行时启动时做一次，搬不成就照“记录读不了”处理：删掉，被测机对外不存在——与 §5.4“宿主有记录、驱动说没有”同一个下场）。每台的 `target.json` 多记：名字、编号 `<m>`、`ssh_host_port`、`made_by`（N9）、各网卡的网络与 tap、时钟的偏移、最后一次设定的链路条件与气球请求（连同启动次数，见下）。
+- `targets/<工位名>/` 变成 `targets/<工位名>/<被测机名>/`；升级时原有的那一份搬到 `…/main/`（第一次用到这台工位的被测机或网络时做——每个 `target.*`、`net.*` 调用都先做这一步，已经搬过就什么也不动；先把各项挪进一个隐藏的目录、再把它改名为 `main`，中途停下的下一次接着做完。搬不成就照“记录读不了”处理：删掉，被测机对外不存在——与 §5.4“宿主有记录、驱动说没有”同一个下场）。每台的 `target.json` 多记：名字、编号 `<m>`、`ssh_host_port`、`made_by`（N9）、各网卡的网络与 tap、时钟的偏移、最后一次设定的链路条件与气球请求（连同启动次数，见下）。
 - 网络的登记在 `targets/<工位名>/networks.json`：名字、子网、编号 `<n>`、是否接入工位、`made_by`。`net.create` 写它并调用 `net up`；`target.up` 起接着网络的被测机之前，对每个它要的网络调用一次 `net up`（工位重启后重建，§8.4）。
 - §5.4 的表按“一台被测机”逐台适用；“工位停机、恢复、重置、删除、归档时删掉 `targets/<工位名>/`”同样逐台适用，`networks.json` 一起删（工位里的网桥随工位停掉已经没了）。
 - **名字到序号**：宿主的方法按网络名（`target.link --net lan`）、驱动的子命令按网卡序号（`--nic <i>`，定义里 `networks` 的第 i 项，从 1 起）；宿主照这台被测机的定义换算，定义里没有这个网络 → `SYSEMBLE_INVALID_ARGUMENT`（N8），不问驱动。盘号两边相同（0 是主盘，k 是 `disks` 的第 k 块）。
 - **驱动的回答到结果**（§5.6 的补充）：`target.status` 的 `paused_reason` 取驱动 `status` 的同名项；`interfaces` 由宿主拼——网络名与 MAC 取自定义（MAC 用 `mac_on` 算），`unplugged` 取驱动 `links` 的同名项，`conditions` 是宿主记下的最后一次设定（驱动只报“有没有条件”与 `tc` 的原文，宿主不从原文反推数值）；`disk_errors` 取驱动的同名项；`balloon` 的 `actual_mb` 取驱动的 `balloon_mb`、`target_mb` 是宿主记下的最后一次请求，没请求过时整项 `balloon` 是 `null`；`clock_offset_ms` 取宿主的记录。宿主记下的链路条件与气球请求写进这台的 `target.json`，连同它们属于的启动次数（宿主重启而被测机还在跑时照读回来，不会丢）；它们只属于那一次启动：宿主看到启动次数变了（`boot` 加 1）或被测机停了，就把它们清掉，与驱动那边 tap 与 `links.json` 的消失对齐。`ssh_host_port` 不对外报告：它只是宿主自己连进去用的（驱动 `status` 照 M2 在 `ssh_port` 里给出），`target.status` 不加这一项。
+- **M3-3 实现时定下的几处**（契约没有逐字写到的，按已有的规矩补上）：
+  - 第九台被测机、第五个网络：`SYSEMBLE_BUDGET_EXCEEDED`（同 M1 契约 K14 里“地址用尽报 `SYSEMBLE_BUDGET_EXCEEDED`”：数量用尽是资源问题），`next` 指向删掉一台或一个。
+  - 起一台被测机之前查的东西按这个顺序报第一个：定义写得不对（`INVALID_ARGUMENT`）→ 单台内存超过工位（`INVALID_ARGUMENT`，M2 L4）→ 名字已被占用（`BUSY`）→ 加上正在运行的各台放不下（`BUDGET_EXCEEDED`）→ 第九台（`BUDGET_EXCEEDED`）→ 定义接的网络在工位里没有（`NOT_FOUND`）→ 同一网络上 MAC 重复（`INVALID_ARGUMENT`）→ `net up` 不成（`invalid` → `INVALID_ARGUMENT`）。“正在运行”逐台问驱动；问不到的那台按在运行算（宁可少起一台，不让内存超出）。
+  - `target.down --name X` 而 X 没有记录：照 M2 L5 的做法先清掉驱动那边 X 的状态目录（起来时记录没写成会留下一台在跑的），再按 N8 回答 `NOT_FOUND`。不给 `--name`、工位里一台都没有：照 M2 L5 成功、`was` 为 `null`（清的是 `main` 的状态目录）。
+  - 网络的“谁建的”改记为 `agent`（N5）在 agent 的 `target.up` 成功之后写；写不成不影响这次 `up` 的结果。所以 `check.run` 换掉记为 `check` 的网络之前，还要看有没有不是自测建的被测机接着它（有就当作动过，`SYSEMBLE_BUSY`），不只看这一项记录。
+  - 屏幕读数的记忆（`target.ui`、`target.wait` 用的那一份）按“工位/被测机”分开记。
 - §5.5 的换算表加：`link`、`disk-error`、`balloon` 的 `not_running` → `SYSEMBLE_TARGET_EXITED`；`clock` 的 `running` → `SYSEMBLE_BUSY`，`next` 指向 `target down --keep`；`net up` 的 `invalid` → `SYSEMBLE_INVALID_ARGUMENT`；`net down` 的 `running` → `SYSEMBLE_BUSY`，列出接着的被测机（契约 N8 的失败表）。
 - 判定时（检验机里）宿主同样用这些子命令，只是网络不带 `--attach`、被测机的名字取自检验定义的 `targets`。
 
