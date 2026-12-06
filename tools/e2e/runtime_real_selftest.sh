@@ -285,5 +285,22 @@ done
 [ -z "$missing" ] && pass "M2 segment: R100 to R124 each have their function and are run once" || fail "M2 segment:$missing"
 if grep -nE 'compact|not in this' "$seg" >/dev/null; then fail "M2 segment has a shortened path"; else pass "M2 segment has no shortened path"; fi
 
+# 18. The M3 segment: it parses, and each check has its function and is run once.
+seg3="$ROOT/tools/e2e/lib/m3_segment.sh"
+parsed=1
+for sh in /bin/bash bash; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  "$sh" -n "$seg3" 2>/dev/null || parsed=0
+done
+sh -n "$ROOT/tools/e2e/fixtures/m3/isolation.sh" 2>/dev/null || parsed=0
+[ "$parsed" -eq 1 ] && pass "M3 segment and its probe script parse" || fail "M3 segment or its probe script does not parse"
+missing=""
+for n in 200 $(seq 201 211) $(seq 220 224); do
+  grep -q "^r$n() {" "$seg3" || missing="$missing r$n()"
+  [ "$n" -eq 200 ] && continue
+  [ "$(grep -c "m3_check R$n \"[^\"]*\" r$n\$" "$seg3")" = "1" ] || missing="$missing R$n-not-listed-once"
+done
+[ -z "$missing" ] && pass "M3 segment: R200 to R211 and R220 to R224 each have their function and are run once" || fail "M3 segment:$missing"
+
 printf '\nSUMMARY %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Real-VM end-to-end checks for the M1 runtime (K1-K14) and, after them, the
-# M2 segment (R100-R124, tools/e2e/lib/m2_segment.sh).
+# M2 segment (R100-R124, tools/e2e/lib/m2_segment.sh) and the M3 segment
+# (R200-R224, tools/e2e/lib/m3_segment.sh).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -9,6 +10,7 @@
 # Usage:
 #   bash tools/e2e/runtime_real.sh [--keep] [--image-dir <dir>] [--only R05,R12]
 #                                  [--long] [--no-m2] [--m2-only]
+#                                  [--no-m3] [--m3-only]
 #
 # Host prerequisites: Apple Silicon macOS, the built helper, the base image,
 # target/debug/sysemble and target/debug/sysemble-testhost. The script
@@ -25,6 +27,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/assertions.sh"
 # shellcheck source=tools/e2e/lib/m2_segment.sh
 . "$ROOT/tools/e2e/lib/m2_segment.sh"
+# shellcheck source=tools/e2e/lib/m3_segment.sh
+. "$ROOT/tools/e2e/lib/m3_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -34,6 +38,8 @@ ONLY=""
 ONLY_SET=0
 NO_M2=0
 M2_ONLY=0
+NO_M3=0
+M3_ONLY=0
 TRUST=1
 HOST_PID=""
 CLI_SEQ=0
@@ -62,10 +68,14 @@ Usage: bash tools/e2e/runtime_real.sh [options]
   --tmp <dir>         use this empty directory instead of mktemp
   --image-dir <dir>   image directory (default: engine/vm/image/build)
   --only LIST         comma-separated check ids to run (e.g. R05,R12)
-  --long              run the 20-minute job (default: 90-second job) and the
+  --long              run the 20-minute job (default: 90-second job), the
                       long M2 checks (empty disk, 20 power cuts, 3 repeats)
+                      and the long M3 checks (scenario, matrix, bisection,
+                      history)
   --no-m2             skip the M2 segment (R100-R124)
   --m2-only           run only the M2 segment
+  --no-m3             skip the M3 segment (R200-R224)
+  --m3-only           run only the M3 segment
   --project           clone, build and test a small real C project (needs network)
   -h, --help          show this help
 
@@ -83,6 +93,9 @@ check() { # id description function
   ID=$1
   if [ "$M2_ONLY" -eq 1 ]; then
     case "$1" in R1[0-9][0-9]) ;; *) return 0 ;; esac
+  fi
+  if [ "$M3_ONLY" -eq 1 ]; then
+    case "$1" in R2[0-9][0-9]) ;; *) return 0 ;; esac
   fi
   if [ "$ONLY_SET" -eq 1 ]; then
     case ",$ONLY," in
@@ -117,6 +130,8 @@ while [ "$#" -gt 0 ]; do
     --long) LONG=1; shift ;;
     --no-m2) NO_M2=1; shift ;;
     --m2-only) M2_ONLY=1; shift ;;
+    --no-m3) NO_M3=1; shift ;;
+    --m3-only) M3_ONLY=1; shift ;;
     --project) PROJECT=1; shift ;;
     --image-dir)
       [ "$#" -ge 2 ] || die "--image-dir needs a value"
@@ -2602,7 +2617,8 @@ check R39 "network off" r39
 check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
-if [ "$NO_M2" -eq 0 ]; then m2_segment_run; fi
+if [ "$NO_M2" -eq 0 ] && [ "$M3_ONLY" -eq 0 ]; then m2_segment_run; fi
+if [ "$NO_M3" -eq 0 ] && [ "$M2_ONLY" -eq 0 ]; then m3_segment_run; fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ -n "$FAILED_IDS" ] && printf 'FAILED:%s\n' "$FAILED_IDS"
