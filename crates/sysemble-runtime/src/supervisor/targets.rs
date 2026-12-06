@@ -12,20 +12,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sysemble_api::{
-    is_env_name, About, AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink,
+    is_env_name, About, AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, LinkAction,
     TargetCheckpointResult, TargetCopyParams, TargetCopyResult, TargetDiffParams, TargetDiffResult,
-    TargetDownParams, TargetDownResult, TargetExecParams, TargetExecResult, TargetFrameParams,
-    TargetFrameResult, TargetInputParams, TargetInputResult, TargetQueryParams,
-    TargetRestoreParams, TargetRestoreResult, TargetSerialParams, TargetSerialResult,
-    TargetStatusResult, TargetUiResult, TargetUpParams, TargetUpResult, TargetWaitParams,
-    TargetWaitResult, DEFAULT_TARGET_NAME,
+    TargetDownParams, TargetDownResult, TargetExecParams, TargetExecResult, TargetFaultParams,
+    TargetFaultResult, TargetFrameParams, TargetFrameResult, TargetInputParams, TargetInputResult,
+    TargetLinkParams, TargetLinkResult, TargetListParams, TargetListResult, TargetQueryParams,
+    TargetRestoreParams, TargetRestoreResult, TargetSerialParams, TargetSerialResult, TargetState,
+    TargetStatusResult, TargetSummary, TargetUiResult, TargetUpParams, TargetUpResult,
+    TargetWaitParams, TargetWaitResult, BALLOON_DEFAULT_TIMEOUT_S, BALLOON_TOLERANCE_MB,
+    DEFAULT_TARGET_NAME, MAX_TIMEOUT_S,
 };
 
 use super::{checkpoint, Supervisor};
 use crate::exec::{CapturedOutput, ExecError, ExecRequest, Executor, WorkspaceAccess};
 use crate::nodes::repo::{open_root, read_small};
 use crate::server::event::EventSink;
-use crate::target::change::{ClockChange, Probe};
+use crate::target::change::{ClockChange, LinkChange, Probe};
 use crate::target::exchange::Exchange;
 use crate::target::guest::{GuestDriver, ToolRunner, EXCHANGE_NAME, GUEST_EXCHANGE_DIR, STATE_DIR};
 use crate::target::launch::in_workspace;
@@ -226,7 +228,7 @@ fn claim_within(
 }
 
 /// Marks a workspace as having a `target.*` call in progress.
-struct TargetCall<'a> {
+pub(super) struct TargetCall<'a> {
     supervisor: &'a Supervisor,
     name: String,
 }
@@ -530,7 +532,7 @@ impl Supervisor {
         }
     }
 
-    fn begin_target_call(&self, name: &str) -> Result<TargetCall<'_>, ApiError> {
+    pub(super) fn begin_target_call(&self, name: &str) -> Result<TargetCall<'_>, ApiError> {
         if claim_within(&self.target_calls, name, TARGET_CALL_WAIT) {
             Ok(TargetCall {
                 supervisor: self,
@@ -806,6 +808,223 @@ impl Supervisor {
         };
         self.adopt_networks(&roster, &target.store);
         Ok(result)
+    }
+
+    /// `target.list` (contract N8): every target in the workspace, with
+    /// the state the driver reports while the workspace is ready. A stopped
+    /// workspace answers from its records.
+    pub fn target_list(
+        &self,
+        params: &TargetListParams,
+        session: &str,
+    ) -> Result<TargetListResult, ApiError> {
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
+        let roster = self.roster(&name)?;
+        let records = roster.records().map_err(|error| {
+            ApiError::internal(format!(
+                "the targets of workspace `{name}` cannot be listed: {error}"
+            ))
+        })?;
+        let ready = self.ready_access(&name).ok();
+        let mut targets = Vec::new();
+        for (target, record) in records {
+            // A record that cannot be read is no target (M2's rule): skip
+            // it rather than hide every other target behind one bad file.
+            let Some(record) = record else {
+                continue;
+            };
+            let mut state = record.state;
+            if let Some((_, access)) = &ready {
+                if let Ok(driver) = self.target_driver(&name, &target, access) {
+                    match driver.status(&record.instance) {
+                        Ok(StatusReport::Present(status)) => {
+                            state = if status.paused {
+                                TargetState::Paused
+                            } else if status.running {
+                                TargetState::Running
+                            } else {
+                                TargetState::Stopped
+                            };
+                        }
+                        Ok(StatusReport::Absent) => state = TargetState::Stopped,
+                        Err(_) => {}
+                    }
+                }
+            }
+            targets.push(TargetSummary {
+                name: target,
+                state,
+                memory_mb: record.memory_mb,
+                networks: record.nics.iter().map(|nic| nic.net.clone()).collect(),
+                made_by: match record.made_by {
+                    crate::target::store::MadeBy::Agent => sysemble_api::MadeBy::Agent,
+                    crate::target::store::MadeBy::Check => sysemble_api::MadeBy::Check,
+                },
+            });
+        }
+        targets.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(TargetListResult { targets })
+    }
+
+    /// `target.link` (contract N6, N8).
+    pub fn target_link(
+        &self,
+        params: &TargetLinkParams,
+        session: &str,
+    ) -> Result<TargetLinkResult, ApiError> {
+        let action = params.action().map_err(ApiError::invalid)?;
+        let change = match action {
+            LinkAction::Set => {
+                let conditions = params.conditions();
+                if let Some(problem) = conditions.problems("link").into_iter().next() {
+                    return Err(ApiError::invalid(problem));
+                }
+                LinkChange::Set(conditions)
+            }
+            LinkAction::Clear => LinkChange::Clear,
+            LinkAction::Unplug => LinkChange::Unplug,
+            LinkAction::Plug => LinkChange::Plug,
+        };
+        self.with_target(
+            params.env.as_deref(),
+            params.name.as_deref(),
+            session,
+            "target.link",
+            |target, _| {
+                let changed = target.link_change(&params.net, &change)?;
+                Ok(TargetLinkResult {
+                    interface: changed.interface,
+                })
+            },
+        )
+    }
+
+    /// `target.fault` (contract N7, N8).
+    pub fn target_fault(
+        &self,
+        params: &TargetFaultParams,
+        session: &str,
+    ) -> Result<TargetFaultResult, ApiError> {
+        let timeout = params.timeout.unwrap_or(BALLOON_DEFAULT_TIMEOUT_S);
+        if !(1..=MAX_TIMEOUT_S).contains(&timeout) {
+            return Err(ApiError::invalid(format!(
+                "timeout must be between 1 and {MAX_TIMEOUT_S} seconds"
+            )));
+        }
+        let disk = params.disk_error.is_some();
+        let memory = params.memory_mb.is_some();
+        let clock = params.clock_to.is_some() || params.clock_by_s.is_some();
+        let memory_clear = params.clear && !disk && !memory && !clock;
+        let kinds = usize::from(disk) + usize::from(memory || memory_clear) + usize::from(clock);
+        let combos = "use one of: --disk-error <序号> [--clear]; --memory-mb <MiB> [--timeout <秒>]; --clear [--timeout <秒>] (memory); --clock-to <时间>; --clock-by <秒>";
+        let invalid = || ApiError::invalid(format!("invalid fault combination; {combos}"));
+        if kinds != 1 {
+            return Err(invalid());
+        }
+        if params.clear && memory {
+            return Err(invalid());
+        }
+        if params.timeout.is_some() && (disk || clock) {
+            return Err(invalid());
+        }
+        if params.clock_to.is_some() && params.clock_by_s.is_some() {
+            return Err(invalid());
+        }
+        if params.clear && clock {
+            return Err(invalid());
+        }
+        if memory || memory_clear {
+            let (memory_mb, request) = self.with_target(
+                params.env.as_deref(),
+                params.name.as_deref(),
+                session,
+                "target.fault",
+                |target, _| {
+                    let memory_mb = target
+                        .store
+                        .load()
+                        .map_err(|error| ApiError::internal(error.to_string()))?
+                        .map(|record| record.memory_mb)
+                        .unwrap_or(0);
+                    let request = if memory_clear {
+                        memory_mb
+                    } else {
+                        params.memory_mb.unwrap_or(0)
+                    };
+                    if !(128..=memory_mb).contains(&request) {
+                        return Err(ApiError::invalid(format!(
+                            "{request} MiB is not between 128 and the target's {memory_mb} MiB"
+                        )));
+                    }
+                    target.balloon(Some(request))?;
+                    Ok((memory_mb, request))
+                },
+            )?;
+            let deadline = std::time::Instant::now() + Duration::from_secs(timeout);
+            loop {
+                // Each reading is a short call of its own: the target-call
+                // lock is not held while waiting.
+                let actual = self.with_target(
+                    params.env.as_deref(),
+                    params.name.as_deref(),
+                    session,
+                    "target.fault",
+                    |target, _| target.balloon(None),
+                )?;
+                let reached = if memory_clear {
+                    actual + BALLOON_TOLERANCE_MB >= memory_mb
+                } else {
+                    actual <= request + BALLOON_TOLERANCE_MB
+                };
+                if reached {
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(ApiError::new(
+                        ErrorCode::SysembleTimeout,
+                        format!(
+                            "the balloon did not reach {request} MiB within {timeout}s; it is at {actual} MiB"
+                        ),
+                    ));
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            return self.with_target(
+                params.env.as_deref(),
+                params.name.as_deref(),
+                session,
+                "target.fault",
+                |target, _| {
+                    let status = target.status()?;
+                    Ok(TargetFaultResult {
+                        disk_errors: status.disk_errors,
+                        balloon: status.balloon,
+                        clock_offset_ms: status.clock_offset_ms.unwrap_or(0),
+                    })
+                },
+            );
+        }
+        self.with_target(
+            params.env.as_deref(),
+            params.name.as_deref(),
+            session,
+            "target.fault",
+            |target, _| {
+                if let Some(disk) = params.disk_error {
+                    target.disk_error(disk, !params.clear)?;
+                } else if let Some(to) = &params.clock_to {
+                    target.clock_change(&ClockChange::To(to.clone()))?;
+                } else if let Some(by) = params.clock_by_s {
+                    target.clock_change(&ClockChange::By(by))?;
+                }
+                let status = target.status()?;
+                Ok(TargetFaultResult {
+                    disk_errors: status.disk_errors,
+                    balloon: status.balloon,
+                    clock_offset_ms: status.clock_offset_ms.unwrap_or(0),
+                })
+            },
+        )
     }
 
     pub fn target_status(

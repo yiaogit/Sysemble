@@ -1603,6 +1603,27 @@ impl TargetLinkParams {
     }
 }
 
+impl MethodParams for TargetLinkParams {
+    fn example() -> Value {
+        json!({"env": "dev", "name": "main", "net": "lan", "delay_ms": 100})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        match serde_json::from_value::<TargetLinkParams>(params.clone()) {
+            Ok(parsed) => match parsed.action() {
+                Ok(_) => parsed
+                    .conditions()
+                    .problems("link")
+                    .into_iter()
+                    .map(|problem| format!("/params: {problem}"))
+                    .collect(),
+                Err(problem) => vec![format!("/params: {problem}")],
+            },
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
 /// Result of `target.link`: the interface as it is now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1643,6 +1664,12 @@ pub const BALLOON_DEFAULT_TIMEOUT_S: u64 = 120;
 
 /// How close the balloon must get to count as there, in MiB (N7.3).
 pub const BALLOON_TOLERANCE_MB: u64 = 16;
+
+impl MethodParams for TargetFaultParams {
+    fn example() -> Value {
+        json!({"env": "dev", "name": "main", "disk_error": 0})
+    }
+}
 
 /// Result of `target.fault`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

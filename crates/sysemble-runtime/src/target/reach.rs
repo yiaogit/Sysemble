@@ -403,7 +403,9 @@ impl Target<'_> {
                 "the target of `{name}` is reached over its serial port, which is for logging in only: commands and files need `access.ssh`"
             ))
             .with_next(format!(
-                "its serial port can still be read and typed into: sysemble target serial {name}; sysemble target input {name} --to serial --type <text>"
+                "its serial port can still be read and typed into: sysemble target serial {workspace}{named}; sysemble target input {workspace}{named} --to serial --type <text>",
+                workspace = name,
+                named = self.store.name_option()
             )),
             Outcome::Invalid(message) => ApiError::invalid(message),
             Outcome::TargetExited { message, now } => {
@@ -415,10 +417,14 @@ impl Target<'_> {
                 let next = match now {
                     Now::Stopped => self.exited_next(),
                     Now::Removed => {
-                        format!("start a new one: sysemble target up {name} --file target.yaml")
+                        format!(
+                            "start a new one: sysemble target up {name}{} --file target.yaml",
+                            self.store.name_option()
+                        )
                     }
                     Now::Running => format!(
-                        "a target is running there now; see how far it has booted, then run this again: sysemble target status {name}"
+                        "a target is running there now; see how far it has booted, then run this again: sysemble target status {name}{}",
+                        self.store.name_option()
                     ),
                 };
                 ApiError::new(ErrorCode::SysembleTargetExited, message).with_next(next)
@@ -428,7 +434,9 @@ impl Target<'_> {
                 format!("could not log in to the target of `{name}`: {said}"),
             )
             .with_next(format!(
-                "see how far it has booted: sysemble target status {name}; sysemble target serial {name} --tail 50"
+                "see how far it has booted: sysemble target status {workspace}{named}; sysemble target serial {workspace}{named} --tail 50",
+                workspace = name,
+                named = self.store.name_option()
             )),
             Outcome::Timeout => {
                 let (seconds, after) = match reaching {

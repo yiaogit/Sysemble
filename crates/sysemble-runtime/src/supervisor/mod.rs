@@ -12,6 +12,7 @@ pub use checkpoint::{CheckpointMeta, CheckpointMs, GUEST_TOOL};
 mod keys;
 mod leases;
 mod locks;
+mod nets;
 mod record;
 mod slots;
 mod targets;

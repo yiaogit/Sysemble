@@ -79,6 +79,9 @@ fn select_handler(name: &'static str) -> Handler {
         "env.tree" => handle_env_tree,
         "summary" => handle_summary,
         "target.up" => handle_target_up,
+        "target.list" => handle_target_list,
+        "target.link" => handle_target_link,
+        "target.fault" => handle_target_fault,
         "target.status" => handle_target_status,
         "target.down" => handle_target_down,
         "target.serial" => handle_target_serial,
@@ -96,6 +99,9 @@ fn select_handler(name: &'static str) -> Handler {
         "evidence.get" => handle_evidence_get,
         "evidence.verify" => handle_evidence_verify,
         "target.wait" => handle_target_wait,
+        "net.create" => handle_net_create,
+        "net.rm" => handle_net_rm,
+        "net.list" => handle_net_list,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
         "env.reset" => handle_env_reset,
@@ -254,6 +260,36 @@ fn handle_summary(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
 fn handle_target_up(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetUpParams = context.parse_params()?;
     encode(supervisor(context)?.target_up(&params, &context.client.session)?)
+}
+
+fn handle_target_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetListParams = context.parse_params()?;
+    encode(supervisor(context)?.target_list(&params, &context.client.session)?)
+}
+
+fn handle_target_link(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetLinkParams = context.parse_params()?;
+    encode(supervisor(context)?.target_link(&params, &context.client.session)?)
+}
+
+fn handle_target_fault(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetFaultParams = context.parse_params()?;
+    encode(supervisor(context)?.target_fault(&params, &context.client.session)?)
+}
+
+fn handle_net_create(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::NetCreateParams = context.parse_params()?;
+    encode(supervisor(context)?.net_create(&params, &context.client.session)?)
+}
+
+fn handle_net_rm(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::NetRmParams = context.parse_params()?;
+    encode(supervisor(context)?.net_rm(&params, &context.client.session)?)
+}
+
+fn handle_net_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::NetListParams = context.parse_params()?;
+    encode(supervisor(context)?.net_list(&params, &context.client.session)?)
 }
 
 fn handle_target_status(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {

@@ -413,6 +413,14 @@ fn insert_value(
             values.insert("origin".to_string(), Value::String(origin));
             return Ok(());
         }
+        CliValueKind::String if arg.field == "loss_pct" => {
+            let parsed = value.parse::<f64>().map_err(|_| {
+                CliError::invalid(format!("`{label}` expects a number, got `{value}`"))
+            })?;
+            Value::Number(Number::from_f64(parsed).ok_or_else(|| {
+                CliError::invalid(format!("`{label}` expects a finite number, got `{value}`"))
+            })?)
+        }
         CliValueKind::String | CliValueKind::Path => Value::String(value.to_string()),
     };
     values.insert(arg.field.to_string(), converted);
@@ -467,6 +475,15 @@ pub fn one_of_fields(spec: &MethodSpec) -> &'static [&'static str] {
     match spec.name {
         "target.wait" => &["serial", "text", "stage"],
         "target.input" => &["text", "keys"],
+        "target.link" => &[
+            "delay_ms",
+            "jitter_ms",
+            "loss_pct",
+            "clear",
+            "unplug",
+            "plug",
+        ],
+        "target.fault" => &["disk_error", "memory_mb", "clock_to", "clock_by_s", "clear"],
         _ => &[],
     }
 }
@@ -524,6 +541,12 @@ fn first_group_argument(spec: &MethodSpec) -> Option<&CliArg> {
 fn text_sample(arg: &CliArg) -> &'static str {
     if arg.value_name == Some("保存点") {
         "t1"
+    } else if arg.field == "loss_pct" {
+        "10"
+    } else if arg.field == "subnet" {
+        "10.80.0.0/24"
+    } else if arg.field == "clock_to" {
+        "2030-01-01T00:00:00Z"
     } else {
         "sample"
     }
@@ -537,7 +560,7 @@ fn option_sample(spec: &MethodSpec, arg: &CliArg) -> String {
         CliValueKind::Integer => format!("{option}={}", integer_sample(spec, arg)),
         CliValueKind::Bool => option.to_string(),
         CliValueKind::Strings if arg.field == "keys" => format!("{option}=enter"),
-        _ => format!("{option}=sample"),
+        _ => format!("{option}={}", text_sample(arg)),
     }
 }
 
@@ -943,6 +966,26 @@ mod tests {
             }
         }
         let _ = std::fs::remove_file(script);
+    }
+
+    #[test]
+    fn target_link_loss_is_sent_as_a_decimal_number() {
+        let spec = sysemble_api::find("target.link").unwrap();
+        let params = parse(
+            spec,
+            &["dev", "--name", "main", "--net", "lan", "--loss", "2.5"],
+        )
+        .unwrap();
+        assert_eq!(params["loss_pct"], 2.5);
+    }
+
+    #[test]
+    fn net_create_positionals_parse_in_contract_order() {
+        let spec = sysemble_api::find("net.create").unwrap();
+        let params = parse(spec, &["dev", "lan", "--subnet", "10.80.0.0/24"]).unwrap();
+        assert_eq!(params["env"], "dev");
+        assert_eq!(params["net"], "lan");
+        assert_eq!(params["subnet"], "10.80.0.0/24");
     }
 
     #[test]

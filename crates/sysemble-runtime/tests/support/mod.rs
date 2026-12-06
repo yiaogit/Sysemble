@@ -387,6 +387,7 @@ pub struct ScriptedExecutor {
     pub unit_statuses: Mutex<BTreeMap<String, UnitStatus>>,
     pub unit_results: Mutex<BTreeMap<String, UnitResult>>,
     pub unit_result_sequence: Mutex<VecDeque<Result<Option<UnitResult>, ExecError>>>,
+    pub route_output: Mutex<Option<Vec<u8>>>,
     pub fail_unit_status: std::sync::atomic::AtomicBool,
     pub fail_connect: std::sync::atomic::AtomicBool,
     pub connect_failures_remaining: std::sync::atomic::AtomicUsize,
@@ -413,6 +414,7 @@ impl ScriptedExecutor {
             unit_statuses: Mutex::new(BTreeMap::new()),
             unit_results: Mutex::new(BTreeMap::new()),
             unit_result_sequence: Mutex::new(VecDeque::new()),
+            route_output: Mutex::new(None),
             fail_unit_status: std::sync::atomic::AtomicBool::new(false),
             fail_connect: std::sync::atomic::AtomicBool::new(false),
             connect_failures_remaining: std::sync::atomic::AtomicUsize::new(0),
@@ -474,6 +476,19 @@ impl Executor for ScriptedExecutor {
         access: &WorkspaceAccess,
         request: &ExecRequest,
     ) -> Result<CapturedOutput, ExecError> {
+        if request.argv.first().map(String::as_str) == Some("ip") {
+            if let Some(stdout) = self
+                .route_output
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+            {
+                return Ok(CapturedOutput {
+                    exit_code: 0,
+                    stdout,
+                });
+            }
+        }
         self.capture_requests
             .lock()
             .unwrap_or_else(|p| p.into_inner())

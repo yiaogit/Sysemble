@@ -193,8 +193,9 @@ impl Target<'_> {
     /// What to do about a target that is not running.
     pub(super) fn exited_next(&self) -> String {
         format!(
-            "start it again on the same disk: sysemble target up {name}; or remove it: sysemble target down {name}",
-            name = self.name
+            "start it again on the same disk: sysemble target up {workspace}{named}; or remove it: sysemble target down {workspace}{named}",
+            workspace = self.name,
+            named = self.store.name_option()
         )
     }
 

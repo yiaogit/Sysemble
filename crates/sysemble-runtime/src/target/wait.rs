@@ -369,8 +369,9 @@ impl Target<'_> {
             }
         }
         ApiError::new(ErrorCode::SysembleTimeout, message).with_next(format!(
-            "look at it: sysemble target ui {name}; sysemble target serial {name} --tail 50",
-            name = self.name
+            "look at it: sysemble target ui {workspace}{named}; sysemble target serial {workspace}{named} --tail 50",
+            workspace = self.name,
+            named = self.store.name_option()
         ))
     }
 }

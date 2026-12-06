@@ -79,8 +79,9 @@ impl Target<'_> {
             ),
         )
         .with_next(format!(
-            "stop it and keep its disks: sysemble target down {name} --keep (that is a power cut: what the target has not written to its disk yet is lost, so first run: sysemble target exec {name} -- sync)",
-            name = self.name
+            "stop it and keep its disks: sysemble target down {workspace}{named} --keep (that is a power cut: what the target has not written to its disk yet is lost, so first run: sysemble target exec {workspace}{named} -- sync)",
+            workspace = self.name,
+            named = self.store.name_option()
         ))
     }
 
@@ -212,8 +213,9 @@ impl Target<'_> {
                 ),
             )
             .with_next(format!(
-                "free space inside the workspace, or remove the target with its save points: sysemble target down {}",
-                self.name
+                "free space inside the workspace, or remove the target with its save points: sysemble target down {}{}",
+                self.name,
+                self.store.name_option()
             )),
             DriverErrorKind::Mismatch => {
                 let untouched = match keeping {

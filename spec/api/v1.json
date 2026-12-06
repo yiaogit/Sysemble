@@ -6023,6 +6023,341 @@
       "summary": "等待一个后台任务结束，最多等 timeout_s 秒。",
       "target_param": null
     },
+    "net.create": {
+      "cli": "net create",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "net",
+          "help": "网络名；规则同工位名",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "网"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "subnet",
+          "help": "IPv4 子网，前缀 16 到 29，例如 10.80.0.0/24",
+          "key_value": false,
+          "kind": "string",
+          "option": "--subnet",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "CIDR"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "field": "attach",
+          "help": "让工位自己接入这个网络，拿子网最高的地址",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--attach",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        }
+      ],
+      "description": "网络名守工位名规则，子网为 IPv4 CIDR（前缀 16–29）。带 `--attach` 时工位自己拿子网最高的地址，并且会先检查工位已有路由；写登记后调用驱动建网桥与探针，失败则撤掉登记。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `net.create`.",
+        "properties": {
+          "attach": {
+            "description": "工位自己接上这个网络，拿子网里最高的那个地址。",
+            "type": "boolean"
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "net": {
+            "description": "网络名，规则同工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "subnet": {
+            "description": "IPv4 子网（CIDR），前缀 16 到 29。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "net",
+          "subnet"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `net.create`.",
+        "properties": {
+          "network": {
+            "additionalProperties": false,
+            "description": "One network in a workspace.",
+            "properties": {
+              "made_by": {
+                "description": "Who made a network or a target in a workspace (N5, N9): the agent with `net.create` or `target.up`, or a self-test following a definition.",
+                "enum": [
+                  "agent",
+                  "check"
+                ],
+                "type": "string"
+              },
+              "net": {
+                "type": "string"
+              },
+              "subnet": {
+                "type": "string"
+              },
+              "targets": {
+                "description": "定义接着它的被测机（运行的与停着的），按名字排。",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "workspace_address": {
+                "description": "工位接入时工位的地址；没有接入时是 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "made_by",
+              "net",
+              "subnet",
+              "targets"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "network"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "在一台工位里建一个具名网络。",
+      "target_param": "env"
+    },
+    "net.list": {
+      "cli": "net list",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "名字、子网、工位地址（接入了才有）、谁建的、接着哪些被测机。只读；工位停着、已归档也照常回答。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `net.list`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `net.list`.",
+        "properties": {
+          "networks": {
+            "description": "按网络名排。",
+            "items": {
+              "additionalProperties": false,
+              "description": "One network in a workspace.",
+              "properties": {
+                "made_by": {
+                  "description": "Who made a network or a target in a workspace (N5, N9): the agent with `net.create` or `target.up`, or a self-test following a definition.",
+                  "enum": [
+                    "agent",
+                    "check"
+                  ],
+                  "type": "string"
+                },
+                "net": {
+                  "type": "string"
+                },
+                "subnet": {
+                  "type": "string"
+                },
+                "targets": {
+                  "description": "定义接着它的被测机（运行的与停着的），按名字排。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "workspace_address": {
+                  "description": "工位接入时工位的地址；没有接入时是 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "made_by",
+                "net",
+                "subnet",
+                "targets"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "networks"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出一台工位里的具名网络。",
+      "target_param": "env"
+    },
+    "net.rm": {
+      "cli": "net rm",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "net",
+          "help": "网络名；规则同工位名",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "网"
+        }
+      ],
+      "description": "还有被测机的定义接着它时拒绝并列出；工位 ready 时先拆网桥与 tap，停着时只删登记。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `net.rm`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "net": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "net"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `net.rm`.",
+        "properties": {
+          "torn_down": {
+            "description": "网桥与 tap 是否也拆了（工位在运行时）；工位停着时只删登记，为 `false`。",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "torn_down"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "删掉一台工位里的一个具名网络。",
+      "target_param": "env"
+    },
     "summary": {
       "cli": "summary",
       "cli_args": [],
@@ -6753,6 +7088,247 @@
       "summary": "在被测机里执行一条命令。",
       "target_param": "env"
     },
+    "target.fault": {
+      "cli": "target fault",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "disk_error",
+          "help": "让这块盘的写入失败：0 是主盘，k 是第 k 块空盘；组合见 target fault 总说明",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--disk-error",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "序号"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "memory_mb",
+          "help": "把气球收到这么多 MiB",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--memory-mb",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "MiB"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "clock_to",
+          "help": "下次启动时硬件时钟读到这个 RFC 3339 时间",
+          "key_value": false,
+          "kind": "string",
+          "option": "--clock-to",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "UTC 时间"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "clock_by_s",
+          "help": "在现有偏移上加这么多秒，可以是负的",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--clock-by",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "秒"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "field": "clear",
+          "help": "单独给：放回全部内存；与 --disk-error 同给：撤掉那块盘的写错误",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--clear",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        },
+        {
+          "choices": [],
+          "default": "120",
+          "field": "timeout",
+          "help": "气球到位的时限，1–3600 秒",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--timeout",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "秒"
+        }
+      ],
+      "description": "只接受这六种组合：`--disk-error <序号>`；`--disk-error <序号> --clear`；`--memory-mb <MiB> [--timeout <秒>]`；`--clear [--timeout <秒>]`（放回内存）；`--clock-to <时间>`；`--clock-by <秒>`。其余组合为 `SYSEMBLE_INVALID_ARGUMENT`。磁盘和内存故障要求被测机在运行；拨表只在其停止时可行。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.fault`. Exactly one kind (N7, N8).",
+        "properties": {
+          "clear": {
+            "description": "撤掉 `disk_error` 或 `memory_mb` 那一种（与它同用）。",
+            "type": "boolean"
+          },
+          "clock_by_s": {
+            "description": "拨表：在现有偏移上加这么多秒，可以是负的。",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "clock_to": {
+            "description": "拨表：下次启动时硬件时钟读到这个时间（UTC 的 RFC 3339）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disk_error": {
+            "description": "存储写错误：盘的序号（0 是主盘，k 是 `disks` 的第 k 块）。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory_mb": {
+            "description": "内存压力：气球收到这么多 MiB。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout": {
+            "description": "`memory_mb` 与它的 `clear` 等实际大小到位的时限，秒，默认 120。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.fault`.",
+        "properties": {
+          "balloon": {
+            "additionalProperties": false,
+            "description": "气球：目标与实际大小，MiB；没有动过气球时是 `null`。",
+            "properties": {
+              "actual_mb": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "target_mb": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "actual_mb",
+              "target_mb"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "clock_offset_ms": {
+            "description": "时钟：比真实时间快多少毫秒（下次启动用）。",
+            "format": "int64",
+            "type": "integer"
+          },
+          "disk_errors": {
+            "description": "写错误现在在哪些盘上。",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "clock_offset_ms",
+          "disk_errors"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "对被测机制造存储写错误、内存压力或拨表。",
+      "target_param": "env"
+    },
     "target.frame": {
       "cli": "target frame",
       "cli_args": [
@@ -7152,6 +7728,470 @@
       },
       "streaming": false,
       "summary": "向被测机键入文字或按键。",
+      "target_param": "env"
+    },
+    "target.link": {
+      "cli": "target link",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "net",
+          "help": "被测机接的网络名",
+          "key_value": false,
+          "kind": "string",
+          "option": "--net",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "网"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "delay_ms",
+          "help": "延迟，0–10000 毫秒",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--delay",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "毫秒"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "jitter_ms",
+          "help": "抖动，不得大于延迟",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--jitter",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "毫秒"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "loss_pct",
+          "help": "丢包百分比，0–100，最多一位小数",
+          "key_value": false,
+          "kind": "string",
+          "option": "--loss",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "百分比"
+        },
+        {
+          "choices": [
+            "to",
+            "from",
+            "both"
+          ],
+          "default": null,
+          "field": "direction",
+          "help": "条件作用方向；默认 both",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--direction",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "方向"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "field": "clear",
+          "help": "撤掉这个接口的全部链路条件",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--clear",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "field": "unplug",
+          "help": "拔掉这块网卡的链路",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--unplug",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "field": "plug",
+          "help": "插回这块网卡",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--plug",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
+        }
+      ],
+      "description": "`--delay`、`--jitter`、`--loss` 至少给一个，没给的取 0；`--clear`、`--unplug`、`--plug` 与条件互斥。条件替换该接口原有条件；回执是接口现在的样子。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "What `target.link` does to one interface. Exactly one of setting conditions, `clear`, `unplug` and `plug` (N6, N8).",
+        "properties": {
+          "clear": {
+            "type": "boolean"
+          },
+          "delay_ms": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "description": "Which way a link condition acts, seen from the target (N6, S20).",
+                "oneOf": [
+                  {
+                    "enum": [
+                      "both"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "发往这台被测机。",
+                    "enum": [
+                      "to"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "这台被测机发出。",
+                    "enum": [
+                      "from"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "jitter_ms": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "loss_pct": {
+            "maximum": 100,
+            "minimum": 0,
+            "multipleOf": 0.1,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "net": {
+            "type": "string"
+          },
+          "plug": {
+            "type": "boolean"
+          },
+          "unplug": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "net"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.link`: the interface as it is now.",
+        "properties": {
+          "interface": {
+            "additionalProperties": false,
+            "description": "The state of one interface, as `target.status` and `target.link` report it.",
+            "properties": {
+              "conditions": {
+                "additionalProperties": false,
+                "description": "现在的链路条件；没有时是 `null`。",
+                "properties": {
+                  "delay_ms": {
+                    "format": "uint32",
+                    "maximum": 10000,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "direction": {
+                    "anyOf": [
+                      {
+                        "description": "Which way a link condition acts, seen from the target (N6, S20).",
+                        "oneOf": [
+                          {
+                            "enum": [
+                              "both"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "description": "发往这台被测机。",
+                            "enum": [
+                              "to"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "description": "这台被测机发出。",
+                            "enum": [
+                              "from"
+                            ],
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "jitter_ms": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "loss_pct": {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "multipleOf": 0.1,
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "mac": {
+                "type": "string"
+              },
+              "net": {
+                "type": "string"
+              },
+              "unplugged": {
+                "description": "拔着线（`unplug`）。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "mac",
+              "net",
+              "unplugged"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "interface"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "设置一个具名网卡上的链路条件、拔线或插回。",
+      "target_param": "env"
+    },
+    "target.list": {
+      "cli": "target list",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "每台的名字、状态、内存、接的网络与谁建的。工位 ready 时逐台问驱动；工位停着时用记录里最后看到的状态。只读；用户接管期间照常回答。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.list`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.list`.",
+        "properties": {
+          "targets": {
+            "description": "按名字排。",
+            "items": {
+              "additionalProperties": false,
+              "description": "One target in a workspace, as `target.list` reports it.",
+              "properties": {
+                "made_by": {
+                  "description": "Who made a network or a target in a workspace (N5, N9): the agent with `net.create` or `target.up`, or a self-test following a definition.",
+                  "enum": [
+                    "agent",
+                    "check"
+                  ],
+                  "type": "string"
+                },
+                "memory_mb": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "networks": {
+                  "description": "接着的网络，按定义里的顺序。",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "state": {
+                  "description": "Whether a target is running.",
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "running",
+                        "stopped"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The emulator has stopped the target because the storage under it is full (M3 contract N4, N7.2). Not a fault anyone injects.",
+                      "enum": [
+                        "paused"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "made_by",
+                "memory_mb",
+                "name",
+                "networks",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出一台工位里的全部被测机。",
       "target_param": "env"
     },
     "target.restore": {
