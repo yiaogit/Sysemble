@@ -1,5 +1,5 @@
-//! Targets under test (`target.*`) and the `target/v1` definition (M2
-//! contract L4–L7).
+//! Targets under test (`target.*`) and the `target/v1` and `target/v2`
+//! definitions (M2 contract L4–L7; M3 contract N4–N7).
 //!
 //! These types are the contract in code. The methods are added to the
 //! registry one work package at a time, together with their handlers; until
@@ -19,6 +19,25 @@ use super::MethodParams;
 
 /// `apiVersion` of a target definition.
 pub const TARGET_API_VERSION: &str = "sysemble.dev/target/v1";
+
+/// `apiVersion` of a target definition with named networks and a clock (M3
+/// contract N4).
+pub const TARGET_API_VERSION_V2: &str = "sysemble.dev/target/v2";
+
+/// A target may be on at most this many named networks (N4).
+pub const NICS_MAX: usize = 4;
+
+/// The default name of a target in a workspace, and the name the single
+/// target of a `check/v1` definition has (N4, N9).
+pub const DEFAULT_TARGET_NAME: &str = "main";
+
+/// `clock.start` and `clock: {to}` must fall in this range, as Unix seconds:
+/// 1970-01-01T00:00:00Z to 2099-12-31T23:59:59Z (N4).
+pub const CLOCK_RANGE_S: std::ops::RangeInclusive<i64> = 0..=4_102_444_799;
+
+/// `clock.offset_s` and `clock: {by_s}` are at most this far either way: 100
+/// years of 365.25 days (N4).
+pub const CLOCK_OFFSET_MAX_S: i64 = 3_155_760_000;
 
 /// What a redacted secret is replaced with (L4, L10).
 pub const REDACTED: &str = "<redacted>";
@@ -207,6 +226,138 @@ pub struct TargetDefinition {
     /// 工具进出被测机的唯一办法；不写就没有。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<TargetAccess>,
+    /// `target/v2`：接在哪些具名网络上，按顺序接在管理网卡之后，最多 4 块（N4、N5）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<TargetNic>,
+    /// `target/v2`：硬件时钟的起点（N4、N7.4）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<TargetClock>,
+}
+
+/// One network interface on a named network (N4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetNic {
+    /// 网络名，规则同工位名。
+    pub name: String,
+    /// 不写时由工具按“被测机名/网络名”算出（[`default_mac`]）。单播，六组两位十六进制，冒号分隔。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
+}
+
+/// Where the hardware clock starts (N4, N7.4). Exactly one of the two.
+///
+/// The clock behaves like a battery clock: `start` is what it reads at the
+/// target's first boot; from then on it runs with real time, also while the
+/// target is stopped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetClock {
+    /// 第一次启动时硬件时钟的读数，UTC 的 RFC 3339，1970 到 2099 年。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// 比真实时间快多少秒，可以是负的，绝对值不超过 100 年。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_s: Option<i64>,
+}
+
+/// The MAC address the tool gives a network interface that has none
+/// written: `52:54:00` followed by the first three bytes of
+/// SHA-256(`<target name>/<network name>`) (N4).
+pub fn default_mac(target: &str, network: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{target}/{network}").as_bytes());
+    format!(
+        "52:54:00:{:02x}:{:02x}:{:02x}",
+        digest[0], digest[1], digest[2]
+    )
+}
+
+/// Whether `mac` is six pairs of hexadecimal digits separated by colons and
+/// is a unicast address (lowest bit of the first byte clear).
+pub fn is_unicast_mac(mac: &str) -> bool {
+    let parts: Vec<&str> = mac.split(':').collect();
+    if parts.len() != 6
+        || !parts
+            .iter()
+            .all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return false;
+    }
+    u8::from_str_radix(parts[0], 16).is_ok_and(|first| first & 1 == 0)
+}
+
+/// Parse an RFC 3339 time in UTC (`Z` or `+00:00`, optional fraction) to
+/// Unix seconds. Anything else is `None`.
+pub fn parse_utc_seconds(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 20 {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = text.get(range)?;
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !matches!(bytes[10], b'T' | b't')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let mut rest = &text[19..];
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &fraction[digits..];
+    }
+    if !matches!(rest, "Z" | "z" | "+00:00") {
+        return None;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month[(month - 1) as usize]
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    // Days from 1970-01-01 to the given date (proleptic Gregorian).
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 /// Whether `path` is acceptable as a path under the workspace's `/work`:
@@ -249,16 +400,119 @@ impl TargetDefinition {
         self.access.as_ref().and_then(TargetAccess::channel)
     }
 
+    /// Whether the definition is a `target/v2` one.
+    pub fn is_v2(&self) -> bool {
+        self.api_version == TARGET_API_VERSION_V2
+    }
+
+    /// Whether the main image is a CD (the file name ends in `.iso`, any
+    /// case; contract L4, amendment 4).
+    pub fn main_is_cdrom(&self) -> bool {
+        self.image.to_ascii_lowercase().ends_with(".iso")
+    }
+
+    /// Whether disk `index` can take a write error (N7.2): 0 is the main disk
+    /// when it is not a CD; `k` is the `k`-th entry of `disks` when it is an
+    /// empty disk.
+    pub fn disk_is_writable(&self, index: u32) -> bool {
+        match index {
+            0 => !self.main_is_cdrom(),
+            k => self
+                .disks
+                .get(k as usize - 1)
+                .is_some_and(|disk| disk.size_gb.is_some()),
+        }
+    }
+
+    /// The MAC address of the interface on `network`, for a target called
+    /// `target_name`: the one written, or [`default_mac`].
+    pub fn mac_on(&self, target_name: &str, network: &str) -> Option<String> {
+        self.networks
+            .iter()
+            .find(|nic| nic.name == network)
+            .map(|nic| {
+                nic.mac
+                    .clone()
+                    .unwrap_or_else(|| default_mac(target_name, network))
+            })
+    }
+
     /// Every problem with the definition on its own, each naming its field.
     /// Empty means valid. The memory limit against the hosting machine is a
     /// separate check ([`TargetDefinition::memory_problem`]) because it needs
     /// to know where the target will run.
     pub fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
-        if self.api_version != TARGET_API_VERSION {
+        if self.api_version != TARGET_API_VERSION && self.api_version != TARGET_API_VERSION_V2 {
             // What was found is not repeated: a value in the wrong place
             // can be one that must not be shown (contract L4, passwords).
-            problems.push(format!("apiVersion: expected `{TARGET_API_VERSION}`"));
+            problems.push(format!(
+                "apiVersion: expected `{TARGET_API_VERSION}` or `{TARGET_API_VERSION_V2}`"
+            ));
+        }
+        if self.api_version == TARGET_API_VERSION {
+            if !self.networks.is_empty() {
+                problems.push(format!(
+                    "networks: only a `{TARGET_API_VERSION_V2}` definition may have networks"
+                ));
+            }
+            if self.clock.is_some() {
+                problems.push(format!(
+                    "clock: only a `{TARGET_API_VERSION_V2}` definition may have a clock"
+                ));
+            }
+        }
+        if self.networks.len() > NICS_MAX {
+            problems.push(format!(
+                "networks: {} interfaces; at most {NICS_MAX}",
+                self.networks.len()
+            ));
+        }
+        for (index, nic) in self.networks.iter().enumerate() {
+            if !crate::is_env_name(&nic.name) {
+                problems.push(format!(
+                    "networks[{index}].name: `{}` must match {}",
+                    nic.name,
+                    crate::ENV_NAME_PATTERN
+                ));
+            }
+            if self.networks[..index]
+                .iter()
+                .any(|other| other.name == nic.name)
+            {
+                problems.push(format!(
+                    "networks[{index}].name: `{}` is already on the list",
+                    nic.name
+                ));
+            }
+            if let Some(mac) = &nic.mac {
+                if !is_unicast_mac(mac) {
+                    problems.push(format!(
+                        "networks[{index}].mac: `{mac}` must be six pairs of hexadecimal digits separated by colons, and unicast"
+                    ));
+                }
+            }
+        }
+        if let Some(clock) = &self.clock {
+            match (&clock.start, &clock.offset_s) {
+                (Some(start), None) => match parse_utc_seconds(start) {
+                    Some(seconds) if CLOCK_RANGE_S.contains(&seconds) => {}
+                    Some(_) => problems.push(format!(
+                        "clock.start: `{start}` is outside 1970-01-01 to 2099-12-31"
+                    )),
+                    None => problems.push(format!(
+                        "clock.start: `{start}` is not an RFC 3339 time in UTC (for example 2030-01-01T00:00:00Z)"
+                    )),
+                },
+                (None, Some(offset)) => {
+                    if offset.unsigned_abs() > CLOCK_OFFSET_MAX_S as u64 {
+                        problems.push(format!(
+                            "clock.offset_s: {offset} is more than {CLOCK_OFFSET_MAX_S} seconds (100 years) either way"
+                        ));
+                    }
+                }
+                _ => problems.push("clock: write exactly one of `start` and `offset_s`".to_string()),
+            }
         }
         if !is_work_relative_path(&self.image) {
             problems.push(format!(
@@ -476,6 +730,9 @@ pub enum DisplayMode {
 pub enum TargetState {
     Running,
     Stopped,
+    /// The emulator has stopped the target because the storage under it is
+    /// full (M3 contract N4, N7.2). Not a fault anyone injects.
+    Paused,
 }
 
 /// One frame of the display.
@@ -742,6 +999,29 @@ pub struct TargetStatusResult {
     pub access: Option<AccessChannel>,
     /// 现有的保存点，`t1`、`t2`…
     pub checkpoints: Vec<String>,
+    /// `state` 是 `paused` 时停住的原因（M3 N4、N7.2）：`io_error`——被测机所在的存储满了，模拟器把它停住。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_reason: Option<PausedReason>,
+    /// 具名网卡（M3 N8）：网络、MAC、是否拔着、现在的链路条件。没有具名网卡时是空的。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interfaces: Vec<super::InterfaceStatus>,
+    /// 开着写错误的盘（M3 N7.2）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disk_errors: Vec<u32>,
+    /// 气球的目标与实际大小（M3 N7.3）；没有动过气球时是 `null`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balloon: Option<BalloonStatus>,
+    /// 硬件时钟比真实时间快多少毫秒（M3 N7.4）；没有设过时钟时是 `null`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<i64>,
+}
+
+/// Why a target is paused (M3 contract N4, N7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PausedReason {
+    /// The storage under the target is full; the emulator stopped it.
+    IoError,
 }
 
 // ---------------------------------------------------------------------------
@@ -1180,6 +1460,177 @@ pub struct TargetDiffResult {
     pub job: String,
 }
 
+// ---------------------------------------------------------------------------
+// M3: several targets in a workspace, links and faults (N4, N6, N7, N8)
+//
+// These are registered with their handlers in work package M3-3. The `name`
+// parameter of the existing `target.*` methods is added there as well.
+// ---------------------------------------------------------------------------
+
+/// Parameters of `target.list`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+}
+
+impl MethodParams for TargetListParams {
+    fn example() -> Value {
+        json!({"env": "dev"})
+    }
+}
+
+/// One target in a workspace, as `target.list` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetSummary {
+    pub name: String,
+    pub state: TargetState,
+    pub memory_mb: u64,
+    /// 接着的网络，按定义里的顺序。
+    pub networks: Vec<String>,
+    pub made_by: super::MadeBy,
+}
+
+/// Result of `target.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetListResult {
+    /// 按名字排。
+    pub targets: Vec<TargetSummary>,
+}
+
+/// What `target.link` does to one interface. Exactly one of setting
+/// conditions, `clear`, `unplug` and `plug` (N6, N8).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetLinkParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 被测机名；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub net: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jitter_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_pct: Option<super::LossPercent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<super::LinkDirection>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unplug: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plug: bool,
+}
+
+/// What a `target.link` call asks for, once it is known to be one thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkAction {
+    Set,
+    Clear,
+    Unplug,
+    Plug,
+}
+
+impl TargetLinkParams {
+    /// The conditions as written.
+    pub fn conditions(&self) -> super::LinkConditions {
+        super::LinkConditions {
+            delay_ms: self.delay_ms,
+            jitter_ms: self.jitter_ms,
+            loss_pct: self.loss_pct,
+            direction: self.direction,
+        }
+    }
+
+    /// The one action asked for, or the problem when there is not exactly
+    /// one.
+    pub fn action(&self) -> Result<LinkAction, String> {
+        let wanted = [
+            (!self.conditions().is_empty(), LinkAction::Set),
+            (self.clear, LinkAction::Clear),
+            (self.unplug, LinkAction::Unplug),
+            (self.plug, LinkAction::Plug),
+        ];
+        let mut given = wanted.iter().filter(|(on, _)| *on);
+        match (given.next(), given.next()) {
+            (Some((_, action)), None) => {
+                if *action != LinkAction::Set && self.direction.is_some() {
+                    return Err("`direction` only goes with conditions".to_string());
+                }
+                Ok(*action)
+            }
+            _ => Err("give exactly one of conditions (`delay_ms`, `jitter_ms`, `loss_pct`), `clear`, `unplug` and `plug`".to_string()),
+        }
+    }
+}
+
+/// Result of `target.link`: the interface as it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetLinkResult {
+    pub interface: super::InterfaceStatus,
+}
+
+/// Parameters of `target.fault`. Exactly one kind (N7, N8).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetFaultParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 存储写错误：盘的序号（0 是主盘，k 是 `disks` 的第 k 块）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_error: Option<u32>,
+    /// 内存压力：气球收到这么多 MiB。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u64>,
+    /// 拨表：下次启动时硬件时钟读到这个时间（UTC 的 RFC 3339）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_to: Option<String>,
+    /// 拨表：在现有偏移上加这么多秒，可以是负的。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_by_s: Option<i64>,
+    /// 撤掉 `disk_error` 或 `memory_mb` 那一种（与它同用）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear: bool,
+    /// `memory_mb` 与它的 `clear` 等实际大小到位的时限，秒，默认 120。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+}
+
+/// Default limit for the balloon to reach its target, in seconds (N7.3).
+pub const BALLOON_DEFAULT_TIMEOUT_S: u64 = 120;
+
+/// How close the balloon must get to count as there, in MiB (N7.3).
+pub const BALLOON_TOLERANCE_MB: u64 = 16;
+
+/// Result of `target.fault`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetFaultResult {
+    /// 写错误现在在哪些盘上。
+    pub disk_errors: Vec<u32>,
+    /// 气球：目标与实际大小，MiB；没有动过气球时是 `null`。
+    pub balloon: Option<BalloonStatus>,
+    /// 时钟：比真实时间快多少毫秒（下次启动用）。
+    pub clock_offset_ms: i64,
+}
+
+/// The balloon's target and actual size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BalloonStatus {
+    pub target_mb: u64,
+    pub actual_mb: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1582,6 +2033,11 @@ mod tests {
             last_frame_at: None,
             access: Some(AccessChannel::Serial),
             checkpoints: vec!["t1".to_string()],
+            paused_reason: None,
+            interfaces: Vec::new(),
+            disk_errors: Vec::new(),
+            balloon: None,
+            clock_offset_ms: None,
         };
         let value = serde_json::to_value(&status).unwrap();
         assert_eq!(value["state"], json!("stopped"));

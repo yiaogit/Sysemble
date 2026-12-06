@@ -238,6 +238,11 @@ impl Bench for FakeBench {
             last_frame_at: None,
             access: Some(AccessChannel::Ssh),
             checkpoints: Vec::new(),
+            paused_reason: None,
+            interfaces: Vec::new(),
+            disk_errors: Vec::new(),
+            balloon: None,
+            clock_offset_ms: None,
         }))
     }
 

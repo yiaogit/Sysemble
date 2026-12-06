@@ -80,6 +80,7 @@ fn kind_text(step: &CheckStep) -> String {
                 Some(sysemble_api::AssertKind::Stage) => "assert stage",
                 Some(sysemble_api::AssertKind::Exec) => "assert exec",
                 Some(sysemble_api::AssertKind::FileSha256) => "assert file_sha256",
+                Some(sysemble_api::AssertKind::Port) => "assert port",
                 None => "assert",
             }
             .to_string()
@@ -117,6 +118,9 @@ fn unexecuted(index: u32, step: &CheckStep, reason: Reason, detail: Option<Strin
         frames: Vec::new(),
         serial_range: None,
         exit_code: None,
+        target: None,
+        fault: None,
+        probe: None,
     }
 }
 
@@ -255,6 +259,9 @@ impl Executor<'_> {
                 frames,
                 serial_range,
                 exit_code: done.exit_code,
+                target: None,
+                fault: None,
+                probe: None,
             },
             done.limitation,
         )
@@ -304,6 +311,7 @@ impl Executor<'_> {
             runs,
             evidence: None,
             limitations,
+            cells: Vec::new(),
         }
     }
 }

@@ -182,6 +182,92 @@ pub struct EvidenceManifest {
     pub limitations: Vec<String>,
     /// `null` for the first evidence ever registered.
     pub previous: Option<PreviousEvidence>,
+    /// `check/v2`（N11）：每台被测机。`check/v1` 的证据没有这一项，它的一台在 `inputs` 里。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<TargetRecord>,
+    /// `check/v2`：每个网络。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<NetworkRecord>,
+    /// 矩阵的一格（N10）：哪个任务的第几格、各键的取值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matrix: Option<MatrixLabel>,
+    /// 二分的一步（N13）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bisect: Option<BisectLabel>,
+}
+
+/// One target of a `check/v2` verdict (N11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetRecord {
+    pub name: String,
+    /// 定义原文的 SHA-256。
+    pub definition_sha256: String,
+    pub emulator: EmulatorInfo,
+    /// 模拟器完整的命令行（含 `-rtc base=` 的实际取值）。
+    pub argv: Vec<String>,
+    /// 硬件时钟比真实时间快多少毫秒。
+    pub clock_offset_ms: i64,
+    /// 这台被测机在各网络上的网卡。
+    pub interfaces: Vec<InterfaceRecord>,
+}
+
+/// One interface of a target on a named network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InterfaceRecord {
+    pub net: String,
+    pub mac: String,
+}
+
+/// One network of a `check/v2` verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkRecord {
+    pub name: String,
+    pub subnet: String,
+}
+
+/// Which matrix cell a piece of evidence is (N10, N11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MatrixLabel {
+    pub job: String,
+    pub cell: u32,
+    pub cells: u32,
+    /// 这一格各键的取值，键照矩阵里的写法（`<被测机名>.<字段>`，只有一台时也写全）。
+    pub values: std::collections::BTreeMap<String, super::MatrixValue>,
+}
+
+impl MatrixLabel {
+    /// The label of one cell from its settings.
+    pub fn of(job: &str, cell: u32, cells: u32, settings: &[super::MatrixSetting]) -> Self {
+        MatrixLabel {
+            job: job.to_string(),
+            cell,
+            cells,
+            values: settings
+                .iter()
+                .map(|setting| {
+                    (
+                        format!("{}.{}", setting.target, setting.field),
+                        setting.value.clone(),
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Which bisection step a piece of evidence is (N11, N13). The commit is
+/// what the workspace reported; the tool did not check it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BisectLabel {
+    pub job: String,
+    pub commit: String,
+    /// Always `workspace`.
+    pub commit_source: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +481,10 @@ mod tests {
             runs: Vec::new(),
             limitations: vec!["wait --text was satisfied by recognition".to_string()],
             previous: None,
+            targets: Vec::new(),
+            networks: Vec::new(),
+            matrix: None,
+            bisect: None,
         };
         let value = serde_json::to_value(&manifest).unwrap();
         assert_eq!(value["environment"], json!("simulated"));

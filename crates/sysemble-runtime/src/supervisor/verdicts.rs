@@ -225,13 +225,21 @@ impl Supervisor {
         // The two definitions.
         let check_text = self.read_definition(&record.repo.host, &params.file)?;
         let definition = parse_check(&check_text)?;
-        if !sysemble_api::is_work_relative_path(&definition.target) {
+        // `check/v2` (several targets, networks, a matrix) is run by the
+        // executor of work package M3-4; until then it is refused here.
+        let Some(target_path) = definition.v1_target() else {
+            return Err(ApiError::invalid(if definition.is_v2() {
+                "check/v2 definitions cannot be run by this version yet".to_string()
+            } else {
+                "target: missing".to_string()
+            }));
+        };
+        if !sysemble_api::is_work_relative_path(target_path) {
             return Err(ApiError::invalid(format!(
-                "target: `{}` must be a path under /work (not absolute, no `..`)",
-                definition.target
+                "target: `{target_path}` must be a path under /work (not absolute, no `..`)"
             )));
         }
-        let target_text = self.read_definition(&record.repo.host, &definition.target)?;
+        let target_text = self.read_definition(&record.repo.host, target_path)?;
         let target = parse_definition(&target_text)?;
         let problems = definition.problems(&target);
         if !problems.is_empty() {
@@ -570,6 +578,10 @@ impl Supervisor {
                 runs: result.runs.clone(),
                 limitations,
                 previous,
+                targets: Vec::new(),
+                networks: Vec::new(),
+                matrix: None,
+                bisect: None,
             }
         })?;
         say(&format!("evidence {} registered", seal.id));

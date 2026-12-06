@@ -3314,6 +3314,31 @@
             "additionalProperties": false,
             "description": "`manifest.json`.",
             "properties": {
+              "bisect": {
+                "additionalProperties": false,
+                "description": "二分的一步（N13）。",
+                "properties": {
+                  "commit": {
+                    "type": "string"
+                  },
+                  "commit_source": {
+                    "description": "Always `workspace`.",
+                    "type": "string"
+                  },
+                  "job": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "commit",
+                  "commit_source",
+                  "job"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "created_at": {
                 "description": "RFC 3339 UTC.",
                 "type": "string"
@@ -3451,6 +3476,77 @@
                 },
                 "type": "array"
               },
+              "matrix": {
+                "additionalProperties": false,
+                "description": "矩阵的一格（N10）：哪个任务的第几格、各键的取值。",
+                "properties": {
+                  "cell": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "cells": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "job": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "format": "uint64",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "description": "Read so that a wrong value is reported by name; no field takes one.",
+                          "type": "boolean"
+                        }
+                      ],
+                      "description": "A value in a matrix: a number (`cpus`, `memory_mb`) or a text (`image`, `firmware`)."
+                    },
+                    "description": "这一格各键的取值，键照矩阵里的写法（`<被测机名>.<字段>`，只有一台时也写全）。",
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "cell",
+                  "cells",
+                  "job",
+                  "values"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "networks": {
+                "description": "`check/v2`：每个网络。",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "One network of a `check/v2` verdict.",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "subnet": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "subnet"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "origin": {
                 "additionalProperties": false,
                 "description": "Where the checked image came from, when the verdict is tied to a node (design 0006 §3).",
@@ -3567,6 +3663,13 @@
                           "no_assert"
                         ],
                         "type": "string"
+                      },
+                      {
+                        "description": "A fault could not be brought about, for example the balloon did not take the memory back (M3 contract N7.3, N9: the amendment to L9). Only on a step. Not a reason that stops the run.",
+                        "enum": [
+                          "fault_not_applied"
+                        ],
+                        "type": "string"
                       }
                     ]
                   },
@@ -3640,6 +3743,13 @@
                                 "no_assert"
                               ],
                               "type": "string"
+                            },
+                            {
+                              "description": "A fault could not be brought about, for example the balloon did not take the memory back (M3 contract N7.3, N9: the amendment to L9). Only on a step. Not a reason that stops the run.",
+                              "enum": [
+                                "fault_not_applied"
+                              ],
+                              "type": "string"
                             }
                           ]
                         },
@@ -3671,6 +3781,74 @@
                             "format": "int32",
                             "type": [
                               "integer",
+                              "null"
+                            ]
+                          },
+                          "fault": {
+                            "additionalProperties": false,
+                            "description": "`check/v2` 的故障：实际落下的与读回的（N11）。",
+                            "properties": {
+                              "kind": {
+                                "description": "The kind of a fault, once it is known to be exactly one.",
+                                "enum": [
+                                  "power_cut",
+                                  "link",
+                                  "unplug",
+                                  "plug",
+                                  "disk_error",
+                                  "memory",
+                                  "clock"
+                                ],
+                                "type": "string"
+                              },
+                              "readback": {
+                                "description": "读回来的样子，一行一条：链路条件读回的规则、写错误那一层的节点、气球的实际大小与读到的时刻。",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "released": {
+                                "additionalProperties": false,
+                                "description": "气球判了“没造成”之后的放回（N7.3）；没有放回时是 `null`。",
+                                "properties": {
+                                  "after_mb": {
+                                    "format": "uint64",
+                                    "minimum": 0,
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "description": "发出放回的时刻，RFC 3339 UTC。",
+                                    "type": "string"
+                                  },
+                                  "before_mb": {
+                                    "description": "放回之前、之后各读一次的实际大小，MiB；读不到时是 `null`。",
+                                    "format": "uint64",
+                                    "minimum": 0,
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "at"
+                                ],
+                                "type": [
+                                  "object",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "readback"
+                            ],
+                            "type": [
+                              "object",
                               "null"
                             ]
                           },
@@ -3709,6 +3887,43 @@
                           },
                           "params": {
                             "description": "The step as written. A password never appears here: steps do not carry one."
+                          },
+                          "probe": {
+                            "additionalProperties": false,
+                            "description": "端口断言：从探针连的结果（N11）。",
+                            "properties": {
+                              "address": {
+                                "type": "string"
+                              },
+                              "elapsed_ms": {
+                                "format": "uint64",
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "net": {
+                                "type": "string"
+                              },
+                              "outcome": {
+                                "description": "`open`：连上了；`refused`：被拒绝；`timeout`：时限内没有回音；`error`：探针自己出错。",
+                                "type": "string"
+                              },
+                              "port": {
+                                "format": "uint16",
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "address",
+                              "elapsed_ms",
+                              "net",
+                              "outcome",
+                              "port"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ]
                           },
                           "reason": {
                             "anyOf": [
@@ -3768,6 +3983,13 @@
                                     "description": "The whole definition contains no assertion. Only ever on a run, never on a step.",
                                     "enum": [
                                       "no_assert"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "A fault could not be brought about, for example the balloon did not take the memory back (M3 contract N7.3, N9: the amendment to L9). Only on a step. Not a reason that stops the run.",
+                                    "enum": [
+                                      "fault_not_applied"
                                     ],
                                     "type": "string"
                                   }
@@ -3843,6 +4065,13 @@
                               "null"
                             ]
                           },
+                          "target": {
+                            "description": "`check/v2`：这一步作用在哪台被测机上；`check/v1` 与端口断言没有这一项。",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "verdict": {
                             "description": "The only three results there are (L9).",
                             "enum": [
@@ -3909,6 +4138,98 @@
                   "pass"
                 ],
                 "type": "object"
+              },
+              "targets": {
+                "description": "`check/v2`（N11）：每台被测机。`check/v1` 的证据没有这一项，它的一台在 `inputs` 里。",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "One target of a `check/v2` verdict (N11).",
+                  "properties": {
+                    "argv": {
+                      "description": "模拟器完整的命令行（含 `-rtc base=` 的实际取值）。",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "clock_offset_ms": {
+                      "description": "硬件时钟比真实时间快多少毫秒。",
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "definition_sha256": {
+                      "description": "定义原文的 SHA-256。",
+                      "type": "string"
+                    },
+                    "emulator": {
+                      "additionalProperties": false,
+                      "description": "The emulator a target ran in.",
+                      "properties": {
+                        "accel": {
+                          "description": "How instructions were executed, for example `tcg`.",
+                          "type": "string"
+                        },
+                        "arch": {
+                          "description": "CPU architecture of a target.",
+                          "enum": [
+                            "x86_64",
+                            "aarch64"
+                          ],
+                          "type": "string"
+                        },
+                        "machine": {
+                          "description": "The machine type it was started with.",
+                          "type": "string"
+                        },
+                        "version": {
+                          "description": "The version string the emulator reports.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "accel",
+                        "arch",
+                        "machine",
+                        "version"
+                      ],
+                      "type": "object"
+                    },
+                    "interfaces": {
+                      "description": "这台被测机在各网络上的网卡。",
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "One interface of a target on a named network.",
+                        "properties": {
+                          "mac": {
+                            "type": "string"
+                          },
+                          "net": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "mac",
+                          "net"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "argv",
+                    "clock_offset_ms",
+                    "definition_sha256",
+                    "emulator",
+                    "interfaces",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "verdict": {
                 "description": "The only three results there are (L9).",
@@ -4052,6 +4373,13 @@
                           "description": "The whole definition contains no assertion. Only ever on a run, never on a step.",
                           "enum": [
                             "no_assert"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "A fault could not be brought about, for example the balloon did not take the memory back (M3 contract N7.3, N9: the amendment to L9). Only on a step. Not a reason that stops the run.",
+                          "enum": [
+                            "fault_not_applied"
                           ],
                           "type": "string"
                         }
@@ -5941,15 +6269,31 @@
             "type": "boolean"
           },
           "was": {
-            "description": "调用之前的状态；没有被测机时是 `null`（照样算成功）。",
-            "enum": [
-              "running",
-              "stopped"
+            "anyOf": [
+              {
+                "description": "Whether a target is running.",
+                "oneOf": [
+                  {
+                    "enum": [
+                      "running",
+                      "stopped"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The emulator has stopped the target because the storage under it is full (M3 contract N4, N7.2). Not a fault anyone injects.",
+                    "enum": [
+                      "paused"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
             ],
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "调用之前的状态；没有被测机时是 `null`（照样算成功）。"
           }
         },
         "required": [
@@ -6726,10 +7070,51 @@
               "null"
             ]
           },
+          "balloon": {
+            "additionalProperties": false,
+            "description": "气球的目标与实际大小（M3 N7.3）；没有动过气球时是 `null`。",
+            "properties": {
+              "actual_mb": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "target_mb": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "actual_mb",
+              "target_mb"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "checkpoints": {
             "description": "现有的保存点，`t1`、`t2`…",
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "clock_offset_ms": {
+            "description": "硬件时钟比真实时间快多少毫秒（M3 N7.4）；没有设过时钟时是 `null`。",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "disk_errors": {
+            "description": "开着写错误的盘（M3 N7.2）。",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             },
             "type": "array"
           },
@@ -6766,12 +7151,126 @@
               "null"
             ]
           },
+          "interfaces": {
+            "description": "具名网卡（M3 N8）：网络、MAC、是否拔着、现在的链路条件。没有具名网卡时是空的。",
+            "items": {
+              "additionalProperties": false,
+              "description": "The state of one interface, as `target.status` and `target.link` report it.",
+              "properties": {
+                "conditions": {
+                  "additionalProperties": false,
+                  "description": "现在的链路条件；没有时是 `null`。",
+                  "properties": {
+                    "delay_ms": {
+                      "format": "uint32",
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "direction": {
+                      "anyOf": [
+                        {
+                          "description": "Which way a link condition acts, seen from the target (N6, S20).",
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "both"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "发往这台被测机。",
+                              "enum": [
+                                "to"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "这台被测机发出。",
+                              "enum": [
+                                "from"
+                              ],
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "jitter_ms": {
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "loss_pct": {
+                      "maximum": 100,
+                      "minimum": 0,
+                      "multipleOf": 0.1,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "mac": {
+                  "type": "string"
+                },
+                "net": {
+                  "type": "string"
+                },
+                "unplugged": {
+                  "description": "拔着线（`unplug`）。",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "mac",
+                "net",
+                "unplugged"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "last_frame_at": {
             "description": "最后一帧的时间；还没有帧时是 `null`。",
             "type": [
               "string",
               "null"
             ]
+          },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "description": "Why a target is paused (M3 contract N4, N7.2).",
+                "oneOf": [
+                  {
+                    "description": "The storage under the target is full; the emulator stopped it.",
+                    "enum": [
+                      "io_error"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`state` 是 `paused` 时停住的原因（M3 N4、N7.2）：`io_error`——被测机所在的存储满了，模拟器把它停住。"
           },
           "stages": {
             "description": "这次启动已到的阶段，按阶段的先后；没有观察到的阶段不在里面。每一条的 `at` 是宿主注意到它的时刻， 所以靠后的阶段的时刻可以早于靠前的（先看到了画面上的登录提示，后来才读串口）。",
@@ -6847,11 +7346,22 @@
           },
           "state": {
             "description": "Whether a target is running.",
-            "enum": [
-              "running",
-              "stopped"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "running",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The emulator has stopped the target because the storage under it is full (M3 contract N4, N7.2). Not a fault anyone injects.",
+                "enum": [
+                  "paused"
+                ],
+                "type": "string"
+              }
+            ]
           },
           "stopped_at": {
             "description": "已停止时：停下的时间。",

@@ -484,6 +484,11 @@ impl Target<'_> {
                 .map(|frame| frame.taken_at.clone()),
             access: record.access,
             checkpoints: status.saves,
+            paused_reason: None,
+            interfaces: Vec::new(),
+            disk_errors: Vec::new(),
+            balloon: None,
+            clock_offset_ms: None,
         })
     }
 

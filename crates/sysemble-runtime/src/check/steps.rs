@@ -228,7 +228,14 @@ impl Hands<'_> {
 
     /// `fault`: a power cut — the emulator ends at once and the disks stay.
     fn fault(&self, fault: &FaultStep) -> Done {
-        let cut = &fault.power_cut;
+        // The other kinds are `check/v2`'s, run by the executor of work
+        // package M3-4; a `check/v1` definition cannot carry them.
+        let Some(cut) = fault.power_cut.as_ref() else {
+            return Done::inconclusive(
+                Reason::ToolError,
+                "only a power cut can be run here; the other faults are check/v2's",
+            );
+        };
         let action = if cut.when_serial.is_some() {
             StepAction::FaultWhenSerial
         } else {
@@ -313,6 +320,10 @@ impl Hands<'_> {
             },
             Some(AssertKind::Exec) => self.assert_exec(assert),
             Some(AssertKind::FileSha256) => self.assert_file(assert),
+            Some(AssertKind::Port) => Done::inconclusive(
+                Reason::ToolError,
+                "a port assertion is check/v2's and cannot be run here",
+            ),
             None => Done::inconclusive(
                 Reason::ToolError,
                 "an assertion of not exactly one kind reached the executor",

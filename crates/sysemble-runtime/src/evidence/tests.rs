@@ -126,6 +126,10 @@ fn manifest(
         runs: Vec::new(),
         limitations: Vec::new(),
         previous,
+        targets: Vec::new(),
+        networks: Vec::new(),
+        matrix: None,
+        bisect: None,
     }
 }
 

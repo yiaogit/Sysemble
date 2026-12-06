@@ -1,25 +1,51 @@
-//! Check definitions (`check/v1`), the three-valued verdict, and the two
-//! methods that run a definition: `check.run` (self-test) and `verify.run`
-//! (sealed verdict). M2 contract L8–L11.
+//! Check definitions (`check/v1` and `check/v2`), the three-valued verdict,
+//! and the two methods that run a definition: `check.run` (self-test) and
+//! `verify.run` (sealed verdict). M2 contract L8–L11; M3 contract N9, N10.
 //!
 //! This module holds the vocabulary and the rules that can be stated without
 //! running anything: what a definition may contain, how a method's error
 //! becomes a step's result, and how step results add up. The executor in the
 //! runtime applies them; it does not have rules of its own.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::net::{Ipv4Subnet, LinkConditions, NetworkSpec, MANAGEMENT_SUBNET, NETWORKS_MAX};
 use super::target::{
-    copy_direction, is_key_name, is_target_absolute_path, is_work_relative_path, InputSink, Stage,
-    TargetDefinition, TextSource, MAX_TIMEOUT_S,
+    copy_direction, is_key_name, is_target_absolute_path, is_work_relative_path, parse_utc_seconds,
+    InputSink, Stage, TargetDefinition, TextSource, BALLOON_DEFAULT_TIMEOUT_S, CLOCK_OFFSET_MAX_S,
+    CLOCK_RANGE_S, DEFAULT_TARGET_NAME, MAX_TIMEOUT_S,
 };
 use super::MethodParams;
 use crate::ErrorCode;
 
 /// `apiVersion` of a check definition.
 pub const CHECK_API_VERSION: &str = "sysemble.dev/check/v1";
+
+/// `apiVersion` of a check definition with several targets, networks and a
+/// matrix (M3 contract N9).
+pub const CHECK_API_VERSION_V2: &str = "sysemble.dev/check/v2";
+
+/// At most this many targets in one definition (N1).
+pub const TARGETS_MAX: usize = 8;
+
+/// At most this many cells in a matrix, and at most this many runs (cells
+/// times `repeat`) in all (N10).
+pub const MATRIX_CELLS_MAX: usize = 64;
+pub const MATRIX_RUNS_MAX: usize = 256;
+
+/// Each matrix key takes 1 to this many values (N10).
+pub const MATRIX_VALUES_MAX: usize = 16;
+
+/// Fields a matrix may vary (N10).
+pub const MATRIX_FIELDS: &[&str] = &["image", "firmware", "cpus", "memory_mb"];
+
+/// Default limit of a port assertion, in seconds (N9).
+pub const PORT_DEFAULT_TIMEOUT_S: u64 = 10;
 
 /// A definition may be repeated at most this many times (L9).
 pub const REPEAT_MAX: u32 = 100;
@@ -36,12 +62,19 @@ pub const EXEC_COMMAND_MAX: usize = 65536;
 /// for no stage.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct BootStep {}
+pub struct BootStep {
+    /// `check/v2`：被测机名；只有一台时可以省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
 
 /// `wait`: synchronise on one condition. Not an assertion.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WaitStep {
+    /// `check/v2`：被测机名；只有一台时可以省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,6 +108,9 @@ impl Keys {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InputStep {
+    /// `check/v2`：被测机名；只有一台时可以省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +125,9 @@ pub struct InputStep {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CopyStep {
+    /// `check/v2`：被测机名；只有一台时可以省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,6 +146,9 @@ pub struct CopyStep {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PowerCut {
+    /// `check/v2`：被测机名；只有一台时可以省略。只断这一台（N7.5）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     /// 从这一步开始计时，多少秒后断电，不超过 3600。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_s: Option<u64>,
@@ -121,11 +163,188 @@ pub struct PowerCut {
 /// Default wait for `when_serial`, in seconds (L11).
 pub const POWER_CUT_DEFAULT_TIMEOUT_S: u64 = 300;
 
-/// `fault`: in M2 the only fault is a power cut.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// Conditions on one interface, or `clear` (N6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LinkFault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub net: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jitter_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_pct: Option<super::LossPercent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<super::LinkDirection>,
+    /// 撤掉这个接口上的全部条件；与条件不同用。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear: bool,
+}
+
+impl LinkFault {
+    pub fn conditions(&self) -> LinkConditions {
+        LinkConditions {
+            delay_ms: self.delay_ms,
+            jitter_ms: self.jitter_ms,
+            loss_pct: self.loss_pct,
+            direction: self.direction,
+        }
+    }
+}
+
+/// `unplug` or `plug`: one interface's link (N6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlugFault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub net: String,
+}
+
+/// Writes to one disk fail, or `clear` (N7.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiskErrorFault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// 0 是主盘，k 是 `disks` 的第 k 块；只能是可写的盘。
+    pub disk: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear: bool,
+}
+
+/// The balloon takes memory down to `mb`, or `clear` (N7.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryFault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// 收到这么多 MiB，128 到被测机的 `memory_mb`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear: bool,
+    /// 等实际大小到位，单位秒，默认 120。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+}
+
+impl MemoryFault {
+    pub fn timeout(&self) -> u64 {
+        self.timeout.unwrap_or(BALLOON_DEFAULT_TIMEOUT_S)
+    }
+}
+
+/// Set the hardware clock for the next boot (N7.4). Exactly one of the two.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClockFault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// 下次启动时硬件时钟读到这个时间，UTC 的 RFC 3339。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// 在现有偏移上加这么多秒，可以是负的。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_s: Option<i64>,
+}
+
+/// `fault`: exactly one kind. `check/v1` has only `power_cut` (L11);
+/// `check/v2` adds the rest (N6, N7).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FaultStep {
-    pub power_cut: PowerCut,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_cut: Option<PowerCut>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkFault>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unplug: Option<PlugFault>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plug: Option<PlugFault>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_error: Option<DiskErrorFault>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryFault>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ClockFault>,
+}
+
+/// The kind of a fault, once it is known to be exactly one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaultKind {
+    PowerCut,
+    Link,
+    Unplug,
+    Plug,
+    DiskError,
+    Memory,
+    Clock,
+}
+
+impl FaultStep {
+    /// The kind, when exactly one is written.
+    pub fn kind(&self) -> Option<FaultKind> {
+        let kinds = [
+            (self.power_cut.is_some(), FaultKind::PowerCut),
+            (self.link.is_some(), FaultKind::Link),
+            (self.unplug.is_some(), FaultKind::Unplug),
+            (self.plug.is_some(), FaultKind::Plug),
+            (self.disk_error.is_some(), FaultKind::DiskError),
+            (self.memory.is_some(), FaultKind::Memory),
+            (self.clock.is_some(), FaultKind::Clock),
+        ];
+        let mut present = kinds.iter().filter(|(given, _)| *given);
+        match (present.next(), present.next()) {
+            (Some((_, kind)), None) => Some(*kind),
+            _ => None,
+        }
+    }
+
+    /// The target the fault names, whatever its kind.
+    pub fn target(&self) -> Option<&str> {
+        [
+            self.power_cut.as_ref().and_then(|f| f.target.as_deref()),
+            self.link.as_ref().and_then(|f| f.target.as_deref()),
+            self.unplug.as_ref().and_then(|f| f.target.as_deref()),
+            self.plug.as_ref().and_then(|f| f.target.as_deref()),
+            self.disk_error.as_ref().and_then(|f| f.target.as_deref()),
+            self.memory.as_ref().and_then(|f| f.target.as_deref()),
+            self.clock.as_ref().and_then(|f| f.target.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        .next()
+    }
+}
+
+/// Whether a TCP port is expected to accept a connection (N9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PortExpect {
+    #[default]
+    Open,
+    Closed,
+}
+
+/// `assert: {port: …}`: a TCP connection from the probe on a named network
+/// (N5, N9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PortCheck {
+    pub net: String,
+    /// 被测机在这个网络上的 IPv4 地址。
+    pub address: String,
+    #[schemars(range(min = 1, max = 65535))]
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<PortExpect>,
+    /// 单位秒，默认 10。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
 }
 
 /// The file whose digest `assert: {file_sha256: …}` compares.
@@ -144,6 +363,9 @@ pub struct FileDigest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssertStep {
+    /// `check/v2`：被测机名；只有一台时可以省略。`port` 不属于某一台，不写它。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,6 +376,9 @@ pub struct AssertStep {
     pub exec: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_sha256: Option<FileDigest>,
+    /// `check/v2`：从探针连一个 TCP 端口。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<PortCheck>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect_exit: Option<i32>,
     /// 去掉末尾一个换行后的整体相等。
@@ -176,6 +401,7 @@ pub enum AssertKind {
     Stage,
     Exec,
     FileSha256,
+    Port,
 }
 
 impl AssertStep {
@@ -187,6 +413,7 @@ impl AssertStep {
             (self.stage.is_some(), AssertKind::Stage),
             (self.exec.is_some(), AssertKind::Exec),
             (self.file_sha256.is_some(), AssertKind::FileSha256),
+            (self.port.is_some(), AssertKind::Port),
         ];
         let mut present = kinds.iter().filter(|(given, _)| *given);
         match (present.next(), present.next()) {
@@ -247,19 +474,143 @@ impl CheckStep {
     }
 }
 
-/// A check definition (`check.yaml`).
+impl CheckStep {
+    /// The target the step names (`check/v2`), whatever its kind. `None`
+    /// both when it names none and for `assert: {port: …}`, which belongs to
+    /// a network.
+    pub fn target(&self) -> Option<&str> {
+        match self {
+            CheckStep::Boot(step) => step.target.as_deref(),
+            CheckStep::Wait(step) => step.target.as_deref(),
+            CheckStep::Input(step) => step.target.as_deref(),
+            CheckStep::Copy(step) => step.target.as_deref(),
+            CheckStep::Fault(step) => step.target(),
+            CheckStep::Assert(step) => step.target.as_deref(),
+        }
+    }
+
+    /// Whether the step acts on a target (every step but a port assertion).
+    pub fn acts_on_a_target(&self) -> bool {
+        !matches!(self, CheckStep::Assert(step) if step.port.is_some())
+    }
+}
+
+/// A value in a matrix: a number (`cpus`, `memory_mb`) or a text (`image`,
+/// `firmware`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MatrixValue {
+    Number(u64),
+    Text(String),
+    /// Read so that a wrong value is reported by name; no field takes one.
+    Flag(bool),
+}
+
+impl std::fmt::Display for MatrixValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MatrixValue::Number(number) => write!(f, "{number}"),
+            MatrixValue::Text(text) => write!(f, "{text}"),
+            MatrixValue::Flag(flag) => write!(f, "{flag}"),
+        }
+    }
+}
+
+/// The axes of a matrix, in the order written (N10: cells are numbered in
+/// that order). Written as a map from key to a list of values.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MatrixAxes(pub Vec<(String, Vec<MatrixValue>)>);
+
+impl MatrixAxes {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Serialize for MatrixAxes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (key, values) in &self.0 {
+            map.serialize_entry(key, values)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for MatrixAxes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Axes;
+        impl<'de> serde::de::Visitor<'de> for Axes {
+            type Value = MatrixAxes;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map from `<target>.<field>` to a list of values")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<MatrixAxes, A::Error> {
+                let mut axes = Vec::new();
+                while let Some((key, values)) = map.next_entry::<String, Vec<MatrixValue>>()? {
+                    if axes
+                        .iter()
+                        .any(|(seen, _): &(String, Vec<MatrixValue>)| *seen == key)
+                    {
+                        return Err(serde::de::Error::custom(format!(
+                            "matrix: `{key}` is written twice"
+                        )));
+                    }
+                    axes.push((key, values));
+                }
+                Ok(MatrixAxes(axes))
+            }
+        }
+        deserializer.deserialize_map(Axes)
+    }
+}
+
+impl JsonSchema for MatrixAxes {
+    fn schema_name() -> String {
+        "MatrixAxes".to_string()
+    }
+
+    fn json_schema(gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        <BTreeMap<String, Vec<MatrixValue>>>::json_schema(gen)
+    }
+}
+
+/// One value a matrix cell gives one field of one target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MatrixSetting {
+    pub target: String,
+    pub field: String,
+    pub value: MatrixValue,
+}
+
+/// A check definition (`check.yaml`), `check/v1` or `check/v2`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CheckDefinition {
     #[serde(rename = "apiVersion")]
     pub api_version: String,
-    /// 被测机定义的路径，相对于工位的 `/work`。
-    pub target: String,
+    /// `check/v1`：被测机定义的路径，相对于工位的 `/work`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// `check/v2`：被测机名到它的定义的路径，1 到 8 台。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub targets: BTreeMap<String, String>,
+    /// `check/v2`：具名网络，最多 4 个。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub networks: BTreeMap<String, NetworkSpec>,
     pub steps: Vec<CheckStep>,
     /// 把整份定义从头执行多少次，1 到 100，默认 1。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 100))]
     pub repeat: Option<u32>,
+    /// `check/v2`：矩阵，键是 `<被测机名>.<字段>`（只有一台时可以只写字段），值是取值的列表。
+    #[serde(default, skip_serializing_if = "MatrixAxes::is_empty")]
+    pub matrix: MatrixAxes,
 }
 
 fn timeout_problem(field: &str, timeout: Option<u64>) -> Option<String> {
@@ -271,9 +622,44 @@ fn timeout_problem(field: &str, timeout: Option<u64>) -> Option<String> {
     }
 }
 
+/// Where each target stands, as the steps go by, for the rule on where a
+/// `clock` step may be (N9).
+#[derive(Debug, Clone, Copy, Default)]
+struct Placement {
+    booted: bool,
+    cut_since_boot: bool,
+}
+
 impl CheckDefinition {
     pub fn repeat(&self) -> u32 {
         self.repeat.unwrap_or(1)
+    }
+
+    /// Whether the definition is a `check/v2` one.
+    pub fn is_v2(&self) -> bool {
+        self.api_version == CHECK_API_VERSION_V2
+    }
+
+    /// The path of the one target definition of a `check/v1` definition.
+    pub fn v1_target(&self) -> Option<&str> {
+        if self.is_v2() {
+            None
+        } else {
+            self.target.as_deref()
+        }
+    }
+
+    /// Target names and their definition paths: `check/v2`'s `targets`, or
+    /// the one target of `check/v1` under [`DEFAULT_TARGET_NAME`].
+    pub fn target_paths(&self) -> BTreeMap<String, String> {
+        if self.is_v2() {
+            self.targets.clone()
+        } else {
+            self.target
+                .iter()
+                .map(|path| (DEFAULT_TARGET_NAME.to_string(), path.clone()))
+                .collect()
+        }
     }
 
     /// Whether the definition asserts anything at all. One that does not can
@@ -285,8 +671,8 @@ impl CheckDefinition {
     }
 
     /// Files under `/work` the steps refer to: the `src` of every copy into
-    /// the target. Together with the target definition's own files, these are
-    /// what must exist before anything starts.
+    /// the target. Together with the target definitions' own files, these
+    /// are what must exist before anything starts.
     pub fn referenced_files(&self) -> Vec<&str> {
         self.steps
             .iter()
@@ -297,23 +683,203 @@ impl CheckDefinition {
             .collect()
     }
 
+    /// Images a matrix names, which must exist too (N10).
+    pub fn matrix_images(&self) -> Vec<&str> {
+        self.matrix
+            .0
+            .iter()
+            .filter(|(key, _)| key == "image" || key.ends_with(".image"))
+            .flat_map(|(_, values)| values.iter())
+            .filter_map(|value| match value {
+                MatrixValue::Text(text) => Some(text.as_str()),
+                MatrixValue::Number(_) | MatrixValue::Flag(_) => None,
+            })
+            .collect()
+    }
+
+    /// The matrix's cells in order (N10): each a list of settings. A
+    /// definition without a matrix has one empty cell. Keys that do not name
+    /// a target and field are skipped here; [`CheckDefinition::problems_with`]
+    /// reports them.
+    pub fn matrix_cells(&self) -> Vec<Vec<MatrixSetting>> {
+        let only = (self.target_paths().len() == 1)
+            .then(|| self.target_paths().into_keys().next())
+            .flatten();
+        let axes: Vec<(String, String, &Vec<MatrixValue>)> = self
+            .matrix
+            .0
+            .iter()
+            .filter_map(|(key, values)| {
+                let (target, field) = match key.split_once('.') {
+                    Some((target, field)) => (target.to_string(), field.to_string()),
+                    None => (only.clone()?, key.clone()),
+                };
+                Some((target, field, values))
+            })
+            .collect();
+        let mut cells: Vec<Vec<MatrixSetting>> = vec![Vec::new()];
+        for (target, field, values) in &axes {
+            let mut next = Vec::with_capacity(cells.len() * values.len().max(1));
+            for cell in &cells {
+                for value in values.iter() {
+                    let mut grown = cell.clone();
+                    grown.push(MatrixSetting {
+                        target: target.clone(),
+                        field: field.clone(),
+                        value: value.clone(),
+                    });
+                    next.push(grown);
+                }
+            }
+            cells = next;
+        }
+        cells
+    }
+
     /// Everything that is refused before execution starts and that can be
-    /// told from the two definitions alone (L9). Each problem names its
-    /// field. The size of a file to be copied in is checked by the runtime,
-    /// which can see the file.
+    /// told from a `check/v1` definition and its one target definition (L9).
     pub fn problems(&self, target: &TargetDefinition) -> Vec<String> {
+        let mut targets = BTreeMap::new();
+        let name = if self.is_v2() {
+            self.targets
+                .keys()
+                .next()
+                .cloned()
+                .unwrap_or_else(|| DEFAULT_TARGET_NAME.to_string())
+        } else {
+            DEFAULT_TARGET_NAME.to_string()
+        };
+        targets.insert(name, target.clone());
+        self.problems_with(&targets)
+    }
+
+    /// Everything that is refused before execution starts and that can be
+    /// told from the definitions alone (L9; N9, N10 for `check/v2`). Each
+    /// problem names its field. `targets` maps each target's name to its
+    /// definition as read (before any matrix setting). The size of a file to
+    /// be copied in is checked by the runtime, which can see the file.
+    pub fn problems_with(&self, targets: &BTreeMap<String, TargetDefinition>) -> Vec<String> {
         let mut problems = Vec::new();
-        if self.api_version != CHECK_API_VERSION {
+        let v2 = self.is_v2();
+        if self.api_version != CHECK_API_VERSION && !v2 {
             problems.push(format!(
-                "apiVersion: expected `{CHECK_API_VERSION}`, found `{}`",
+                "apiVersion: expected `{CHECK_API_VERSION}` or `{CHECK_API_VERSION_V2}`, found `{}`",
                 self.api_version
             ));
         }
-        if !is_work_relative_path(&self.target) {
-            problems.push(format!(
-                "target: `{}` must be a path under /work (not absolute, no `..`)",
-                self.target
-            ));
+        let mut subnets: BTreeMap<&str, Ipv4Subnet> = BTreeMap::new();
+        if v2 {
+            if self.target.is_some() {
+                problems.push(
+                    "target: a check/v2 definition names its targets under `targets`".to_string(),
+                );
+            }
+            if self.targets.is_empty() || self.targets.len() > TARGETS_MAX {
+                problems.push(format!(
+                    "targets: {} targets; there must be 1 to {TARGETS_MAX}",
+                    self.targets.len()
+                ));
+            }
+            for (name, path) in &self.targets {
+                if !crate::is_env_name(name) {
+                    problems.push(format!(
+                        "targets.{name}: the name must match {}",
+                        crate::ENV_NAME_PATTERN
+                    ));
+                }
+                if !is_work_relative_path(path) {
+                    problems.push(format!(
+                        "targets.{name}: `{path}` must be a path under /work (not absolute, no `..`)"
+                    ));
+                }
+            }
+            if self.networks.len() > NETWORKS_MAX {
+                problems.push(format!(
+                    "networks: {} networks; at most {NETWORKS_MAX}",
+                    self.networks.len()
+                ));
+            }
+            let management = Ipv4Subnet::parse(MANAGEMENT_SUBNET).expect("constant");
+            for (name, spec) in &self.networks {
+                if !crate::is_env_name(name) {
+                    problems.push(format!(
+                        "networks.{name}: the name must match {}",
+                        crate::ENV_NAME_PATTERN
+                    ));
+                }
+                match Ipv4Subnet::parse(&spec.subnet) {
+                    Ok(subnet) => {
+                        if subnet.overlaps(management) {
+                            problems.push(format!(
+                                "networks.{name}.subnet: overlaps the management network {MANAGEMENT_SUBNET}"
+                            ));
+                        }
+                        for (other, seen) in &subnets {
+                            if subnet.overlaps(*seen) {
+                                problems.push(format!(
+                                    "networks.{name}.subnet: overlaps network `{other}`"
+                                ));
+                            }
+                        }
+                        subnets.insert(name, subnet);
+                    }
+                    Err(problem) => problems.push(format!("networks.{name}.subnet: {problem}")),
+                }
+            }
+            let mut used = BTreeSet::new();
+            for (name, definition) in targets {
+                let mut macs_seen = BTreeSet::new();
+                for nic in &definition.networks {
+                    used.insert(nic.name.as_str());
+                    if !self.networks.contains_key(&nic.name) {
+                        problems.push(format!(
+                            "targets.{name}: its definition is on network `{}`, which `networks` does not declare",
+                            nic.name
+                        ));
+                    }
+                    if let Some(mac) = definition.mac_on(name, &nic.name) {
+                        macs_seen.insert((nic.name.clone(), mac));
+                    }
+                }
+                for (other, other_definition) in targets.range::<String, _>((
+                    std::ops::Bound::Excluded(name.clone()),
+                    std::ops::Bound::Unbounded,
+                )) {
+                    for nic in &other_definition.networks {
+                        let Some(mac) = other_definition.mac_on(other, &nic.name) else {
+                            continue;
+                        };
+                        if macs_seen.contains(&(nic.name.clone(), mac.clone())) {
+                            problems.push(format!(
+                                "targets.{name}, targets.{other}: both have MAC {mac} on network `{}`; give one of them another `mac`",
+                                nic.name
+                            ));
+                        }
+                    }
+                }
+            }
+            for name in self.networks.keys() {
+                if !used.contains(name.as_str()) {
+                    problems.push(format!("networks.{name}: no target is on this network"));
+                }
+            }
+        } else {
+            match &self.target {
+                None => problems.push("target: missing".to_string()),
+                Some(path) if !is_work_relative_path(path) => problems.push(format!(
+                    "target: `{path}` must be a path under /work (not absolute, no `..`)"
+                )),
+                Some(_) => {}
+            }
+            if !self.targets.is_empty() {
+                problems.push(format!("targets: only in `{CHECK_API_VERSION_V2}`"));
+            }
+            if !self.networks.is_empty() {
+                problems.push(format!("networks: only in `{CHECK_API_VERSION_V2}`"));
+            }
+            if !self.matrix.is_empty() {
+                problems.push(format!("matrix: only in `{CHECK_API_VERSION_V2}`"));
+            }
         }
         if !(1..=REPEAT_MAX).contains(&self.repeat()) {
             problems.push(format!(
@@ -321,16 +887,85 @@ impl CheckDefinition {
                 self.repeat()
             ));
         }
-        match self.steps.first() {
-            None => problems.push("steps: there are no steps".to_string()),
+        // The first step: `boot` (L9). In check/v2 `clock` steps may come
+        // before it (N9, the amendment to L9).
+        let first = if v2 {
+            self.steps
+                .iter()
+                .position(|step| !matches!(step, CheckStep::Fault(fault) if fault.clock.is_some()))
+        } else {
+            (!self.steps.is_empty()).then_some(0)
+        };
+        match first.map(|index| &self.steps[index]) {
+            None if self.steps.is_empty() => problems.push("steps: there are no steps".to_string()),
+            None => problems.push(
+                "steps: there is nothing but `clock`; the first other step must be `boot`"
+                    .to_string(),
+            ),
             Some(CheckStep::Boot(_)) => {}
-            Some(_) => problems.push("steps[0]: the first step must be `boot`".to_string()),
+            Some(_) => {
+                let index = first.unwrap_or(0);
+                problems.push(if v2 && index > 0 {
+                    format!("steps[{index}]: the first step that is not `clock` must be `boot`")
+                } else {
+                    format!("steps[{index}]: the first step must be `boot`")
+                });
+            }
         }
+        let cells = self.matrix_problems(targets, &mut problems);
         let no_display = "the target has `display: false`, so there is no screen and no keyboard";
+        let mut placement: BTreeMap<&str, Placement> = BTreeMap::new();
         for (index, step) in self.steps.iter().enumerate() {
             let field = format!("steps[{index}]");
+            // Which target the step is about.
+            let named = step.target();
+            let target_name: Option<String> = if !step.acts_on_a_target() {
+                if named.is_some() {
+                    problems.push(format!(
+                        "{field}.assert.target: a port assertion is about a network, not a target"
+                    ));
+                }
+                None
+            } else if !v2 {
+                if named.is_some() {
+                    problems.push(format!(
+                        "{field}: `target` is only written in `{CHECK_API_VERSION_V2}`"
+                    ));
+                }
+                targets.keys().next().cloned()
+            } else {
+                match named {
+                    Some(name) if targets.contains_key(name) => Some(name.to_string()),
+                    Some(name) => {
+                        problems.push(format!(
+                            "{field}: there is no target `{name}` (targets: {})",
+                            targets.keys().cloned().collect::<Vec<_>>().join(", ")
+                        ));
+                        None
+                    }
+                    None if targets.len() == 1 => targets.keys().next().cloned(),
+                    None => {
+                        problems.push(format!(
+                            "{field}: write `target`; there are {} targets ({})",
+                            targets.len(),
+                            targets.keys().cloned().collect::<Vec<_>>().join(", ")
+                        ));
+                        None
+                    }
+                }
+            };
+            let target = target_name.as_deref().and_then(|name| targets.get(name));
+            let display = target.is_none_or(TargetDefinition::display);
             match step {
-                CheckStep::Boot(_) => {}
+                CheckStep::Boot(_) => {
+                    if let Some(name) = target_name.as_deref() {
+                        let state = placement
+                            .entry(targets.get_key_value(name).expect("known").0)
+                            .or_default();
+                        state.booted = true;
+                        state.cut_since_boot = false;
+                    }
+                }
                 CheckStep::Wait(wait) => {
                     let given = [
                         wait.serial.is_some(),
@@ -345,7 +980,7 @@ impl CheckDefinition {
                             "{field}.wait: write exactly one of `serial`, `text` and `stage`"
                         ));
                     }
-                    if wait.text.is_some() && !target.display() {
+                    if wait.text.is_some() && !display {
                         problems.push(format!("{field}.wait.text: {no_display}"));
                     }
                     problems.extend(timeout_problem(&format!("{field}.wait"), wait.timeout));
@@ -374,7 +1009,7 @@ impl CheckDefinition {
                             }
                         }
                     }
-                    if sink == InputSink::Keyboard && !target.display() {
+                    if sink == InputSink::Keyboard && !display {
                         problems.push(format!("{field}.input: {no_display}"));
                     }
                 }
@@ -390,37 +1025,34 @@ impl CheckDefinition {
                     problems.extend(timeout_problem(&format!("{field}.copy"), copy.timeout));
                 }
                 CheckStep::Fault(fault) => {
-                    let cut = &fault.power_cut;
-                    let field = format!("{field}.fault.power_cut");
-                    match (&cut.after_s, &cut.when_serial) {
-                        (Some(seconds), None) => {
-                            if *seconds > MAX_TIMEOUT_S {
-                                problems.push(format!(
-                                    "{field}.after_s: {seconds} is more than {MAX_TIMEOUT_S}"
-                                ));
-                            }
-                            if cut.timeout.is_some() {
-                                problems.push(format!(
-                                    "{field}.timeout: only meaningful together with `when_serial`"
-                                ));
-                            }
-                        }
-                        (None, Some(text)) => {
-                            if text.is_empty() {
-                                problems.push(format!("{field}.when_serial: must not be empty"));
-                            }
-                            problems.extend(timeout_problem(&field, cut.timeout));
-                        }
-                        _ => problems.push(format!(
-                            "{field}: write exactly one of `after_s` and `when_serial`"
-                        )),
+                    let Some(kind) = fault.kind() else {
+                        problems.push(format!(
+                            "{field}.fault: write exactly one of `power_cut`, `link`, `unplug`, `plug`, `disk_error`, `memory` and `clock`"
+                        ));
+                        continue;
+                    };
+                    if !v2 && kind != FaultKind::PowerCut {
+                        problems.push(format!(
+                            "{field}.fault: only `power_cut` in `{CHECK_API_VERSION}`; the others are in `{CHECK_API_VERSION_V2}`"
+                        ));
+                        continue;
                     }
+                    self.fault_problems(
+                        &field,
+                        fault,
+                        kind,
+                        target_name.as_deref(),
+                        target,
+                        &cells,
+                        &mut placement,
+                        &mut problems,
+                    );
                 }
                 CheckStep::Assert(assert) => {
                     let field = format!("{field}.assert");
                     let Some(kind) = assert.kind() else {
                         problems.push(format!(
-                            "{field}: write exactly one of `serial`, `text`, `stage`, `exec` and `file_sha256`"
+                            "{field}: write exactly one of `serial`, `text`, `stage`, `exec`, `file_sha256` and `port`"
                         ));
                         continue;
                     };
@@ -435,7 +1067,7 @@ impl CheckDefinition {
                         ));
                     }
                     match kind {
-                        AssertKind::Text if !target.display() => {
+                        AssertKind::Text if !display => {
                             problems.push(format!("{field}.text: {no_display}"));
                         }
                         AssertKind::Exec => {
@@ -470,12 +1102,296 @@ impl CheckDefinition {
                                 ));
                             }
                         }
+                        AssertKind::Port => {
+                            let port = assert.port.as_ref().expect("kind says so");
+                            let field = format!("{field}.port");
+                            if !v2 {
+                                problems.push(format!("{field}: only in `{CHECK_API_VERSION_V2}`"));
+                                continue;
+                            }
+                            match subnets.get(port.net.as_str()) {
+                                None => problems.push(format!(
+                                    "{field}.net: `networks` declares no network `{}`",
+                                    port.net
+                                )),
+                                Some(subnet) => match port.address.parse::<Ipv4Addr>() {
+                                    Ok(address) if subnet.is_target_address(address) => {}
+                                    Ok(_) => problems.push(format!(
+                                        "{field}.address: `{}` is not a target's address on {subnet} (not in it, or the network, broadcast, probe or workspace address)",
+                                        port.address
+                                    )),
+                                    Err(_) => problems.push(format!(
+                                        "{field}.address: `{}` is not an IPv4 address",
+                                        port.address
+                                    )),
+                                },
+                            }
+                            if port.port == 0 {
+                                problems.push(format!("{field}.port: 0 is not a port"));
+                            }
+                            problems.extend(timeout_problem(&field, port.timeout));
+                        }
                         _ => {}
                     }
                 }
             }
         }
         problems
+    }
+
+    /// The matrix's own problems (N10), and the cells as settings when it
+    /// has none worth stopping for.
+    fn matrix_problems(
+        &self,
+        targets: &BTreeMap<String, TargetDefinition>,
+        problems: &mut Vec<String>,
+    ) -> Vec<Vec<MatrixSetting>> {
+        if self.matrix.is_empty() {
+            return vec![Vec::new()];
+        }
+        let before = problems.len();
+        let only = (targets.len() == 1)
+            .then(|| targets.keys().next().cloned())
+            .flatten();
+        for (key, values) in &self.matrix.0 {
+            let field = format!("matrix.{key}");
+            let (target, name) = match key.split_once('.') {
+                Some((target, name)) => (Some(target.to_string()), name),
+                None => (only.clone(), key.as_str()),
+            };
+            let Some(target) = target else {
+                problems.push(format!(
+                    "{field}: write `<target>.<field>`; there are {} targets",
+                    targets.len()
+                ));
+                continue;
+            };
+            let Some(definition) = targets.get(&target) else {
+                problems.push(format!("{field}: there is no target `{target}`"));
+                continue;
+            };
+            if !MATRIX_FIELDS.contains(&name) {
+                problems.push(format!(
+                    "{field}: `{name}` cannot be varied; the fields are {}",
+                    MATRIX_FIELDS.join(", ")
+                ));
+                continue;
+            }
+            if values.is_empty() || values.len() > MATRIX_VALUES_MAX {
+                problems.push(format!(
+                    "{field}: {} values; there must be 1 to {MATRIX_VALUES_MAX}",
+                    values.len()
+                ));
+            }
+            for value in values {
+                let wrong = match (name, value) {
+                    ("image", MatrixValue::Text(path)) => {
+                        (!is_work_relative_path(path)).then(|| {
+                            format!("`{path}` must be a path under /work (not absolute, no `..`)")
+                        })
+                    }
+                    ("firmware", MatrixValue::Text(text)) => match text.as_str() {
+                        "uefi" => None,
+                        "bios" if definition.arch == super::target::Arch::Aarch64 => {
+                            Some("aarch64 targets can only use `uefi`".to_string())
+                        }
+                        "bios" => None,
+                        other => Some(format!("`{other}` is not `uefi` or `bios`")),
+                    },
+                    ("cpus", MatrixValue::Number(cpus)) => {
+                        (!(1..=8).contains(cpus)).then(|| format!("{cpus} is outside 1–8"))
+                    }
+                    ("memory_mb", MatrixValue::Number(memory)) => {
+                        (*memory < 128).then(|| format!("{memory} is below the minimum of 128"))
+                    }
+                    (_, other) => Some(format!("`{other}` is not a value `{name}` can take")),
+                };
+                if let Some(wrong) = wrong {
+                    problems.push(format!("{field}: {wrong}"));
+                }
+            }
+        }
+        let cells = self.matrix_cells();
+        if cells.len() > MATRIX_CELLS_MAX {
+            problems.push(format!(
+                "matrix: {} cells; at most {MATRIX_CELLS_MAX}",
+                cells.len()
+            ));
+        }
+        let runs = cells.len().saturating_mul(self.repeat() as usize);
+        if runs > MATRIX_RUNS_MAX {
+            problems.push(format!(
+                "matrix: {} cells times repeat {} is {runs} runs; at most {MATRIX_RUNS_MAX}",
+                cells.len(),
+                self.repeat()
+            ));
+        }
+        if problems.len() > before || cells.len() > MATRIX_CELLS_MAX {
+            vec![Vec::new()]
+        } else {
+            cells
+        }
+    }
+
+    /// One fault step's problems (N6, N7, N9), and the clock placement it
+    /// leaves behind.
+    #[allow(clippy::too_many_arguments)]
+    fn fault_problems<'a>(
+        &self,
+        field: &str,
+        fault: &FaultStep,
+        kind: FaultKind,
+        target_name: Option<&str>,
+        target: Option<&'a TargetDefinition>,
+        cells: &[Vec<MatrixSetting>],
+        placement: &mut BTreeMap<&'a str, Placement>,
+        problems: &mut Vec<String>,
+    ) where
+        Self: 'a,
+    {
+        match kind {
+            FaultKind::PowerCut => {
+                let cut = fault.power_cut.as_ref().expect("kind says so");
+                let field = format!("{field}.fault.power_cut");
+                match (&cut.after_s, &cut.when_serial) {
+                    (Some(seconds), None) => {
+                        if *seconds > MAX_TIMEOUT_S {
+                            problems.push(format!(
+                                "{field}.after_s: {seconds} is more than {MAX_TIMEOUT_S}"
+                            ));
+                        }
+                        if cut.timeout.is_some() {
+                            problems.push(format!(
+                                "{field}.timeout: only meaningful together with `when_serial`"
+                            ));
+                        }
+                    }
+                    (None, Some(text)) => {
+                        if text.is_empty() {
+                            problems.push(format!("{field}.when_serial: must not be empty"));
+                        }
+                        problems.extend(timeout_problem(&field, cut.timeout));
+                    }
+                    _ => problems.push(format!(
+                        "{field}: write exactly one of `after_s` and `when_serial`"
+                    )),
+                }
+            }
+            FaultKind::Link | FaultKind::Unplug | FaultKind::Plug => {
+                let (name, net) = match kind {
+                    FaultKind::Link => ("link", &fault.link.as_ref().expect("kind").net),
+                    FaultKind::Unplug => ("unplug", &fault.unplug.as_ref().expect("kind").net),
+                    _ => ("plug", &fault.plug.as_ref().expect("kind").net),
+                };
+                let field = format!("{field}.fault.{name}");
+                if let (Some(definition), Some(target)) = (target, target_name) {
+                    if !definition.networks.iter().any(|nic| nic.name == *net) {
+                        problems.push(format!(
+                            "{field}.net: target `{target}` is not on network `{net}`"
+                        ));
+                    }
+                }
+                if let Some(link) = &fault.link {
+                    let conditions = link.conditions();
+                    if link.clear {
+                        if !conditions.is_empty() || conditions.direction.is_some() {
+                            problems.push(format!(
+                                "{field}: `clear` takes away every condition; write it alone"
+                            ));
+                        }
+                    } else {
+                        problems.extend(conditions.problems(&field));
+                    }
+                }
+            }
+            FaultKind::DiskError => {
+                let disk = fault.disk_error.as_ref().expect("kind says so");
+                if let Some(definition) = target {
+                    if !definition.disk_is_writable(disk.disk) {
+                        problems.push(format!(
+                            "{field}.fault.disk_error.disk: {} is not a writable disk of this target (0 is the main disk when it is not a CD; k is the k-th entry of `disks` when it is an empty disk)",
+                            disk.disk
+                        ));
+                    }
+                }
+            }
+            FaultKind::Memory => {
+                let memory = fault.memory.as_ref().expect("kind says so");
+                let field = format!("{field}.fault.memory");
+                match (memory.mb, memory.clear) {
+                    (Some(mb), false) => {
+                        if mb < 128 {
+                            problems.push(format!("{field}.mb: {mb} is below 128"));
+                        }
+                        if let (Some(definition), Some(target)) = (target, target_name) {
+                            for (number, cell) in cells.iter().enumerate() {
+                                let memory_mb = cell
+                                    .iter()
+                                    .rev()
+                                    .find(|setting| {
+                                        setting.target == target && setting.field == "memory_mb"
+                                    })
+                                    .and_then(|setting| match setting.value {
+                                        MatrixValue::Number(value) => Some(value),
+                                        MatrixValue::Text(_) | MatrixValue::Flag(_) => None,
+                                    })
+                                    .unwrap_or_else(|| definition.memory_mb());
+                                if mb > memory_mb {
+                                    problems.push(if cells.len() > 1 {
+                                        format!("{field}.mb: {mb} is more than the target's memory_mb ({memory_mb}) in matrix cell {}", number + 1)
+                                    } else {
+                                        format!("{field}.mb: {mb} is more than the target's memory_mb ({memory_mb})")
+                                    });
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    (None, true) => {}
+                    _ => problems.push(format!("{field}: write exactly one of `mb` and `clear`")),
+                }
+                problems.extend(timeout_problem(&field, memory.timeout));
+            }
+            FaultKind::Clock => {
+                let clock = fault.clock.as_ref().expect("kind says so");
+                let field = format!("{field}.fault.clock");
+                match (&clock.to, &clock.by_s) {
+                    (Some(to), None) => match parse_utc_seconds(to) {
+                        Some(seconds) if CLOCK_RANGE_S.contains(&seconds) => {}
+                        Some(_) => problems.push(format!(
+                            "{field}.to: `{to}` is outside 1970-01-01 to 2099-12-31"
+                        )),
+                        None => problems.push(format!(
+                            "{field}.to: `{to}` is not an RFC 3339 time in UTC (for example 2031-01-01T00:00:00Z)"
+                        )),
+                    },
+                    (None, Some(by)) => {
+                        if by.unsigned_abs() > CLOCK_OFFSET_MAX_S as u64 {
+                            problems.push(format!(
+                                "{field}.by_s: {by} is more than {CLOCK_OFFSET_MAX_S} seconds (100 years) either way"
+                            ));
+                        }
+                    }
+                    _ => problems.push(format!("{field}: write exactly one of `to` and `by_s`")),
+                }
+            }
+        }
+        // Clock placement: only while the target is stopped — before its
+        // first boot, or after a power cut and before the next boot (N9).
+        if let Some(name) = target_name {
+            let state = placement.get(name).copied().unwrap_or_default();
+            match kind {
+                FaultKind::Clock if state.booted && !state.cut_since_boot => problems.push(format!(
+                    "{field}.fault.clock: the target `{name}` is running here; a clock step must come before its first `boot`, or after a `power_cut` of it and before its next `boot`"
+                )),
+                FaultKind::PowerCut => {
+                    if let Some(entry) = placement.iter_mut().find(|(key, _)| **key == name) {
+                        entry.1.cut_since_boot = true;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -514,6 +1430,10 @@ pub enum Reason {
     /// The whole definition contains no assertion. Only ever on a run, never
     /// on a step.
     NoAssert,
+    /// A fault could not be brought about, for example the balloon did not
+    /// take the memory back (M3 contract N7.3, N9: the amendment to L9).
+    /// Only on a step. Not a reason that stops the run.
+    FaultNotApplied,
 }
 
 impl Reason {
@@ -580,6 +1500,13 @@ pub enum StepAction {
     AssertStage,
     AssertExec,
     AssertFileSha256,
+    /// `check/v2` (N9): faults that act on a running target, and the port
+    /// assertion.
+    FaultLink,
+    FaultDisk,
+    FaultMemory,
+    FaultClock,
+    AssertPort,
 }
 
 /// What an error from the method underneath was about. The methods report
@@ -638,6 +1565,11 @@ pub fn outcome_of_error(action: StepAction, code: ErrorCode, about: About) -> Ou
         ErrorCode::SysembleGuestUnreachable if needs_access => {
             Outcome::inconclusive(Reason::NoAccess)
         }
+        // The balloon did not get there in time: the fault was not brought
+        // about (N7.3).
+        ErrorCode::SysembleTimeout if action == FaultMemory => {
+            Outcome::inconclusive(Reason::FaultNotApplied)
+        }
         ErrorCode::SysembleTargetExited
             if matches!(
                 action,
@@ -650,6 +1582,9 @@ pub fn outcome_of_error(action: StepAction, code: ErrorCode, about: About) -> Ou
                     | AssertText
                     | AssertExec
                     | AssertFileSha256
+                    | FaultLink
+                    | FaultDisk
+                    | FaultMemory
             ) =>
         {
             Outcome::inconclusive(Reason::TargetExited)
@@ -788,6 +1723,67 @@ pub struct StepRecord {
     pub serial_range: Option<ByteRange>,
     /// `exec` 的退出码。
     pub exit_code: Option<i32>,
+    /// `check/v2`：这一步作用在哪台被测机上；`check/v1` 与端口断言没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// `check/v2` 的故障：实际落下的与读回的（N11）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault: Option<FaultRecord>,
+    /// 端口断言：从探针连的结果（N11）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<ProbeRecord>,
+}
+
+/// What a fault step actually did (N11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FaultRecord {
+    pub kind: FaultKind,
+    /// 读回来的样子，一行一条：链路条件读回的规则、写错误那一层的节点、气球的实际大小与读到的时刻。
+    pub readback: Vec<String>,
+    /// 气球判了“没造成”之后的放回（N7.3）；没有放回时是 `null`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released: Option<BalloonRelease>,
+}
+
+/// The balloon given back after a memory fault was not brought about
+/// (N7.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BalloonRelease {
+    /// 发出放回的时刻，RFC 3339 UTC。
+    pub at: String,
+    /// 放回之前、之后各读一次的实际大小，MiB；读不到时是 `null`。
+    pub before_mb: Option<u64>,
+    pub after_mb: Option<u64>,
+}
+
+/// How a port assertion's connection went (N11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeRecord {
+    pub net: String,
+    pub address: String,
+    pub port: u16,
+    /// `open`：连上了；`refused`：被拒绝；`timeout`：时限内没有回音；`error`：探针自己出错。
+    pub outcome: String,
+    pub elapsed_ms: u64,
+}
+
+/// One cell of a matrix, as the job's result lists it (N10).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MatrixCellResult {
+    /// From 1, in the order the cells are made.
+    pub cell: u32,
+    pub settings: Vec<MatrixSetting>,
+    pub verdict: Verdict,
+    pub reason: Option<Reason>,
+    pub tally: Tally,
+    /// 判定时这一格的证据；自测、或这一格没能开始（例如预算）时是 `null`。
+    pub evidence: Option<String>,
+    /// 这一格没能开始的原因，例如 `budget`；开始了是 `null`。
+    pub not_started: Option<String>,
 }
 
 /// The record of one execution of the definition.
@@ -817,6 +1813,10 @@ pub struct CheckResult {
     pub evidence: Option<String>,
     /// 用到的近似来源、没能取得的东西，逐条。
     pub limitations: Vec<String>,
+    /// 矩阵（N10）：每一格一行；没有矩阵时是空的，上面各项就是那一次的结果。
+    /// 有矩阵时上面的 `verdict` 是整张表的总判定，`runs` 为空，`evidence` 是 `null`。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<MatrixCellResult>,
 }
 
 /// Parameters of `check.run` and `verify.run`.
@@ -1140,6 +2140,9 @@ mod tests {
                         frames: vec![],
                         serial_range: None,
                         exit_code: None,
+                        target: None,
+                        fault: None,
+                        probe: None,
                     },
                     StepRecord {
                         index: 2,
@@ -1154,6 +2157,9 @@ mod tests {
                         frames: vec![3, 4],
                         serial_range: Some(ByteRange { start: 10, end: 90 }),
                         exit_code: Some(1),
+                        target: None,
+                        fault: None,
+                        probe: None,
                     },
                     StepRecord {
                         index: 3,
@@ -1168,11 +2174,15 @@ mod tests {
                         frames: vec![],
                         serial_range: None,
                         exit_code: None,
+                        target: None,
+                        fault: None,
+                        probe: None,
                     },
                 ],
             }],
             evidence: None,
             limitations: vec![],
+            cells: Vec::new(),
         };
         let value = serde_json::to_value(&result).unwrap();
         assert_eq!(value["protection"], json!("self_test"));

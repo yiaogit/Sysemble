@@ -5,20 +5,26 @@
 //! Nothing here knows about `clap`, `--` or `KEY=VALUE`: the command-line
 //! client maps its own syntax onto these types.
 
+mod bisect;
 mod check;
+#[cfg(test)]
+mod check_v2_tests;
 mod env;
 mod evidence;
 mod history;
 mod job;
+mod net;
 mod nodes;
 mod system;
 mod target;
 
+pub use bisect::*;
 pub use check::*;
 pub use env::*;
 pub use evidence::*;
 pub use history::*;
 pub use job::*;
+pub use net::*;
 pub use nodes::*;
 pub use system::*;
 pub use target::*;
