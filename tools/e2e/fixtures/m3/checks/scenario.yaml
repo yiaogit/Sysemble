@@ -1,0 +1,25 @@
+# The M3 acceptance scenario (contract N14, item 9): the client keeps
+# writing; the server is upgraded, its power is cut in the middle of the
+# migration while the client's cable is pulled; both come back; every write
+# the server acknowledged must still be there, in version 2.
+apiVersion: sysemble.dev/check/v2
+networks:
+  lan: {subnet: 10.80.0.0/24}
+targets:
+  server: tools/e2e/fixtures/m3/targets/server.yaml
+  client: tools/e2e/fixtures/m3/targets/client.yaml
+steps:
+  - boot: {target: server}
+  - boot: {target: client}
+  - wait: {target: server, stage: login}
+  - wait: {target: client, stage: login}
+  - assert: {port: {net: lan, address: 10.80.0.2, port: 8080}}
+  - assert: {target: client, exec: "for i in $(seq 60); do [ $(wc -l < /var/lib/kvc/acked) -ge 20 ] && exit 0; sleep 1; done; exit 1"}
+  - assert: {target: server, exec: "sudo /opt/kv/upgrade.sh --background"}
+  - fault: {unplug: {target: client, net: lan}}
+  - fault: {power_cut: {target: server, when_serial: "kv: new log in place", timeout: 120}}
+  - fault: {plug: {target: client, net: lan}}
+  - boot: {target: server}
+  - wait: {target: server, stage: login}
+  - assert: {target: server, exec: "cat /opt/kv/VERSION", expect_stdout: "2"}
+  - assert: {target: client, exec: "sleep 10; sudo systemctl stop kv-client.service; python3 /opt/kv/verify-acked.py 10.80.0.2"}
