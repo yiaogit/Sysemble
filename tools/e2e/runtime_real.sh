@@ -152,12 +152,29 @@ IMAGE_SHA=$(jq -r '.disk.sha256 // empty' "$IMAGE_DIR/sysemble-vm.json" 2>/dev/n
 [ -n "$IMAGE_REF" ] || { printf 'SKIP image manifest has no ref\n'; exit 0; }
 [ -n "$IMAGE_SHA" ] || { printf 'SKIP image manifest has no disk.sha256\n'; exit 0; }
 
-if [ ! -x "$CLI" ] || [ ! -x "$HOST" ]; then
+# Always built: a binary left over from an earlier build would test old code
+# while the run reports on the new (the build is quick when nothing changed).
+# Only the default paths are built; a binary given in E2E_CLI or E2E_TESTHOST
+# is used as it is.
+if [ -z "${E2E_CLI:-}" ] || [ -z "${E2E_TESTHOST:-}" ]; then
   printf 'building sysemble-cli and sysemble-testhost ...\n'
-  ( cd "$ROOT" && "$CARGO_HOME/bin/cargo" build -p sysemble-cli -p sysemble-testhost ) || {
+  ( cd "$ROOT" && "$CARGO_HOME/bin/cargo" build -q -p sysemble-cli -p sysemble-testhost ) || {
     printf 'SKIP cargo build failed\n'
     exit 0
   }
+fi
+[ -x "$CLI" ] && [ -x "$HOST" ] || { printf 'SKIP sysemble-cli or sysemble-testhost not built\n'; exit 0; }
+
+# The guest tool is built separately (tools/build-guest.sh, in a container).
+# One older than its sources would make every target check test old driver
+# code against a new host: refuse to run rather than report on that.
+if [ -x "$GUEST_TOOL" ] && [ -z "${E2E_GUEST_TOOL:-}" ]; then
+  newer=$(find "$ROOT/crates/sysemble-guest" "$ROOT/Cargo.lock" -newer "$GUEST_TOOL" -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) 2>/dev/null | head -n 3)
+  if [ -n "$newer" ]; then
+    printf 'FAIL R00 the guest tool %s is older than its sources (%s); rebuild it with tools/build-guest.sh\n' "$GUEST_TOOL" "$(printf '%s' "$newer" | sed "s#$ROOT/##" | tr '\n' ' ')"
+    printf '\nSUMMARY 0 passed, 1 failed, 0 skipped\nFAILED: R00\n'
+    exit 1
+  fi
 fi
 
 # The host must be free: this script is the only VM user during its run.
