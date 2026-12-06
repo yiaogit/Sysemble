@@ -4275,7 +4275,112 @@
     },
     "evidence.list": {
       "cli": "evidence list",
-      "cli_args": [],
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "workspace",
+          "help": "只看这个工位发起的判定",
+          "key_value": false,
+          "kind": "string",
+          "option": "--workspace",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "W"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "verdict",
+          "help": "只看 pass、fail 或 inconclusive",
+          "key_value": false,
+          "kind": "string",
+          "option": "--verdict",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "V"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "image",
+          "help": "镜像摘要前缀（至少 12 位十六进制）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--image",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "H"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "check",
+          "help": "检验定义摘要前缀（至少 12 位十六进制）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--check",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "H"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "job",
+          "help": "只看这个任务",
+          "key_value": false,
+          "kind": "string",
+          "option": "--job",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "J"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "since",
+          "help": "登记时间之后（含）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--since",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "T"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "until",
+          "help": "登记时间之前（含）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--until",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "T"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "limit",
+          "help": "最多返回多少条（1–1000）；给了别的筛选条件而不给它时取最近 100 条；什么条件都不给时列出全部",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--limit",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "K"
+        }
+      ],
       "description": "每一次封闭判定留下一条证据，登记在操作记录的链上。这里按登记的先后列出：编号、时间、工位、整体判定与原因、任务号。只认登记过的；证据目录下没有登记的东西不是证据。某一条登记在而它的目录不在了、或清单读不了，照样列出，`problem` 写明是哪一种（这时别的几项来自链上那一行）。只读；不记操作记录。",
       "errors": [
         "SYSEMBLE_INTERNAL",
@@ -4285,6 +4390,59 @@
       "params": {
         "additionalProperties": false,
         "description": "Parameters of `evidence.list`.",
+        "properties": {
+          "check": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "format": "uint32",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "read_only": true,
@@ -4737,6 +4895,35 @@
         },
         {
           "choices": [],
+          "default": null,
+          "field": "until",
+          "help": "UTC 时间戳、日期或相对时长；含这一刻",
+          "key_value": false,
+          "kind": "string",
+          "option": "--until",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "T"
+        },
+        {
+          "choices": [
+            "ok",
+            "error"
+          ],
+          "default": null,
+          "field": "result",
+          "help": "只看成功（ok）或不是成功（error）的记录",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--result",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "R"
+        },
+        {
+          "choices": [],
           "default": "100",
           "field": "limit",
           "help": "最多返回多少条（1–1000，默认 100）",
@@ -4782,8 +4969,22 @@
               "null"
             ]
           },
+          "result": {
+            "description": "`ok` 只看成功的记录，`error` 只看不是 `ok` 的记录。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "since": {
             "description": "只看这个时间之后的记录。接受 UTC 时间戳（`2026-12-01T00:00:00Z`）、 日期（`2026-12-01`）或相对时长（`90s`、`15m`、`2h`、`7d`）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "description": "只看这个时间之前的记录（含这一刻）；写法同 `since`。",
             "type": [
               "string",
               "null"

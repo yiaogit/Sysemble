@@ -321,11 +321,10 @@ pub struct Supervisor {
     /// The workspace the verdict under way was asked from, from before it
     /// takes its save point until after its evidence is registered.
     verdict_of: std::sync::Mutex<Option<String>>,
-    /// Three answers read from the operation log and the evidence, each
-    /// kept until the log grows.
-    registered: slots::AtLine<Option<Arc<Vec<crate::evidence::Registered>>>>,
+    /// Answers read from the operation log and the evidence, kept until the
+    /// log grows. The registrations themselves come from the log's own
+    /// incremental snapshot.
     evidence_links: slots::AtLine<nodes::evidence::EvidenceLinks>,
-    last_not_pass: slots::AtLine<Option<nodes::summary::LastVerdict>>,
     /// What verdicts were asked to check, by content (design 0014 §1.1).
     artifacts: crate::artifacts::Store,
     /// The evidence of verdicts (contract L10).
@@ -425,9 +424,7 @@ impl Supervisor {
             checks: slots::Slots::new(),
             verdict: slots::Slots::new(),
             verdict_of: std::sync::Mutex::new(None),
-            registered: slots::AtLine::new(),
             evidence_links: slots::AtLine::new(),
-            last_not_pass: slots::AtLine::new(),
             artifacts,
             evidence,
             oplog: std::sync::OnceLock::new(),
@@ -442,6 +439,7 @@ impl Supervisor {
     pub fn attach_oplog(&self, oplog: Arc<crate::oplog::Oplog>) {
         if self.oplog.set(Arc::clone(&oplog)).is_ok() {
             self.evidence.sweep(&oplog);
+            let _ = self.evidence.sync_index(&oplog);
         }
     }
 
@@ -1033,11 +1031,7 @@ impl Supervisor {
     /// then it is not known, which is not the same as "nothing".
     pub(crate) fn registered_evidence(&self) -> Option<Arc<Vec<crate::evidence::Registered>>> {
         let oplog = self.oplog.get()?;
-        self.registered.at(
-            oplog.last_seq(),
-            || crate::evidence::registrations(oplog).ok().map(Arc::new),
-            Option::is_some,
-        )
+        oplog.registered_evidence()
     }
 
     /// The nodes the registered evidence refers to.

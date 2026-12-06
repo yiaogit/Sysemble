@@ -2,13 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::Value;
 use sysemble_api::{HistoryBreak, HistoryRecord, HistoryVerifyResult};
 
 use super::{
-    canonical_json, corrupt, io_error, list_files, sha256_hex, zero_hash, Oplog, OplogError,
-    QueryFilters, QueryOutcome,
+    canonical_json, corrupt, io_error, is_month_file, list_files, sha256_hex, zero_hash, Oplog,
+    OplogError, QueryFilters, QueryOutcome,
 };
 
 impl Oplog {
@@ -18,8 +19,30 @@ impl Oplog {
     pub fn query(&self, filters: &QueryFilters) -> Result<QueryOutcome, OplogError> {
         let _state = self.lock();
         let files = list_files(&self.dir)?;
+        let since_month = filters
+            .since_ms
+            .map(Self::month_of_millis)
+            .transpose()?
+            .map(|month| month.to_string());
+        let until_month = filters
+            .until_ms
+            .map(Self::month_of_millis)
+            .transpose()?
+            .map(|month| month.to_string());
         let mut matched: Vec<HistoryRecord> = Vec::new();
         for path in &files {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            if is_month_file(name) {
+                let month = &name[..7];
+                if since_month.as_deref().is_some_and(|since| month < since)
+                    || until_month.as_deref().is_some_and(|until| month > until)
+                {
+                    continue;
+                }
+            }
             let text = fs::read_to_string(path).map_err(|error| io_error(path, error))?;
             for (index, line) in text.lines().enumerate() {
                 if line.trim().is_empty() {
@@ -46,17 +69,32 @@ impl Oplog {
                 {
                     continue;
                 }
-                if let Some(threshold) = filters.since_ms {
-                    let timestamp = super::time::parse_timestamp(&record.ts).ok_or_else(|| {
+                let timestamp = if filters.since_ms.is_some() || filters.until_ms.is_some() {
+                    Some(super::time::parse_timestamp(&record.ts).ok_or_else(|| {
                         corrupt(
                             path,
                             index as u64 + 1,
                             format!("invalid timestamp {:?}", record.ts),
                         )
-                    })?;
+                    })?)
+                } else {
+                    None
+                };
+                if let (Some(timestamp), Some(threshold)) = (timestamp, filters.since_ms) {
                     if timestamp < threshold {
                         continue;
                     }
+                }
+                if let (Some(timestamp), Some(threshold)) = (timestamp, filters.until_ms) {
+                    if timestamp > threshold {
+                        continue;
+                    }
+                }
+                if filters
+                    .result
+                    .is_some_and(|want_ok| (record.result == "ok") != want_ok)
+                {
+                    continue;
                 }
                 matched.push(record);
             }
@@ -72,6 +110,15 @@ impl Oplog {
             records: matched,
             matched: total,
         })
+    }
+
+    /// The `YYYY-MM` a timestamp falls in.
+    fn month_of_millis(ms: i64) -> Result<String, OplogError> {
+        let time = UNIX_EPOCH
+            .checked_add(Duration::from_millis(ms.max(0) as u64))
+            .ok_or_else(|| OplogError::Clock("timestamp out of range".to_string()))?;
+        let text = super::time::format_timestamp(time);
+        Ok(text.chars().take(7).collect())
     }
 
     /// Recompute the whole chain, across month files, and report the first

@@ -132,6 +132,20 @@ fn handle_history_query(context: &mut RequestContext<'_>) -> Result<Value, ApiEr
         Some(text) => Some(since_to_millis(text).map_err(ApiError::invalid)?),
         None => None,
     };
+    let until_ms = match params.until.as_deref() {
+        Some(text) => Some(since_to_millis(text).map_err(ApiError::invalid)?),
+        None => None,
+    };
+    let result = match params.result.as_deref() {
+        None => None,
+        Some("ok") => Some(true),
+        Some("error") => Some(false),
+        Some(other) => {
+            return Err(ApiError::invalid(format!(
+                "result must be `ok` or `error`, got `{other}`"
+            )))
+        }
+    };
     let outcome = context
         .runtime
         .oplog()
@@ -139,6 +153,8 @@ fn handle_history_query(context: &mut RequestContext<'_>) -> Result<Value, ApiEr
             env: params.env,
             method: params.method,
             since_ms,
+            until_ms,
+            result,
             limit: params.limit as usize,
         })
         .map_err(|error| ApiError::internal(format!("cannot read the operation log: {error}")))?;
@@ -306,12 +322,32 @@ fn handle_verify_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError
 }
 
 fn handle_evidence_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
-    let _: sysemble_api::EvidenceListParams = context.parse_params()?;
-    encode(
+    let params: sysemble_api::EvidenceListParams = context.parse_params()?;
+    if let Some(verdict) = params.verdict.as_deref() {
+        if !matches!(verdict, "pass" | "fail" | "inconclusive") {
+            return Err(ApiError::invalid(format!(
+                "verdict must be pass, fail or inconclusive, got `{verdict}`"
+            )));
+        }
+    }
+    let filtered = params.workspace.is_some()
+        || params.verdict.is_some()
+        || params.image.is_some()
+        || params.check.is_some()
+        || params.job.is_some()
+        || params.since.is_some()
+        || params.until.is_some()
+        || params.limit.is_some();
+    let evidence = if filtered {
         supervisor(context)?
             .evidence()
-            .list(context.runtime.oplog())?,
-    )
+            .list_filtered(context.runtime.oplog(), &params)?
+    } else {
+        supervisor(context)?
+            .evidence()
+            .list(context.runtime.oplog())?
+    };
+    encode(evidence)
 }
 
 fn handle_evidence_get(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {

@@ -3,8 +3,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde_json::{json, Value};
+
 use sysemble_api::{
-    Arch, EmulatorInfo, EvidenceEnvironment, EvidenceInputs, Reason, Sealed, Tally,
+    Arch, EmulatorInfo, EvidenceEnvironment, EvidenceInputs, InputFile, InputRole, Reason, Sealed,
+    Tally,
 };
 
 use super::*;
@@ -533,4 +536,346 @@ fn the_summary_of_a_line_is_read_back() {
         from_summary("something else"),
         (Verdict::Inconclusive, String::new())
     );
+}
+
+fn list_params(value: Value) -> sysemble_api::EvidenceListParams {
+    serde_json::from_value(value).unwrap()
+}
+
+fn seal_with(
+    home: &Home,
+    job: &str,
+    created: &str,
+    workspace: &str,
+    verdict: Verdict,
+    check: &str,
+    images: &[(&str, &str)],
+) -> Seal {
+    home.asked(job);
+    let images: Vec<(String, String)> = images
+        .iter()
+        .map(|(role, digest)| (role.to_string(), digest.to_string()))
+        .collect();
+    home.staged(job)
+        .seal(&home.store, &home.oplog, |id, previous| {
+            let mut manifest = manifest(&id, job, verdict, previous);
+            manifest.created_at = created.to_string();
+            manifest.workspace = workspace.to_string();
+            manifest.inputs.check_sha256 = check.to_string();
+            manifest.inputs.files = images
+                .iter()
+                .map(|(role, digest)| InputFile {
+                    role: if role == "disk" {
+                        InputRole::Disk
+                    } else if role == "key" {
+                        InputRole::Key
+                    } else {
+                        InputRole::Image
+                    },
+                    path: format!("{role}.img"),
+                    sha256: digest.clone(),
+                    size: 1,
+                })
+                .collect();
+            manifest
+        })
+        .unwrap()
+}
+
+#[test]
+fn index_is_derived_filterable_and_problem_rows_only_match_chain_fields() {
+    let home = Home::new("index");
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let c = "c".repeat(64);
+    let d = "d".repeat(64);
+    let e1 = seal_with(
+        &home,
+        "j1",
+        "2026-12-01T00:00:00.000Z",
+        "dev",
+        Verdict::Pass,
+        &a,
+        &[("image", &c)],
+    );
+    let _e2 = seal_with(
+        &home,
+        "j2",
+        "2026-12-02T00:00:00.000Z",
+        "dev",
+        Verdict::Fail,
+        &b,
+        &[("disk", &d)],
+    );
+    let _e3 = seal_with(
+        &home,
+        "j3",
+        "2026-12-03T00:00:00.000Z",
+        "other",
+        Verdict::Inconclusive,
+        &b,
+        &[("image", &c)],
+    );
+    home.store.sync_index(&home.oplog).unwrap();
+    let all = home.store.list(&home.oplog).unwrap().evidence;
+    let index = home.root.join("index/evidence.jsonl");
+    let lines: Vec<Value> = fs::read_to_string(&index)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0]["id"], "e1");
+    assert_eq!(lines[0]["seal_seq"], 2);
+    assert_eq!(lines[0]["images"], json!([c]));
+    assert_eq!(lines[0]["check_sha256"], a);
+
+    let cases = [
+        (json!({"image": c[..12]}), vec!["e1", "e3"]),
+        (json!({"check": b[..12]}), vec!["e2", "e3"]),
+        (json!({"verdict": "fail"}), vec!["e2"]),
+        (json!({"workspace": "dev"}), vec!["e1", "e2"]),
+        (json!({"job": "j3"}), vec!["e3"]),
+        (
+            json!({"since": "2020-01-01", "until": "2999-01-01"}),
+            vec!["e1", "e2", "e3"],
+        ),
+        (json!({"since": "2999-01-01"}), Vec::new()),
+        (json!({"limit": 1}), vec!["e3"]),
+    ];
+    for (value, expected) in cases {
+        let listed = home
+            .store
+            .list_filtered(&home.oplog, &list_params(value.clone()))
+            .unwrap()
+            .evidence;
+        assert_eq!(
+            listed.iter().map(|one| one.id.as_str()).collect::<Vec<_>>(),
+            expected,
+            "{value}"
+        );
+        for one in &listed {
+            assert_eq!(
+                one,
+                all.iter().find(|full| full.id == one.id).unwrap(),
+                "{value}: filtered row differs from full row"
+            );
+        }
+    }
+    assert_eq!(
+        home.store
+            .list_filtered(&home.oplog, &list_params(json!({"image": "abc"})))
+            .unwrap_err()
+            .code,
+        ErrorCode::SysembleInvalidArgument
+    );
+
+    // A registered directory that is gone is still selected by the fields
+    // the chain has, and by none of the manifest-only fields.
+    remove_tree(&e1.dir);
+    let _ = fs::remove_file(home.root.join("index/evidence.jsonl"));
+    let reopened = EvidenceStore::open(home.store.dir()).unwrap();
+    reopened.sync_index(&home.oplog).unwrap();
+    let by_workspace = reopened
+        .list_filtered(&home.oplog, &list_params(json!({"workspace": "dev"})))
+        .unwrap()
+        .evidence;
+    assert_eq!(by_workspace.len(), 2);
+    assert_eq!(by_workspace[0].id, "e1");
+    assert!(by_workspace[0].problem.is_some());
+    let full = reopened.list(&home.oplog).unwrap().evidence;
+    for one in &by_workspace {
+        assert_eq!(
+            one,
+            full.iter().find(|full| full.id == one.id).unwrap(),
+            "problem row differs under workspace filter"
+        );
+    }
+    let by_verdict = reopened
+        .list_filtered(&home.oplog, &list_params(json!({"verdict": "pass"})))
+        .unwrap()
+        .evidence;
+    assert!(
+        by_verdict.iter().all(|one| one.id != "e1"),
+        "a problem row must not be selected by verdict: {by_verdict:?}"
+    );
+    let by_image = reopened
+        .list_filtered(&home.oplog, &list_params(json!({"image": c[..12]})))
+        .unwrap()
+        .evidence;
+    assert_eq!(
+        by_image
+            .iter()
+            .map(|one| one.id.as_str())
+            .collect::<Vec<_>>(),
+        ["e3"]
+    );
+}
+
+#[test]
+fn index_rebuilds_after_deletion_corruption_short_extra_and_order_changes() {
+    let home = Home::new("index-rebuild");
+    let a = "a".repeat(64);
+    for (job, image) in [("j1", "1".repeat(64)), ("j2", "2".repeat(64))] {
+        seal_with(
+            &home,
+            job,
+            "2026-12-01T00:00:00.000Z",
+            "dev",
+            Verdict::Pass,
+            &a,
+            &[("image", &image)],
+        );
+    }
+    home.store.sync_index(&home.oplog).unwrap();
+    let path = home.root.join("index/evidence.jsonl");
+    let original = fs::read_to_string(&path).unwrap();
+    let expected = home
+        .store
+        .list_filtered(&home.oplog, &list_params(json!({"workspace": "dev"})))
+        .unwrap();
+    for damage in ["delete", "bad", "short", "extra", "order"] {
+        let mut lines: Vec<String> = original.lines().map(str::to_string).collect();
+        match damage {
+            "delete" => {
+                lines.remove(0);
+            }
+            "bad" => {
+                lines[0] = "not json".to_string();
+            }
+            "short" => {
+                lines.pop();
+            }
+            "extra" => {
+                lines.push(lines[0].clone());
+            }
+            "order" => {
+                lines.swap(0, 1);
+            }
+            _ => unreachable!(),
+        }
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let reopened = EvidenceStore::open(home.store.dir()).unwrap();
+        reopened.sync_index(&home.oplog).unwrap();
+        let got = reopened
+            .list_filtered(&home.oplog, &list_params(json!({"workspace": "dev"})))
+            .unwrap();
+        assert_eq!(got, expected, "{damage}");
+        let rebuilt: Vec<Value> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rebuilt.len(), 2, "{damage}");
+    }
+}
+
+#[test]
+fn index_append_after_seal_is_seen_without_a_rebuild() {
+    let home = Home::new("index-append");
+    home.store.sync_index(&home.oplog).unwrap();
+    let a = "a".repeat(64);
+    let seal = seal_with(
+        &home,
+        "j1",
+        "2026-12-01T00:00:00.000Z",
+        "dev",
+        Verdict::Pass,
+        &a,
+        &[("image", &a)],
+    );
+    let listed = home
+        .store
+        .list_filtered(&home.oplog, &list_params(json!({"job": "j1"})))
+        .unwrap()
+        .evidence;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, seal.id);
+    let line = fs::read_to_string(home.root.join("index/evidence.jsonl")).unwrap();
+    assert!(line.contains("\"id\":\"e1\""), "{line}");
+}
+
+#[test]
+fn index_write_failure_is_rebuilt_at_the_next_open() {
+    let home = Home::new("index-write-failure");
+    home.store.sync_index(&home.oplog).unwrap();
+    let index_dir = home.root.join("index");
+    fs::set_permissions(&index_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let a = "a".repeat(64);
+    let _seal = seal_with(
+        &home,
+        "j1",
+        "2026-12-01T00:00:00.000Z",
+        "dev",
+        Verdict::Pass,
+        &a,
+        &[("image", &a)],
+    );
+    fs::set_permissions(&index_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let reopened = EvidenceStore::open(home.store.dir()).unwrap();
+    reopened.sync_index(&home.oplog).unwrap();
+    let listed = reopened
+        .list_filtered(&home.oplog, &list_params(json!({"workspace": "dev"})))
+        .unwrap();
+    assert_eq!(listed.evidence.len(), 1);
+}
+
+#[test]
+fn explicit_limit_is_not_treated_as_no_filter() {
+    let home = Home::new("explicit-limit");
+    let check = "a".repeat(64);
+    for number in 0..101 {
+        let job = format!("j{number:010}");
+        seal_with(
+            &home,
+            &job,
+            "2026-12-01T00:00:00.000Z",
+            "dev",
+            Verdict::Pass,
+            &check,
+            &[],
+        );
+    }
+    home.store.sync_index(&home.oplog).unwrap();
+    assert_eq!(home.store.list(&home.oplog).unwrap().evidence.len(), 101);
+    let params = sysemble_api::EvidenceListParams {
+        workspace: None,
+        verdict: None,
+        image: None,
+        check: None,
+        job: None,
+        since: None,
+        until: None,
+        limit: Some(100),
+    };
+    let listed = home.store.list_filtered(&home.oplog, &params).unwrap();
+    assert_eq!(listed.evidence.len(), 100);
+}
+
+#[test]
+fn old_index_format_is_rebuilt() {
+    let home = Home::new("index-old-format");
+    let a = "a".repeat(64);
+    seal_with(
+        &home,
+        "j1",
+        "2026-12-01T00:00:00.000Z",
+        "dev",
+        Verdict::Pass,
+        &a,
+        &[],
+    );
+    home.store.sync_index(&home.oplog).unwrap();
+    let path = home.root.join("index/evidence.jsonl");
+    let mut value: Value =
+        serde_json::from_str(fs::read_to_string(&path).unwrap().lines().next().unwrap()).unwrap();
+    value.as_object_mut().unwrap().remove("created_at");
+    value.as_object_mut().unwrap().remove("reason");
+    fs::write(&path, format!("{value}\n")).unwrap();
+    let reopened = EvidenceStore::open(home.store.dir()).unwrap();
+    reopened.sync_index(&home.oplog).unwrap();
+    let listed = reopened
+        .list_filtered(&home.oplog, &list_params(json!({"workspace": "dev"})))
+        .unwrap();
+    assert_eq!(listed.evidence.len(), 1);
 }

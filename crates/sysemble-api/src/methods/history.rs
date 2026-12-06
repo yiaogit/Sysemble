@@ -32,6 +32,12 @@ pub struct HistoryQueryParams {
     /// 日期（`2026-12-01`）或相对时长（`90s`、`15m`、`2h`、`7d`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
+    /// 只看这个时间之前的记录（含这一刻）；写法同 `since`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    /// `ok` 只看成功的记录，`error` 只看不是 `ok` 的记录。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
     /// 最多返回多少条（最近的在前，结果按时间升序排列）。默认 100，上限 1000。
     #[serde(default = "default_limit")]
     #[schemars(range(min = 1, max = 1000))]

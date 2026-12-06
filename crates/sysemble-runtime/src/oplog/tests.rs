@@ -4,13 +4,14 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use sysemble_api::Actor;
 
 use super::time::{format_timestamp, parse_timestamp};
-use super::{params_sha256, sha256_hex, zero_hash, Oplog, OplogEntry, QueryFilters};
+use super::{is_month_file, params_sha256, sha256_hex, zero_hash, Oplog, OplogEntry, QueryFilters};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -390,4 +391,309 @@ fn history_query_filters_and_limit() {
         .expect("query combined");
     assert_eq!(combined.matched, 1);
     assert_eq!(combined.records.len(), 1);
+}
+
+#[test]
+fn history_query_until_result_and_month_skipping() {
+    let temp = TempDir::new("history-range");
+    let oplog = Oplog::open(temp.path()).unwrap();
+    for (when, target, result) in [
+        ("2026-11-30T23:00:00.000Z", "nov", "ok"),
+        ("2026-12-01T00:00:00.000Z", "one", "ok"),
+        ("2026-12-15T12:00:00.000Z", "two", "SYSEMBLE_INTERNAL"),
+        ("2027-01-01T00:00:00.000Z", "jan", "ok"),
+    ] {
+        oplog
+            .append_at(entry("env.exec", target, result), at(when))
+            .unwrap();
+    }
+    let filters = QueryFilters {
+        since_ms: Some(parse_timestamp("2026-12-01").unwrap()),
+        until_ms: Some(parse_timestamp("2026-12-31").unwrap()),
+        ..QueryFilters::default()
+    };
+    let december = oplog.query(&filters).unwrap();
+    assert_eq!(
+        december
+            .records
+            .iter()
+            .map(|record| record.target.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "two"]
+    );
+    let errors = oplog
+        .query(&QueryFilters {
+            result: Some(false),
+            ..QueryFilters::default()
+        })
+        .unwrap();
+    assert_eq!(errors.matched, 1);
+    assert_eq!(errors.records[0].target, "two");
+    let oks = oplog
+        .query(&QueryFilters {
+            result: Some(true),
+            ..QueryFilters::default()
+        })
+        .unwrap();
+    assert_eq!(oks.matched, 3);
+
+    // The November and January files are outside the range; making them
+    // unreadable must not affect the December-only query.
+    for month in ["2026-11.jsonl", "2027-01.jsonl"] {
+        fs::write(temp.path().join(month), "not an operation record\n").unwrap();
+    }
+    let december = oplog.query(&filters).unwrap();
+    assert_eq!(december.matched, 2);
+}
+
+#[test]
+fn evidence_registrations_are_updated_by_append_without_a_rescan() {
+    let temp = TempDir::new("incremental");
+    let oplog = Oplog::open(temp.path()).unwrap();
+    assert!(oplog.registered_evidence().unwrap().is_empty());
+    for (id, verdict) in [("e1", "pass"), ("e2", "fail")] {
+        oplog
+            .append(OplogEntry {
+                session: "system".to_string(),
+                actor: Actor::System,
+                method: "evidence.seal".to_string(),
+                target: id.to_string(),
+                params_sha256: "a".repeat(64),
+                summary: format!("verdict={verdict} workspace=dev"),
+                result: "ok".to_string(),
+                duration_ms: 0,
+                job: Some("j1".to_string()),
+            })
+            .unwrap();
+    }
+    let registered = oplog.registered_evidence().unwrap();
+    assert_eq!(
+        registered
+            .iter()
+            .map(|one| one.id.as_str())
+            .collect::<Vec<_>>(),
+        ["e1", "e2"]
+    );
+    assert_eq!(oplog.last_not_pass().unwrap().id, "e2");
+}
+
+#[test]
+fn unreadable_history_makes_the_derived_snapshot_unknown() {
+    let temp = TempDir::new("unknown");
+    {
+        let oplog = Oplog::open(temp.path()).unwrap();
+        oplog.append(entry("env.up", "dev", "ok")).unwrap();
+    }
+    let file = fs::read_dir(temp.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let valid = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("not json\n{valid}")).unwrap();
+    let oplog = Oplog::open(temp.path()).unwrap();
+    assert!(oplog.registered_evidence().is_none());
+    assert!(oplog.last_not_pass().is_none());
+}
+
+/// Performance data for N12. Not part of the normal suite:
+/// `M3_7_RECORDS=1000000 M3_7_EVIDENCE=10000 cargo test -p sysemble-runtime --lib m3_7_scale -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn m3_7_scale() {
+    use std::io::Write;
+    use std::time::Instant;
+
+    let records: u64 = std::env::var("M3_7_RECORDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1_000_000);
+    let evidence_count: u64 = std::env::var("M3_7_EVIDENCE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(10_000);
+    let temp = TempDir::new("scale");
+
+    let history_dir = temp.path().join("history");
+    fs::create_dir_all(&history_dir).unwrap();
+    let months: Vec<String> = (0..36)
+        .map(|index| {
+            let year = 2024 + index / 12;
+            let month = index % 12 + 1;
+            format!("{year}-{month:02}")
+        })
+        .collect();
+    let months: Vec<&str> = months.iter().map(String::as_str).collect();
+    let mut seq = 0u64;
+    for (index, month) in months.iter().enumerate() {
+        let file = fs::File::create(history_dir.join(format!("{month}.jsonl"))).unwrap();
+        let mut out = std::io::BufWriter::new(file);
+        let count = records / months.len() as u64
+            + u64::from(index == 0 && !records.is_multiple_of(months.len() as u64));
+        for in_month in 0..count {
+            seq += 1;
+            let day = 1 + in_month % 28;
+            let ts = if *month == "2026-12" && in_month + 15 >= count {
+                format!("2026-12-{:02}T12:00:00.000Z", day.min(15))
+            } else {
+                format!("{month}-{day:02}T12:00:00.000Z")
+            };
+            let record = json!({
+                "seq": seq, "ts": ts, "session": "s", "actor": "agent",
+                "method": "env.exec", "target": "dev",
+                "params_sha256": "0".repeat(64), "summary": "exec: dev",
+                "result": "ok", "duration_ms": 1, "job": null,
+                "prev": "0".repeat(64), "hash": "0".repeat(64)
+            });
+            writeln!(out, "{record}").unwrap();
+        }
+    }
+    let start = Instant::now();
+    let oplog = Oplog::open(&history_dir).unwrap();
+    let open_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    let found = oplog
+        .query(&QueryFilters {
+            since_ms: Some(parse_timestamp("2026-12-17").unwrap()),
+            until_ms: Some(parse_timestamp("2026-12-31").unwrap()),
+            ..QueryFilters::default()
+        })
+        .unwrap();
+    let query_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    let _last = oplog.last_not_pass();
+    let last_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+    let evidence_dir = temp.path().join("evidence-home");
+    let evidence_log = evidence_dir.join("oplog");
+    fs::create_dir_all(&evidence_log).unwrap();
+    {
+        let file = fs::File::create(evidence_log.join("2026-12.jsonl")).unwrap();
+        let mut out = std::io::BufWriter::new(file);
+        for number in 1..=evidence_count {
+            let record = json!({
+                "seq": number, "ts": "2026-12-05T15:34:56.000Z", "session": "system",
+                "actor": "system", "method": "evidence.seal", "target": format!("e{number}"),
+                "params_sha256": "a".repeat(64), "summary": "verdict=pass workspace=dev",
+                "result": "ok", "duration_ms": 0, "job": "j1",
+                "prev": "0".repeat(64), "hash": "0".repeat(64)
+            });
+            writeln!(out, "{record}").unwrap();
+        }
+    }
+    let evidence_oplog = Arc::new(Oplog::open(&evidence_log).unwrap());
+    let store = crate::evidence::EvidenceStore::open(evidence_dir.join("evidence")).unwrap();
+    let start = Instant::now();
+    store.sync_index(&evidence_oplog).unwrap();
+    let index_sync_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    let listed = store
+        .list_filtered(
+            &evidence_oplog,
+            &sysemble_api::EvidenceListParams {
+                workspace: Some("dev".to_string()),
+                verdict: None,
+                image: None,
+                check: None,
+                job: None,
+                since: None,
+                until: None,
+                limit: Some(100),
+            },
+        )
+        .unwrap();
+    let list_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let index = evidence_dir.join("index/evidence.jsonl");
+    fs::remove_file(&index).unwrap();
+    let reopened = crate::evidence::EvidenceStore::open(evidence_dir.join("evidence")).unwrap();
+    let start = Instant::now();
+    reopened.sync_index(&evidence_oplog).unwrap();
+    let rebuild_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let supervisor =
+        crate::supervisor::Supervisor::new(crate::supervisor::SupervisorConfig::new(&evidence_dir))
+            .unwrap();
+    supervisor.attach_oplog(Arc::clone(&evidence_oplog));
+    let start = Instant::now();
+    let summary = supervisor.summary();
+    let summary_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(summary.is_well_formed());
+    println!(
+        "M3-7 records={records} evidence={evidence_count} open={open_ms:.1}ms query={query_ms:.1}ms last_not_pass={last_ms:.1}ms index_sync={index_sync_ms:.1}ms list={list_ms:.1}ms rebuild={rebuild_ms:.1}ms summary={summary_ms:.1}ms records_found={} evidence_listed={}",
+        found.records.len(),
+        listed.evidence.len()
+    );
+}
+
+#[test]
+fn same_length_external_changes_are_not_answered_from_the_old_snapshot() {
+    let temp = TempDir::new("same-length");
+    let oplog = Oplog::open(temp.path()).unwrap();
+    oplog
+        .append(OplogEntry {
+            session: "system".to_string(),
+            actor: Actor::System,
+            method: "evidence.seal".to_string(),
+            target: "e1".to_string(),
+            params_sha256: "a".repeat(64),
+            summary: "verdict=pass workspace=dev".to_string(),
+            result: "ok".to_string(),
+            duration_ms: 0,
+            job: Some("j1".to_string()),
+        })
+        .unwrap();
+    assert_eq!(oplog.registered_evidence().unwrap().len(), 1);
+    let file = fs::read_dir(temp.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut bytes = fs::read(&file).unwrap();
+    let last_json = bytes.iter().rposition(|byte| *byte != b'\n').unwrap();
+    bytes[last_json] = b' ';
+    fs::write(&file, &bytes).unwrap();
+    let file_handle = fs::File::options().write(true).open(&file).unwrap();
+    file_handle
+        .set_times(
+            fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1_800_000_000)),
+        )
+        .unwrap();
+    assert!(oplog.registered_evidence().is_none());
+
+    let temp = TempDir::new("same-length-inode");
+    let oplog = Oplog::open(temp.path()).unwrap();
+    oplog
+        .append(OplogEntry {
+            session: "system".to_string(),
+            actor: Actor::System,
+            method: "evidence.seal".to_string(),
+            target: "e1".to_string(),
+            params_sha256: "a".repeat(64),
+            summary: "verdict=pass workspace=dev".to_string(),
+            result: "ok".to_string(),
+            duration_ms: 0,
+            job: Some("j1".to_string()),
+        })
+        .unwrap();
+    let file = fs::read_dir(temp.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let replacement = temp.path().join("replacement");
+    fs::write(&replacement, fs::read(&file).unwrap()).unwrap();
+    fs::rename(&replacement, &file).unwrap();
+    assert!(oplog.registered_evidence().is_none());
+}
+
+#[test]
+fn month_file_names_must_name_a_real_month() {
+    assert!(is_month_file("2026-01.jsonl"));
+    assert!(is_month_file("2026-12.jsonl"));
+    assert!(!is_month_file("2026-00.jsonl"));
+    assert!(!is_month_file("2026-13.jsonl"));
+    assert!(!is_month_file("2026-99.jsonl"));
+    assert!(!is_month_file("notes.jsonl"));
 }

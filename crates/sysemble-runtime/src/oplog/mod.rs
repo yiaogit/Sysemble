@@ -19,11 +19,12 @@ mod tests;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use crate::evidence::Registered;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sysemble_api::{Actor, HistoryRecord};
@@ -67,6 +68,10 @@ pub struct QueryFilters {
     pub method: Option<String>,
     /// Absolute threshold in epoch milliseconds.
     pub since_ms: Option<i64>,
+    /// Inclusive upper threshold in epoch milliseconds.
+    pub until_ms: Option<i64>,
+    /// `Some(true)` for `ok`, `Some(false)` for anything else.
+    pub result: Option<bool>,
     /// Return at most this many of the newest matches.
     pub limit: usize,
 }
@@ -77,6 +82,8 @@ impl Default for QueryFilters {
             env: None,
             method: None,
             since_ms: None,
+            until_ms: None,
+            result: None,
             limit: usize::MAX,
         }
     }
@@ -165,11 +172,33 @@ pub fn params_sha256(params: &Value) -> String {
     sha256_hex(canonical.as_bytes())
 }
 
+#[derive(Debug, Clone)]
+struct FileStamp {
+    path: PathBuf,
+    length: u64,
+    modified: Option<std::time::SystemTime>,
+    device: u64,
+    inode: u64,
+}
+
+#[derive(Debug, Clone)]
+struct Derived {
+    evidence: std::sync::Arc<Vec<Registered>>,
+    last_not_pass: Option<Registered>,
+    /// File identity, size and modification time when the snapshot was
+    /// built or last updated. An externally changed log makes the snapshot
+    /// unknown again.
+    stamps: Vec<FileStamp>,
+}
+
 #[derive(Debug)]
 struct State {
     month: String,
     seq: u64,
     prev: String,
+    /// `None` when the log could not be read through at open: then nothing
+    /// is known, which is not the same as "nothing is registered".
+    derived: Option<Derived>,
 }
 
 /// The append-only operation log of one runtime home.
@@ -188,10 +217,12 @@ impl Oplog {
             .map_err(|error| io_error(&dir, error))?;
 
         let files = list_files(&dir)?;
+        let derived = derive_from_files(&files);
         let mut state = State {
             month: String::new(),
             seq: 0,
             prev: zero_hash(),
+            derived,
         };
         for path in files.iter().rev() {
             let Some((seq, hash)) = read_file_tail(path)? else {
@@ -201,6 +232,7 @@ impl Oplog {
                 month: month_of(path),
                 seq,
                 prev: hash,
+                derived: state.derived.clone(),
             };
             break;
         }
@@ -302,9 +334,7 @@ impl Oplog {
         state.seq = seq;
         state.prev = hash.clone();
         state.month = month;
-        drop(state);
-
-        Ok(HistoryRecord {
+        let record = HistoryRecord {
             seq,
             ts,
             session: entry.session,
@@ -318,7 +348,90 @@ impl Oplog {
             job: entry.job,
             prev,
             hash,
-        })
+        };
+        if let Some(derived) = state.derived.as_mut() {
+            if let Ok(metadata) = fs::metadata(&path) {
+                let stamp = file_stamp(path.clone(), &metadata);
+                if let Some(entry) = derived.stamps.iter_mut().find(|known| known.path == path) {
+                    *entry = stamp;
+                } else {
+                    derived.stamps.push(stamp);
+                }
+            }
+            if record.method == "evidence.seal"
+                && record.result == "ok"
+                && sysemble_api::is_evidence_id(&record.target)
+            {
+                let registered = Registered {
+                    seq: record.seq,
+                    id: record.target.clone(),
+                    digest: record.params_sha256.clone(),
+                    at: record.ts.clone(),
+                    job: record.job.clone(),
+                    summary: record.summary.clone(),
+                };
+                let mut evidence = derived.evidence.as_ref().clone();
+                evidence.push(registered.clone());
+                derived.evidence = std::sync::Arc::new(evidence);
+                if last_not_pass_verdict(&registered).is_some() {
+                    derived.last_not_pass = Some(registered);
+                }
+            }
+        }
+        drop(state);
+        Ok(record)
+    }
+
+    /// The registration snapshot. `None` when the log could not be read
+    /// through when it was opened.
+    pub(crate) fn registered_evidence(&self) -> Option<std::sync::Arc<Vec<Registered>>> {
+        let mut state = self.lock();
+        if !self.still_matches(&state) {
+            state.derived = None;
+            return None;
+        }
+        state
+            .derived
+            .as_ref()
+            .map(|derived| std::sync::Arc::clone(&derived.evidence))
+    }
+
+    /// The latest registration whose verdict was not `pass`.
+    pub(crate) fn last_not_pass(&self) -> Option<Registered> {
+        let mut state = self.lock();
+        if !self.still_matches(&state) {
+            state.derived = None;
+            return None;
+        }
+        state
+            .derived
+            .as_ref()
+            .and_then(|derived| derived.last_not_pass.clone())
+    }
+
+    /// The snapshot stamp is length, modification time (nanoseconds), device
+    /// number and inode. An external change that restores the length, the
+    /// modification time and the inode cannot be seen here; `history.verify`
+    /// re-reading the chain is the backstop for that case.
+    fn still_matches(&self, state: &State) -> bool {
+        let Some(derived) = state.derived.as_ref() else {
+            return false;
+        };
+        let Ok(files) = list_files(&self.dir) else {
+            return false;
+        };
+        files.len() == derived.stamps.len()
+            && files.iter().all(|path| {
+                fs::metadata(path)
+                    .ok()
+                    .zip(derived.stamps.iter().find(|known| known.path == *path))
+                    .is_some_and(|(metadata, stamp)| {
+                        metadata.len() == stamp.length
+                            && metadata.dev() == stamp.device
+                            && metadata.ino() == stamp.inode
+                            && metadata.modified().ok() == stamp.modified
+                    })
+            })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -330,6 +443,70 @@ impl Oplog {
     fn month_path(&self, month: &str) -> PathBuf {
         self.dir.join(format!("{month}.jsonl"))
     }
+}
+
+fn last_not_pass_verdict(registered: &Registered) -> Option<bool> {
+    let mut verdict = None;
+    for part in registered.summary.split(' ') {
+        if let Some((key, value)) = part.split_once('=') {
+            if key == "verdict" {
+                verdict = Some(value != "pass");
+            }
+        }
+    }
+    verdict.filter(|not_pass| *not_pass)
+}
+
+fn file_stamp(path: PathBuf, metadata: &fs::Metadata) -> FileStamp {
+    FileStamp {
+        path,
+        length: metadata.len(),
+        modified: metadata.modified().ok(),
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    }
+}
+
+/// Build the derived snapshots from the log files once, at open. Any
+/// unreadable or malformed line makes the whole snapshot unknown.
+fn derive_from_files(files: &[PathBuf]) -> Option<Derived> {
+    let mut evidence = Vec::new();
+    let mut last_not_pass = None;
+    let mut stamps = Vec::new();
+    for path in files {
+        let metadata = fs::metadata(path).ok()?;
+        stamps.push(file_stamp(path.clone(), &metadata));
+        let text = fs::read_to_string(path).ok()?;
+        for line in text.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let record: HistoryRecord = serde_json::from_str(line).ok()?;
+            if record.method != "evidence.seal"
+                || record.result != "ok"
+                || !sysemble_api::is_evidence_id(&record.target)
+            {
+                continue;
+            }
+            let registered = Registered {
+                seq: record.seq,
+                id: record.target,
+                digest: record.params_sha256,
+                at: record.ts,
+                job: record.job,
+                summary: record.summary,
+            };
+            if last_not_pass_verdict(&registered).is_some() {
+                last_not_pass = Some(registered.clone());
+            }
+            evidence.push(registered);
+        }
+    }
+    Some(Derived {
+        evidence: std::sync::Arc::new(evidence),
+        last_not_pass,
+        stamps,
+    })
 }
 
 fn canonical_json(line: &BTreeMap<String, Value>) -> Result<String, OplogError> {
@@ -350,6 +527,10 @@ fn is_month_file(name: &str) -> bool {
         && bytes[4] == b'-'
         && bytes[..4].iter().all(u8::is_ascii_digit)
         && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && name
+            .get(5..7)
+            .and_then(|month| month.parse::<u8>().ok())
+            .is_some_and(|month| (1..=12).contains(&month))
         && name.ends_with(".jsonl")
 }
 
@@ -369,7 +550,7 @@ pub(crate) fn list_files(dir: &Path) -> Result<Vec<PathBuf>, OplogError> {
         let Some(name) = name.to_str() else {
             continue;
         };
-        if is_month_file(name) {
+        if name.ends_with(".jsonl") {
             files.push(entry.path());
         }
     }

@@ -731,86 +731,69 @@ impl Supervisor {
     /// (then nothing can be said, and `summary` is no place for an error).
     pub(super) fn last_not_pass(&self) -> Option<crate::nodes::summary::LastVerdict> {
         let oplog = self.oplog().ok()?;
-        // Not known what is registered: nothing to say, and nothing kept.
-        let registered = self.registered_evidence()?;
-        self.last_not_pass.at(
-            oplog.last_seq(),
-            || self.find_last_not_pass(&registered),
-            |_| true,
-        )
+        let one = oplog.last_not_pass()?;
+        self.last_not_pass_of(&one)
     }
 
-    fn find_last_not_pass(
+    fn last_not_pass_of(
         &self,
-        registered: &[crate::evidence::Registered],
+        one: &crate::evidence::Registered,
     ) -> Option<crate::nodes::summary::LastVerdict> {
         use crate::nodes::summary::LastVerdict;
-        for one in registered.iter().rev() {
-            let Some(manifest) = self.evidence().manifest_of(&one.id) else {
-                // Registered, and its manifest is gone or damaged: all that
-                // is known of it is what its registration says.
-                match verdict_in(&one.summary) {
-                    Some((Verdict::Pass, _)) | None => continue,
-                    Some((verdict, workspace)) => {
-                        return Some(LastVerdict {
-                            evidence: one.id.clone(),
-                            workspace,
-                            verdict,
-                            step: None,
-                            reason: None,
-                            detail: Some(
-                                "its evidence directory is missing or cannot be read".to_string(),
-                            ),
-                            serial_tail: Vec::new(),
-                        })
-                    }
-                }
-            };
-            if manifest.verdict == Verdict::Pass {
-                continue;
-            }
-            // The step that decided it: in the first execution that ended
-            // as the whole did, the first step with that verdict (and, for
-            // "no conclusion", that reason).
-            let run = manifest
-                .runs
-                .iter()
-                .find(|run| run.verdict == manifest.verdict && run.reason == manifest.reason)
-                .or_else(|| {
-                    manifest
-                        .runs
-                        .iter()
-                        .find(|run| run.verdict != Verdict::Pass)
-                });
-            let step = run.and_then(|run| {
-                run.steps
-                    .iter()
-                    .find(|step| step.verdict == run.verdict && step.reason == run.reason)
-            });
-            return Some(LastVerdict {
-                evidence: manifest.id.clone(),
-                workspace: manifest.workspace.clone(),
-                verdict: manifest.verdict,
-                step: step.map(|step| {
-                    (
-                        step.index as usize,
-                        wire(&step.kind).unwrap_or_else(|| "step".to_string()),
-                    )
+        let Some(manifest) = self.evidence().manifest_of(&one.id) else {
+            return match verdict_in(&one.summary) {
+                Some((Verdict::Pass, _)) | None => None,
+                Some((verdict, workspace)) => Some(LastVerdict {
+                    evidence: one.id.clone(),
+                    workspace,
+                    verdict,
+                    step: None,
+                    reason: None,
+                    detail: Some("its evidence directory is missing or cannot be read".to_string()),
+                    serial_tail: Vec::new(),
                 }),
-                reason: manifest.reason.as_ref().and_then(wire),
-                detail: step.and_then(|step| step.detail.clone()),
-                serial_tail: run
-                    .map(|run| {
-                        serial_tail(
-                            &self.evidence().dir_of(&manifest.id),
-                            run.run,
-                            manifest.runs.len() > 1,
-                        )
-                    })
-                    .unwrap_or_default(),
-            });
+            };
+        };
+        if manifest.verdict == Verdict::Pass {
+            return None;
         }
-        None
+        let run = manifest
+            .runs
+            .iter()
+            .find(|run| run.verdict == manifest.verdict && run.reason == manifest.reason)
+            .or_else(|| {
+                manifest
+                    .runs
+                    .iter()
+                    .find(|run| run.verdict != Verdict::Pass)
+            });
+        let step = run.and_then(|run| {
+            run.steps
+                .iter()
+                .find(|step| step.verdict == run.verdict && step.reason == run.reason)
+        });
+        Some(LastVerdict {
+            evidence: manifest.id.clone(),
+            workspace: manifest.workspace.clone(),
+            verdict: manifest.verdict,
+            step: step.map(|step| {
+                (
+                    step.index as usize,
+                    wire(&step.kind).unwrap_or_else(|| "step".to_string()),
+                )
+            }),
+            reason: manifest.reason.as_ref().and_then(wire),
+            detail: step.and_then(|step| step.detail.clone()),
+            serial_tail: run
+                .map(|run| {
+                    serial_tail(
+                        &self.evidence().dir_of(&manifest.id),
+                        run.run,
+                        manifest.runs.len() > 1,
+                    )
+                })
+                .unwrap_or_default(),
+        })
     }
 }
 

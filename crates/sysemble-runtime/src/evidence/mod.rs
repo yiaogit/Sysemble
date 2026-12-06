@@ -27,6 +27,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod index;
+
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sysemble_api::{
     evidence_listing, evidence_seal_summary, is_evidence_id, Actor, ApiError, ErrorCode,
@@ -50,6 +53,8 @@ const VERDICT_METHOD: &str = "verify.run";
 /// One `evidence.seal` line of the operation log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registered {
+    /// The `seq` of the registration line.
+    pub seq: u64,
     pub id: String,
     /// The digest of the directory, as registered.
     pub digest: String,
@@ -68,24 +73,10 @@ fn number_of(id: &str) -> Option<u64> {
 /// An error when the log cannot be read through: then it is not known what
 /// is registered, and the caller must not take that for "nothing".
 pub fn registrations(oplog: &Oplog) -> Result<Vec<Registered>, String> {
-    let found = oplog
-        .query(&QueryFilters {
-            method: Some(EVIDENCE_SEAL_METHOD.to_string()),
-            ..QueryFilters::default()
-        })
-        .map_err(|error| error.to_string())?;
-    Ok(found
-        .records
-        .into_iter()
-        .filter(|record| is_evidence_id(&record.target) && record.result == "ok")
-        .map(|record| Registered {
-            id: record.target,
-            digest: record.params_sha256,
-            at: record.ts,
-            job: record.job,
-            summary: record.summary,
-        })
-        .collect())
+    oplog
+        .registered_evidence()
+        .map(|registered| registered.as_ref().clone())
+        .ok_or_else(|| "the operation log cannot be read through".to_string())
 }
 
 fn hex(digest: impl AsRef<[u8]>) -> String {
@@ -237,20 +228,40 @@ pub struct EvidenceStore {
     dir: PathBuf,
     /// Held from taking a number to registering it.
     sealing: Mutex<()>,
+    index: index::EvidenceIndex,
 }
 
 impl EvidenceStore {
     pub fn open(dir: impl Into<PathBuf>) -> io::Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
+        let index = index::EvidenceIndex::new(dir.parent().unwrap_or_else(|| Path::new(".")));
         Ok(Self {
             dir,
             sealing: Mutex::new(()),
+            index,
         })
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Make the derived index match the registrations (rebuilding if needed).
+    pub fn sync_index(&self, oplog: &Oplog) -> Result<(), ApiError> {
+        self.index.sync(self, oplog)
+    }
+
+    /// `evidence.list` with filters; uses the derived index.
+    pub fn list_filtered(
+        &self,
+        oplog: &Oplog,
+        params: &sysemble_api::EvidenceListParams,
+    ) -> Result<EvidenceListResult, ApiError> {
+        self.sync_index(oplog)?;
+        Ok(EvidenceListResult {
+            evidence: self.index.list(params)?,
+        })
     }
 
     /// Where the evidence `id` is, whether or not it is there.
@@ -662,10 +673,15 @@ impl Staging {
                     })
                     .map_err(|error| error.to_string())
             });
-        if let Err(error) = appended {
-            remove_tree(&place);
-            return Err(failed("registered", &error));
-        }
+        let record = match appended {
+            Ok(record) => record,
+            Err(error) => {
+                remove_tree(&place);
+                return Err(failed("registered", &error));
+            }
+        };
+        let value = serde_json::to_value(&manifest).unwrap_or(Value::Null);
+        store.index.append(&value, record.seq, &record.ts);
         Ok(Seal {
             id,
             digest,
