@@ -16,6 +16,8 @@
 mod diff;
 mod exit;
 mod freeze;
+#[cfg(target_os = "linux")]
+mod net;
 mod target;
 mod util;
 
@@ -44,6 +46,13 @@ fn main() -> ExitCode {
         Some("freeze") => freeze::main(rest),
         Some("diff") => diff::cli(rest),
         Some("target") => return target::main(rest),
+        #[cfg(target_os = "linux")]
+        Some("net") => return std::process::ExitCode::from(net::main(rest)),
+        #[cfg(not(target_os = "linux"))]
+        Some("net") => {
+            eprintln!("error: net commands are only available in a Linux build");
+            exit::UNSUPPORTED
+        }
         Some(other) => {
             if other.starts_with('-') {
                 eprintln!("error: unknown option: {other}");
@@ -70,6 +79,7 @@ usage:
   sysemble-guest diff --old <DEVICE|DIR> --new <DEVICE|DIR> [--json] [--full]
                       [--exclude-file <FILE>]
   sysemble-guest target <up|status|down|serial|frame|textbuf|keys|serial-write> ...
+  sysemble-guest net <up|down|probe|probe-connect> ...
   sysemble-guest --help | --version
 
 commands:
@@ -81,6 +91,8 @@ commands:
            only); directories are compared in place on any platform.
   target   Start, inspect, drive and stop a test target inside this guest.
            Linux only; see `sysemble-guest target --help`.
+  net      Create, remove and probe the named networks that targets use.
+           Linux only.
 
 Run `sysemble-guest <command> --help` for the options of one command."
     )

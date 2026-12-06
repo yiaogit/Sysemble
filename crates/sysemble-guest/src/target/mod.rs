@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 #[cfg(target_os = "linux")]
-mod cli;
+pub(crate) mod cli;
 #[cfg(target_os = "linux")]
 mod commands;
 #[cfg(target_os = "linux")]
@@ -19,6 +19,8 @@ mod error;
 mod launch;
 #[cfg(target_os = "linux")]
 mod lock;
+#[cfg(target_os = "linux")]
+mod m3;
 #[cfg(target_os = "linux")]
 mod probe;
 #[cfg(target_os = "linux")]
@@ -71,6 +73,10 @@ usage:
   sysemble-guest target load --state-dir <DIR> --instance <ID> --id <t<N>> [--timeout-s <N>]
   sysemble-guest target diff --state-dir <DIR> --instance <ID> --from <t<N>> [--to <t<N>>] --out <FILE> [--timeout-s <N>]
   sysemble-guest target probe --work-root <DIR> --file <RELATIVE-PATH> [--file <RELATIVE-PATH> ...]
+  sysemble-guest target link --state-dir <DIR> --instance <ID> --nic <i> (--set <JSON> | --clear | --unplug | --plug)
+  sysemble-guest target disk-error --state-dir <DIR> --instance <ID> --disk <k> (--on | --off)
+  sysemble-guest target balloon --state-dir <DIR> --instance <ID> (--mb <N> | --query)
+  sysemble-guest target clock --state-dir <DIR> --instance <ID> --offset-ms <N>
 
 Every subcommand prints exactly one JSON object on success or failure.
 See docs/design/0008-target-driver.md section 4 for the fields and exit codes.",

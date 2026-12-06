@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use serde_json::{json, Value};
+
 use support::TempDir;
 use sysemble_runtime::exec::{CapturedOutput, ExecError};
 use sysemble_runtime::target::driver::{
@@ -710,4 +712,103 @@ fn images_that_point_outside_themselves_are_refused_as_the_real_tool_reports_the
             .expect("down")
             .now_absent
     );
+}
+
+/// A hand-written `version: 2` launch specification, without `nics`, run
+/// against the real emulator. This is the macOS-only parts' first real run;
+/// it needs no root and no guest image.
+#[test]
+#[ignore = "needs a real emulator and qemu-img; run with --ignored"]
+fn a_version_2_launch_has_balloon_block_nodes_rtc_and_live_fault_controls() {
+    let bench = Bench::new("real-v2");
+    let main = bench.blank("main.raw");
+    let instance = bench.instance.to_string();
+    let value = json!({
+        "version": 2,
+        "instance": instance,
+        "arch": "x86_64",
+        "firmware": "bios",
+        "cpus": 2,
+        "memory_mb": 512,
+        "display": false,
+        "main": {"path": main.to_string_lossy(), "media": "disk"},
+        "disks": [],
+        "clock_offset_ms": 60_000,
+    });
+    let launch = bench.dir.join("launch-v2.json");
+    std::fs::write(&launch, serde_json::to_vec(&value).unwrap()).unwrap();
+    let state_dir = bench.state_dir.to_string_lossy().into_owned();
+    let run = |args: &[&str]| -> Value {
+        let output = Command::new(support::bin())
+            .arg("target")
+            .args(args)
+            .env(
+                "SYSEMBLE_TARGET_FIRMWARE_ROOT",
+                std::env::var("SYSEMBLE_TARGET_FIRMWARE_ROOT").unwrap_or_default(),
+            )
+            .output()
+            .expect("run the tool");
+        assert!(
+            output.status.success(),
+            "target {args:?}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        serde_json::from_slice(&output.stdout).expect("JSON answer")
+    };
+    let up = run(&[
+        "up",
+        "--state-dir",
+        &state_dir,
+        "--instance",
+        &instance,
+        "--launch",
+        launch.to_str().unwrap(),
+    ]);
+    assert_eq!(up["state"], "running");
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(bench.state_dir.join("state.json")).unwrap())
+            .unwrap();
+    let argv = saved["emulator"]["argv"].as_array().unwrap();
+    let argv: Vec<&str> = argv.iter().filter_map(Value::as_str).collect();
+    assert!(argv.contains(&"virtio-balloon-pci,id=balloon0"));
+    assert!(argv.iter().any(|arg| arg.starts_with("base=")), "{argv:?}");
+    assert!(argv
+        .iter()
+        .any(|arg| arg.starts_with("driver=raw,node-name=d0")));
+    let status = run(&["status", "--state-dir", &state_dir, "--instance", &instance]);
+    assert_eq!(status["state"], "running");
+    assert!(status["balloon_mb"].as_u64().unwrap_or(0) > 0);
+    let on = run(&[
+        "disk-error",
+        "--state-dir",
+        &state_dir,
+        "--instance",
+        &instance,
+        "--disk",
+        "0",
+        "--on",
+    ]);
+    assert_eq!(on["on"], true);
+    let off = run(&[
+        "disk-error",
+        "--state-dir",
+        &state_dir,
+        "--instance",
+        &instance,
+        "--disk",
+        "0",
+        "--off",
+    ]);
+    assert_eq!(off["on"], false);
+    let balloon = run(&[
+        "balloon",
+        "--state-dir",
+        &state_dir,
+        "--instance",
+        &instance,
+        "--query",
+    ]);
+    assert!(balloon["actual_mb"].as_u64().unwrap() > 0);
+    let down = run(&["down", "--state-dir", &state_dir, "--instance", &instance]);
+    assert_eq!(down["state"], "absent");
 }

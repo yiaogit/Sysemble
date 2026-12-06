@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -25,8 +26,18 @@ pub enum ExtraDisk {
 }
 
 #[derive(Debug, Clone)]
+pub struct Nic {
+    #[allow(dead_code)] // kept for diagnostics; the host names the network
+    pub net: String,
+    pub tap: String,
+    pub bridge: String,
+    pub mac: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct Launch {
     pub raw: Vec<u8>,
+    pub version: u64,
     pub arch: String,
     pub firmware: String,
     pub cpus: u64,
@@ -35,6 +46,9 @@ pub struct Launch {
     pub main: MainDisk,
     pub disks: Vec<ExtraDisk>,
     pub ssh_guest_port: Option<u16>,
+    pub ssh_host_port: Option<u16>,
+    pub nics: Vec<Nic>,
+    pub clock_offset_ms: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -55,8 +69,11 @@ pub fn instance_from_raw(raw: &[u8]) -> Result<String, Failure> {
     let object = value
         .as_object()
         .ok_or_else(|| Failure::invalid("launch.json must be a JSON object"))?;
-    if object.get("version").and_then(Value::as_u64) != Some(1) {
-        return Err(Failure::invalid("launch.json version must be 1"));
+    if !matches!(
+        object.get("version").and_then(Value::as_u64),
+        Some(1) | Some(2)
+    ) {
+        return Err(Failure::invalid("launch.json version must be 1 or 2"));
     }
     string_field(object, "instance")
 }
@@ -67,8 +84,12 @@ pub fn parse(raw: Vec<u8>) -> Result<Launch, Failure> {
     let object = value
         .as_object()
         .ok_or_else(|| Failure::invalid("launch.json must be a JSON object"))?;
-    if object.get("version").and_then(Value::as_u64) != Some(1) {
-        return Err(Failure::invalid("launch.json version must be 1"));
+    let version = object
+        .get("version")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| Failure::invalid("launch.json version must be 1 or 2"))?;
+    if version != 1 && version != 2 {
+        return Err(Failure::invalid("launch.json version must be 1 or 2"));
     }
     string_field(object, "instance")?;
     let arch = string_field(object, "arch")?;
@@ -127,8 +148,46 @@ pub fn parse(raw: Vec<u8>) -> Result<Launch, Failure> {
             Ok(port as u16)
         })
         .transpose()?;
+    let mut ssh_host_port = None;
+    let mut nics = Vec::new();
+    let mut clock_offset_ms = 0i64;
+    if version == 2 {
+        ssh_host_port = match object.get("ssh_host_port") {
+            None => None,
+            Some(value) => {
+                let port = value.as_u64().ok_or_else(|| {
+                    Failure::invalid("launch.json ssh_host_port must be an integer")
+                })?;
+                if !(2222..=2229).contains(&port) {
+                    return Err(Failure::invalid(
+                        "launch.json ssh_host_port must be between 2222 and 2229",
+                    ));
+                }
+                Some(port as u16)
+            }
+        };
+        if ssh_guest_port.is_some() != ssh_host_port.is_some() {
+            return Err(Failure::invalid(
+                "launch.json ssh_host_port is required exactly when ssh_guest_port is given",
+            ));
+        }
+        nics = parse_nics(object.get("nics"))?;
+        if let Some(value) = object.get("clock_offset_ms") {
+            let offset = value.as_i64().ok_or_else(|| {
+                Failure::invalid("launch.json clock_offset_ms must be an integer")
+            })?;
+            let limit: i64 = 3_155_760_000_000;
+            if offset.unsigned_abs() > limit as u64 {
+                return Err(Failure::invalid(
+                    "launch.json clock_offset_ms must be within 100 years",
+                ));
+            }
+            clock_offset_ms = offset;
+        }
+    }
     Ok(Launch {
         raw,
+        version,
         arch,
         firmware,
         cpus,
@@ -137,7 +196,75 @@ pub fn parse(raw: Vec<u8>) -> Result<Launch, Failure> {
         main,
         disks,
         ssh_guest_port,
+        ssh_host_port,
+        nics,
+        clock_offset_ms,
     })
+}
+
+fn parse_nics(value: Option<&Value>) -> Result<Vec<Nic>, Failure> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let array = value
+        .as_array()
+        .ok_or_else(|| Failure::invalid("launch.json nics must be an array"))?;
+    if array.len() > 4 {
+        return Err(Failure::invalid(
+            "launch.json nics must have at most 4 entries",
+        ));
+    }
+    let mut nics = Vec::with_capacity(array.len());
+    for (index, item) in array.iter().enumerate() {
+        let object = item.as_object().ok_or_else(|| {
+            Failure::invalid(format!("launch.json nics[{index}] must be an object"))
+        })?;
+        let net = string_field(object, "net")?;
+        let tap = string_field(object, "tap")?;
+        let bridge = string_field(object, "bridge")?;
+        let mac = string_field(object, "mac")?;
+        if !valid_interface_name(&tap) || !valid_interface_name(&bridge) {
+            return Err(Failure::invalid(format!(
+                "launch.json nics[{index}] tap and bridge must match ^sx[a-z0-9-]{{1,13}}$"
+            )));
+        }
+        if !valid_unicast_mac(&mac) {
+            return Err(Failure::invalid(format!(
+                "launch.json nics[{index}] mac must be a unicast six-octet address"
+            )));
+        }
+        nics.push(Nic {
+            net,
+            tap,
+            bridge,
+            mac,
+        });
+    }
+    Ok(nics)
+}
+
+fn valid_interface_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("sx") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.len() <= 13
+        && rest
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn valid_unicast_mac(mac: &str) -> bool {
+    let parts: Vec<&str> = mac.split(':').collect();
+    if parts.len() != 6
+        || parts
+            .iter()
+            .any(|part| part.len() != 2 || !part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return false;
+    }
+    let first = u8::from_str_radix(parts[0], 16).unwrap_or(1);
+    first & 1 == 0
 }
 
 fn string_field(object: &serde_json::Map<String, Value>, name: &str) -> Result<String, Failure> {
@@ -482,6 +609,51 @@ fn option_path(path: &Path) -> String {
     path.to_string_lossy().replace(',', ",,")
 }
 
+fn push_writable_disk(argv: &mut Vec<String>, number: u64, path: &Path, boot: bool) {
+    let node = format!("d{number}");
+    argv.push("-blockdev".to_string());
+    argv.push(format!(
+        "driver=file,node-name={node}-file,filename={}",
+        option_path(path)
+    ));
+    argv.push("-blockdev".to_string());
+    argv.push(format!(
+        "driver=qcow2,node-name={node}-fmt,file={node}-file"
+    ));
+    argv.push("-blockdev".to_string());
+    argv.push(format!("driver=raw,node-name={node},file={node}-fmt"));
+    argv.push("-device".to_string());
+    if boot {
+        argv.push(format!("virtio-blk-pci,drive={node},bootindex=0"));
+    } else {
+        argv.push(format!("virtio-blk-pci,drive={node}"));
+    }
+}
+
+/// The emulator's `-rtc base` value: UTC now plus the offset, truncated to
+/// the whole second.
+pub fn clock_base(offset_ms: i64, now: SystemTime) -> String {
+    let now_ms = match now.duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_millis() as i128,
+        Err(error) => -(error.duration().as_millis() as i128),
+    };
+    let seconds = (now_ms + offset_ms as i128).div_euclid(1000) as i64;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let time = seconds as libc::time_t;
+    if unsafe { libc::gmtime_r(&time, &mut tm) }.is_null() {
+        return "1970-01-01T00:00:00".to_string();
+    }
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
+}
+
 pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Emulator, Failure> {
     let binary = emulator_program(&launch.arch)?;
     let version = emulator_version(&binary)?;
@@ -508,12 +680,32 @@ pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Em
     argv.push(launch.cpus.to_string());
     argv.push("-netdev".to_string());
     let mut netdev = "user,id=net0".to_string();
+    if launch.version == 2 {
+        netdev.push_str(",restrict=on");
+    }
     if let Some(port) = launch.ssh_guest_port {
-        netdev.push_str(&format!(",hostfwd=tcp:127.0.0.1:2222-:{port}"));
+        let host = if launch.version == 2 {
+            launch.ssh_host_port.unwrap_or(2222)
+        } else {
+            2222
+        };
+        netdev.push_str(&format!(",hostfwd=tcp:127.0.0.1:{host}-:{port}"));
     }
     argv.push(netdev);
     argv.push("-device".to_string());
     argv.push("virtio-net-pci,netdev=net0".to_string());
+    if launch.version == 2 {
+        for (index, nic) in launch.nics.iter().enumerate() {
+            let number = index + 1;
+            argv.push("-netdev".to_string());
+            argv.push(format!(
+                "tap,id=nic{number},ifname={},script=no,downscript=no",
+                nic.tap
+            ));
+            argv.push("-device".to_string());
+            argv.push(format!("virtio-net-pci,netdev=nic{number},mac={}", nic.mac));
+        }
+    }
 
     if launch.display {
         if launch.arch == X86_64 {
@@ -567,13 +759,17 @@ pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Em
     match &launch.main {
         MainDisk::Disk { .. } => {
             let overlay = state_dir.join("overlay.qcow2");
-            argv.push("-drive".to_string());
-            argv.push(format!(
-                "file={},if=none,id=main,format=qcow2",
-                option_path(&overlay)
-            ));
-            argv.push("-device".to_string());
-            argv.push("virtio-blk-pci,drive=main,bootindex=0".to_string());
+            if launch.version == 2 {
+                push_writable_disk(&mut argv, 0, &overlay, true);
+            } else {
+                argv.push("-drive".to_string());
+                argv.push(format!(
+                    "file={},if=none,id=main,format=qcow2",
+                    option_path(&overlay)
+                ));
+                argv.push("-device".to_string());
+                argv.push("virtio-blk-pci,drive=main,bootindex=0".to_string());
+            }
         }
         MainDisk::Cdrom { path } => {
             argv.push("-drive".to_string());
@@ -595,18 +791,26 @@ pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Em
             ),
             ExtraDisk::Path { path, format } => (path.clone(), format.clone()),
         };
-        argv.push("-drive".to_string());
-        let mut drive = format!(
-            "file={},if=none,id=disk{number},format={}",
-            option_path(&path),
-            format
-        );
-        if matches!(disk, ExtraDisk::Path { .. }) {
-            drive.push_str(",readonly=on");
+        if launch.version == 2 && matches!(disk, ExtraDisk::Blank { .. }) {
+            push_writable_disk(&mut argv, number as u64, &path, false);
+        } else {
+            argv.push("-drive".to_string());
+            let mut drive = format!(
+                "file={},if=none,id=disk{number},format={}",
+                option_path(&path),
+                format
+            );
+            if matches!(disk, ExtraDisk::Path { .. }) {
+                drive.push_str(",readonly=on");
+            }
+            argv.push(drive);
+            argv.push("-device".to_string());
+            argv.push(format!("virtio-blk-pci,drive=disk{number}"));
         }
-        argv.push(drive);
+    }
+    if launch.version == 2 {
         argv.push("-device".to_string());
-        argv.push(format!("virtio-blk-pci,drive=disk{number}"));
+        argv.push("virtio-balloon-pci,id=balloon0".to_string());
     }
 
     if launch.firmware == "uefi" {
@@ -625,6 +829,13 @@ pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Em
         ));
     }
 
+    if launch.version == 2 && launch.clock_offset_ms != 0 {
+        argv.push("-rtc".to_string());
+        argv.push(format!(
+            "base={}",
+            clock_base(launch.clock_offset_ms, SystemTime::now())
+        ));
+    }
     argv.push("-qmp".to_string());
     argv.push(format!(
         "unix:{},server=on,wait=off",
@@ -723,4 +934,32 @@ pub fn validate_blank_disk(path: &Path) -> Result<(), Failure> {
     }
     validate_plain_image(path, &info)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clock_base;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn clock_base_truncates_to_whole_seconds_and_keeps_the_sign() {
+        let epoch = UNIX_EPOCH;
+        assert_eq!(clock_base(0, epoch), "1970-01-01T00:00:00");
+        assert_eq!(
+            clock_base(0, epoch + Duration::from_millis(1_999)),
+            "1970-01-01T00:00:01"
+        );
+        assert_eq!(
+            clock_base(1_001, epoch + Duration::from_millis(999)),
+            "1970-01-01T00:00:02"
+        );
+        assert_eq!(
+            clock_base(-2_001, epoch + Duration::from_millis(999)),
+            "1969-12-31T23:59:58"
+        );
+        assert_eq!(
+            clock_base(0, epoch + Duration::from_secs(1_000_000_000)),
+            "2001-09-09T01:46:40"
+        );
+    }
 }

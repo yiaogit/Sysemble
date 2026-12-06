@@ -211,6 +211,7 @@ fn watcher_loop(state_dir: PathBuf, boot: u64) {
     };
     state["exit"] = exit;
     state["stopped_at"] = json!(util::now_rfc3339());
+    crate::net::cleanup_from_state(&state_dir, &state);
     let _ = state::write_state(&state_dir, &state);
 }
 

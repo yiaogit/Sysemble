@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use crate::exit;
 use crate::target::commands;
 use crate::target::error::{print_failure, print_success, Failure};
+use crate::target::m3::{BalloonAction, LinkAction};
 
 #[derive(Debug)]
 pub struct Common {
@@ -86,6 +87,20 @@ pub enum Action {
         work_root: PathBuf,
         files: Vec<String>,
     },
+    Link {
+        nic: u64,
+        action: LinkAction,
+    },
+    DiskError {
+        disk: u64,
+        on: bool,
+    },
+    Balloon {
+        action: BalloonAction,
+    },
+    Clock {
+        offset_ms: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,13 +135,23 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
     }
 }
 
-fn announce_test_hooks() {
+pub(crate) fn announce_test_hooks() {
     let mut active = Vec::new();
     if std::env::var_os("SYSEMBLE_TARGET_STOP_AFTER").is_some() {
         active.push("SYSEMBLE_TARGET_STOP_AFTER");
     }
     if std::env::var_os("SYSEMBLE_TARGET_SPACE_RESERVE_BYTES").is_some() {
         active.push("SYSEMBLE_TARGET_SPACE_RESERVE_BYTES");
+    }
+    for name in [
+        "SYSEMBLE_TARGET_NET_DIR",
+        "SYSEMBLE_TARGET_IP_FORWARD",
+        "SYSEMBLE_TARGET_IP",
+        "SYSEMBLE_TARGET_TC",
+    ] {
+        if std::env::var_os(name).is_some() {
+            active.push(name);
+        }
     }
     if !active.is_empty() {
         eprintln!("sysemble-guest: test hook active: {}", active.join(", "));
@@ -161,6 +186,17 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
     let mut id: Option<PathBuf> = None;
     let mut work_root: Option<PathBuf> = None;
     let mut files: Vec<String> = Vec::new();
+    let mut nic: Option<u64> = None;
+    let mut disk: Option<u64> = None;
+    let mut offset_ms: Option<i64> = None;
+    let mut link_set: Option<String> = None;
+    let mut link_clear = false;
+    let mut unplug = false;
+    let mut plug = false;
+    let mut disk_on = false;
+    let mut disk_off = false;
+    let mut balloon_query = false;
+    let mut balloon_mb: Option<u64> = None;
     let mut saw_launch = false;
     let mut seen: Vec<&'static str> = Vec::new();
 
@@ -188,6 +224,27 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
                 .ok_or_else(|| Failure::usage(format!("{what} requires a value")))
         };
         match name {
+            "--clear" | "--unplug" | "--plug" | "--on" | "--off" | "--query" => {
+                if inline.is_some() {
+                    return Err(Failure::usage(format!("{name} does not take a value")));
+                }
+                seen.push(match name {
+                    "--clear" => "--clear",
+                    "--unplug" => "--unplug",
+                    "--plug" => "--plug",
+                    "--on" => "--on",
+                    "--off" => "--off",
+                    _ => "--query",
+                });
+                match name {
+                    "--clear" => link_clear = true,
+                    "--unplug" => unplug = true,
+                    "--plug" => plug = true,
+                    "--on" => disk_on = true,
+                    "--off" => disk_off = true,
+                    _ => balloon_query = true,
+                }
+            }
             "--state-dir" => {
                 seen.push("--state-dir");
                 state_dir = Some(path_value(value("--state-dir")?, "--state-dir")?);
@@ -282,6 +339,31 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
                     .to_str()
                     .ok_or_else(|| Failure::usage("--file must be valid UTF-8"))?;
                 files.push(text.to_string());
+            }
+            "--nic" => {
+                seen.push("--nic");
+                nic = Some(parse_u64(value("--nic")?, "--nic")?);
+            }
+            "--disk" => {
+                seen.push("--disk");
+                disk = Some(parse_u64(value("--disk")?, "--disk")?);
+            }
+            "--offset-ms" => {
+                seen.push("--offset-ms");
+                offset_ms = Some(parse_i64(value("--offset-ms")?, "--offset-ms")?);
+            }
+            "--set" => {
+                seen.push("--set");
+                let raw = value("--set")?;
+                link_set = Some(
+                    raw.to_str()
+                        .ok_or_else(|| Failure::usage("--set must be valid UTF-8"))?
+                        .to_string(),
+                );
+            }
+            "--mb" => {
+                seen.push("--mb");
+                balloon_mb = Some(parse_u64(value("--mb")?, "--mb")?);
             }
             "--out" => {
                 seen.push("--out");
@@ -429,6 +511,59 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
             let work_root = work_root.ok_or_else(|| Failure::usage("--work-root is required"))?;
             Action::Probe { work_root, files }
         }
+        "link" => {
+            check_options(
+                &seen,
+                &["--nic", "--set", "--clear", "--unplug", "--plug"],
+                "link",
+            )?;
+            let nic = nic.ok_or_else(|| Failure::usage("--nic is required"))?;
+            let count = usize::from(link_set.is_some())
+                + usize::from(link_clear)
+                + usize::from(unplug)
+                + usize::from(plug);
+            if count != 1 {
+                return Err(Failure::usage(
+                    "exactly one of --set, --clear, --unplug, --plug is required",
+                ));
+            }
+            let action = if let Some(set) = link_set {
+                LinkAction::Set(set)
+            } else if link_clear {
+                LinkAction::Clear
+            } else if unplug {
+                LinkAction::Unplug
+            } else {
+                LinkAction::Plug
+            };
+            Action::Link { nic, action }
+        }
+        "disk-error" => {
+            check_options(&seen, &["--disk", "--on", "--off"], "disk-error")?;
+            let disk = disk.ok_or_else(|| Failure::usage("--disk is required"))?;
+            if disk_on == disk_off {
+                return Err(Failure::usage("exactly one of --on and --off is required"));
+            }
+            Action::DiskError { disk, on: disk_on }
+        }
+        "balloon" => {
+            check_options(&seen, &["--mb", "--query"], "balloon")?;
+            let action = match (balloon_mb, balloon_query) {
+                (Some(mb), false) => BalloonAction::Set(mb),
+                (None, true) => BalloonAction::Query,
+                _ => {
+                    return Err(Failure::usage(
+                        "exactly one of --mb and --query is required",
+                    ))
+                }
+            };
+            Action::Balloon { action }
+        }
+        "clock" => {
+            check_options(&seen, &["--offset-ms"], "clock")?;
+            let offset_ms = offset_ms.ok_or_else(|| Failure::usage("--offset-ms is required"))?;
+            Action::Clock { offset_ms }
+        }
         "save" => {
             check_options(&seen, &["--timeout-s"], "save")?;
             Action::Save {
@@ -540,6 +675,14 @@ fn path_value(value: OsString, option: &str) -> Result<PathBuf, Failure> {
         return Err(Failure::usage(format!("{option} must not be empty")));
     }
     Ok(PathBuf::from(value))
+}
+
+fn parse_i64(value: OsString, option: &str) -> Result<i64, Failure> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| Failure::usage(format!("{option} must be a decimal integer")))?;
+    text.parse::<i64>()
+        .map_err(|_| Failure::usage(format!("{option} must be a decimal integer")))
 }
 
 fn parse_u64(value: OsString, option: &str) -> Result<u64, Failure> {

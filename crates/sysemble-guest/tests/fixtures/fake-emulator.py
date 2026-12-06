@@ -69,6 +69,12 @@ class QmpServer:
         self.path = path
         self.mode = mode
         self.keys = []
+        self.nodes = []
+        for value in sys.argv:
+            for part in value.split(","):
+                if part.startswith("node-name="):
+                    self.nodes.append(part.split("=", 1)[1])
+        self.balloon = int(os.environ.get("FAKE_TARGET_BALLOON_ACTUAL", str(2048 * 1024 * 1024)))
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             os.unlink(path)
@@ -100,10 +106,41 @@ class QmpServer:
             except json.JSONDecodeError:
                 continue
             execute = request.get("execute")
+            if execute and execute != "qmp_capabilities":
+                target = os.environ.get("FAKE_TARGET_QMP_LOG")
+                if target:
+                    with open(target, "a", encoding="utf-8") as handle:
+                        handle.write(json.dumps(request, ensure_ascii=False) + "\n")
             if execute == "qmp_capabilities":
                 self.send(conn, {"return": {}})
             elif execute == "query-status":
-                self.send(conn, {"return": {"running": False, "status": "prelaunch"}})
+                status = os.environ.get("FAKE_TARGET_QUERY_STATUS", "prelaunch")
+                self.send(conn, {"return": {"running": status == "running", "status": status}})
+            elif execute == "query-balloon":
+                self.send(conn, {"return": {"actual": self.balloon}})
+            elif execute == "balloon":
+                arguments = request.get("arguments") or {}
+                if isinstance(arguments.get("value"), int):
+                    self.balloon = arguments["value"]
+                self.send(conn, {"return": {}})
+            elif execute == "query-named-block-nodes":
+                self.send(conn, {"return": [{"node-name": name} for name in sorted(set(self.nodes))]})
+            elif execute == "blockdev-add":
+                arguments = request.get("arguments") or {}
+                name = arguments.get("node-name")
+                if isinstance(name, str) and name not in self.nodes:
+                    self.nodes.append(name)
+                self.send(conn, {"return": {}})
+            elif execute == "blockdev-reopen":
+                self.send(conn, {"return": {}})
+            elif execute == "blockdev-del":
+                arguments = request.get("arguments") or {}
+                name = arguments.get("node-name")
+                if name in self.nodes:
+                    self.nodes.remove(name)
+                self.send(conn, {"return": {}})
+            elif execute == "set_link":
+                self.send(conn, {"return": {}})
             elif execute == "cont":
                 if self.mode == "reject-cont":
                     self.send(conn, {"error": {"class": "GenericError",

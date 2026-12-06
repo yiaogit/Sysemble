@@ -100,7 +100,7 @@ fn group6_launch_validation() {
     let good = launch_value(&base.instance, &disk, "disk");
 
     let mut version = good.clone();
-    version["version"] = json!(2);
+    version["version"] = json!(3);
     let target = Target::new("target-launch-version");
     expect_code(&target, &write_launch(&target, &version), "invalid");
 

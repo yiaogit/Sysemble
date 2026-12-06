@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::net::{self, TapError, TapSpec};
 use crate::target::cli::{Action, Common, Reason};
 use crate::target::compare;
 use crate::target::error::Failure;
 use crate::target::launch::{self, Launch, MainDisk};
 use crate::target::lock;
+use crate::target::m3;
 use crate::target::probe;
 use crate::target::qmp;
 use crate::target::reach;
@@ -107,6 +109,10 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             path,
         } => reach::sha256_command(state_dir, &common.instance, login, *timeout_s, path),
         Action::Probe { work_root, files } => probe::run(work_root, files),
+        Action::Link { nic, action } => m3::link(state_dir, &common.instance, *nic, action),
+        Action::DiskError { disk, on } => m3::disk_error(state_dir, &common.instance, *disk, *on),
+        Action::Balloon { action } => m3::balloon(state_dir, &common.instance, *action),
+        Action::Clock { offset_ms } => m3::clock(state_dir, &common.instance, *offset_ms),
         Action::Save { timeout_s } => saves::save(state_dir, &common.instance, *timeout_s),
         Action::Load { id, timeout_s } => saves::load(state_dir, &common.instance, id, *timeout_s),
         Action::Diff {
@@ -165,12 +171,14 @@ fn up(
             return Err(Failure::running("the target is already running"));
         }
         kill_state_processes(state);
+        cleanup_state_taps(state_dir);
         if state_dir.exists() {
             fs::remove_dir_all(state_dir).map_err(|error| {
                 Failure::internal(format!("cannot clear {}: {error}", state_dir.display()))
             })?;
         }
     } else if state_dir.exists() {
+        cleanup_state_taps(state_dir);
         fs::remove_dir_all(state_dir).map_err(|error| {
             Failure::internal(format!("cannot clear {}: {error}", state_dir.display()))
         })?;
@@ -200,6 +208,12 @@ fn up(
             return Err(failure);
         }
     };
+    let specs = tap_specs(&launch);
+    if let Err(error) = net::create_target_taps(&specs) {
+        let _ = fs::remove_dir_all(state_dir);
+        return Err(tap_failure(error));
+    }
+    remove_links_file(state_dir);
     let started_at = util::now_rfc3339();
     let state_value = json!({
         "version": 1,
@@ -212,7 +226,10 @@ fn up(
         "started_at": started_at,
         "stopped_at": null,
         "exit": null,
-        "ssh_port": if launch.ssh_guest_port.is_some() { json!(2222) } else { Value::Null },
+        "ssh_port": if launch.ssh_guest_port.is_some() {
+            json!(if launch.version == 2 { launch.ssh_host_port.unwrap_or(2222) } else { 2222 })
+        } else { Value::Null },
+        "nics": nics_state(&launch),
         "emulator": emulator_json(&emulator),
     });
     if let Err(error) = util::write_file(&state::launch_path(state_dir), &launch.raw) {
@@ -222,6 +239,7 @@ fn up(
         )));
     }
     if let Err(error) = state::write_state(state_dir, &state_value) {
+        cleanup_launch_taps(&launch, state_dir);
         let _ = fs::remove_dir_all(state_dir);
         return Err(Failure::internal(format!(
             "cannot write state.json: {error}"
@@ -230,6 +248,7 @@ fn up(
     match start_and_confirm(state_dir, 1, &launch, &emulator) {
         Ok(value) => Ok(value),
         Err(failure) => {
+            cleanup_launch_taps(&launch, state_dir);
             let _ = fs::remove_dir_all(state_dir);
             Err(failure)
         }
@@ -271,6 +290,12 @@ fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
             return Err(failure);
         }
     };
+    let specs = tap_specs(&launch);
+    if let Err(error) = net::create_target_taps(&specs) {
+        let _ = restore_resume(state_dir, boot, &old_bytes);
+        return Err(tap_failure(error));
+    }
+    remove_links_file(state_dir);
     let started_at = util::now_rfc3339();
     let mut value = old_state;
     value["boot"] = json!(boot);
@@ -282,12 +307,18 @@ fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
     value["stopped_at"] = Value::Null;
     value["exit"] = Value::Null;
     value["ssh_port"] = if launch.ssh_guest_port.is_some() {
-        json!(2222)
+        json!(if launch.version == 2 {
+            launch.ssh_host_port.unwrap_or(2222)
+        } else {
+            2222
+        })
     } else {
         Value::Null
     };
+    value["nics"] = nics_state(&launch);
     value["emulator"] = emulator_json(&emulator);
     if let Err(error) = state::write_state(state_dir, &value) {
+        cleanup_launch_taps(&launch, state_dir);
         let _ = restore_resume(state_dir, boot, &old_bytes);
         return Err(Failure::internal(format!(
             "cannot write state.json: {error}"
@@ -300,6 +331,7 @@ fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
             Ok(result)
         }
         Err(failure) => {
+            cleanup_launch_taps(&launch, state_dir);
             let restored = restore_resume(state_dir, boot, &old_bytes);
             match restored {
                 Ok(()) => Err(failure),
@@ -307,6 +339,60 @@ fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
             }
         }
     }
+}
+
+fn tap_specs(launch: &Launch) -> Vec<TapSpec> {
+    if launch.version != 2 {
+        return Vec::new();
+    }
+    launch
+        .nics
+        .iter()
+        .enumerate()
+        .map(|(index, nic)| TapSpec {
+            tap: nic.tap.clone(),
+            bridge: nic.bridge.clone(),
+            ifb: net::ifb_name(&nic.tap, index + 1),
+        })
+        .collect()
+}
+
+fn nics_state(launch: &Launch) -> Value {
+    Value::Array(
+        tap_specs(launch)
+            .into_iter()
+            .map(|spec| json!({"tap": spec.tap, "bridge": spec.bridge, "ifb": spec.ifb}))
+            .collect(),
+    )
+}
+
+fn tap_failure(error: TapError) -> Failure {
+    match error {
+        TapError::Invalid(message) => Failure::invalid(message),
+        TapError::Failed(message) => Failure::internal(message),
+    }
+}
+
+fn remove_links_file(state_dir: &Path) {
+    let _ = fs::remove_file(state_dir.join("links.json"));
+}
+
+fn cleanup_launch_taps(launch: &Launch, state_dir: &Path) {
+    let specs = tap_specs(launch);
+    if !specs.is_empty() {
+        net::delete_target_taps(&specs);
+    }
+    remove_links_file(state_dir);
+}
+
+fn cleanup_state_taps(state_dir: &Path) {
+    let Ok(bytes) = fs::read(state::launch_path(state_dir)) else {
+        return;
+    };
+    let Ok(launch) = launch::parse(bytes) else {
+        return;
+    };
+    cleanup_launch_taps(&launch, state_dir);
 }
 
 fn prepare_disks(launch: &Launch, state_dir: &Path) -> Result<(), Failure> {
@@ -456,7 +542,9 @@ fn start_and_confirm(
                     "pid": pid,
                     "started_at": state.get("started_at").cloned().unwrap_or(Value::Null),
                     "emulator": state.get("emulator").cloned().unwrap_or_else(|| emulator_json(emulator)),
-                    "ssh_port": if launch.ssh_guest_port.is_some() { json!(2222) } else { Value::Null },
+                    "ssh_port": if launch.ssh_guest_port.is_some() {
+                        json!(if launch.version == 2 { launch.ssh_host_port.unwrap_or(2222) } else { 2222 })
+                    } else { Value::Null },
                 }));
             }
             Err(_) => std::thread::sleep(Duration::from_millis(20)),
@@ -546,8 +634,11 @@ fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
         .map(|metadata| metadata.len())
         .unwrap_or(0);
     let saves = saves::list_saves(state_dir);
+    let launch = fs::read(state::launch_path(state_dir))
+        .ok()
+        .and_then(|bytes| launch::parse(bytes).ok());
     if running {
-        return Ok(json!({
+        let mut report = json!({
             "state": "running",
             "boot": boot,
             "pid": state.get("pid").cloned().unwrap_or(Value::Null),
@@ -557,7 +648,18 @@ fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
             "serial_bytes": serial_bytes,
             "ssh_port": state.get("ssh_port").cloned().unwrap_or(Value::Null),
             "saves": saves,
-        }));
+        });
+        if let Some(launch) = &launch {
+            let extras = m3::status_extras(state_dir, launch, true);
+            if !extras.is_null() {
+                if let Some(obj) = extras.as_object() {
+                    for (key, value) in obj {
+                        report[key] = value.clone();
+                    }
+                }
+            }
+        }
+        return Ok(report);
     }
     let (exit, stopped_at) = match state.get("exit") {
         Some(exit) if !exit.is_null() => (
@@ -569,7 +671,7 @@ fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
             Value::Null,
         ),
     };
-    Ok(json!({
+    let mut report = json!({
         "state": "stopped",
         "boot": boot,
         "pid": state.get("pid").cloned().unwrap_or(Value::Null),
@@ -579,7 +681,18 @@ fn status(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
         "serial_bytes": serial_bytes,
         "ssh_port": state.get("ssh_port").cloned().unwrap_or(Value::Null),
         "saves": saves,
-    }))
+    });
+    if let Some(launch) = &launch {
+        let extras = m3::status_extras(state_dir, launch, false);
+        if !extras.is_null() {
+            if let Some(obj) = extras.as_object() {
+                for (key, value) in obj {
+                    report[key] = value.clone();
+                }
+            }
+        }
+    }
+    Ok(report)
 }
 
 fn down(state_dir: &Path, instance: &str, keep: bool, reason: Reason) -> Result<Value, Failure> {
@@ -625,6 +738,9 @@ fn down(state_dir: &Path, instance: &str, keep: bool, reason: Reason) -> Result<
         if !keep {
             if let Some(state) = &state {
                 kill_state_processes(state);
+                net::cleanup_from_state(state_dir, state);
+            } else {
+                cleanup_state_taps(state_dir);
             }
             let _ = fs::remove_dir_all(state_dir);
         }
@@ -671,6 +787,7 @@ fn down(state_dir: &Path, instance: &str, keep: bool, reason: Reason) -> Result<
             }
         }
     }
+    net::cleanup_from_state(state_dir, &state);
     if !keep {
         let _ = fs::remove_dir_all(state_dir);
         return Ok(json!({"state": "absent", "was": was, "exit": null}));
