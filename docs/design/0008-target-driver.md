@@ -463,3 +463,107 @@ frames/              最近 50 张不重复的帧（L6）
 3. **L5：“模拟器起不来……不留下覆盖层与半截状态”对再次启动怎么算。** 新建失败，什么都不留；再次启动失败，回到调用之前的样子（停着，覆盖层、空盘、保存点原样）。删掉覆盖层会丢掉用户之前装好的系统，而起不来的原因往往与它无关（端口被占、内存不够）。“原样”靠 §4.2 的做法保证：处理器停着启动，确认管理接口可用之后才放行。
 
 修订 4 的另外两行（工位不在 `ready` 状态时的回答、已归档工位的错误码）不是本文引起的，§5.4 最后一条照它们写。
+
+## 8. M3 的改动（2026-12-06）
+
+M3 契约（`docs/plan/M3-contract.md`，已冻结）在这一层上要四样东西：一台虚拟机里多台被测机、具名网络与它上面的探针、运行中的故障（链路、写错误、气球、拨表）、命令行的四处改动（N7.1）。本节是它们的规定，与 §1–§7 冲突处以本节为准；本节没有说到的照 §1–§7。它是 M3-2（驱动）与 M3-3（宿主一侧）的输入，同样的规矩：**没跑过的写法实现时先验证，验证不过不要自己换一种，回到主脑**。
+
+### 8.1 多台被测机
+
+- **状态目录一台一个。** `--state-dir` 照旧由宿主给：名叫 `main` 的被测机仍是 `/var/tmp/sysemble-target`（与 M2 相同，升级之前停着的那一台接着能用），别的是 `/var/tmp/sysemble-target-<名字>`。锁文件照旧在各自目录的旁边。D-M2-10（“一台虚拟机里同时只有一台”）由 M3 契约 N4 取代。
+- **SSH 的转发端口一台一个。** 启动说明多一项 `ssh_host_port`，由宿主分配：`main` 是 2222，别的从 2223 起取最小的、这台虚拟机里没有别的被测机用着的端口（宿主记在每台的记录里，停着的也算占着）；上限 2229（8 台）。驱动照它写 `hostfwd`，`status` 的 `ssh_port` 报它。
+- 其余子命令不变：它们都只认 `--state-dir` 与 `--instance`，本来就不知道别的被测机。
+
+### 8.2 启动说明 `version: 2`
+
+宿主为 M3 起的每台被测机写 `version: 2` 的启动说明；`version: 1` 的照 §3、§4.2 原样处理（M2 时建的、停着的被测机再起来时，机器与 M2 时一模一样：不加气球、管理网络不加 `restrict=on`、盘照两段写法——再启动的意义就是接着原来那台）。`version: 2` 在 §3 的字段之外多出：
+
+| 字段 | 来自 | 说明 |
+|---|---|---|
+| `ssh_host_port` | 宿主分配（§8.1） | 有 `ssh_guest_port` 时才有 |
+| `nics` | 定义的 `networks` | 数组，按定义的顺序；每项 `{"net": 网络名, "tap": tap 的名字, "bridge": 网桥的名字, "mac": MAC}`。tap 与网桥的名字由宿主起（§8.4），只含工具生成的字符 |
+| `clock_offset_ms` | 定义的 `clock` 与拨表（N7.4） | 整数，可以是负的；没有 `clock` 时是 0 |
+
+驱动对它们的校验（不过 → `invalid`）：`ssh_host_port` 在 2222–2229；`nics` 至多 4 项，`tap`、`bridge` 匹配 `^sx[a-z0-9-]{1,13}$`，`mac` 是单播的六组十六进制；`clock_offset_ms` 的绝对值不超过 100 年。
+
+### 8.3 命令行（`version: 2`）
+
+与 §4.2 相比改四处（N7.1），其余逐字照旧：
+
+```
+-blockdev driver=file,node-name=d0-file,filename=<D>/overlay.qcow2
+-blockdev driver=qcow2,node-name=d0-fmt,file=d0-file
+-blockdev driver=raw,node-name=d0,file=d0-fmt
+-device virtio-blk-pci,drive=d0,bootindex=0
+                                          （第 k 块空盘：d<k>-file 指 <D>/disk-<k>.qcow2，d<k>-fmt，d<k>，
+                                            -device virtio-blk-pci,drive=d<k>，不带 bootindex）
+-device virtio-balloon-pci,id=balloon0
+-netdev user,id=net0,restrict=on[,hostfwd=tcp:127.0.0.1:<ssh_host_port>-:<ssh_guest_port>]
+-device virtio-net-pci,netdev=net0
+-netdev tap,id=nic<i>,ifname=<tap>,script=no,downscript=no      （nics 的第 i 项，i 从 1 起）
+-device virtio-net-pci,netdev=nic<i>,mac=<mac>
+-rtc base=<YYYY-MM-DDTHH:MM:SS>                                  （clock_offset_ms 不为 0 时）
+```
+
+- **只读的盘、光盘主盘照 §4.2 的两段写法**，不改。三段写法只给会被写的盘：写错误只加在它们上面（N7.2）。
+- `-rtc base` 的值在**每次启动**（新建与再启动）时现算：那一刻虚拟机的 UTC 时间加 `clock_offset_ms`，截到秒，写成不带时区的 `YYYY-MM-DDTHH:MM:SS`（模拟器把它当作 UTC）。所以命令行里只有这一处不是逐字相同的；`state.json` 的 `emulator.argv` 记的是实际用的那一条。
+- aarch64（`virt`）同样加气球与 tap 网卡（都是 PCI 设备）；`-rtc base` 对它的实时时钟同样生效。
+- **要先验证的**（M3-2；M3-0 只在 `q35` 上试过）：
+  1. 三段写法下被测系统看到的盘与 M2 的相同：设备、大小、`bootindex` 起作用；**写缓存**——被测系统里 `/sys/block/vda/queue/write_cache` 在 M2 的命令行下是什么、在新命令行下是什么，两者必须相同；不同就在 `-device` 上加 `write-cache=on` 再比，仍不同回到主脑。管理接口的 `query-block` 报 `writeback: true`（S22 第 0 步已见）。
+  2. S15 的断电做法（M2 L11）在新命令行上连续 20 次成立（N14 第 14 条）。
+  3. `pc` 机型（`bios`）上三段写法、气球、tap 都能起来，传统固件能从 `d0` 启动。
+  4. `-S` 起来、没有 `cont` 就被结束时，三段写法的覆盖层同样一字节不变（§4.2 的保证）。
+  5. aarch64 上气球与 tap 网卡能用（有那份镜像时；做不到就写明，不挡 x86_64）。
+
+### 8.4 网桥、tap 与探针
+
+工具在虚拟机里以 root 运行（§5.1），网桥、tap、`ifb`、网络命名空间都由驱动直接建，不需要另外提权；模拟器照旧由看护进程起，同样是 root（M2 起就是这样）。用到的程序只有 `ip` 与 `tc`（M3-0：在 `/usr/bin/ip`、`/usr/sbin/tc`；驱动按名字在 `PATH` 加 `/usr/sbin:/sbin` 里找，测试用 `SYSEMBLE_TARGET_IP`、`SYSEMBLE_TARGET_TC` 换成别的程序），内核模块用 `modprobe` 按名字加载（`bridge`、`tun`、`sch_netem`、`ifb`、`veth`）。
+
+**名字。** 宿主起，只含工具生成的字符，长度合 Linux 接口名的 15 字节上限：网桥 `sxb-<n>`、探针那对虚拟网卡 `sxp-<n>`（网桥一侧）与 `sxq-<n>`（命名空间里）、探针命名空间 `sxns-<n>`，`<n>` 是这个网络在这台虚拟机里的编号（宿主分配，1 到 4）；tap `sxt-<m>-<i>`，`<m>` 是被测机的编号（1 到 8，宿主分配，`main` 恒为 1），`<i>` 是网卡的序号；`ifb` `sxf-<m>-<i>`。定义里的网络名与被测机名不进任何接口名。
+
+**新子命令 `sysemble-guest net`**（与 `target` 并列，同样的输出约定 §4.1；状态在 `/var/tmp/sysemble-net/<n>.json`，写法同 `state.json`）：
+
+```
+net up   --id <n> --subnet <CIDR> [--attach]
+net down --id <n>
+net probe --id <n> --address <IPv4> --port <端口> --timeout-ms <毫秒>
+```
+
+- `net up`：**让这台虚拟机里的实际设备与请求一致**，以实际设备为准，状态文件只用来记子网以便比对（工位重启之后状态文件还在、设备已经没了——`/var/tmp` 不随重启清空——所以不能只看文件）。逐样检查、缺什么建什么：网桥（不配 IPv4，`disable_ipv6=1`）、探针命名空间与那对虚拟网卡（网桥一侧 `disable_ipv6=1`、接到网桥；命名空间里的一端配子网次高的地址、`disable_ipv6=1`；命名空间里的 `lo` 起来）。**工位接入照请求来**：带 `--attach` 时网桥上要有子网最高的那个地址，没有就配上；不带时网桥上不能有它，有就去掉（N5 的工位接入；只在自测，宿主在检验机里从不带它；宿主每次都按登记带同样的选项，所以这一条平时什么也不改）。设备在而子网与请求不同 → `invalid`。`net.ipv4.ip_forward` 不碰（M3-0：工位与检验机里是 0），但**每次** `net up` 都读它（宿主在起每一台接着网络的被测机之前都调用 `net up`），不是 0 就 `invalid`，消息写明——网桥一侧要是能被转发出去，“不出网”就不成立。输出 `{"bridge":"sxb-1","probe":"10.80.0.253","workspace":"10.80.0.254"|null,"created":["bridge","probe"]}`，`created` 列出这一次建了的，取 `bridge`、`probe`、`workspace` 三样（`workspace` 指这一次配上了工位地址；去掉工位地址不列；全有就是空的）。
+- `net down`：拆掉上面建的全部；不在也成功。网桥上还接着 tap（有被测机在用）→ `running`。
+- `net probe`：在探针命名空间里发起一次 TCP 连接。做法：驱动以 `ip netns exec sxns-<n> <自己> net probe-connect --address <IPv4> --port <端口> --timeout-ms <毫秒>` 运行一个子进程，由它连、由它报（输出与 `net probe` 相同）；父进程核对它的输出合规之后原样转交。`probe-connect` 是内部用的，宿主从不直接调用它。输出 `{"outcome":"open"|"refused"|"timeout"|"unreachable","elapsed_ms":…}`。`open` 之后立即关掉连接，不收发任何数据。命名空间不在 → `not_found`。
+- 工位重启之后这些都没了（S20）；宿主在起一台接着网络的被测机之前先 `net up`（N5“重建”）。
+
+**tap 跟着被测机走。** `target up`（新建与再启动）在派生看护进程之前为 `nics` 的每一项建 tap（`ip tuntap add mode tap`，接到那个网桥，`disable_ipv6=1`，起来）；网桥不在 → `invalid`，消息说先 `net up`。看护进程在模拟器退出之后删掉这台的全部 tap 与 `ifb`；`down` 也删（看护进程已不在时）。所以链路条件、拔线的状态都随被测机停掉而消失（N6）。tap 的属主不设：模拟器与驱动都是 root。
+
+### 8.5 运行中的故障：新子命令
+
+除 `clock` 外都要求被测机在运行（停着 → `not_running`）；`clock` 反过来只在停着时可用（见下）。不存在都是 `not_found`。要用管理接口的拿 §2.2 的管理接口锁；`link` 动 `tc` 的部分另拿一把 `link.lock`（状态目录里）；`clock` 改启动说明，拿大锁。除 `clock` 外都不拿大锁，所以与 `frame`、`keys` 互相排队而不互斥整个被测机。
+
+```
+target link       --state-dir D --instance I --nic <i> (--set <json> | --clear | --unplug | --plug)
+target disk-error --state-dir D --instance I --disk <k> (--on | --off)
+target balloon    --state-dir D --instance I (--mb <N> | --query)
+target clock      --state-dir D --instance I --offset-ms <N>
+```
+
+- **`link`**：`--set` 是 `{"delay_ms":…,"jitter_ms":…,"loss_pct":…,"direction":"to"|"from"|"both"}`。先撤掉这块网卡上原有的全部条件（两个方向），再按 `direction` 加：`to` 在 tap 的根队列上加 `netem`；`from` 建 `sxf-<m>-<i>`、把 tap 的入口用 `matchall … mirred egress redirect` 引过去、在它上面加 `netem`；`both` 两处各加一份（M3-0 第一轮的命令，记录在 `engine/vm/spikes/m3-0-env/m30.sh`）。`netem` 的参数：`delay <d>ms [<j>ms]`、`loss <p>%`，没给的不写。`--clear` 只撤。`--unplug`／`--plug` 是管理接口的 `set_link`（`name` 为 `nic<i>`），不碰 `tc`。输出读回的样子：`{"nic":i,"unplugged":bool,"qdisc":["…","…"]}`，`qdisc` 是 `tc qdisc show dev <tap>` 与（有时）`dev <ifb>` 的原文各行（宿主核对并只当数据）。`unplugged` 由驱动记在状态目录的 `links.json` 里（管理接口没有查询链路状态的命令）。`links.json` 只描述正在运行的那个模拟器：看护进程在模拟器退出后连同 tap 一起删掉它，`up` 起来时每块网卡都是插着的、没有条件——与 tap 随被测机消失（§8.4）是同一件事。`down --keep` 也结束模拟器，所以 tap、`ifb` 与 `links.json` 一样随之消失，留下的只有盘与 `launch.json`；下一次 `up` 照新的一次来。
+- **`disk-error`**：`<k>` 必须是三段写法的盘（启动说明里主盘是磁盘时的 0、或一块空盘）；别的 → `invalid`。`--on`：`blockdev-add` 一层 `blkdebug`（`node-name` 为 `d<k>-err`，`image` 为 `d<k>-fmt`，`inject-error` 只有一条：`{"event":"pwritev","iotype":"write","errno":5}`），再 `blockdev-reopen` 把 `d<k>` 的 `file` 换成它；`--off`：换回 `d<k>-fmt`，再 `blockdev-del` 掉 `d<k>-err`。已经开着再开、已经关着再关：成功、什么也不做。输出 `{"disk":k,"on":bool}`，`on` 由 `query-named-block-nodes` 里有没有 `d<k>-err` 读回。规则只对写（S21 补做二：不限定时一触发连刷盘也失败，换回被拒）。
+- **`balloon`**：`--mb` 发 `balloon`（`value` 为字节）；`--query` 只读。都输出 `{"actual_mb":…}`（`query-balloon` 的 `actual` 换成 MiB，向下取整）。驱动不等它到位：等，是宿主按 N7.3 的时限轮询 `--query` 做的。`version: 1` 的被测机没有气球 → `unsupported`。
+- **`clock`**：只在停着时（在运行 → `running`）；把状态目录里 `launch.json` 的 `clock_offset_ms` 改成 `<N>`（先写临时文件再改名），下次启动生效。输出 `{"clock_offset_ms":N}`。拨到哪里（`to` 换成偏移、`by` 加到现有偏移上）由宿主算。
+- **`status` 多出**（`version: 2`，在运行时才问管理接口；停着时这几项是 `null` 或空）：`state` 可以是 `paused`——管理接口的 `query-status` 报 `io-error` 时（N7.2：存储满被模拟器停住），并多一项 `"paused_reason":"io_error"`；`balloon_mb`；`disk_errors`（开着写错误的盘号）；`links`（每块网卡的 `unplugged` 与有没有条件）。别的暂停状态（`debug`、`prelaunch` 等）不会在正常运行时出现，遇到照 `running` 报、并在 `message` 字段写明原话。
+
+### 8.6 宿主一侧（M3-3）
+
+- `targets/<工位名>/` 变成 `targets/<工位名>/<被测机名>/`；升级时原有的那一份搬到 `…/main/`（运行时启动时做一次，搬不成就照“记录读不了”处理：删掉，被测机对外不存在——与 §5.4“宿主有记录、驱动说没有”同一个下场）。每台的 `target.json` 多记：名字、编号 `<m>`、`ssh_host_port`、`made_by`（N9）、各网卡的网络与 tap、时钟的偏移、最后一次设定的链路条件与气球请求（连同启动次数，见下）。
+- 网络的登记在 `targets/<工位名>/networks.json`：名字、子网、编号 `<n>`、是否接入工位、`made_by`。`net.create` 写它并调用 `net up`；`target.up` 起接着网络的被测机之前，对每个它要的网络调用一次 `net up`（工位重启后重建，§8.4）。
+- §5.4 的表按“一台被测机”逐台适用；“工位停机、恢复、重置、删除、归档时删掉 `targets/<工位名>/`”同样逐台适用，`networks.json` 一起删（工位里的网桥随工位停掉已经没了）。
+- **名字到序号**：宿主的方法按网络名（`target.link --net lan`）、驱动的子命令按网卡序号（`--nic <i>`，定义里 `networks` 的第 i 项，从 1 起）；宿主照这台被测机的定义换算，定义里没有这个网络 → `SYSEMBLE_INVALID_ARGUMENT`（N8），不问驱动。盘号两边相同（0 是主盘，k 是 `disks` 的第 k 块）。
+- **驱动的回答到结果**（§5.6 的补充）：`target.status` 的 `paused_reason` 取驱动 `status` 的同名项；`interfaces` 由宿主拼——网络名与 MAC 取自定义（MAC 用 `mac_on` 算），`unplugged` 取驱动 `links` 的同名项，`conditions` 是宿主记下的最后一次设定（驱动只报“有没有条件”与 `tc` 的原文，宿主不从原文反推数值）；`disk_errors` 取驱动的同名项；`balloon` 的 `actual_mb` 取驱动的 `balloon_mb`、`target_mb` 是宿主记下的最后一次请求，没请求过时整项 `balloon` 是 `null`；`clock_offset_ms` 取宿主的记录。宿主记下的链路条件与气球请求写进这台的 `target.json`，连同它们属于的启动次数（宿主重启而被测机还在跑时照读回来，不会丢）；它们只属于那一次启动：宿主看到启动次数变了（`boot` 加 1）或被测机停了，就把它们清掉，与驱动那边 tap 与 `links.json` 的消失对齐。`ssh_host_port` 不对外报告：它只是宿主自己连进去用的（驱动 `status` 照 M2 在 `ssh_port` 里给出），`target.status` 不加这一项。
+- §5.5 的换算表加：`link`、`disk-error`、`balloon` 的 `not_running` → `SYSEMBLE_TARGET_EXITED`；`clock` 的 `running` → `SYSEMBLE_BUSY`，`next` 指向 `target down --keep`；`net up` 的 `invalid` → `SYSEMBLE_INVALID_ARGUMENT`；`net down` 的 `running` → `SYSEMBLE_BUSY`，列出接着的被测机（契约 N8 的失败表）。
+- 判定时（检验机里）宿主同样用这些子命令，只是网络不带 `--attach`、被测机的名字取自检验定义的 `targets`。
+
+### 8.7 这一节保证什么、要先验证什么
+
+- 保证：被测机之间只经各自的 tap 与网桥相连；网桥一侧没有任何地址（IPv4、IPv6），虚拟机自己的网络栈不在网段上（`--attach` 时只有那一个 IPv4 地址）；探针命名空间里没有任何监听；被测机停掉时它的 tap 与条件随之消失。
+- 要先验证的（M3-2）：§8.3 的五条；`net up` 建出来的样子与 M3-0 第二轮关掉 IPv6 之后的样子相同（`ip -brief addr` 里网桥一侧没有地址），探针命名空间里那一端也没有 IPv6 地址；`net probe` 对开着、没人听、过了时限的端口各给出 `open`、`refused`、`timeout`；`link` 的 `both` 让往返多出约 200 毫秒（M3-0 第一轮：203.98 毫秒）；`disk-error` 在真被测机上开、关各一次（S22 第 0 步的做法）；`balloon` 在 S22 的做法下 12.5 秒左右到位；看护进程在模拟器被 `KILL` 之后删掉了 tap。
