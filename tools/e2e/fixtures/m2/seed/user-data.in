@@ -1,0 +1,15 @@
+#cloud-config
+hostname: m2e2e
+users:
+  - name: m2e2e
+    plain_text_passwd: "@PASSWORD@"
+    lock_passwd: false
+    sudo: ALL=(ALL) NOPASSWD:ALL
+ssh_pwauth: true
+chpasswd:
+  expire: false
+write_files:
+  - path: /etc/issue
+    permissions: '0644'
+    content: |
+      @ISSUE@

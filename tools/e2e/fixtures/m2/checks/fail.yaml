@@ -1,0 +1,7 @@
+apiVersion: sysemble.dev/check/v1
+target: m2/t-text.yaml
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - assert: {exec: "false"}
+  - assert: {serial: "Linux version"}

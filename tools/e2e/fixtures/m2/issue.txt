@@ -1,0 +1,5 @@
+0O1lI5S
+# leading hash
+$ leading dollar
+left    right
+42

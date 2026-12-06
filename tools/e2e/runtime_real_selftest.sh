@@ -191,5 +191,99 @@ d=$(job_duration_in_range "2026-12-02T00:00:00Z" "2026-12-02T00:33:20Z" 1150 135
   && fail "20min range accepted 2000s" \
   || pass "20min range rejects 2000s"
 
+# 17. The M2 segment: its file helpers, without a virtual machine.
+m2tool() { python3 "$ROOT/tools/e2e/lib/m2_tool.py" "$@"; }
+m2fix="$ROOT/tools/e2e/fixtures/m2"
+mkdir -p "$TMP/m2/cache" "$TMP/m2/src"
+printf 'the material\n' >"$TMP/m2/src/thing"
+m2sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TMP/m2/src/thing")
+cat >"$TMP/m2/manifest.json" <<JSON
+{"materials": [
+  {"name": "thing", "sha256": "$m2sha", "bytes": 13, "url": "file://$TMP/m2/src/thing"},
+  {"name": "other", "sha256": "$(printf '%064d' 0)", "bytes": 13, "url": "file://$TMP/m2/src/thing"},
+  {"name": "later", "sha256": null, "bytes": null, "url": null}
+]}
+JSON
+m2tool material "$TMP/m2/manifest.json" thing "$TMP/m2/cache" >/dev/null 2>&1; rc=$?
+{ [ "$rc" -eq 3 ] && [ -z "$(ls "$TMP/m2/cache")" ]; } && pass "M2 material: not cached and not fetched without being asked (rc 3)" || fail "M2 material absent rc=$rc"
+got=$(SYSEMBLE_E2E_FETCH=1 m2tool material "$TMP/m2/manifest.json" thing "$TMP/m2/cache" 2>/dev/null); rc=$?
+{ [ "$rc" -eq 0 ] && [ "$got" = "$TMP/m2/cache/$m2sha" ] && cmp -s "$got" "$TMP/m2/src/thing"; } && pass "M2 material: fetched when asked, stored under its digest" || fail "M2 material fetch rc=$rc got=$got"
+got=$(m2tool material "$TMP/m2/manifest.json" thing "$TMP/m2/cache" 2>/dev/null); rc=$?
+{ [ "$rc" -eq 0 ] && [ "$got" = "$TMP/m2/cache/$m2sha" ]; } && pass "M2 material: found in the cache" || fail "M2 material cache hit rc=$rc"
+SYSEMBLE_E2E_FETCH=1 m2tool material "$TMP/m2/manifest.json" other "$TMP/m2/cache" >/dev/null 2>&1; rc=$?
+{ [ "$rc" -eq 1 ] && [ "$(ls "$TMP/m2/cache" | wc -l | tr -d ' ')" = "1" ]; } && pass "M2 material: a download with the wrong digest is refused and leaves nothing" || fail "M2 material wrong digest rc=$rc: $(ls "$TMP/m2/cache" | tr '\n' ' ')"
+# Same length, other content: only the digest can tell (a shorter file would
+# be caught by the size alone).
+printf 'the materiaL\n' >"$TMP/m2/cache/$m2sha"
+m2tool material "$TMP/m2/manifest.json" thing "$TMP/m2/cache" >/dev/null 2>&1; rc=$?
+{ [ "$rc" -eq 1 ] && [ "$(wc -c <"$TMP/m2/cache/$m2sha" | tr -d ' ')" = "13" ]; } && pass "M2 material: a cached file of the right size with other content is refused" || fail "M2 material tampered cache rc=$rc"
+printf 'changed\n' >"$TMP/m2/cache/$m2sha"
+m2tool material "$TMP/m2/manifest.json" thing "$TMP/m2/cache" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 1 ] && pass "M2 material: a cached file of the wrong size is refused" || fail "M2 material short cache rc=$rc"
+m2tool material "$TMP/m2/manifest.json" later "$TMP/m2/cache" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 3 ] && pass "M2 material: no digest in the manifest means absent" || fail "M2 material without digest rc=$rc"
+jq -e '[.materials[] | select(.name == "cloud")] | length == 1 and (.[0].sha256 | test("^[0-9a-f]{64}$")) and (.[0].bytes > 0) and (.[0].url | test("/[0-9]{8}-[0-9]+/"))' "$m2fix/manifest.json" >/dev/null \
+  && pass "M2 manifest: the cloud image has a digest, a size and an address in a dated directory" || fail "M2 manifest cloud entry"
+
+printf 's3cret\n' >"$TMP/m2/pw"; printf 'one\n  two\n' >"$TMP/m2/block"
+printf 'a: "@PW@"\nb:\n    @BLOCK@\nc: @PW@\n' >"$TMP/m2/tpl"
+m2tool fill "$TMP/m2/tpl" "$TMP/m2/filled" "PW=$TMP/m2/pw" "BLOCK=$TMP/m2/block"
+[ "$(cat "$TMP/m2/filled")" = "$(printf 'a: "s3cret"\nb:\n    one\n      two\nc: s3cret\n')" ] && pass "M2 fill: values in place, a block keeps its indentation" || fail "M2 fill: $(tr '\n' '|' <"$TMP/m2/filled")"
+[ "$(ls -l "$TMP/m2/filled" | cut -c1-10)" = "-rw-------" ] && pass "M2 fill: the result is readable by its owner only" || fail "M2 fill mode $(ls -l "$TMP/m2/filled" | cut -c1-10)"
+for f in "$m2fix/seed/user-data.in" "$m2fix/targets/text.yaml.in" "$m2fix/targets/graphic.yaml.in"; do
+  grep -q '@PASSWORD@' "$f" || fail "M2 fixtures: $f has no @PASSWORD@ marker"
+done
+if grep -rnE 'password: *"?[A-Za-z0-9]' "$m2fix" | grep -v '@PASSWORD@' >/dev/null; then fail "M2 fixtures hold a literal password"; else pass "M2 fixtures hold no literal password"; fi
+
+python3 - "$TMP/m2" <<'PY'
+import struct, sys, zlib
+root = sys.argv[1]
+def chunk(kind, body): return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+def png(path, width, height, pixel, alpha=False):
+    raw = b""
+    for y in range(height):
+        raw += b"\x00" + b"".join(bytes(pixel(x, y)) + (b"\xff" if alpha else b"") for x in range(width))
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6 if alpha else 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+colour = lambda x, y: (x * 7 % 256, y * 11 % 256, (x + y) % 256)
+png(root + "/whole.png", 12, 8, colour)
+png(root + "/part.png", 12, 8, lambda x, y: colour(3 + x // 2, 2 + y // 2), alpha=True)
+png(root + "/wrong.png", 12, 8, lambda x, y: colour(3 + x // 2, 2 + y // 2) if (x, y) != (11, 7) else (0, 0, 1))
+png(root + "/small.png", 6, 4, lambda x, y: colour(3 + x, 2 + y))
+PY
+m2tool pixels "$TMP/m2/whole.png" "$TMP/m2/part.png" 3 2 6 4 2 >/dev/null 2>&1 && pass "M2 pixels: a region enlarged twice matches" || fail "M2 pixels equal"
+m2tool pixels "$TMP/m2/whole.png" "$TMP/m2/wrong.png" 3 2 6 4 2 >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 1 ] && pass "M2 pixels: one wrong pixel is found" || fail "M2 pixels wrong pixel rc=$rc"
+m2tool pixels "$TMP/m2/whole.png" "$TMP/m2/small.png" 3 2 6 4 2 >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 1 ] && pass "M2 pixels: a part of the wrong size is refused" || fail "M2 pixels wrong size rc=$rc"
+
+cat >"$TMP/m2/job.json" <<'JSON'
+{"ok": true, "data": {"started_at": "2026-12-05T10:00:00.000Z", "finished_at": "2026-12-05T10:01:30.500Z", "result": {"runs": [
+  {"steps": [{"started_at": "2026-12-05T10:00:21.000Z", "finished_at": "2026-12-05T10:00:40.000Z"}, {"started_at": null, "finished_at": null}]},
+  {"steps": [{"started_at": "2026-12-05T10:00:45.000Z", "finished_at": "2026-12-05T10:01:26.000Z"}]}]}}}
+JSON
+[ "$(m2tool overhead "$TMP/m2/job.json")" = "21.0 4.5 25.5" ] && pass "M2 overhead: before the first step plus after the last, over all executions" || fail "M2 overhead: $(m2tool overhead "$TMP/m2/job.json" 2>&1)"
+sed 's/10:00:21.000Z/09:59:00.000Z/' "$TMP/m2/job.json" >"$TMP/m2/job-bad.json"
+m2tool overhead "$TMP/m2/job-bad.json" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 1 ] && pass "M2 overhead: times out of order are not turned into a number" || fail "M2 overhead out of order rc=$rc"
+printf 'abcdefx' >"$TMP/m2/cut"; m2tool resize "$TMP/m2/cut" 6
+[ "$(cat "$TMP/m2/cut")" = "abcdef" ] && pass "M2 resize cuts a file back" || fail "M2 resize"
+
+seg="$ROOT/tools/e2e/lib/m2_segment.sh"
+# The Mac's /bin/bash is 3.2 and reads less than a newer bash on PATH.
+parsed=1
+for sh in /bin/bash bash; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  "$sh" -n "$seg" 2>/dev/null && "$sh" -n "$ROOT/tools/e2e/runtime_real.sh" 2>/dev/null || parsed=0
+done
+[ "$parsed" -eq 1 ] && pass "M2 segment and the main script parse with /bin/bash and with bash" || fail "M2 segment or the main script does not parse"
+missing=""
+for n in $(seq 100 124); do
+  grep -q "^r$n() {" "$seg" || missing="$missing r$n()"
+  [ "$n" -eq 100 ] && continue
+  [ "$(grep -c "m2_check R$n \"[^\"]*\" r$n\$" "$seg")" = "1" ] || missing="$missing R$n-not-listed-once"
+done
+[ -z "$missing" ] && pass "M2 segment: R100 to R124 each have their function and are run once" || fail "M2 segment:$missing"
+if grep -nE 'compact|not in this' "$seg" >/dev/null; then fail "M2 segment has a shortened path"; else pass "M2 segment has no shortened path"; fi
+
 printf '\nSUMMARY %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

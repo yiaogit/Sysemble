@@ -5,6 +5,15 @@ before a push, but only when the inputs it covers have changed. It also skips on
 hosts that cannot run Virtualization.framework (or do not have `cargo`/`swift`)
 and never records a pass for those runs.
 
+The run has two parts: the M1 checks (`R01`–`R68`) and the M2 segment
+(`R100`–`R124`). The hook runs the default set; three M2 checks that only wait
+(an empty disk for 60 s, 20 power cuts instead of one, three verdicts in a row)
+are left to `--long`, which the acceptance of a milestone uses. The M2 segment
+needs the cloud image named in `tools/e2e/fixtures/m2/manifest.json` in the
+cache (`../.tools/e2e-cache/m2/<sha256>`, or `$SYSEMBLE_E2E_CACHE/m2`); when it
+is not there the segment is reported as skipped, and nothing is downloaded
+unless `SYSEMBLE_E2E_FETCH=1` is set.
+
 ## Install
 
 ```bash

@@ -1,0 +1,6 @@
+apiVersion: sysemble.dev/check/v1
+target: m2/t-installer.yaml
+steps:
+  - boot: {}
+  - wait: {text: "Install", timeout: 120}
+  - assert: {text: "Install"}

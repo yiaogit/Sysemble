@@ -1,0 +1,18 @@
+{
+  "materials": [
+    {
+      "name": "cloud",
+      "what": "Debian 12 genericcloud amd64 (the target that boots to a login prompt)",
+      "sha256": "7830dc4929f42b44d4add48fa23a326c25924669bd9628d42f903de45fbf2008",
+      "bytes": 347668480,
+      "url": "https://cloud.debian.org/images/cloud/bookworm/20261130-2678/debian-12-genericcloud-amd64-20261130-2678.qcow2"
+    },
+    {
+      "name": "installer",
+      "what": "Debian 12 network installer mini image (a graphical boot menu)",
+      "sha256": "c9a88f81bfe7c20e62bcb3d1347e723e45ad5e35254af9f77f2686a52aee880d",
+      "bytes": 65011712,
+      "url": "https://deb.debian.org/debian/dists/bookworm/main/installer-amd64/20230607+deb12u15/images/netboot/mini.iso"
+    }
+  ]
+}

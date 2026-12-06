@@ -1,0 +1,6 @@
+apiVersion: sysemble.dev/check/v1
+target: m2/t-noaccess.yaml
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - assert: {exec: "true"}

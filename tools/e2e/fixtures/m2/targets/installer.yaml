@@ -1,0 +1,5 @@
+apiVersion: sysemble.dev/target/v1
+image: m2/installer.iso
+arch: x86_64
+firmware: bios
+memory_mb: 1024

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Real-VM end-to-end checks for the M1 runtime (K1-K14).
+# Real-VM end-to-end checks for the M1 runtime (K1-K14) and, after them, the
+# M2 segment (R100-R124, tools/e2e/lib/m2_segment.sh).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -7,6 +8,7 @@
 #
 # Usage:
 #   bash tools/e2e/runtime_real.sh [--keep] [--image-dir <dir>] [--only R05,R12]
+#                                  [--long] [--no-m2] [--m2-only]
 #
 # Host prerequisites: Apple Silicon macOS, the built helper, the base image,
 # target/debug/sysemble and target/debug/sysemble-testhost. The script
@@ -21,6 +23,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/timeout_guard.sh"
 # shellcheck source=tools/e2e/lib/assertions.sh
 . "$ROOT/tools/e2e/lib/assertions.sh"
+# shellcheck source=tools/e2e/lib/m2_segment.sh
+. "$ROOT/tools/e2e/lib/m2_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -28,6 +32,8 @@ LONG=0
 PROJECT=0
 ONLY=""
 ONLY_SET=0
+NO_M2=0
+M2_ONLY=0
 TRUST=1
 HOST_PID=""
 CLI_SEQ=0
@@ -56,7 +62,10 @@ Usage: bash tools/e2e/runtime_real.sh [options]
   --tmp <dir>         use this empty directory instead of mktemp
   --image-dir <dir>   image directory (default: engine/vm/image/build)
   --only LIST         comma-separated check ids to run (e.g. R05,R12)
-  --long              run the 20-minute job (default: 90-second job)
+  --long              run the 20-minute job (default: 90-second job) and the
+                      long M2 checks (empty disk, 20 power cuts, 3 repeats)
+  --no-m2             skip the M2 segment (R100-R124)
+  --m2-only           run only the M2 segment
   --project           clone, build and test a small real C project (needs network)
   -h, --help          show this help
 
@@ -72,6 +81,9 @@ skip() { SKIP=$((SKIP + 1)); printf 'SKIP %-3s %s\n' "$ID" "$*"; }
 
 check() { # id description function
   ID=$1
+  if [ "$M2_ONLY" -eq 1 ]; then
+    case "$1" in R1[0-9][0-9]) ;; *) return 0 ;; esac
+  fi
   if [ "$ONLY_SET" -eq 1 ]; then
     case ",$ONLY," in
       *",$1,"*) ;;
@@ -103,6 +115,8 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || die "--tmp needs a value"
       TMP=$2; shift 2 ;;
     --long) LONG=1; shift ;;
+    --no-m2) NO_M2=1; shift ;;
+    --m2-only) M2_ONLY=1; shift ;;
     --project) PROJECT=1; shift ;;
     --image-dir)
       [ "$#" -ge 2 ] || die "--image-dir needs a value"
@@ -242,6 +256,8 @@ cleanup() {
   trap - EXIT INT TERM
   stop_all_e2e_watchdogs
   host_stop
+  # Evidence of the M2 segment is stored read-only.
+  [ -n "$TMP" ] && [ -d "$TMP/m2" ] && chmod -R u+w "$TMP/m2" 2>/dev/null
   if [ "$KEEP" -eq 1 ]; then
     printf '\nkept: %s\n' "$TMP"
   else
@@ -2559,6 +2575,8 @@ check R36 "budget" r36
 check R39 "network off" r39
 check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
+
+if [ "$NO_M2" -eq 0 ]; then m2_segment_run; fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ -n "$FAILED_IDS" ] && printf 'FAILED:%s\n' "$FAILED_IDS"
