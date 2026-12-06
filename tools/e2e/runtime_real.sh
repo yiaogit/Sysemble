@@ -860,8 +860,17 @@ r64() {
   local problems="" up_pid rc out
   run_cli_timeout 30 env down sigint --json >/dev/null 2>&1 || true
   run_cli_timeout 30 env rm sigint --json >/dev/null 2>&1 || true
+  # The CLI is started with SIGINT at its default, as it is for someone at a
+  # terminal. A script started in the background (`... &` from another
+  # non-interactive shell) has SIGINT ignored on entry, `set -m` cannot undo
+  # that, and the CLI would inherit it: the signal below would then test
+  # nothing (M2-9 saw exactly this: the CLI ran to ready and exited 0).
+  # Python itself ignores SIGPIPE and SIGXFSZ; those go back to default too.
   set -m
-  SYSEMBLE_SESSION=m1 "$CLI" env up --name sigint --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json \
+  SYSEMBLE_SESSION=m1 python3 -c 'import os, signal, sys
+for s in (signal.SIGINT, signal.SIGPIPE, signal.SIGXFSZ):
+    signal.signal(s, signal.SIG_DFL)
+os.execv(sys.argv[1], sys.argv[1:])' "$CLI" env up --name sigint --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json \
     >"$TMP/evidence/sigint-up.out" 2>"$TMP/evidence/sigint-up.err" &
   up_pid=$!
   set +m
