@@ -159,6 +159,10 @@ fn main() -> ExitCode {
         }
     };
 
+    // A door left by an earlier host in the same home must not outlive it:
+    // a client that finds the file would knock on a door nobody opens.
+    let door = handle.socket_path().with_file_name("user-door.sock");
+    let _ = std::fs::remove_file(&door);
     if arguments.trust_client_actor {
         open_user_door(&handle);
     }
@@ -188,6 +192,7 @@ fn main() -> ExitCode {
     }
 
     handle.shutdown();
+    let _ = std::fs::remove_file(&door);
     ExitCode::SUCCESS
 }
 

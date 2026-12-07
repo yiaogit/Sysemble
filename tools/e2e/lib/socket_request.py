@@ -29,12 +29,21 @@ def main() -> int:
     # The user's own decisions come only from the app's process (M4 contract
     # Q3); a test host started with --trust-client-actor offers that path as
     # user-door.sock next to its socket.
+    # Only a door that answers counts: a file left by an earlier host is not
+    # one, and the request then goes to the socket like any other.
     door = os.path.join(os.path.dirname(path), "user-door.sock")
+    stream = None
     if actor == "user" and os.path.exists(door):
-        path = door
-    stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
+        stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            stream.connect(door)
+        except OSError:
+            stream.close()
+            stream = None
+    if stream is None:
+        stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         stream.connect(path)
+    try:
         stream.sendall((json.dumps(request) + "\n").encode())
         with stream.makefile("r", encoding="utf-8") as reader:
             for line in reader:

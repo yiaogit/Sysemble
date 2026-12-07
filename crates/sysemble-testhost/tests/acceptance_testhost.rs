@@ -296,6 +296,20 @@ fn trust_client_actor_flag_enables_declared_user() {
 
     stop_with_sigterm(&mut child);
     assert_eq!(wait_for_exit(&mut child).code(), Some(0));
+    // The door goes with the host ...
+    assert!(!door.exists(), "the user door outlived its host");
+
+    // ... and one left behind is not there for a host that does not trust
+    // the socket: a client must not find a door nobody opens.
+    std::fs::write(&door, b"stale").unwrap();
+    let (mut child, ready_line, _) = spawn(home.path(), false, false);
+    assert!(ready_line.starts_with("ready "));
+    assert!(
+        !door.exists(),
+        "a stale user door was left for an untrusting host"
+    );
+    stop_with_sigterm(&mut child);
+    assert_eq!(wait_for_exit(&mut child).code(), Some(0));
 }
 
 /// K12 layer 2: the complete protocol chain through the real test-host binary,
