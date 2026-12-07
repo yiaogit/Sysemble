@@ -13,6 +13,10 @@ steps:
   - boot: {target: client}
   - wait: {target: server, stage: login}
   - wait: {target: client, stage: login}
+  # The login prompt can come before the service listens (cloud-init starts
+  # it late on the first boot): wait for the listener, then look from the
+  # network.
+  - assert: {target: server, exec: "for i in $(seq 90); do ss -ltn | grep -q ':8080 ' && exit 0; sleep 1; done; exit 1"}
   - assert: {port: {net: lan, address: 10.80.0.2, port: 8080}}
   - assert: {target: client, exec: "for i in $(seq 60); do [ $(wc -l < /var/lib/kvc/acked) -ge 20 ] && exit 0; sleep 1; done; exit 1"}
   - assert: {target: server, exec: "sudo /opt/kv/upgrade.sh --background"}
@@ -21,5 +25,8 @@ steps:
   - fault: {plug: {target: client, net: lan}}
   - boot: {target: server}
   - wait: {target: server, stage: login}
+  # The migration resumes before the service starts; the service listening
+  # means the migration has finished.
+  - assert: {target: server, exec: "for i in $(seq 90); do ss -ltn | grep -q ':8080 ' && exit 0; sleep 1; done; exit 1"}
   - assert: {target: server, exec: "cat /opt/kv/VERSION", expect_stdout: "2"}
   - assert: {target: client, exec: "sleep 10; sudo systemctl stop kv-client.service; python3 /opt/kv/verify-acked.py 10.80.0.2"}

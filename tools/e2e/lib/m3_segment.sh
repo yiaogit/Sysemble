@@ -104,6 +104,16 @@ m3_verify() { # seconds file
   M3_LAST_EV=$(jqr '.data.result.evidence // empty' "$OUT")
 }
 
+# What a piece of evidence says of its first two steps that did not pass:
+# index:kind/target/verdict/reason and the start of the detail. For a
+# failure message; leaves $OUT as it was.
+m3_why() { # evidence
+  local kept=$OUT
+  run_cli_timeout 60 evidence show "$1" --json
+  jq -r '[.data.manifest.runs[]?.steps[]? | select(.verdict != "pass") | "\(.index):\(.kind)/\(.target // "-")/\(.verdict)/\(.reason // "-") \((.detail // "") | gsub("\n"; " ") | .[0:200])"] | .[0:2] | join(" | ")' "$OUT" 2>/dev/null
+  OUT=$kept
+}
+
 # The steps of the result in $OUT, one line each: kind target verdict reason.
 m3_steps() {
   jq -r '[.data.result.runs[0].steps[] | "\(.kind)/\(.target // "-")/\(.verdict)/\(.reason // "-")"] | join(" ")' "$OUT" 2>/dev/null
@@ -632,13 +642,15 @@ r220() {
   m3_clean
   M3_PROBLEMS=""
   m3_verify 1500 "$M3_FIX/checks/scenario.yaml"
-  [ "$(jqr '.data.result.verdict' "$OUT")" = pass ] || m3_add "with the right migration: $(jqr '.data.result.verdict' "$OUT") $(m3_steps)"
+  [ "$(jqr '.data.result.verdict' "$OUT")" = pass ] || m3_add "with the right migration: $(jqr '.data.result.verdict' "$OUT") ($(m3_why "$M3_LAST_EV"))"
   local good=$M3_LAST_EV migrate="$M3_REPO/$M3_FIX/kv/migrate.py"
   cp "$migrate" "$M3_DIR/migrate.py.good"
   sed 's/^SKIP_DASH = False$/SKIP_DASH = True/' "$M3_DIR/migrate.py.good" >"$migrate"
   run_cli_timeout 300 env exec "$M3_ENV" --json -- sh -c "cd /work && sh $M3_FIX/build.sh /work/cloud.qcow2"
   m3_verify 1500 "$M3_FIX/checks/scenario.yaml"
-  [ "$(jqr '.data.result.verdict' "$OUT")" = fail ] || m3_add "with the migration of commit 5: $(jqr '.data.result.verdict' "$OUT") $(m3_steps)"
+  [ "$(jqr '.data.result.verdict' "$OUT")" = fail ] || m3_add "with the migration of commit 5: $(jqr '.data.result.verdict' "$OUT") ($(m3_why "$M3_LAST_EV"))"
+  # It must fail where the scenario looks at the keys, not anywhere else.
+  case "$(m3_why "$M3_LAST_EV")" in 16:assert/client/fail*) ;; *) m3_add "with the migration of commit 5 it failed elsewhere: $(m3_why "$M3_LAST_EV")" ;; esac
   local bad=$M3_LAST_EV
   cp "$M3_DIR/migrate.py.good" "$migrate"
   run_cli_timeout 300 env exec "$M3_ENV" --json -- sh -c "cd /work && sh $M3_FIX/build.sh /work/cloud.qcow2"
@@ -656,6 +668,12 @@ r221() {
   m3_verify 4000 m3/matrix.yaml
   local job; job=$(jqr '.data.job // empty' "$OUT")
   m3_q '.data.result.cells | length == 4 and all(.evidence != null)' || m3_add "four cells: $(jq -c '[.data.result.cells[]? | {cell, verdict, evidence, not_started}]' "$OUT" 2>/dev/null)"
+  # With the right migration the scenario passes (item 9) whatever the
+  # cell: a cell that does not says why.
+  local cell_ev
+  for cell_ev in $(jq -r '.data.result.cells[]? | select(.verdict != "pass") | .evidence // empty' "$OUT" 2>/dev/null); do
+    m3_add "cell with $cell_ev did not pass: $(m3_why "$cell_ev")"
+  done
   run_cli_timeout 60 evidence list --job "$job" --json
   m3_q '.data.evidence | length == 4' || m3_add "evidence list --job $job: $(jq '.data.evidence | length' "$OUT" 2>/dev/null) entries"
   m3_verify 2500 m3/matrix-big.yaml
@@ -688,8 +706,11 @@ r222() {
     [ "$RC" -eq 0 ] || { m3_add "$try: workspace rc=$RC $(m3_code)"; continue; }
     run_cli_timeout 7000 bisect "$name" --good "$first" --bad "$eighth" --build "sh $M3_FIX/build.sh /work/cloud.qcow2" --file "$M3_FIX/checks/scenario.yaml" --wait=6900 --json
     job=$(jqr '.data.job // empty' "$OUT")
-    m3_q --arg c "$fifth" '.data.result.status == "found" and .data.result.first_bad == $c' \
-      || m3_add "$try: $(jqr '.data.result.status' "$OUT") first_bad $(jqr '.data.result.first_bad' "$OUT" | cut -c1-12), wanted ${fifth:0:12}"
+    if ! m3_q --arg c "$fifth" '.data.result.status == "found" and .data.result.first_bad == $c'; then
+      local why="" ev
+      for ev in $(jqr '.data.result.steps[].evidence // empty' "$OUT" | head -n 2); do why="$why $ev: $(m3_why "$ev");"; done
+      m3_add "$try: $(jqr '.data.result.status' "$OUT") first_bad $(jqr '.data.result.first_bad' "$OUT" | cut -c1-12), wanted ${fifth:0:12};$why"
+    fi
     if [ "$try" = broken ]; then
       m3_q --arg c "$sixth" '[.data.result.steps[] | select(.commit == $c) | .class] == ["skipped"]' \
         || m3_add "broken: the sixth commit is not recorded as skipped once"
