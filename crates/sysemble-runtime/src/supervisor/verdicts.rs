@@ -594,6 +594,7 @@ impl Supervisor {
         let mut done: Vec<(MatrixCellResult, Option<CheckResult>)> = Vec::new();
         for (index, settings) in cells.iter().enumerate() {
             let cell = index as u32 + 1;
+            let begun = Instant::now();
             let not_started = |why: &str| MatrixCellResult {
                 cell,
                 settings: settings.clone(),
@@ -605,6 +606,8 @@ impl Supervisor {
                 },
                 evidence: None,
                 not_started: Some(why.to_string()),
+                elapsed_ms: super::checks::millis(begun),
+                verdict_ms: 0,
             };
             if matrix && job.cancelled() {
                 done.push((not_started("cancelled"), None));
@@ -659,6 +662,7 @@ impl Supervisor {
             }
             let label =
                 matrix.then(|| sysemble_api::MatrixLabel::of(&job.job, cell, count, settings));
+            let judging = Instant::now();
             let judged = self.judge_one(
                 plan,
                 job,
@@ -677,6 +681,7 @@ impl Supervisor {
                     tag.name.clone()
                 },
             );
+            let verdict_ms = super::checks::millis(judging);
             match judged {
                 Ok(result) => done.push((
                     MatrixCellResult {
@@ -687,6 +692,8 @@ impl Supervisor {
                         tally: result.tally,
                         evidence: result.evidence.clone(),
                         not_started: None,
+                        elapsed_ms: super::checks::millis(begun),
+                        verdict_ms,
                     },
                     Some(result),
                 )),

@@ -1835,6 +1835,13 @@ pub struct MatrixCellResult {
     pub evidence: Option<String>,
     /// 这一格没能开始的原因，例如 `budget`；开始了是 `null`。
     pub not_started: Option<String>,
+    /// 这一格从开始到结束的毫秒数（契约 N10 修订 4）。
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// 其中判定本身用的毫秒数：从要检验机到证据封存；没能开始时是 0。
+    /// `elapsed_ms - verdict_ms` 是矩阵在判定之外的开销。
+    #[serde(default)]
+    pub verdict_ms: u64,
 }
 
 /// The record of one execution of the definition.

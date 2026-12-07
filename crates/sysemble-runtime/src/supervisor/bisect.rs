@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sysemble_api::{
     Actor, ApiError, BisectClass, BisectLabel, BisectResult, BisectRunParams, BisectStatus,
@@ -434,6 +434,7 @@ impl Supervisor {
         let say = |line: &str| {
             let _ = job.progress(line);
         };
+        let begun = Instant::now();
         let work = |error: WorkError| error.into_api(&fixed.workspace);
         let subject = bench.subject(commit).map_err(work)?;
         say(&format!("step {number}: {} {subject}", short(commit)));
@@ -447,6 +448,8 @@ impl Supervisor {
             verdict: None,
             reason: None,
             class: BisectClass::Skipped,
+            elapsed_ms: super::checks::millis(begun),
+            verdict_ms: 0,
         };
 
         if let Err(output) = bench.check_out(commit).map_err(work)? {
@@ -520,6 +523,7 @@ impl Supervisor {
         }
 
         // The verifier, when it is free and fits.
+        let judging = Instant::now();
         let Some(held) = self.wait_for_verifier(fixed, job)? else {
             return Ok(Stepped {
                 step: skipped(built.exit, built.ms, built.tail),
@@ -537,6 +541,7 @@ impl Supervisor {
         };
         let judged = self.verdict_of(&plan, job, &tag);
         drop(held);
+        let verdict_ms = super::checks::millis(judging);
         let result = match judged {
             Ok(result) => result,
             Err(error) if error.code == ErrorCode::SysembleCancelled && job.cancelled() => {
@@ -571,6 +576,8 @@ impl Supervisor {
                 verdict: Some(result.verdict),
                 reason: result.reason,
                 class,
+                elapsed_ms: super::checks::millis(begun),
+                verdict_ms,
             },
             judged: true,
             cancelled,

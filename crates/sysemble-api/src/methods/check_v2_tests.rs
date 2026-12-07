@@ -682,6 +682,8 @@ fn a_matrix_passes_only_when_every_cell_does() {
         tally: Tally::default(),
         evidence: None,
         not_started: None,
+        elapsed_ms: 0,
+        verdict_ms: 0,
     };
     assert_eq!(
         matrix_verdict(&[cell(Verdict::Pass, None), cell(Verdict::Pass, None)]),

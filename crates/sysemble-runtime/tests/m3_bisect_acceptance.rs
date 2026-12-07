@@ -390,6 +390,12 @@ fn finds_the_first_bad_commit_and_leaves_verifiable_evidence() {
     assert_eq!(outcome["last_good"], bench.commits[3], "{waited}");
     let steps = outcome["steps"].as_array().unwrap();
     for step in steps {
+        // Revision 4: each step says how long it took and how much of that
+        // was the verdict; the rest, without the build, is the overhead.
+        let elapsed = step["elapsed_ms"].as_u64().expect("elapsed_ms");
+        let verdict = step["verdict_ms"].as_u64().expect("verdict_ms");
+        let build = step["build_ms"].as_u64().expect("build_ms");
+        assert!(elapsed >= verdict + build, "{step}");
         let evidence = step["evidence"]
             .as_str()
             .unwrap_or_else(|| panic!("step without evidence: {step}"));

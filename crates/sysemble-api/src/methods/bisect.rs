@@ -108,6 +108,13 @@ pub struct BisectStep {
     pub verdict: Option<Verdict>,
     pub reason: Option<Reason>,
     pub class: BisectClass,
+    /// 这一步从开始（取提交说明）到归类的毫秒数（契约 N13 修订 4）。
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// 其中判定用的毫秒数：从等检验机到证据封存；没有判定时是 0。
+    /// `elapsed_ms - build_ms - verdict_ms` 是二分在构建与判定之外的开销。
+    #[serde(default)]
+    pub verdict_ms: u64,
 }
 
 /// How a bisection ended (N13).

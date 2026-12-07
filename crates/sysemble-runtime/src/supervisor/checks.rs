@@ -7,6 +7,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use sysemble_api::{
     definitions_of_cell, matrix_verdict, About, ApiError, CheckDefinition, CheckResult,
@@ -570,6 +571,7 @@ impl Supervisor {
         let mut results: Vec<(MatrixCellResult, CheckResult)> = Vec::new();
         for (index, settings) in cells.iter().enumerate() {
             let cell = index as u32 + 1;
+            let begun = Instant::now();
             let not_started = |why: &str| MatrixCellResult {
                 cell,
                 settings: settings.clone(),
@@ -581,6 +583,8 @@ impl Supervisor {
                 },
                 evidence: None,
                 not_started: Some(why.to_string()),
+                elapsed_ms: millis(begun),
+                verdict_ms: 0,
             };
             if job.cancelled() {
                 results.push((not_started("cancelled"), nothing_run()));
@@ -637,6 +641,7 @@ impl Supervisor {
                 first: &first,
             };
             let clock = WallClock::new();
+            let judging = Instant::now();
             let result = RigExecutor {
                 rig: &rig,
                 clock: &clock,
@@ -644,6 +649,7 @@ impl Supervisor {
                 progress: &say,
             }
             .run_all(definition, repeat, Protection::SelfTest);
+            let verdict_ms = millis(judging);
             results.push((
                 MatrixCellResult {
                     cell,
@@ -653,6 +659,8 @@ impl Supervisor {
                     tally: result.tally,
                     evidence: None,
                     not_started: None,
+                    elapsed_ms: millis(begun),
+                    verdict_ms,
                 },
                 result,
             ));
@@ -799,6 +807,12 @@ impl Rig for WorkspaceRig<'_> {
         self.supervisor
             .probe_in(self.name, net, address, port, timeout)
     }
+}
+
+/// Milliseconds since `since`, for the timings of matrix cells and bisection
+/// steps (contract N10, N13, revision 4).
+pub(super) fn millis(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

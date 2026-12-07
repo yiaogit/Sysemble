@@ -100,6 +100,12 @@ fn each_cell_is_a_verdict_of_two_targets_and_a_network_with_its_own_evidence() {
     assert_eq!(outcome["verdict"], "pass", "{waited}");
     let cells = outcome["cells"].as_array().unwrap();
     assert_eq!(cells.len(), 2);
+    for cell in cells {
+        // Revision 4: how long the cell took, and how much was the verdict.
+        let elapsed = cell["elapsed_ms"].as_u64().expect("elapsed_ms");
+        let verdict = cell["verdict_ms"].as_u64().expect("verdict_ms");
+        assert!(elapsed >= verdict, "{cell}");
+    }
     let ids: Vec<String> = cells
         .iter()
         .map(|cell| cell["evidence"].as_str().unwrap().to_string())

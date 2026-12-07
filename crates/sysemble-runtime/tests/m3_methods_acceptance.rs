@@ -739,3 +739,26 @@ fn finishing_a_session_keeps_the_targets_of_the_workspaces_it_stops() {
         "{listed}"
     );
 }
+
+#[test]
+fn target_list_and_net_list_refuse_a_missing_workspace_and_a_bad_parameter() {
+    let (_fixture, _driver, client, _runtime) = setup("m3m-list-fail");
+    for method in ["target.list", "net.list"] {
+        let missing = client.call(method, json!({"env":"ghost"}));
+        assert_eq!(
+            error_code(&missing),
+            "SYSEMBLE_NOT_FOUND",
+            "{method}: {missing}"
+        );
+        assert!(missing.get("result").is_none(), "{method}: {missing}");
+        let bad = client.call(method, json!({"env":5}));
+        assert_eq!(
+            error_code(&bad),
+            "SYSEMBLE_INVALID_ARGUMENT",
+            "{method}: {bad}"
+        );
+        // The workspace that does exist still answers.
+        let listed = client.call(method, json!({"env":"dev"}));
+        assert!(listed.get("error").is_none(), "{method}: {listed}");
+    }
+}
