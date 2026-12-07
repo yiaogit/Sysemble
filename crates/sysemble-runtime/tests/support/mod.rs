@@ -111,6 +111,7 @@ impl Fixture {
         if let Some(sleep) = sleep {
             config.sleep = sleep;
         }
+        wait_for_the_instance_lock(self.home.path());
         start_runtime(
             RuntimeConfig::new(self.home.path())
                 .with_ready(ready)
@@ -119,6 +120,32 @@ impl Fixture {
                 .with_trust_client_actor(true),
         )
         .expect("start runtime")
+    }
+}
+
+/// Waits (at most ten seconds) until no runtime holds the instance lock of
+/// `home`. A runtime shut down a moment ago in this same process can still
+/// hold it: the lock goes with the last reference to the runtime, and a
+/// connection thread that has answered its last request but not yet seen
+/// the client hang up still has one. Starting again at once then fails with
+/// `AlreadyRunning` now and then; a real restart is a new process, where
+/// the lock goes when the old one exits.
+fn wait_for_the_instance_lock(home: &Path) {
+    use std::os::unix::io::AsRawFd;
+    let path = sysemble_runtime::HomeLayout::new(home.to_path_buf()).lock_path();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&path) else {
+            return;
+        };
+        // SAFETY: `flock` only needs a valid file descriptor; closing the
+        // file releases the lock taken here.
+        let free = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        drop(file);
+        if free || Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
