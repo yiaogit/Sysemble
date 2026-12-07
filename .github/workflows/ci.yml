@@ -53,7 +53,15 @@ jobs:
           test_binary="$(cargo test -p sysemble-guest --test target_m3_pair --no-run --message-format=json \
             | jq -r 'select(.reason == "compiler-artifact" and .target.name == "target_m3_pair" and .executable != null) | .executable' | tail -n 1)"
           test -x "$test_binary"
-          sudo env SYSEMBLE_REQUIRE_LINK_CONDITIONS=1 "$test_binary" --ignored --exact a_network_a_tap_the_cable_and_the_probe_with_the_real_tool --nocapture
+          # The driver refuses to make a network on a host that forwards
+          # packets (a network must have no way out); the runner forwards for
+          # its containers, so turn it off for this test and back on after.
+          forward="$(sysctl -n net.ipv4.ip_forward)"
+          sudo sysctl -w net.ipv4.ip_forward=0
+          status=0
+          sudo env SYSEMBLE_REQUIRE_LINK_CONDITIONS=1 "$test_binary" --ignored --exact a_network_a_tap_the_cable_and_the_probe_with_the_real_tool --nocapture || status=$?
+          sudo sysctl -w net.ipv4.ip_forward="$forward"
+          exit "$status"
         timeout-minutes: 20
       - name: Test reaching into a target against a real login service
         run: cargo test -p sysemble-guest --test target_reach_real_sshd -- --nocapture
