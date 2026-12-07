@@ -1,6 +1,6 @@
 # M4 契约：界面与信任
 
-- 状态：**已冻结**（2026-12-07）。经三轮独立审阅（`docs/acceptance/A-m4-contract.md`：前两轮“改了再审”，必须改 8 条、4 条；第三轮“可以冻结”）；各版改了什么见 Q18。冻结之后要改本文，照 M2、M3 的做法逐条编号、写明改哪一条、为什么，并重新经独立复核。M4a 从 Q14 的验证项开始；M4b 等开发者账号。
+- 状态：**已冻结**（2026-12-07）。冻结之后的修订见 Q18：修订 1、修订 2、修订 3（待独立复核）。经三轮独立审阅（`docs/acceptance/A-m4-contract.md`：前两轮“改了再审”，必须改 8 条、4 条；第三轮“可以冻结”）；各版改了什么见 Q18。冻结之后要改本文，照 M2、M3 的做法逐条编号、写明改哪一条、为什么，并重新经独立复核。M4a 从 Q14 的验证项开始；M4b 等开发者账号。
 - 依据：`docs/plan/M-task-plan.md` §2、§8、§9（第 3、4 项）；`docs/design/0004-architecture-baseline.md` §0；`docs/design/0005-architecture-design.md` §11.1、§12；`docs/design/0006-nodes-stages-and-review.md` §4、§5、§8、§8a；`docs/design/0007-app-interface.md`；`docs/plan/M2-contract.md`、`docs/plan/M3-contract.md`（它们的规定在 M4 继续有效，除非本文明说改动）
 - 基线：M3 收尾那次推送之后的 `main`
 - 编号：本文的条目以 Q 开头（M1 是 K，M2 是 L，M3 是 N）
@@ -90,7 +90,7 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 
 4. 一个请求落在开着的闸门上：运行时先照常做执行前的全部检查（工位在不在、参数对不对、用户是否接管着、预算——检查不过照常返回相应的错误，不进入审批），然后建一个任务，状态 `awaiting_approval`（`JobState` 新增，非终态），把请求的参数原样留在任务里，返回 `SYSEMBLE_APPROVAL_REQUIRED`。错误回答加一个可选的字段 `details`（M4 起 `ErrorBody` 新增，对象，没有时不出现）：这里是 `{"job": <任务号>, "gate": <闸门名>}`；`next` 是 `sysemble job wait <任务号>`。
 5. 同一会话对同一方法、参数摘要相同的请求已经在等批准时，不另建任务，返回同一个任务号。
-6. 等批准的任务不占预算，不占检验机的名额，不阻止别的请求。`job wait` 对它与对运行中的任务一样：等到终态或等待的时限到了为止，时限到了返回当时的状态（`awaiting_approval`）。
+6. 等批准的任务不占预算，不占检验机的名额，不阻止别的请求。`job wait` 对它与对运行中的任务一样：等到终态或等待的时限到了为止；时限到了照 M1 的做法返回 `SYSEMBLE_TIMEOUT`，错误的 `details` 写着当时的状态（`{"state": "awaiting_approval"}`），`next` 指向 `sysemble approval list`；对仍在运行的任务，`details.state` 是 `running`，`next` 照 M1（不提批准）（修订 1）。
 7. **批准**（`approval.decide`，`decision: approve`）：任务转为 `queued`，随后按留下的参数执行原来的方法；执行时把第 4 条的检查**重做一遍**（等的这段时间里情形可能变了，例如工位被接管了，这时任务按那个错误失败）。等批准的任务就是那个请求自己的任务，不另起子任务：
    - 本来就是任务的（`env.up`）：批准之后，这个任务就是 `env.up` 的任务，任务号不变，结果与没有闸门时 `env.up` 的任务结果完全一样；`job wait <任务号>` 拿到的就是它。
    - 本来是同步的（`env.rm`）：批准之后，这个任务执行 `env.rm`，任务的结果就是 `env.rm` 的回答。执行时工位已经变成只能归档的（它的检查点在等待期间被引用了），照归档做——批准的是删除，归档删得更少——回答里 `archived` 为真。
@@ -118,24 +118,24 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 
 0006 §8a 的前两层；第三层（交给模型）不在 M4。
 
-1. **审查包**：`review.pack {review}` 或 `{env, node}`，任何调用方都可以用；不带 `diff` 时只读；已经决定过的事项照样能取（审查包按当时的数据算，不随决定改变）。比较这个节点与**同一条线上最近一个被确认的节点**（没有就是线的起点），给出：
+1. **审查包**：`review.pack {review}` 或 `{env, node}`，任何调用方都可以用，只读（修订 2：要磁盘变化的是另一个方法 `review.diff`）；已经决定过的事项照样能取（审查包按当时的数据算，不随决定改变）。比较这个节点与**同一条线上最近一个被确认的节点**（没有就是线的起点），给出：
    - 两者之间的操作记录（方法、对象、结果、时间；不含命令输出）；
    - 两个节点各自的判定与结论的原因（没有结论的写明原因）、证据编号；
    - 两份检验定义的摘要是否相同、断言的步数；
    - 第 2 条的规则命中了哪些；
-   - 两个节点之间工位磁盘的变化：只在调用时给了 `diff: true` 才算（会占检验机的名额约 10 秒，0006 §7），算的时候是一个任务。
+   - 两个节点之间工位磁盘的变化：只有 `review.diff` 才算（会占检验机的名额约 10 秒，0006 §7），算的时候是一个任务，任务的结果是多了 `diff` 的审查包（修订 2）。
    输出是结构化的 JSON；命令行另打成文字。审查包里引自被审查对象的东西（日志、文件名、检验定义里的说明、agent 的 `note`）都标明来源。
 2. **规则**（固定的一张表，每条有编号；只读证据清单、节点记录、操作记录与共享目录里文件的元数据，不联网）：
 
    | 编号 | 命中的条件 |
    |---|---|
-   | `fewer-asserts` | 同名的检验定义，断言的步数比上一个被确认的节点用的少 |
-   | `check-changed` | 检验定义的摘要与上一个被确认的节点用的不同 |
+   | `fewer-asserts` | 同名的检验定义（证据的 `inputs.check_file` 相同，修订 2），断言的步数比上一个被确认的节点用的少 |
+   | `check-changed` | 同名的检验定义（证据的 `inputs.check_file` 相同，修订 2），摘要与上一个被确认的节点用的不同；名字不同的不相比，摘要相同也不算同一份 |
    | `no-verdict` | 这个节点上没有任何判定 |
    | `inconclusive` | 这个节点上最近一次判定没有结论 |
    | `unstable` | 一次判定里 `repeat` 的结果不一致 |
-   | `approx-only` | 判定里通过的断言全部只来自近似的来源（读屏的识别结果） |
-   | `image-moved` | 判定用的镜像在共享目录里的同一路径上，现在的大小或修改时间与判定时取的那一份不同（只比元数据，不重算摘要） |
+   | `approx-only` | 最近一次判定里有经由读屏识别通过的步骤，而通过的 `assert` 一个也没有（修订 2） |
+   | `image-moved` | 判定用的镜像在共享目录里的同一路径上，现在的大小与清单里的不同、或修改时间晚于证据的 `created_at`、或已不是普通文件（只比元数据，不跟随链接，不重算摘要；修订 2） |
    | `dirty-repo` | 打这个节点时仓库有未提交的改动 |
 
 3. **说法的约束**（0006 §8a 不变的约束 1、2）：审查包与界面只写“命中了什么”；一条都没命中时写“这些规则都没有命中，不代表没有问题”。任何地方不出现“已审查”“没有问题”“通过审查”这类话。规则的命中不进证据、不进判定，与工具自己的判定在界面上用不同的样子区分。
@@ -163,7 +163,7 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 
 1. **在哪**：随 App 发布，在 App 包里的 `Contents/Resources/baselines/<名字>/`；源文件在 `apps/desktop/baselines/`。agent 只能按名字引用，任何方法都不接受基线的路径。`baseline.list`、`baseline.show {name}` 只读。
 2. **是什么**（`baseline/v1`）：一个名字、一句说明、若干份 `check/v2` 检验定义，每份有一个在这份基线里唯一的名字。基线里的检验不写被测机的定义，写的是被测机的**名字**；运行时用 agent 那份检验里同名被测机的定义去起（agent 的检验里没有这个名字时，这一份基线检验记为没有结论，原因 `baseline_target_missing`）。
-3. **怎么用**：`verify --baseline <名字> --file <检验>`。先照常判定 agent 的检验；不论结果，再逐份判定基线里的检验，每份一次完整的判定、各有证据（同 M3 的矩阵）。任务结果的 `verdict` 仍是 agent 那份检验的判定（意思与 M2 相同）；另加 `baseline` 一项：每份基线检验的判定与证据编号，以及**偏离**的列表——基线检验里每一步不是 `pass`、也不是 `not_run` 的，是一条偏离，编号写作 `<基线检验名>:<步骤序号>`（序号从 1，同证据里的步骤）。
+3. **怎么用**：`verify --baseline <名字> --file <检验>`。先照常判定 agent 的检验；不论结果，再逐份判定基线里的检验，每份一次完整的判定、各有证据（同 M3 的矩阵）。任务结果的 `verdict` 仍是 agent 那份检验的判定（意思与 M2 相同）；另加 `baseline` 一项：每份基线检验的判定与证据编号，以及**偏离**的列表——基线检验里每一步不是 `pass`、也不是 `not_run` 的，是一条偏离，编号写作 `<基线检验名>:<步骤序号>`（序号从 1，同证据里的步骤；`repeat` 里同一步只算一条，取最差的）；整份没有判的基线检验记一条 `<基线检验名>:0`（修订 3）。
 4. **总的结果**：`baseline.result {job}`（只读）给出这次任务现在的总结果（有了豁免之后，它与任务结果里写定的东西可以不同，这是有意的）——agent 的检验 `pass` 且没有未豁免的偏离才是 `pass`；agent 的检验 `fail`、或有未豁免的、判为 `fail` 的偏离，是 `fail`；其余 `inconclusive`。任务本身的结果写定之后不再改，豁免记在别处，`baseline.result` 每次读时合起来算。
 5. **豁免**：`baseline.waive {job, deviation, reason}`（agent）走 `waiver` 闸门（不能关、要设备主人验证），总是返回 `SYSEMBLE_APPROVAL_REQUIRED`。批准之后，这条偏离在 `baseline.result` 里记为已豁免，带 agent 的理由与人写的说明；豁免本身也是操作记录里的一行。豁免只对那一次任务有效。
 6. **M4 随附的基线**：一份 `minimal`——到登录提示不超过 300 秒；除了定义里列出的端口，被测机里没有在监听的 TCP 端口；根文件系统上没有全局可写、又没有粘滞位的目录。每一条都先在测试用的云镜像上跑过，写进验收记录。
@@ -225,7 +225,7 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 
 **接口层面的两处改动：**
 
-- `ErrorBody` 加可选的 `details`（对象；没有时不出现）。M4 里用到它的有两处：`SYSEMBLE_APPROVAL_REQUIRED` 的 `{job, gate}`；`baseline.waive` 遇到已有一个等批准的豁免时，`SYSEMBLE_INVALID_ARGUMENT` 的 `{job}`（下面的失败表）。
+- `ErrorBody` 加可选的 `details`（对象；没有时不出现）。M4 里用到它的有三处：`SYSEMBLE_APPROVAL_REQUIRED` 的 `{job, gate}`；`baseline.waive` 遇到已有一个等批准的豁免时，`SYSEMBLE_INVALID_ARGUMENT` 的 `{job}`（下面的失败表）；`job.wait` 时限到了的 `SYSEMBLE_TIMEOUT` 的 `{state}`（修订 1）。
 - `JobState` 加 `awaiting_approval`（非终态）。命令行的 `job status`、`job list` 把它打成“等你批准”。
 - **协议版本升到 2**（K3 的 `v`）。旧的类型对不认识的字段与取值是拒绝的（`ErrorBody` 不收未知字段、`JobState` 是封闭的枚举），旧的命令行读到上面两处会直接出错，所以不让它读到：命令行与运行时同在 App 包里、一起发布（0005 §13），版本不同时照 K3 返回 `SYSEMBLE_VERSION_MISMATCH`，`next` 写明双方的版本——新命令行对旧运行时、旧命令行对新运行时都一样。从 M4 起，凡是旧客户端读不了的接口改动都升协议版本。
 
@@ -238,7 +238,8 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 | `review.request` | 否 | 否 | 否 | `env`（省略时同 M1 的规则取本会话唯一的工位）；`node`（检查点编号）；`note`（至多 2000 字符） | `review`（编号 `r1`、`r2`…）、`env`、`node`、`state: waiting` |
 | `review.list` | 否 | 是 | 否 | `state`：`waiting`（默认）、`decided`、`all`；`env` | `reviews`：每项 `review`、`env`、`node`、`requested_at`、`agent_note`、`state`（`waiting`、`confirmed`、`rejected`）、`decided_at`、`note` |
 | `review.decide` | 是 | 否 | 否 | `review`；`decision`：`confirm`、`reject`；`note` | `review`、`state` |
-| `review.pack` | 否 | 是（不带 `diff`）／否（带） | 带 `diff: true` 时是 | `review`，或 `env` 加 `node`（二选一）；`diff`（默认 `false`） | 不带 `diff`：`pack`（Q6 第 1 条的内容，JSON）；带：任务号，任务的结果是 `pack`，里面多了 `diff` |
+| `review.pack` | 否 | 是 | 否 | `review`，或 `env` 加 `node`（二选一） | `pack`（Q6 第 1 条的内容，JSON）（修订 2） |
+| `review.diff` | 否 | 否 | 是 | 同 `review.pack` | 任务号；任务的结果是 `pack`，里面多了 `diff`（修订 2） |
 | `credential.list` | 否 | 是 | 否 | 无 | `credentials`：每项 `name`、`kind`、`hosts`、`attached_to`、`added_at`；没有值 |
 | `credential.add` | 是 | 否 | 否 | `name`；`kind`：`ssh`、`token`；`hosts`；`value`；`auth`（必须是 `device_owner`） | `name`、`kind`、`hosts`（不回显值） |
 | `credential.rm` | 是 | 否 | 否 | `name` | `name`、`detached_from` |
@@ -246,7 +247,7 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 | `credential.detach` | 否 | 否 | 否 | `env`；`name` | `env`、`name`、`attached: false` |
 | `baseline.list` | 否 | 是 | 否 | 无 | `baselines`：每项 `name`、`description`、`checks`（名字） |
 | `baseline.show` | 否 | 是 | 否 | `name` | `name`、`description`、`checks`：每项 `name`、`sha256`、`text` |
-| `baseline.result` | 否 | 是 | 否 | `job` | `job`、`own_verdict`、`checks`、`deviations`（每项 `id`、`check`、`step`、`verdict`、`reason`、`waiver`：`null` 或 `{reason, note, approved_at}`）、`overall` |
+| `baseline.result` | 否 | 是 | 否 | `job` | `job`、`own_verdict`、`checks`、`deviations`（每项 `id`、`check`、`step`（整份没有判的为 0，修订 3）、`verdict`、`reason`、`waiver`：`null` 或 `{reason, note, approved_at}`）、`overall` |
 | `baseline.waive` | 否 | 否 | 否 | `job`；`deviation`；`reason`（至多 2000 字符） | 总是 `SYSEMBLE_APPROVAL_REQUIRED`（闸门 `waiver`） |
 | `verify.run`（改） | 否 | 否 | 是 | 加 `baseline`（名字） | 结果加 `baseline`（Q8 第 3 条） |
 | `env.up`、`env.rm`（改） | 否 | 否 | `env.up` 是 | 不变 | 落在闸门上时 `SYSEMBLE_APPROVAL_REQUIRED`（Q4） |
@@ -264,8 +265,8 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 | 点名的任务、确认事项、凭据、基线、偏离、发布不存在 | 相应的方法 | `NOT_FOUND` |
 | 任务不在等批准 | `approval.decide` | `INVALID_ARGUMENT`，写明它现在的状态 |
 | 要求设备主人验证的决定没有带 `auth: device_owner` | `approval.decide`（`waiver`、`release` 的批准）、`gate.set`（改松）、`credential.add` | `INVALID_ARGUMENT` |
-| 节点不是这台工位的检查点 | `review.request`、`review.pack` | `NOT_FOUND` |
-| `review` 与 `env`+`node` 都给了或都没给 | `review.pack` | `INVALID_ARGUMENT` |
+| 节点不是这台工位的检查点 | `review.request`、`review.pack`、`review.diff` | `NOT_FOUND` |
+| `review` 与 `env`+`node` 都给了或都没给 | `review.pack`、`review.diff` | `INVALID_ARGUMENT` |
 | 工位已归档 | `review.request`、`credential.attach` | `PROTECTED` |
 | 工位不在运行 | `credential.attach` | `NOT_READY`，`next` 指向 `env up` |
 | 凭据名已被占用；名字不合规；主机名不合规或多于 16 个；值为空 | `credential.add` | `INVALID_ARGUMENT` |
@@ -315,7 +316,7 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 | `review.request` | 对一个检查点 | 节点不存在 → `NOT_FOUND` |
 | `review.list` | 列出未决的 | `state` 不合规 → `INVALID_ARGUMENT` |
 | `review.decide` | 确认、驳回各一 | 事项不存在 → `NOT_FOUND`；从套接字 → `USER_IN_CONTROL` |
-| `review.pack` | 不带 `diff`，带 `diff` 各一 | `review` 与 `env`+`node` 都给 → `INVALID_ARGUMENT` |
+| `review.pack`、`review.diff` | 各一（修订 2） | `review` 与 `env`+`node` 都给 → `INVALID_ARGUMENT` |
 | `credential.list` | 列出名字、不含值 | （没有参数）运行时未就绪 → `NOT_READY` |
 | `credential.add` | 登记一项 | 名字已占用 → `INVALID_ARGUMENT`；从套接字 → `USER_IN_CONTROL` |
 | `credential.rm` | 删掉一项、从工位摘下 | 不存在 → `NOT_FOUND` |
@@ -327,7 +328,7 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 | `verify.run`（`baseline`） | 带 `minimal` | 基线不存在 → `NOT_FOUND` |
 | `env.up`、`env.rm`（闸门） | 闸门开时等批准 | 等批准期间工位被接管，批准后 → 任务以 `USER_IN_CONTROL` 失败 |
 | `env.tree`、`summary` | 看得到确认的标记 | （只读，失败同 M2） |
-| `job.*` | `awaiting_approval` 的列出、等待、撤回 | 对它 `job wait` 的时限到了 → 返回 `awaiting_approval` |
+| `job.*` | `awaiting_approval` 的列出、等待、撤回 | 对它 `job wait` 的时限到了 → `TIMEOUT`，`details.state` 为 `awaiting_approval`、`next` 指向 `approval list`；对运行中的任务时限到了 → `TIMEOUT`，`details.state` 为 `running`、`next` 不提批准（修订 1） |
 | 协议版本 | `v: 2` 的请求照常 | `v: 1` 的请求 → `VERSION_MISMATCH`，`next` 写着 1 与 2 |
 | `release.list`（M4b） | 还没签过时是空的；签过一份之后列出那一份 | （只读，没有参数）运行时未就绪 → `NOT_READY` |
 | `release.run`、`release.verify`、`history.verify`（M4b） | 见下面的 M4b 条目 | 同左 |
@@ -335,14 +336,14 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 **M4a 的验收条目**（独立验收会全部重做）：
 
 1. 从套接字调 `approval.decide`、`gate.set`、`review.decide`、`credential.add`、`credential.rm` 一律被拒（`SYSEMBLE_USER_IN_CONTROL`），没有任何效果：等批准的任务仍在等、规则文件与钥匙串都没变；测试宿主打开 `trust_client_actor`、在套接字上声明 `actor: user` 也一样被拒。
-2. `network` 闸门开着时，`env.up --network on` 返回 `SYSEMBLE_APPROVAL_REQUIRED`，`details.job` 是任务号；批准之后工位起来，`job wait <那个任务号>` 拿到的结果与没有闸门时 `env.up` 的任务结果相同（同一个任务号，没有子任务）；`rm` 闸门开着时 `env.rm` 同样，批准之后任务的结果就是 `env.rm` 的回答（等批准期间工位的检查点被引用了的，批准之后实际是归档，回答里 `archived` 为真）；拒绝时任务失败、带人的说明；过期按拒绝；撤回为 `cancelled`；等批准期间重启运行时，任务仍在等批准、过期时刻不变；对它 `job wait --wait 5` 返回 `awaiting_approval`。
+2. `network` 闸门开着时，`env.up --network on` 返回 `SYSEMBLE_APPROVAL_REQUIRED`，`details.job` 是任务号；批准之后工位起来，`job wait <那个任务号>` 拿到的结果与没有闸门时 `env.up` 的任务结果相同（同一个任务号，没有子任务）；`rm` 闸门开着时 `env.rm` 同样，批准之后任务的结果就是 `env.rm` 的回答（等批准期间工位的检查点被引用了的，批准之后实际是归档，回答里 `archived` 为真）；拒绝时任务失败、带人的说明；过期按拒绝；撤回为 `cancelled`；等批准期间重启运行时，任务仍在等批准、过期时刻不变；对它 `job wait --wait 5` 返回 `SYSEMBLE_TIMEOUT`，`details.state` 为 `awaiting_approval`（修订 1）。
 3. 等批准期间用户接管了那台工位，再批准：任务以 `SYSEMBLE_USER_IN_CONTROL` 失败。等批准期间工位被删除：任务 `cancelled`。
 4. 在 App 之外改 `policy.json`（改一个字节；删掉；写坏）：重启后三个可关的闸门全开、`gate.get` 的 `source` 是 `changed_outside`、待处理里有那一条；在 App 里重新保存之后恢复为 `ok`。`gate.set` 写的文件的摘要等于那一行记录的 `params_sha256`。
 5. 设备主人验证：App 里发出这四类决定的每一个入口都经过验证者（测试逐个入口覆盖，没有只带上 `auth` 字符串而不调验证者的路径）；App 的测试里，验证者替身答“不通过”与“取消”时，批准豁免、批准发布、登记凭据、把规则改松这四类决定都不提交——运行时没有收到请求，操作记录里没有那一行。真机上 S23 的结论写进验收记录；S23 不成立时按 Q3 的退路改写本文之后重验。
 6. `review.request` 之后，App 里确认、驳回；`env.tree`、`summary` 里看得到决定与说明；被决定过的检查点在 `env.rm` 之后仍在（工位归档）。
-7. 审查规则：造出八条规则各自命中与不命中的情形，`review.pack` 的结果逐条对得上；没有命中时的说法照 Q6 第 3 条。
+7. 审查规则：造出八条规则各自命中与不命中的情形，`review.pack` 的结果逐条对得上；没有命中时的说法照 Q6 第 3 条。`fewer-asserts` 与 `check-changed` 只在 `inputs.check_file` 相同时相比：文件名不同（不论摘要是否相同）都不命中；一方没有 `check_file`（M4 之前的证据）时写明不比（修订 2）。
 8. 凭据（S24 成立的那几种）：挂上要批准；挂上之后工位里用 `ssh` 私钥连一个只认它的服务成功、工位的磁盘上找不到私钥；`token` 用于一个本地的 HTTPS 代码库成功；把值经 `env.exec`、`target.exec`、被测机的串口各输出一次，回答、任务日志、证据里都是 `[credential:<名字>]`；`credential.add` 那一行记录的 `params_sha256` 等于去掉值之后的参数的摘要；摘下之后都不能再用。
-9. 基线（读 `baseline.result`，不读任务的结果——任务的结果写定之后不变，豁免只在 `baseline.result` 里合算）：一份 agent 的检验 `pass`、`minimal` 有一条偏离 → `baseline.result` 的 `overall` 不是 `pass`、偏离的编号是 `<检验名>:<步骤序号>`；豁免经批准之后是 `pass`、豁免在 `baseline.result` 与记录里；引用一个 agent 检验里没有的被测机名 → 那一份没有结论。
+9. 基线（读 `baseline.result`，不读任务的结果——任务的结果写定之后不变，豁免只在 `baseline.result` 里合算）：一份 agent 的检验 `pass`、`minimal` 有一条偏离 → `baseline.result` 的 `overall` 不是 `pass`、偏离的编号是 `<检验名>:<步骤序号>`；豁免经批准之后是 `pass`、豁免在 `baseline.result` 与记录里；引用一个 agent 检验里没有的被测机名 → 那一份没有结论，`baseline.result` 里有一条偏离 `<检验名>:0`（`step` 为 0、`verdict` 为 `inconclusive`、`reason` 为 `baseline_target_missing`），`overall` 是 `inconclusive`，豁免这一条（并且别的偏离都已豁免）之后是 `pass`；`repeat` 大于 1 时同一步在几次执行里都失败只算一条（修订 3）。
 10. 界面：Q9 的每一屏在浅色、深色与三种宽度下截图；只用键盘完成批准、拒绝、确认、驳回；Q9 第 4 条的“穿过边界的东西”与工位的实际情形一致。
 11. 不退步：M1、M2、M3 的真机套件全部通过。
 
@@ -389,3 +390,14 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 - **第二版**（2026-12-07）：按第一轮独立审阅的 8 条必须改：错误回答加 `details`、`JobState` 加 `awaiting_approval`，写明对旧客户端的意思（Q4 第 4 条、Q13）；`gate.set` 的参数就是整份规则，文件的摘要等于那一行的 `params_sha256`，K11 的意思不变（Q4 第 1、3 条）；等批准的时限放进规则、写明只影响之后的请求（Q4 第 1、9 条）；遮盖改为回答与写文件两个出口各一道，覆盖工具交出去的一切文字，并写明只认原样的值（Q7 第 4、5 条）；Q13 补全每个方法的参数、回答、失败；Q15 加协议层的逐方法表；Q15 加设备主人验证的验收（第 5 条）；Q8 第 7 条与 D-M4-9 写明 M4a 的基线不受保护。采纳的建议：按来源而不按 `actor` 判可信路径（Q3 第 1 条）；`job wait` 对等批准任务的行为（Q4 第 6 条）；规则文件读不出也按全开（Q4 第 3 条）；工位被删时撤回等批准的任务（Q4 第 10 条）；`credential.add` 的记录不含值的摘要（Q7 第 1 条）；偏离的编号与 `baseline.result`（Q8 第 3–5 条）；记录目录整个不在时怎么报（Q11 第 3 条、Q15 第 14 条）；发布声明的格式与唯一的信任来源（Q12 第 3、4 条）；S25 的退路逐句改写（Q14）；说明平台名字照写（开头）。
 - **第三版**（2026-12-07）：按第二轮的 4 条必须改：D-M4-4 与 Q7 第 4、5 条一致（Q16）；旧客户端读不了 `details` 与 `awaiting_approval`，不再说“照旧读”，改为协议版本升到 2、版本不同时 `VERSION_MISMATCH`（Q13；Q15 加一行）；等批准的任务就是请求自己的任务，`env.up` 批准后同一个任务号、结果同没有闸门时，`env.rm` 的结果是它的回答，执行时只能归档就归档（Q4 第 7 条，Q15 第 2 条）；协议层表加 `release.list`。采纳的建议：规则文件连 `auth` 一起写是有意的（Q4 第 3 条）；`approval.list` 的状态对应（Q4 第 10 条）；决定过的事项照样能取审查包（Q6 第 1 条）；Q15 第 9 条读 `baseline.result`；签之前再算一次产物的摘要，等批准时被换掉就不签（Q12 第 3 条，Q15 第 15 条）；钥匙串条目被改、被删（Q15 第 14 条）。
 - **冻结**（2026-12-07）：第三版经第三轮独立审阅，没有必须改的条目。冻结时采纳了第三轮的五条建议，都只是把已有的规定写得更明白、不改变任何规定：`gate.get` 说明规则文件里的 `auth` 是最后一次保存时的自报（Q4 第 3 条）；`baseline.result` 与任务结果在豁免之后可以不同（Q8 第 4 条）；批准删除之后实际归档的断言（Q15 第 2 条）；发出四类决定的每个入口都经过验证者（Q15 第 5 条）；M4b 的条目都要账号（Q15）。
+
+冻结之后的修订：
+
+- **修订 1**（2026-12-07，待独立复核）：Q4 第 6 条、Q13 的 `details`、Q15 第 2 条与协议层表的 `job.*` 一行。原文写“`job wait` 对它与对运行中的任务一样……时限到了返回当时的状态（`awaiting_approval`）”，前后两半互相矛盾：M1 起 `job wait` 对运行中的任务，时限到了返回的是 `SYSEMBLE_TIMEOUT` 错误，不是一个状态（K8、实现与测试都是这样）。实现审批点时发现。取前一半——与运行中的任务一样，不为等批准的任务另立一种回答——并在错误的 `details` 里写上当时的状态、`next` 指向 `approval list`，这样等批准与仍在运行分得开。这一处 `details` 对所有任务都写（运行中的写 `running`），不只等批准的；`next` 只在 `awaiting_approval` 时指向 `approval list`，运行中的任务照 M1（第一轮复核后补明，Q4 第 6 条与 Q15 协议层表的 `job.*` 一行跟着改）。
+- **修订 2**（2026-12-07，待独立复核）：Q6 第 1、2 条，Q13 的方法表与失败表，Q15 的协议层表。实现审查包与规则时发现四处写不下去：
+  1. **`review.pack` 带不带 `diff` 是两种方法。** 原文让同一个方法按参数时而只读、时而不只读，时而立即回答、时而返回任务号。M1 起方法表里每个方法的“只读”“长任务”是固定的属性，控制钩子、操作记录、命令行的 `--wait` 与说明都按它走，一个方法做不到按参数变。改为两个方法：`review.pack`（只读、立即回答，参数 `review`，或 `env` 加 `node`，二选一；回答 `pack`）与 `review.diff`（不只读、长任务；参数同上；任务的结果是 `pack`，里面多了 `diff`）。原文对 `review.pack` 带 `diff` 的一切规定改为对 `review.diff` 的规定；命令行 `review pack`、`review diff`。
+  2. **“同名的检验定义”的名字从哪来。** 证据清单从 M2 起没有记下检验定义是哪个文件，只有它的摘要（`inputs.check_sha256`）与 `check.yaml` 的副本，所以 `fewer-asserts` 的“同名”无从判断。改为：从 M4 起，证据清单的 `inputs` 加 `check_file`——`verify.run` 的 `file`、`bisect.run` 的检验文件，照调用时的写法（相对于 `/work`）；M4 之前的证据没有这一项。两个节点上同一个 `check_file` 的最近一次判定才拿来比；断言的步数按证据里 `check.yaml` 副本中 `assert` 步骤的个数数。`check-changed` 同样按名字配对；一方没有名字（M4 之前的证据）时这一对不比，审查包写明“没有记下检验定义的文件名，不比”。第一轮复核后补明：Q6 规则表 `check-changed` 一行写上同名的条件（名字不同、摘要相同也不算同一份），Q15 第 7 条加上“名字不同不命中”的验收。
+  3. **`approx-only` 照原文永远不会命中。** M2 起的规定是 `assert` 不能由读屏的识别通过（M2 契约 L9 的断言表：只有识别可用时断言“没有结论”，原因 `approximate_only`），所以“通过的断言全部只来自近似的来源”的判定不存在。原文想抓的是“通过只靠识别撑着”。改为：最近一次判定里，有经由读屏识别通过的步骤（`wait` 等到的文字只来自识别），而通过的 `assert` 一个也没有。
+  4. **`image-moved` 的修改时间没有记下。** 证据清单记下了输入的大小与摘要，没有判定时文件的修改时间。改为：判定用的镜像（`inputs.files` 里 `role` 为 `image` 的）在共享目录的同一路径上，现在的大小与清单里的不同，或现在的修改时间晚于证据的 `created_at`，或那里已经不是一个普通文件——三者有一就命中。只读元数据，不跟随链接，不重算摘要。二分的证据的输入取自某一步的源目录而不是共享目录本身，这一条对它不比，审查包写明。
+- **修订 3**（2026-12-07，待独立复核）：Q8 第 3 条与 Q13 `baseline.result` 一行。偏离的定义是“基线检验里每一步不是 `pass`、也不是 `not_run` 的”，没有判的基线检验（agent 的检验里缺这个被测机名、检验机没起来、中途被取消）一步也没有，照原文没有偏离；agent 的检验 `pass` 时 `baseline.result` 就是 `pass`——一份基线检验根本没判却算通过，与 Q8 第 4 条的用意相反。改为：整份没有判的基线检验记一条偏离，编号 `<基线检验名>:0`（步骤序号 0 表示整份），`verdict` 为 `inconclusive`，`reason` 是没有判的原因（`baseline_target_missing`、L8 的原因、`cancelled`）；它与别的偏离一样可以豁免。同时写明：`repeat` 大于 1 时，同一步在几次执行里都不是 `pass` 也只算一条偏离，结论取最差的（`fail` 先于 `inconclusive`）。第一轮复核后补明：Q15 第 9 条加上 `:0` 偏离、`overall` 与豁免它之后的验收和 `repeat` 的断言，Q13 `baseline.result` 一行写明 `step` 可以是 0。
+
