@@ -1771,6 +1771,15 @@ impl Site for VerifierSite<'_> {
         Ok(())
     }
 
+    fn start_again(&self, target: &Target<'_>, hosting_memory_mb: u64) -> Result<(), ApiError> {
+        // After a power cut: the same slot and the networks of this
+        // execution, made again first if they are gone.
+        let mut placement = Placement::alone(hosting_memory_mb, &in_workspace);
+        placement.slot = SlotChoice::Known(self.slot);
+        placement.networks = self.networks;
+        target.up_again_placed(None, &placement).map(|_| ())
+    }
+
     fn out_of_memory(&self) -> Option<String> {
         self.shortage()
     }

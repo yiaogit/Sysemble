@@ -218,3 +218,36 @@ fn a_matrix_runs_each_cell_and_one_that_does_not_fit_is_recorded() {
     assert_eq!(cells[0]["settings"][0]["field"], "memory_mb");
     assert!(job["result"]["runs"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn a_target_on_a_network_comes_back_after_a_power_cut() {
+    // As in a verdict: the boot after the cut makes the self-test's network
+    // again first and keeps the target's slot (contract N5).
+    let (bench, client) = Bench::new("m3c-cut");
+    let check = CHECK.replace(
+        "  - assert: {port: {net: lan, address: 10.80.0.2, port: 8080}}\n",
+        "  - fault: {power_cut: {target: server, after_s: 0}}\n  - boot: {target: server}\n  - assert: {port: {net: lan, address: 10.80.0.2, port: 8080}}\n",
+    );
+    fs::write(bench.fixture.repo.join("check.yaml"), check).unwrap();
+    let slot_of = |bench: &Bench| bench.record("server")["slot"].clone();
+    let started = client.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+    let job = result(&started)["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no job in {started}"))
+        .to_string();
+    let waited = result(&client.wait_job(&job, 120)).clone();
+    assert_eq!(waited["result"]["verdict"], "pass", "{waited}");
+    let boots = waited["result"]["runs"][0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|step| step["kind"] == "boot" && step["verdict"] == "pass")
+        .count();
+    assert_eq!(boots, 3, "{waited}");
+    assert_eq!(slot_of(&bench), json!(1), "the server kept its slot");
+    assert!(
+        bench.driver.networks().contains_key(&1),
+        "{:?}",
+        bench.driver.net_calls()
+    );
+}

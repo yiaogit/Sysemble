@@ -196,3 +196,46 @@ fn the_command_line_kept_is_the_one_of_the_first_start() {
         "the evidence keeps the last start's command line"
     );
 }
+
+#[test]
+fn a_target_on_a_network_comes_back_after_a_power_cut() {
+    // The scenario of contract N14 item 9 cuts the server's power and
+    // boots it again: the boot after the cut must find the network of the
+    // execution (it is made again first, N5), on the same slot.
+    let (bench, client) = new("m3v-cut");
+    let check = CHECK
+        .replace("matrix:\n  server.memory_mb: [256, 512]\n", "")
+        .replace(
+            "  - assert: {port: {net: lan, address: 10.80.0.2, port: 8080}}\n",
+            "  - fault: {power_cut: {target: server, after_s: 0}}\n  - boot: {target: server}\n  - assert: {port: {net: lan, address: 10.80.0.2, port: 8080}}\n",
+        );
+    fs::write(bench._fixture.repo.join("check.yaml"), check).unwrap();
+    let started = client.call("verify.run", json!({"env": "dev", "file": "check.yaml"}));
+    let job = result(&started)["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no job in {started}"))
+        .to_string();
+    let waited = result(&client.wait_job(&job, 120)).clone();
+    let outcome = &waited["result"];
+    assert_eq!(outcome["verdict"], "pass", "{waited}");
+    let kinds: Vec<(String, String)> = outcome["runs"][0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| {
+            (
+                step["kind"].as_str().unwrap().to_string(),
+                step["verdict"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds.iter().filter(|(kind, _)| kind == "boot").count(),
+        3,
+        "{kinds:?}"
+    );
+    assert!(
+        kinds.iter().all(|(_, verdict)| verdict == "pass"),
+        "{kinds:?}"
+    );
+}

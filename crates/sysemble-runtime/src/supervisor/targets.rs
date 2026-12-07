@@ -403,6 +403,39 @@ impl Supervisor {
             .map(|_| ())
     }
 
+    /// Start the stopped target of a self-test again, on its own disks (a
+    /// `boot` after a power cut): beside the other targets of the
+    /// workspace, its networks made again as registered (contract N5).
+    pub(super) fn start_again_for_check(
+        &self,
+        name: &str,
+        target: &Target<'_>,
+        hosting_memory_mb: u64,
+    ) -> Result<(), ApiError> {
+        let (_record, access) = self.ready_access(name)?;
+        let roster = self.roster(name)?;
+        let which = target.store.target_name().to_string();
+        let networks = roster.networks().map_err(|error| {
+            ApiError::internal(format!(
+                "the networks of workspace `{name}` cannot be read: {error}"
+            ))
+        })?;
+        let beside = self.beside(name, &roster, &access, &which)?;
+        let slot = match target.store.load().ok().flatten() {
+            Some(existing) => existing.slot,
+            None => return Err(target.no_target()),
+        };
+        let placement = Placement {
+            hosting_memory_mb,
+            place: &in_workspace,
+            slot: SlotChoice::Known(slot),
+            networks: &networks,
+            beside,
+            clocks: Vec::new(),
+        };
+        target.up_again_placed(None, &placement).map(|_| ())
+    }
+
     /// Connect from the probe of network `net` of workspace `name` to
     /// `address`:`port` (contract N9, the port assertion). The address must
     /// be one a target may have on that network.

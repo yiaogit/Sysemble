@@ -414,6 +414,190 @@
     }
   },
   "methods": {
+    "bisect.run": {
+      "cli": "bisect",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "good",
+          "help": "好的提交（工位里的 git 认得的写法）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--good",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "提交"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "bad",
+          "help": "坏的提交；必须是好的那个的后代",
+          "key_value": false,
+          "kind": "string",
+          "option": "--bad",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "提交"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "build",
+          "help": "每一步构建的命令，在源码目录里用 sh -c 执行",
+          "key_value": false,
+          "kind": "string",
+          "option": "--build",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "命令"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "file",
+          "help": "检验定义，路径相对于工位的 /work",
+          "key_value": false,
+          "kind": "string",
+          "option": "--file",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "check.yaml"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "repeat",
+          "help": "每一步判定重复多少次（1 到 100）",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--repeat",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "次数"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "build_timeout",
+          "help": "一次构建的时限秒数（1 到 86400，默认 3600）",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--build-timeout",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "秒"
+        }
+      ],
+      "description": "在每个候选提交上先干净检出、再在工位里构建、然后在封闭检验机里判定；找到最早失败的提交，或两端不成立时报告端点的问题。每一步都留下证据。耗时操作，返回任务号。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `bisect.run`.",
+        "properties": {
+          "bad": {
+            "description": "坏的提交；必须是好的那个的后代。",
+            "type": "string"
+          },
+          "build": {
+            "description": "构建命令，在工位里、在每一步的源码目录里用 `sh -c` 执行。",
+            "type": "string"
+          },
+          "build_timeout": {
+            "description": "一次构建的时限，单位秒，1 到 86400，默认 3600。",
+            "format": "uint64",
+            "maximum": 86400,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "description": "检验定义的路径，相对于工位的 `/work`；开始时读一次，此后不变。",
+            "type": "string"
+          },
+          "good": {
+            "description": "好的提交（工位里 `git` 认得的写法）。",
+            "type": "string"
+          },
+          "repeat": {
+            "description": "每一步判定时的重复次数，1 到 100。",
+            "format": "uint32",
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bad",
+          "build",
+          "file",
+          "good"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "What `check.run` and `verify.run` return at once: the job that carries the [`CheckResult`].",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "二分：沿第一父提交找一个最早让判定失败的提交。",
+      "target_param": "env"
+    },
     "check.run": {
       "cli": "check run",
       "cli_args": [

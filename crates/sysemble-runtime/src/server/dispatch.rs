@@ -95,6 +95,7 @@ fn select_handler(name: &'static str) -> Handler {
         "target.diff" => handle_target_diff,
         "check.run" => handle_check_run,
         "verify.run" => handle_verify_run,
+        "bisect.run" => handle_bisect_run,
         "evidence.list" => handle_evidence_list,
         "evidence.get" => handle_evidence_get,
         "evidence.verify" => handle_evidence_verify,
@@ -355,6 +356,12 @@ fn handle_check_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError>
 fn handle_verify_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::CheckRunParams = context.parse_params()?;
     encode(supervisor(context)?.verify_run(&params, &context.client.session)?)
+}
+
+fn handle_bisect_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::BisectRunParams = context.parse_params()?;
+    let actor = context.client.actor();
+    encode(supervisor(context)?.bisect_run(&params, &context.client.session, actor)?)
 }
 
 fn handle_evidence_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {

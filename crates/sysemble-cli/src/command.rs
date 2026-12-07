@@ -392,8 +392,8 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         if let Wait::Seconds(seconds) = invocation.wait {
             params["timeout_s"] = json!(seconds);
         }
-        let endless_check_wait =
-            matches!(spec.name, "check.run" | "verify.run") && invocation.wait == Wait::Default;
+        let endless_check_wait = matches!(spec.name, "check.run" | "verify.run" | "bisect.run")
+            && invocation.wait == Wait::Default;
         if endless_check_wait {
             params["timeout_s"] = json!(60);
         }
@@ -429,8 +429,8 @@ fn run_method(invocation: MethodInvocation) -> u8 {
     // it, by either command, is shown what it came to. What `job.wait`
     // returns does not say what kind of job it was, so there the result is
     // known by its shape.
-    let asked_for_a_check =
-        matches!(spec.name, "check.run" | "verify.run") && invocation.wait != Wait::None;
+    let asked_for_a_check = matches!(spec.name, "check.run" | "verify.run" | "bisect.run")
+        && invocation.wait != Wait::None;
     let mut printed_check_result = false;
     if (asked_for_a_check || spec.name == "job.wait") && !invocation.json {
         if let Some(result) = data

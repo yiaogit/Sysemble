@@ -1200,6 +1200,88 @@ const CLI_CHECK_RUN: &[CliArg] = &[
     },
 ];
 
+const CLI_BISECT_RUN: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "good",
+        option: Some("--good"),
+        value_name: Some("提交"),
+        kind: CliValueKind::String,
+        required: true,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "好的提交（工位里的 git 认得的写法）",
+    },
+    CliArg {
+        field: "bad",
+        option: Some("--bad"),
+        value_name: Some("提交"),
+        kind: CliValueKind::String,
+        required: true,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "坏的提交；必须是好的那个的后代",
+    },
+    CliArg {
+        field: "build",
+        option: Some("--build"),
+        value_name: Some("命令"),
+        kind: CliValueKind::String,
+        required: true,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "每一步构建的命令，在源码目录里用 sh -c 执行",
+    },
+    CliArg {
+        field: "file",
+        option: Some("--file"),
+        value_name: Some("check.yaml"),
+        kind: CliValueKind::String,
+        required: true,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "检验定义，路径相对于工位的 /work",
+    },
+    CliArg {
+        field: "repeat",
+        option: Some("--repeat"),
+        value_name: Some("次数"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "每一步判定重复多少次（1 到 100）",
+    },
+    CliArg {
+        field: "build_timeout",
+        option: Some("--build-timeout"),
+        value_name: Some("秒"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "一次构建的时限秒数（1 到 86400，默认 3600）",
+    },
+];
+
 const CLI_TARGET_COPY: &[CliArg] = &[
     ENV_POSITIONAL,
     TARGET_NAME,
@@ -2566,6 +2648,34 @@ pub static METHODS: &[MethodSpec] = &[
         cli_args: CLI_CHECK_RUN,
     },
     MethodSpec {
+        name: "bisect.run",
+        cli: Some("bisect"),
+        summary: "二分：沿第一父提交找一个最早让判定失败的提交。",
+        description: "在每个候选提交上先干净检出、再在工位里构建、然后在封闭检验机里判定；找到最早失败的提交，或两端不成立时报告端点的问题。每一步都留下证据。耗时操作，返回任务号。",
+        streaming: false,
+        long_running: true,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleCancelled,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<BisectRunParams>,
+        params_semantic_check: semantic_checks::<BisectRunParams>,
+        example_params: example_params::<BisectRunParams>,
+        result_schema: result_schema::<CheckRunStarted>,
+        cli_args: CLI_BISECT_RUN,
+    },
+    MethodSpec {
         name: "evidence.list",
         cli: Some("evidence list"),
         summary: "列出登记过的证据。",
@@ -2681,9 +2791,9 @@ mod tests {
         }
         // Contract K4 has 26 methods; M2 has added `env.tree`, `summary`,
         // thirteen `target.*`, `check.run`, `verify.run` and three
-        // `evidence.*` (contract L5) so far. The other M2 methods are
-        // registered together with their handlers.
-        assert_eq!(count, 52);
+        // `evidence.*` (contract L5) so far, and now `bisect.run` (N13).
+        // The other M2 methods are registered together with their handlers.
+        assert_eq!(count, 53);
     }
 
     #[test]

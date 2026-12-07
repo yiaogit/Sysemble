@@ -2,6 +2,8 @@
 //! recovery, ownership and per-workspace serialisation.
 
 mod awake;
+mod bisect;
+mod bisect_guest;
 mod budget;
 mod checkpoint;
 mod checks;
@@ -110,6 +112,9 @@ pub struct SupervisorConfig {
     /// What reads text off a frame instead of the host's helper. Tests put
     /// a stand-in here.
     pub recognizer: Option<Arc<dyn crate::target::recognize::Recognizer>>,
+    /// What does a bisection's work in the workspace instead of the
+    /// workspace itself. Tests put a stand-in here.
+    pub bisect_workbench: Option<Arc<dyn crate::bisect::workbench::MakeWorkbench>>,
 }
 
 impl SupervisorConfig {
@@ -148,6 +153,7 @@ impl SupervisorConfig {
             fail_restore_clone: false,
             target_driver: None,
             recognizer: None,
+            bisect_workbench: None,
         }
     }
 
@@ -316,6 +322,8 @@ pub struct Supervisor {
     target_readings: std::sync::Mutex<BTreeMap<String, Arc<crate::target::screen::LastReading>>>,
     /// Workspaces with a self-test (`check.run`) in progress, and its job.
     checks: slots::Slots<String>,
+    /// Workspaces with a bisection (`bisect.run`) in progress, and its job.
+    bisects: slots::Slots<String>,
     /// The job of the sealed verdict in progress, if there is one (one at a
     /// time: contract L8).
     verdict: slots::Slots<()>,
@@ -423,6 +431,7 @@ impl Supervisor {
             target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_readings: std::sync::Mutex::new(BTreeMap::new()),
             checks: slots::Slots::new(),
+            bisects: slots::Slots::new(),
             verdict: slots::Slots::new(),
             verdict_of: std::sync::Mutex::new(None),
             evidence_links: slots::AtLine::new(),

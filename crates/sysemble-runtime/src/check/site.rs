@@ -76,6 +76,16 @@ pub trait Site {
             .map(|_| ())
     }
 
+    /// Start the stopped target again, on its own disks (a `boot` after a
+    /// power cut). As for [`start`](Self::start): a target alone in its
+    /// machine, with no networks, unless the site knows better — a site with
+    /// named networks must give them, or a target on one cannot come back
+    /// (its networks are made again first, contract N5).
+    fn start_again(&self, target: &Target<'_>, hosting_memory_mb: u64) -> Result<(), ApiError> {
+        let _ = hosting_memory_mb;
+        target.up_again_for(None).map(|_| ())
+    }
+
     /// See [`Bench::out_of_memory`].
     fn out_of_memory(&self) -> Option<String> {
         None
@@ -153,8 +163,7 @@ impl<S: Site> Bench for SiteBench<'_, S> {
 
     fn start_again(&self) -> Result<(), ApiError> {
         self.site
-            .with(|target, _| target.up_again_for(None))
-            .map(|_| ())
+            .with(|target, hosting_memory_mb| self.site.start_again(target, hosting_memory_mb))
     }
 
     fn cut_power(&self) -> Result<(), ApiError> {

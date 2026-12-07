@@ -385,6 +385,7 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "net.list"
                         | "check.run"
                         | "verify.run"
+                        | "bisect.run"
                         | "evidence.list"
                         | "evidence.get"
                         | "evidence.verify"

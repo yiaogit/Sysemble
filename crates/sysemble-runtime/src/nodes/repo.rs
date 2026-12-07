@@ -57,6 +57,24 @@ pub fn read_commit(repo: &Path) -> Option<String> {
     read_commit_within(repo, READ_COMMIT_TIMEOUT)
 }
 
+/// Whether the repository at `repo` has a directory named `.git` (contract
+/// L12; M3 N13): opened from `repo` without following a link, it must be a
+/// directory. A `.git` that is a file (work trees, submodules) or a link
+/// does not count. Nothing inside it is read. Like [`read_commit`], the
+/// look has [`READ_COMMIT_TIMEOUT`]; a look that does not finish in time
+/// counts as no.
+pub fn has_git_dir(repo: &Path) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    let repo: PathBuf = repo.to_path_buf();
+    let started = thread::Builder::new()
+        .name("sysemble-has-git".to_string())
+        .spawn(move || {
+            let found = open_root(&repo).and_then(|root| open_dir_at(&root, ".git"));
+            let _ = sender.send(found.is_some());
+        });
+    started.is_ok() && receiver.recv_timeout(READ_COMMIT_TIMEOUT).unwrap_or(false)
+}
+
 fn read_commit_within(repo: &Path, limit: Duration) -> Option<String> {
     // No time at all is never enough, however fast the read would have been
     // (without this, a zero limit is a race the reader sometimes wins).

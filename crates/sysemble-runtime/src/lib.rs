@@ -11,6 +11,7 @@
 //! by the app, by the headless test host and by the tests.
 
 pub mod artifacts;
+pub mod bisect;
 pub mod check;
 pub mod control;
 pub mod diff;

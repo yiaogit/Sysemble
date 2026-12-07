@@ -374,6 +374,11 @@ impl Site for WorkspaceSite<'_> {
         self.supervisor
             .start_for_check(self.name, target, hosting_memory_mb, text, clocks)
     }
+
+    fn start_again(&self, target: &Target<'_>, hosting_memory_mb: u64) -> Result<(), ApiError> {
+        self.supervisor
+            .start_again_for_check(self.name, target, hosting_memory_mb)
+    }
 }
 
 impl Supervisor {

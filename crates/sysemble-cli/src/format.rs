@@ -77,7 +77,7 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "target.checkpoint" => vec![text(data, "checkpoint")],
         "target.restore" => target_restore(data),
         "target.diff" => kv(&[("job", text(data, "job"))]),
-        "check.run" | "verify.run" => kv(&[("job", text(data, "job"))]),
+        "check.run" | "verify.run" | "bisect.run" => kv(&[("job", text(data, "job"))]),
         "evidence.list" => evidence_list(data),
         "evidence.get" => evidence_show(data),
         "evidence.verify" => evidence_verify(data),
