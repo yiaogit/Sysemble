@@ -131,7 +131,7 @@ import json, socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(60)
 s.connect(sys.argv[1])
-req = {"v":1,"id":"smoke","method":sys.argv[2],"params":json.loads(sys.argv[3]),
+req = {"v":2,"id":"smoke","method":sys.argv[2],"params":json.loads(sys.argv[3]),
        "client":{"cli":"smoke","session":"smoke","agent":"smoke","cwd":"/tmp","actor":"agent"}}
 s.sendall((json.dumps(req)+"\n").encode())
 for line in s.makefile("r", encoding="utf-8"):

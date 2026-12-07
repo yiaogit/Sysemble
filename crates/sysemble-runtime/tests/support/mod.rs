@@ -112,15 +112,66 @@ impl Fixture {
             config.sleep = sleep;
         }
         wait_for_the_instance_lock(self.home.path());
-        start_runtime(
+        let handle = start_runtime(
             RuntimeConfig::new(self.home.path())
                 .with_ready(ready)
                 .with_recovery(recover)
                 .with_supervisor(config)
                 .with_trust_client_actor(true),
         )
-        .expect("start runtime")
+        .expect("start runtime");
+        open_user_door(&handle);
+        handle
     }
+}
+
+/// Where the tests' stand-in for the app's own interface listens: next to
+/// the runtime's socket.
+fn user_door(socket: &Path) -> PathBuf {
+    socket.with_file_name("user-door.sock")
+}
+
+/// The app makes the user's decisions in its own process (M4 contract Q3):
+/// methods only the user may call are refused from the socket whatever the
+/// request says. The tests reach them through this door instead, which
+/// takes one request per connection and hands it to the runtime's
+/// in-process entry as the user. It holds only a weak reference, so it
+/// never keeps a runtime (and its instance lock) alive.
+fn open_user_door(handle: &RuntimeHandle) {
+    let path = user_door(handle.socket_path());
+    let _ = fs::remove_file(&path);
+    let Ok(listener) = std::os::unix::net::UnixListener::bind(&path) else {
+        return;
+    };
+    let runtime = Arc::downgrade(handle.runtime());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let Some(runtime) = runtime.upgrade() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let Ok(request) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let id = request["id"].clone();
+            let method = request["method"].as_str().unwrap_or("").to_string();
+            let params = request["params"].clone();
+            let outcome =
+                runtime.call_in_process(&method, params, sysemble_runtime::InProcessIdentity::User);
+            drop(runtime);
+            let frame = match outcome {
+                Ok(result) => json!({"id": id, "result": result}),
+                Err(error) => json!({"id": id, "error": error.into_body()}),
+            };
+            let mut stream = reader.into_inner();
+            let _ = stream.write_all(format!("{frame}\n").as_bytes());
+        }
+    });
 }
 
 /// Waits (at most ten seconds) until no runtime holds the instance lock of
@@ -214,13 +265,20 @@ impl Client {
     }
 
     pub fn frames(&self, method: &str, params: Value, session: &str, actor: &str) -> Vec<Value> {
-        let mut stream = UnixStream::connect(&self.socket).expect("connect");
+        // The user's own decisions go through the app's in-process entry.
+        let user_only = sysemble_api::find(method).is_some_and(|spec| spec.requires_user);
+        let socket = if actor == "user" && user_only {
+            user_door(&self.socket)
+        } else {
+            self.socket.clone()
+        };
+        let mut stream = UnixStream::connect(&socket).expect("connect");
         stream
             .set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
         let request = json!({
-            "v":1,"id":format!("r{id}"),"method":method,"params":params,
+            "v":2,"id":format!("r{id}"),"method":method,"params":params,
             "client":{"cli":"test","session":session,"agent":"test","cwd":"/tmp","actor":actor}
         });
         stream

@@ -1,7 +1,7 @@
 //! The text of `summary` (contract L12): what an agent needs to pick up where
 //! things stand, in at most 40 lines, with no advice.
 //!
-//! Four parts, always in this order and always present, so a reader (and a
+//! Five parts, always in this order and always present, so a reader (and a
 //! test) can rely on the shape:
 //!
 //! 1. the live workspaces and what they take of the budget;
@@ -9,7 +9,9 @@
 //!    passed;
 //! 3. the jobs that are running;
 //! 4. the most recent verdict that was not `pass`: which step, why, and the
-//!    last lines of the serial console.
+//!    last lines of the serial console;
+//! 5. the requests for the user's confirmation: how many wait, and the
+//!    latest decisions with what the user wrote (M4 contract Q5 item 3).
 //!
 //! Each part has a fixed share of the 40 lines; what does not fit is counted
 //! in a closing "另有 N …" line rather than dropped silently.
@@ -28,6 +30,8 @@ pub const JOB_LINES: usize = 8;
 pub const SERIAL_LINES: usize = 8;
 /// Longest line written; longer text is cut and marked with `…`.
 pub const LINE_WIDTH: usize = 160;
+/// Share of the fifth part: decided requests for confirmation listed.
+pub const REVIEW_LINES: usize = 3;
 
 /// A live workspace's resources. Position and milestone come from the node
 /// data, not from here.
@@ -73,6 +77,25 @@ pub struct LastVerdict {
     pub serial_tail: Vec<String>,
 }
 
+/// A request for confirmation the user decided (M4 contract Q5 item 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecidedReview {
+    pub review: String,
+    pub node: NodeRef,
+    pub confirmed: bool,
+    pub decided_at: String,
+    /// What the user wrote, if anything.
+    pub note: Option<String>,
+}
+
+/// The requests for confirmation, for the fifth part.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewDigest {
+    pub waiting: usize,
+    /// Most recently decided first.
+    pub decided: Vec<DecidedReview>,
+}
+
 /// Everything `summary` is written from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummaryInput {
@@ -83,6 +106,7 @@ pub struct SummaryInput {
     pub budget: BudgetUse,
     pub jobs: Vec<RunningJob>,
     pub last_not_pass: Option<LastVerdict>,
+    pub reviews: ReviewDigest,
 }
 
 /// Write the summary. The result has no trailing newline and never more than
@@ -215,11 +239,41 @@ pub fn summary_text(input: &SummaryInput) -> String {
         }
     }
 
+    // 5. Requests for confirmation (M4 contract Q5 item 3).
+    let reviews = &input.reviews;
+    match (reviews.waiting, reviews.decided.is_empty()) {
+        (0, true) => lines.push("确认：没有确认事项".to_string()),
+        (waiting, true) => lines.push(format!("确认：{waiting} 项等人确认；还没有决定过的")),
+        (waiting, false) => {
+            lines.push(format!(
+                "确认：{waiting} 项等人确认；最近的确认与驳回（共 {} 项决定过）：",
+                reviews.decided.len()
+            ));
+            for decided in reviews.decided.iter().take(REVIEW_LINES) {
+                let mut line = format!(
+                    "  {}  {}  {}  {}",
+                    decided.review,
+                    decided.node,
+                    if decided.confirmed {
+                        "确认"
+                    } else {
+                        "驳回"
+                    },
+                    decided.decided_at
+                );
+                if let Some(note) = &decided.note {
+                    line.push_str(&format!("  人写的：{}", one_line(note)));
+                }
+                lines.push(line);
+            }
+        }
+    }
+
     finish(lines)
 }
 
 /// Clip every line and keep at most [`SUMMARY_MAX_LINES`] of them. The
-/// shares of the four parts add up to less than the limit, so nothing is cut
+/// shares of the five parts add up to less than the limit, so nothing is cut
 /// here today; this is the guard that keeps the promise if the shares are
 /// ever changed carelessly.
 fn finish(lines: Vec<String>) -> String {
@@ -350,14 +404,46 @@ mod tests {
             },
             jobs: vec![],
             last_not_pass: None,
+            reviews: ReviewDigest::default(),
         }
     }
 
     #[test]
-    fn nothing_at_all_still_has_the_four_parts() {
+    fn nothing_at_all_still_has_the_five_parts() {
         assert_eq!(
             summary_text(&empty()),
-            "工位：0 台占着预算（上限 4 台），内存 0 / 9830 MiB\n  （没有工位）\n任务：没有正在运行的\n判定：没有不是 pass 的"
+            "工位：0 台占着预算（上限 4 台），内存 0 / 9830 MiB\n  （没有工位）\n任务：没有正在运行的\n判定：没有不是 pass 的\n确认：没有确认事项"
+        );
+    }
+
+    #[test]
+    fn the_fifth_part_lists_the_latest_decisions() {
+        let mut input = empty();
+        input.reviews.waiting = 2;
+        assert_eq!(
+            summary_text(&input).lines().last(),
+            Some("确认：2 项等人确认；还没有决定过的")
+        );
+        input.reviews.decided = (1..=5)
+            .rev()
+            .map(|n| DecidedReview {
+                review: format!("r{n}"),
+                node: NodeRef::new("dev", format!("c{n}")),
+                confirmed: n % 2 == 1,
+                decided_at: format!("2026-12-07T10:0{n}:00.000Z"),
+                note: (n == 4).then(|| "screen\nis blank".to_string()),
+            })
+            .collect();
+        let text = summary_text(&input);
+        let tail: Vec<&str> = text.lines().skip(4).collect();
+        assert_eq!(
+            tail,
+            [
+                "确认：2 项等人确认；最近的确认与驳回（共 5 项决定过）：",
+                "  r5  dev:c5  确认  2026-12-07T10:05:00.000Z",
+                "  r4  dev:c4  驳回  2026-12-07T10:04:00.000Z  人写的：screen is blank",
+                "  r3  dev:c3  确认  2026-12-07T10:03:00.000Z",
+            ]
         );
     }
 
@@ -419,6 +505,7 @@ mod tests {
                 detail: Some("exec 的退出码是 1，期望 0".into()),
                 serial_tail: vec!["[ OK ] Reached target".into(), "login: ".into()],
             }),
+            reviews: ReviewDigest::default(),
         };
         let text = summary_text(&input);
         let expected = [
@@ -433,6 +520,7 @@ mod tests {
             "  串口最后 2 行：",
             "    [ OK ] Reached target",
             "    login: ",
+            "确认：没有确认事项",
         ];
         assert_eq!(text.lines().collect::<Vec<_>>(), expected);
     }
@@ -456,6 +544,7 @@ mod tests {
             [
                 "判定：最近一次不是 pass 的是 e2（工位 dev，inconclusive，reason=verifier_memory）",
                 "  串口：没有输出",
+                "确认：没有确认事项",
             ]
         );
     }
@@ -540,18 +629,32 @@ mod tests {
             detail: Some("x".into()),
             serial_tail: (0..500).map(|n| format!("line {n}")).collect(),
         });
+        input.reviews = ReviewDigest {
+            waiting: 9,
+            decided: (0..20)
+                .map(|n| DecidedReview {
+                    review: format!("r{n}"),
+                    node: NodeRef::new("w00", "c1"),
+                    confirmed: false,
+                    decided_at: "2026-12-07T10:00:00.000Z".into(),
+                    note: Some("n".repeat(400)),
+                })
+                .collect(),
+        };
         let text = summary_text(&input);
         let lines: Vec<&str> = text.lines().collect();
-        assert!(lines.len() <= SUMMARY_MAX_LINES, "{} lines", lines.len());
+        assert_eq!(lines.len(), SUMMARY_MAX_LINES - 1, "{text}");
         assert!(SummaryResult { text: text.clone() }.is_well_formed());
         assert!(lines.contains(&"  另有 18 台没有列出"));
         assert!(lines.contains(&"  另有 17 个没有列出"));
         // The serial lines kept are the last ones.
-        assert_eq!(lines.last(), Some(&"    line 499"));
+        assert_eq!(lines[lines.len() - 5], "    line 499");
+        assert!(lines[lines.len() - 4].starts_with("确认：9 项等人确认；"));
+        assert!(lines.iter().all(|line| line.chars().count() <= LINE_WIDTH));
         assert!(lines.contains(&"  串口最后 8 行："));
         assert!(!text.contains("line 491"));
         // Every part is still there.
-        for start in ["工位：", "任务：", "判定："] {
+        for start in ["工位：", "任务：", "判定：", "确认："] {
             assert!(lines.iter().any(|line| line.starts_with(start)), "{start}");
         }
     }
@@ -575,7 +678,19 @@ mod tests {
     fn the_fixed_shares_fit_the_limit() {
         // header + workspaces + overflow + jobs header + jobs + overflow
         // + verdict + step + serial header + serial lines
-        let worst = 1 + WORKSPACE_LINES + 1 + 1 + JOB_LINES + 1 + 1 + 1 + 1 + SERIAL_LINES;
+        // + confirmation header + decisions
+        let worst = 1
+            + WORKSPACE_LINES
+            + 1
+            + 1
+            + JOB_LINES
+            + 1
+            + 1
+            + 1
+            + 1
+            + SERIAL_LINES
+            + 1
+            + REVIEW_LINES;
         assert!(worst <= SUMMARY_MAX_LINES, "{worst}");
     }
 
@@ -593,7 +708,7 @@ mod tests {
         });
         let text = summary_text(&input);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 7, "{text}");
+        assert_eq!(lines.len(), 8, "{text}");
         assert_eq!(lines[5], "    a b c [31md e");
         assert_eq!(lines[6].chars().count(), LINE_WIDTH);
         assert!(lines[6].ends_with('…'));

@@ -1,0 +1,12 @@
+apiVersion: sysemble.dev/check/v2
+targets: [main]
+steps:
+  - boot: {}
+  - wait: {stage: login, timeout: 300}
+  # Directories on the root file system that anyone may write to and that
+  # have no sticky bit; there should be none. A directory `find` cannot read
+  # makes it end with another exit code instead of a silent "none".
+  - assert:
+      exec: "find / -xdev -type d -perm -0002 ! -perm -1000 -print"
+      expect_exit: 0
+      expect_stdout: ""

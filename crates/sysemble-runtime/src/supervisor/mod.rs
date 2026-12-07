@@ -49,8 +49,9 @@ use sysemble_api::{
     EnvRestoreParams, EnvRestoreResult, EnvRmParams, EnvRmResult, EnvRunParams, EnvRunResult,
     EnvState, EnvStatusParams, EnvStatusResult, EnvTakeoverParams, EnvTakeoverResult,
     EnvTreeParams, EnvTreeResult, EnvUpParams, EnvUpResult, ErrorCode, FinishAction, FinishOutcome,
-    HelperStatus, NetworkMode, NodeRef, Owner, RepoMode, RepoPoint, RepoStatus, RunStep, SshAccess,
-    SummaryResult, RESTORE_REPO_NOTE,
+    HelperStatus, NetworkMode, NodeRef, Owner, RepoMode, RepoPoint, RepoStatus,
+    ReviewRequestParams, ReviewRequestResult, ReviewState, RunStep, SshAccess, SummaryResult,
+    RESTORE_REPO_NOTE,
 };
 use sysemble_env::{is_image_path, load_image_dir, ImageSource, ResolvedImage};
 
@@ -85,6 +86,9 @@ pub struct SupervisorConfig {
     pub development_image_dir: Option<PathBuf>,
     /// App package resources directory (K15 level 3).
     pub app_resources: Option<PathBuf>,
+    /// Where the baselines are (M4 contract Q8 item 1); `None` is the app's
+    /// `baselines/` under its resources.
+    pub baselines: Option<PathBuf>,
     /// Repo build directory (K15 level 4); only used when its manifest ref matches.
     pub repo_image_build: Option<PathBuf>,
     /// `sysemble-guest` binary; `None` searches the K14 order.
@@ -131,6 +135,7 @@ impl SupervisorConfig {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
             app_resources: None,
+            baselines: None,
             repo_image_build: None,
             default_image_ref: crate::DEFAULT_IMAGE_REF.to_string(),
             executor: Arc::new(crate::exec::ssh::SshExecutor),
@@ -341,6 +346,9 @@ pub struct Supervisor {
     /// The operation log, where evidence is registered. The runtime that
     /// owns the log hands it over once, when it starts.
     oplog: std::sync::OnceLock<Arc<crate::oplog::Oplog>>,
+    /// The requests for the user's confirmation (M4 contract Q5). One store,
+    /// so that its lock covers every request.
+    reviews: crate::review::ReviewStore,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -438,6 +446,7 @@ impl Supervisor {
             artifacts,
             evidence,
             oplog: std::sync::OnceLock::new(),
+            reviews: crate::review::ReviewStore::new(&config.home),
             config,
         }))
     }
@@ -937,6 +946,27 @@ impl Supervisor {
     /// and the running state and keeps every checkpoint and the record.
     /// Repeating it on an archived workspace removes it for good once
     /// nothing refers to it any more.
+    /// Whether `env.rm` with these parameters would remove the workspace
+    /// entirely rather than archive it (the `rm` gate, M4 contract Q4), and
+    /// which workspace it means. Reads only.
+    pub fn rm_would_remove(
+        &self,
+        params: &EnvRmParams,
+        session: &str,
+    ) -> Result<(bool, String), ApiError> {
+        let name = self.resolve_existing(params.env.as_deref(), session)?;
+        let verdict_under_way = self.verdict_under_way_of(&name);
+        let evidence = self.evidence_links();
+        let plan = nodes::keep::rm_plan(
+            &name,
+            &self.node_data(),
+            &evidence.links,
+            &self.reviews().decided_nodes(),
+            verdict_under_way || !evidence.unreadable.is_empty(),
+        );
+        Ok((matches!(plan, RmPlan::Remove), name))
+    }
+
     pub fn rm(&self, params: &EnvRmParams, session: &str) -> Result<EnvRmResult, ApiError> {
         let name = self.resolve_existing(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.rm")?;
@@ -953,6 +983,7 @@ impl Supervisor {
             &name,
             &self.node_data(),
             &evidence.links,
+            &self.reviews().decided_nodes(),
             verdict_under_way || !evidence.unreadable.is_empty(),
         );
         let paths = self.paths(&name);
@@ -975,6 +1006,7 @@ impl Supervisor {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .release(&name)?;
+                self.jobs.withdraw_held_for(&name);
                 Ok(EnvRmResult::removed(name))
             }
             RmPlan::Archive { kept, .. } => {
@@ -1002,6 +1034,7 @@ impl Supervisor {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .release(&name)?;
+                self.jobs.withdraw_held_for(&name);
                 Ok(EnvRmResult::archived(name, kept))
             }
         }
@@ -1071,12 +1104,25 @@ impl Supervisor {
     pub fn tree(&self, params: &EnvTreeParams, session: &str) -> Result<EnvTreeResult, ApiError> {
         let name = self.resolve(params.env.as_deref(), session)?;
         let evidence = self.evidence_links();
-        nodes::tree::tree_of(&name, &self.node_data(), &evidence.links).ok_or_else(|| {
-            ApiError::new(
-                ErrorCode::SysembleNotFound,
-                format!("workspace `{name}` does not exist"),
-            )
-        })
+        let mut tree =
+            nodes::tree::tree_of(&name, &self.node_data(), &evidence.links).ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::SysembleNotFound,
+                    format!("workspace `{name}` does not exist"),
+                )
+            })?;
+        // The confirmation marks (M4 contract Q5 item 3).
+        let reviews = self.reviews().all();
+        for node in &mut tree.nodes {
+            node.review =
+                crate::review::ReviewStore::mark_of(&reviews, &node.workspace, &node.checkpoint);
+        }
+        Ok(tree)
+    }
+
+    /// The requests for the user's confirmation (M4 contract Q5).
+    pub fn reviews(&self) -> &crate::review::ReviewStore {
+        &self.reviews
     }
 
     /// The part of `summary` the supervisor knows: workspaces, budget and
@@ -1106,7 +1152,67 @@ impl Supervisor {
             budget,
             jobs: self.jobs.running_for_summary(),
             last_not_pass,
+            reviews: self.review_digest(),
         }
+    }
+
+    fn review_digest(&self) -> nodes::summary::ReviewDigest {
+        let all = self.reviews().all();
+        let waiting = all
+            .iter()
+            .filter(|record| record.state == ReviewState::Waiting)
+            .count();
+        let mut decided: Vec<nodes::summary::DecidedReview> = all
+            .into_iter()
+            .filter_map(|record| {
+                Some(nodes::summary::DecidedReview {
+                    decided_at: record.decided_at?,
+                    confirmed: record.state == ReviewState::Confirmed,
+                    node: NodeRef::new(&record.env, &record.node),
+                    review: record.review,
+                    note: record.note,
+                })
+            })
+            .collect();
+        // Most recently decided first; the timestamps have one format.
+        decided.sort_by(|a, b| b.decided_at.cmp(&a.decided_at));
+        nodes::summary::ReviewDigest { waiting, decided }
+    }
+
+    /// `review.request` (M4 contract Q5 item 1): the node must be one of the
+    /// workspace's checkpoints.
+    pub fn review_request(
+        &self,
+        params: &ReviewRequestParams,
+        session: &str,
+    ) -> Result<ReviewRequestResult, ApiError> {
+        let name = self.resolve(params.env.as_deref(), session)?;
+        let workspaces = self.node_data();
+        let workspace = workspaces
+            .iter()
+            .find(|workspace| workspace.name == name)
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::SysembleNotFound,
+                    format!("workspace `{name}` does not exist"),
+                )
+            })?;
+        if !workspace.has(&params.node) {
+            return Err(ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("workspace `{name}` has no checkpoint `{}`", params.node),
+            )
+            .with_next(format!("sysemble env tree {name}")));
+        }
+        let record = self
+            .reviews()
+            .request(&name, &params.node, session, params.note.clone())?;
+        Ok(ReviewRequestResult {
+            review: record.review,
+            env: record.env,
+            node: record.node,
+            state: record.state,
+        })
     }
 
     /// `summary`.
@@ -1114,6 +1220,32 @@ impl Supervisor {
         SummaryResult {
             text: nodes::summary::summary_text(&self.summary_input(self.last_not_pass())),
         }
+    }
+
+    /// Where the operation log stood when `checkpoint` of `name` was made
+    /// (contract L12); `None` when it was not recorded.
+    pub(crate) fn oplog_seq_of(&self, name: &str, checkpoint: &str) -> Option<u64> {
+        self.checkpoint_metas(name)
+            .into_iter()
+            .find(|meta| meta.id == checkpoint)
+            .and_then(|meta| meta.oplog_seq)
+    }
+
+    /// Where the baselines are: as configured, else the app's resources.
+    pub(crate) fn baselines_dir(&self) -> Option<PathBuf> {
+        self.config.baselines.clone().or_else(|| {
+            self.config
+                .app_resources
+                .as_ref()
+                .map(|resources| resources.join("baselines"))
+        })
+    }
+
+    /// Parse a check definition the way a verdict does.
+    pub(crate) fn parse_check_definition(
+        text: &[u8],
+    ) -> Result<sysemble_api::CheckDefinition, ApiError> {
+        checks::parse_check(text)
     }
 
     fn checkpoint_metas(&self, name: &str) -> Vec<checkpoint::CheckpointMeta> {
@@ -1404,9 +1536,11 @@ impl Supervisor {
             label: label.map(str::to_string),
             stage: None,
         };
+        // Where the log stands: the request this checkpoint is taken for
+        // (`verify.run`) was recorded before its job got this far.
         let context = CheckpointContext {
             kind: Some(CheckpointKind::Auto),
-            oplog_seq: None,
+            oplog_seq: self.oplog().ok().map(|oplog| oplog.last_seq()),
         };
         Ok(self.checkpoint_with(&params, "runner", context)?.checkpoint)
     }
@@ -1538,6 +1672,45 @@ impl Supervisor {
         session: &str,
         cwd: &str,
     ) -> Result<EnvUpResult, ApiError> {
+        let spec = self.up_checks(&params, session, cwd)?;
+        self.up_start(spec, session, None)
+    }
+
+    /// Whether `env.up` with these parameters would start a workspace with
+    /// its network on (the `network` gate, M4 contract Q4), after every
+    /// check `env.up` makes before it starts anything (design 0017 §2).
+    pub fn up_wants_network(
+        &self,
+        params: &EnvUpParams,
+        session: &str,
+        cwd: &str,
+    ) -> Result<(bool, String), ApiError> {
+        let spec = self.up_checks(params, session, cwd)?;
+        Ok((spec.network == NetworkMode::On, spec.name))
+    }
+
+    /// `env.up` let go after the user approved it (M4 contract Q4 item 7):
+    /// the checks again, then the same start, in the job that held it.
+    pub fn up_approved(
+        self: &Arc<Self>,
+        params: &EnvUpParams,
+        session: &str,
+        cwd: &str,
+        job: &str,
+        decision: crate::approval::HeldDecision,
+    ) -> Result<EnvUpResult, ApiError> {
+        let spec = self.up_checks(params, session, cwd)?;
+        self.up_start(spec, session, Some((job.to_string(), decision)))
+    }
+
+    /// Everything `env.up` checks before it reserves or starts anything.
+    fn up_checks(
+        &self,
+        params: &EnvUpParams,
+        session: &str,
+        cwd: &str,
+    ) -> Result<UpSpec, ApiError> {
+        let params = params.clone();
         let spec = if params.from.is_some() {
             self.resolve_up_from(&params, session)?
         } else {
@@ -1579,6 +1752,16 @@ impl Supervisor {
                 .collect::<Vec<_>>(),
             spec.memory_mb,
         )?;
+        Ok(spec)
+    }
+
+    /// Reserve and start: a new job, or the held one once it is approved.
+    fn up_start(
+        self: &Arc<Self>,
+        spec: UpSpec,
+        session: &str,
+        held: Option<(String, crate::approval::HeldDecision)>,
+    ) -> Result<EnvUpResult, ApiError> {
         let name = spec.name.clone();
         let mut spec = spec;
         // From the moment the request is accepted until the new workspace
@@ -1607,15 +1790,19 @@ impl Supervisor {
             reservation,
         );
         let supervisor = Arc::clone(self);
-        let job = self
-            .jobs
-            .spawn_host("env.up", Some(name.clone()), session, move |job| {
-                let _pending = pending;
-                if let Some(pause) = supervisor.config.up_test_pause {
-                    std::thread::sleep(pause);
-                }
-                supervisor.run_up(spec, Some(&job))
-            })?;
+        let run = move |job: crate::jobs::HostJobContext| {
+            let _pending = pending;
+            if let Some(pause) = supervisor.config.up_test_pause {
+                std::thread::sleep(pause);
+            }
+            supervisor.run_up(spec, Some(&job))
+        };
+        let job = match held {
+            None => self
+                .jobs
+                .spawn_host("env.up", Some(name.clone()), session, run)?,
+            Some((job, decision)) => self.jobs.start_held_call(&job, decision, run)?,
+        };
         Ok(EnvUpResult {
             job,
             name: Some(name),

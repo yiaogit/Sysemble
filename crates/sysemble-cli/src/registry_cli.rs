@@ -484,6 +484,7 @@ pub fn one_of_fields(spec: &MethodSpec) -> &'static [&'static str] {
             "plug",
         ],
         "target.fault" => &["disk_error", "memory_mb", "clock_to", "clock_by_s", "clear"],
+        "review.pack" | "review.diff" => &["review", "node"],
         _ => &[],
     }
 }

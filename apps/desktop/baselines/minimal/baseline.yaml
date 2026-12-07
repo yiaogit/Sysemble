@@ -1,0 +1,4 @@
+apiVersion: sysemble.dev/baseline/v1
+name: minimal
+description: 最低限度：300 秒内到登录提示；除了 22 没有在监听的 TCP 端口；根文件系统上没有全局可写又没有粘滞位的目录
+checks: [login, listeners, world-writable]

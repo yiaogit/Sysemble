@@ -214,6 +214,7 @@ mod tests {
             repo_dirty: None,
             evidence: vec![],
             current_of: vec![],
+            review: None,
         }
     }
 

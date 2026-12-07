@@ -708,6 +708,7 @@ impl Supervisor {
                     })
                     .collect(),
                 cells,
+                baseline: None,
             }
         };
         Judged {
@@ -729,6 +730,7 @@ fn nothing_run() -> CheckResult {
         evidence: None,
         limitations: Vec::new(),
         cells: Vec::new(),
+        baseline: None,
     }
 }
 

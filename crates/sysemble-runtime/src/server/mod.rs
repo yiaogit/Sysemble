@@ -3,6 +3,7 @@
 //!
 //! Threads and blocking I/O only; no async runtime (design 0005 §15).
 
+mod approvals;
 pub(crate) mod connection;
 pub(crate) mod dispatch;
 pub mod event;
@@ -202,6 +203,8 @@ pub struct Runtime {
     active_changed: Condvar,
     shutdown_grace: Duration,
     cleanup_done: AtomicBool,
+    /// The rules of the approval points (M4 contract Q4).
+    policy: crate::approval::PolicyStore,
     _instance_lock: InstanceLock,
 }
 
@@ -268,13 +271,24 @@ impl Runtime {
         let client = Client::new(VERSION, "app", "app", "").with_actor(identity.actor());
         let request = Request::new(id.clone(), method, params, client);
         let events = event::EventSink::discard(id);
-        let (_, outcome) = dispatch::dispatch_request(self, request, identity.actor(), events);
+        let (_, outcome) = dispatch::dispatch_request(
+            self,
+            request,
+            identity.actor(),
+            dispatch::Origin::InProcess,
+            events,
+        );
         outcome
     }
 
     /// The operation log of this home.
     pub fn oplog(&self) -> &Oplog {
         &self.oplog
+    }
+
+    /// The rules of the approval points.
+    pub fn policy(&self) -> &crate::approval::PolicyStore {
+        &self.policy
     }
 
     pub(crate) fn ownership(&self) -> &dyn OwnershipLookup {
@@ -481,6 +495,7 @@ pub fn start_runtime(config: RuntimeConfig) -> Result<RuntimeHandle, RuntimeErro
     };
     let recover = config.recover && supervisor.is_some();
     let initial_ready = config.ready && !recover;
+    let policy = crate::approval::PolicyStore::load(layout.root(), &oplog);
     let runtime = Arc::new(Runtime {
         home: layout.root().to_path_buf(),
         socket_path: socket_path.clone(),
@@ -496,6 +511,7 @@ pub fn start_runtime(config: RuntimeConfig) -> Result<RuntimeHandle, RuntimeErro
         active_changed: Condvar::new(),
         shutdown_grace: config.shutdown_grace,
         cleanup_done: AtomicBool::new(false),
+        policy,
         _instance_lock: lock,
     });
 
@@ -585,6 +601,8 @@ fn job_watch_loop(
             continue;
         }
         supervisor.jobs.refresh_active(&supervisor);
+        // Requests whose wait for the user is over (M4 contract Q4 item 9).
+        supervisor.jobs.expire_held(crate::oplog::now_millis());
     }
 }
 

@@ -103,6 +103,7 @@ pub fn tree_of(
                 repo_commit: meta.repo.commit.clone(),
                 repo_dirty: meta.repo.dirty,
                 evidence: node_evidence,
+                review: None,
             });
         }
     }

@@ -33,7 +33,7 @@ pub use methods::*;
 pub use registry::{find, possible_errors, MethodSpec, METHODS};
 
 /// Wire protocol version carried in the request's `v` field (design 0005 §4.2).
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Crate version. The runtime, the test host and the command line all live in
 /// the same app bundle and report this value through `hello`.

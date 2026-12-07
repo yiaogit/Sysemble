@@ -11,11 +11,9 @@ name = "sysemble-testhost"
 path = "src/main.rs"
 
 [dependencies]
+serde_json = "1"
 sysemble-api = { path = "../sysemble-api" }
 sysemble-runtime = { path = "../sysemble-runtime" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-[dev-dependencies]
-serde_json = "1"

@@ -65,15 +65,7 @@ pub fn check_control(
     };
 
     if spec.requires_user {
-        return Some(
-            ErrorBody::new(
-                ErrorCode::SysembleUserInControl,
-                format!("`{}` can only be called by the user", spec.name),
-            )
-            .with_next(
-                "run this from the Sysemble app as the user; agents must not take over a workspace",
-            ),
-        );
+        return Some(user_only(spec.name));
     }
 
     if spec.read_only {
@@ -85,6 +77,17 @@ pub fn check_control(
         Some(Owner::User) | Some(Owner::AgentToUser) => Some(user_in_control()),
         _ => None,
     }
+}
+
+/// The refusal of a method that only the user may call (K4; M4 contract Q3).
+pub(crate) fn user_only(method: &str) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::SysembleUserInControl,
+        format!("`{method}` can only be called by the user"),
+    )
+    .with_next(
+        "run this from the Sysemble app as the user; agents must not make the user's decisions",
+    )
 }
 
 #[cfg(test)]

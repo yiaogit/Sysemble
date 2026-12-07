@@ -109,9 +109,7 @@ fn run(
 
     // 1. Baseline disk.
     let baseline = resolve_baseline(supervisor, env, from, &record)?;
-    let runner_config = RunnerConfig::default();
-    let command_timeout = runner_config.command_timeout;
-    let overall = runner_config.overall_timeout;
+    let overall = RunnerConfig::default().overall_timeout;
     check_cancelled(job)?;
 
     // 2. Temporary snapshot of the current workspace disk, outside the
@@ -131,11 +129,73 @@ fn run(
     check_cancelled(job)?;
     check_overall(total_started, overall)?;
 
+    // 3–4. Validation machine with the two disks read-only; the comparison.
+    let compared = compare_disks(
+        supervisor,
+        &baseline.disk,
+        &snapshot.disk,
+        full,
+        job,
+        total_started,
+    )?;
+    let mut payload = compared.payload;
+
+    // 5. Remove the snapshot (the machine is gone already).
+    let remove_started = Instant::now();
+    snapshot.remove();
+    let destroy_ms = compared.destroy_ms + remove_started.elapsed().as_millis() as u64;
+    check_cancelled(job)?;
+    let runner_start_ms = compared.runner_start_ms;
+    let deliver_ms = compared.deliver_ms;
+    let compare_ms = compared.compare_ms;
+
+    let total_ms = total_started.elapsed().as_millis() as u64;
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("baseline".to_string(), baseline.describe);
+        object.insert(
+            "timings_ms".to_string(),
+            json!({
+                "temporary_checkpoint": temporary_checkpoint_ms,
+                "runner_start": runner_start_ms,
+                "deliver": deliver_ms,
+                "compare": compare_ms,
+                "destroy": destroy_ms,
+                "total": total_ms,
+            }),
+        );
+    }
+    let _ = job.progress(&format!("done in {total_ms} ms"));
+    Ok(payload)
+}
+
+/// What [`compare_disks`] found, and how long its parts took.
+pub(crate) struct Compared {
+    pub(crate) payload: Value,
+    pub(crate) runner_start_ms: u64,
+    pub(crate) deliver_ms: u64,
+    pub(crate) compare_ms: u64,
+    pub(crate) destroy_ms: u64,
+}
+
+/// Compare two disks, both read-only, in a closed validation machine:
+/// `sysemble-guest diff --old <old> --new <new> --json`. The machine is gone
+/// when this returns. Shared by `env.diff` and `review.diff`.
+pub(crate) fn compare_disks(
+    supervisor: &Arc<crate::supervisor::Supervisor>,
+    old: &Path,
+    new: &Path,
+    full: bool,
+    job: &Arc<HostJobContext>,
+    total_started: Instant,
+) -> Result<Compared, ApiError> {
+    let runner_config = RunnerConfig::default();
+    let command_timeout = runner_config.command_timeout;
+    let overall = runner_config.overall_timeout;
     // 3. Validation machine with the two disks read-only.
     job.progress("starting validation machine")?;
     let runner_started = Instant::now();
     let spec = RunnerSpec {
-        extra_disks: vec![baseline.disk.clone(), snapshot.disk.clone()],
+        extra_disks: vec![old.to_path_buf(), new.to_path_buf()],
         share: None,
         config: runner_config,
     };
@@ -199,7 +259,7 @@ fn run(
             ),
         ));
     }
-    let mut payload: Value = serde_json::from_str(&output.stdout).map_err(|error| {
+    let payload: Value = serde_json::from_str(&output.stdout).map_err(|error| {
         ApiError::new(
             ErrorCode::SysembleInternal,
             format!("sysemble-guest diff returned invalid JSON: {error}"),
@@ -212,31 +272,17 @@ fn run(
         ));
     }
 
-    // 5. Destroy the machine and remove the snapshot.
     job.progress("destroying validation machine")?;
     let destroy_started = Instant::now();
     runner.destroy();
-    snapshot.remove();
     let destroy_ms = destroy_started.elapsed().as_millis() as u64;
-    check_cancelled(job)?;
-
-    let total_ms = total_started.elapsed().as_millis() as u64;
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("baseline".to_string(), baseline.describe);
-        object.insert(
-            "timings_ms".to_string(),
-            json!({
-                "temporary_checkpoint": temporary_checkpoint_ms,
-                "runner_start": runner_start_ms,
-                "deliver": deliver_ms,
-                "compare": compare_ms,
-                "destroy": destroy_ms,
-                "total": total_ms,
-            }),
-        );
-    }
-    let _ = job.progress(&format!("done in {total_ms} ms"));
-    Ok(payload)
+    Ok(Compared {
+        payload,
+        runner_start_ms,
+        deliver_ms,
+        compare_ms,
+        destroy_ms,
+    })
 }
 
 fn spawn_cancel_watcher(

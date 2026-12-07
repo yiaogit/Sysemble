@@ -25,6 +25,15 @@ use crate::oplog::{params_sha256, since_to_millis, OplogEntry, QueryFilters};
 /// caller information and an event sink, and returns a typed result.
 pub(crate) type Handler = fn(&mut RequestContext<'_>) -> Result<Value, ApiError>;
 
+/// Where a request came in (M4 contract Q3, design 0017 §7). Methods that
+/// only the user may call are refused from the socket whatever `actor` the
+/// request claims; only the app's in-process entry can make them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Socket,
+    InProcess,
+}
+
 /// Everything a handler may use.
 pub(crate) struct RequestContext<'a> {
     pub runtime: &'a Runtime,
@@ -49,7 +58,7 @@ impl RequestContext<'_> {
     }
 }
 
-fn encode<T: Serialize>(value: T) -> Result<Value, ApiError> {
+pub(crate) fn encode<T: Serialize>(value: T) -> Result<Value, ApiError> {
     serde_json::to_value(value)
         .map_err(|error| ApiError::internal(format!("cannot encode result: {error}")))
 }
@@ -103,6 +112,20 @@ fn select_handler(name: &'static str) -> Handler {
         "net.create" => handle_net_create,
         "net.rm" => handle_net_rm,
         "net.list" => handle_net_list,
+        "gate.get" => super::approvals::handle_gate_get,
+        "gate.set" => super::approvals::handle_gate_set,
+        "approval.list" => super::approvals::handle_approval_list,
+        "approval.decide" => super::approvals::handle_approval_decide,
+        "review.request" => handle_review_request,
+        "review.list" => handle_review_list,
+        "review.decide" => handle_review_decide,
+        "review.pack" => handle_review_pack,
+        "baseline.list" => handle_baseline_list,
+        "baseline.show" => handle_baseline_show,
+        "baseline.result" => handle_baseline_result,
+        // Never reached: the waiver gate always holds it (design 0019 §4).
+        "baseline.waive" => handle_baseline_waive,
+        "review.diff" => handle_review_diff,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
         "env.reset" => handle_env_reset,
@@ -183,7 +206,7 @@ fn handle_history_verify(context: &mut RequestContext<'_>) -> Result<Value, ApiE
     encode(report)
 }
 
-fn supervisor<'a>(
+pub(crate) fn supervisor<'a>(
     context: &'a RequestContext<'_>,
 ) -> Result<&'a std::sync::Arc<crate::supervisor::Supervisor>, ApiError> {
     context.runtime.supervisor().ok_or_else(|| {
@@ -251,6 +274,70 @@ fn handle_env_checkpoint(context: &mut RequestContext<'_>) -> Result<Value, ApiE
 fn handle_env_tree(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::EnvTreeParams = context.parse_params()?;
     encode(supervisor(context)?.tree(&params, &context.client.session)?)
+}
+
+fn handle_review_request(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ReviewRequestParams = context.parse_params()?;
+    encode(supervisor(context)?.review_request(&params, &context.client.session)?)
+}
+
+fn handle_review_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ReviewListParams = context.parse_params()?;
+    let reviews = supervisor(context)?
+        .reviews()
+        .list(params.state, params.env.as_deref());
+    encode(sysemble_api::ReviewListResult { reviews })
+}
+
+fn handle_baseline_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: sysemble_api::BaselineListParams = context.parse_params()?;
+    encode(supervisor(context)?.baseline_list())
+}
+
+fn handle_baseline_show(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::BaselineShowParams = context.parse_params()?;
+    encode(supervisor(context)?.baseline_show(&params.name)?)
+}
+
+fn handle_baseline_result(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::BaselineResultParams = context.parse_params()?;
+    encode(supervisor(context)?.baseline_result(&params.job)?)
+}
+
+fn handle_baseline_waive(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: sysemble_api::BaselineWaiveParams = context.parse_params()?;
+    let _ = supervisor(context)?;
+    Err(ApiError::internal(
+        "a waiver goes through the waiver gate; it is never answered directly",
+    ))
+}
+
+fn handle_review_pack(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ReviewPackParams = context.parse_params()?;
+    let pack = crate::review::pack::pack(supervisor(context)?, &params, &context.client.session)?;
+    encode(sysemble_api::ReviewPackResult { pack })
+}
+
+fn handle_review_diff(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ReviewDiffParams = context.parse_params()?;
+    encode(crate::review::pack::start_diff(
+        supervisor(context)?,
+        &params,
+        &context.client.session,
+    )?)
+}
+
+fn handle_review_decide(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ReviewDecideParams = context.parse_params()?;
+    let record = supervisor(context)?.reviews().decide(
+        &params.review,
+        params.decision,
+        params.note.clone(),
+    )?;
+    encode(sysemble_api::ReviewDecideResult {
+        review: record.review,
+        state: record.state,
+    })
 }
 
 fn handle_summary(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -354,7 +441,7 @@ fn handle_check_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError>
 }
 
 fn handle_verify_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
-    let params: sysemble_api::CheckRunParams = context.parse_params()?;
+    let params: sysemble_api::VerifyRunParams = context.parse_params()?;
     encode(supervisor(context)?.verify_run(&params, &context.client.session)?)
 }
 
@@ -729,7 +816,7 @@ pub(crate) fn dispatch(
         Err(error) => return (id, Err(ApiError::invalid(format!("request: {error}")))),
     };
     let actor = runtime.socket_actor(&request.client);
-    dispatch_request(runtime, request, actor, events)
+    dispatch_request(runtime, request, actor, Origin::Socket, events)
 }
 
 /// The shared dispatch path after envelope parsing. The socket calls it with
@@ -739,6 +826,7 @@ pub(crate) fn dispatch_request(
     runtime: &Runtime,
     request: Request,
     actor: Actor,
+    origin: Origin,
     events: EventSink,
 ) -> (Option<String>, Result<Value, ApiError>) {
     let id = Some(request.id.clone());
@@ -771,6 +859,13 @@ pub(crate) fn dispatch_request(
 
         let params = normalize_params(&params)?;
 
+        // M4 contract Q3: a user's decision comes only from the app itself.
+        // Judged by where the request came in, before the control hook and
+        // whatever the request says about its actor.
+        if spec.requires_user && origin == Origin::Socket {
+            return Err(crate::control::user_only(spec.name).into());
+        }
+
         // K16: resolve the workspace target before the control hook, so an
         // omitted selector cannot bypass `SYSEMBLE_USER_IN_CONTROL`.
         let targets = control_targets(
@@ -795,6 +890,16 @@ pub(crate) fn dispatch_request(
         let problems = sysemble_api::validate::check_params(spec, &params);
         if !problems.is_empty() {
             return Err(ApiError::invalid(problems.join("; ")));
+        }
+
+        // M4 contract Q4: an agent's request on a gate that is on waits for
+        // the user, after every check it would have made anyway.
+        if origin == Origin::Socket {
+            if let Some(held) =
+                super::approvals::intercept(runtime, spec, &params, &request.client)?
+            {
+                return Err(held);
+            }
         }
 
         let Some(handler) = runtime.handler(spec.name) else {

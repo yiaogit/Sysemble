@@ -20,6 +20,9 @@ pub enum KeepReason {
     Evidence(String),
     /// The workspace with this name was started from the checkpoint.
     OriginOf(String),
+    /// The user confirmed or rejected it in the request with this id (M4
+    /// contract Q5 item 4).
+    Reviewed(String),
 }
 
 impl KeepReason {
@@ -28,6 +31,7 @@ impl KeepReason {
         match self {
             KeepReason::Evidence(id) => format!("被证据 {id} 引用"),
             KeepReason::OriginOf(name) => format!("是工位 {name} 的来源"),
+            KeepReason::Reviewed(id) => format!("在确认事项 {id} 里被确认或驳回过"),
         }
     }
 }
@@ -38,8 +42,14 @@ impl KeepReason {
 pub fn references(
     workspaces: &[WorkspaceNodes],
     evidence: &[EvidenceLink],
+    reviewed: &[(String, NodeRef)],
 ) -> BTreeMap<NodeRef, Vec<KeepReason>> {
     let mut kept: BTreeMap<NodeRef, Vec<KeepReason>> = BTreeMap::new();
+    for (id, node) in reviewed {
+        kept.entry(node.clone())
+            .or_default()
+            .push(KeepReason::Reviewed(id.clone()));
+    }
     for link in evidence {
         kept.entry(link.node.clone())
             .or_default()
@@ -94,6 +104,7 @@ pub fn rm_plan(
     name: &str,
     workspaces: &[WorkspaceNodes],
     evidence: &[EvidenceLink],
+    reviewed: &[(String, NodeRef)],
     references_unknown: bool,
 ) -> RmPlan {
     let Some(workspace) = workspaces.iter().find(|workspace| workspace.name == name) else {
@@ -108,7 +119,7 @@ pub fn rm_plan(
     if kept.is_empty() {
         return RmPlan::Remove;
     }
-    let all = references(workspaces, evidence);
+    let all = references(workspaces, evidence, reviewed);
     let because: Vec<(String, Vec<KeepReason>)> = kept
         .iter()
         .filter_map(|id| {
@@ -164,17 +175,17 @@ mod tests {
             workspace("dev", None, &["c1", "c2"]),
             workspace("other", None, &["c1"]),
         ];
-        assert_eq!(rm_plan("dev", &all, &[], false), RmPlan::Remove);
+        assert_eq!(rm_plan("dev", &all, &[], &[], false), RmPlan::Remove);
         // Evidence about another workspace does not hold this one.
         assert_eq!(
-            rm_plan("dev", &all, &[link("e1", "other", "c1")], false),
+            rm_plan("dev", &all, &[link("e1", "other", "c1")], &[], false),
             RmPlan::Remove
         );
         // A workspace the rules do not know is removed like one without
         // checkpoints: there is nothing to keep.
-        assert_eq!(rm_plan("nope", &all, &[], false), RmPlan::Remove);
+        assert_eq!(rm_plan("nope", &all, &[], &[], false), RmPlan::Remove);
         assert_eq!(
-            rm_plan("empty", &[workspace("empty", None, &[])], &[], false),
+            rm_plan("empty", &[workspace("empty", None, &[])], &[], &[], false),
             RmPlan::Remove
         );
     }
@@ -184,7 +195,7 @@ mod tests {
         let all = vec![workspace("dev", None, &["c10", "c2", "c9"])];
         let evidence = vec![link("e4", "dev", "c9"), link("e2", "dev", "c9")];
         assert_eq!(
-            rm_plan("dev", &all, &evidence, false),
+            rm_plan("dev", &all, &evidence, &[], false),
             RmPlan::Archive {
                 // All of them, in numeric order, not only the one referred to.
                 kept: vec!["c2".into(), "c9".into(), "c10".into()],
@@ -207,7 +218,7 @@ mod tests {
             workspace("try", Some(("dev", "c4")), &["c1"]),
         ];
         let evidence = vec![link("e1", "dev", "c4"), link("e2", "dev", "c1")];
-        let RmPlan::Archive { kept, because } = rm_plan("dev", &all, &evidence, false) else {
+        let RmPlan::Archive { kept, because } = rm_plan("dev", &all, &evidence, &[], false) else {
             panic!("dev must be archived");
         };
         assert_eq!(kept, ["c1", "c4"]);
@@ -226,11 +237,11 @@ mod tests {
             ]
         );
         // The workspaces started from it are not held by that.
-        assert_eq!(rm_plan("exp", &all, &evidence, false), RmPlan::Remove);
-        assert_eq!(rm_plan("try", &all, &evidence, false), RmPlan::Remove);
+        assert_eq!(rm_plan("exp", &all, &evidence, &[], false), RmPlan::Remove);
+        assert_eq!(rm_plan("try", &all, &evidence, &[], false), RmPlan::Remove);
         // Once they are gone and the evidence is not counted, so is the hold.
         let alone = vec![workspace("dev", None, &["c1", "c4"])];
-        assert_eq!(rm_plan("dev", &alone, &[], false), RmPlan::Remove);
+        assert_eq!(rm_plan("dev", &alone, &[], &[], false), RmPlan::Remove);
     }
 
     #[test]
@@ -240,7 +251,7 @@ mod tests {
             workspace("exp", Some(("dev", "c7")), &[]),
         ];
         assert_eq!(
-            rm_plan("dev", &all, &[link("e1", "dev", "c7")], false),
+            rm_plan("dev", &all, &[link("e1", "dev", "c7")], &[], false),
             RmPlan::Remove
         );
     }
@@ -248,8 +259,8 @@ mod tests {
     #[test]
     fn naming_itself_as_origin_holds_nothing() {
         let all = vec![workspace("dev", Some(("dev", "c1")), &["c1"])];
-        assert!(references(&all, &[]).is_empty());
-        assert_eq!(rm_plan("dev", &all, &[], false), RmPlan::Remove);
+        assert!(references(&all, &[], &[]).is_empty());
+        assert_eq!(rm_plan("dev", &all, &[], &[], false), RmPlan::Remove);
     }
 
     #[test]
@@ -259,14 +270,14 @@ mod tests {
             workspace("empty", None, &[]),
         ];
         assert_eq!(
-            rm_plan("dev", &all, &[], true),
+            rm_plan("dev", &all, &[], &[], true),
             RmPlan::Archive {
                 kept: vec!["c1".into()],
                 because: vec![],
             }
         );
         // With no checkpoint there is nothing a verdict could rest on.
-        assert_eq!(rm_plan("empty", &all, &[], true), RmPlan::Remove);
+        assert_eq!(rm_plan("empty", &all, &[], &[], true), RmPlan::Remove);
     }
 
     #[test]

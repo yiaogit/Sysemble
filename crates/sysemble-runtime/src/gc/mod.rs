@@ -637,7 +637,8 @@ fn plan_kept_checkpoints(home: &Path, supervisor: Option<&Arc<Supervisor>>, plan
             crate::nodes::evidence::Registered::NotAsked,
         ),
     };
-    for (node, reasons) in crate::nodes::keep::references(&workspaces, &evidence.links) {
+    let reviewed = crate::review::ReviewStore::new(home).decided_nodes();
+    for (node, reasons) in crate::nodes::keep::references(&workspaces, &evidence.links, &reviewed) {
         let directory = WorkspacePaths::new(home, &node.workspace)
             .dir
             .join("checkpoints")

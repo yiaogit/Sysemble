@@ -104,6 +104,7 @@ fn manifest(
         workspace: "dev".to_string(),
         inputs: EvidenceInputs {
             files: Vec::new(),
+            check_file: None,
             check_sha256: "1".repeat(64),
             target_sha256: "2".repeat(64),
             base_image: "sysemble-vm:0.4.1".to_string(),
@@ -133,6 +134,7 @@ fn manifest(
         networks: Vec::new(),
         matrix: None,
         bisect: None,
+        baseline: None,
     }
 }
 

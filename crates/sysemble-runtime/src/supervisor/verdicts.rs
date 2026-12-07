@@ -30,9 +30,9 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 use sysemble_api::{
     definitions_of_cell, matrix_verdict, About, ApiError, Arch, CheckDefinition, CheckResult,
-    CheckRunParams, CheckRunStarted, EmulatorInfo, ErrorCode, EvidenceEnvironment, EvidenceInputs,
+    CheckRunStarted, EmulatorInfo, ErrorCode, EvidenceEnvironment, EvidenceInputs,
     EvidenceManifest, EvidenceOrigin, InputFile, InputRole, MatrixCellResult, Outcome, Protection,
-    Reason, Sealed, TargetDefinition, Verdict, COPY_MAX_BYTES,
+    Reason, Sealed, TargetDefinition, Verdict, VerifyRunParams, COPY_MAX_BYTES,
 };
 
 use super::checks::parse_check;
@@ -217,12 +217,40 @@ pub(super) struct Plan {
     /// a link, and recorded under `<path>`.
     pub(super) below: String,
     pub(super) check_text: Vec<u8>,
+    /// The check definition's file as the call named it (`file`); `None`
+    /// for a baseline check (design 0019 §2).
+    pub(super) check_file: Option<String>,
     pub(super) definition: CheckDefinition,
     /// Each target's definition, as written and as read. `check/v1` has
     /// one, `main`.
     pub(super) targets: BTreeMap<String, (Vec<u8>, TargetDefinition)>,
     pub(super) wanted: Vec<Wanted>,
     pub(super) repeat: u32,
+    /// A baseline check's: the inputs the agent's verdict already took
+    /// (reused by path and role instead of taken again), where it came
+    /// from (no save point of its own), and its label (design 0019 §3).
+    pub(super) after: Option<AfterVerdict>,
+}
+
+/// The checks of a baseline, each made into a plan, or why it cannot be.
+pub(super) struct BaselinePlans {
+    name: String,
+    checks: Vec<(String, Result<Plan, Reason>)>,
+}
+
+/// What a verdict took and where it came from, for the baseline checks
+/// after it.
+pub(super) struct Shared {
+    pub(super) inputs: Vec<InputFile>,
+    pub(super) origin: EvidenceOrigin,
+}
+
+/// What a baseline check shares with the verdict it follows.
+#[derive(Clone)]
+pub(super) struct AfterVerdict {
+    pub(super) taken: Vec<InputFile>,
+    pub(super) origin: EvidenceOrigin,
+    pub(super) label: sysemble_api::BaselineLabel,
 }
 
 impl Plan {
@@ -313,9 +341,15 @@ impl Supervisor {
     /// rest is the job's.
     pub fn verify_run(
         self: &Arc<Self>,
-        params: &CheckRunParams,
+        params: &VerifyRunParams,
         session: &str,
     ) -> Result<CheckRunStarted, ApiError> {
+        let baseline = params
+            .baseline
+            .as_deref()
+            .map(|name| crate::baseline::load(self.baselines_dir().as_deref(), name))
+            .transpose()?;
+        let params = &params.check();
         // The workspace: there, not archived, sharing a directory. It need
         // not be running — its files are read on the host, and the check
         // runs elsewhere.
@@ -410,17 +444,22 @@ impl Supervisor {
             shared_root,
             below: String::new(),
             check_text,
+            check_file: Some(params.file.clone()),
             definition,
             targets,
             wanted,
             repeat,
+            after: None,
         };
+        let after = baseline
+            .map(|baseline| self.baseline_plans(&plan, baseline))
+            .transpose()?;
         let supervisor = Arc::clone(self);
         let job = self
             .jobs
             .spawn_host_judged(KIND, Some(name), session, move |job| {
                 let _held = held;
-                supervisor.run_verdict(&plan, &job)
+                supervisor.run_verdict(&plan, after.as_ref(), &job)
             })?;
         place.named(&job);
         Ok(CheckRunStarted { job })
@@ -430,9 +469,10 @@ impl Supervisor {
     fn run_verdict(
         self: &Arc<Self>,
         plan: &Plan,
+        baseline: Option<&BaselinePlans>,
         job: &HostJobContext,
     ) -> Result<Judged, ApiError> {
-        match self.judge(plan, job) {
+        match self.judge(plan, baseline, job) {
             // Cancelled before the verifier was up: the job is cancelled,
             // with nothing to show — no result, no evidence.
             Err(error) if error.code == ErrorCode::SysembleCancelled && job.cancelled() => {
@@ -446,12 +486,20 @@ impl Supervisor {
         }
     }
 
-    fn judge(self: &Arc<Self>, plan: &Plan, job: &HostJobContext) -> Result<Judged, ApiError> {
+    fn judge(
+        self: &Arc<Self>,
+        plan: &Plan,
+        baseline: Option<&BaselinePlans>,
+        job: &HostJobContext,
+    ) -> Result<Judged, ApiError> {
         let tag = Tag {
             name: job.job.clone(),
             bisect: None,
         };
-        let result = self.verdict_of(plan, job, &tag)?;
+        let (mut result, shared) = self.verdict_with(plan, job, &tag)?;
+        if let Some(baseline) = baseline {
+            result.baseline = Some(self.judge_baseline(baseline, shared, job));
+        }
 
         // Stopped because it was asked to: a step was cut short, or an
         // execution never began. A cancel that came too late to leave
@@ -476,6 +524,148 @@ impl Supervisor {
         })
     }
 
+    /// Each check of `baseline` made into a plan of its own after `plan`
+    /// (design 0019 §2): its targets are the agent's of the same names. A
+    /// name the agent's check does not have is noted, not an error.
+    fn baseline_plans(
+        &self,
+        plan: &Plan,
+        baseline: crate::baseline::Baseline,
+    ) -> Result<BaselinePlans, ApiError> {
+        let paths = crate::baseline::agent_paths(&plan.definition);
+        let mut checks = Vec::new();
+        for check in &baseline.checks {
+            match crate::baseline::instantiate(check, &paths) {
+                Ok((check_text, definition)) => {
+                    let targets: BTreeMap<String, (Vec<u8>, TargetDefinition)> = plan
+                        .targets
+                        .iter()
+                        .filter(|(name, _)| check.targets.contains(name))
+                        .map(|(name, both)| (name.clone(), both.clone()))
+                        .collect();
+                    let parsed: BTreeMap<String, TargetDefinition> = targets
+                        .iter()
+                        .map(|(name, (_, target))| (name.clone(), target.clone()))
+                        .collect();
+                    let problems = definition.problems_with(&parsed);
+                    if !problems.is_empty() {
+                        return Err(ApiError::invalid(format!(
+                            "baseline `{}` check `{}` cannot run with this check's targets: {}",
+                            baseline.name,
+                            check.name,
+                            problems.join("; ")
+                        )));
+                    }
+                    let wanted = wanted(parsed.values(), &definition);
+                    let repeat = definition.repeat();
+                    checks.push((
+                        check.name.clone(),
+                        Ok(Plan {
+                            workspace: plan.workspace.clone(),
+                            running: plan.running,
+                            shared_root: plan.shared_root.clone(),
+                            below: plan.below.clone(),
+                            check_text,
+                            check_file: None,
+                            definition,
+                            targets,
+                            wanted,
+                            repeat,
+                            after: None,
+                        }),
+                    ));
+                }
+                Err(crate::baseline::Instantiation::Missing(_)) => {
+                    checks.push((check.name.clone(), Err(Reason::BaselineTargetMissing)))
+                }
+                Err(crate::baseline::Instantiation::Broken(why)) => {
+                    return Err(ApiError::internal(format!(
+                        "baseline `{}` is damaged: checks/{}.yaml: {why}",
+                        baseline.name, check.name
+                    )))
+                }
+            }
+        }
+        Ok(BaselinePlans {
+            name: baseline.name,
+            checks,
+        })
+    }
+
+    /// The baseline's checks, one verdict each, after the agent's (Q8 item
+    /// 3): the same inputs, the same origin, evidence of their own.
+    fn judge_baseline(
+        self: &Arc<Self>,
+        baseline: &BaselinePlans,
+        shared: Shared,
+        job: &HostJobContext,
+    ) -> sysemble_api::BaselineRun {
+        let mut checks = Vec::new();
+        let mut deviations = Vec::new();
+        for (index, (name, planned)) in baseline.checks.iter().enumerate() {
+            let not_judged = |reason| crate::baseline::not_judged(name, reason);
+            let (outcome, found) = match planned {
+                _ if job.cancelled() => {
+                    let (outcome, deviation) = not_judged(Reason::Cancelled);
+                    (outcome, vec![deviation])
+                }
+                Err(reason) => {
+                    let _ = job.progress(&format!(
+                        "baseline check {name}: the check has no target it names"
+                    ));
+                    let (outcome, deviation) = not_judged(*reason);
+                    (outcome, vec![deviation])
+                }
+                Ok(planned) => {
+                    let _ = job.progress(&format!("baseline check {name}"));
+                    let mut plan = planned.clone();
+                    plan.after = Some(AfterVerdict {
+                        taken: shared.inputs.clone(),
+                        origin: shared.origin.clone(),
+                        label: sysemble_api::BaselineLabel {
+                            job: job.job.clone(),
+                            name: baseline.name.clone(),
+                            check: name.clone(),
+                        },
+                    });
+                    let tag = Tag {
+                        name: format!("{}-b{}", job.job, index + 1),
+                        bisect: None,
+                    };
+                    match self.verdict_of(&plan, job, &tag) {
+                        Ok(result) => (
+                            sysemble_api::BaselineCheckOutcome {
+                                name: name.clone(),
+                                verdict: result.verdict,
+                                reason: result.reason,
+                                evidence: result.evidence.clone(),
+                            },
+                            crate::baseline::deviations(name, &result),
+                        ),
+                        Err(error) => {
+                            let _ =
+                                job.progress(&format!("baseline check {name}: {}", error.message));
+                            let reason = if error.code == ErrorCode::SysembleCancelled {
+                                Reason::Cancelled
+                            } else {
+                                Reason::ToolError
+                            };
+                            let (outcome, deviation) = not_judged(reason);
+                            (outcome, vec![deviation])
+                        }
+                    }
+                }
+            };
+            checks.push(outcome);
+            deviations.extend(found);
+        }
+        sysemble_api::BaselineRun {
+            name: baseline.name.clone(),
+            checks,
+            deviations,
+        }
+    }
+
     /// One verdict, all of it: the inputs taken from the plan's input root,
     /// a save point, the verifier (one for each cell of a matrix), the
     /// executor, the evidence. A failure before a verifier is up is the
@@ -486,6 +676,17 @@ impl Supervisor {
         job: &HostJobContext,
         tag: &Tag,
     ) -> Result<CheckResult, ApiError> {
+        self.verdict_with(plan, job, tag).map(|(result, _)| result)
+    }
+
+    /// [`Self::verdict_of`], and what a baseline check after it shares with
+    /// it: the inputs taken and where the verdict came from.
+    pub(super) fn verdict_with(
+        self: &Arc<Self>,
+        plan: &Plan,
+        job: &HostJobContext,
+        tag: &Tag,
+    ) -> Result<(CheckResult, Shared), ApiError> {
         // From before the save point is made until after the evidence that
         // names it is registered, this workspace's checkpoints are spoken
         // for: `env.rm` must not decide from the evidence registered so far.
@@ -508,6 +709,19 @@ impl Supervisor {
         let started = Instant::now();
         let mut inputs: Vec<InputFile> = Vec::with_capacity(plan.wanted.len());
         for one in &plan.wanted {
+            if let Some(before) = plan.after.as_ref().and_then(|after| {
+                after
+                    .taken
+                    .iter()
+                    .find(|input| input.path == one.path && input.role == one.role)
+            }) {
+                say(&format!(
+                    "input {}: the copy the verdict before took, sha256 {}",
+                    one.path, before.sha256
+                ));
+                inputs.push(before.clone());
+                continue;
+            }
             let taken = store
                 .take(&plan.shared_root, &plan.source(&one.path), Some(one.limit), &|| {
                     !job.cancelled() && started.elapsed() < TAKE_TIME_LIMIT
@@ -549,7 +763,9 @@ impl Supervisor {
             checkpoint: None,
             stage: None,
         };
-        if plan.running {
+        if let Some(after) = &plan.after {
+            origin = after.origin.clone();
+        } else if plan.running {
             match self.temporary_checkpoint(&plan.workspace, Some("before a verdict")) {
                 Ok(checkpoint) => {
                     say(&format!("save point {checkpoint} of the workspace"));
@@ -739,6 +955,7 @@ impl Supervisor {
                     })
                     .collect(),
                 cells,
+                baseline: None,
             }
         } else {
             done.pop()
@@ -746,7 +963,7 @@ impl Supervisor {
                 .ok_or_else(|| ApiError::internal("the verdict produced no result"))?
         };
 
-        Ok(result)
+        Ok((result, Shared { inputs, origin }))
     }
 
     /// One verdict: a verifier for these targets, the executor, evidence.
@@ -1024,6 +1241,7 @@ impl Supervisor {
         let manifest_inputs = EvidenceInputs {
             files: inputs.to_vec(),
             check_sha256: hex(Sha256::digest(&plan.check_text)),
+            check_file: plan.check_file.clone(),
             target_sha256,
             base_image,
             base_image_sha256,
@@ -1058,6 +1276,7 @@ impl Supervisor {
                 networks,
                 matrix,
                 bisect,
+                baseline: plan.after.as_ref().map(|after| after.label.clone()),
             }
         })?;
         say(&format!("evidence {} registered", seal.id));

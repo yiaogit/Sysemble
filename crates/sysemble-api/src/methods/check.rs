@@ -1485,6 +1485,9 @@ pub enum Reason {
     /// take the memory back (M3 contract N7.3, N9: the amendment to L9).
     /// Only on a step. Not a reason that stops the run.
     FaultNotApplied,
+    /// A baseline check names a target the agent's check has none of (M4
+    /// contract Q8 item 2).
+    BaselineTargetMissing,
 }
 
 impl Reason {
@@ -1875,6 +1878,10 @@ pub struct CheckResult {
     /// 有矩阵时上面的 `verdict` 是整张表的总判定，`runs` 为空，`evidence` 是 `null`。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<MatrixCellResult>,
+    /// With `verify.run --baseline`: the baseline's checks and the
+    /// deviations (M4 contract Q8 item 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<super::BaselineRun>,
 }
 
 /// Parameters of `check.run` and `verify.run`.
@@ -1903,6 +1910,46 @@ impl MethodParams for CheckRunParams {
             )],
             _ => Vec::new(),
         }
+    }
+}
+
+/// Parameters of `verify.run`: those of `check.run`, and a baseline to run
+/// after the agent's own check (M4 contract Q8 item 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VerifyRunParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 检验定义的路径，相对于工位的 `/work`。
+    pub file: String,
+    /// 覆盖定义里的 `repeat`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 100))]
+    pub repeat: Option<u32>,
+    /// 随 App 发的基线的名字；判定完自己的检验之后逐份判定它的检验。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = "^[a-z][a-z0-9-]{0,31}$"))]
+    pub baseline: Option<String>,
+}
+
+impl VerifyRunParams {
+    /// The part `check.run` shares.
+    pub fn check(&self) -> CheckRunParams {
+        CheckRunParams {
+            env: self.env.clone(),
+            file: self.file.clone(),
+            repeat: self.repeat,
+        }
+    }
+}
+
+impl MethodParams for VerifyRunParams {
+    fn example() -> Value {
+        json!({"env": "dev", "file": "check.yaml"})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        CheckRunParams::semantic_checks(params)
     }
 }
 
@@ -2241,6 +2288,7 @@ mod tests {
             evidence: None,
             limitations: vec![],
             cells: Vec::new(),
+            baseline: None,
         };
         let value = serde_json::to_value(&result).unwrap();
         assert_eq!(value["protection"], json!("self_test"));

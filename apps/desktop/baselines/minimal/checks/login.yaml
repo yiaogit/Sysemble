@@ -1,0 +1,5 @@
+apiVersion: sysemble.dev/check/v2
+targets: [main]
+steps:
+  - boot: {}
+  - wait: {stage: login, timeout: 300}

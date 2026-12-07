@@ -29,9 +29,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sysemble_api::{Actor, HistoryRecord};
 
-use self::time::{format_timestamp, now_millis, parse_since};
+use self::time::parse_since;
 
-pub use self::time::parse_timestamp;
+pub use self::time::{format_timestamp, now_millis, parse_timestamp};
 
 /// Current UTC timestamp in the operation-log format.
 pub fn now_timestamp() -> String {

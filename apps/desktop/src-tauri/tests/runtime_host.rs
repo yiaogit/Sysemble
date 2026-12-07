@@ -34,7 +34,7 @@ fn app_assembly_starts_a_runtime_the_cli_can_see() {
 
     let hello = support::socket_frame(&fixture.socket(), "hello", json!({}), "agent");
     assert_eq!(hello["result"]["ready"], true, "hello: {hello}");
-    assert_eq!(hello["result"]["protocol"], 1);
+    assert_eq!(hello["result"]["protocol"], 2);
 
     let cli = repo_root().join("target/debug/sysemble");
     if !cli.is_file() {

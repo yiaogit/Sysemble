@@ -399,6 +399,7 @@ impl RigExecutor<'_> {
             evidence: None,
             limitations,
             cells: Vec::new(),
+            baseline: None,
         }
     }
 }

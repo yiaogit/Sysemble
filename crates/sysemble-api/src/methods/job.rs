@@ -7,11 +7,13 @@ use serde_json::{json, Value};
 use super::MethodParams;
 
 /// Job lifecycle state. Host-side jobs become `interrupted` after a runtime
-/// restart (contract K8).
+/// restart (contract K8). A job waiting for the user's approval is
+/// `awaiting_approval` (M4 contract Q4): not final, and a restart keeps it so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
     Queued,
+    AwaitingApproval,
     Running,
     Succeeded,
     Failed,

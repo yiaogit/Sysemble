@@ -210,6 +210,9 @@ pub struct TreeNode {
     pub evidence: Vec<NodeEvidence>,
     /// 当前位置在这个节点上的工位（可以不止一台，也可以不是它所属的那一台）。
     pub current_of: Vec<String>,
+    /// 最近一次请人确认这个节点的事项与它的结果；没有请求过时为 `null`（M4 契约 Q5）。
+    #[serde(default)]
+    pub review: Option<super::NodeReview>,
 }
 
 /// One workspace that takes part in the tree.
@@ -416,11 +419,19 @@ mod tests {
                 verdict: Verdict::Inconclusive,
             }],
             current_of: vec!["exp".into()],
+            review: None,
         };
         let value = serde_json::to_value(&node).unwrap();
         // Absent things are written as null, never left out: a reader can
         // tell "no stage" from "an older runtime that does not know stages".
-        for key in ["parent", "stage", "label", "repo_commit", "repo_dirty"] {
+        for key in [
+            "parent",
+            "stage",
+            "label",
+            "repo_commit",
+            "repo_dirty",
+            "review",
+        ] {
             assert!(value.get(key).is_some(), "{key} must be present");
         }
         assert_eq!(value["label"], Value::Null);

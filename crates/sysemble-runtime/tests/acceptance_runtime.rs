@@ -89,7 +89,7 @@ fn request_with_actor(
     send(
         socket,
         &json!({
-            "v": 1,
+            "v": 2,
             "id": format!("t{id}"),
             "method": method,
             "params": params,
@@ -148,7 +148,7 @@ fn error_code(frames: &[Value]) -> &str {
 
 fn assert_hello_ok(socket: &Path) {
     let frames = request(socket, "hello", json!({}));
-    assert_eq!(result(&frames)["protocol"], 1);
+    assert_eq!(result(&frames)["protocol"], 2);
 }
 
 /// Acceptance 1: `hello` returns protocol version, version and readiness.
@@ -197,10 +197,11 @@ fn acceptance_02_not_ready_gate_and_flip() {
 fn acceptance_03_unknown_version_mismatch_lists_both_versions() {
     let home = TempHome::new("version");
     let runtime = start(&home, true);
+    // Protocol 1 was M1-M3; an M4 runtime speaks 2 (M4 contract Q13).
     let frames = send(
         runtime.socket_path(),
         &json!({
-            "v": 2,
+            "v": 1,
             "id": "v1",
             "method": "hello",
             "params": {},
@@ -210,11 +211,11 @@ fn acceptance_03_unknown_version_mismatch_lists_both_versions() {
     assert_eq!(error_code(&frames), "SYSEMBLE_VERSION_MISMATCH");
     let next = error(&frames)["next"].as_str().unwrap_or("");
     assert!(
-        next.contains('2'),
+        next.contains('1'),
         "next should name the client version: {next}"
     );
     assert!(
-        next.contains('1'),
+        next.contains('2'),
         "next should name the runtime version: {next}"
     );
 
@@ -249,7 +250,7 @@ fn acceptance_04_malformed_requests_are_invalid_arguments() {
     // Missing `method`.
     let frames = send(
         socket,
-        &json!({"v": 1, "id": "m1", "params": {}, "client": client(None)}),
+        &json!({"v": 2, "id": "m1", "params": {}, "client": client(None)}),
     );
     assert_eq!(error_code(&frames), "SYSEMBLE_INVALID_ARGUMENT");
     assert!(error(&frames)["message"]
@@ -282,7 +283,7 @@ fn acceptance_04_malformed_requests_are_invalid_arguments() {
 
     // Unknown envelope field.
     let mut request = json!({
-        "v": 1,
+        "v": 2,
         "id": "e1",
         "method": "hello",
         "params": {},
@@ -322,16 +323,49 @@ fn acceptance_05_every_registered_method_dispatches() {
 
     for spec in METHODS {
         let params = (spec.example_params)();
+        if spec.requires_user {
+            // M4 contract Q3: the user's own decisions come only from the
+            // app's process; the socket refuses them even when it trusts the
+            // declared actor.
+            let from_socket = request_with_actor(socket, spec.name, params.clone(), Some("user"));
+            assert_eq!(
+                error_code(&from_socket),
+                "SYSEMBLE_USER_IN_CONTROL",
+                "{}",
+                spec.name
+            );
+            let in_process = runtime.runtime().call_in_process(
+                spec.name,
+                params,
+                sysemble_runtime::InProcessIdentity::User,
+            );
+            match spec.name {
+                // The rules need no supervisor.
+                "gate.set" => {
+                    assert!(in_process.is_ok(), "{}: {in_process:?}", spec.name);
+                }
+                _ => assert_eq!(
+                    in_process.unwrap_err().code,
+                    sysemble_api::ErrorCode::SysembleInternal,
+                    "{} should reach its handler in process",
+                    spec.name
+                ),
+            }
+            continue;
+        }
         let frames = request_with_actor(socket, spec.name, params, Some("user"));
         match spec.name {
             "hello" => {
-                assert_eq!(result(&frames)["protocol"], 1, "{}", spec.name);
+                assert_eq!(result(&frames)["protocol"], 2, "{}", spec.name);
             }
             "history.query" => {
                 assert!(result(&frames)["records"].is_array(), "{}", spec.name);
             }
             "history.verify" => {
                 assert!(result(&frames)["ok"].is_boolean(), "{}", spec.name);
+            }
+            "gate.get" => {
+                assert_eq!(result(&frames)["source"], "defaults", "{}", spec.name);
             }
             "gc" | "doctor" => {
                 let frame = final_frame(&frames);
@@ -399,6 +433,17 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "job.logs"
                         | "job.wait"
                         | "job.cancel"
+                        | "approval.list"
+                        | "approval.decide"
+                        | "review.request"
+                        | "review.list"
+                        | "review.decide"
+                        | "review.pack"
+                        | "review.diff"
+                        | "baseline.list"
+                        | "baseline.show"
+                        | "baseline.result"
+                        | "baseline.waive"
                         | "gc"
                         | "doctor"
                 ) {
@@ -713,7 +758,14 @@ fn acceptance_14_control_hook_blocks_agents_by_read_only_set() {
             .get("error")
             .and_then(|error| error["code"].as_str())
             == Some("SYSEMBLE_USER_IN_CONTROL");
-        if spec.read_only {
+        if spec.requires_user {
+            // M4 contract Q3: never from the socket, whatever the target.
+            assert!(
+                blocked,
+                "{} is the user's own and must be blocked",
+                spec.name
+            );
+        } else if spec.read_only {
             assert!(
                 !blocked,
                 "{} is read-only and must not be blocked",
@@ -730,11 +782,20 @@ fn acceptance_14_control_hook_blocks_agents_by_read_only_set() {
             assert!(!blocked, "{} has no target this round", spec.name);
         }
 
-        let user = request_with_actor(socket, spec.name, params, Some("user"));
-        let user_blocked = final_frame(&user)
-            .get("error")
-            .and_then(|error| error["code"].as_str())
-            == Some("SYSEMBLE_USER_IN_CONTROL");
+        let user_blocked = if spec.requires_user {
+            // Only from the app's process (M4 contract Q3).
+            runtime
+                .runtime()
+                .call_in_process(spec.name, params, sysemble_runtime::InProcessIdentity::User)
+                .err()
+                .is_some_and(|error| error.code == sysemble_api::ErrorCode::SysembleUserInControl)
+        } else {
+            let user = request_with_actor(socket, spec.name, params, Some("user"));
+            final_frame(&user)
+                .get("error")
+                .and_then(|error| error["code"].as_str())
+                == Some("SYSEMBLE_USER_IN_CONTROL")
+        };
         assert!(!user_blocked, "{} must pass for the user", spec.name);
     }
 }
@@ -771,7 +832,9 @@ fn actor_trust_defaults_to_agent_on_the_socket() {
     }
 }
 
-/// Only the explicit test-host configuration trusts `client.actor`.
+/// Only the explicit test-host configuration trusts `client.actor`; even
+/// then a method that only the user may call is refused from the socket
+/// (M4 contract Q3).
 #[test]
 fn actor_trust_flag_accepts_declared_user_on_the_socket() {
     let home = TempHome::new("trust-flag");
@@ -786,9 +849,20 @@ fn actor_trust_flag_accepts_declared_user_on_the_socket() {
     .expect("start runtime");
     let socket = runtime.socket_path();
 
-    let frames = request_with_actor(socket, "env.takeover", json!({"env": "dev"}), Some("user"));
+    let frames = request_with_actor(
+        socket,
+        "env.exec",
+        json!({"env": "dev", "argv": ["true"]}),
+        Some("user"),
+    );
     assert_eq!(error_code(&frames), "SYSEMBLE_INTERNAL");
     assert_eq!(oplog_records(home.path()).last().unwrap()["actor"], "user");
+
+    let frames = request_with_actor(socket, "env.takeover", json!({"env": "dev"}), Some("user"));
+    assert_eq!(error_code(&frames), "SYSEMBLE_USER_IN_CONTROL");
+    let last = oplog_records(home.path()).last().unwrap().clone();
+    assert_eq!(last["method"], "env.takeover");
+    assert_eq!(last["result"], "SYSEMBLE_USER_IN_CONTROL");
 }
 
 /// The in-process entry is the trusted app path: same dispatch, validation and
@@ -842,7 +916,7 @@ fn in_process_identity_is_trusted_and_recorded() {
             sysemble_runtime::InProcessIdentity::User,
         )
         .expect("hello");
-    assert_eq!(hello["protocol"], 1);
+    assert_eq!(hello["protocol"], 2);
     assert_eq!(
         oplog_records(home.path()).len(),
         before,

@@ -10,6 +10,7 @@
 #     Helpers/sysemble-vm            VZ helper with the virtualization entitlement
 #     Resources/sysemble-guest       guest tool delivered into workspaces
 #     Resources/skills/sysemble/SKILL.md
+#     Resources/baselines/<name>/    baselines, by name (M4 contract Q8)
 #     Resources/engine-vm/           bundle.json + kernel + initrd + disk.img.zst
 #                                    + sysemble-vm.json + engine-image.tar
 #
@@ -40,6 +41,7 @@ HELPER="$REPO_ROOT/engine/vm/macos/.build/release/sysemble-vm"
 GUEST="$REPO_ROOT/target/guest/aarch64/sysemble-guest"
 ENTITLEMENTS="$REPO_ROOT/engine/vm/macos/sysemble-vm.entitlements"
 SKILL="$REPO_ROOT/skills/sysemble/SKILL.md"
+BASELINES="$REPO_ROOT/apps/desktop/baselines"
 BUNDLE_DIR="$SCRIPT_DIR/build"
 OUT_DIR="$REPO_ROOT/apps/desktop/dist"
 IDENTITY="${SYSEMBLE_CODESIGN_IDENTITY:--}"
@@ -264,6 +266,7 @@ check_inputs() {
   [ -x "$GUEST" ] ||
     die "missing guest tool: $GUEST (build it with tools/build-guest.sh)"
   [ -f "$SKILL" ] || die "missing entry skill: $SKILL"
+  [ -f "$BASELINES/minimal/baseline.yaml" ] || die "missing baselines: $BASELINES"
   [ -f "$ENTITLEMENTS" ] || die "missing helper entitlements: $ENTITLEMENTS"
 }
 
@@ -335,6 +338,10 @@ PY
 
   note "entry skill: $SKILL -> Contents/Resources/skills/sysemble/SKILL.md"
   cp -f "$SKILL" "$TMP_DIR/Contents/Resources/skills/sysemble/SKILL.md"
+
+  # Baselines are referred to by name only (M4 contract Q8 item 1).
+  note "baselines: $BASELINES -> Contents/Resources/baselines"
+  cp -R "$BASELINES" "$TMP_DIR/Contents/Resources/baselines"
 
   note "payload: $BUNDLE_DIR -> Contents/Resources/engine-vm"
   cp -p "$BUNDLE_DIR"/* "$TMP_DIR/Contents/Resources/engine-vm/"

@@ -66,12 +66,45 @@ pub struct JobRecord {
     pub guest: bool,
     #[serde(default)]
     pub session: String,
+    /// A request held for the user's approval (design 0017 §3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<crate::approval::Held>,
 }
 
 impl JobRecord {
+    fn host(
+        job: &str,
+        kind: &str,
+        env: Option<String>,
+        session: &str,
+        state: &str,
+        approval: Option<crate::approval::Held>,
+    ) -> Self {
+        JobRecord {
+            job: job.to_string(),
+            kind: kind.to_string(),
+            state: state.to_string(),
+            env,
+            created_at: now_timestamp(),
+            started_at: None,
+            finished_at: None,
+            exit_code: None,
+            result: None,
+            error: None,
+            unit: None,
+            unit_out: None,
+            unit_err: None,
+            unit_result: None,
+            guest: false,
+            session: session.to_string(),
+            approval,
+        }
+    }
+
     fn state(&self) -> JobState {
         match self.state.as_str() {
             "queued" => JobState::Queued,
+            "awaiting_approval" => JobState::AwaitingApproval,
             "running" => JobState::Running,
             "succeeded" => JobState::Succeeded,
             "failed" => JobState::Failed,
@@ -386,26 +419,209 @@ impl JobManager {
         F: FnOnce(HostJobContext) -> Result<Judged, ApiError> + Send + 'static,
     {
         let job = self.new_id()?;
-        let record = JobRecord {
-            job: job.clone(),
-            kind: kind.to_string(),
-            state: "queued".to_string(),
-            env,
-            created_at: now_timestamp(),
-            started_at: None,
-            finished_at: None,
-            exit_code: None,
-            result: None,
-            error: None,
-            unit: None,
-            unit_out: None,
-            unit_err: None,
-            unit_result: None,
-            guest: false,
-            session: session.to_string(),
-        };
+        let record = JobRecord::host(&job, kind, env, session, "queued", None);
         self.records().insert(job.clone(), record.clone());
         self.write(&record);
+        self.launch(job, ends_itself, runner, start)
+    }
+
+    /// Hold a request for the user's approval (M4 contract Q4, design 0017
+    /// §3): a job in `awaiting_approval` that runs nothing until it is let
+    /// go. The same request from the same session, already waiting, gives
+    /// back that job instead of a second one.
+    pub fn hold(
+        &self,
+        kind: &str,
+        env: Option<String>,
+        session: &str,
+        held: crate::approval::Held,
+    ) -> Result<String, ApiError> {
+        // The id first (taking it needs the lock); then looking for the same
+        // request and inserting under one hold of the lock, so that two at
+        // once cannot both find none (Q4 item 5).
+        let job = self.new_id()?;
+        let mut records = self.records();
+        if let Some(existing) = records.values().find(|record| {
+            record.state == "awaiting_approval"
+                && record.session == session
+                && record
+                    .approval
+                    .as_ref()
+                    .is_some_and(|other| other.same_request(&held))
+        }) {
+            return Ok(existing.job.clone());
+        }
+        let record = JobRecord::host(&job, kind, env, session, "awaiting_approval", Some(held));
+        records.insert(job.clone(), record.clone());
+        drop(records);
+        self.write(&record);
+        Ok(job)
+    }
+
+    /// Close every request whose wait is over (M4 contract Q4 item 9): as a
+    /// denial, with the fixed note. Returns how many it closed.
+    pub fn expire_held(&self, now_ms: i64) -> usize {
+        let due: Vec<String> = self
+            .records()
+            .values()
+            .filter(|record| {
+                record.state == "awaiting_approval"
+                    && record
+                        .approval
+                        .as_ref()
+                        .is_some_and(|held| held.expired_at(now_ms))
+            })
+            .map(|record| record.job.clone())
+            .collect();
+        let mut closed = 0;
+        for job in due {
+            let closed_now = self
+                .close_held(
+                    &job,
+                    "failed",
+                    ErrorBody::new(ErrorCode::SysembleApprovalDenied, "expired"),
+                    crate::approval::HeldDecision::expired(),
+                )
+                .is_ok();
+            if closed_now {
+                closed += 1;
+            }
+        }
+        closed
+    }
+
+    /// Take back every request still waiting on workspace `env`, which was
+    /// removed or archived (M4 contract Q4 item 10).
+    pub fn withdraw_held_for(&self, env: &str) {
+        let waiting: Vec<String> = self
+            .records()
+            .values()
+            .filter(|record| {
+                record.state == "awaiting_approval" && record.env.as_deref() == Some(env)
+            })
+            .map(|record| record.job.clone())
+            .collect();
+        for job in waiting {
+            let _ = self.close_held(
+                &job,
+                "cancelled",
+                ErrorBody::new(
+                    ErrorCode::SysembleCancelled,
+                    format!("workspace `{env}` was removed or archived before the user decided"),
+                ),
+                crate::approval::HeldDecision::withdrawn(
+                    crate::approval::DecidedBy::WorkspaceRemoved,
+                ),
+            );
+        }
+    }
+
+    /// One job's record, as kept.
+    pub fn record_of(&self, job: &str) -> Option<JobRecord> {
+        self.records().get(job).cloned()
+    }
+
+    /// The jobs holding a request for approval, decided or not.
+    pub fn held(&self) -> Vec<JobRecord> {
+        self.records()
+            .values()
+            .filter(|record| record.approval.is_some())
+            .cloned()
+            .collect()
+    }
+
+    /// Close a held request that will not run: denied, expired or taken
+    /// back. `state` is `failed` or `cancelled`.
+    pub fn close_held(
+        &self,
+        job: &str,
+        state: &str,
+        error: ErrorBody,
+        decision: crate::approval::HeldDecision,
+    ) -> Result<(), ApiError> {
+        let mut closed = false;
+        self.finish(job, |record| {
+            if record.state != "awaiting_approval" {
+                return;
+            }
+            record.state = state.to_string();
+            record.finished_at = Some(now_timestamp());
+            record.error = Some(error.clone());
+            if let Some(held) = record.approval.as_mut() {
+                held.decision = Some(decision.clone());
+            }
+            closed = true;
+        });
+        if closed {
+            Ok(())
+        } else {
+            Err(ApiError::invalid(format!(
+                "job `{job}` is not waiting for approval"
+            )))
+        }
+    }
+
+    /// Let a held request go: it runs in the same job, which keeps its id
+    /// (M4 contract Q4 item 7).
+    pub fn start_held<F>(
+        self: &Arc<Self>,
+        job: &str,
+        decision: crate::approval::HeldDecision,
+        ends_itself: bool,
+        runner: F,
+    ) -> Result<String, ApiError>
+    where
+        F: FnOnce(HostJobContext) -> Result<Judged, ApiError> + Send + 'static,
+    {
+        let mut released = false;
+        self.update(job, |record| {
+            if record.state == "awaiting_approval" {
+                record.state = "queued".to_string();
+                if let Some(held) = record.approval.as_mut() {
+                    held.decision = Some(decision.clone());
+                }
+                released = true;
+            }
+        });
+        if !released {
+            return Err(ApiError::invalid(format!(
+                "job `{job}` is not waiting for approval"
+            )));
+        }
+        self.launch(job.to_string(), ends_itself, runner, start_thread)
+    }
+
+    /// [`start_held`](Self::start_held) for a method that answers at once:
+    /// its answer is the job's result.
+    pub fn start_held_call<F>(
+        self: &Arc<Self>,
+        job: &str,
+        decision: crate::approval::HeldDecision,
+        call: F,
+    ) -> Result<String, ApiError>
+    where
+        F: FnOnce(HostJobContext) -> Result<Value, ApiError> + Send + 'static,
+    {
+        self.start_held(job, decision, false, move |context| {
+            call(context).map(|result| Judged {
+                result,
+                exit_code: 0,
+                stopped_on_request: false,
+            })
+        })
+    }
+
+    /// Run `runner` for a job whose record is already written and `queued`.
+    fn launch<F>(
+        self: &Arc<Self>,
+        job: String,
+        ends_itself: bool,
+        runner: F,
+        start: StartThread,
+    ) -> Result<String, ApiError>
+    where
+        F: FnOnce(HostJobContext) -> Result<Judged, ApiError> + Send + 'static,
+    {
         self.logs
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -535,6 +751,7 @@ impl JobManager {
             unit_result: Some(format!("/var/tmp/sysemble-jobs/{job}.result")),
             guest: true,
             session: String::new(),
+            approval: None,
         };
         self.records().insert(job.clone(), record.clone());
         self.write(&record);
@@ -780,10 +997,19 @@ impl JobManager {
             }
             let now = Instant::now();
             if now >= deadline {
-                return Err(ApiError::new(
+                // Where it stands, so that a request waiting for the user is
+                // told apart from one still running (M4 contract Q4 item 6).
+                let mut error = ApiError::new(
                     ErrorCode::SysembleTimeout,
                     format!("job `{job}` did not finish within {}s", timeout.as_secs()),
-                ));
+                )
+                .with_details(serde_json::json!({"state": record.state}));
+                if record.state == "awaiting_approval" {
+                    error = error.with_next(format!(
+                        "the request waits for the user's approval; `sysemble approval list` shows it, `sysemble job wait {job}` waits on"
+                    ));
+                }
+                return Err(error);
             }
             let records = self.records();
             let guard = self
@@ -804,6 +1030,28 @@ impl JobManager {
             let state = record.state();
             return Ok(JobCancelResult {
                 job: record.job,
+                state,
+            });
+        }
+        // A request waiting for approval is taken back (M4 contract Q4
+        // item 10): nothing ran, nothing to stop.
+        if record.state == "awaiting_approval" {
+            let _ = self.close_held(
+                job,
+                "cancelled",
+                ErrorBody::new(
+                    ErrorCode::SysembleCancelled,
+                    "the request was taken back before the user decided",
+                ),
+                crate::approval::HeldDecision::withdrawn(crate::approval::DecidedBy::Agent),
+            );
+            let state = self
+                .records()
+                .get(job)
+                .map(JobRecord::state)
+                .unwrap_or(JobState::Cancelled);
+            return Ok(JobCancelResult {
+                job: job.to_string(),
                 state,
             });
         }
@@ -1069,6 +1317,12 @@ impl JobManager {
         let jobs: Vec<JobRecord> = self.records().values().cloned().collect();
         for record in jobs {
             if record.terminal() {
+                continue;
+            }
+            // A request waiting for the user was not running: it waits on
+            // (M4 contract Q4 item 11); one past its time is expired by the
+            // next sweep.
+            if record.state == "awaiting_approval" {
                 continue;
             }
             if record.guest {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Send one request to the Sysemble runtime socket and print the final frame."""
 import json
+import os
 import socket
 import sys
 
@@ -12,7 +13,7 @@ def main() -> int:
     path, method, params_text, session = sys.argv[1:5]
     actor = sys.argv[5] if len(sys.argv) > 5 else None
     request = {
-        "v": 1,
+        "v": 2,
         "id": "e2e",
         "method": method,
         "params": json.loads(params_text),
@@ -25,6 +26,12 @@ def main() -> int:
     }
     if actor:
         request["client"]["actor"] = actor
+    # The user's own decisions come only from the app's process (M4 contract
+    # Q3); a test host started with --trust-client-actor offers that path as
+    # user-door.sock next to its socket.
+    door = os.path.join(os.path.dirname(path), "user-door.sock")
+    if actor == "user" and os.path.exists(door):
+        path = door
     stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         stream.connect(path)

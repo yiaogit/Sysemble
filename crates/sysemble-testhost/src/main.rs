@@ -11,7 +11,11 @@
 //!
 //! `--trust-client-actor` makes the runtime believe the `client.actor` field
 //! on socket requests. It exists only so tests can exercise the `user`
-//! behaviour; production hosts never set it (revised K3).
+//! behaviour; production hosts never set it (revised K3). Methods that only
+//! the user may call are refused from the socket even then (M4 contract Q3):
+//! with this flag the test host also opens `user-door.sock` next to the
+//! socket, which hands each request to the runtime's in-process entry as the
+//! user, the way the app does.
 //!
 //! This binary links no GUI framework (no AppKit, WebKit or Tauri); it is the
 //! K12 "protocol and kernel" test host.
@@ -155,6 +159,10 @@ fn main() -> ExitCode {
         }
     };
 
+    if arguments.trust_client_actor {
+        open_user_door(&handle);
+    }
+
     // The kernel's readiness entry point. This round has no recovery work, so
     // a normal start is ready immediately; `--not-ready` exercises the gate and
     // uses a different startup word so tests cannot confuse the two states.
@@ -181,4 +189,52 @@ fn main() -> ExitCode {
 
     handle.shutdown();
     ExitCode::SUCCESS
+}
+
+/// The test host's stand-in for the app's own interface (M4 contract Q3):
+/// one request per connection on `user-door.sock`, handed to the runtime's
+/// in-process entry as the user. It holds a weak reference only, so it never
+/// keeps the runtime alive.
+fn open_user_door(handle: &sysemble_runtime::RuntimeHandle) {
+    use std::io::{BufRead, BufReader};
+    let path = handle.socket_path().with_file_name("user-door.sock");
+    let _ = std::fs::remove_file(&path);
+    let listener = match std::os::unix::net::UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("sysemble-testhost: cannot open {}: {error}", path.display());
+            return;
+        }
+    };
+    let runtime = Arc::downgrade(handle.runtime());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let Some(runtime) = runtime.upgrade() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            let id = request["id"].clone();
+            let method = request["method"].as_str().unwrap_or("").to_string();
+            let outcome = runtime.call_in_process(
+                &method,
+                request["params"].clone(),
+                sysemble_runtime::InProcessIdentity::User,
+            );
+            drop(runtime);
+            let frame = match outcome {
+                Ok(result) => serde_json::json!({"id": id, "result": result}),
+                Err(error) => serde_json::json!({"id": id, "error": error.into_body()}),
+            };
+            let mut stream = reader.into_inner();
+            let _ = stream.write_all(format!("{frame}\n").as_bytes());
+        }
+    });
 }

@@ -110,6 +110,10 @@ pub struct EvidenceInputs {
     pub files: Vec<InputFile>,
     /// SHA-256 of the check definition as written.
     pub check_sha256: String,
+    /// The check definition's file as the call named it, relative to
+    /// `/work` (M4 contract revision 2). Evidence from before M4 has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_file: Option<String>,
     /// SHA-256 of the target definition as written, before redaction. The
     /// copy stored next to the manifest has passwords replaced.
     pub target_sha256: String,
@@ -194,6 +198,10 @@ pub struct EvidenceManifest {
     /// 二分的一步（N13）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bisect: Option<BisectLabel>,
+    /// A baseline check's evidence: for which job, baseline and check (M4
+    /// contract Q8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<super::BaselineLabel>,
 }
 
 /// One target of a `check/v2` verdict (N11).
@@ -470,6 +478,7 @@ mod tests {
                     sha256: "0".repeat(64),
                     size: 1024,
                 }],
+                check_file: Some("checks/boot.yaml".to_string()),
                 check_sha256: "1".repeat(64),
                 target_sha256: "2".repeat(64),
                 base_image: "sysemble-vm:0.5.0".to_string(),
@@ -503,6 +512,7 @@ mod tests {
             networks: Vec::new(),
             matrix: None,
             bisect: None,
+            baseline: None,
         };
         let value = serde_json::to_value(&manifest).unwrap();
         assert_eq!(value["environment"], json!("simulated"));

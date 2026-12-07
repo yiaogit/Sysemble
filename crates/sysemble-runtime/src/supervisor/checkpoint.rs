@@ -41,9 +41,11 @@ pub struct CheckpointMeta {
     #[serde(default)]
     pub repo: RepoPoint,
     /// The number of the last record in the operation log when the
-    /// checkpoint was made. The checkpoint's own record is the first
-    /// `env.checkpoint` (or, for an automatic one, `verify.run`) record for
-    /// this workspace after it. Absent when the log could not be asked.
+    /// checkpoint was made. For `env.checkpoint`, its own record is the
+    /// first `env.checkpoint` record for this workspace after it; an
+    /// automatic one is taken inside a verdict's job, after the `verify.run`
+    /// it is for was recorded. Absent when the log could not be asked
+    /// (automatic checkpoints before M4 never asked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oplog_seq: Option<u64>,
 }

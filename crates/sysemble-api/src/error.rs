@@ -180,6 +180,11 @@ pub struct ErrorBody {
     /// there is nothing useful to say. `SYSEMBLE_VERSION_MISMATCH` must put
     /// both protocol versions here (contract K3).
     pub next: Option<String>,
+    /// Structured facts about the error (M4 contract Q13); absent when there
+    /// are none. `SYSEMBLE_APPROVAL_REQUIRED` carries `{job, gate}` here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
+    pub details: Option<serde_json::Value>,
 }
 
 impl ErrorBody {
@@ -189,11 +194,17 @@ impl ErrorBody {
             message: message.into(),
             retryable: code.retryable(),
             next: None,
+            details: None,
         }
     }
 
     pub fn with_next(mut self, next: impl Into<String>) -> Self {
         self.next = Some(next.into());
+        self
+    }
+
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
         self
     }
 }
@@ -204,6 +215,8 @@ pub struct ApiError {
     pub code: ErrorCode,
     pub message: String,
     pub next: Option<String>,
+    /// See [`ErrorBody::details`].
+    pub details: Option<serde_json::Value>,
 }
 
 impl ApiError {
@@ -212,7 +225,13 @@ impl ApiError {
             code,
             message: message.into(),
             next: None,
+            details: None,
         }
+    }
+
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
+        self
     }
 
     pub fn invalid(message: impl Into<String>) -> Self {
@@ -234,6 +253,7 @@ impl ApiError {
             message: self.message,
             retryable: self.code.retryable(),
             next: self.next,
+            details: self.details,
         }
     }
 }
@@ -250,6 +270,7 @@ impl From<ErrorBody> for ApiError {
             code: body.code,
             message: body.message,
             next: body.next,
+            details: body.details,
         }
     }
 }
