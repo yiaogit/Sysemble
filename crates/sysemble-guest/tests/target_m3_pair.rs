@@ -5,7 +5,10 @@
 //! Ignored unless asked for, like `target_real_emulator`: they need
 //! `qemu-system-x86_64`, `qemu-img` and the legacy firmware. The second
 //! test also needs root and `ip`, and makes a bridge, a namespace and a tap
-//! (all named `sx…`, all removed at the end):
+//! (all named `sx…`, all removed at the end). Where the kernel has netem it
+//! also sets, reads back and clears link conditions; CI sets
+//! `SYSEMBLE_REQUIRE_LINK_CONDITIONS=1` so that a missing root, `ip` or netem
+//! fails instead of skipping:
 //!
 //! ```text
 //! cargo test -p sysemble-guest --test target_m3_pair -- --ignored
@@ -229,6 +232,31 @@ fn have_root_and_ip() -> bool {
     root && ip
 }
 
+/// CI sets this so that a runner without netem fails instead of skipping.
+fn require_link_conditions() -> bool {
+    std::env::var_os("SYSEMBLE_REQUIRE_LINK_CONDITIONS").is_some_and(|value| value == "1")
+}
+
+/// Whether the kernel can make a netem qdisc: tried on a throwaway bridge.
+fn netem_available() -> bool {
+    let name = format!("sxnt{}", std::process::id() % 100_000);
+    let made = Command::new("ip")
+        .args(["link", "add", &name, "type", "bridge"])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !made {
+        return false;
+    }
+    let netem = Command::new("tc")
+        .args([
+            "qdisc", "add", "dev", &name, "root", "netem", "delay", "1ms",
+        ])
+        .status()
+        .is_ok_and(|status| status.success());
+    let _ = Command::new("ip").args(["link", "del", &name]).status();
+    netem
+}
+
 /// Removes the network when the test ends, however it ends.
 struct Network<'a>(&'a GuestDriver, u8);
 
@@ -242,6 +270,10 @@ impl Drop for Network<'_> {
 #[ignore = "needs root, ip, qemu-system-x86_64, qemu-img and the legacy firmware"]
 fn a_network_a_tap_the_cable_and_the_probe_with_the_real_tool() {
     if !have_root_and_ip() {
+        assert!(
+            !require_link_conditions(),
+            "SYSEMBLE_REQUIRE_LINK_CONDITIONS=1 but this run has no root or no ip"
+        );
         eprintln!("skipped: needs root and ip");
         return;
     }
@@ -314,6 +346,71 @@ fn a_network_a_tap_the_cable_and_the_probe_with_the_real_tool() {
         .link(&bench.instance, 1, &LinkChange::Plug)
         .expect("plug");
     assert!(!plugged.unplugged);
+
+    // Link conditions, read back from `tc` the way the host reads them: both
+    // directions put one netem on the tap and one on the ifb behind it.
+    if require_link_conditions() || netem_available() {
+        let both = bench
+            .driver
+            .link(
+                &bench.instance,
+                1,
+                &LinkChange::Set(
+                    serde_json::from_value(serde_json::json!({
+                        "delay_ms": 100, "jitter_ms": 10, "loss_pct": 5, "direction": "both"
+                    }))
+                    .unwrap(),
+                ),
+            )
+            .expect("set both ways");
+        let netem: Vec<&String> = both
+            .qdisc
+            .iter()
+            .filter(|line| line.contains("netem"))
+            .collect();
+        assert_eq!(netem.len(), 2, "{:?}", both.qdisc);
+        assert!(
+            netem
+                .iter()
+                .all(|line| line.contains("delay 100ms") && line.contains("loss 5%")),
+            "{:?}",
+            both.qdisc
+        );
+        assert!(bench.status().links[0].conditions);
+        // One way replaces both: only the tap keeps a netem.
+        let to = bench
+            .driver
+            .link(
+                &bench.instance,
+                1,
+                &LinkChange::Set(
+                    serde_json::from_value(serde_json::json!({
+                        "delay_ms": 50, "direction": "to"
+                    }))
+                    .unwrap(),
+                ),
+            )
+            .expect("set one way");
+        let netem: Vec<&String> = to
+            .qdisc
+            .iter()
+            .filter(|line| line.contains("netem"))
+            .collect();
+        assert_eq!(netem.len(), 1, "{:?}", to.qdisc);
+        assert!(netem[0].contains("delay 50ms"), "{:?}", to.qdisc);
+        let cleared = bench
+            .driver
+            .link(&bench.instance, 1, &LinkChange::Clear)
+            .expect("clear");
+        assert!(
+            !cleared.qdisc.iter().any(|line| line.contains("netem")),
+            "{:?}",
+            cleared.qdisc
+        );
+        assert!(!bench.status().links[0].conditions);
+    } else {
+        eprintln!("skipped the link conditions: this kernel has no netem");
+    }
 
     // The workspace's address on the bridge listens on nothing.
     let refused = bench

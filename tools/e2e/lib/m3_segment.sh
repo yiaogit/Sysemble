@@ -657,6 +657,13 @@ r220() {
   m3_done "the scenario passes with the right migration ($good) and fails with the broken one ($bad)"
 }
 
+# The most a matrix cell or a bisection step spent outside its verdict (and,
+# for a step, its build), in ms, from the job's result in $OUT (contract N14's
+# speed target, revision 4). Empty when the result has no times.
+m3_outside() {
+  jq -r --arg k "$1" '[.data.result[$k][]? | select(.not_started == null) | (.elapsed_ms - (.build_ms // 0) - .verdict_ms)] | max // empty' "$OUT" 2>/dev/null
+}
+
 # Item 10: a matrix of four, one cell that does not fit.
 r221() {
   m3_need || return 0
@@ -668,6 +675,13 @@ r221() {
   m3_verify 4000 m3/matrix.yaml
   local job; job=$(jqr '.data.job // empty' "$OUT")
   m3_q '.data.result.cells | length == 4 and all(.evidence != null)' || m3_add "four cells: $(jq -c '[.data.result.cells[]? | {cell, verdict, evidence, not_started}]' "$OUT" 2>/dev/null)"
+  local outside; outside=$(m3_outside cells)
+  if [ -z "$outside" ]; then
+    m3_add "the cells say nothing of their times"
+  elif [ "$outside" -gt 10000 ]; then
+    m3_add "a cell spent $outside ms outside its verdict (target 10000)"
+  fi
+  printf '     per cell [elapsed, verdict] ms %s\n' "$(jq -c '[.data.result.cells[]? | [.elapsed_ms, .verdict_ms]]' "$OUT" 2>/dev/null)"
   # With the right migration the scenario passes (item 9) whatever the
   # cell: a cell that does not says why.
   local cell_ev
@@ -678,7 +692,7 @@ r221() {
   m3_q '.data.evidence | length == 4' || m3_add "evidence list --job $job: $(jq '.data.evidence | length' "$OUT" 2>/dev/null) entries"
   m3_verify 2500 m3/matrix-big.yaml
   m3_q '[.data.result.cells[] | .not_started] == [null, "budget"]' || m3_add "a cell that does not fit: $(jq -c '[.data.result.cells[]? | {cell, verdict, not_started}]' "$OUT" 2>/dev/null)"
-  m3_done "four cells, four pieces of evidence, all found by --job; a cell beyond the budget is recorded as budget, the other ran"
+  m3_done "four cells, four pieces of evidence, all found by --job; a cell beyond the budget is recorded as budget, the other ran; at most ${outside:-?} ms of a cell outside its verdict"
 }
 
 # Item 11: bisection on the small repository, three ways.
@@ -686,7 +700,7 @@ r222() {
   m3_need || return 0
   m3_long "a bisection starts a verifier for each step" || return 0
   M3_PROBLEMS=""
-  local name try repo commits first fifth sixth eighth job
+  local name try repo commits first fifth sixth eighth job outside worst=0
   # The verifier of the scenario and the bisection's own workspace must fit
   # beside each other; the segment's workspace is not needed from here on.
   run_cli_timeout 240 env down "$M3_ENV" --json
@@ -706,6 +720,13 @@ r222() {
     [ "$RC" -eq 0 ] || { m3_add "$try: workspace rc=$RC $(m3_code)"; continue; }
     run_cli_timeout 7000 bisect "$name" --good "$first" --bad "$eighth" --build "sh $M3_FIX/build.sh /work/cloud.qcow2" --file "$M3_FIX/checks/scenario.yaml" --wait=6900 --json
     job=$(jqr '.data.job // empty' "$OUT")
+    outside=$(m3_outside steps)
+    if [ -z "$outside" ]; then
+      m3_add "$try: the steps say nothing of their times"
+    elif [ "$outside" -gt "$worst" ]; then
+      worst=$outside
+    fi
+    printf '     %s: per step [elapsed, build, verdict] ms %s\n' "$try" "$(jq -c '[.data.result.steps[]? | [.elapsed_ms, .build_ms, .verdict_ms]]' "$OUT" 2>/dev/null)"
     if ! m3_q --arg c "$fifth" '.data.result.status == "found" and .data.result.first_bad == $c'; then
       local why="" ev
       for ev in $(jqr '.data.result.steps[].evidence // empty' "$OUT" | head -n 2); do why="$why $ev: $(m3_why "$ev");"; done
@@ -730,7 +751,8 @@ r222() {
     fi
     run_cli_timeout 300 env rm "$name" --json
   done
-  m3_done "found the fifth commit; with the sixth not building, found the fifth and skipped the sixth; ends that are not good and bad: refused or endpoints_invalid; every step's evidence verifies; nothing left in the repository"
+  [ "$worst" -le 10000 ] || m3_add "a step spent $worst ms outside its build and verdict (target 10000)"
+  m3_done "at most $worst ms of a step outside its build and verdict (target 10000); found the fifth commit; with the sixth not building, found the fifth and skipped the sixth; ends that are not good and bad: refused or endpoints_invalid; every step's evidence verifies; nothing left in the repository"
 }
 
 # Item 12: the filters against what this segment registered, and the index

@@ -41,6 +41,20 @@ jobs:
       - name: Test target driver with real emulators
         run: cargo test -p sysemble-guest --test target_real_emulator -- --ignored
         timeout-minutes: 20
+      - name: Test the host side of M3 against the real tool and emulator
+        run: |
+          cargo test -p sysemble-guest --test target_m3_pair -- --ignored --exact the_host_side_drives_every_m3_subcommand_of_the_real_tool
+          missing=0
+          for module in bridge tun sch_netem ifb veth; do sudo modprobe "$module" || missing=1; done
+          if [ "$missing" = 1 ]; then
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+            for module in bridge tun sch_netem ifb veth; do sudo modprobe "$module"; done
+          fi
+          test_binary="$(cargo test -p sysemble-guest --test target_m3_pair --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "target_m3_pair" and .executable != null) | .executable' | tail -n 1)"
+          test -x "$test_binary"
+          sudo env SYSEMBLE_REQUIRE_LINK_CONDITIONS=1 "$test_binary" --ignored --exact a_network_a_tap_the_cable_and_the_probe_with_the_real_tool --nocapture
+        timeout-minutes: 20
       - name: Test reaching into a target against a real login service
         run: cargo test -p sysemble-guest --test target_reach_real_sshd -- --nocapture
         env:
