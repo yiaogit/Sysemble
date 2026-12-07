@@ -2,28 +2,28 @@
 
 **English** · [Español](README.es.md) · [简体中文](README.zh-CN.md)
 
-A Linux workbench for AI agents: real virtual machines an agent can start in seconds, checkpoint, roll back, and hand over to you.
+A Linux workbench for AI agents: real virtual machines an agent can start in seconds, checkpoint, roll back, and hand over to you — and a proving ground where what the agent built is booted, broken on purpose, and judged in a machine the agent cannot enter.
 
 > **Early project.** This page lists only what is implemented and backed by evidence in this repository. Anything planned is marked as planned.
 
 ## The idea
 
-An agent can design and build a Linux system on its own. What it lacks is a safe place to do it: a machine it can break and rewind, a way to boot what it built and look at the result, and a record of what happened. Sysemble aims to supply exactly those, and to leave the architecture to the agent.
+An agent can design and build a Linux system on its own. What it lacks is a safe place to do it: a machine it can break and rewind, a way to boot what it built and look at the result, a judge it cannot talk round, and a record of what happened. Sysemble supplies those, and leaves the architecture to the agent.
 
 ## How it fits together
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture.en.dark.svg">
-  <img src="docs/assets/readme/architecture.en.light.svg" alt="Diagram: the agent's sysemble command and your desktop app reach one runtime hosted inside the app; the runtime starts one helper process per virtual machine; the workspace is a Linux virtual machine; a closed machine computes env diff, and verdicts from it are planned.">
+  <img src="docs/assets/readme/architecture.en.light.svg" alt="Diagram: the agent's sysemble command and your desktop app reach one runtime hosted inside the app; the runtime starts one helper process per virtual machine; the workspace is a Linux virtual machine where the agent builds and boots its systems as targets; a closed machine the agent cannot enter runs the same checks and keeps the evidence.">
 </picture>
 
-The agent's `sysemble` command and your desktop app reach the same runtime, so both see the same workspaces, jobs and record. Each virtual machine is held by its own helper process. A closed machine that the agent cannot enter already computes `env diff`; using it to pass verdicts on what the agent built is planned, not built.
+The agent's `sysemble` command and your desktop app reach the same runtime, so both see the same workspaces, jobs and record. Each virtual machine is held by its own helper process. In its workspace the agent builds a system and boots it as a *target*; a closed machine that the agent cannot enter runs the same checks again and keeps the evidence of what it saw.
 
 ## What works today
 
-### Workspaces for agents
-
 *Runs on Apple-silicon macOS, using Virtualization.framework.*
+
+### Workspaces for agents
 
 A workspace is a Linux virtual machine that the agent drives through the `sysemble` command.
 
@@ -53,6 +53,46 @@ A checkpoint is a clone of the workspace disk (copy-on-write on APFS), taken whi
 </picture>
 
 Evidence: [tools/e2e/runtime_real.sh](tools/e2e/runtime_real.sh) (end-to-end suite on a real VM, run by the pre-push hook on an Apple-silicon machine), [crates/sysemble-runtime/tests/](crates/sysemble-runtime/tests/), [docs/acceptance/M1.md](docs/acceptance/M1.md).
+
+### Booting what the agent built
+
+Inside its workspace the agent boots the disk image it built as a **target**: an x86_64 or arm64 machine emulated in the workspace, described by a short `target.yaml` (the image, extra disks, memory, how to log in).
+
+| The agent can | With |
+| --- | --- |
+| Start, stop and see how far a target has booted (firmware, bootloader, kernel, init, login) | `sysemble target up`, `target down`, `target status`, `target wait` |
+| Read the serial console and the screen (as text, or as a picture) | `sysemble target serial`, `target ui`, `target frame` |
+| Type into it, run commands in it, copy files in and out | `sysemble target input`, `target exec`, `target copy` |
+| Save the target's disks, put them back, and see what changed | `sysemble target checkpoint`, `target restore`, `target diff` |
+
+Reading the screen as text took a median of 96 ms in text mode and 280 ms in graphical mode ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
+
+### Checks, verdicts and evidence
+
+A **check** is a short YAML file of steps: boot, wait for a stage or a line of text, assert on a command's output, the serial log or the screen, cut the power. It always ends in one of three results: pass, fail, or *no conclusion* — the last when the tool could not find out, so that a check never passes by accident.
+
+- `sysemble check run` runs it in the workspace, as a self-test the agent can watch.
+- `sysemble verify` runs the same file in a **closed machine** that the agent cannot enter: the host copies the inputs from the shared folder itself and records their digests, starts a machine for this one job, runs the steps, and destroys the machine. The agent sees only the job's status and the results of finished steps.
+- Each verdict of `verify` leaves an **evidence** directory — the check and target definitions, the digests of every input, each step's result, serial logs and screen frames — whose digest is written into the operation record. `sysemble evidence verify` finds any later change to it. (This is protection by detection, not prevention; see the limits below.)
+- `sysemble env tree` shows which checkpoint each of these verdicts was taken on.
+
+Cutting the power of a target while it was writing and booting it again kept every write it had flushed to disk, 20 times out of 20; the fixed cost of a verdict, on top of the check itself, is about 23 s ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
+
+### Scale and faults
+
+A check can describe a small system rather than one machine.
+
+- **Several targets** — up to 8 in a workspace or a closed machine — addressed by name, on **named networks** that have no route out. In a self-test the workspace itself can join a network.
+- **Link faults** on one interface of one target: delay, jitter and loss, in either direction or both; pulling the cable (the system sees the link go down) versus dropping every packet (it does not). On one Mac a 100 ms delay added about 100 ms to a round trip one way and about 200 ms both ways; setting it took about 0.1 s.
+- **Write errors** on a target's disk, **memory pressure** through the balloon, and a **clock** that runs like a battery-backed one and can be set while the target is off. A fault that could not be brought about makes the step *no conclusion* rather than letting the check pass.
+- **Port assertions** (open or closed), and **power cuts** of one target while the others keep running.
+- **A matrix**: one check over combinations of target settings (for example memory × firmware); with `verify` every cell is a verdict with its own evidence (with `check run` the cells are self-tests), and a cell that does not fit the memory budget is recorded as such.
+- **Bisection**: `sysemble bisect` takes a good and a bad commit of the repository, a build command and a check, and walks the first-parent line between them. Each step is checked out cleanly and built in the workspace, then judged in a closed machine, with its own evidence; the result names the first bad commit, or says why it cannot.
+- **History**: evidence can be listed by workspace, image, check, result, time and job; the index behind it is derived and rebuilt from the record when it is missing or damaged.
+
+The acceptance scenario of this milestone: two targets, a client that keeps writing and a server that is upgraded; the server loses power in the middle of its data migration while the client's cable is pulled; both come back and the check asserts the new version and that every acknowledged write survived. It passes with the right migration and fails with a broken one; bisection over eight commits finds the commit that broke it.
+
+Evidence: [docs/plan/M3-contract.md](docs/plan/M3-contract.md) (§N14, the acceptance items), [docs/acceptance/A-m3-milestone.md](docs/acceptance/A-m3-milestone.md), [tools/e2e/lib/m3_segment.sh](tools/e2e/lib/m3_segment.sh) (the real-machine checks).
 
 ### You stay in control
 
@@ -98,12 +138,19 @@ To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](exa
 ## Known limits
 
 - **Not a security boundary.** A workspace is a separate virtual machine, but that is not a guarantee against malicious code. The repository is mounted read-write by default, so work inside the workspace can change it.
+- **A self-test leaves no evidence.** `check run` reports its result in the job only; evidence comes from `verify`, and from the matrices and bisections built on it.
+- **Evidence shows changes; it does not prevent them.** Evidence and the record are chained by digest, so a change is detected, but someone with access to your user account can still delete or rewrite them. Stronger protection is planned.
 - **A checkpoint covers the workspace disk, not the mounted repository.**
+- **Targets are emulated.** A target is an x86_64 or arm64 machine emulated in software inside the workspace (or the closed machine), so it is much slower than the host: the test cloud image took about 30 s to reach its login prompt ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
+- **Stopping a workspace cuts the power of its targets.** They and their networks stay registered and start again with `sysemble target up`, but what they had not written to disk is lost.
+- **The tool does not configure targets.** Named networks have no DHCP and no route out; the system under test sets its own addresses.
+- **Bisection follows the first parent only**, at most 64 verdicts and 10 000 candidates; the cells of a matrix run one after another.
 - **Verified in virtual machines only.** Built images boot in QEMU and workspaces run under Virtualization.framework. Nothing has been verified on physical hardware.
 - **No formal signing.** The app and its helper are ad-hoc signed and not notarized; on another Mac the quarantine flag has to be cleared by hand.
 - **The spec says more than the builder does.** The builder honours the base (`debian` only), the package list, the host name taken from `meta.name`, and the output format. Users, locale, services, kernel parameters, security settings and several other fields are not applied yet. The output architecture follows the machine that runs the builder (x86_64 in CI).
 - **The reference build still needs the source tree.** The app carries its own runtime, image, command-line tool and helper, but the reference build falls back to `builders/` in the repository.
 - **File groups on `/work`.** On macOS, a file created in the workspace comes back owned by the host user, with the group of the repository folder.
+- **`ping` in the workspace needs `sudo`.** The workspace image's `ping` lacks the capability to open a raw socket.
 - **What the record check cannot see.** `sysemble history verify` finds a line that was changed or removed when the lines after it were left alone. It cannot detect a record cut short, or one rewritten from some line to the end (which includes rewriting only the last line). Read-only requests are not recorded.
 - **`env diff` and identical timestamps.** A rewrite with the same size and modification time is still found through the change time. Only when that is unchanged too does the default comparison miss it; use `env diff --full` then.
 
@@ -111,21 +158,22 @@ To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](exa
 
 Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md); the architectural choices are in [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md).
 
-- **Proving ground.** Boot a system the agent built, check it, and keep the evidence.
-- **Scale and fault injection.**
+- **Interface and trust.** The full interface (live logs, jobs, browsing evidence), formal signing and notarization, approval points, credentials that never pass through the agent, and stronger protection of evidence.
+- **More targets.** The reference build moved into the workspace, arm64 targets that run beside the workspace instead of emulated inside it, Android, virtual hardware profiles, and a Linux host.
+- **Evaluation** on complex scenarios.
 
 ## Repository layout
 
 | Directory | Contents |
 | --- | --- |
 | `docs/` | Design decisions, plans, acceptance records (written in Chinese) |
-| `spec/` | JSON Schemas for build specs and workspace files |
+| `spec/` | JSON Schemas for build specs, workspace files and the API |
 | `examples/` | Runnable examples |
-| `crates/` | Rust workspace: command-line tool, core model, runtime |
+| `crates/` | Rust workspace: command-line tool, core model, runtime, guest tool |
 | `builders/` | Debian builder and installer assets |
 | `engine/` | Engine image, workspace image, guest scripts, macOS helper |
 | `apps/desktop/` | Desktop app |
-| `tools/` | Validation, boot and install checks, end-to-end suite |
+| `tools/` | Validation, boot and install checks, end-to-end suite and its fixtures |
 | `tests/` | Black-box acceptance suite |
 
 ## License

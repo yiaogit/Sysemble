@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
 <title id="t">Cómo encajan las piezas de Sysemble</title>
-<desc id="d">El comando sysemble del agente y tu aplicación de escritorio llegan al mismo entorno de ejecución, alojado dentro de la aplicación. El entorno arranca un proceso auxiliar por máquina virtual. El puesto de trabajo es una máquina virtual Linux donde el agente tiene root. Una máquina cerrada, en la que el agente no puede entrar, calcula hoy env diff; usarla para emitir veredictos sobre lo que construye el agente está previsto.</desc>
+<desc id="d">El comando sysemble del agente y tu aplicación de escritorio llegan al mismo entorno de ejecución, alojado dentro de la aplicación. El entorno arranca un proceso auxiliar por máquina virtual. El puesto de trabajo es una máquina virtual Linux donde el agente tiene root y arranca en máquinas de prueba lo que ha construido. Una máquina cerrada, en la que el agente no puede entrar, vuelve a ejecutar las mismas comprobaciones y guarda las evidencias.</desc>
 <defs><marker id="a0" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" fill="none" stroke="#5c6570" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
 <rect x="0.5" y="0.5" width="959" height="659" rx="16" fill="#f6f7f9" stroke="#e3e6ea"/>
 <rect x="40" y="40" width="400" height="84" rx="12" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
@@ -23,12 +23,14 @@
 <text x="206.5" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Tareas</text>
 <rect x="259" y="280" width="90" height="34" rx="17" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
 <text x="304.0" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Control</text>
-<rect x="361" y="280" width="219" height="34" rx="17" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
-<text x="470.5" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Registro de operaciones</text>
-<rect x="592" y="280" width="124" height="34" rx="17" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
-<text x="654.0" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Presupuesto</text>
-<rect x="728" y="280" width="98" height="34" rx="17" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
-<text x="777.0" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Limpieza</text>
+<rect x="361" y="280" width="98" height="34" rx="17" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="410.0" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Registro</text>
+<rect x="471" y="280" width="115" height="34" rx="17" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="528.5" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Evidencias</text>
+<rect x="598" y="280" width="124" height="34" rx="17" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="660.0" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Presupuesto</text>
+<rect x="734" y="280" width="98" height="34" rx="17" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
+<text x="783.0" y="302" font-size="15" fill="#1b1f24" text-anchor="middle">Limpieza</text>
 <path d="M240 336L240 414" fill="none" stroke="#5c6570" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
 <text x="256" y="370" font-size="14" fill="#5c6570">auxiliar <tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.88">sysemble-vm</tspan></text>
 <text x="256" y="388" font-size="14" fill="#8a93a0">un proceso por máquina</text>
@@ -41,19 +43,18 @@
 <circle cx="70" cy="529" r="3" fill="#2050c0"/>
 <text x="86" y="534" font-size="15" fill="#1b1f24">tu repositorio en <tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.8">/work</tspan></text>
 <circle cx="70" cy="555" r="3" fill="#2050c0"/>
-<text x="86" y="560" font-size="15" fill="#1b1f24">los comandos van por SSH</text>
+<text x="86" y="560" font-size="15" fill="#1b1f24">su disco se puede guardar y rebobinar</text>
 <circle cx="70" cy="581" r="3" fill="#2050c0"/>
-<text x="86" y="586" font-size="15" fill="#1b1f24">su disco se puede guardar y rebobinar</text>
+<text x="86" y="586" font-size="15" fill="#1b1f24">arranca lo construido en máquinas de prueba</text>
 <rect x="520" y="416" width="400" height="204" rx="12" fill="#ffffff" stroke="#d5dae1" stroke-width="1.25"/>
 <text x="544" y="452" font-size="18" fill="#1b1f24" font-weight="600">Máquina cerrada</text>
 <text x="544" y="476" font-size="15" fill="#5c6570">se crea para una tarea y luego se destruye</text>
 <circle cx="550" cy="503" r="3" fill="#2050c0"/>
 <text x="566" y="508" font-size="15" fill="#1b1f24">cerrada al agente</text>
 <circle cx="550" cy="529" r="3" fill="#2050c0"/>
-<text x="566" y="534" font-size="15" fill="#1b1f24">sin repositorio montado</text>
+<text x="566" y="534" font-size="15" fill="#1b1f24">el anfitrión copia las entradas</text>
 <circle cx="550" cy="555" r="3" fill="#2050c0"/>
-<text x="566" y="560" font-size="15" fill="#1b1f24">hoy calcula <tspan font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.8">env diff</tspan></text>
-<rect x="544" y="576" width="85" height="26" rx="13" fill="#f6f7f9" stroke="#8a93a0" stroke-width="1" stroke-dasharray="4 3"/>
-<text x="586.5" y="593.5" font-size="13.5" fill="#5c6570" font-weight="600" text-anchor="middle">Previsto</text>
-<text x="639" y="594" font-size="15" fill="#5c6570">veredictos sobre lo construido</text>
+<text x="566" y="560" font-size="15" fill="#1b1f24">repite las mismas comprobaciones</text>
+<circle cx="550" cy="581" r="3" fill="#2050c0"/>
+<text x="566" y="586" font-size="15" fill="#1b1f24">guarda las evidencias</text>
 </svg>

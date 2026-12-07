@@ -192,58 +192,55 @@ ARCH = {
         "title": "How Sysemble fits together",
         "desc": "The agent's sysemble command and your desktop app both reach one runtime hosted inside "
         "the app. The runtime starts one helper process per virtual machine. The workspace is a Linux "
-        "virtual machine where the agent has root. A closed machine that the agent cannot enter "
-        "computes env diff today; using it for verdicts on what the agent built is planned.",
+        "virtual machine where the agent has root and boots what it built as targets. A closed machine "
+        "that the agent cannot enter runs the same checks again and keeps the evidence.",
         "agent": ("AI agent", "calls the `sysemble` command"),
         "you": ("You", "desktop app and menu bar"),
         "socket": ("local socket", "same user only"),
         "inproc": "inside the app",
         "runtime": ("Runtime", "hosted inside the desktop app"),
-        "chips": ["Workspaces", "Jobs", "Control", "Operation record", "Budget", "Cleanup"],
+        "chips": ["Workspaces", "Jobs", "Control", "Operation record", "Evidence", "Budget", "Cleanup"],
         "helper": ("`sysemble-vm` helper", "one process per machine"),
         "ws": ("Workspace", "a Linux virtual machine"),
-        "ws_points": ["the agent has root", "your repository at `/work`", "commands run over SSH", "its disk can be saved and rewound"],
+        "ws_points": ["the agent has root", "your repository at `/work`", "its disk can be saved and rewound", "boots what the agent built as targets"],
         "closed": ("Closed machine", "created for one job, then destroyed"),
-        "closed_points": ["closed to the agent", "no repository mounted", "computes `env diff` today"],
-        "planned": ("Planned", "verdicts on what the agent built"),
+        "closed_points": ["closed to the agent", "inputs copied in by the host", "runs the same checks again", "keeps the evidence"],
     },
     "es": {
         "title": "Cómo encajan las piezas de Sysemble",
         "desc": "El comando sysemble del agente y tu aplicación de escritorio llegan al mismo entorno de "
         "ejecución, alojado dentro de la aplicación. El entorno arranca un proceso auxiliar por máquina "
-        "virtual. El puesto de trabajo es una máquina virtual Linux donde el agente tiene root. Una "
-        "máquina cerrada, en la que el agente no puede entrar, calcula hoy env diff; usarla para "
-        "emitir veredictos sobre lo que construye el agente está previsto.",
+        "virtual. El puesto de trabajo es una máquina virtual Linux donde el agente tiene root y arranca "
+        "en máquinas de prueba lo que ha construido. Una máquina cerrada, en la que el agente no puede entrar, "
+        "vuelve a ejecutar las mismas comprobaciones y guarda las evidencias.",
         "agent": ("Agente de IA", "usa el comando `sysemble`"),
         "you": ("Tú", "aplicación de escritorio y barra de menús"),
         "socket": ("socket local", "solo el mismo usuario"),
         "inproc": "dentro de la aplicación",
         "runtime": ("Entorno de ejecución", "alojado dentro de la aplicación de escritorio"),
-        "chips": ["Puestos", "Tareas", "Control", "Registro de operaciones", "Presupuesto", "Limpieza"],
+        "chips": ["Puestos", "Tareas", "Control", "Registro", "Evidencias", "Presupuesto", "Limpieza"],
         "helper": ("auxiliar `sysemble-vm`", "un proceso por máquina"),
         "ws": ("Puesto de trabajo", "una máquina virtual Linux"),
-        "ws_points": ["el agente tiene root", "tu repositorio en `/work`", "los comandos van por SSH", "su disco se puede guardar y rebobinar"],
+        "ws_points": ["el agente tiene root", "tu repositorio en `/work`", "su disco se puede guardar y rebobinar", "arranca lo construido en máquinas de prueba"],
         "closed": ("Máquina cerrada", "se crea para una tarea y luego se destruye"),
-        "closed_points": ["cerrada al agente", "sin repositorio montado", "hoy calcula `env diff`"],
-        "planned": ("Previsto", "veredictos sobre lo construido"),
+        "closed_points": ["cerrada al agente", "el anfitrión copia las entradas", "repite las mismas comprobaciones", "guarda las evidencias"],
     },
     "zh": {
         "title": "Sysemble 的各个部件",
         "desc": "agent 调用的 sysemble 命令和你用的桌面 App 连到同一个运行时，运行时装在 App 进程里。"
-        "运行时为每台虚拟机启动一个辅助进程。工位是一台 Linux 虚拟机，agent 在里面有 root 权限。"
-        "封闭检验机是一台 agent 进不去的机器，现在用来算 env diff；用它对 agent 造出的系统下判定还在计划中。",
+        "运行时为每台虚拟机启动一个辅助进程。工位是一台 Linux 虚拟机，agent 在里面有 root 权限，"
+        "并把它造出的系统作为被测机起来。封闭检验机是一台 agent 进不去的机器，在里面把同样的检验再做一遍，并留下证据。",
         "agent": ("AI agent", "调用 `sysemble` 命令"),
         "you": ("你", "桌面 App 与菜单栏"),
         "socket": ("本机套接字", "只接受同一用户"),
         "inproc": "在 App 进程内",
         "runtime": ("运行时", "装在桌面 App 的进程里"),
-        "chips": ["工位", "任务", "控制权", "操作记录", "预算", "回收"],
+        "chips": ["工位", "任务", "控制权", "操作记录", "证据", "预算", "回收"],
         "helper": ("辅助进程 `sysemble-vm`", "每台虚拟机一个"),
         "ws": ("工位", "一台 Linux 虚拟机"),
-        "ws_points": ["agent 有 root 权限", "你的仓库挂载在 `/work`", "命令经 SSH 执行", "磁盘可以存档和回退"],
+        "ws_points": ["agent 有 root 权限", "你的仓库挂载在 `/work`", "磁盘可以存档和回退", "把造出的系统作为被测机起来"],
         "closed": ("封闭检验机", "为一次任务创建，用完即销毁"),
-        "closed_points": ["agent 进不去", "不挂载仓库", "现在用来算 `env diff`"],
-        "planned": ("计划中", "对 agent 造出的系统下判定"),
+        "closed_points": ["agent 进不去", "宿主自己取输入、记摘要", "把同样的检验再做一遍", "留下证据"],
     },
 }
 
@@ -290,7 +287,7 @@ def architecture(theme: str, lang: str, check: bool) -> str:
         f.dot(70, y - 5)
         f.text(86, y, point, size=15, maxw=330)
 
-    # The closed machine exists and serves `env diff`; verdicts are planned.
+    # The closed machine: verdicts and their evidence.
     f.rect(520, 416, 400, 204)
     f.text(544, 452, s["closed"][0], size=18, weight=600, maxw=352)
     f.text(544, 476, s["closed"][1], size=15, fill="muted", maxw=352)
@@ -298,10 +295,6 @@ def architecture(theme: str, lang: str, check: bool) -> str:
         y = 508 + i * 26
         f.dot(550, y - 5)
         f.text(566, y, point, size=15, maxw=330)
-    tag_w = round(estimate(s["planned"][0], 13.5) + 22)
-    f.rect(544, 576, tag_w, 26, fill="panel", stroke="faint", rx=13, dash="4 3", sw=1)
-    f.text(544 + tag_w / 2, 593.5, s["planned"][0], size=13.5, weight=600, fill="muted", anchor="middle", maxw=tag_w - 14)
-    f.text(544 + tag_w + 10, 594, s["planned"][1], size=15, fill="muted", maxw=342 - tag_w)
 
     return f.render()
 
