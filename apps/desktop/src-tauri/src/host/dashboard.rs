@@ -487,7 +487,8 @@ mod tests {
             "kind": "milestone", "stage": "built", "label": "after the build",
             "created_at": "2026-12-05T10:00:00.000Z",
             "repo_commit": "0123456789abcdef0123456789abcdef01234567", "repo_dirty": true,
-            "evidence": [{"id": "e3", "verdict": "fail"}], "current_of": [workspace]
+            "evidence": [{"id": "e3", "verdict": "fail"}], "current_of": [workspace],
+            "review": null
         })
     }
 

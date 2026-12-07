@@ -349,3 +349,157 @@ test("on any forest: every drawn line leads to a real ancestor, and nothing is d
     }
   }
 });
+
+/* ------------------------------------------------ M4: what waits for you */
+
+const { pendingItems, pendingKey, afterDecision, ruleTags } = require("../ui/logic.js");
+
+const pending = {
+  approvals: [
+    { job: "j2", gate: "waiver", env: "dev", summary: "waive a deviation", requested_at: "2026-12-07T10:05:00.000Z", expires_at: "2026-12-08T10:05:00.000Z" },
+    { job: "j1", gate: "network", env: "web", summary: "start web with its network on", requested_at: "2026-12-07T10:00:00.000Z", expires_at: "2026-12-07T11:00:00.000Z" },
+  ],
+  reviews: [{ review: "r1", env: "dev", node: "c3", agent_note: "boots now", requested_at: "2026-12-07T09:00:00.000Z" }],
+};
+const now = Date.parse("2026-12-07T10:30:00.000Z");
+
+test("approvals come first, oldest first, then requests to confirm", () => {
+  const items = pendingItems(pending, now);
+  assert.deepEqual(items.map((item) => item.id), ["approval:j1", "approval:j2", "review:r1"]);
+  assert.equal(items[0].waitedMs, 30 * MINUTE);
+  assert.equal(items[0].leftMs, 30 * MINUTE);
+  // Only a waiver or a release asks the device owner.
+  assert.deepEqual(items.map((item) => Boolean(item.needsOwner)), [false, true, false]);
+  assert.equal(items[2].agentNote, "boots now");
+  assert.deepEqual(pendingItems(null, now), []);
+});
+
+test("every decision can be made with the keyboard alone", () => {
+  const items = pendingItems(pending, now);
+  let state = { selected: 0, noting: false };
+  const press = (key) => {
+    const answer = pendingKey(items, state, key);
+    state = answer.state;
+    return answer.act;
+  };
+  assert.deepEqual(press("a"), { do: "approve", item: items[0] });
+  // Deny: a note first, Enter sends, Escape takes it back.
+  assert.equal(press("d"), null);
+  assert.equal(state.noting, true);
+  assert.equal(press("x"), null);
+  assert.deepEqual(press("Enter"), { do: "deny", item: items[0] });
+  assert.equal(state.noting, false);
+  press("d");
+  assert.equal(press("Escape"), null);
+  assert.equal(state.noting, false);
+  // Down to the request to confirm; approve does nothing there.
+  press("ArrowDown");
+  press("ArrowDown");
+  press("ArrowDown");
+  assert.equal(state.selected, 2);
+  assert.equal(press("a"), null);
+  assert.deepEqual(press("Enter"), { do: "open", item: items[2] });
+  assert.deepEqual(press("c"), { do: "confirm", item: items[2] });
+  press("r");
+  assert.deepEqual(press("Enter"), { do: "reject", item: items[2] });
+  // Nothing to choose from: no action, whatever the key.
+  assert.equal(pendingKey([], { selected: 3 }, "a").act, null);
+});
+
+test("after a decision the next entry is selected", () => {
+  const items = pendingItems(pending, now);
+  const after = afterDecision(items, "approval:j2", 1);
+  assert.deepEqual(after.items.map((item) => item.id), ["approval:j1", "review:r1"]);
+  assert.equal(after.selected, 1);
+  assert.equal(afterDecision(after.items, "review:r1", 1).selected, 0);
+  assert.equal(afterDecision([items[0]], "approval:j1", 0).selected, 0);
+});
+
+test("the comparison page shows what hit, quoted text marked, never a verdict", () => {
+  const pack = {
+    rules: [
+      { rule: "fewer-asserts", hit: true, hits: [{ detail: "1 assert, 2 before", about: { text: "checks/boot.yaml", from: "check_file" } }], not_compared: [] },
+      { rule: "dirty-repo", hit: false, hits: [], not_compared: [{ detail: "not known", about: null }] },
+    ],
+    statement: "命中了 1 条规则：fewer-asserts",
+  };
+  const shown = ruleTags(pack);
+  assert.equal(shown.none, null);
+  assert.deepEqual(shown.tags, [
+    { kind: "rule", rule: "fewer-asserts", detail: "1 assert, 2 before", quoted: { text: "checks/boot.yaml", from: "check_file" } },
+  ]);
+  const quiet = ruleTags({ rules: [], statement: "这些规则都没有命中，不代表没有问题" });
+  assert.deepEqual(quiet.tags, []);
+  assert.equal(quiet.none, "这些规则都没有命中，不代表没有问题");
+});
+
+const { boundaryLines, lastLines } = require("../ui/logic.js");
+
+test("the boundary block says what crosses it, and unknown stays unknown", () => {
+  const lines = boundaryLines(
+    { channels: { repo: "rw", network: "off", credentials: "none" }, repo: { access: "ro" } },
+    [],
+    [{ name: "main", state: "running" }, { name: "web", state: "stopped" }],
+  );
+  assert.deepEqual(
+    lines.map((line) => [line.key, line.value]),
+    [["repo", "ro"], ["network", "off"], ["credentials", "none"], ["targets", "some"]],
+  );
+  assert.equal(lines[3].count, 1);
+  const unknown = boundaryLines(null, null, null);
+  assert.deepEqual(unknown.map((line) => line.value), ["unknown", "unknown", "unknown", "unknown"]);
+  assert.deepEqual(boundaryLines({}, ["deploy-key"], [])[2], { key: "credentials", value: "some", names: ["deploy-key"] });
+});
+
+test("the live block keeps the last lines", () => {
+  assert.equal(lastLines("a\nb\nc\n", 2), "b\nc");
+  assert.equal(lastLines("", 5), "");
+  assert.equal(lastLines("only", 5), "only");
+});
+
+const { evidencePicks } = require("../ui/logic.js");
+
+test("the evidence page shows the last frame and the last serial log", () => {
+  const picks = evidencePicks([
+    { path: "manifest.json" },
+    { path: "frames/2.png" },
+    { path: "frames/10.png" },
+    { path: "serial/boot-1" },
+    { path: "serial/boot-2" },
+    { path: "check.yaml" },
+  ]);
+  assert.deepEqual(picks, { frame: "frames/10.png", serial: "serial/boot-2" });
+  const repeated = evidencePicks([{ path: "frames/run-1/3.png" }, { path: "frames/run-2/1.png" }, { path: "serial/run-2/boot-1" }]);
+  assert.equal(repeated.frame, "frames/run-2/1.png");
+  assert.equal(repeated.serial, "serial/run-2/boot-1");
+  assert.deepEqual(evidencePicks([]), { frame: null, serial: null });
+});
+
+const { nodeReview } = require("../ui/logic.js");
+
+test("the frontier keeps the end of each line and its nearest milestone", () => {
+  const nodes = chain("dev", 9);
+  nodes[2].kind = "milestone"; // dev:c3
+  nodes[5].kind = "milestone"; // dev:c6
+  // A branch from dev:c4.
+  nodes.push(node("dev:c10", "dev:c4", 10));
+  const layout = treeRows({ nodes }, { frontier: true });
+  // dev:c9 (end) and dev:c6 (its milestone); dev:c10 (end) and dev:c3 (its
+  // milestone); dev:c4 (where they part). Nothing else.
+  assert.deepEqual(
+    layout.rows.filter((row) => row.type === "node").map((row) => row.node.id).sort(),
+    ["dev:c10", "dev:c3", "dev:c4", "dev:c6", "dev:c9"],
+  );
+  assert.equal(layout.drawn, 5);
+  // The gaps say how much was folded.
+  const folded = layout.rows.filter((row) => row.type === "gap").reduce((sum, row) => sum + row.skipped, 0);
+  assert.equal(folded, layout.total - layout.drawn);
+  // A node with a mark stays, and the mark reads apart from the verdict.
+  nodes[1].review = { review: "r1", state: "confirmed", note: null, decided_at: "x" };
+  const marked = treeRows({ nodes }, { frontier: true });
+  assert.ok(marked.rows.some((row) => row.type === "node" && row.node.id === "dev:c2"));
+  assert.equal(nodeReview(nodes[1]), "confirmed");
+  assert.equal(nodeReview(nodes[0]), null);
+  // `all` wins over `frontier`.
+  assert.equal(treeRows({ nodes }, { frontier: true, all: true }).drawn, nodes.length);
+});

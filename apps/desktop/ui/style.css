@@ -1429,3 +1429,155 @@ select {
     margin-left: 0;
   }
 }
+
+/* ------------------------------------------------------------------ M4 */
+/* Decisions (design 0020 §2). The selected row is the one the keys act on. */
+.decision.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.note-input {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.4));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+/* Comparison (design 0020 §3). Rule findings are outlined and neutral, so
+   they never read as verdicts, which are filled in a semantic colour. */
+.rules {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+}
+.rule-tag {
+  border: 1px dashed currentColor;
+  border-radius: 6px;
+  padding: 6px 10px;
+  opacity: 0.9;
+}
+.rule-word {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.rule-none {
+  padding: 6px 0;
+}
+.quoted {
+  margin-left: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.quoted::before {
+  content: "“";
+}
+.quoted::after {
+  content: "”";
+}
+.agent-note {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 3px solid currentColor;
+  opacity: 0.85;
+}
+.sides {
+  gap: 12px;
+  align-items: stretch;
+}
+.sides .side {
+  flex: 1 1 0;
+}
+.verdict {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.verdict.pass {
+  background: var(--ok);
+  color: var(--surface);
+}
+.verdict.fail {
+  background: var(--err);
+  color: var(--surface);
+}
+.verdict.inconclusive {
+  background: var(--warn);
+  color: var(--surface);
+}
+.decide-bar {
+  position: sticky;
+  bottom: 0;
+  gap: 8px;
+  justify-content: flex-end;
+  padding: 12px 0;
+  background: var(--bg, inherit);
+}
+.decide-bar .note-input {
+  flex: 1 1 auto;
+}
+.live-output {
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.evidence-row {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 10px 16px;
+}
+.evidence-row:hover,
+.evidence-row:focus-visible {
+  background: var(--hover);
+}
+.evidence-frame {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  image-rendering: pixelated;
+}
+.review-mark {
+  margin-left: 6px;
+  font-size: 12px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0 6px;
+  opacity: 0.85;
+}
+.review-mark.rejected {
+  border-style: dashed;
+}
+.status-band {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.band-cell {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 8px 12px;
+  background: var(--surface);
+  min-width: 140px;
+}

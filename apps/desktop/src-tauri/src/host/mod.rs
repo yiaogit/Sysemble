@@ -7,6 +7,8 @@
 pub mod activation;
 pub mod components;
 pub mod dashboard;
+pub mod decisions;
+pub mod evidence;
 pub mod options;
 pub mod provision;
 pub mod quit;
@@ -138,6 +140,8 @@ pub struct DesktopApp {
     /// of returning while helpers are still stopping.
     shutdown_lock: Mutex<()>,
     shutdown_done: AtomicBool,
+    /// The system's device-owner check (M4 contract Q3 item 3).
+    owner: Arc<dyn self::decisions::OwnerCheck>,
 }
 
 impl DesktopApp {
@@ -212,6 +216,7 @@ impl DesktopApp {
             quit: Mutex::new(QuitMachine::default()),
             shutdown_lock: Mutex::new(()),
             shutdown_done: AtomicBool::new(false),
+            owner: Arc::new(self::decisions::NoOwnerCheck),
         };
         if let Some(supervisor) = app.runtime.runtime().supervisor() {
             setup.start_image_install(supervisor, options.provision.clone());
@@ -425,6 +430,69 @@ impl DesktopApp {
         self.action("env.down", json!({ "env": env }))
     }
 
+    /// What waits for the user (design 0020 §2).
+    pub fn pending(&self) -> self::decisions::PendingView {
+        self::decisions::build_pending(self)
+    }
+
+    /// The user approves or denies a held request.
+    pub fn decide_approval(
+        &self,
+        job: &str,
+        approve: bool,
+        note: Option<String>,
+    ) -> self::decisions::Decided {
+        let decided =
+            self::decisions::decide_approval(self, self.owner.as_ref(), job, approve, note);
+        self.trace(&format!(
+            "approval.decide {job} -> {}",
+            decided_word(&decided)
+        ));
+        decided
+    }
+
+    /// The user confirms or rejects a node.
+    pub fn decide_review(
+        &self,
+        review: &str,
+        confirm: bool,
+        note: Option<String>,
+    ) -> self::decisions::Decided {
+        let decided = self::decisions::decide_review(self, review, confirm, note);
+        self.trace(&format!(
+            "review.decide {review} -> {}",
+            decided_word(&decided)
+        ));
+        decided
+    }
+
+    /// The approval rules, saved by the user.
+    pub fn set_gates(&self, gates: Value, approval_timeout_s: u64) -> self::decisions::Decided {
+        let decided =
+            self::decisions::set_gates(self, self.owner.as_ref(), gates, approval_timeout_s);
+        self.trace(&format!("gate.set -> {}", decided_word(&decided)));
+        decided
+    }
+
+    /// One file of a piece of evidence, for the Evidence page.
+    pub fn evidence_file(&self, id: &str, path: &str) -> ActionResult {
+        match self::evidence::evidence_file(self, id, path) {
+            Ok(view) => ActionResult::ok(serde_json::to_value(view).unwrap_or(Value::Null)),
+            Err(error) => ActionResult::err(error),
+        }
+    }
+
+    /// A read-only call for a page (the review pack, the rules, evidence).
+    pub fn read(&self, method: &str, params: Value) -> ActionResult {
+        if !self::decisions::readable(method) {
+            return ActionResult::err(UiError::internal(
+                "read",
+                format!("`{method}` is not a read-only method"),
+            ));
+        }
+        self.action(method, params)
+    }
+
     pub fn cancel_job(&self, job: &str) -> ActionResult {
         self.action("job.cancel", json!({ "job": job }))
     }
@@ -598,6 +666,14 @@ impl DesktopApp {
             },
             Err(error) => (Vec::new(), Some(UiError::from_api("job.list", error))),
         }
+    }
+}
+
+fn decided_word(decided: &self::decisions::Decided) -> String {
+    match decided {
+        self::decisions::Decided::Done { .. } => "ok".to_string(),
+        self::decisions::Decided::Refused { error } => error.code.clone(),
+        self::decisions::Decided::NotSent { owner } => format!("not sent ({owner:?})"),
     }
 }
 

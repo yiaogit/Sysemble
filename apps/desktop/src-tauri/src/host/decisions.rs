@@ -1,0 +1,445 @@
+//! The user's decisions and what the window shows for them (M4 contract
+//! Q3, Q4, Q5; design 0020 §1, §2).
+//!
+//! Reading goes through the in-process entry as the user, like the rest of
+//! the dashboard. Every decision goes through one function here, and the
+//! four kinds the contract names (approving a waiver or a release,
+//! loosening the rules, adding a credential) ask the device owner first:
+//! when the owner check does not pass, nothing is sent to the runtime.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use sysemble_api::{ApprovalInfo, ApprovalListResult, ReviewInfo, ReviewListResult};
+
+use super::dashboard::{InProcessCaller, UiError};
+
+/// What the system's device-owner check answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnerAnswer {
+    Passed,
+    Failed,
+    Cancelled,
+    /// The check cannot be made on this machine.
+    Unavailable,
+}
+
+/// The system's device-owner check (Touch ID or the login password, asked
+/// by the system itself). One question, one answer.
+pub trait OwnerCheck: Send + Sync {
+    fn check(&self, reason: &str) -> OwnerAnswer;
+}
+
+/// Until the system check is wired in (S23), no decision that needs it can
+/// be made: safer than letting it through unchecked.
+pub struct NoOwnerCheck;
+
+impl OwnerCheck for NoOwnerCheck {
+    fn check(&self, _reason: &str) -> OwnerAnswer {
+        OwnerAnswer::Unavailable
+    }
+}
+
+/// What the Pending view shows (design 0020 §2): requests that hold an
+/// agent first, then requests to confirm a node. Each part says when it
+/// could not be read instead of hiding the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PendingView {
+    pub approvals: Vec<ApprovalInfo>,
+    pub reviews: Vec<ReviewInfo>,
+    pub errors: Vec<UiError>,
+}
+
+impl PendingView {
+    /// What the menu bar icon counts.
+    pub fn count(&self) -> usize {
+        self.approvals.len() + self.reviews.len()
+    }
+}
+
+pub fn build_pending(caller: &dyn InProcessCaller) -> PendingView {
+    let mut errors = Vec::new();
+    let approvals = match caller.call_in_process("approval.list", json!({"state": "waiting"})) {
+        Ok(value) => serde_json::from_value::<ApprovalListResult>(value)
+            .map(|list| {
+                // Oldest first: the one that has waited longest, and expires
+                // first, is on top.
+                let mut approvals = list.approvals;
+                approvals.sort_by(|a, b| a.requested_at.cmp(&b.requested_at));
+                approvals
+            })
+            .unwrap_or_else(|error| {
+                errors.push(UiError::internal("approval.list", error.to_string()));
+                Vec::new()
+            }),
+        Err(error) => {
+            errors.push(UiError::from_api("approval.list", error));
+            Vec::new()
+        }
+    };
+    let reviews = match caller.call_in_process("review.list", json!({"state": "waiting"})) {
+        Ok(value) => serde_json::from_value::<ReviewListResult>(value)
+            .map(|list| {
+                let mut reviews = list.reviews;
+                reviews.sort_by(|a, b| a.requested_at.cmp(&b.requested_at));
+                reviews
+            })
+            .unwrap_or_else(|error| {
+                errors.push(UiError::internal("review.list", error.to_string()));
+                Vec::new()
+            }),
+        Err(error) => {
+            errors.push(UiError::from_api("review.list", error));
+            Vec::new()
+        }
+    };
+    PendingView {
+        approvals,
+        reviews,
+        errors,
+    }
+}
+
+/// Whether a page may read through this method: only a read-only one, so
+/// that a page can never make a decision or a change through the reading
+/// path.
+pub fn readable(method: &str) -> bool {
+    sysemble_api::find(method).is_some_and(|spec| spec.read_only && !spec.requires_user)
+}
+
+/// How a decision ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "outcome")]
+pub enum Decided {
+    /// Sent, and the runtime answered.
+    Done { answer: Value },
+    /// The runtime refused it.
+    Refused { error: UiError },
+    /// The device owner was asked and it did not pass: nothing was sent.
+    NotSent { owner: OwnerAnswer },
+}
+
+fn send(caller: &dyn InProcessCaller, method: &str, params: Value) -> Decided {
+    match caller.call_in_process(method, params) {
+        Ok(answer) => Decided::Done { answer },
+        Err(error) => Decided::Refused {
+            error: UiError::from_api(method, error),
+        },
+    }
+}
+
+/// Ask the owner when `needed`; `Some` is the decision not to send.
+fn owner_first(owner: &dyn OwnerCheck, needed: bool, reason: &str) -> Option<Decided> {
+    if !needed {
+        return None;
+    }
+    match owner.check(reason) {
+        OwnerAnswer::Passed => None,
+        other => Some(Decided::NotSent { owner: other }),
+    }
+}
+
+fn gate_of(caller: &dyn InProcessCaller, job: &str) -> Option<String> {
+    let listed = caller
+        .call_in_process("approval.list", json!({"state": "waiting", "limit": 500}))
+        .ok()?;
+    let list: ApprovalListResult = serde_json::from_value(listed).ok()?;
+    list.approvals
+        .into_iter()
+        .find(|approval| approval.job == job)
+        .map(|approval| approval.gate.as_str().to_string())
+}
+
+/// `approval.decide` (Q4). Approving a waiver or a release asks the device
+/// owner first (Q3 item 3); denying never does.
+pub fn decide_approval(
+    caller: &dyn InProcessCaller,
+    owner: &dyn OwnerCheck,
+    job: &str,
+    approve: bool,
+    note: Option<String>,
+) -> Decided {
+    let gate = gate_of(caller, job);
+    let needed = approve && matches!(gate.as_deref(), Some("waiver") | Some("release"));
+    let reason = match gate.as_deref() {
+        Some("waiver") => "approve a waiver of a baseline deviation",
+        Some("release") => "approve signing a release",
+        _ => "approve a request",
+    };
+    if let Some(stopped) = owner_first(owner, needed, reason) {
+        return stopped;
+    }
+    let mut params = json!({
+        "job": job,
+        "decision": if approve { "approve" } else { "deny" },
+    });
+    if let Some(note) = note.filter(|note| !note.trim().is_empty()) {
+        params["note"] = json!(note);
+    }
+    if needed {
+        params["auth"] = json!("device_owner");
+    }
+    send(caller, "approval.decide", params)
+}
+
+/// `review.decide` (Q5): never asks the device owner.
+pub fn decide_review(
+    caller: &dyn InProcessCaller,
+    review: &str,
+    confirm: bool,
+    note: Option<String>,
+) -> Decided {
+    let mut params = json!({
+        "review": review,
+        "decision": if confirm { "confirm" } else { "reject" },
+    });
+    if let Some(note) = note.filter(|note| !note.trim().is_empty()) {
+        params["note"] = json!(note);
+    }
+    send(caller, "review.decide", params)
+}
+
+/// `gate.set` (Q4 item 2): turning a gate off, or giving requests longer to
+/// wait for approval, is loosening the rules and asks the device owner
+/// first, as the runtime counts it. `gates` is `{rm, network, credential}`.
+pub fn set_gates(
+    caller: &dyn InProcessCaller,
+    owner: &dyn OwnerCheck,
+    gates: Value,
+    approval_timeout_s: u64,
+) -> Decided {
+    let now = match caller.call_in_process("gate.get", json!({})) {
+        Ok(now) => now,
+        Err(error) => {
+            return Decided::Refused {
+                error: UiError::from_api("gate.get", error),
+            }
+        }
+    };
+    let longer = now["approval_timeout_s"]
+        .as_u64()
+        .is_none_or(|current| approval_timeout_s > current);
+    let loosened = longer
+        || ["rm", "network", "credential"].iter().any(|gate| {
+            now["gates"][gate].as_bool() == Some(true) && gates[gate].as_bool() == Some(false)
+        });
+    if let Some(stopped) = owner_first(owner, loosened, "turn an approval gate off") {
+        return stopped;
+    }
+    let mut params = json!({"gates": gates, "approval_timeout_s": approval_timeout_s});
+    if loosened {
+        params["auth"] = json!("device_owner");
+    }
+    send(caller, "gate.set", params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use sysemble_api::ApiError;
+
+    struct Recorder {
+        calls: Mutex<Vec<(String, Value)>>,
+        gate: &'static str,
+        gates_now: Value,
+    }
+
+    impl Recorder {
+        fn new(gate: &'static str) -> Self {
+            Recorder {
+                calls: Mutex::new(Vec::new()),
+                gate,
+                gates_now: json!({"gates": {"rm": true, "network": false, "credential": true}, "approval_timeout_s": 86400}),
+            }
+        }
+
+        fn sent(&self, method: &str) -> Vec<Value> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(name, _)| name == method)
+                .map(|(_, params)| params.clone())
+                .collect()
+        }
+    }
+
+    impl InProcessCaller for Recorder {
+        fn call_in_process(&self, method: &str, params: Value) -> Result<Value, ApiError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((method.to_string(), params.clone()));
+            Ok(match method {
+                "approval.list" => json!({"approvals": [{
+                    "job": "jwaiting0001", "gate": self.gate, "method": "x", "env": "dev",
+                    "summary": "s", "requested_at": "2026-12-07T10:00:00.000Z",
+                    "expires_at": "2026-12-08T10:00:00.000Z", "state": "waiting",
+                    "decided_at": null, "note": null, "auth": null
+                }]}),
+                "review.list" => json!({"reviews": []}),
+                "gate.get" => self.gates_now.clone(),
+                _ => json!({"ok": true}),
+            })
+        }
+    }
+
+    struct Answer(OwnerAnswer, Mutex<usize>);
+
+    impl OwnerCheck for Answer {
+        fn check(&self, _reason: &str) -> OwnerAnswer {
+            *self.1.lock().unwrap() += 1;
+            self.0
+        }
+    }
+
+    fn answer(owner: OwnerAnswer) -> Answer {
+        Answer(owner, Mutex::new(0))
+    }
+
+    #[test]
+    fn approving_a_waiver_asks_the_owner_and_nothing_is_sent_unless_it_passes() {
+        for owner in [
+            OwnerAnswer::Failed,
+            OwnerAnswer::Cancelled,
+            OwnerAnswer::Unavailable,
+        ] {
+            let caller = Recorder::new("waiver");
+            let check = answer(owner);
+            let decided = decide_approval(&caller, &check, "jwaiting0001", true, None);
+            assert_eq!(decided, Decided::NotSent { owner });
+            assert!(caller.sent("approval.decide").is_empty(), "{owner:?}");
+            assert_eq!(*check.1.lock().unwrap(), 1);
+        }
+        let caller = Recorder::new("waiver");
+        let decided = decide_approval(
+            &caller,
+            &answer(OwnerAnswer::Passed),
+            "jwaiting0001",
+            true,
+            Some("fine".into()),
+        );
+        assert!(matches!(decided, Decided::Done { .. }));
+        assert_eq!(
+            caller.sent("approval.decide"),
+            [
+                json!({"job": "jwaiting0001", "decision": "approve", "note": "fine", "auth": "device_owner"})
+            ]
+        );
+    }
+
+    #[test]
+    fn other_approvals_and_every_denial_go_without_the_owner() {
+        let caller = Recorder::new("network");
+        let check = answer(OwnerAnswer::Failed);
+        decide_approval(&caller, &check, "jwaiting0001", true, Some("  ".into()));
+        assert_eq!(
+            caller.sent("approval.decide"),
+            [json!({"job": "jwaiting0001", "decision": "approve"})]
+        );
+        let caller = Recorder::new("waiver");
+        decide_approval(&caller, &check, "jwaiting0001", false, Some("no".into()));
+        assert_eq!(
+            caller.sent("approval.decide"),
+            [json!({"job": "jwaiting0001", "decision": "deny", "note": "no"})]
+        );
+        assert_eq!(*check.1.lock().unwrap(), 0);
+        let caller = Recorder::new("rm");
+        decide_review(&caller, "r1", false, Some("blank screen".into()));
+        assert_eq!(
+            caller.sent("review.decide"),
+            [json!({"review": "r1", "decision": "reject", "note": "blank screen"})]
+        );
+    }
+
+    #[test]
+    fn turning_a_gate_off_asks_the_owner_and_turning_one_on_does_not() {
+        let check = answer(OwnerAnswer::Cancelled);
+        let caller = Recorder::new("rm");
+        let decided = set_gates(
+            &caller,
+            &check,
+            json!({"rm": false, "network": false, "credential": true}),
+            86400,
+        );
+        assert_eq!(
+            decided,
+            Decided::NotSent {
+                owner: OwnerAnswer::Cancelled
+            }
+        );
+        assert!(caller.sent("gate.set").is_empty());
+        let caller = Recorder::new("rm");
+        set_gates(
+            &caller,
+            &check,
+            json!({"rm": true, "network": true, "credential": true}),
+            3600,
+        );
+        assert_eq!(
+            caller.sent("gate.set"),
+            [
+                json!({"gates": {"rm": true, "network": true, "credential": true}, "approval_timeout_s": 3600})
+            ]
+        );
+        assert_eq!(*check.1.lock().unwrap(), 1);
+        // A longer wait for approval is loosening too; a shorter one is not.
+        let longer = answer(OwnerAnswer::Failed);
+        let caller = Recorder::new("rm");
+        let same = json!({"rm": true, "network": false, "credential": true});
+        assert_eq!(
+            set_gates(&caller, &longer, same.clone(), 604800),
+            Decided::NotSent {
+                owner: OwnerAnswer::Failed
+            }
+        );
+        assert!(caller.sent("gate.set").is_empty());
+        let passed = answer(OwnerAnswer::Passed);
+        let caller = Recorder::new("rm");
+        set_gates(&caller, &passed, same.clone(), 604800);
+        assert_eq!(caller.sent("gate.set")[0]["auth"], "device_owner");
+        let caller = Recorder::new("rm");
+        set_gates(&caller, &longer, same, 3600);
+        assert_eq!(caller.sent("gate.set").len(), 1);
+        assert!(caller.sent("gate.set")[0].get("auth").is_none());
+    }
+
+    #[test]
+    fn a_page_reads_only_through_read_only_methods() {
+        for method in [
+            "review.pack",
+            "gate.get",
+            "evidence.get",
+            "job.logs",
+            "history.verify",
+        ] {
+            assert!(readable(method), "{method}");
+        }
+        for method in [
+            "approval.decide",
+            "review.decide",
+            "gate.set",
+            "env.rm",
+            "review.diff",
+            "baseline.waive",
+            "no.such",
+        ] {
+            assert!(!readable(method), "{method}");
+        }
+        for spec in sysemble_api::METHODS {
+            if readable(spec.name) {
+                assert!(spec.read_only && !spec.requires_user, "{}", spec.name);
+            }
+        }
+    }
+
+    #[test]
+    fn the_pending_view_puts_the_oldest_first_and_counts_both_kinds() {
+        let caller = Recorder::new("network");
+        let view = build_pending(&caller);
+        assert_eq!(view.approvals.len(), 1);
+        assert_eq!(view.count(), 1);
+        assert!(view.errors.is_empty());
+    }
+}

@@ -159,6 +159,12 @@ pub fn run(host: DesktopApp) {
             tree_snapshot,
             station_action,
             job_cancel,
+            pending_snapshot,
+            approval_decide,
+            review_decide,
+            gates_save,
+            read_method,
+            evidence_file,
             set_language,
             request_quit,
             cancel_quit,
@@ -829,6 +835,80 @@ async fn station_action(
     tauri::async_runtime::spawn_blocking(move || state.host.station_action(&env, &action))
         .await
         .map_err(|error| format!("station action task failed: {error}"))
+}
+
+#[tauri::command]
+async fn pending_snapshot(
+    state: tauri::State<'_, Arc<ShellState>>,
+) -> Result<crate::host::decisions::PendingView, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.pending())
+        .await
+        .map_err(|error| format!("pending task failed: {error}"))
+}
+
+#[tauri::command]
+async fn approval_decide(
+    state: tauri::State<'_, Arc<ShellState>>,
+    job: String,
+    approve: bool,
+    note: Option<String>,
+) -> Result<crate::host::decisions::Decided, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.decide_approval(&job, approve, note))
+        .await
+        .map_err(|error| format!("decision task failed: {error}"))
+}
+
+#[tauri::command]
+async fn review_decide(
+    state: tauri::State<'_, Arc<ShellState>>,
+    review: String,
+    confirm: bool,
+    note: Option<String>,
+) -> Result<crate::host::decisions::Decided, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.decide_review(&review, confirm, note))
+        .await
+        .map_err(|error| format!("decision task failed: {error}"))
+}
+
+#[tauri::command]
+async fn gates_save(
+    state: tauri::State<'_, Arc<ShellState>>,
+    gates: serde_json::Value,
+    approval_timeout_s: u64,
+) -> Result<crate::host::decisions::Decided, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.set_gates(gates, approval_timeout_s))
+        .await
+        .map_err(|error| format!("rules task failed: {error}"))
+}
+
+/// One file of a piece of evidence (a frame, a serial log), for the page.
+#[tauri::command]
+async fn evidence_file(
+    state: tauri::State<'_, Arc<ShellState>>,
+    id: String,
+    path: String,
+) -> Result<crate::host::ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.evidence_file(&id, &path))
+        .await
+        .map_err(|error| format!("evidence task failed: {error}"))
+}
+
+/// A read-only method for a page; anything else is refused by the host.
+#[tauri::command]
+async fn read_method(
+    state: tauri::State<'_, Arc<ShellState>>,
+    method: String,
+    params: serde_json::Value,
+) -> Result<crate::host::ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.read(&method, params))
+        .await
+        .map_err(|error| format!("read task failed: {error}"))
 }
 
 #[tauri::command]

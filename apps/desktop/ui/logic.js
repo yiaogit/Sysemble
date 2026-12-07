@@ -71,9 +71,15 @@
   // does what lies beyond the oldest kept one of a line; the shape of the
   // tree stays true while its length stays readable.
   // `all: true` keeps everything.
+  //
+  // `frontier: true` (M4 contract Q9 item 3) keeps only the end of every
+  // line and the nearest milestone above it, instead of the newest `depth`;
+  // still also the checkpoints workspaces are on, where lines part, and the
+  // ones the user was asked about or decided on.
   function treeRows(tree, options) {
     const depth = Math.max(1, (options && options.depth) || TREE_DEPTH);
     const all = Boolean(options && options.all);
+    const frontier = Boolean(options && options.frontier) && !all;
     const nodes = nodesOf(tree);
     const byId = new Map();
     for (const node of nodes) if (!byId.has(node.id)) byId.set(node.id, node);
@@ -90,7 +96,18 @@
     for (const node of ordered) {
       const count = children.get(node.id) || 0;
       if (all || count >= 2 || (Array.isArray(node.current_of) && node.current_of.length > 0)) kept.add(node.id);
-      if (count === 0) {
+      if (frontier && node.review) kept.add(node.id);
+      if (count === 0 && frontier) {
+        kept.add(node.id);
+        let at = parentOf(node);
+        for (let step = 0; at && step <= ordered.length; step += 1) {
+          if (at.kind === "milestone") {
+            kept.add(at.id);
+            break;
+          }
+          at = parentOf(at);
+        }
+      } else if (count === 0) {
         let at = node;
         for (let step = 0; at && step < depth; step += 1) {
           kept.add(at.id);
@@ -146,6 +163,13 @@
   }
 
   // The verdict shown on a checkpoint: that of the latest evidence naming it.
+  // The confirmation mark on a checkpoint (Q5 item 3), apart from its
+  // verdict: `confirmed`, `rejected`, `waiting`, or null.
+  function nodeReview(node) {
+    const review = node && node.review;
+    return review && typeof review.state === "string" ? review.state : null;
+  }
+
   function nodeVerdict(node) {
     const evidence = node && Array.isArray(node.evidence) ? node.evidence : [];
     return evidence.length > 0 ? evidence[evidence.length - 1].verdict || null : null;
@@ -169,7 +193,192 @@
       .map((entry) => entry.tree);
   }
 
-  const api = { redrawKey, newestFirst, treeRows, nodeVerdict, treeOrder, TREE_DEPTH };
+  /* ------------------------------------------------ M4: what waits for you */
+
+  // Gates whose approval the device owner must confirm first (M4 contract
+  // Q3 item 3). Denying never needs it.
+  const OWNER_GATES = new Set(["waiver", "release"]);
+
+  const ms = (text) => {
+    const value = Date.parse(text || "");
+    return Number.isFinite(value) ? value : null;
+  };
+
+  // The Pending view's own entries (design 0020 §2): requests that hold an
+  // agent first, oldest first; then requests to confirm a node, oldest
+  // first. Each says how long it has waited and, for approvals, how long it
+  // has left.
+  function pendingItems(pending, nowMs) {
+    const approvals = Array.isArray(pending && pending.approvals) ? pending.approvals : [];
+    const reviews = Array.isArray(pending && pending.reviews) ? pending.reviews : [];
+    const byAge = (a, b) => String(a.requested_at || "").localeCompare(String(b.requested_at || ""));
+    const waited = (at) => (ms(at) === null ? null : Math.max(0, nowMs - ms(at)));
+    return [
+      ...[...approvals].sort(byAge).map((approval) => ({
+        kind: "approval",
+        id: `approval:${approval.job}`,
+        job: approval.job,
+        gate: approval.gate,
+        env: approval.env || null,
+        summary: approval.summary || "",
+        waitedMs: waited(approval.requested_at),
+        leftMs: ms(approval.expires_at) === null ? null : Math.max(0, ms(approval.expires_at) - nowMs),
+        needsOwner: OWNER_GATES.has(approval.gate),
+      })),
+      ...[...reviews].sort(byAge).map((review) => ({
+        kind: "review",
+        id: `review:${review.review}`,
+        review: review.review,
+        env: review.env,
+        node: review.node,
+        agentNote: review.agent_note || null,
+        waitedMs: waited(review.requested_at),
+      })),
+    ];
+  }
+
+  // The keys of the Pending view (design 0020 §10). `state` is
+  // `{selected, noting}`: the selected row, and whether a note is being
+  // written for a denial or a rejection. Answers the new state and what to
+  // do, if anything.
+  function pendingKey(items, state, key) {
+    const count = items.length;
+    const selected = count === 0 ? 0 : Math.min(Math.max(0, state.selected || 0), count - 1);
+    const item = items[selected];
+    const stay = { selected, noting: Boolean(state.noting) };
+    if (state.noting) {
+      if (key === "Escape") return { state: { selected, noting: false }, act: null };
+      if (key === "Enter" && item) {
+        const act = item.kind === "approval" ? { do: "deny", item } : { do: "reject", item };
+        return { state: { selected, noting: false }, act };
+      }
+      return { state: stay, act: null };
+    }
+    if (count === 0) return { state: stay, act: null };
+    switch (key) {
+      case "ArrowDown":
+      case "j":
+        return { state: { selected: Math.min(count - 1, selected + 1), noting: false }, act: null };
+      case "ArrowUp":
+      case "k":
+        return { state: { selected: Math.max(0, selected - 1), noting: false }, act: null };
+      case "Enter":
+        return { state: stay, act: item.kind === "review" ? { do: "open", item } : null };
+      case "a":
+      case "A":
+        return { state: stay, act: item.kind === "approval" ? { do: "approve", item } : null };
+      case "d":
+      case "D":
+        return item.kind === "approval"
+          ? { state: { selected, noting: true }, act: null }
+          : { state: stay, act: null };
+      case "c":
+      case "C":
+        return { state: stay, act: item.kind === "review" ? { do: "confirm", item } : null };
+      case "r":
+      case "R":
+        return item.kind === "review"
+          ? { state: { selected, noting: true }, act: null }
+          : { state: stay, act: null };
+      default:
+        return { state: stay, act: null };
+    }
+  }
+
+  // After a decision the entry goes; the selection stays at the same place
+  // so the next entry is selected (design 0020 §3 item 7).
+  function afterDecision(items, decidedId, selected) {
+    const left = items.filter((item) => item.id !== decidedId);
+    return { items: left, selected: Math.min(selected, Math.max(0, left.length - 1)) };
+  }
+
+  // What the comparison page shows for the rules (Q6 item 3): only what
+  // hit, each finding with the text it is about, marked as quoted; or the
+  // one sentence when nothing hit. Rule tags are never verdicts.
+  function ruleTags(pack) {
+    const rules = Array.isArray(pack && pack.rules) ? pack.rules : [];
+    const tags = [];
+    for (const rule of rules) {
+      if (!rule.hit) continue;
+      for (const finding of Array.isArray(rule.hits) ? rule.hits : []) {
+        tags.push({
+          kind: "rule",
+          rule: rule.rule,
+          detail: finding.detail,
+          quoted: finding.about ? { text: finding.about.text, from: finding.about.from } : null,
+        });
+      }
+    }
+    return { tags, none: tags.length === 0 ? (pack && pack.statement) || "" : null };
+  }
+
+  // What crosses the workspace's boundary (design 0020 §5), as codes the
+  // page turns into words: the repository mount, the network, credentials
+  // by name only, targets. Unknown stays unknown, never "no".
+  function boundaryLines(status, credentials, targets) {
+    const channels = (status && status.channels) || {};
+    const repo = status && status.repo && status.repo.access ? status.repo.access : channels.repo;
+    const running = Array.isArray(targets)
+      ? targets.filter((target) => target && target.state && target.state !== "stopped").length
+      : null;
+    return [
+      { key: "repo", value: repo === "rw" || repo === "ro" || repo === "none" ? repo : "unknown" },
+      { key: "network", value: channels.network === "on" || channels.network === "off" ? channels.network : "unknown" },
+      {
+        key: "credentials",
+        value: Array.isArray(credentials) ? (credentials.length > 0 ? "some" : "none") : "unknown",
+        names: Array.isArray(credentials) ? credentials.slice() : [],
+      },
+      {
+        key: "targets",
+        value: running === null ? "unknown" : running > 0 ? "some" : "none",
+        count: running === null ? 0 : running,
+      },
+    ];
+  }
+
+  // The last `limit` lines of a job's output, for the live block.
+  function lastLines(text, limit) {
+    const lines = String(text || "").split("\n");
+    if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+    return lines.slice(-limit).join("\n");
+  }
+
+  // Which files of a piece of evidence the page shows (design 0020 §6):
+  // the last frame and the last serial log, by their numbers.
+  function evidencePicks(files) {
+    const paths = (Array.isArray(files) ? files : []).map((file) => String(file.path || ""));
+    const number = (path) => {
+      const found = path.match(/(\d+)(?:\.[a-z]+)?$/);
+      return found ? Number(found[1]) : -1;
+    };
+    const last = (wanted) =>
+      paths
+        .filter(wanted)
+        .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b, "en", { numeric: true }) || number(a) - number(b))
+        .pop() || null;
+    return {
+      frame: last((path) => /(^|\/)frames\//.test(path) && path.endsWith(".png")),
+      serial: last((path) => /(^|\/)serial\//.test(path) && !path.endsWith(".png")),
+    };
+  }
+
+  const api = {
+    evidencePicks,
+    nodeReview,
+    boundaryLines,
+    lastLines,
+    redrawKey,
+    newestFirst,
+    treeRows,
+    nodeVerdict,
+    treeOrder,
+    TREE_DEPTH,
+    pendingItems,
+    pendingKey,
+    afterDecision,
+    ruleTags,
+  };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.SysembleLogic = api;
 })(typeof window === "undefined" ? globalThis : window);

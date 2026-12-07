@@ -32,7 +32,7 @@
   const DAY_MS = 86400000;
   const TREE_FIRST = 3; // trees shown before "show more"
   const TREE_VERDICTS = 5; // verdict lines in a checkpoint's detail
-  const VIEWS = ["inbox", "stations", "tree", "log", "settings", "builder"];
+  const VIEWS = ["inbox", "stations", "tree", "evidence", "log", "settings", "builder"];
   const ACTIVE_JOB = new Set(["queued", "running"]);
   const LINK_OK = new Set(["created", "updated", "unchanged"]);
   const SKILL_OK = new Set(["installed", "updated", "unchanged", "missing_parent"]);
@@ -48,6 +48,9 @@
     logFilter: "all",
     logShown: LOG_FIRST,
     inboxAll: false,
+    // M4: what waits for the user's decision (design 0020 §2, §3).
+    decide: { selected: 0, noting: false, note: "", busy: false },
+    compare: null,
     healthOpen: false,
     pending: null, // { env, action } while a station action runs
     stopArmed: null, // station name whose Stop awaits a second click
@@ -55,6 +58,7 @@
     dismissed: loadDismissed(),
   };
   let snapshot = null;
+  let pending = null; // the last `pending_snapshot` (M4: what waits for a decision)
   let trees = null; // the last `tree_snapshot`; null until the Progress view was opened
   let lastSignature = "";
   let polling = false;
@@ -403,7 +407,7 @@
     return h("header", { class: "view-head" }, h("h1", { text: title }), sub ? h("p", { text: sub }) : null);
   }
 
-  function renderShell(snap, inbox) {
+  function renderShell(snap, inbox, decisions) {
     let summary;
     if (!invoke) summary = t("summary.preview");
     else if (!snap || !(snap.runtime && snap.runtime.ready)) summary = t("summary.starting");
@@ -415,8 +419,9 @@
     $("summary").textContent = summary;
 
     const count = $("inbox-count");
-    count.hidden = inbox.length === 0;
-    count.textContent = String(inbox.length);
+    const waiting = inbox.length + list(decisions).length;
+    count.hidden = waiting === 0;
+    count.textContent = String(waiting);
 
     const pill = $("health-pill");
     const problems = snap ? setupProblems(snap).length + list(snap.errors).length : 0;
@@ -499,14 +504,299 @@
     );
   }
 
-  function renderInbox(snap, inbox) {
+  /* ------------------------------------------- M4: decisions (design 0020) */
+
+  function waitedText(item) {
+    const parts = [];
+    if (item.waitedMs !== null && item.waitedMs !== undefined) parts.push(t("decide.waited", { when: I.duration(item.waitedMs) }));
+    if (item.leftMs !== null && item.leftMs !== undefined) parts.push(t("decide.left", { when: I.duration(item.leftMs) }));
+    return parts.join(" · ");
+  }
+
+  function decisionRow(item, index) {
+    const selected = index === ui.decide.selected;
+    const busy = ui.decide.busy;
+    const buttons = [];
+    let title;
+    let sub;
+    if (item.kind === "approval") {
+      title = t(`decide.gate.${item.gate}`, { env: item.env || "" });
+      sub = waitedText(item);
+      buttons.push(
+        h("button", {
+          class: `button${selected ? " primary" : ""}`,
+          type: "button",
+          title: t("decide.key.approve"),
+          disabled: busy,
+          text: item.needsOwner ? `🔒 ${t("decide.approve")}` : t("decide.approve"),
+          onclick: () => act({ do: "approve", item }),
+        }),
+        h("button", {
+          class: "button",
+          type: "button",
+          title: t("decide.key.deny"),
+          disabled: busy,
+          text: t("decide.deny"),
+          onclick: () => {
+            ui.decide = { ...ui.decide, selected: index, noting: true, note: "" };
+            render(true);
+          },
+        }),
+      );
+    } else {
+      title = t("decide.review", { node: `${item.env}:${item.node}` });
+      sub = [item.agentNote ? t("decide.agent.said", { text: item.agentNote }) : "", waitedText(item)]
+        .filter(Boolean)
+        .join(" · ");
+      buttons.push(
+        h("button", {
+          class: `button${selected ? " primary" : ""}`,
+          type: "button",
+          title: t("decide.key.open"),
+          disabled: busy,
+          text: t("decide.open"),
+          onclick: () => openCompare(item),
+        }),
+      );
+    }
+    const row = h(
+      "article",
+      {
+        class: `card item row decision${selected ? " selected" : ""}`,
+        "aria-selected": selected ? "true" : "false",
+        role: "option",
+        title: item.kind === "approval" ? item.summary : "",
+      },
+      icon(item.kind === "approval" ? "warn" : "ok", `large ${item.kind === "approval" ? "warn" : "muted"}`),
+      h("div", { class: "grow" }, h("div", { class: "title", text: title }), sub ? h("div", { class: "sub", text: sub }) : null),
+      ...buttons,
+    );
+    if (!(selected && ui.decide.noting)) return row;
+    const input = h("input", {
+      class: "note-input",
+      type: "text",
+      placeholder: t(item.kind === "approval" ? "decide.note.deny" : "decide.note.reject"),
+      "aria-label": t(item.kind === "approval" ? "decide.note.deny" : "decide.note.reject"),
+      value: ui.decide.note,
+      oninput: (event) => {
+        ui.decide.note = event.target.value;
+      },
+    });
+    window.setTimeout(() => input.focus(), 0);
+    return h("div", { class: "stack" }, row, input);
+  }
+
+  function decisionList(decisions) {
+    const box = h(
+      "div",
+      { class: "stack decisions", role: "listbox", tabindex: "0", "aria-label": t("decide.list") },
+      ...decisions.map((item, index) => decisionRow(item, index)),
+    );
+    return box;
+  }
+
+  // One decision, through the host: it asks the device owner when the
+  // contract says so, and nothing is sent when that does not pass.
+  async function act(action) {
+    if (!action || !invoke || ui.decide.busy) return;
+    const item = action.item;
+    if (action.do === "open") {
+      openCompare(item);
+      return;
+    }
+    const note = ui.decide.note || null;
+    ui.decide = { ...ui.decide, busy: true, noting: false, note: "" };
+    render(true);
+    try {
+      const answer =
+        item.kind === "approval"
+          ? await invoke("approval_decide", { job: item.job, approve: action.do === "approve", note })
+          : await invoke("review_decide", { review: item.review, confirm: action.do === "confirm", note });
+      if (answer.outcome === "not_sent") showToast("warn", t(`decide.owner.${answer.owner}`));
+      else if (answer.outcome === "refused") showFailure(t("decide.refused"), answer.error);
+      else {
+        const left = logic.afterDecision(logic.pendingItems(pending, Date.now()), item.id, ui.decide.selected);
+        ui.decide.selected = left.selected;
+        if (ui.compare) ui.compare = null;
+      }
+    } catch (error) {
+      showFailure(t("decide.refused"), error);
+    } finally {
+      ui.decide.busy = false;
+      await refresh();
+      render(true);
+    }
+  }
+
+  function decisionKey(event) {
+    if (ui.view !== "inbox") return false;
+    if (ui.compare) {
+      const key = event.key.toLowerCase();
+      if (event.target && event.target.tagName === "INPUT") {
+        if (event.key === "Enter") act({ do: "reject", item: ui.compare.item });
+        else if (event.key === "Escape") closeCompare();
+        return event.key === "Enter" || event.key === "Escape";
+      }
+      if (key === "c") act({ do: "confirm", item: ui.compare.item });
+      else if (key === "r") {
+        ui.compare.noting = true;
+        render(true);
+      } else if (event.key === "Escape") closeCompare();
+      else return false;
+      return true;
+    }
+    const items = logic.pendingItems(pending, Date.now());
+    if (items.length === 0) return false;
+    if (event.target && event.target.tagName === "INPUT" && !["Enter", "Escape"].includes(event.key)) return false;
+    const answer = logic.pendingKey(items, ui.decide, event.key);
+    const moved = answer.state.selected !== ui.decide.selected || answer.state.noting !== ui.decide.noting;
+    ui.decide = { ...ui.decide, ...answer.state };
+    if (answer.act) act(answer.act);
+    else if (moved) render(true);
+    return Boolean(answer.act) || moved;
+  }
+
+  /* ------------------------------------------- M4: comparison (design 0020 §3) */
+
+  async function openCompare(item) {
+    ui.compare = { key: item.id, item, state: "loading", pack: null, error: null, noting: false, diff: null };
+    render(true);
+    try {
+      const answer = await invoke("read_method", { method: "review.pack", params: { review: item.review } });
+      if (!ui.compare || ui.compare.key !== item.id) return;
+      if (answer.ok) ui.compare = { ...ui.compare, state: "ready", pack: answer.data.pack };
+      else ui.compare = { ...ui.compare, state: "error", error: answer.error };
+    } catch (error) {
+      if (ui.compare) ui.compare = { ...ui.compare, state: "error", error: { message: String(error) } };
+    }
+    render(true);
+  }
+
+  function closeCompare() {
+    ui.compare = null;
+    render(true);
+  }
+
+  function side(label, data) {
+    if (!data) return h("div", { class: "card item side" }, h("div", { class: "sub", text: t("compare.none") }));
+    const latest = list(data.verdicts).slice(-1)[0];
+    return h(
+      "div",
+      { class: "card item side stack" },
+      h("div", { class: "sub", text: label }),
+      h("div", { class: "title", text: `${data.node.env}:${data.node.checkpoint}` }),
+      latest
+        ? h("div", { class: `verdict ${latest.verdict}`, text: t(`verdict.${latest.verdict}`) + (latest.reason ? ` · ${latest.reason}` : "") })
+        : h("div", { class: "sub", text: t("compare.no.verdict") }),
+      h("div", { class: "sub", text: data.repo_dirty === true ? t("compare.repo.dirty") : data.repo_dirty === false ? t("compare.repo.clean") : t("compare.repo.unknown") }),
+    );
+  }
+
+  function renderCompare() {
+    const root = $("view-inbox");
+    const compare = ui.compare;
+    const back = h(
+      "div",
+      { class: "row" },
+      h("button", { class: "button quiet small", type: "button", text: t("compare.back"), onclick: closeCompare }),
+    );
+    if (compare.state !== "ready") {
+      root.replaceChildren(
+        back,
+        viewHead(t("compare.title"), compare.state === "loading" ? t("compare.loading") : (compare.error && compare.error.message) || ""),
+      );
+      return;
+    }
+    const pack = compare.pack;
+    const base = pack.base
+      ? t(`compare.base.${pack.base.is}`, { node: `${pack.base.node.env}:${pack.base.node.checkpoint}` })
+      : t("compare.base.none");
+    const shown = logic.ruleTags(pack);
+    const rules = h(
+      "div",
+      { class: "rules", role: "list", "aria-label": t("compare.rules") },
+      ...(shown.none !== null
+        ? [h("div", { class: "rule-none", text: shown.none })]
+        : shown.tags.map((tag) =>
+            h(
+              "div",
+              { class: "rule-tag", role: "listitem" },
+              h("span", { class: "rule-word", text: t("compare.rule") }),
+              h("span", { text: ` ${tag.rule} · ${tag.detail}` }),
+              tag.quoted ? h("code", { class: "quoted", title: t(`quoted.${tag.quoted.from}`), text: tag.quoted.text }) : null,
+            ),
+          )),
+    );
+    const ops = list(pack.between);
+    const opsShown = compare.allOps ? ops : ops.slice(-LIST_LIMIT);
+    const between = h(
+      "div",
+      { class: "card item stack" },
+      h("div", { class: "title", text: t("compare.between", { n: ops.length + (pack.between_omitted || 0) }) }),
+      ...opsShown.map((op) => h("div", { class: "sub", text: sentence(op) })),
+      ops.length > opsShown.length
+        ? h("button", {
+            class: "show-more",
+            type: "button",
+            text: t("inbox.more", { n: ops.length - opsShown.length }),
+            onclick: () => {
+              ui.compare.allOps = true;
+              render(true);
+            },
+          })
+        : null,
+      pack.between_note ? h("div", { class: "sub", text: pack.between_note }) : null,
+    );
+    const note = pack.agent_note
+      ? h("blockquote", { class: "agent-note", title: t("quoted.agent_note"), text: t("decide.agent.said", { text: pack.agent_note.text }) })
+      : null;
+    const input = compare.noting
+      ? h("input", {
+          class: "note-input",
+          type: "text",
+          placeholder: t("decide.note.reject"),
+          "aria-label": t("decide.note.reject"),
+          oninput: (event) => {
+            ui.decide.note = event.target.value;
+          },
+        })
+      : null;
+    if (input) window.setTimeout(() => input.focus(), 0);
+    const footer = h(
+      "div",
+      { class: "decide-bar row" },
+      input,
+      h("button", { class: "button primary", type: "button", title: t("decide.key.confirm"), disabled: ui.decide.busy, text: t("decide.confirm"), onclick: () => act({ do: "confirm", item: compare.item }) }),
+      h("button", {
+        class: "button",
+        type: "button",
+        title: t("decide.key.reject"),
+        disabled: ui.decide.busy,
+        text: t("decide.reject"),
+        onclick: () => (compare.noting ? act({ do: "reject", item: compare.item }) : ((compare.noting = true), render(true))),
+      }),
+    );
+    root.replaceChildren(
+      back,
+      viewHead(`${pack.node.env}:${pack.node.checkpoint}`, base),
+      note,
+      rules,
+      h("div", { class: "sides row" }, side(t("compare.left"), pack.base_side), side(t("compare.right"), pack.node_side)),
+      between,
+      footer,
+    );
+  }
+
+  function renderInbox(snap, inbox, decisions) {
     const root = $("view-inbox");
     if (!snap) {
       root.replaceChildren(viewHead(t("inbox.title"), invoke ? t("summary.starting") : ""));
       return;
     }
-    const children = [viewHead(t("inbox.title"), inbox.length > 0 ? t("inbox.count", { n: inbox.length }) : "")];
+    const total = inbox.length + decisions.length;
+    const children = [viewHead(t("inbox.title"), total > 0 ? t("inbox.count", { n: total }) : "")];
     if (installing(snap)) children.push(setupCard(snap));
+    if (decisions.length > 0) children.push(decisionList(decisions));
     if (inbox.length > 0) {
       const shown = ui.inboxAll ? inbox : inbox.slice(0, LIST_LIMIT);
       children.push(h("div", { class: "stack" }, ...shown.map((item, index) => inboxItem(item, index === 0))));
@@ -523,7 +813,7 @@
           }),
         );
       }
-    } else if (!installing(snap)) {
+    } else if (!installing(snap) && decisions.length === 0) {
       children.push(
         h(
           "div",
@@ -587,6 +877,60 @@
     return { buttons, cost };
   }
 
+  // What crosses the boundary (design 0020 §5). Targets come from
+  // `target.list`, read while the workspace is shown.
+  function boundaryBlock(view) {
+    const name = view.list.name;
+    const targets = ui.targets && ui.targets.env === name ? ui.targets.list : null;
+    const channels = (view.status && view.status.channels) || {};
+    const credentials = channels.credentials === "none" ? [] : null;
+    const lines = logic.boundaryLines(view.status, credentials, isLive(view) ? targets : []);
+    const block = h("div", null, h("div", { class: "section-label", text: t("station.boundary") }));
+    for (const line of lines) {
+      block.append(
+        h(
+          "div",
+          { class: "line-row" },
+          h("span", { class: "text", text: t(`boundary.${line.key}.${line.value}`, { n: line.count || 0, names: (line.names || []).join(t("list.sep")) }) }),
+        ),
+      );
+    }
+    return block;
+  }
+
+  async function readLive() {
+    if (ui.view !== "stations" || !snapshot || !ui.selected) return;
+    const view = list(snapshot.stations).find((item) => item.list.name === ui.selected);
+    if (!view) return;
+    try {
+      const answer = await invoke("read_method", { method: "target.list", params: { env: ui.selected } });
+      const before = JSON.stringify(ui.targets);
+      ui.targets = { env: ui.selected, list: answer.ok ? list(answer.data.targets) : null };
+      if (JSON.stringify(ui.targets) !== before) render(true);
+    } catch {
+      // Keep what was read last.
+    }
+    const job = list(snapshot.jobs).find((item) => item.env === ui.selected && ACTIVE_JOB.has(item.state));
+    if (!job) {
+      ui.live = null;
+      return;
+    }
+    try {
+      const answer = await invoke("read_method", { method: "job.logs", params: { job: job.job, tail: 500 } });
+      if (!answer.ok) return;
+      const text = logic.lastLines([answer.data.stdout, answer.data.stderr].filter(Boolean).join("\n"), 500);
+      ui.live = { job: job.job, text };
+      const node = $("live-output");
+      if (node && node.textContent !== text) {
+        const atEnd = node.scrollTop + node.clientHeight >= node.scrollHeight - 4;
+        node.textContent = text || t("station.live.empty");
+        if (atEnd) node.scrollTop = node.scrollHeight;
+      }
+    } catch {
+      // Keep what was read last.
+    }
+  }
+
   function stationDetail(snap, view, now) {
     const name = view.list.name;
     const status = view.status || {};
@@ -642,6 +986,20 @@
     if (view.status_error) children.push(h("p", { class: "problem", text: view.status_error.message || "" }));
     for (const warning of list(status.warnings)) children.push(h("p", { class: "problem", text: warning }));
     if (isLive(view)) children.push(doing);
+    // What it is doing, as it does it (design 0020 §5): the running job's
+    // output, read on every tick and written into this block only.
+    if (isLive(view) && running.length > 0) {
+      const live = ui.live && ui.live.job === running[0].job ? ui.live.text : "";
+      children.push(
+        h(
+          "div",
+          null,
+          h("div", { class: "section-label", text: t("station.live") }),
+          h("pre", { id: "live-output", class: "live-output", "aria-live": "off", text: live || t("station.live.empty") }),
+        ),
+      );
+    }
+    children.push(boundaryBlock(view));
 
     if (finished.length > 0) {
       const block = h("div", null, h("div", { class: "section-label", text: t("station.jobs") }));
@@ -809,6 +1167,39 @@
     return h("span", { class: `verdict ${level}` }, icon(level), h("span", { text: t(`tree.verdict.${verdict}`) }));
   }
 
+  // Confirmation marks sit apart from verdicts (design 0020 §4): a small
+  // symbol and a word, never the verdict's filled colour.
+  function reviewMark(node) {
+    const state = logic.nodeReview(node);
+    if (!state) return null;
+    const symbol = state === "confirmed" ? "✓" : state === "rejected" ? "✕" : "○";
+    const note = node.review && node.review.note ? `：${node.review.note}` : "";
+    return h("span", { class: `review-mark ${state}`, title: t(`review.mark.${state}`) + note, text: `${symbol} ${t(`review.mark.${state}`)}` });
+  }
+
+  // The status band over the progress view (design 0020 §4): each live
+  // workspace, who controls it, and what it is doing.
+  function statusBand() {
+    const live = list(snapshot && snapshot.stations).filter(isLive);
+    if (live.length === 0) return null;
+    return h(
+      "div",
+      { class: "status-band row", role: "list", "aria-label": t("band.label") },
+      ...live.map((view) => {
+        const name = view.list.name;
+        const job = list(snapshot.jobs).find((item) => item.env === name && ACTIVE_JOB.has(item.state));
+        const who = userControls(view) ? t("band.user") : t("band.agent");
+        const doing = job ? jobName(job.kind) : t("band.idle");
+        return h(
+          "div",
+          { class: "band-cell", role: "listitem" },
+          h("div", { class: "title", text: name }),
+          h("div", { class: "sub", text: `${who} · ${doing}` }),
+        );
+      }),
+    );
+  }
+
   function hereMark(node) {
     const names = list(node.current_of);
     if (names.length === 0) return null;
@@ -897,7 +1288,7 @@
 
   function treeCard(tree, now) {
     const full = ui.treeFull.has(tree.env);
-    const layout = logic.treeRows(tree, { all: full });
+    const layout = logic.treeRows(tree, { all: full, frontier: true });
     const states = new Map(list(tree.workspaces).map((workspace) => [workspace.name, workspace.state]));
     const selected = list(tree.nodes).find((node) => node.id === ui.treeNode) || null;
 
@@ -933,7 +1324,7 @@
         h(
           "span",
           { class: "grow" },
-          h("span", { class: "first" }, h("span", { class: "name", text: nodeTitle(node) }), verdictMark(logic.nodeVerdict(node)), hereMark(node)),
+          h("span", { class: "first" }, h("span", { class: "name", text: nodeTitle(node) }), verdictMark(logic.nodeVerdict(node)), reviewMark(node), hereMark(node)),
           h("span", { class: "line", text: second.filter(Boolean).join(" · ") }),
         ),
       );
@@ -1005,7 +1396,7 @@
       ui.treeNode = (here || first[first.length - 1]).id;
     }
     const shown = ui.treeAll ? ordered : ordered.slice(0, TREE_FIRST);
-    const children = [head, ...notes, ...shown.map((tree) => treeCard(tree, now))];
+    const children = [head, statusBand(), ...notes, ...shown.map((tree) => treeCard(tree, now))].filter(Boolean);
     if (ordered.length > shown.length) {
       children.push(
         h("button", {
@@ -1021,6 +1412,230 @@
     }
     if (trees.left_out > 0) children.push(h("p", { class: "muted small", text: t("tree.leftout") }));
     root.replaceChildren(...children);
+  }
+
+  /* ------------------------------------------ M4: evidence (design 0020 §6) */
+
+  const VERDICTS = ["all", "pass", "fail", "inconclusive"];
+
+  async function readEvidenceList() {
+    const filter = ui.evidence.filter;
+    const params = { limit: 50 };
+    if (filter.verdict !== "all") params.verdict = filter.verdict;
+    if (filter.workspace !== "all") params.workspace = filter.workspace;
+    try {
+      const answer = await invoke("read_method", { method: "evidence.list", params });
+      ui.evidence.list = answer.ok ? list(answer.data.evidence).slice().reverse() : [];
+      ui.evidence.error = answer.ok ? null : answer.error;
+    } catch (error) {
+      ui.evidence.error = { message: String(error) };
+    }
+    ui.evidence.stamp += 1;
+    render(true);
+  }
+
+  async function openEvidence(id) {
+    ui.evidence = { ...ui.evidence, open: id, got: null, frame: null, serial: null, verify: null };
+    render(true);
+    try {
+      const answer = await invoke("read_method", { method: "evidence.get", params: { id } });
+      if (ui.evidence.open !== id) return;
+      if (!answer.ok) {
+        ui.evidence.error = answer.error;
+        render(true);
+        return;
+      }
+      ui.evidence.got = answer.data;
+      const picks = logic.evidencePicks(answer.data.files);
+      for (const [key, path] of Object.entries(picks)) {
+        if (!path) continue;
+        const file = await invoke("evidence_file", { id, path });
+        if (ui.evidence.open === id && file.ok) ui.evidence[key] = file.data;
+      }
+    } catch (error) {
+      ui.evidence.error = { message: String(error) };
+    }
+    ui.evidence.stamp += 1;
+    render(true);
+  }
+
+  async function verifyEvidence(id) {
+    ui.evidence.verify = { state: "checking" };
+    render(true);
+    try {
+      const answer = await invoke("read_method", { method: "evidence.verify", params: { id } });
+      ui.evidence.verify = answer.ok ? { state: "ok" } : { state: "bad", error: answer.error };
+    } catch (error) {
+      ui.evidence.verify = { state: "bad", error: { message: String(error) } };
+    }
+    ui.evidence.stamp += 1;
+    render(true);
+  }
+
+  function evidenceDetail(now) {
+    const state = ui.evidence;
+    const back = h(
+      "div",
+      { class: "row" },
+      h("button", {
+        class: "button quiet small",
+        type: "button",
+        text: t("evidence.back"),
+        onclick: () => {
+          ui.evidence = { ...state, open: null, got: null };
+          render(true);
+        },
+      }),
+    );
+    if (!state.got) return [back, viewHead(state.open, t("evidence.loading"))];
+    const manifest = state.got.manifest;
+    const origin = manifest.origin && manifest.origin.checkpoint ? `${manifest.origin.workspace}:${manifest.origin.checkpoint}` : manifest.workspace;
+    const head = viewHead(
+      `${manifest.id} · ${t(`verdict.${manifest.verdict}`)}`,
+      t("evidence.line", { node: origin, when: I.relative(manifest.created_at, now) }),
+    );
+    const file = manifest.inputs && manifest.inputs.check_file;
+    const label = manifest.baseline
+      ? t("evidence.baseline", { name: manifest.baseline.name, check: manifest.baseline.check })
+      : manifest.matrix
+        ? t("evidence.matrix", { cell: manifest.matrix.cell, cells: manifest.matrix.cells })
+        : manifest.bisect
+          ? t("evidence.bisect", { commit: String(manifest.bisect.commit).slice(0, 12) })
+          : null;
+    const steps = h("div", { class: "card item stack" }, h("div", { class: "title", text: t("evidence.steps") }));
+    for (const run of list(manifest.runs)) {
+      if (list(manifest.runs).length > 1) steps.append(h("div", { class: "section-label", text: t("evidence.run", { n: run.run }) }));
+      for (const step of list(run.steps)) {
+        steps.append(
+          h(
+            "div",
+            { class: "line-row" },
+            h("span", { class: `verdict ${step.verdict}`, text: t(`verdict.${step.verdict}`) }),
+            h("span", { class: "text", text: `${step.index}. ${step.kind}${step.reason ? ` · ${step.reason}` : ""}${step.detail ? ` · ${step.detail}` : ""}` }),
+          ),
+        );
+      }
+    }
+    const frame = state.frame
+      ? h(
+          "a",
+          { href: state.frame.data, target: "_blank", rel: "noopener", title: t("evidence.frame.open") },
+          h("img", { class: "evidence-frame", src: state.frame.data, alt: t("evidence.frame") }),
+        )
+      : null;
+    const serial = state.serial
+      ? details(
+          `evidence-serial:${manifest.id}`,
+          h("summary", { text: t(state.serial.truncated ? "evidence.serial.tail" : "evidence.serial") }),
+          h("pre", { class: "live-output", text: state.serial.data }),
+        )
+      : null;
+    const verify = state.verify;
+    const verifyRow = h(
+      "div",
+      { class: "row" },
+      h("button", { class: "button", type: "button", disabled: verify && verify.state === "checking", text: t("evidence.verify"), onclick: () => verifyEvidence(manifest.id) }),
+      verify && verify.state !== "checking"
+        ? h("span", { class: verify.state === "ok" ? "ok" : "problem", text: t(`evidence.verify.${verify.state}`) })
+        : null,
+    );
+    const inputs = details(
+      `evidence-inputs:${manifest.id}`,
+      h("summary", { text: t("evidence.inputs") }),
+      facts(list(manifest.inputs && manifest.inputs.files).map((input) => [input.path, `${input.role} · ${String(input.sha256).slice(0, 12)}…`])),
+    );
+    return [
+      back,
+      head,
+      file ? h("p", { class: "muted" }, h("span", { text: t("evidence.check") }), h("code", { class: "quoted", title: t("quoted.check_file"), text: file })) : null,
+      label ? h("p", { class: "muted", text: label }) : null,
+      steps,
+      frame,
+      serial,
+      verifyRow,
+      inputs,
+    ];
+  }
+
+  function renderEvidence(now) {
+    const root = $("view-evidence");
+    if (!ui.evidence) {
+      ui.evidence = { filter: { verdict: "all", workspace: "all" }, list: null, open: null, stamp: 0, error: null };
+      readEvidenceList();
+    }
+    if (ui.evidence.open) {
+      root.replaceChildren(...evidenceDetail(now).filter(Boolean));
+      return;
+    }
+    const filter = ui.evidence.filter;
+    const chip = (key, value, label) =>
+      h("button", {
+        class: "chip-button",
+        type: "button",
+        "aria-pressed": filter[key] === value ? "true" : "false",
+        text: label,
+        onclick: () => {
+          ui.evidence.filter = { ...filter, [key]: value };
+          readEvidenceList();
+        },
+      });
+    const workspaces = ["all", ...new Set(list(snapshot && snapshot.stations).map((view) => view.list.name))];
+    const children = [
+      viewHead(t("evidence.title"), t("evidence.sub")),
+      h("div", { class: "chips" }, ...VERDICTS.map((value) => chip("verdict", value, value === "all" ? t("log.all") : t(`verdict.${value}`)))),
+      h("div", { class: "chips" }, ...workspaces.map((value) => chip("workspace", value, value === "all" ? t("log.all") : value))),
+    ];
+    const rows = ui.evidence.list;
+    if (rows === null) children.push(h("p", { class: "muted", text: t("evidence.loading") }));
+    else if (rows.length === 0) children.push(h("div", { class: "card empty-state" }, h("div", { class: "sub", text: t("evidence.none") })));
+    else {
+      children.push(
+        h(
+          "div",
+          { class: "card list" },
+          ...rows.map((row) =>
+            h(
+              "button",
+              { class: "line-row evidence-row", type: "button", onclick: () => openEvidence(row.id) },
+              h("span", { class: `verdict ${row.verdict}`, text: t(`verdict.${row.verdict}`) }),
+              h("span", { class: "text", text: t("evidence.row", { id: row.id, env: row.workspace }) + (row.reason ? ` · ${row.reason}` : "") }),
+              row.problem ? h("span", { class: "problem", text: row.problem }) : null,
+              h("span", { class: "when", text: I.relative(row.created_at, now) }),
+            ),
+          ),
+        ),
+      );
+    }
+    root.replaceChildren(...children);
+  }
+
+  // The record chain's check (design 0020 §7), read once per visit.
+  async function readChain() {
+    if (!invoke || ui.chain) return;
+    ui.chain = { state: "loading" };
+    try {
+      const answer = await invoke("read_method", { method: "history.verify", params: {} });
+      ui.chain = answer.ok ? { state: "ready", result: answer.data } : { state: "error", error: answer.error };
+    } catch (error) {
+      ui.chain = { state: "error", error: { message: String(error) } };
+    }
+    render(true);
+  }
+
+  function chainLine() {
+    readChain();
+    const chain = ui.chain;
+    if (!chain || chain.state === "loading") return h("p", { class: "muted", text: t("chain.loading") });
+    if (chain.state === "error") return h("p", { class: "problem", text: t("chain.unreadable") });
+    const result = chain.result;
+    if (result.ok) return h("p", { class: "muted", text: t("chain.ok", { n: result.lines }) });
+    const broken = result.first_break || {};
+    return h(
+      "div",
+      { class: "card item" },
+      h("div", { class: "title problem", text: t("chain.broken.title", { line: broken.line || "?" }) }),
+      h("div", { class: "sub", text: t("chain.broken.sub") }),
+    );
   }
 
   function renderLog(snap, now) {
@@ -1047,7 +1662,7 @@
         },
       });
     const filtered = records.filter((record) => ui.logFilter === "all" || record.target === ui.logFilter);
-    const children = [viewHead(t("log.title"))];
+    const children = [viewHead(t("log.title")), chainLine()];
     if (targets.length > 0) {
       children.push(h("div", { class: "chips" }, chip("all", t("log.all")), ...targets.slice(0, 8).map((name) => chip(name, name))));
     }
@@ -1167,6 +1782,107 @@
     return h("div", { class: "setting" }, h("span", { class: "name", text: name }), select);
   }
 
+  /* ---------------------------------- M4: approval rules (design 0020 §8) */
+
+  const TIMEOUTS = [3600, 21600, 86400, 259200, 604800];
+
+  async function loadRules() {
+    if (!invoke || ui.rules) return;
+    ui.rules = { state: "loading" };
+    try {
+      const answer = await invoke("read_method", { method: "gate.get", params: {} });
+      ui.rules = answer.ok
+        ? { state: "ready", now: answer.data, draft: { ...answer.data.gates, timeout: answer.data.approval_timeout_s } }
+        : { state: "error", error: answer.error };
+    } catch (error) {
+      ui.rules = { state: "error", error: { message: String(error) } };
+    }
+    render(true);
+  }
+
+  async function saveRules() {
+    const draft = ui.rules.draft;
+    ui.rules = { ...ui.rules, state: "saving" };
+    render(true);
+    try {
+      const answer = await invoke("gates_save", {
+        gates: { rm: draft.rm, network: draft.network, credential: draft.credential },
+        approvalTimeoutS: draft.timeout,
+      });
+      if (answer.outcome === "not_sent") showToast("warn", t(`decide.owner.${answer.owner}`));
+      else if (answer.outcome === "refused") showFailure(t("rules.failed"), answer.error);
+      else showToast("ok", t("rules.saved"));
+    } catch (error) {
+      showFailure(t("rules.failed"), error);
+    }
+    ui.rules = null;
+    loadRules();
+  }
+
+  function rulesCard() {
+    loadRules();
+    const rules = ui.rules;
+    const head = h("div", null, h("div", { class: "title", text: t("rules.title") }), h("div", { class: "sub", text: t("rules.sub") }));
+    if (!rules || rules.state === "loading") return h("div", { class: "card item stack" }, head);
+    if (rules.state === "error") {
+      return h("div", { class: "card item stack" }, head, h("div", { class: "sub", text: (rules.error && rules.error.message) || "" }));
+    }
+    const draft = rules.draft;
+    const toggle = (gate) =>
+      h(
+        "label",
+        { class: "row" },
+        h("input", {
+          type: "checkbox",
+          checked: draft[gate] ? "checked" : null,
+          disabled: rules.state === "saving",
+          onchange: (event) => {
+            draft[gate] = event.target.checked;
+          },
+        }),
+        h("span", { text: t(`rules.gate.${gate}`) }),
+      );
+    const always = (gate) => h("div", { class: "sub", text: t(`rules.always.${gate}`) });
+    const timeout = h(
+      "select",
+      {
+        "aria-label": t("rules.timeout"),
+        disabled: rules.state === "saving",
+        onchange: (event) => {
+          draft.timeout = Number(event.target.value);
+        },
+      },
+      ...TIMEOUTS.map((seconds) =>
+        h("option", { value: String(seconds), selected: seconds === draft.timeout ? "selected" : null, text: I.duration(seconds * 1000) }),
+      ),
+    );
+    const outside =
+      rules.now && rules.now.source === "changed_outside" ? h("div", { class: "note", text: t("rules.changed_outside") }) : null;
+    return h(
+      "div",
+      { class: "card item stack" },
+      head,
+      outside,
+      toggle("rm"),
+      toggle("network"),
+      toggle("credential"),
+      always("waiver"),
+      always("release"),
+      h("label", { class: "row" }, h("span", { text: t("rules.timeout") }), timeout),
+      h(
+        "div",
+        { class: "row" },
+        h("button", {
+          class: "button primary",
+          type: "button",
+          disabled: rules.state === "saving",
+          text: t("rules.save"),
+          onclick: saveRules,
+        }),
+      ),
+    );
+  }
+
   function renderSettings(snap) {
     const root = $("view-settings");
     const children = [viewHead(t("settings.title"))];
@@ -1218,6 +1934,7 @@
         health.append(box);
       }
       children.push(health);
+      children.push(rulesCard());
       const hint = snap.setup && snap.setup.provision && snap.setup.provision.path_hint;
       if (hint) children.push(pathHint(hint));
     }
@@ -1326,20 +2043,28 @@
   function render(force) {
     const now = new Date();
     const inbox = snapshot ? deriveInbox(snapshot, ui.dismissed, now) : [];
+    const decisions = logic.pendingItems(pending, now.getTime());
     const signature = logic.redrawKey({
       snapshot,
       view: ui.view,
       lang: I.lang(),
-      inboxIds: inbox.map((item) => item.id),
+      inboxIds: [
+        ...decisions.map((item) => item.id),
+        ...inbox.map((item) => item.id),
+        `decide:${ui.decide.selected}:${ui.decide.noting}:${ui.decide.busy}`,
+        ui.compare ? `compare:${ui.compare.key}:${ui.compare.state}` : "",
+      ],
       nowMs: now.getTime(),
       trees,
     });
     if (!force && signature === lastSignature) return;
     lastSignature = signature;
-    renderShell(snapshot, inbox);
-    if (ui.view === "inbox") renderInbox(snapshot, inbox);
+    renderShell(snapshot, inbox, decisions);
+    if (ui.view === "inbox" && ui.compare) renderCompare();
+    else if (ui.view === "inbox") renderInbox(snapshot, inbox, decisions);
     else if (ui.view === "stations") renderStations(snapshot, now);
     else if (ui.view === "tree") renderTree(now);
+    else if (ui.view === "evidence") renderEvidence(now);
     else if (ui.view === "log") renderLog(snapshot, now);
     else if (ui.view === "settings") renderSettings(snapshot);
     if (snapshot) renderQuit(snapshot.quit);
@@ -1349,6 +2074,10 @@
 
   function go(view) {
     if (!VIEWS.includes(view)) return;
+    // The chain is checked again on each visit to Records; the evidence
+    // list is read again on each visit to Evidence.
+    if (view === "log" && ui.view !== "log") ui.chain = null;
+    if (view === "evidence" && ui.view !== "evidence") ui.evidence = null;
     ui.view = view;
     ui.stopArmed = null;
     if (view === "builder" && window.SysembleBuilder) window.SysembleBuilder.ensureStarted();
@@ -1464,6 +2193,12 @@
     polling = true;
     try {
       snapshot = await invoke("runtime_snapshot");
+      try {
+        pending = await invoke("pending_snapshot");
+      } catch {
+        // Keep what was read last; the next tick tries again.
+      }
+      readLive();
       if (ui.view === "tree") {
         // Its own failure is not the runtime's: keep what was read last and
         // try again on the next tick.
@@ -1614,7 +2349,11 @@
         }
         return;
       }
-      if (command && ["1", "2", "3", "4"].includes(event.key)) {
+      if (!command && decisionKey(event)) {
+        event.preventDefault();
+        return;
+      }
+      if (command && ["1", "2", "3", "4", "5"].includes(event.key)) {
         event.preventDefault();
         go(VIEWS[Number(event.key) - 1]);
       } else if (event.key === "Escape" && !$("toast").hidden) {

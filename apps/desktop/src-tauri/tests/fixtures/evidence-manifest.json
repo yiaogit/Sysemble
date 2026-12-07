@@ -1,0 +1,85 @@
+{
+  "id": "e3",
+  "created_at": "2026-12-07T10:00:00.000Z",
+  "job": "jabcdefghij",
+  "workspace": "dev",
+  "inputs": {
+    "files": [
+      {
+        "role": "image",
+        "path": "out/disk.img",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1024
+      }
+    ],
+    "check_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "check_file": "checks/boot.yaml",
+    "target_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "base_image": "sysemble-vm:0.4.1",
+    "base_image_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "runtime_version": "0.0.1",
+    "emulator": {
+      "version": "9",
+      "machine": "q35",
+      "accel": "tcg",
+      "arch": "x86_64"
+    }
+  },
+  "environment": "simulated",
+  "protection": "sealed",
+  "origin": {
+    "workspace": "dev",
+    "checkpoint": "c2",
+    "stage": null
+  },
+  "verdict": "fail",
+  "reason": null,
+  "tally": {
+    "pass": 0,
+    "fail": 1,
+    "inconclusive": 0
+  },
+  "runs": [
+    {
+      "run": 1,
+      "verdict": "fail",
+      "reason": null,
+      "steps": [
+        {
+          "index": 1,
+          "kind": "boot",
+          "params": {},
+          "verdict": "pass",
+          "reason": null,
+          "detail": null,
+          "started_at": null,
+          "finished_at": null,
+          "source": null,
+          "frames": [
+            1
+          ],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 2,
+          "kind": "assert",
+          "params": {
+            "exec": "cat /etc/version"
+          },
+          "verdict": "fail",
+          "reason": null,
+          "detail": "the output is \"2.0\", expected \"1.0\"",
+          "started_at": null,
+          "finished_at": null,
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": 0
+        }
+      ]
+    }
+  ],
+  "limitations": [],
+  "previous": null
+}

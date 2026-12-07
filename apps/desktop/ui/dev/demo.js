@@ -27,6 +27,8 @@
         cpus: 2,
         memory_mb: 2048,
         image: "sysemble-vm:0.4.1",
+        channels: { repo: "rw", network: "off", credentials: "none" },
+        repo: { host: "/Users/demo/project", guest: "/work", access: "rw", host_uid: 501, host_gid: 20 },
         helper: { paused: false },
         warnings: [],
       },
@@ -228,8 +230,63 @@
     if (name === "trouble") {
       return { trees: all, left_out: 0, errors: [{ method: "env.tree", code: "SYSEMBLE_INTERNAL", message: "cannot read checkpoints", retryable: false, next: null }] };
     }
+    // M4: confirmation marks on two nodes (design 0020 §4).
+    const nodes = all.flatMap((tree) => tree.nodes || []);
+    if (nodes.length > 2) {
+      nodes[1].review = { review: "r1", state: "confirmed", note: null, decided_at: ago(50) };
+      nodes[nodes.length - 1].review = { review: "r2", state: "waiting", note: null, decided_at: null };
+    }
     return { trees: all, left_out: 0, errors: [] };
   }
+
+  const PACK = {
+    node: { env: "web", checkpoint: "c7" },
+    review: "r1",
+    agent_note: { text: "the installer finishes now", from: "agent_note" },
+    base: { node: { env: "web", checkpoint: "c4" }, is: "confirmed" },
+    between: [
+      { seq: 41, ts: ago(30), actor: "agent", method: "env.exec", target: "web", result: "ok" },
+      { seq: 44, ts: ago(12), actor: "agent", method: "verify.run", target: "web", result: "ok" },
+      { seq: 45, ts: ago(9), actor: "agent", method: "review.request", target: "web", result: "ok" },
+    ],
+    between_omitted: 0,
+    between_note: null,
+    node_side: {
+      node: { env: "web", checkpoint: "c7" }, kind: "auto", stage: null, label: null, created_at: ago(12),
+      repo_commit: "3f2a9c1d00000000000000000000000000000000", repo_dirty: true,
+      verdicts: [{ evidence: "e9", created_at: ago(11), verdict: "pass", reason: null, tally: { pass: 1, fail: 0, inconclusive: 0 }, check_file: { text: "checks/install.yaml", from: "check_file" }, check_sha256: "b".repeat(64), asserts: 1 }],
+      unreadable: [],
+    },
+    base_side: {
+      node: { env: "web", checkpoint: "c4" }, kind: "milestone", stage: "base", label: null, created_at: ago(240),
+      repo_commit: "1a2b3c4d00000000000000000000000000000000", repo_dirty: false,
+      verdicts: [{ evidence: "e5", created_at: ago(239), verdict: "pass", reason: null, tally: { pass: 1, fail: 0, inconclusive: 0 }, check_file: { text: "checks/install.yaml", from: "check_file" }, check_sha256: "a".repeat(64), asserts: 3 }],
+      unreadable: [],
+    },
+    checks: [],
+    rules: [
+      { rule: "fewer-asserts", hit: true, hits: [{ detail: "断言 1 步，比较的节点用同一份检验时是 3 步（e9 对 e5）", about: { text: "checks/install.yaml", from: "check_file" } }], not_compared: [] },
+      { rule: "check-changed", hit: true, hits: [{ detail: "检验定义的摘要不同（e9 对 e5）", about: { text: "checks/install.yaml", from: "check_file" } }], not_compared: [] },
+      { rule: "dirty-repo", hit: true, hits: [{ detail: "打这个节点时仓库有未提交的改动", about: null }], not_compared: [] },
+    ],
+    statement: "命中了 3 条规则：fewer-asserts、check-changed、dirty-repo",
+  };
+
+  const rules = {
+    gates: { rm: true, network: false, credential: true, waiver: true, release: true },
+    approval_timeout_s: 86400,
+    source: "ok",
+    saved_with: null,
+  };
+
+  const waiting = {
+    approvals: [
+      { job: "jnet0000001", gate: "network", method: "env.up", env: "web", summary: "start workspace web with its network on", requested_at: ago(14), expires_at: new Date(Date.now() + 22 * 3600000).toISOString(), state: "waiting", decided_at: null, note: null, auth: null },
+      { job: "jwaive00001", gate: "waiver", method: "baseline.waive", env: "web", summary: "waive a deviation from a baseline (workspace web)", requested_at: ago(3), expires_at: new Date(Date.now() + 23 * 3600000).toISOString(), state: "waiting", decided_at: null, note: null, auth: null },
+    ],
+    reviews: [{ review: "r1", env: "web", node: "c7", requested_at: ago(9), agent_note: "the installer finishes now", state: "waiting", decided_at: null, note: null }],
+    errors: [],
+  };
 
   function connect(name) {
     const snap = (scenarios[name] || scenarios.busy)();
@@ -261,6 +318,85 @@
           snap.history.push(record(0, "user", "env.down", args.env));
         }
         return { ok: true, data: {}, error: null };
+      }
+      // M4 (design 0020): what waits for a decision, the review pack.
+      if (command === "pending_snapshot") return JSON.parse(JSON.stringify(waiting));
+      if (command === "approval_decide") {
+        const item = waiting.approvals.find((approval) => approval.job === args.job);
+        if (item && args.approve && (item.gate === "waiver" || item.gate === "release")) {
+          return { outcome: "not_sent", owner: "unavailable" };
+        }
+        waiting.approvals = waiting.approvals.filter((approval) => approval.job !== args.job);
+        return { outcome: "done", answer: { job: args.job, state: args.approve ? "running" : "failed" } };
+      }
+      if (command === "review_decide") {
+        waiting.reviews = waiting.reviews.filter((review) => review.review !== args.review);
+        return { outcome: "done", answer: { review: args.review, state: args.confirm ? "confirmed" : "rejected" } };
+      }
+      if (command === "read_method" && args.method === "target.list") {
+        return { ok: true, data: { targets: [{ name: "main", state: "running", memory_mb: 1024, networks: [], made_by: "agent" }] }, error: null };
+      }
+      if (command === "read_method" && args.method === "job.logs") {
+        const lines = Array.from({ length: 30 }, (_, n) => `[${String(n).padStart(2, "0")}] compiling unit ${n} of 30`);
+        return { ok: true, data: { job: args.job, stdout: lines.join("\n") + "\n", stderr: "" }, error: null };
+      }
+      if (command === "read_method" && args.method === "history.verify") {
+        return { ok: true, data: { ok: true, files: 1, lines: 1284, first_break: null }, error: null };
+      }
+      if (command === "read_method" && args.method === "evidence.list") {
+        const all = [
+          { id: "e5", created_at: ago(239), workspace: "web", verdict: "pass", reason: null, job: "jverify0001", problem: null },
+          { id: "e8", created_at: ago(60), workspace: "dev", verdict: "fail", reason: null, job: "jverify0002", problem: null },
+          { id: "e9", created_at: ago(11), workspace: "web", verdict: "inconclusive", reason: "approximate_only", job: "jverify0003", problem: null },
+        ];
+        const rows = all.filter((row) => (!args.params.verdict || row.verdict === args.params.verdict) && (!args.params.workspace || row.workspace === args.params.workspace));
+        return { ok: true, data: { evidence: rows }, error: null };
+      }
+      if (command === "read_method" && args.method === "evidence.get") {
+        const manifest = {
+          id: args.params.id, created_at: ago(60), job: "jverify0002", workspace: "dev",
+          inputs: { files: [{ role: "image", path: "out/disk.img", sha256: "4f2a".repeat(16), size: 1024 }], check_sha256: "1".repeat(64), check_file: "checks/boot.yaml", target_sha256: "2".repeat(64), base_image: "sysemble-vm:0.4.1", base_image_sha256: "3".repeat(64), runtime_version: "0.0.1", emulator: { version: "9", machine: "virt", accel: "hvf", arch: "aarch64" } },
+          environment: "simulated", protection: "sealed", origin: { workspace: "dev", checkpoint: "c5", stage: null },
+          verdict: "fail", reason: null, tally: { pass: 0, fail: 1, inconclusive: 0 },
+          runs: [{ run: 1, verdict: "fail", reason: null, steps: [
+            { index: 1, kind: "boot", params: {}, verdict: "pass", reason: null, detail: "reached login after 21 s" },
+            { index: 2, kind: "assert", params: {}, verdict: "fail", reason: null, detail: "the output is \"2.0\", expected \"1.0\"" },
+          ] }],
+          limitations: [], previous: null,
+        };
+        return { ok: true, data: { manifest, files: [{ path: "frames/3.png", size: 1, sha256: "0".repeat(64) }, { path: "serial/boot-1", size: 1, sha256: "0".repeat(64) }], digest: "0".repeat(64), dir: "/demo" }, error: null };
+      }
+      if (command === "evidence_file") {
+        if (args.path.endsWith(".png")) {
+          const canvas = document.createElement("canvas");
+          canvas.width = 320;
+          canvas.height = 120;
+          const draw = canvas.getContext("2d");
+          draw.fillStyle = "#000";
+          draw.fillRect(0, 0, 320, 120);
+          draw.fillStyle = "#ccc";
+          draw.font = "14px monospace";
+          draw.fillText("Debian GNU/Linux 12 demo ttyS0", 10, 30);
+          draw.fillText("demo login: _", 10, 54);
+          return { ok: true, data: { path: args.path, kind: "image", data: canvas.toDataURL(), truncated: false }, error: null };
+        }
+        return { ok: true, data: { path: args.path, kind: "text", data: "[    0.000000] Booting Linux\n[    2.140000] systemd[1]: Reached target Login Prompts.\ndemo login: ", truncated: false }, error: null };
+      }
+      if (command === "read_method" && args.method === "evidence.verify") {
+        return { ok: true, data: { checked: [args.params.id] }, error: null };
+      }
+      if (command === "read_method" && args.method === "gate.get") {
+        return { ok: true, data: JSON.parse(JSON.stringify(rules)), error: null };
+      }
+      if (command === "gates_save") {
+        const loosened = ["rm", "network", "credential"].some((gate) => rules.gates[gate] && !args.gates[gate]);
+        if (loosened) return { outcome: "not_sent", owner: "unavailable" };
+        rules.gates = { ...rules.gates, ...args.gates };
+        rules.approval_timeout_s = args.approvalTimeoutS;
+        return { outcome: "done", answer: rules };
+      }
+      if (command === "read_method" && args.method === "review.pack") {
+        return { ok: true, data: { pack: JSON.parse(JSON.stringify(PACK)) }, error: null };
       }
       if (command === "set_language") return null;
       if (command === "job_cancel") {
