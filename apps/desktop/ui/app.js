@@ -642,6 +642,10 @@
       ui.decide.busy = false;
       await refresh();
       render(true);
+      // The decision is made (or not sent): the list, with the next item
+      // selected, takes the focus, wherever the decision was made from.
+      const decisions = document.querySelector("#view-inbox .decisions");
+      if (ui.view === "inbox" && !ui.compare && decisions) decisions.focus({ preventScroll: true });
     }
   }
 
@@ -651,7 +655,11 @@
       const key = event.key.toLowerCase();
       if (event.target && event.target.tagName === "INPUT") {
         if (event.key === "Enter") act({ do: "reject", item: ui.compare.item });
-        else if (event.key === "Escape") closeCompare();
+        else if (event.key === "Escape") {
+          // Esc folds the reason away (as its placeholder says), not the page.
+          ui.compare.noting = false;
+          render(true);
+        }
         return event.key === "Enter" || event.key === "Escape";
       }
       if (key === "c") act({ do: "confirm", item: ui.compare.item });
@@ -2683,6 +2691,37 @@
   // Re-render only when something visible changed, so focus, scroll position,
   // open details and open menus survive the 1.5 s poll. What counts as a
   // visible change is decided in logic.js.
+  // A redraw replaces the view's elements, and the one that had the focus
+  // with them. Where it was inside the view, the focus goes to the element
+  // of the same kind and text in the same place (after a decision: the
+  // same button of the next item); else to the list of decisions or the
+  // view's first button, so a keyboard user does not start over at the top.
+  function focusText(element) {
+    return (element.innerText || element.value || element.getAttribute("aria-label") || "").trim();
+  }
+
+  function focusKey(root) {
+    const active = document.activeElement;
+    if (!root || !active || active === document.body || !root.contains(active)) return null;
+    const text = focusText(active);
+    const same = Array.from(root.querySelectorAll(active.tagName)).filter((element) => focusText(element) === text);
+    return { tag: active.tagName, text, index: Math.max(0, same.indexOf(active)) };
+  }
+
+  function restoreFocus(root, key) {
+    if (!root || !key) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && document.contains(active)) return;
+    const same = Array.from(root.querySelectorAll(key.tag)).filter(
+      (element) => !element.disabled && focusText(element) === key.text,
+    );
+    const target =
+      same[Math.min(key.index, same.length - 1)] ||
+      root.querySelector(".decisions") ||
+      root.querySelector("button:not([disabled]), [tabindex='0']");
+    if (target) target.focus({ preventScroll: true });
+  }
+
   function render(force) {
     const now = new Date();
     const inbox = snapshot ? deriveInbox(snapshot, ui.dismissed, now, pending) : [];
@@ -2702,6 +2741,8 @@
     });
     if (!force && signature === lastSignature) return;
     lastSignature = signature;
+    const viewRoot = $(`view-${ui.view}`);
+    const kept = focusKey(viewRoot);
     renderShell(snapshot, inbox, decisions);
     if (ui.view === "inbox" && ui.compare) renderCompare();
     else if (ui.view === "inbox") renderInbox(snapshot, inbox, decisions);
@@ -2711,6 +2752,7 @@
     else if (ui.view === "log") renderLog(snapshot, now);
     else if (ui.view === "settings") renderSettings(snapshot);
     if (snapshot) renderQuit(snapshot.quit);
+    restoreFocus(viewRoot, kept);
   }
 
   /* ---------------------------------------------------------------- actions */
