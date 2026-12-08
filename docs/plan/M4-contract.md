@@ -226,7 +226,7 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 **接口层面的两处改动：**
 
 - `ErrorBody` 加可选的 `details`（对象；没有时不出现）。M4 里用到它的有三处：`SYSEMBLE_APPROVAL_REQUIRED` 的 `{job, gate}`；`baseline.waive` 遇到已有一个等批准的豁免时，`SYSEMBLE_INVALID_ARGUMENT` 的 `{job}`（下面的失败表）；`job.wait` 时限到了的 `SYSEMBLE_TIMEOUT` 的 `{state}`（修订 1）。
-- `JobState` 加 `awaiting_approval`（非终态）。命令行的 `job status`、`job list` 把它打成“等你批准”。
+- `JobState` 加 `awaiting_approval`（非终态）。命令行的文字输出照 M1 一律是英文：`job list` 的状态列照写 `awaiting_approval`，`job status` 多一行 `waiting for the user's approval: sysemble approval list`（修订 4）。
 - **协议版本升到 2**（K3 的 `v`）。旧的类型对不认识的字段与取值是拒绝的（`ErrorBody` 不收未知字段、`JobState` 是封闭的枚举），旧的命令行读到上面两处会直接出错，所以不让它读到：命令行与运行时同在 App 包里、一起发布（0005 §13），版本不同时照 K3 返回 `SYSEMBLE_VERSION_MISMATCH`，`next` 写明双方的版本——新命令行对旧运行时、旧命令行对新运行时都一样。从 M4 起，凡是旧客户端读不了的接口改动都升协议版本。
 
 | 方法 | 用户 | 只读 | 长任务 | 参数 | 回答 |
@@ -251,6 +251,7 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
 | `baseline.waive` | 否 | 否 | 否 | `job`；`deviation`；`reason`（至多 2000 字符） | 总是 `SYSEMBLE_APPROVAL_REQUIRED`（闸门 `waiver`） |
 | `verify.run`（改） | 否 | 否 | 是 | 加 `baseline`（名字） | 结果加 `baseline`（Q8 第 3 条） |
 | `env.up`、`env.rm`（改） | 否 | 否 | `env.up` 是 | 不变 | 落在闸门上时 `SYSEMBLE_APPROVAL_REQUIRED`（Q4） |
+| `evidence.list`（改，修订 4） | 否 | 是 | 否 | 不变 | 每行加 `check_file`：清单里 `inputs.check_file` 的同一个值；M4 之前的证据、清单读不了的为 `null` |
 | `env.tree`、`summary`（改） | 否 | 是 | 否 | 不变 | 节点加 `review`（`null` 或 `{review, state, note, decided_at}`）；`summary` 加“最近的确认与驳回”一段 |
 | `release.run`（M4b） | 否 | 否 | 是 | `env`；`file` | 任务的结果：`release`（编号）、`statement`、`signature`（共享目录里的路径）、各份判定与证据 |
 | `release.list`（M4b） | 否 | 是 | 否 | 无 | `releases`：每项编号、名字、版本、产物摘要、时间 |
@@ -400,4 +401,4 @@ M4a 不等 M4b。M4b 的设计在本文写定，实现等账号；账号迟迟�
   3. **`approx-only` 照原文永远不会命中。** M2 起的规定是 `assert` 不能由读屏的识别通过（M2 契约 L9 的断言表：只有识别可用时断言“没有结论”，原因 `approximate_only`），所以“通过的断言全部只来自近似的来源”的判定不存在。原文想抓的是“通过只靠识别撑着”。改为：最近一次判定里，有经由读屏识别通过的步骤（`wait` 等到的文字只来自识别），而通过的 `assert` 一个也没有。
   4. **`image-moved` 的修改时间没有记下。** 证据清单记下了输入的大小与摘要，没有判定时文件的修改时间。改为：判定用的镜像（`inputs.files` 里 `role` 为 `image` 的）在共享目录的同一路径上，现在的大小与清单里的不同，或现在的修改时间晚于证据的 `created_at`，或那里已经不是一个普通文件——三者有一就命中。只读元数据，不跟随链接，不重算摘要。二分的证据的输入取自某一步的源目录而不是共享目录本身，这一条对它不比，审查包写明。
 - **修订 3**（2026-12-07，待独立复核）：Q8 第 3 条与 Q13 `baseline.result` 一行。偏离的定义是“基线检验里每一步不是 `pass`、也不是 `not_run` 的”，没有判的基线检验（agent 的检验里缺这个被测机名、检验机没起来、中途被取消）一步也没有，照原文没有偏离；agent 的检验 `pass` 时 `baseline.result` 就是 `pass`——一份基线检验根本没判却算通过，与 Q8 第 4 条的用意相反。改为：整份没有判的基线检验记一条偏离，编号 `<基线检验名>:0`（步骤序号 0 表示整份），`verdict` 为 `inconclusive`，`reason` 是没有判的原因（`baseline_target_missing`、L8 的原因、`cancelled`）；它与别的偏离一样可以豁免。同时写明：`repeat` 大于 1 时，同一步在几次执行里都不是 `pass` 也只算一条偏离，结论取最差的（`fail` 先于 `inconclusive`）。第一轮复核后补明：Q15 第 9 条加上 `:0` 偏离、`overall` 与豁免它之后的验收和 `repeat` 的断言，Q13 `baseline.result` 一行写明 `step` 可以是 0。
-
+- **修订 4**（2026-12-08，待独立复核）：Q13 加 `evidence.list` 一行。证据页的列表每条第二行写检验的文件名（Q9 第 5 条，设计 0020 §6），而 `evidence.list` 的每行（M3 N12）只有编号、时间、工位、判定、原因、任务号，页面只能为每一条再取一次清单。改为：每行加 `check_file`，就是清单里 `inputs.check_file`（修订 2）的同一个值；M4 之前的证据、清单读不了的为 `null`。只加一项可空的字段，属协议版本 2 之内。派生的索引（M3 N12）照旧：已经建好的索引里没有这一项的行读作 `null`，直到索引被重建——M4 之前的证据本来就没有这个名字，所以只有在这一版之前、用 M4 第一包留下的证据会少写这一行。同一修订还改 Q13 开头 `awaiting_approval` 的一句：原文让命令行把它“打成‘等你批准’”，而命令行的文字输出从 M1 起一律是英文，照原文会在英文的表里出现一格中文；改为 `job list` 的状态列照写 `awaiting_approval`，`job status` 多一行 `waiting for the user's approval: sysemble approval list`。
