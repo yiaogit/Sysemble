@@ -98,10 +98,16 @@ Evidence: [docs/plan/M3-contract.md](docs/plan/M3-contract.md) (§N14, the accep
 
 A desktop app hosts the runtime and shows what needs you.
 
-- **To do** comes first: a failed job, a workspace with a problem, a workspace you are holding.
+- **Pending** comes first: requests waiting for your approval, checkpoints the agent asked you to look at, then a failed job, a workspace with a problem, a workspace you are holding.
+- **Approval points.** Removing a workspace, starting one with network access, and attaching a credential can each be made to wait for you (attaching a credential waits by default). The request waits as a job until you approve or deny it in the app, with a note if you like, or until it expires after a time you set. The rules change only in the app; if their file is changed outside it, every gate that can be switched off is on again and Pending says so.
+- **Review.** The agent can ask you to look at a checkpoint. The comparison puts it next to the last one you confirmed: what was done in between, both verdicts, the last screen of each, and which of eight rules hit (for example fewer assertions than before, or a changed check). You confirm or reject it; the decision shows in `sysemble env tree` and in the summary.
+- **Credentials.** You register an access token or an SSH key in the app; the value is kept in the macOS keychain. Attached to a workspace, a key is offered through an SSH agent and a token through a git credential helper, and neither is written to the workspace disk. A credential never passes through the agent's requests and answers or into any record the tool writes, and wherever a token's value would appear in what the tool hands out (an answer, an event, a job log, the record, evidence) it is replaced by `[credential:<name>]`. This is not the same as the agent being unable to get it: the agent is root in its workspace, so while a credential is attached it can use the key to sign anything and can read a token at the moment it is used. That is why attaching one waits for you by default.
+- **Baselines.** `sysemble verify --baseline minimal` runs the checks the app ships next to the agent's own: the login prompt within 300 s, nothing listening outside the loopback address except SSH, no world-writable directory without the sticky bit. Every deviation is listed, and only you can waive one, for that verdict only.
 - **Take over** a workspace and the agent's new changes are refused until you **hand back**; commands already running finish.
+- **Evidence** can be browsed and filtered; a verdict opens on its steps, screen frames and serial log.
 - **History** lists what the agent and you did, one sentence per recorded request.
-- A menu-bar menu offers the same take over and hand back without opening the window.
+- Approving a waiver, registering a credential and loosening the rules first ask macOS to verify the owner of the Mac (Touch ID or the login password).
+- Notifications for new requests and failed jobs; the menu bar shows how many things wait for you and offers take over and hand back without opening the window.
 - Chinese and English, light and dark, following the system.
 
 <picture>
@@ -109,7 +115,7 @@ A desktop app hosts the runtime and shows what needs you.
   <img src="docs/assets/readme/control.en.light.svg" alt="Diagram: a workspace is controlled by the agent or by you, and taking over and handing back happen only in the app; every request except read-only ones is one line in a record whose lines are chained by digest.">
 </picture>
 
-Evidence: [docs/design/0007-app-interface.md](docs/design/0007-app-interface.md), [docs/acceptance/A-interface.md](docs/acceptance/A-interface.md). The hands-on checklist is in [docs/acceptance/M1.md](docs/acceptance/M1.md) §9.
+Evidence: [docs/design/0007-app-interface.md](docs/design/0007-app-interface.md), [docs/plan/M4-contract.md](docs/plan/M4-contract.md) (Q15, the acceptance items), [docs/acceptance/A-m4a-milestone.md](docs/acceptance/A-m4a-milestone.md), [tools/e2e/lib/m4_segment.sh](tools/e2e/lib/m4_segment.sh) (the real-machine checks). The hands-on checklists are in [docs/acceptance/M1.md](docs/acceptance/M1.md) §9 and in part 3 of the M4a record.
 
 ### Reference builds
 
@@ -147,6 +153,10 @@ To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](exa
 - **Bisection follows the first parent only**, at most 64 verdicts and 10 000 candidates; the cells of a matrix run one after another.
 - **Verified in virtual machines only.** Built images boot in QEMU and workspaces run under Virtualization.framework. Nothing has been verified on physical hardware.
 - **No formal signing.** The app and its helper are ad-hoc signed and not notarized; on another Mac the quarantine flag has to be cleared by hand.
+- **The owner check is the app's word.** The runtime records that the app said it verified the owner of the Mac; it cannot check that itself, since both run in the same process.
+- **Masking sees only the exact value.** A token's value is replaced where it appears byte for byte (fields that carry base64 are decoded first). Values that are encoded, split or cut short, values shown on a screen, and what workspaces and targets write to their own disks are not masked. A credential's list of hosts guards against using it in the wrong place, not against an agent that means to misuse it.
+- **A killed runtime leaves its key agent.** After `kill -9`, the per-workspace SSH agent stays until you log out (its socket is in a private directory, and the next attachment replaces it); the forwarding processes end about 45 s after the workspace stops.
+- **Baselines are not signed yet.** Anyone with access to your user account can edit the baselines the app ships.
 - **The spec says more than the builder does.** The builder honours the base (`debian` only), the package list, the host name taken from `meta.name`, and the output format. Users, locale, services, kernel parameters, security settings and several other fields are not applied yet. The output architecture follows the machine that runs the builder (x86_64 in CI).
 - **The reference build still needs the source tree.** The app carries its own runtime, image, command-line tool and helper, but the reference build falls back to `builders/` in the repository.
 - **File groups on `/work`.** On macOS, a file created in the workspace comes back owned by the host user, with the group of the repository folder.
@@ -158,7 +168,7 @@ To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](exa
 
 Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md); the architectural choices are in [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md).
 
-- **Interface and trust.** The full interface (live logs, jobs, browsing evidence), formal signing and notarization, approval points, credentials that never pass through the agent, and stronger protection of evidence.
+- **Trust.** Formal signing and notarization; a release gate that signs a declaration for an artifact once its checks and `minimal` pass and you approve; signatures over the record and the evidence; baselines protected by the same signature.
 - **More targets.** The reference build moved into the workspace, arm64 targets that run beside the workspace instead of emulated inside it, Android, virtual hardware profiles, and a Linux host.
 - **Evaluation** on complex scenarios.
 

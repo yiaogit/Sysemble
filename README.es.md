@@ -98,10 +98,16 @@ Evidencias: [docs/plan/M3-contract.md](docs/plan/M3-contract.md) (§N14, los cri
 
 Una aplicación de escritorio aloja el entorno de ejecución y muestra lo que requiere tu atención.
 
-- **Pendiente** va primero: una tarea fallida, un puesto con un problema, un puesto que tienes tomado.
+- **Pendiente** va primero: las peticiones que esperan tu aprobación, los puntos de control que el agente te pidió revisar y, después, una tarea fallida, un puesto con un problema, un puesto que tienes tomado.
+- **Puntos de aprobación.** Eliminar un puesto, arrancar uno con acceso a la red y asignarle una credencial pueden configurarse para que esperen por ti (asignar una credencial espera por defecto). La petición queda en espera como una tarea hasta que la apruebes o la rechaces en la aplicación, con una nota si quieres, o hasta que caduque tras el plazo que fijes. Las reglas solo se cambian en la aplicación; si su archivo se modifica fuera de ella, todas las puertas que pueden desactivarse vuelven a activarse y Pendiente lo indica.
+- **Revisión.** El agente puede pedirte que revises un punto de control. La comparación lo pone junto al último que confirmaste: lo que se hizo entre ambos, los dos veredictos, la última pantalla de cada uno y cuáles de las ocho reglas saltaron (por ejemplo, menos aserciones que antes o una comprobación cambiada). Lo confirmas o lo rechazas; la decisión aparece en `sysemble env tree` y en el resumen.
+- **Credenciales.** Registras un token de acceso o una clave SSH en la aplicación; el valor se guarda en el llavero de macOS. Asignada a un puesto, la clave se ofrece a través de un agente SSH y el token a través de un asistente de credenciales de git, y ninguno se escribe en el disco del puesto. Una credencial nunca pasa por las peticiones ni las respuestas del agente ni entra en ningún registro que escriba la herramienta, y donde el valor de un token aparecería en lo que la herramienta entrega (una respuesta, un evento, el registro de una tarea, el historial, una evidencia) se sustituye por `[credential:<nombre>]`. Eso no significa que el agente no pueda obtenerla: el agente es root en su puesto, así que mientras la credencial está asignada puede usar la clave para firmar cualquier cosa y puede leer un token en el momento en que se usa. Por eso asignarla espera tu aprobación por defecto.
+- **Líneas base.** `sysemble verify --baseline minimal` ejecuta, junto a las comprobaciones del agente, las que trae la aplicación: el aviso de inicio de sesión en menos de 300 s, nada escuchando fuera de la dirección de bucle local salvo SSH, ningún directorio con escritura para todos sin el bit sticky. Cada desviación se enumera y solo tú puedes eximirla, únicamente para ese veredicto.
 - Al **tomar el control** de un puesto, los cambios nuevos del agente se rechazan hasta que lo **devuelvas**; los comandos que ya estaban en marcha terminan.
+- Las **evidencias** se pueden explorar y filtrar; un veredicto se abre con sus pasos, capturas de pantalla y registro serie.
 - **Historial** muestra lo que hicisteis el agente y tú, una frase por petición registrada.
-- Un menú en la barra de menús ofrece las mismas acciones de tomar y devolver el control sin abrir la ventana.
+- Aprobar una exención, registrar una credencial y relajar las reglas piden antes a macOS que verifique al propietario del Mac (Touch ID o la contraseña de inicio de sesión).
+- Notificaciones de peticiones nuevas y de tareas fallidas; la barra de menús muestra cuántas cosas esperan por ti y ofrece tomar y devolver el control sin abrir la ventana.
 - En chino y en inglés, con tema claro y oscuro, siguiendo al sistema. La interfaz aún no está en español.
 
 <picture>
@@ -109,7 +115,7 @@ Una aplicación de escritorio aloja el entorno de ejecución y muestra lo que re
   <img src="docs/assets/readme/control.es.light.svg" alt="Diagrama: un puesto lo controla el agente o lo controlas tú, y tomar el control y devolverlo solo se hace desde la aplicación; cada petición, salvo las de solo lectura, es una línea de un registro cuyas líneas se encadenan por su resumen.">
 </picture>
 
-Evidencias: [docs/design/0007-app-interface.md](docs/design/0007-app-interface.md), [docs/acceptance/A-interface.md](docs/acceptance/A-interface.md). La lista de comprobación manual está en [docs/acceptance/M1.md](docs/acceptance/M1.md) §9.
+Evidencias: [docs/design/0007-app-interface.md](docs/design/0007-app-interface.md), [docs/plan/M4-contract.md](docs/plan/M4-contract.md) (Q15, los criterios de aceptación), [docs/acceptance/A-m4a-milestone.md](docs/acceptance/A-m4a-milestone.md), [tools/e2e/lib/m4_segment.sh](tools/e2e/lib/m4_segment.sh) (las comprobaciones en máquina real). Las listas de comprobación manual están en [docs/acceptance/M1.md](docs/acceptance/M1.md) §9 y en la tercera parte del registro de M4a.
 
 ### Compilaciones de referencia
 
@@ -147,6 +153,10 @@ Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/
 - **La bisección solo sigue el primer padre**, con un máximo de 64 veredictos y 10 000 candidatos; las celdas de una matriz se ejecutan una tras otra.
 - **Verificado solo en máquinas virtuales.** Las imágenes construidas arrancan en QEMU y los puestos funcionan bajo Virtualization.framework. Nada se ha verificado en hardware físico.
 - **Sin firma formal.** La aplicación y su componente auxiliar llevan una firma ad hoc y no están notarizados; en otro Mac hay que retirar a mano la marca de cuarentena.
+- **La verificación del propietario es la palabra de la aplicación.** El entorno de ejecución registra que la aplicación dijo haber verificado al propietario del Mac; no puede comprobarlo por sí mismo, porque ambos corren en el mismo proceso.
+- **El enmascaramiento solo reconoce el valor exacto.** El valor de un token se sustituye donde aparece byte a byte (los campos que llevan base64 se decodifican antes). No se enmascaran los valores codificados, partidos o recortados, los que se ven en una pantalla, ni lo que los puestos y las máquinas de prueba escriben en sus propios discos. La lista de hosts de una credencial evita usarla en el sitio equivocado, no frena a un agente que quiera abusar de ella.
+- **Un entorno de ejecución matado deja su agente de claves.** Tras un `kill -9`, el agente SSH de cada puesto sigue hasta que cierres la sesión (su socket está en un directorio privado y la siguiente asignación lo sustituye); los procesos de reenvío terminan unos 45 s después de que el puesto se detenga.
+- **Las líneas base aún no están firmadas.** Cualquiera con acceso a tu cuenta de usuario puede modificar las líneas base que trae la aplicación.
 - **La especificación dice más de lo que hace el constructor.** El constructor respeta la base (solo `debian`), la lista de paquetes, el nombre de host tomado de `meta.name` y el formato de salida. Usuarios, configuración regional, servicios, parámetros del kernel, ajustes de seguridad y otros campos todavía no se aplican. La arquitectura del resultado es la de la máquina que ejecuta el constructor (x86_64 en la CI).
 - **La compilación de referencia aún necesita el árbol de fuentes.** La aplicación incluye su propio entorno de ejecución, imagen, herramienta de línea de comandos y componente auxiliar, pero la compilación de referencia recurre a `builders/` en el repositorio.
 - **Grupo de los archivos en `/work`.** En macOS, un archivo creado en el puesto vuelve al anfitrión con el usuario del anfitrión como propietario y con el grupo de la carpeta del repositorio.
@@ -158,7 +168,7 @@ Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/
 
 Aún no implementado. El plan vigente está en [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md); las decisiones de arquitectura, en [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md).
 
-- **Interfaz y confianza.** La interfaz completa (registros en directo, tareas, explorar las evidencias), firma formal y notarización, puntos de aprobación, credenciales que nunca pasan por el agente y una protección más fuerte de las evidencias.
+- **Confianza.** Firma formal y notarización; una puerta de publicación que firma una declaración para un artefacto cuando sus comprobaciones y `minimal` pasan y tú lo apruebas; firmas sobre el registro y las evidencias; líneas base protegidas por la misma firma.
 - **Más máquinas de prueba.** La compilación de referencia trasladada al puesto, máquinas arm64 que funcionan junto al puesto en vez de emuladas dentro de él, Android, perfiles de hardware virtual y un anfitrión Linux.
 - **Evaluación** en escenarios complejos.
 
