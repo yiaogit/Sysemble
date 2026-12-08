@@ -30,6 +30,9 @@ pub(super) struct IndexEntry {
     pub reason: Option<Reason>,
     #[serde(default)]
     pub check_sha256: Option<String>,
+    /// The check file as the call named it (M4 revision 4).
+    #[serde(default)]
+    pub check_file: Option<String>,
     #[serde(default)]
     pub inputs: Vec<String>,
     #[serde(default)]
@@ -277,6 +280,9 @@ fn entry_from_manifest(manifest: &Value, seq: u64, at: &str) -> IndexEntry {
         check_sha256: get(&["inputs", "check_sha256"])
             .and_then(Value::as_str)
             .map(str::to_string),
+        check_file: get(&["inputs", "check_file"])
+            .and_then(Value::as_str)
+            .map(str::to_string),
         inputs: input_hashes,
         images,
         job: get(&["job"])
@@ -324,6 +330,7 @@ fn build_entries(store: &EvidenceStore, registered: &[Registered]) -> Vec<IndexE
                         .unwrap_or_else(|| "inconclusive".to_string()),
                     reason: None,
                     check_sha256: None,
+                    check_file: None,
                     inputs: Vec::new(),
                     images: Vec::new(),
                     job: one.job.clone().unwrap_or_default(),
@@ -357,6 +364,7 @@ impl IndexEntry {
             verdict,
             reason: self.reason,
             job: self.job.clone(),
+            check_file: self.check_file.clone(),
             problem: self.problem.clone(),
         }
     }

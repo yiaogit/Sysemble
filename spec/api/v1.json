@@ -5637,6 +5637,14 @@
               "additionalProperties": false,
               "description": "One row of `evidence.list`.",
               "properties": {
+                "check_file": {
+                  "default": null,
+                  "description": "判定时调用给的检验文件名（清单里的 `inputs.check_file`，M4 契约修订 4）； M4 之前的证据、以及清单读不了的，是 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "created_at": {
                   "type": "string"
                 },

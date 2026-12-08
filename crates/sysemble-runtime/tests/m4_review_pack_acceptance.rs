@@ -85,8 +85,16 @@ impl Bench {
             .unwrap(),
         )
         .unwrap();
-        // From M4 on, the evidence names the definition's file.
+        // From M4 on, the evidence names the definition's file, and so does
+        // its row in the list (revision 4).
         assert_eq!(manifest["inputs"]["check_file"], "checks/boot.yaml");
+        let listed = self
+            .client
+            .call_as("evidence.list", json!({"job": job}), "agent");
+        assert_eq!(
+            listed["result"]["evidence"][0]["check_file"], "checks/boot.yaml",
+            "{listed}"
+        );
         manifest["origin"]["checkpoint"]
             .as_str()
             .unwrap()

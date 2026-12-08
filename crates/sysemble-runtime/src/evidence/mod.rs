@@ -377,6 +377,7 @@ impl EvidenceStore {
                         verdict: manifest.verdict,
                         reason: manifest.reason,
                         job: manifest.job,
+                        check_file: manifest.inputs.check_file,
                         problem: None,
                     },
                     None => {
@@ -388,6 +389,7 @@ impl EvidenceStore {
                             verdict,
                             reason: None,
                             job: one.job.unwrap_or_default(),
+                            check_file: None,
                             problem: Some(
                                 if dir.is_dir() {
                                     "the manifest cannot be read"

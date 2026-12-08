@@ -349,3 +349,58 @@ fn the_same_request_at_once_from_many_connections_waits_as_one_job() {
         "{listed}"
     );
 }
+
+/// `approval.list` with `decided` gives every way a request can end, and
+/// `waiting` none of them (Q4 item 10): approved, denied, withdrawn and
+/// expired, newest first.
+#[test]
+fn every_way_a_request_ends_is_listed_as_decided() {
+    let fixture = Fixture::new("m4a-ends");
+    let runtime = fixture.start();
+    let client = Client::new(runtime.socket_path());
+    tighten(&client);
+
+    let approved = held_job(&up_as_agent(&client, &fixture, "one"));
+    assert!(decide(&client, &approved, "approve", None)
+        .get("error")
+        .is_none());
+    let done = client.wait_job(&approved, 60);
+    assert_eq!(done["result"]["state"], "succeeded", "{done}");
+    let denied = held_job(&up_as_agent(&client, &fixture, "two"));
+    assert!(decide(&client, &denied, "deny", Some("no"))
+        .get("error")
+        .is_none());
+    let withdrawn = held_job(&up_as_agent(&client, &fixture, "three"));
+    let cancelled = client.call_as("job.cancel", json!({"job": withdrawn}), "agent");
+    assert_eq!(cancelled["result"]["state"], "cancelled", "{cancelled}");
+    let expired = held_job(&up_as_agent(&client, &fixture, "four"));
+    let supervisor = runtime.runtime().supervisor().unwrap().clone();
+    assert_eq!(supervisor.jobs.expire_held(i64::MAX), 1);
+
+    let rows = |state: &str| -> Vec<(String, String)> {
+        let listed = client.call_as("approval.list", json!({ "state": state }), "agent");
+        listed["result"]["approvals"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{listed}"))
+            .iter()
+            .map(|approval| {
+                (
+                    approval["job"].as_str().unwrap().to_string(),
+                    approval["state"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let decided = rows("decided");
+    assert_eq!(
+        decided,
+        [
+            (expired.clone(), "expired".to_string()),
+            (withdrawn.clone(), "withdrawn".to_string()),
+            (denied.clone(), "denied".to_string()),
+            (approved.clone(), "approved".to_string()),
+        ],
+    );
+    assert!(rows("waiting").is_empty());
+    assert_eq!(rows("all"), decided);
+}

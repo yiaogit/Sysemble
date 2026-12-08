@@ -321,6 +321,10 @@ pub struct EvidenceSummary {
     pub verdict: Verdict,
     pub reason: Option<Reason>,
     pub job: String,
+    /// 判定时调用给的检验文件名（清单里的 `inputs.check_file`，M4 契约修订 4）；
+    /// M4 之前的证据、以及清单读不了的，是 `null`。
+    #[serde(default)]
+    pub check_file: Option<String>,
     /// 这条证据登记在链上，但它的目录不在了、或清单读不了时，这里写明是哪一种；
     /// 这时上面几项来自链上那一行（`reason` 为空）。没有问题时为 `null`。
     #[serde(default)]
@@ -540,6 +544,7 @@ mod tests {
                 verdict: Verdict::Inconclusive,
                 reason: Some(Reason::NoAccess),
                 job: "jabcdefghij".to_string(),
+                check_file: None,
                 problem: None,
             }],
         };

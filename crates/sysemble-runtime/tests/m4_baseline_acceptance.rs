@@ -190,6 +190,19 @@ fn a_verdict_with_a_baseline_lists_deviations_and_waivers_change_the_overall_res
         assert_eq!(manifest["inputs"]["files"], own["inputs"]["files"]);
     }
     assert_eq!(bench.manifest("e3")["baseline"]["check"], "bad");
+    // In the list too: the agent's row names its file, the baseline's none.
+    let listed = client.call_as("evidence.list", json!({"job": job}), "agent");
+    let files: Vec<&Value> = listed["result"]["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["check_file"])
+        .collect();
+    assert_eq!(
+        files,
+        [&json!("check.yaml"), &Value::Null, &Value::Null],
+        "{listed}"
+    );
 
     // The overall result: a failing deviation not waived.
     let now = client.call_as("baseline.result", json!({"job": job}), "agent");

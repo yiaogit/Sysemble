@@ -90,6 +90,25 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "job.logs" => job_logs(data),
         "job.wait" => job_wait(data),
         "job.cancel" => kv(&[("job", text(data, "job")), ("state", text(data, "state"))]),
+        "gate.get" | "gate.set" => gate_lines(data),
+        "approval.list" => approval_list(data),
+        "approval.decide" => kv(&[("job", text(data, "job")), ("state", text(data, "state"))]),
+        "review.request" => kv(&[
+            ("review", text(data, "review")),
+            ("env", text(data, "env")),
+            ("node", text(data, "node")),
+            ("state", text(data, "state")),
+        ]),
+        "review.list" => review_list(data),
+        "review.decide" => kv(&[
+            ("review", text(data, "review")),
+            ("state", text(data, "state")),
+        ]),
+        "review.pack" => review_pack(data),
+        "review.diff" => kv(&[("job", text(data, "job"))]),
+        "baseline.list" => baseline_list(data),
+        "baseline.show" => baseline_show(data),
+        "baseline.result" => baseline_result(data),
         "history.query" => history(data),
         "history.verify" => history_verify(data),
         "gc" => gc(data),
@@ -471,6 +490,458 @@ fn target_copy(data: &Value) -> Vec<String> {
     )]
 }
 
+fn on_off(value: bool) -> String {
+    if value {
+        "on".to_string()
+    } else {
+        "off".to_string()
+    }
+}
+
+fn gate_lines(data: &Value) -> Vec<String> {
+    let Some(gates) = data.get("gates") else {
+        return fallback(data);
+    };
+    let mut lines = kv(&[
+        (
+            "rm",
+            on_off(gates.get("rm").and_then(Value::as_bool).unwrap_or(false)),
+        ),
+        (
+            "network",
+            on_off(
+                gates
+                    .get("network")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
+        ),
+        (
+            "credential",
+            on_off(
+                gates
+                    .get("credential")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
+        ),
+        (
+            "waiver",
+            format!(
+                "{} (always)",
+                on_off(gates.get("waiver").and_then(Value::as_bool).unwrap_or(true))
+            ),
+        ),
+        (
+            "release",
+            format!(
+                "{} (always)",
+                on_off(
+                    gates
+                        .get("release")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true)
+                )
+            ),
+        ),
+        ("approval_timeout_s", number(data, "approval_timeout_s")),
+        ("source", text(data, "source")),
+        ("saved_with", text(data, "saved_with")),
+    ]);
+    match text(data, "source") {
+        source if source == "changed_outside" => lines.push("note: the rules file was changed outside the app, so every gate is on until the app saves them".to_string()),
+        source if source == "defaults" => lines.push("note: no rules have been saved; these are the defaults".to_string()),
+        _ => {}
+    }
+    lines
+}
+
+fn approval_list(data: &Value) -> Vec<String> {
+    let Some(items) = data.get("approvals").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if items.is_empty() {
+        return vec!["no approvals".to_string()];
+    }
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| {
+            vec![
+                text(item, "job"),
+                text(item, "gate"),
+                text(item, "env"),
+                text(item, "state"),
+                text(item, "requested_at"),
+                text(item, "expires_at"),
+                text(item, "decided_at"),
+                check_truncate(&text(item, "summary"), 60),
+            ]
+        })
+        .collect();
+    let table_lines = table(
+        &[
+            "JOB",
+            "GATE",
+            "ENV",
+            "STATE",
+            "REQUESTED",
+            "EXPIRES",
+            "DECIDED",
+            "SUMMARY",
+        ],
+        rows,
+    );
+    let mut out = vec![table_lines[0].clone()];
+    for (i, item) in items.iter().enumerate() {
+        out.push(table_lines[1 + i].clone());
+        if let Some(note) = item
+            .get("note")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+        {
+            out.push(format!("    note: {}", check_truncate(note, 100)));
+        }
+    }
+    out
+}
+
+fn review_list(data: &Value) -> Vec<String> {
+    let Some(items) = data.get("reviews").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if items.is_empty() {
+        return vec!["no reviews".to_string()];
+    }
+    let rows = items
+        .iter()
+        .map(|x| {
+            vec![
+                text(x, "review"),
+                text(x, "env"),
+                text(x, "node"),
+                text(x, "state"),
+                text(x, "requested_at"),
+                text(x, "decided_at"),
+                check_truncate(&text(x, "agent_note"), 40),
+                check_truncate(&text(x, "note"), 40),
+            ]
+        })
+        .collect();
+    table(
+        &[
+            "REVIEW",
+            "ENV",
+            "NODE",
+            "STATE",
+            "REQUESTED",
+            "DECIDED",
+            "AGENT_NOTE",
+            "NOTE",
+        ],
+        rows,
+    )
+}
+
+fn rule_status(rule: &Value) -> String {
+    if rule.get("hit").and_then(Value::as_bool).unwrap_or(false) {
+        "hit".to_string()
+    } else if rule
+        .get("not_compared")
+        .and_then(Value::as_array)
+        .is_some_and(|v| !v.is_empty())
+    {
+        "not compared".to_string()
+    } else {
+        "-".to_string()
+    }
+}
+
+fn review_pack(data: &Value) -> Vec<String> {
+    let Some(pack) = data.get("pack") else {
+        return fallback(data);
+    };
+    let node = pack.get("node");
+    let mut lines = Vec::new();
+    let mut node_line = format!(
+        "{}:{}",
+        node.and_then(|n| n.get("env"))
+            .map(textv)
+            .unwrap_or_default(),
+        node.and_then(|n| n.get("checkpoint"))
+            .map(textv)
+            .unwrap_or_default()
+    );
+    if let Some(r) = pack
+        .get("review")
+        .and_then(Value::as_str)
+        .filter(|r| !r.is_empty())
+    {
+        node_line.push_str(&format!(" (review {r})"));
+    }
+    lines.push(format!("  node     {node_line}"));
+    if let Some(base) = pack.get("base").filter(|b| !b.is_null()) {
+        let bn = base.get("node");
+        let b = format!(
+            "{}:{}",
+            bn.and_then(|n| n.get("env")).map(textv).unwrap_or_default(),
+            bn.and_then(|n| n.get("checkpoint"))
+                .map(textv)
+                .unwrap_or_default()
+        );
+        let is = text(base, "is");
+        let suffix = if is == "line_start" {
+            " (start of its line)"
+        } else {
+            " (confirmed)"
+        };
+        lines.push(format!("  base     {b}{suffix}"));
+    } else {
+        lines.push("  base     -  (the first node of its line)".to_string());
+    }
+    if let Some(note) = pack
+        .get("agent_note")
+        .and_then(|n| n.get("text"))
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+    {
+        lines.push(format!("  agent    \"{}\"", check_clean(note)));
+    }
+    let between = pack
+        .get("between")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let omitted = pack
+        .get("between_omitted")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let mut b = format!("  between  {between} operations");
+    if omitted > 0 {
+        b.push_str(&format!(", {omitted} not listed"));
+    }
+    lines.push(b);
+    if let Some(note) = pack
+        .get("between_note")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+    {
+        lines.push(format!("         {}", check_clean(note)));
+    }
+    lines.push(format!(
+        "  rules    {}",
+        check_clean(&text(pack, "statement"))
+    ));
+    let rules = pack
+        .get("rules")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let width = rules
+        .iter()
+        .filter_map(|r| r.get("rule").and_then(Value::as_str))
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(0);
+    for rule in &rules {
+        let name = text(rule, "rule");
+        let status = rule_status(rule);
+        lines.push(format!("  {name:<width$}  {status}"));
+        for finding in rule
+            .get("hits")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .chain(
+                rule.get("not_compared")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten(),
+            )
+        {
+            let detail = check_clean(&text(finding, "detail"));
+            let about = finding
+                .get("about")
+                .and_then(|a| a.get("text"))
+                .and_then(Value::as_str);
+            lines.push(format!(
+                "      {}",
+                if let Some(a) = about {
+                    format!("{}: {detail}", check_clean(a))
+                } else {
+                    detail
+                }
+            ));
+        }
+    }
+    for (title, side) in [
+        ("node verdicts", Some("node_side")),
+        ("base verdicts", Some("base_side")),
+    ] {
+        if let Some(side_name) = side {
+            if let Some(side) = pack.get(side_name).filter(|v| !v.is_null()) {
+                lines.push(title.to_string());
+                match side.get("verdicts").and_then(Value::as_array) {
+                    None => lines.push("  -".to_string()),
+                    Some(vs) if vs.is_empty() => lines.push("  -".to_string()),
+                    Some(vs) => {
+                        for v in vs {
+                            let mut verdict = text(v, "verdict");
+                            if !text(v, "reason").is_empty()
+                                && !v.get("reason").map(Value::is_null).unwrap_or(true)
+                            {
+                                verdict.push('/');
+                                verdict.push_str(&text(v, "reason"));
+                            }
+                            let cf = v
+                                .get("check_file")
+                                .and_then(|c| c.get("text"))
+                                .and_then(Value::as_str)
+                                .map(check_clean)
+                                .unwrap_or_else(|| "-".to_string());
+                            let mut line = format!("  {}  {}  {cf}", text(v, "evidence"), verdict);
+                            if let Some(a) = v.get("asserts").and_then(Value::as_u64) {
+                                line.push_str(&format!("  asserts {a}"));
+                            }
+                            lines.push(line);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    lines
+}
+
+fn baseline_list(data: &Value) -> Vec<String> {
+    let Some(items) = data.get("baselines").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if items.is_empty() {
+        return vec!["no baselines".to_string()];
+    }
+    let rows = items
+        .iter()
+        .map(|b| {
+            vec![
+                text(b, "name"),
+                b.get("checks")
+                    .and_then(Value::as_array)
+                    .map(|v| {
+                        v.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_default(),
+                check_truncate(&text(b, "description"), 60),
+            ]
+        })
+        .collect();
+    table(&["NAME", "CHECKS", "DESCRIPTION"], rows)
+}
+
+fn baseline_show(data: &Value) -> Vec<String> {
+    if data.get("checks").and_then(Value::as_array).is_none() {
+        return fallback(data);
+    }
+    let mut lines = kv(&[
+        ("name", text(data, "name")),
+        ("description", check_clean(&text(data, "description"))),
+    ]);
+    for check in data["checks"].as_array().unwrap() {
+        lines.push(format!(
+            "check {}  sha256 {}",
+            text(check, "name"),
+            check_text12(&text(check, "sha256"))
+        ));
+        let raw_text = text(check, "text");
+        let mut body = raw_text.split('\n').collect::<Vec<_>>();
+        while body.last().is_some_and(|line| line.is_empty()) {
+            body.pop();
+        }
+        for line in body {
+            // A blank line inside the text stays, without trailing spaces.
+            if line.trim().is_empty() {
+                lines.push(String::new());
+            } else {
+                lines.push(format!("    {}", check_clean(line)));
+            }
+        }
+    }
+    lines
+}
+
+fn baseline_result(data: &Value) -> Vec<String> {
+    let Some(checks) = data.get("checks").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    let mut lines = kv(&[
+        ("job", text(data, "job")),
+        ("own_verdict", text(data, "own_verdict")),
+        ("overall", text(data, "overall")),
+    ]);
+    if checks.is_empty() {
+        lines.push("no baseline checks".to_string());
+    } else {
+        let rows = checks
+            .iter()
+            .map(|c| {
+                let mut v = text(c, "verdict");
+                if !text(c, "reason").is_empty()
+                    && !c.get("reason").map(Value::is_null).unwrap_or(true)
+                {
+                    v.push('/');
+                    v.push_str(&text(c, "reason"));
+                }
+                vec![text(c, "name"), v, text(c, "evidence")]
+            })
+            .collect();
+        lines.extend(table(&["CHECK", "VERDICT", "EVIDENCE"], rows));
+    }
+    let devs = data
+        .get("deviations")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if devs.is_empty() {
+        lines.push("no deviations".to_string());
+    } else {
+        let rows: Vec<Vec<String>> = devs
+            .iter()
+            .map(|d| {
+                vec![
+                    text(d, "id"),
+                    text(d, "verdict"),
+                    text(d, "reason"),
+                    d.get("waiver")
+                        .filter(|w| !w.is_null())
+                        .map(|w| format!("yes {}", text(w, "approved_at")))
+                        .unwrap_or_else(|| "no".to_string()),
+                ]
+            })
+            .collect();
+        let table_lines = table(&["DEVIATION", "VERDICT", "REASON", "WAIVED"], rows.clone());
+        lines.push(table_lines[0].clone());
+        for (i, d) in devs.iter().enumerate() {
+            lines.push(table_lines[1 + i].clone());
+            if let Some(w) = d.get("waiver").filter(|w| !w.is_null()) {
+                lines.push(format!(
+                    "    waived because: {}",
+                    check_truncate(&text(w, "reason"), 100)
+                ));
+            }
+        }
+    }
+    lines
+}
+
+fn check_text12(v: &str) -> String {
+    v.chars().take(12).collect()
+}
+fn textv(v: &Value) -> String {
+    v.as_str().unwrap_or("").to_string()
+}
+
 const CHECK_SUMMARY_WIDTH: usize = 40;
 const CHECK_RESULT_WIDTH: usize = 16;
 const CHECK_DETAIL_WIDTH: usize = 80;
@@ -733,10 +1204,21 @@ fn evidence_list(data: &Value) -> Vec<String> {
             text(item, "created_at"),
             text(item, "workspace"),
             check_clean(&verdict),
+            {
+                let cf = text(item, "check_file");
+                if cf == "-" {
+                    "-".to_string()
+                } else {
+                    check_truncate(&cf, 40)
+                }
+            },
             job,
         ]);
     }
-    table(&["ID", "CREATED", "WORKSPACE", "VERDICT", "JOB"], rows)
+    table(
+        &["ID", "CREATED", "WORKSPACE", "VERDICT", "CHECK", "JOB"],
+        rows,
+    )
 }
 
 fn evidence_verify(data: &Value) -> Vec<String> {
@@ -1181,6 +1663,9 @@ fn job_status(data: &Value) -> Vec<String> {
         ("finished_at", text(data, "finished_at")),
         ("exit_code", text(data, "exit_code")),
     ]);
+    if text(data, "state") == "awaiting_approval" {
+        lines.push("waiting for the user's approval: sysemble approval list".to_string());
+    }
     if let Some(error) = data.get("error").filter(|error| !error.is_null()) {
         lines.push(format!(
             "error: {}: {}",
@@ -2665,7 +3150,7 @@ mod tests {
     fn evidence_list_has_three_rows_and_empty() {
         let data = json!({"evidence": [
             {"id": "e1", "created_at": "2026-12-05T15:34:56Z", "workspace": "dev",
-             "verdict": "pass", "reason": null, "job": "jxil9m1qgsv", "problem": null},
+             "verdict": "pass", "reason": null, "check_file": "checks/boot.yaml", "job": "jxil9m1qgsv", "problem": null},
             {"id": "e2", "created_at": "2026-12-05T15:40:02Z", "workspace": "dev",
              "verdict": "inconclusive", "reason": "cancelled", "job": "ja6s3t4bf1k", "problem": null},
             {"id": "e3", "created_at": "2026-12-05T15:41:10Z", "workspace": "dev",
@@ -2673,6 +3158,8 @@ mod tests {
         ]});
         let lines = method_lines("evidence.list", &data);
         assert_eq!(lines[0].split_whitespace().next(), Some("ID"));
+        assert!(lines[0].contains("CHECK"));
+        assert!(lines[1].contains("checks/boot.yaml"));
         assert!(lines[1].contains("e1") && lines[1].contains("pass"));
         assert!(lines[2].contains("inconclusive/cancelled"));
         assert!(lines[3].contains("! directory missing"));
@@ -2756,6 +3243,449 @@ mod tests {
         assert_eq!(
             evidence_unavailable_line("e7", "bad\nthing"),
             "evidence: e7  (could not be read: bad thing)"
+        );
+    }
+
+    #[test]
+    fn gate_outputs_three_sources() {
+        let base = json!({"gates":{"rm":true,"network":false,"credential":true,"waiver":true,"release":true},"approval_timeout_s":86400,"source":"ok","saved_with":null});
+        let lines = method_lines("gate.get", &base);
+        assert_eq!(lines[0], "  rm                  on");
+        assert_eq!(lines[3], "  waiver              on (always)");
+        assert_eq!(lines[7], "  saved_with          -");
+        let mut changed = base.clone();
+        changed["source"] = json!("changed_outside");
+        assert_eq!(method_lines("gate.get", &changed).last().unwrap(), "note: the rules file was changed outside the app, so every gate is on until the app saves them");
+        let mut defaults = base;
+        defaults["source"] = json!("defaults");
+        assert_eq!(
+            method_lines("gate.get", &defaults).last().unwrap(),
+            "note: no rules have been saved; these are the defaults"
+        );
+    }
+
+    #[test]
+    fn approval_list_inserts_note_and_empty() {
+        let data = json!({"approvals":[
+            {"job":"j1","gate":"rm","env":"dev","state":"waiting","requested_at":"T","expires_at":"T","decided_at":null,"summary":"s","note":null},
+            {"job":"j2","gate":"network","env":null,"state":"denied","requested_at":"T","expires_at":"T","decided_at":"T","summary":"s2","note":"why"}
+        ]});
+        let lines = method_lines("approval.list", &data);
+        assert!(lines[1].starts_with("j1"));
+        assert_eq!(lines[3], "    note: why");
+        assert_eq!(
+            method_lines("approval.list", &json!({"approvals":[]})),
+            ["no approvals"]
+        );
+        assert_eq!(
+            method_lines("approval.decide", &json!({"job":"j1","state":"failed"})),
+            ["  job    j1", "  state  failed"]
+        );
+    }
+
+    #[test]
+    fn review_request_list_and_decide() {
+        assert_eq!(
+            method_lines(
+                "review.request",
+                &json!({"review":"r1","env":"dev","node":"c1","state":"waiting"})
+            ),
+            [
+                "  review  r1",
+                "  env     dev",
+                "  node    c1",
+                "  state   waiting"
+            ]
+        );
+        assert_eq!(
+            method_lines("review.decide", &json!({"review":"r1","state":"confirmed"})),
+            ["  review  r1", "  state   confirmed"]
+        );
+        let lines = method_lines(
+            "review.list",
+            &json!({"reviews":[{"review":"r1","env":"dev","node":"c1","state":"waiting","requested_at":"T","decided_at":null,"agent_note":"a","note":null}]}),
+        );
+        assert!(lines[1].contains("r1"));
+        assert_eq!(
+            method_lines("review.list", &json!({"reviews":[]})),
+            ["no reviews"]
+        );
+        assert_eq!(
+            method_lines("review.diff", &json!({"job":"j1"})),
+            ["  job  j1"]
+        );
+    }
+
+    #[test]
+    fn review_pack_full_and_minimal() {
+        let full = json!({"pack":{
+            "node":{"env":"dev","checkpoint":"c7"},"review":"r1","agent_note":{"text":"agent"},
+            "base":{"node":{"env":"dev","checkpoint":"c5"},"is":"confirmed"},
+            "between":[{"seq":1}],"between_omitted":3,"between_note":"note",
+            "node_side":{"verdicts":[{"evidence":"e9","verdict":"pass","reason":null,"check_file":{"text":"checks/boot.yaml"},"asserts":1}]},
+            "base_side":{"verdicts":[{"evidence":"e5","verdict":"pass","reason":null,"check_file":null,"asserts":3}]},
+            "rules":[{"rule":"fewer-asserts","hit":true,"hits":[{"detail":"3 before","about":{"text":"checks/boot.yaml"}}],"not_compared":[]}],
+            "statement":"命中了 1 条规则"
+        }});
+        let lines = method_lines("review.pack", &full);
+        assert_eq!(lines[0], "  node     dev:c7 (review r1)");
+        assert_eq!(lines[1], "  base     dev:c5 (confirmed)");
+        assert_eq!(lines[2], "  agent    \"agent\"");
+        assert_eq!(lines[3], "  between  1 operations, 3 not listed");
+        assert_eq!(lines[4], "         note");
+        assert!(lines.contains(&"  fewer-asserts  hit".to_string()));
+        assert!(lines.contains(&"      checks/boot.yaml: 3 before".to_string()));
+        assert!(lines.contains(&"node verdicts".to_string()));
+        assert!(lines.contains(&"base verdicts".to_string()));
+        let no = json!({"pack":{"node":{"env":"dev","checkpoint":"c1"},"base":null,"between":[],"between_omitted":0,"node_side":{"verdicts":[]},"rules":[],"statement":"s"}});
+        let lines = method_lines("review.pack", &no);
+        assert_eq!(lines[1], "  base     -  (the first node of its line)");
+        assert!(!lines.iter().any(|l| l.starts_with("  agent")));
+        assert!(!lines.contains(&"base verdicts".to_string()));
+    }
+
+    #[test]
+    fn baseline_list_show_and_result() {
+        assert_eq!(
+            method_lines("baseline.list", &json!({"baselines":[]})),
+            ["no baselines"]
+        );
+        let list = method_lines(
+            "baseline.list",
+            &json!({"baselines":[{"name":"minimal","description":"d","checks":["a","b"]}]}),
+        );
+        assert!(list[1].contains("a,b"));
+        let show = method_lines(
+            "baseline.show",
+            &json!({"name":"minimal","description":"d","checks":[{"name":"login","sha256":"0123456789abcdef","text":"one\ntwo\n"}]}),
+        );
+        assert_eq!(show[2], "check login  sha256 0123456789ab");
+        assert_eq!(show[3], "    one");
+        assert_eq!(show[4], "    two");
+        let result = method_lines(
+            "baseline.result",
+            &json!({"job":"j1","own_verdict":"pass","overall":"fail","checks":[{"name":"login","verdict":"pass","reason":null,"evidence":"e2"}],"deviations":[{"id":"login:1","check":"login","step":1,"verdict":"fail","reason":"r","waiver":{"reason":"why","approved_at":"T"}}]}),
+        );
+        assert!(result.contains(&"    waived because: why".to_string()));
+    }
+
+    #[test]
+    fn control_chars_are_cleaned_and_shape_falls_back() {
+        let lines = method_lines(
+            "approval.list",
+            &json!({"approvals":[{"job":"j","gate":"rm","env":null,"state":"waiting","requested_at":"T","expires_at":"T","decided_at":null,"summary":"a\u{1b}[31m","note":null}]}),
+        );
+        assert!(!lines.join("\n").contains('\u{1b}'));
+        let data = json!({"nope":1});
+        assert_eq!(method_lines("approval.list", &data), fallback(&data));
+    }
+
+    #[test]
+    fn evidence_list_check_column_and_awaiting_job() {
+        let lines = method_lines(
+            "evidence.list",
+            &json!({"evidence":[{"id":"e1","created_at":"T","workspace":"dev","verdict":"pass","check_file":"checks/boot.yaml","job":"j"}]}),
+        );
+        assert!(lines[0].contains("CHECK"));
+        assert!(lines[1].contains("checks/boot.yaml"));
+        let status = json!({"job":"j","kind":"gate","state":"awaiting_approval","env":"dev","created_at":"T","started_at":"T","finished_at":null,"exit_code":null});
+        assert!(method_lines("job.status", &status)
+            .contains(&"waiting for the user's approval: sysemble approval list".to_string()));
+    }
+
+    #[test]
+    fn approval_three_notes_exact() {
+        let data = json!({"approvals":[
+            {"job":"j1","gate":"rm","env":"a","state":"waiting","requested_at":"T1","expires_at":"T2","decided_at":null,"summary":"s1","note":"n1"},
+            {"job":"j2","gate":"network","env":"b","state":"waiting","requested_at":"T1","expires_at":"T2","decided_at":null,"summary":"s2","note":null},
+            {"job":"j3","gate":"credential","env":"c","state":"denied","requested_at":"T1","expires_at":"T2","decided_at":"T3","summary":"s3","note":"n3"}
+        ]});
+        assert_eq!(
+            method_lines("approval.list", &data),
+            vec![
+                "JOB  GATE        ENV  STATE    REQUESTED  EXPIRES  DECIDED  SUMMARY",
+                "j1   rm          a    waiting  T1         T2       -        s1",
+                "    note: n1",
+                "j2   network     b    waiting  T1         T2       -        s2",
+                "j3   credential  c    denied   T1         T2       T3       s3",
+                "    note: n3",
+            ]
+        );
+    }
+
+    // Full outputs, written from the rules in the task (not copied from a run).
+
+    #[test]
+    fn gate_get_prints_every_line() {
+        let ok = json!({"gates": {"rm": true, "network": false, "credential": true, "waiver": true, "release": true},
+            "approval_timeout_s": 86400, "source": "ok", "saved_with": null});
+        let base: Vec<String> = GATE_OK.iter().map(|line| line.to_string()).collect();
+        assert_eq!(method_lines("gate.get", &ok), base);
+        assert_eq!(method_lines("gate.set", &ok), base);
+        let mut changed = ok.clone();
+        changed["source"] = json!("changed_outside");
+        let mut lines = base.clone();
+        lines[6] = "  source              changed_outside".to_string();
+        lines.push("note: the rules file was changed outside the app, so every gate is on until the app saves them".to_string());
+        assert_eq!(method_lines("gate.get", &changed), lines);
+        let mut defaults = ok;
+        defaults["source"] = json!("defaults");
+        let mut lines = base;
+        lines[6] = "  source              defaults".to_string();
+        lines.push("note: no rules have been saved; these are the defaults".to_string());
+        assert_eq!(method_lines("gate.get", &defaults), lines);
+    }
+
+    const GATE_OK: [&str; 8] = [
+        "  rm                  on",
+        "  network             off",
+        "  credential          on",
+        "  waiver              on (always)",
+        "  release             on (always)",
+        "  approval_timeout_s  86400",
+        "  source              ok",
+        "  saved_with          -",
+    ];
+
+    #[test]
+    fn approval_notes_follow_their_own_rows() {
+        let data = json!({"approvals": [
+            {"job": "j1", "gate": "rm", "env": "dev", "state": "denied", "requested_at": "T1", "expires_at": "T2", "decided_at": "T3", "summary": "s1", "note": "why not"},
+            {"job": "j2", "gate": "network", "env": null, "state": "waiting", "requested_at": "T4", "expires_at": "T5", "decided_at": null, "summary": "second summary", "note": null},
+            {"job": "j3", "gate": "waiver", "env": null, "state": "approved", "requested_at": "T6", "expires_at": "T7", "decided_at": "T8", "summary": "s3", "note": "fine"}
+        ]});
+        assert_eq!(
+            method_lines("approval.list", &data),
+            [
+                "JOB  GATE     ENV  STATE     REQUESTED  EXPIRES  DECIDED  SUMMARY",
+                "j1   rm       dev  denied    T1         T2       T3       s1",
+                "    note: why not",
+                "j2   network  -    waiting   T4         T5       -        second summary",
+                "j3   waiver   -    approved  T6         T7       T8       s3",
+                "    note: fine",
+            ]
+        );
+    }
+
+    #[test]
+    fn review_list_prints_every_line() {
+        let data = json!({"reviews": [
+            {"review": "r1", "env": "dev", "node": "c3", "state": "waiting", "requested_at": "T1", "decided_at": null, "agent_note": "please look", "note": null},
+            {"review": "r2", "env": "web", "node": "c9", "state": "rejected", "requested_at": "T2", "decided_at": "T3", "agent_note": null, "note": "not yet"}
+        ]});
+        assert_eq!(
+            method_lines("review.list", &data),
+            [
+                "REVIEW  ENV  NODE  STATE     REQUESTED  DECIDED  AGENT_NOTE   NOTE",
+                "r1      dev  c3    waiting   T1         -        please look  -",
+                "r2      web  c9    rejected  T2         T3       -            not yet",
+            ]
+        );
+    }
+
+    fn pack_rules(hit: &str, not_compared: &str) -> Value {
+        let names = [
+            "fewer-asserts",
+            "check-changed",
+            "no-verdict",
+            "inconclusive",
+            "unstable",
+            "approx-only",
+            "image-moved",
+            "dirty-repo",
+        ];
+        Value::Array(
+            names
+                .iter()
+                .map(|name| {
+                    if *name == hit {
+                        json!({"rule": name, "hit": true, "hits": [{"detail": "3 asserts before, 1 now", "about": {"text": "checks/boot.yaml", "from": "check_file"}}], "not_compared": []})
+                    } else if *name == not_compared {
+                        json!({"rule": name, "hit": false, "hits": [], "not_compared": [{"detail": "the image is not in the shared directory", "about": null}]})
+                    } else {
+                        json!({"rule": name, "hit": false, "hits": [], "not_compared": []})
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn review_pack_prints_every_line() {
+        let full = json!({"pack": {
+            "node": {"env": "dev", "checkpoint": "c7"}, "review": "r1",
+            "agent_note": {"text": "the installer finishes now", "from": "agent_note"},
+            "base": {"node": {"env": "dev", "checkpoint": "c5"}, "is": "confirmed"},
+            "between": [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}],
+            "between_omitted": 3, "between_note": "the record was rotated",
+            "node_side": {"verdicts": [{"evidence": "e9", "verdict": "pass", "reason": null, "check_file": {"text": "checks/boot.yaml", "from": "check_file"}, "asserts": 1}]},
+            "base_side": {"verdicts": [{"evidence": "e5", "verdict": "pass", "reason": null, "check_file": {"text": "checks/boot.yaml", "from": "check_file"}, "asserts": 3}]},
+            "checks": [],
+            "rules": pack_rules("fewer-asserts", "image-moved"),
+            "statement": "命中了 1 条规则：fewer-asserts"
+        }});
+        assert_eq!(
+            method_lines("review.pack", &full),
+            [
+                "  node     dev:c7 (review r1)",
+                "  base     dev:c5 (confirmed)",
+                "  agent    \"the installer finishes now\"",
+                "  between  12 operations, 3 not listed",
+                "         the record was rotated",
+                "  rules    命中了 1 条规则：fewer-asserts",
+                "  fewer-asserts  hit",
+                "      checks/boot.yaml: 3 asserts before, 1 now",
+                "  check-changed  -",
+                "  no-verdict     -",
+                "  inconclusive   -",
+                "  unstable       -",
+                "  approx-only    -",
+                "  image-moved    not compared",
+                "      the image is not in the shared directory",
+                "  dirty-repo     -",
+                "node verdicts",
+                "  e9  pass  checks/boot.yaml  asserts 1",
+                "base verdicts",
+                "  e5  pass  checks/boot.yaml  asserts 3",
+            ]
+        );
+        let minimal = json!({"pack": {
+            "node": {"env": "dev", "checkpoint": "c1"}, "review": null, "agent_note": null, "base": null,
+            "between": [], "between_omitted": 0, "between_note": null,
+            "node_side": {"verdicts": [{"evidence": "e2", "verdict": "inconclusive", "reason": "approximate_only", "check_file": null, "asserts": null}]},
+            "base_side": null, "checks": [],
+            "rules": pack_rules("", ""),
+            "statement": "这些规则都没有命中，不代表没有问题"
+        }});
+        assert_eq!(
+            method_lines("review.pack", &minimal),
+            [
+                "  node     dev:c1",
+                "  base     -  (the first node of its line)",
+                "  between  0 operations",
+                "  rules    这些规则都没有命中，不代表没有问题",
+                "  fewer-asserts  -",
+                "  check-changed  -",
+                "  no-verdict     -",
+                "  inconclusive   -",
+                "  unstable       -",
+                "  approx-only    -",
+                "  image-moved    -",
+                "  dirty-repo     -",
+                "node verdicts",
+                "  e2  inconclusive/approximate_only  -",
+            ]
+        );
+        let mut empty = minimal;
+        empty["pack"]["node_side"]["verdicts"] = json!([]);
+        assert_eq!(method_lines("review.pack", &empty)[13], "  -");
+    }
+
+    #[test]
+    fn review_pack_cleans_the_agents_words() {
+        let mut pack = json!({"pack": {
+            "node": {"env": "dev", "checkpoint": "c1"}, "review": null,
+            "agent_note": {"text": "look\u{1b}[31m here", "from": "agent_note"}, "base": null,
+            "between": [], "between_omitted": 0, "between_note": null,
+            "node_side": {"verdicts": []}, "base_side": null, "checks": [],
+            "rules": pack_rules("fewer-asserts", ""), "statement": "s"
+        }});
+        pack["pack"]["rules"][0]["hits"][0]["about"]["text"] = json!("checks/\u{1b}[31mboot.yaml");
+        let text = method_lines("review.pack", &pack).join("\n");
+        assert!(!text.contains('\u{1b}'), "{text}");
+        assert!(text.contains("look [31m here"), "{text}");
+    }
+
+    #[test]
+    fn baseline_show_keeps_inner_blank_lines_only() {
+        let data = json!({"name": "minimal", "description": "Checks for\u{1b} every image.", "checks": [
+            {"name": "login", "sha256": "0123456789abcdef0123", "text": "steps:\n\n  - boot: {}\n\n\n"}
+        ]});
+        assert_eq!(
+            method_lines("baseline.show", &data),
+            [
+                "  name         minimal",
+                "  description  Checks for  every image.",
+                "check login  sha256 0123456789ab",
+                "    steps:",
+                "",
+                "      - boot: {}",
+            ]
+        );
+    }
+
+    #[test]
+    fn baseline_result_prints_every_line() {
+        let data = json!({"job": "j1", "own_verdict": "pass", "overall": "fail",
+        "checks": [
+            {"name": "login", "verdict": "pass", "reason": null, "evidence": "e2"},
+            {"name": "web", "verdict": "inconclusive", "reason": "baseline_target_missing", "evidence": null}
+        ],
+        "deviations": [
+            {"id": "login:2", "check": "login", "step": 2, "verdict": "fail", "reason": null, "waiver": {"reason": "known flake", "note": null, "approved_at": "T9"}},
+            {"id": "web:0", "check": "web", "step": 0, "verdict": "inconclusive", "reason": "baseline_target_missing", "waiver": null},
+            {"id": "login:3", "check": "login", "step": 3, "verdict": "inconclusive", "reason": "approximate_only", "waiver": {"reason": "ok for now", "note": "fine", "approved_at": "T10"}}
+        ]});
+        assert_eq!(
+            method_lines("baseline.result", &data),
+            [
+                "  job          j1",
+                "  own_verdict  pass",
+                "  overall      fail",
+                "CHECK  VERDICT                               EVIDENCE",
+                "login  pass                                  e2",
+                "web    inconclusive/baseline_target_missing  -",
+                "DEVIATION  VERDICT       REASON                   WAIVED",
+                "login:2    fail          -                        yes T9",
+                "    waived because: known flake",
+                "web:0      inconclusive  baseline_target_missing  no",
+                "login:3    inconclusive  approximate_only         yes T10",
+                "    waived because: ok for now",
+            ]
+        );
+        let empty = json!({"job": "j2", "own_verdict": "fail", "overall": "fail", "checks": [], "deviations": []});
+        assert_eq!(
+            method_lines("baseline.result", &empty),
+            [
+                "  job          j2",
+                "  own_verdict  fail",
+                "  overall      fail",
+                "no baseline checks",
+                "no deviations",
+            ]
+        );
+    }
+
+    #[test]
+    fn evidence_list_and_a_waiting_job_print_every_line() {
+        let data = json!({"evidence": [
+            {"id": "e1", "created_at": "T1", "workspace": "dev", "verdict": "pass", "reason": null, "job": "j1", "check_file": "checks/boot.yaml", "problem": null},
+            {"id": "e2", "created_at": "T2", "workspace": "dev", "verdict": "inconclusive", "reason": "cancelled", "job": "j2", "check_file": null, "problem": null}
+        ]});
+        assert_eq!(
+            method_lines("evidence.list", &data),
+            [
+                "ID  CREATED  WORKSPACE  VERDICT                 CHECK             JOB",
+                "e1  T1       dev        pass                    checks/boot.yaml  j1",
+                "e2  T2       dev        inconclusive/cancelled  -                 j2",
+            ]
+        );
+        let status = json!({"job": "j1", "kind": "env.up", "state": "awaiting_approval", "env": "dev",
+            "created_at": "T1", "started_at": null, "finished_at": null, "exit_code": null,
+            "result": null, "error": null});
+        assert_eq!(
+            method_lines("job.status", &status),
+            [
+                "  job          j1",
+                "  kind         env.up",
+                "  state        awaiting_approval",
+                "  env          dev",
+                "  created_at   T1",
+                "  started_at   -",
+                "  finished_at  -",
+                "  exit_code    -",
+                "waiting for the user's approval: sysemble approval list",
+            ]
         );
     }
 }
