@@ -4,7 +4,7 @@
 //
 // The shapes follow `DashboardSnapshot` in src-tauri/src/host/dashboard.rs,
 // filled only as far as the window reads them; names and ids are made up.
-// Scenarios: busy, calm, empty, setup, trouble, quit, many, flaky, down,
+// Scenarios: busy, calm, empty, setup, trouble, quit, many, flaky, down, rules,
 // starting.
 (() => {
   "use strict";
@@ -273,6 +273,11 @@
   };
 
   const notices = { approvals: true, failures: true };
+  // Credentials (design 0016): names, kinds, hosts, where attached; never a value.
+  const credentials = [
+    { name: "gh", kind: "token", hosts: ["github.com"], attached_to: ["dev"], added_at: ago(60 * 26) },
+    { name: "deploy", kind: "ssh", hosts: ["git.example.test"], attached_to: [], added_at: ago(60 * 3) },
+  ];
   // Evidence for the Evidence page: a verdict with a baseline (e5, its
   // baseline checks e6 and e7), three matrix cells (e8–e10, one not started)
   // and two bisection steps (e11, e12).
@@ -328,13 +333,20 @@
   const waiting = {
     approvals: [
       { job: "jnet0000001", gate: "network", method: "env.up", env: "web", summary: "start workspace web with its network on", requested_at: ago(14), expires_at: new Date(Date.now() + 22 * 3600000).toISOString(), state: "waiting", decided_at: null, note: null, auth: null },
+      { job: "jcred000001", gate: "credential", method: "credential.attach", env: "web", summary: "attach credential gh (token, for github.com) to workspace web", requested_at: ago(6), expires_at: new Date(Date.now() + 23 * 3600000).toISOString(), state: "waiting", decided_at: null, note: null, auth: null },
       { job: "jwaive00001", gate: "waiver", method: "baseline.waive", env: "web", summary: "waive a deviation from a baseline (workspace web)", requested_at: ago(3), expires_at: new Date(Date.now() + 23 * 3600000).toISOString(), state: "waiting", decided_at: null, note: null, auth: null },
     ],
     reviews: [{ review: "r1", env: "web", node: "c7", requested_at: ago(9), agent_note: "the installer finishes now", state: "waiting", decided_at: null, note: null }],
+    rules_changed_outside: false,
     errors: [],
   };
 
   function connect(name) {
+    // `?demo=rules`: the approval rules were changed outside the app.
+    if (name === "rules") {
+      waiting.rules_changed_outside = true;
+      rules.source = "changed_outside";
+    }
     const snap = (scenarios[name] || scenarios.busy)();
     const forest = trees(name);
     let reads = 0;
@@ -447,6 +459,29 @@
       if (command === "read_method" && args.method === "gate.get") {
         return { ok: true, data: JSON.parse(JSON.stringify(rules)), error: null };
       }
+      if (command === "read_method" && args.method === "credential.list") {
+        return { ok: true, data: { credentials: JSON.parse(JSON.stringify(credentials)) }, error: null };
+      }
+      // `?demo=owner-fails`: the device owner check does not pass.
+      if (command === "credential_add") {
+        if (name === "owner-fails") return { outcome: "not_sent", owner: "cancelled" };
+        const { draft } = args;
+        if (credentials.some((entry) => entry.name === draft.name)) {
+          return { outcome: "refused", error: { method: "credential.add", code: "SYSEMBLE_INVALID_ARGUMENT", message: `a credential named \`${draft.name}\` exists already`, retryable: false, next: null } };
+        }
+        credentials.push({ name: draft.name, kind: draft.kind, hosts: [...draft.hosts].sort(), attached_to: [], added_at: new Date().toISOString() });
+        return { outcome: "done", answer: { name: draft.name, kind: draft.kind, hosts: draft.hosts } };
+      }
+      if (command === "credential_rm") {
+        const at = credentials.findIndex((entry) => entry.name === args.name);
+        const removed = at >= 0 ? credentials.splice(at, 1)[0] : null;
+        return { outcome: "done", answer: { name: args.name, detached_from: removed ? removed.attached_to : [] } };
+      }
+      if (command === "credential_detach") {
+        const entry = credentials.find((one) => one.name === args.name);
+        if (entry) entry.attached_to = entry.attached_to.filter((env) => env !== args.env);
+        return { ok: true, data: { env: args.env, name: args.name, attached: false }, error: null };
+      }
       if (command === "notices_get") return { ...notices };
       if (command === "notices_save") {
         notices.approvals = Boolean(args.approvals);
@@ -458,6 +493,8 @@
         if (loosened) return { outcome: "not_sent", owner: "unavailable" };
         rules.gates = { ...rules.gates, ...args.gates };
         rules.approval_timeout_s = args.approvalTimeoutS;
+        rules.source = "ok";
+        waiting.rules_changed_outside = false;
         return { outcome: "done", answer: rules };
       }
       if (command === "read_method" && args.method === "review.pack") {

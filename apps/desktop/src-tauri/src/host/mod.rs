@@ -9,6 +9,8 @@ pub mod components;
 pub mod dashboard;
 pub mod decisions;
 pub mod evidence;
+#[cfg(target_os = "macos")]
+pub mod keychain_mac;
 pub mod notices;
 #[cfg(target_os = "macos")]
 pub mod notify_mac;
@@ -471,6 +473,37 @@ impl DesktopApp {
         decided
     }
 
+    /// The user registers a credential (Q7 item 1). The value is in no
+    /// trace line.
+    pub fn add_credential(
+        &self,
+        draft: self::decisions::CredentialDraft,
+    ) -> self::decisions::Decided {
+        let name = draft.name.clone();
+        let decided = self::decisions::add_credential(self, self.owner.as_ref(), draft);
+        self.trace(&format!(
+            "credential.add {name} -> {}",
+            decided_word(&decided)
+        ));
+        decided
+    }
+
+    /// The user removes a credential: off every workspace, out of the
+    /// keychain.
+    pub fn remove_credential(&self, name: &str) -> self::decisions::Decided {
+        let decided = self::decisions::remove_credential(self, name);
+        self.trace(&format!(
+            "credential.rm {name} -> {}",
+            decided_word(&decided)
+        ));
+        decided
+    }
+
+    /// The user takes a credential off one workspace.
+    pub fn detach_credential(&self, env: &str, name: &str) -> ActionResult {
+        self.action("credential.detach", json!({"env": env, "name": name}))
+    }
+
     /// The approval rules, saved by the user.
     pub fn set_gates(&self, gates: Value, approval_timeout_s: u64) -> self::decisions::Decided {
         let decided =
@@ -706,6 +739,19 @@ fn owner_check(system: bool) -> Arc<dyn self::decisions::OwnerCheck> {
     Arc::new(self::decisions::NoOwnerCheck)
 }
 
+/// Where credential values are kept (design 0016 §2): the system keychain
+/// when the app runs for a person (the device-owner check is on), and
+/// nowhere otherwise, so that tests and automated runs never touch it —
+/// without the check, registering is refused anyway.
+fn vault(system: bool) -> Arc<dyn sysemble_runtime::credential::store::Vault> {
+    #[cfg(target_os = "macos")]
+    if system {
+        return Arc::new(self::keychain_mac::Keychain);
+    }
+    let _ = system;
+    Arc::new(sysemble_runtime::credential::store::NoVault)
+}
+
 fn decided_word(decided: &self::decisions::Decided) -> String {
     match decided {
         self::decisions::Decided::Done { .. } => "ok".to_string(),
@@ -762,6 +808,7 @@ fn supervisor_config(
     image_ref: &str,
 ) -> SupervisorConfig {
     let mut config = SupervisorConfig::new(options.home.clone());
+    config.vault = vault(options.system_owner_check);
     config.helper_program = PathBuf::from(&components.helper.path);
     config.image_root = image_root(&options.home, &options.overrides);
     config.default_image_ref = image_ref.to_string();
@@ -776,6 +823,15 @@ fn supervisor_config(
             .map(|repo| repo.join("engine/vm/image/build"))
             .filter(|path| path.is_dir())
     };
+    // A development run is not inside an app bundle: the shipped baselines
+    // are read from the checkout (M4 contract Q8).
+    if options.resource_dir.is_none() {
+        config.baselines = options
+            .repo_root
+            .as_ref()
+            .map(|repo| repo.join("apps/desktop/baselines"))
+            .filter(|path| path.is_dir());
+    }
     config.helper_shutdown_timeout = options.helper_shutdown_timeout;
 
     if options.test_local_exec {

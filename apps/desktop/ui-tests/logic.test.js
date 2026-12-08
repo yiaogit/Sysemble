@@ -634,3 +634,64 @@ test("a baseline's result lists every check, every deviation and its waiver", ()
   ]);
   assert.equal(baselineTable({}, "e2"), null);
 });
+
+const { credentialDraft, credentialsOn, hostIsValid } = require("../ui/logic.js");
+
+test("host names are checked the way the runtime checks them", () => {
+  for (const good of ["github.com", "git.example.test:8443", "localhost", "a-b.c1", "x:65535", "x:1"]) {
+    assert.equal(hostIsValid(good), true, good);
+  }
+  for (const bad of ["GitHub.com", "-a.com", "a-.com", "a..com", "", "a:0", "a:08443", "a:65536", "a:", "https://github.com", "a b"]) {
+    assert.equal(hostIsValid(bad), false, bad);
+  }
+});
+
+test("a credential draft splits hosts and names each problem", () => {
+  const draft = credentialDraft({ name: "gh", kind: "token", hosts: "github.com, git.example.test:8443\n github.com", value: "ghp_0123456789" });
+  assert.deepEqual(draft.hosts, ["github.com", "git.example.test:8443"]);
+  assert.deepEqual(draft.problems, []);
+  assert.equal(draft.value, "ghp_0123456789");
+
+  const codes = (form, taken) => credentialDraft(form, taken).problems.map((problem) => problem.code);
+  assert.deepEqual(codes({ name: "GH", hosts: "github.com", value: "ghp_0123456789" }), ["name"]);
+  assert.deepEqual(codes({ name: "gh", hosts: "github.com", value: "ghp_0123456789" }, ["gh"]), ["taken"]);
+  assert.deepEqual(codes({ name: "gh", hosts: " , ", value: "ghp_0123456789" }), ["hosts.none"]);
+  const many = Array.from({ length: 17 }, (_, n) => `h${n}.test`).join(",");
+  assert.deepEqual(codes({ name: "gh", hosts: many, value: "ghp_0123456789" }), ["hosts.many"]);
+  const bad = credentialDraft({ name: "gh", hosts: "github.com Bad.Host", value: "ghp_0123456789" }).problems;
+  assert.deepEqual(bad, [{ code: "hosts.bad", hosts: ["Bad.Host"] }]);
+  assert.deepEqual(codes({ name: "gh", hosts: "github.com", value: "" }), ["value.none"]);
+  assert.deepEqual(codes({ name: "gh", hosts: "github.com", value: "short" }), ["value.token"]);
+  assert.deepEqual(codes({ name: "gh", hosts: "github.com", value: "two words here" }), ["value.token"]);
+  assert.deepEqual(codes({ name: "gh", kind: "ssh", hosts: "github.com", value: "ssh-ed25519 AAAA" }), ["value.ssh"]);
+  const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END OPENSSH PRIVATE KEY-----";
+  const ssh = credentialDraft({ name: "deploy", kind: "ssh", hosts: "git.example.test", value: `\n${key}\n\n` });
+  assert.deepEqual(ssh.problems, []);
+  assert.equal(ssh.value, `${key}\n`);
+});
+
+test("the credentials on a workspace come from the list, and unknown stays unknown", () => {
+  const list = [
+    { name: "gh", attached_to: ["dev", "two"] },
+    { name: "deploy", attached_to: [] },
+    { name: "lab", attached_to: ["dev"] },
+  ];
+  assert.deepEqual(credentialsOn(list, "dev"), ["gh", "lab"]);
+  assert.deepEqual(credentialsOn(list, "three"), []);
+  assert.equal(credentialsOn(null, "dev"), null);
+});
+
+const { credentialAsked } = require("../ui/logic.js");
+
+test("a held credential request names the credential the runtime found", () => {
+  assert.deepEqual(credentialAsked("attach credential gh (token, for git.example.test:8443, github.com) to workspace dev"), {
+    name: "gh",
+    kind: "token",
+    hosts: ["git.example.test:8443", "github.com"],
+    env: "dev",
+  });
+  assert.deepEqual(credentialAsked("attach credential deploy (ssh, for git.example.test) to workspace web-2").kind, "ssh");
+  for (const other of ["attach a credential to workspace dev", "start workspace dev with its network on", "", null, "attach credential gh (token, for a) to workspace dev; rm -rf"]) {
+    assert.equal(credentialAsked(other), null, String(other));
+  }
+});

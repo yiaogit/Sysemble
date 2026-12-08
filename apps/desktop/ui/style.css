@@ -1436,6 +1436,66 @@ select {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+
+/* Credentials (design 0016 §2). */
+.cred-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.cred-row .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cred-kind {
+  color: var(--muted);
+  font-weight: normal;
+}
+
+.cred-on {
+  align-items: center;
+}
+
+.cred-env {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.cred-confirm {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+}
+
+.cred-form {
+  max-width: 560px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.cred-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cred-key {
+  min-height: 120px;
+  resize: vertical;
+  font-size: 12px;
+}
+
+.cred-problems {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--warn);
+  font-size: 13px;
+}
+
 .note-input {
   width: 100%;
   min-height: 32px;

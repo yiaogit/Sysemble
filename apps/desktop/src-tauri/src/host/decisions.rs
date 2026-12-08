@@ -63,6 +63,10 @@ impl OwnerCheck for NoOwnerCheck {
 pub struct PendingView {
     pub approvals: Vec<ApprovalInfo>,
     pub reviews: Vec<ReviewInfo>,
+    /// `true` while the approval rules were found changed outside the app
+    /// (M4 contract Q4 item 3): Pending says so until the user saves them
+    /// again. Not counted on the menu bar: it is not a request.
+    pub rules_changed_outside: bool,
     pub errors: Vec<UiError>,
 }
 
@@ -109,9 +113,17 @@ pub fn build_pending(caller: &dyn InProcessCaller) -> PendingView {
             Vec::new()
         }
     };
+    let rules_changed_outside = match caller.call_in_process("gate.get", json!({})) {
+        Ok(value) => value["source"] == "changed_outside",
+        Err(error) => {
+            errors.push(UiError::from_api("gate.get", error));
+            false
+        }
+    };
     PendingView {
         approvals,
         reviews,
+        rules_changed_outside,
         errors,
     }
 }
@@ -255,6 +267,56 @@ pub fn set_gates(
     send(caller, "gate.set", params)
 }
 
+/// What the settings form hands over to register a credential. Its
+/// `Debug` leaves the value out.
+#[derive(Clone, serde::Deserialize)]
+pub struct CredentialDraft {
+    pub name: String,
+    pub kind: String,
+    pub hosts: Vec<String>,
+    pub value: String,
+}
+
+impl std::fmt::Debug for CredentialDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialDraft")
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("hosts", &self.hosts)
+            .field("value", &"…")
+            .finish()
+    }
+}
+
+/// `credential.add` (Q7 item 1): always asks the device owner first (Q3
+/// item 3); the value goes from the form into this one call.
+pub fn add_credential(
+    caller: &dyn InProcessCaller,
+    owner: &dyn OwnerCheck,
+    draft: CredentialDraft,
+) -> Decided {
+    if let Some(stopped) = owner_first(owner, true, "keep a credential for agents to use") {
+        return stopped;
+    }
+    send(
+        caller,
+        "credential.add",
+        json!({
+            "name": draft.name,
+            "kind": draft.kind,
+            "hosts": draft.hosts,
+            "value": draft.value,
+            "auth": "device_owner",
+        }),
+    )
+}
+
+/// `credential.rm`: the user's own, without the device owner (Q3 item 3
+/// names registering only).
+pub fn remove_credential(caller: &dyn InProcessCaller, name: &str) -> Decided {
+    send(caller, "credential.rm", json!({"name": name}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +438,58 @@ mod tests {
         );
     }
 
+    fn draft() -> CredentialDraft {
+        CredentialDraft {
+            name: "gh".into(),
+            kind: "token".into(),
+            hosts: vec!["github.com".into()],
+            value: "ghp_TESTONLY0123456789".into(),
+        }
+    }
+
+    #[test]
+    fn registering_a_credential_always_asks_the_owner_first() {
+        for owner in [
+            OwnerAnswer::Failed,
+            OwnerAnswer::Cancelled,
+            OwnerAnswer::Unavailable,
+        ] {
+            let caller = Recorder::new("rm");
+            let check = answer(owner);
+            assert_eq!(
+                add_credential(&caller, &check, draft()),
+                Decided::NotSent { owner }
+            );
+            assert!(caller.calls.lock().unwrap().is_empty(), "{owner:?}");
+        }
+        let caller = Recorder::new("rm");
+        let check = answer(OwnerAnswer::Passed);
+        assert!(matches!(
+            add_credential(&caller, &check, draft()),
+            Decided::Done { .. }
+        ));
+        assert_eq!(
+            caller.sent("credential.add"),
+            [
+                json!({"name": "gh", "kind": "token", "hosts": ["github.com"], "value": "ghp_TESTONLY0123456789", "auth": "device_owner"})
+            ]
+        );
+        assert_eq!(
+            *check.2.lock().unwrap(),
+            ["keep a credential for agents to use"]
+        );
+        // The form's value never shows in a debug line.
+        assert!(!format!("{:?}", draft()).contains("ghp_"));
+
+        // Removing does not ask.
+        let caller = Recorder::new("rm");
+        assert!(matches!(
+            remove_credential(&caller, "gh"),
+            Decided::Done { .. }
+        ));
+        assert_eq!(caller.sent("credential.rm"), [json!({"name": "gh"})]);
+    }
+
     #[test]
     fn turning_a_gate_off_asks_the_owner_and_turning_one_on_does_not() {
         let check = answer(OwnerAnswer::Cancelled);
@@ -483,5 +597,17 @@ mod tests {
         assert_eq!(view.approvals.len(), 1);
         assert_eq!(view.count(), 1);
         assert!(view.errors.is_empty());
+        assert!(!view.rules_changed_outside);
+    }
+
+    #[test]
+    fn rules_changed_outside_the_app_are_in_pending_but_not_counted() {
+        let mut caller = Recorder::new("network");
+        caller.gates_now = json!({"gates": {"rm": true, "network": true, "credential": true}, "approval_timeout_s": 86400, "source": "changed_outside"});
+        let view = build_pending(&caller);
+        assert!(view.rules_changed_outside);
+        assert_eq!(view.count(), 1, "a note, not a request");
+        caller.gates_now["source"] = json!("ok");
+        assert!(!build_pending(&caller).rules_changed_outside);
     }
 }

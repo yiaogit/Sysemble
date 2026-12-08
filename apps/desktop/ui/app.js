@@ -220,7 +220,7 @@
   }
 
   // What needs the person, most urgent first. Pure: snapshot in, items out.
-  function deriveInbox(snap, dismissed, now) {
+  function deriveInbox(snap, dismissed, now, waiting) {
     const items = [];
     const seen = new Set();
     const push = (item) => {
@@ -228,6 +228,18 @@
       seen.add(item.id);
       items.push(item);
     };
+
+    // The approval rules were changed outside the app (M4 contract Q4 item
+    // 3): every gate is on until the user saves them again. Not dismissable.
+    if (waiting && waiting.rules_changed_outside) {
+      push({
+        id: "rules:changed-outside",
+        level: "warn",
+        title: t("inbox.rules.title"),
+        sub: t("inbox.rules.sub"),
+        action: { label: t("inbox.rules.open"), go: "settings" },
+      });
+    }
 
     // A failure already shown on its own workspace is not repeated as a
     // general runtime problem.
@@ -520,8 +532,13 @@
     let title;
     let sub;
     if (item.kind === "approval") {
-      title = t(`decide.gate.${item.gate}`, { env: item.env || "" });
-      sub = waitedText(item);
+      const asked = item.gate === "credential" ? logic.credentialAsked(item.summary) : null;
+      title = asked
+        ? t("decide.gate.credential.named", { env: item.env || asked.env, name: asked.name })
+        : t(`decide.gate.${item.gate}`, { env: item.env || "" });
+      sub = asked
+        ? [t(`cred.kind.${asked.kind}`), t("cred.hosts", { hosts: asked.hosts.join(t("list.sep")) }), waitedText(item)].join(" · ")
+        : waitedText(item);
       buttons.push(
         h("button", {
           class: `button${selected ? " primary" : ""}`,
@@ -882,8 +899,8 @@
   function boundaryBlock(view) {
     const name = view.list.name;
     const targets = ui.targets && ui.targets.env === name ? ui.targets.list : null;
-    const channels = (view.status && view.status.channels) || {};
-    const credentials = channels.credentials === "none" ? [] : null;
+    loadCredentials(false);
+    const credentials = logic.credentialsOn(ui.creds && ui.creds.state === "ready" ? ui.creds.list : null, name);
     const lines = logic.boundaryLines(view.status, credentials, isLive(view) ? targets : []);
     const block = h("div", null, h("div", { class: "section-label", text: t("station.boundary") }));
     for (const line of lines) {
@@ -2102,6 +2119,334 @@
     );
   }
 
+  /* ------------------------------------ M4: credentials (design 0016 §2) */
+
+  // `credential.list` is read on Settings and on a workspace's page, at
+  // most every few seconds: attaching is the agent's doing, so it changes
+  // without the user.
+  const CREDENTIALS_FRESH_MS = 5000;
+
+  async function loadCredentials(force) {
+    if (!invoke) return;
+    const creds = ui.creds || (ui.creds = { state: "loading", list: null, at: 0, form: null, confirm: null, busy: null });
+    if (creds.loading || (!force && creds.at && Date.now() - creds.at < CREDENTIALS_FRESH_MS)) return;
+    creds.loading = true;
+    creds.at = Date.now();
+    let next;
+    try {
+      const answer = await invoke("read_method", { method: "credential.list", params: {} });
+      next = answer.ok ? { state: "ready", list: list(answer.data.credentials), error: null } : { state: "error", error: answer.error };
+    } catch (error) {
+      next = { state: "error", error: { message: String(error) } };
+    }
+    creds.loading = false;
+    const changed = JSON.stringify([creds.state, creds.list]) !== JSON.stringify([next.state, next.list || null]);
+    Object.assign(creds, next);
+    if (changed) render(true);
+  }
+
+  function credentialForm() {
+    return { name: "", kind: "token", hosts: "", value: "", problems: [], saving: false };
+  }
+
+  function problemText(problem) {
+    return t(`cred.problem.${problem.code}`, { hosts: (problem.hosts || []).join(t("list.sep")) });
+  }
+
+  async function saveCredential() {
+    const creds = ui.creds;
+    const form = creds.form;
+    const taken = list(creds.list).map((entry) => entry.name);
+    const draft = logic.credentialDraft(form, taken);
+    form.problems = draft.problems;
+    if (draft.problems.length > 0) {
+      render(true);
+      return;
+    }
+    form.saving = true;
+    render(true);
+    let answer;
+    try {
+      answer = await invoke("credential_add", {
+        draft: { name: draft.name, kind: draft.kind, hosts: draft.hosts, value: draft.value },
+      });
+    } catch (error) {
+      answer = { outcome: "refused", error: { message: String(error) } };
+    }
+    form.saving = false;
+    if (answer.outcome === "done") {
+      // The value leaves the page with the form.
+      form.value = "";
+      creds.form = null;
+      showToast("ok", t("cred.saved", { name: draft.name }));
+      loadCredentials(true);
+    } else if (answer.outcome === "not_sent") {
+      showToast("warn", t(`decide.owner.${answer.owner}`));
+    } else {
+      showFailure(t("cred.failed"), answer.error);
+    }
+    render(true);
+  }
+
+  async function removeCredential(name) {
+    const creds = ui.creds;
+    creds.busy = name;
+    creds.confirm = null;
+    render(true);
+    let answer;
+    try {
+      answer = await invoke("credential_rm", { name });
+    } catch (error) {
+      answer = { outcome: "refused", error: { message: String(error) } };
+    }
+    creds.busy = null;
+    if (answer.outcome === "done") showToast("ok", t("cred.removed", { name }));
+    else showFailure(t("cred.remove.failed"), answer.error);
+    loadCredentials(true);
+    render(true);
+  }
+
+  async function detachCredential(env, name) {
+    const creds = ui.creds;
+    creds.busy = `${name}@${env}`;
+    render(true);
+    let answer;
+    try {
+      answer = await invoke("credential_detach", { env, name });
+    } catch (error) {
+      answer = { ok: false, error: { message: String(error) } };
+    }
+    creds.busy = null;
+    if (answer.ok) showToast("ok", t("cred.detached", { name, env }));
+    else showFailure(t("cred.detach.failed"), answer.error);
+    loadCredentials(true);
+    render(true);
+  }
+
+  function credentialRow(entry, now) {
+    const creds = ui.creds;
+    const busy = creds.busy === entry.name;
+    const attached = list(entry.attached_to);
+    const head = h(
+      "div",
+      { class: "row" },
+      h(
+        "div",
+        { class: "grow" },
+        h(
+          "div",
+          { class: "title" },
+          h("span", { class: "mono", text: entry.name }),
+          h("span", { class: "chip cred-kind", text: t(`cred.kind.${entry.kind}`) }),
+        ),
+        h("div", { class: "sub", text: t("cred.hosts", { hosts: list(entry.hosts).join(t("list.sep")) }) }),
+        h("div", { class: "sub muted small", text: t("cred.added", { when: I.relative(entry.added_at, now) }) }),
+      ),
+      creds.confirm === entry.name
+        ? null
+        : h("button", {
+            class: "button small danger",
+            type: "button",
+            disabled: busy,
+            text: busy ? t("action.working") : t("cred.remove"),
+            onclick: () => {
+              creds.confirm = entry.name;
+              render(true);
+            },
+          }),
+    );
+    const where =
+      attached.length === 0
+        ? h("div", { class: "sub muted", text: t("cred.attached.none") })
+        : h(
+            "div",
+            { class: "chips cred-on" },
+            h("span", { class: "sub", text: t("cred.attached") }),
+            ...attached.map((env) =>
+              h(
+                "span",
+                { class: "chip cred-env" },
+                h("span", { class: "mono", text: env }),
+                h("button", {
+                  class: "button quiet small",
+                  type: "button",
+                  disabled: creds.busy === `${entry.name}@${env}`,
+                  "aria-label": t("cred.detach.aria", { name: entry.name, env }),
+                  text: t("cred.detach"),
+                  onclick: () => detachCredential(env, entry.name),
+                }),
+              ),
+            ),
+          );
+    const confirm =
+      creds.confirm === entry.name
+        ? h(
+            "div",
+            { class: "row cred-confirm" },
+            h("span", { class: "grow", text: t("cred.remove.confirm", { name: entry.name }) }),
+            h("button", {
+              class: "button small",
+              type: "button",
+              text: t("cred.remove.cancel"),
+              onclick: () => {
+                creds.confirm = null;
+                render(true);
+              },
+            }),
+            h("button", { class: "button small danger", type: "button", text: t("cred.remove"), onclick: () => removeCredential(entry.name) }),
+          )
+        : null;
+    return h("div", { class: "cred-row stack" }, head, where, confirm);
+  }
+
+  function credentialFormBlock() {
+    const creds = ui.creds;
+    const form = creds.form;
+    const field = (key, label, control, hint) =>
+      h("label", { class: "cred-field" }, h("span", { class: "name", text: label }), control, hint ? h("span", { class: "sub muted small", text: hint }) : null);
+    const keep = (key) => (event) => {
+      form[key] = event.target.value;
+    };
+    const name = h("input", {
+      class: "note-input mono",
+      type: "text",
+      "data-field": "cred-name",
+      value: form.name,
+      autocomplete: "off",
+      spellcheck: "false",
+      placeholder: "github",
+      disabled: form.saving,
+      oninput: keep("name"),
+    });
+    const kind = h(
+      "select",
+      {
+        "data-field": "cred-kind",
+        disabled: form.saving,
+        onchange: (event) => {
+          form.kind = event.target.value;
+          form.value = "";
+          render(true);
+        },
+      },
+      ...["token", "ssh"].map((value) => h("option", { value, selected: value === form.kind ? "selected" : null, text: t(`cred.kind.${value}`) })),
+    );
+    const hosts = h("input", {
+      class: "note-input mono",
+      type: "text",
+      "data-field": "cred-hosts",
+      value: form.hosts,
+      autocomplete: "off",
+      spellcheck: "false",
+      placeholder: "github.com, git.example.com:8443",
+      disabled: form.saving,
+      oninput: keep("hosts"),
+    });
+    // The value: never echoed, never kept anywhere but this form's state,
+    // which is dropped when the form closes.
+    const value =
+      form.kind === "ssh"
+        ? h("textarea", {
+            class: "note-input mono cred-key",
+            rows: "6",
+            "data-field": "cred-value",
+            autocomplete: "off",
+            spellcheck: "false",
+            placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----",
+            disabled: form.saving,
+            oninput: keep("value"),
+          })
+        : h("input", {
+            class: "note-input mono",
+            type: "password",
+            "data-field": "cred-value",
+            autocomplete: "off",
+            spellcheck: "false",
+            disabled: form.saving,
+            oninput: keep("value"),
+          });
+    value.value = form.value;
+    const problems = form.problems.length
+      ? h("ul", { class: "cred-problems" }, ...form.problems.map((problem) => h("li", { text: problemText(problem) })))
+      : null;
+    return h(
+      "div",
+      { class: "cred-form stack" },
+      field("name", t("cred.form.name"), name, t("cred.form.name.hint")),
+      field("kind", t("cred.form.kind"), kind),
+      field("hosts", t("cred.form.hosts"), hosts, t("cred.form.hosts.hint")),
+      field("value", t(`cred.form.value.${form.kind}`), value, t(`cred.form.value.${form.kind}.hint`)),
+      problems,
+      h("div", { class: "sub muted small", text: t("cred.form.save.hint") }),
+      h(
+        "div",
+        { class: "row" },
+        h("button", {
+          class: "button",
+          type: "button",
+          disabled: form.saving,
+          text: t("cred.form.cancel"),
+          onclick: () => {
+            form.value = "";
+            creds.form = null;
+            render(true);
+          },
+        }),
+        h("button", {
+          class: "button primary",
+          type: "button",
+          disabled: form.saving,
+          text: form.saving ? t("action.working") : t("cred.form.save"),
+          onclick: saveCredential,
+        }),
+      ),
+    );
+  }
+
+  function credentialsCard() {
+    loadCredentials(false);
+    const creds = ui.creds;
+    const head = h(
+      "div",
+      null,
+      h("div", { class: "title", text: t("cred.title") }),
+      h("div", { class: "sub", text: t("cred.sub") }),
+    );
+    if (!creds || creds.state === "loading") return h("div", { class: "card item stack" }, head);
+    if (creds.state === "error") {
+      return h("div", { class: "card item stack" }, head, h("div", { class: "sub", text: (creds.error && creds.error.message) || "" }));
+    }
+    const now = new Date();
+    const entries = list(creds.list);
+    return h(
+      "div",
+      { class: "card item stack" },
+      head,
+      h("div", { class: "note cred-honest", text: t("cred.honest") }),
+      entries.length === 0 ? h("div", { class: "sub muted", text: t("cred.none") }) : null,
+      ...entries.map((entry) => credentialRow(entry, now)),
+      creds.form
+        ? credentialFormBlock()
+        : h(
+            "div",
+            { class: "row" },
+            h("button", {
+              class: "button",
+              type: "button",
+              text: t("cred.add"),
+              onclick: () => {
+                creds.form = credentialForm();
+                render(true);
+                window.setTimeout(() => {
+                  const first = document.querySelector('[data-field="cred-name"]');
+                  if (first) first.focus();
+                }, 0);
+              },
+            }),
+          ),
+    );
+  }
+
   /* ---------------------------------- M4: notifications (design 0020 §9) */
 
   async function loadNotices() {
@@ -2164,6 +2509,10 @@
 
   function renderSettings(snap) {
     const root = $("view-settings");
+    // A redraw while the user types in a form keeps the field and the caret.
+    const active = document.activeElement;
+    const typing = active && root.contains(active) && active.dataset ? active.dataset.field : null;
+    const caret = typing && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
     const children = [viewHead(t("settings.title"))];
     if (snap) {
       const checks = healthChecks(snap);
@@ -2214,6 +2563,7 @@
       }
       children.push(health);
       children.push(rulesCard());
+      children.push(credentialsCard());
       children.push(noticesCard());
       const hint = snap.setup && snap.setup.provision && snap.setup.provision.path_hint;
       if (hint) children.push(pathHint(hint));
@@ -2284,6 +2634,19 @@
       );
     }
     root.replaceChildren(...children);
+    if (typing) {
+      const again = root.querySelector(`[data-field="${typing}"]`);
+      if (again) {
+        again.focus();
+        if (caret) {
+          try {
+            again.setSelectionRange(caret[0], caret[1]);
+          } catch {
+            // Not every field has a caret.
+          }
+        }
+      }
+    }
   }
 
   function renderQuit(quit) {
@@ -2322,7 +2685,7 @@
   // visible change is decided in logic.js.
   function render(force) {
     const now = new Date();
-    const inbox = snapshot ? deriveInbox(snapshot, ui.dismissed, now) : [];
+    const inbox = snapshot ? deriveInbox(snapshot, ui.dismissed, now, pending) : [];
     const decisions = logic.pendingItems(pending, now.getTime());
     const signature = logic.redrawKey({
       snapshot,

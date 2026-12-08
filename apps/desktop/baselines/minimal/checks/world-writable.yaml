@@ -4,9 +4,12 @@ steps:
   - boot: {}
   - wait: {stage: login, timeout: 300}
   # Directories on the root file system that anyone may write to and that
-  # have no sticky bit; there should be none. A directory `find` cannot read
-  # makes it end with another exit code instead of a silent "none".
+  # have no sticky bit; there should be none. Only root can look into every
+  # directory, so a login user that is not root goes through `sudo -n`; where
+  # that is not allowed, `sudo` says so and the step fails with it. A
+  # directory `find` cannot read makes it end with another exit code instead
+  # of a silent "none".
   - assert:
-      exec: "find / -xdev -type d -perm -0002 ! -perm -1000 -print"
+      exec: "as=; [ \"$(id -u)\" -eq 0 ] || as='sudo -n'; $as find / -xdev -type d -perm -0002 ! -perm -1000 -print"
       expect_exit: 0
       expect_stdout: ""

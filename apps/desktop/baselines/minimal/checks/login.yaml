@@ -3,3 +3,6 @@ targets: [main]
 steps:
   - boot: {}
   - wait: {stage: login, timeout: 300}
+  # A check without an assertion has no verdict (no_assert): say what the
+  # wait established.
+  - assert: {stage: login}

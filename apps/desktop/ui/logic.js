@@ -474,7 +474,83 @@
     };
   }
 
+  /* ------------------------------------------------------ credentials */
+
+  // The rules the runtime holds a registration to (M4 contract Q7, Q13),
+  // checked as the user types so that the owner is not asked for a
+  // registration the runtime would refuse anyway. The runtime checks again.
+  const CREDENTIAL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+  const CREDENTIAL_HOSTS_MAX = 16;
+  const TOKEN_MIN_BYTES = 8;
+  const VALUE_MAX_BYTES = 16 * 1024;
+
+  function hostNameIsValid(name) {
+    return (
+      name.length > 0 &&
+      name.length <= 253 &&
+      name.split(".").every((label) => /^[a-z0-9-]{1,63}$/.test(label) && !label.startsWith("-") && !label.endsWith("-"))
+    );
+  }
+
+  function hostIsValid(host) {
+    const at = host.lastIndexOf(":");
+    if (at < 0) return hostNameIsValid(host);
+    const port = host.slice(at + 1);
+    return hostNameIsValid(host.slice(0, at)) && /^[1-9][0-9]{0,4}$/.test(port) && Number(port) <= 65535;
+  }
+
+  function utf8Length(text) {
+    return typeof TextEncoder === "function" ? new TextEncoder().encode(text).length : unescape(encodeURIComponent(text)).length;
+  }
+
+  // A draft from the form: the hosts split on commas and white space, each
+  // once, in the order given; `problems` as codes the page turns into words.
+  function credentialDraft(form, takenNames) {
+    const name = String((form && form.name) || "").trim();
+    const kind = form && form.kind === "ssh" ? "ssh" : "token";
+    const hosts = [];
+    for (const host of String((form && form.hosts) || "").split(/[\s,]+/)) {
+      if (host && !hosts.includes(host)) hosts.push(host);
+    }
+    // A pasted key keeps its line breaks; a token is taken as typed.
+    const value = kind === "ssh" ? String((form && form.value) || "").trim() + "\n" : String((form && form.value) || "");
+    const problems = [];
+    if (!CREDENTIAL_NAME.test(name)) problems.push({ code: "name" });
+    else if (Array.isArray(takenNames) && takenNames.includes(name)) problems.push({ code: "taken" });
+    if (hosts.length === 0) problems.push({ code: "hosts.none" });
+    else if (hosts.length > CREDENTIAL_HOSTS_MAX) problems.push({ code: "hosts.many" });
+    const bad = hosts.filter((host) => !hostIsValid(host));
+    if (bad.length > 0) problems.push({ code: "hosts.bad", hosts: bad });
+    if (value.trim() === "") problems.push({ code: "value.none" });
+    else if (kind === "token") {
+      const bytes = utf8Length(value);
+      if (/\s/.test(value) || bytes < TOKEN_MIN_BYTES || bytes > VALUE_MAX_BYTES) problems.push({ code: "value.token" });
+    } else if (!value.startsWith("-----BEGIN OPENSSH PRIVATE KEY-----") || utf8Length(value) > VALUE_MAX_BYTES) {
+      problems.push({ code: "value.ssh" });
+    }
+    return { name, kind, hosts, value, problems };
+  }
+
+  // Which credential a held `credential.attach` asks for. The runtime writes
+  // the sentence from the registered entry (design 0016 §3), so its pieces
+  // are a name, a kind and host names, none with spaces or brackets.
+  function credentialAsked(summary) {
+    const found = /^attach credential ([a-z][a-z0-9-]*) \((token|ssh), for ([^()]+)\) to workspace ([a-z][a-z0-9-]*)$/.exec(String(summary || ""));
+    return found ? { name: found[1], kind: found[2], hosts: found[3].split(", "), env: found[4] } : null;
+  }
+
+  // The names attached to one workspace, from `credential.list`; `null`
+  // while that is not known (the page then says "unknown", never "none").
+  function credentialsOn(list, env) {
+    if (!Array.isArray(list)) return null;
+    return list.filter((entry) => Array.isArray(entry.attached_to) && entry.attached_to.includes(env)).map((entry) => entry.name);
+  }
+
   const api = {
+    credentialAsked,
+    credentialDraft,
+    credentialsOn,
+    hostIsValid,
     evidenceQuery,
     evidenceNarrowing,
     jobTable,

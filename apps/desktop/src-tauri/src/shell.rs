@@ -169,6 +169,9 @@ pub fn run(host: DesktopApp) {
             approval_decide,
             review_decide,
             gates_save,
+            credential_add,
+            credential_rm,
+            credential_detach,
             notices_get,
             notices_save,
             read_method,
@@ -967,6 +970,42 @@ async fn gates_save(
     tauri::async_runtime::spawn_blocking(move || state.host.set_gates(gates, approval_timeout_s))
         .await
         .map_err(|error| format!("rules task failed: {error}"))
+}
+
+/// Register a credential (design 0016 §2): the device owner is asked first;
+/// the value goes from the form into the keychain and nowhere else.
+#[tauri::command]
+async fn credential_add(
+    state: tauri::State<'_, Arc<ShellState>>,
+    draft: crate::host::decisions::CredentialDraft,
+) -> Result<crate::host::decisions::Decided, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.add_credential(draft))
+        .await
+        .map_err(|error| format!("credential task failed: {error}"))
+}
+
+#[tauri::command]
+async fn credential_rm(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+) -> Result<crate::host::decisions::Decided, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.remove_credential(&name))
+        .await
+        .map_err(|error| format!("credential task failed: {error}"))
+}
+
+#[tauri::command]
+async fn credential_detach(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    name: String,
+) -> Result<crate::host::ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.detach_credential(&env, &name))
+        .await
+        .map_err(|error| format!("credential task failed: {error}"))
 }
 
 /// The notification switches, for Settings.

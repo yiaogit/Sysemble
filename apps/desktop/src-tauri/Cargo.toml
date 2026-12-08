@@ -41,6 +41,9 @@ tauri = { version = "2", features = ["tray-icon"] }
 # same versions the window stack already builds, so nothing new is fetched.
 objc2 = "0.6"
 block2 = "0.6"
+# The keychain (design 0016 §2), through the same CoreFoundation bindings
+# the window stack already builds.
+core-foundation = "0.10"
 
 [profile.dev]
 # Keeping debug symbols out of the WebView stack keeps the first cold build

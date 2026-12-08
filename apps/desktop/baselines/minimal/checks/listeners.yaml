@@ -3,10 +3,12 @@ targets: [main]
 steps:
   - boot: {}
   - wait: {stage: login, timeout: 300}
-  # The TCP ports something listens on, without 22 (the access the
-  # definition gives); nothing should be left. `ss` itself failing (missing,
-  # not allowed) ends with another exit code, so it never reads as "none".
+  # The TCP listeners that can be reached from outside, each as its address
+  # and port: without 22 (the access the definition gives) and without those
+  # only on a loopback address (127.0.0.0/8, ::1); nothing should be left.
+  # `ss` itself failing (missing, not allowed) ends with another exit code,
+  # so it never reads as "none".
   - assert:
-      exec: "out=$(ss -Hltn) || exit 3; printf '%s\\n' \"$out\" | awk 'NF {print $4}' | sed 's/.*://' | sort -un | { grep -vx 22 || true; }"
+      exec: "out=$(ss -Hltn) || exit 3; printf '%s\\n' \"$out\" | awk 'NF { addr = $4; port = $4; sub(/.*:/, \"\", port); sub(/:[^:]*$/, \"\", addr); gsub(/[][]/, \"\", addr); sub(/%.*/, \"\", addr); if (port == \"22\" || addr ~ /^127\\./ || addr == \"::1\" || addr ~ /^::ffff:127\\./) next; print $4 }' | sort -u"
       expect_exit: 0
       expect_stdout: ""
