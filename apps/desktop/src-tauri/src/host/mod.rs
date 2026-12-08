@@ -9,7 +9,12 @@ pub mod components;
 pub mod dashboard;
 pub mod decisions;
 pub mod evidence;
+pub mod notices;
+#[cfg(target_os = "macos")]
+pub mod notify_mac;
 pub mod options;
+#[cfg(target_os = "macos")]
+pub mod owner_mac;
 pub mod provision;
 pub mod quit;
 pub mod setup;
@@ -216,7 +221,7 @@ impl DesktopApp {
             quit: Mutex::new(QuitMachine::default()),
             shutdown_lock: Mutex::new(()),
             shutdown_done: AtomicBool::new(false),
-            owner: Arc::new(self::decisions::NoOwnerCheck),
+            owner: owner_check(options.system_owner_check),
         };
         if let Some(supervisor) = app.runtime.runtime().supervisor() {
             setup.start_image_install(supervisor, options.provision.clone());
@@ -474,6 +479,25 @@ impl DesktopApp {
         decided
     }
 
+    /// The notification switches (design 0020 §9).
+    pub fn notice_settings(&self) -> self::notices::NoticeSettings {
+        self::notices::load_settings(&self.home)
+    }
+
+    /// The user's notification switches, from Settings.
+    pub fn save_notice_settings(&self, settings: self::notices::NoticeSettings) -> ActionResult {
+        match self::notices::save_settings(&self.home, settings) {
+            Ok(()) => {
+                self.trace(&format!(
+                    "notices approvals={} failures={}",
+                    settings.approvals, settings.failures
+                ));
+                ActionResult::ok(serde_json::to_value(settings).unwrap_or(Value::Null))
+            }
+            Err(error) => ActionResult::err(UiError::internal("notices", error.to_string())),
+        }
+    }
+
     /// One file of a piece of evidence, for the Evidence page.
     pub fn evidence_file(&self, id: &str, path: &str) -> ActionResult {
         match self::evidence::evidence_file(self, id, path) {
@@ -667,6 +691,19 @@ impl DesktopApp {
             Err(error) => (Vec::new(), Some(UiError::from_api("job.list", error))),
         }
     }
+}
+
+/// The device-owner check the host uses: the system's where it has one and
+/// it is wanted, otherwise none (every decision that needs it is refused).
+fn owner_check(system: bool) -> Arc<dyn self::decisions::OwnerCheck> {
+    #[cfg(target_os = "macos")]
+    if system {
+        if let Some(check) = self::owner_mac::SystemOwnerCheck::new() {
+            return Arc::new(check);
+        }
+    }
+    let _ = system;
+    Arc::new(self::decisions::NoOwnerCheck)
 }
 
 fn decided_word(decided: &self::decisions::Decided) -> String {

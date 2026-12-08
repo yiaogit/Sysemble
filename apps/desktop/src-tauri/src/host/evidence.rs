@@ -194,4 +194,55 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&dir);
     }
+
+    /// The path check stands on its own: even when the runtime's listing
+    /// names a path that leaves the evidence (a damaged or forged manifest),
+    /// and a file is really there, nothing is read.
+    #[test]
+    fn a_listed_path_that_leaves_the_evidence_is_refused() {
+        let root = std::env::temp_dir().join(format!("sysemble-ev-out-{}", std::process::id()));
+        let dir = root.join("e3");
+        fs::create_dir_all(dir.join("frames")).unwrap();
+        fs::write(root.join("secret.png"), b"\x89PNG").unwrap();
+        fs::write(dir.join("frames/1.png"), b"\x89PNG").unwrap();
+        let absolute: &'static str = Box::leak(
+            root.join("secret.png")
+                .display()
+                .to_string()
+                .into_boxed_str(),
+        );
+        let store = Store {
+            dir: dir.clone(),
+            files: vec![
+                "../secret.png",
+                absolute,
+                "frames/../../secret.png",
+                "./frames/1.png",
+            ],
+        };
+        for path in [
+            "../secret.png",
+            absolute,
+            "frames/../../secret.png",
+            "./frames/1.png",
+        ] {
+            let error = evidence_file(&store, "e3", path).expect_err(path);
+            assert!(
+                error.message.contains("is not a path inside the evidence"),
+                "{path}: refused for another reason: {}",
+                error.message
+            );
+        }
+        // The same file under its plain name is read.
+        assert!(evidence_file(
+            &Store {
+                dir: dir.clone(),
+                files: vec!["frames/1.png"],
+            },
+            "e3",
+            "frames/1.png"
+        )
+        .is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

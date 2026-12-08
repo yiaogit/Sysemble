@@ -28,6 +28,12 @@ static TERMINATE: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "macos")]
 const TRAY_REFRESH: Duration = Duration::from_millis(1500);
 const ACTIVATION_POLL: Duration = Duration::from_millis(250);
+/// How often the host looks for requests waiting for approval and failed
+/// jobs to tell the user about (design 0020 §9).
+const NOTICE_POLL: Duration = Duration::from_secs(2);
+/// Test and development runs that must not reach the system's notification
+/// centre set this to `off`; the notices are still decided and logged.
+pub const NOTICES_ENV: &str = "SYSEMBLE_NOTICES";
 const SIGNAL_POLL: Duration = Duration::from_millis(100);
 
 pub struct ShellState {
@@ -163,6 +169,8 @@ pub fn run(host: DesktopApp) {
             approval_decide,
             review_decide,
             gates_save,
+            notices_get,
+            notices_save,
             read_method,
             evidence_file,
             set_language,
@@ -239,6 +247,12 @@ fn handle_menu_event(app: &AppHandle, state: &Arc<ShellState>, id: &str) {
     match id {
         "app-quit" | "tray-quit" => dispatch_quit(app, state),
         "app-show" | "tray-show" => spawn_show_window(app.clone(), Arc::clone(state)),
+        "tray-pending" => {
+            spawn_show_window(app.clone(), Arc::clone(state));
+            // A page that is already open moves to Pending; a new one starts
+            // there anyway.
+            let _ = app.emit("show-view", "inbox");
+        }
         other if other.starts_with("tray-takeover:") => {
             let name = other.trim_start_matches("tray-takeover:").to_string();
             spawn_tray_action(app, state, name, "takeover");
@@ -319,6 +333,12 @@ fn start_background_threads(app: AppHandle, state: Arc<ShellState>) {
             .ok();
     }
 
+    let notice_state = Arc::clone(&state);
+    std::thread::Builder::new()
+        .name("sysemble-notices".to_string())
+        .spawn(move || watch_notices(notice_state, notice_centre()))
+        .ok();
+
     let activation_state = Arc::clone(&state);
     let activation_app = app.clone();
     let home = state.host.home().to_path_buf();
@@ -350,6 +370,47 @@ fn start_background_threads(app: AppHandle, state: Arc<ShellState>) {
             }
         })
         .ok();
+}
+
+/// Where notices go: the system's centre for the bundled macOS app, nowhere
+/// otherwise (a development build, another host, or `SYSEMBLE_NOTICES=off`).
+fn notice_centre() -> Box<dyn crate::host::notices::Deliver> {
+    let off = std::env::var(NOTICES_ENV).ok().as_deref() == Some("off");
+    #[cfg(target_os = "macos")]
+    {
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|exe| crate::host::options::resource_dir_for_exe(&exe))
+            .is_some();
+        if !off {
+            if let Some(centre) = crate::host::notify_mac::SystemCentre::for_this_app(bundled) {
+                return Box::new(centre);
+            }
+        }
+    }
+    let _ = off;
+    Box::new(crate::host::notices::Silent)
+}
+
+fn watch_notices(state: Arc<ShellState>, centre: Box<dyn crate::host::notices::Deliver>) {
+    use crate::host::notices::{sentence, Tongue, Watcher};
+    let mut watcher = Watcher::new();
+    while !state.stop.load(Ordering::SeqCst) {
+        if state.host.runtime_ready() {
+            let settings = state.host.notice_settings();
+            for notice in watcher.look(state.host.as_ref(), settings) {
+                let tongue = match state.language() {
+                    Language::Zh => Tongue::Zh,
+                    Language::En => Tongue::En,
+                };
+                state
+                    .host
+                    .trace(&format!("notice {}", crate::host::notices::kind(&notice)));
+                centre.deliver(&sentence(&notice, tongue));
+            }
+        }
+        std::thread::sleep(NOTICE_POLL);
+    }
 }
 
 // ------------------------------------------------------------------ window
@@ -406,6 +467,8 @@ use sysemble_api::{EnvListItem, EnvState, Owner};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayItemKind {
     Status,
+    /// What waits for the user; opens the window on Pending.
+    Pending,
     Station,
     Separator,
     Open,
@@ -551,6 +614,27 @@ fn tray_menu_model(stations: &[EnvListItem], language: Language) -> Vec<TrayItem
     items
 }
 
+/// The menu with what waits for the user on top (design 0007 §5, 0020 §2):
+/// requests waiting for approval and nodes to confirm.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn tray_menu(stations: &[EnvListItem], pending: usize, language: Language) -> Vec<TrayItem> {
+    let mut items = tray_menu_model(stations, language);
+    if pending > 0 {
+        let text = match (pending, language) {
+            (n, Language::Zh) => format!("有 {n} 件事需要你处理"),
+            (1, Language::En) => "1 thing needs you".to_string(),
+            (n, Language::En) => format!("{n} things need you"),
+        };
+        items.insert(
+            0,
+            TrayItem::new(TrayItemKind::Pending, "tray-pending", text, true),
+        );
+    }
+    items
+}
+
+/// The number on the menu-bar icon: what waits for the user, absent at
+/// zero (design 0007 §3, 0020 §2).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn tray_title(count: usize) -> Option<String> {
     (count > 0).then(|| count.to_string())
@@ -564,8 +648,10 @@ fn create_tray(
     state: &Arc<ShellState>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let snapshot = state.host.snapshot();
+    let waiting = state.host.pending();
+    let pending = waiting.approvals.len() + waiting.reviews.len();
     let language = state.language();
-    let menu = build_tray_menu(app.handle(), &snapshot, language)?;
+    let menu = build_tray_menu(app.handle(), &snapshot, pending, language)?;
     // No menu handler on the icon itself: the app-wide handler installed in
     // `run` already receives the events of this menu, and a second handler
     // here made every choice run twice.
@@ -575,8 +661,8 @@ fn create_tray(
         .tooltip("Sysemble")
         .menu(&menu)
         .build(app)?;
-    update_tray_labels(&tray, &snapshot);
-    let signature = tray_signature(&snapshot, language);
+    update_tray_labels(&tray, pending);
+    let signature = tray_signature(&snapshot, pending, language);
     *state
         .tray
         .lock()
@@ -592,8 +678,10 @@ fn create_tray(
 fn refresh_tray(app: AppHandle, state: Arc<ShellState>) {
     while !state.stop.load(Ordering::SeqCst) {
         let snapshot = state.host.snapshot();
+        let waiting = state.host.pending();
+        let pending = waiting.approvals.len() + waiting.reviews.len();
         let language = state.language();
-        let signature = tray_signature(&snapshot, language);
+        let signature = tray_signature(&snapshot, pending, language);
         let changed = {
             let current = state
                 .tray_signature
@@ -608,12 +696,12 @@ fn refresh_tray(app: AppHandle, state: Arc<ShellState>) {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone()
             {
-                match build_tray_menu(&app, &snapshot, language) {
+                match build_tray_menu(&app, &snapshot, pending, language) {
                     Ok(menu) => {
                         if let Err(error) = tray.set_menu(Some(menu)) {
                             eprintln!("sysemble-desktop: cannot update the tray menu: {error}");
                         }
-                        update_tray_labels(&tray, &snapshot);
+                        update_tray_labels(&tray, pending);
                     }
                     Err(error) => {
                         eprintln!("sysemble-desktop: cannot build the tray menu: {error}");
@@ -633,6 +721,7 @@ fn refresh_tray(app: AppHandle, state: Arc<ShellState>) {
 fn build_tray_menu<R: tauri::Runtime>(
     app: &AppHandle<R>,
     snapshot: &DashboardSnapshot,
+    pending: usize,
     language: Language,
 ) -> tauri::Result<Menu<R>> {
     let lists: Vec<EnvListItem> = snapshot
@@ -640,7 +729,7 @@ fn build_tray_menu<R: tauri::Runtime>(
         .iter()
         .map(|station| station.list.clone())
         .collect();
-    let model = tray_menu_model(&lists, language);
+    let model = tray_menu(&lists, pending, language);
     let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<R>>> = Vec::new();
     for entry in model {
         if entry.kind == TrayItemKind::Separator {
@@ -661,33 +750,28 @@ fn build_tray_menu<R: tauri::Runtime>(
 }
 
 #[cfg(target_os = "macos")]
-fn update_tray_labels(tray: &TrayIcon, snapshot: &DashboardSnapshot) {
-    let count = snapshot
-        .stations
-        .iter()
-        .filter(|station| live_station(&station.list))
-        .count();
+fn update_tray_labels(tray: &TrayIcon, pending: usize) {
     // `set_title(None)` clears the title in Tauri's tray API; passing `Some`
     // shows the count, so zero is genuinely absent rather than "0".
-    let title = tray_title(count);
+    let title = tray_title(pending);
     if let Err(error) = tray.set_title(title) {
         eprintln!("sysemble-desktop: cannot set the tray title: {error}");
     }
 }
 
 #[cfg(target_os = "macos")]
-fn tray_signature(snapshot: &DashboardSnapshot, language: Language) -> String {
+fn tray_signature(snapshot: &DashboardSnapshot, pending: usize, language: Language) -> String {
     let lists: Vec<EnvListItem> = snapshot
         .stations
         .iter()
         .map(|station| station.list.clone())
         .collect();
-    tray_signature_for(&lists, language)
+    tray_signature_for(&lists, pending, language)
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn tray_signature_for(stations: &[EnvListItem], language: Language) -> String {
-    format!("{language:?}|{:?}", tray_menu_model(stations, language))
+fn tray_signature_for(stations: &[EnvListItem], pending: usize, language: Language) -> String {
+    format!("{language:?}|{:?}", tray_menu(stations, pending, language))
 }
 
 /// 22x22 template image (a rounded frame plus a dot), drawn in memory so the
@@ -885,6 +969,28 @@ async fn gates_save(
         .map_err(|error| format!("rules task failed: {error}"))
 }
 
+/// The notification switches, for Settings.
+#[tauri::command]
+fn notices_get(state: tauri::State<'_, Arc<ShellState>>) -> crate::host::notices::NoticeSettings {
+    state.host.notice_settings()
+}
+
+#[tauri::command]
+async fn notices_save(
+    state: tauri::State<'_, Arc<ShellState>>,
+    approvals: bool,
+    failures: bool,
+) -> Result<crate::host::ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    let settings = crate::host::notices::NoticeSettings {
+        approvals,
+        failures,
+    };
+    tauri::async_runtime::spawn_blocking(move || state.host.save_notice_settings(settings))
+        .await
+        .map_err(|error| format!("notices task failed: {error}"))
+}
+
 /// One file of a piece of evidence (a frame, a serial log), for the page.
 #[tauri::command]
 async fn evidence_file(
@@ -986,16 +1092,18 @@ fn set_language(
             .clone()
         {
             let snapshot = state.host.snapshot();
-            let menu = build_tray_menu(&app, &snapshot, language)
+            let waiting = state.host.pending();
+            let pending = waiting.approvals.len() + waiting.reviews.len();
+            let menu = build_tray_menu(&app, &snapshot, pending, language)
                 .map_err(|error| format!("cannot build the tray menu: {error}"))?;
             tray.set_menu(Some(menu))
                 .map_err(|error| format!("cannot update the tray menu: {error}"))?;
-            update_tray_labels(&tray, &snapshot);
+            update_tray_labels(&tray, pending);
             *state
                 .tray_signature
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                tray_signature(&snapshot, language);
+                tray_signature(&snapshot, pending, language);
         }
     }
     Ok(())
@@ -1304,13 +1412,40 @@ mod tests {
     #[test]
     fn menu_signature_includes_language_and_owner() {
         let stations = [station("dev", EnvState::Ready, Owner::Agent)];
-        let zh = tray_signature_for(&stations, Language::Zh);
-        let en = tray_signature_for(&stations, Language::En);
+        let zh = tray_signature_for(&stations, 0, Language::Zh);
+        let en = tray_signature_for(&stations, 0, Language::En);
         assert_ne!(zh, en);
 
         let user = [station("dev", EnvState::Ready, Owner::User)];
-        let user_zh = tray_signature_for(&user, Language::Zh);
+        let user_zh = tray_signature_for(&user, 0, Language::Zh);
         assert_ne!(zh, user_zh);
+        // What waits for the user changes the menu too.
+        assert_ne!(zh, tray_signature_for(&stations, 2, Language::Zh));
+    }
+
+    #[test]
+    fn what_waits_for_the_user_is_on_top_and_opens_the_window() {
+        let stations = [station("dev", EnvState::Ready, Owner::Agent)];
+        assert_eq!(
+            tray_menu(&stations, 0, Language::Zh),
+            tray_menu_model(&stations, Language::Zh)
+        );
+        let zh = tray_menu(&stations, 3, Language::Zh);
+        assert_eq!(zh[0].id, "tray-pending");
+        assert_eq!(zh[0].kind, TrayItemKind::Pending);
+        assert_eq!(zh[0].text, "有 3 件事需要你处理");
+        assert!(zh[0].enabled);
+        assert_eq!(zh[1].id, "tray-status");
+        assert_eq!(
+            tray_menu(&stations, 1, Language::En)[0].text,
+            "1 thing needs you"
+        );
+        assert_eq!(
+            tray_menu(&stations, 2, Language::En)[0].text,
+            "2 things need you"
+        );
+        // The menu's one handler knows the item.
+        assert!(include_str!("shell.rs").contains(&["\"tray-", "pending\" =>"].concat()));
     }
 
     /// A choice in the menu-bar icon's menu reaches the app-wide menu handler.

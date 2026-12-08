@@ -87,7 +87,15 @@ pub struct HostOptions {
     /// CLI link / entry skill provisioning. `None` in unit tests and in
     /// development runs that are not inside a `.app`.
     pub provision: Option<ProvisionOptions>,
+    /// Ask the system for the device owner (M4 contract Q3 item 3). Only the
+    /// app itself does; tests never raise a system dialog, and
+    /// `SYSEMBLE_OWNER_CHECK=off` turns it off for automated runs of the
+    /// app, where every decision that needs it is then refused.
+    pub system_owner_check: bool,
 }
+
+/// `off` turns the system's device-owner check off for an app run.
+pub const OWNER_CHECK_ENV: &str = "SYSEMBLE_OWNER_CHECK";
 
 impl HostOptions {
     /// Options with no environment lookups; used by tests.
@@ -114,6 +122,7 @@ impl HostOptions {
             budget_max_memory_mb: None,
             recovery_delay: None,
             provision: None,
+            system_owner_check: false,
         }
     }
 
@@ -188,6 +197,7 @@ impl HostOptions {
                     .filter(|dir| dir.join("bundle.json").is_file())
             });
         options.overrides = ComponentOverrides::from_env(|key| std::env::var(key).ok());
+        options.system_owner_check = std::env::var(OWNER_CHECK_ENV).ok().as_deref() != Some("off");
         options.test_local_exec = flag(std::env::var("SYSEMBLE_TEST_LOCAL_EXEC").ok());
         options.no_address_probe = flag(std::env::var("SYSEMBLE_TEST_NO_PROBE").ok());
         options.budget_max_count = std::env::var("SYSEMBLE_TEST_BUDGET_COUNT")

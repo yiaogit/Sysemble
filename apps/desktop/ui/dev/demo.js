@@ -233,7 +233,7 @@
     // M4: confirmation marks on two nodes (design 0020 §4).
     const nodes = all.flatMap((tree) => tree.nodes || []);
     if (nodes.length > 2) {
-      nodes[1].review = { review: "r1", state: "confirmed", note: null, decided_at: ago(50) };
+      nodes[1].review = { review: "r1", state: "confirmed", note: "the installer path looks right", decided_at: ago(50) };
       nodes[nodes.length - 1].review = { review: "r2", state: "waiting", note: null, decided_at: null };
     }
     return { trees: all, left_out: 0, errors: [] };
@@ -272,6 +272,52 @@
     statement: "命中了 3 条规则：fewer-asserts、check-changed、dirty-repo",
   };
 
+  const notices = { approvals: true, failures: true };
+  // Evidence for the Evidence page: a verdict with a baseline (e5, its
+  // baseline checks e6 and e7), three matrix cells (e8–e10, one not started)
+  // and two bisection steps (e11, e12).
+  const IMG = "4f2a".repeat(16);
+  const CHK = "1".repeat(64);
+  const DEMO_EVIDENCE = [
+    { id: "e5", created_at: ago(239), workspace: "web", verdict: "pass", reason: null, job: "jverify0001", check_file: "checks/install.yaml", problem: null, check: CHK, image: IMG },
+    { id: "e6", created_at: ago(238), workspace: "web", verdict: "pass", reason: null, job: "jverify0001", check_file: null, problem: null, check: "6".repeat(64), image: IMG, label: { baseline: { job: "jverify0001", name: "minimal", check: "login" } } },
+    { id: "e7", created_at: ago(237), workspace: "web", verdict: "fail", reason: null, job: "jverify0001", check_file: null, problem: null, check: "7".repeat(64), image: IMG, label: { baseline: { job: "jverify0001", name: "minimal", check: "listeners" } } },
+    { id: "e8", created_at: ago(61), workspace: "dev", verdict: "pass", reason: null, job: "jmatrix0002", check_file: "checks/boot.yaml", problem: null, check: CHK, image: IMG, label: { matrix: { job: "jmatrix0002", cell: 1, cells: 3, values: { "web.memory_mb": 512 } } } },
+    { id: "e9", created_at: ago(60), workspace: "dev", verdict: "fail", reason: null, job: "jmatrix0002", check_file: "checks/boot.yaml", problem: null, check: CHK, image: IMG, label: { matrix: { job: "jmatrix0002", cell: 2, cells: 3, values: { "web.memory_mb": 256 } } } },
+    { id: "e11", created_at: ago(20), workspace: "web", verdict: "pass", reason: null, job: "jbisect0003", check_file: "checks/boot.yaml", problem: null, check: CHK, image: "9".repeat(64), label: { bisect: { job: "jbisect0003", commit: "a1b2c3d4e5f6a7b8", commit_source: "workspace" } } },
+    { id: "e12", created_at: ago(11), workspace: "web", verdict: "fail", reason: null, job: "jbisect0003", check_file: "checks/boot.yaml", problem: null, check: CHK, image: "8".repeat(64), label: { bisect: { job: "jbisect0003", commit: "f6e5d4c3b2a1f0e9", commit_source: "workspace" } } },
+  ];
+  const DEMO_JOBS = {
+    jverify0001: { verdict: "pass", reason: null, runs: [], cells: [], evidence: "e5", baseline: { name: "minimal", checks: [], deviations: [] } },
+    jmatrix0002: {
+      verdict: "fail", reason: null, runs: [], evidence: null,
+      cells: [
+        { cell: 1, settings: [{ target: "web", field: "memory_mb", value: 512 }], verdict: "pass", reason: null, evidence: "e8", not_started: null },
+        { cell: 2, settings: [{ target: "web", field: "memory_mb", value: 256 }], verdict: "fail", reason: null, evidence: "e9", not_started: null },
+        { cell: 3, settings: [{ target: "web", field: "memory_mb", value: 128 }], verdict: "inconclusive", reason: null, evidence: null, not_started: "budget" },
+      ],
+    },
+    jbisect0003: {
+      status: "found", first_bad: "f6e5d4c3b2a1f0e9", last_good: "a1b2c3d4e5f6a7b8", remaining: [], candidates: 5, leftover: null,
+      steps: [
+        { commit: "0badc0de0badc0de", subject: "Bump the parser", build_exit: 2, verdict: null, reason: null, class: "skipped", evidence: null },
+        { commit: "a1b2c3d4e5f6a7b8", subject: "Tidy the boot script", build_exit: 0, verdict: "pass", reason: null, class: "good", evidence: "e11" },
+        { commit: "f6e5d4c3b2a1f0e9", subject: "Start the service earlier", build_exit: 0, verdict: "fail", reason: null, class: "bad", evidence: "e12" },
+      ],
+    },
+  };
+  const DEMO_BASELINE = {
+    job: "jverify0001", own_verdict: "pass", overall: "fail",
+    checks: [
+      { name: "login", verdict: "pass", reason: null, evidence: "e6" },
+      { name: "listeners", verdict: "fail", reason: null, evidence: "e7" },
+      { name: "world-writable", verdict: "inconclusive", reason: "baseline_target_missing", evidence: null },
+    ],
+    deviations: [
+      { id: "listeners:1", check: "listeners", step: 1, verdict: "fail", reason: null, waiver: { reason: "port 8080 is the service under test", note: null, approved_at: ago(200) } },
+      { id: "world-writable:0", check: "world-writable", step: 0, verdict: "inconclusive", reason: "baseline_target_missing", waiver: null },
+    ],
+  };
   const rules = {
     gates: { rm: true, network: false, credential: true, waiver: true, release: true },
     approval_timeout_s: 86400,
@@ -344,27 +390,40 @@
         return { ok: true, data: { ok: true, files: 1, lines: 1284, first_break: null }, error: null };
       }
       if (command === "read_method" && args.method === "evidence.list") {
-        const all = [
-          { id: "e5", created_at: ago(239), workspace: "web", verdict: "pass", reason: null, job: "jverify0001", problem: null },
-          { id: "e8", created_at: ago(60), workspace: "dev", verdict: "fail", reason: null, job: "jverify0002", problem: null },
-          { id: "e9", created_at: ago(11), workspace: "web", verdict: "inconclusive", reason: "approximate_only", job: "jverify0003", problem: null },
-        ];
-        const rows = all.filter((row) => (!args.params.verdict || row.verdict === args.params.verdict) && (!args.params.workspace || row.workspace === args.params.workspace));
+        const p = args.params;
+        const rows = DEMO_EVIDENCE.filter(
+          (row) =>
+            (!p.verdict || row.verdict === p.verdict) &&
+            (!p.workspace || row.workspace === p.workspace) &&
+            (!p.job || row.job === p.job) &&
+            (!p.check || row.check === p.check) &&
+            (!p.image || row.image === p.image),
+        ).map(({ check, image, label, ...row }) => row);
         return { ok: true, data: { evidence: rows }, error: null };
       }
       if (command === "read_method" && args.method === "evidence.get") {
+        const row = DEMO_EVIDENCE.find((one) => one.id === args.params.id) || DEMO_EVIDENCE[0];
         const manifest = {
-          id: args.params.id, created_at: ago(60), job: "jverify0002", workspace: "dev",
-          inputs: { files: [{ role: "image", path: "out/disk.img", sha256: "4f2a".repeat(16), size: 1024 }], check_sha256: "1".repeat(64), check_file: "checks/boot.yaml", target_sha256: "2".repeat(64), base_image: "sysemble-vm:0.4.1", base_image_sha256: "3".repeat(64), runtime_version: "0.0.1", emulator: { version: "9", machine: "virt", accel: "hvf", arch: "aarch64" } },
-          environment: "simulated", protection: "sealed", origin: { workspace: "dev", checkpoint: "c5", stage: null },
-          verdict: "fail", reason: null, tally: { pass: 0, fail: 1, inconclusive: 0 },
-          runs: [{ run: 1, verdict: "fail", reason: null, steps: [
+          id: row.id, created_at: row.created_at, job: row.job, workspace: row.workspace,
+          inputs: { files: [{ role: "image", path: "out/disk.img", sha256: row.image, size: 1024 }], check_sha256: row.check, check_file: row.check_file || undefined, target_sha256: "2".repeat(64), base_image: "sysemble-vm:0.4.1", base_image_sha256: "3".repeat(64), runtime_version: "0.0.1", emulator: { version: "9", machine: "virt", accel: "hvf", arch: "aarch64" } },
+          environment: "simulated", protection: "sealed", origin: { workspace: row.workspace, checkpoint: "c5", stage: null },
+          verdict: row.verdict, reason: row.reason, tally: { pass: row.verdict === "pass" ? 1 : 0, fail: row.verdict === "fail" ? 1 : 0, inconclusive: row.verdict === "inconclusive" ? 1 : 0 },
+          runs: [{ run: 1, verdict: row.verdict, reason: row.reason, steps: [
             { index: 1, kind: "boot", params: {}, verdict: "pass", reason: null, detail: "reached login after 21 s" },
-            { index: 2, kind: "assert", params: {}, verdict: "fail", reason: null, detail: "the output is \"2.0\", expected \"1.0\"" },
+            { index: 2, kind: "assert", params: {}, verdict: row.verdict === "fail" ? "fail" : "pass", reason: null, detail: row.verdict === "fail" ? "the output is \"2.0\", expected \"1.0\"" : null },
           ] }],
           limitations: [], previous: null,
+          ...(row.label || {}),
         };
         return { ok: true, data: { manifest, files: [{ path: "frames/3.png", size: 1, sha256: "0".repeat(64) }, { path: "serial/boot-1", size: 1, sha256: "0".repeat(64) }], digest: "0".repeat(64), dir: "/demo" }, error: null };
+      }
+      if (command === "read_method" && args.method === "job.status") {
+        const result = DEMO_JOBS[args.params.job];
+        if (!result) return { ok: false, data: null, error: { method: "job.status", code: "SYSEMBLE_NOT_FOUND", message: `job ${args.params.job} does not exist`, retryable: false, next: null } };
+        return { ok: true, data: { job: args.params.job, kind: "verify.run", state: "succeeded", env: "dev", created_at: ago(60), started_at: ago(60), finished_at: ago(55), exit_code: null, result, error: null, logs: {} }, error: null };
+      }
+      if (command === "read_method" && args.method === "baseline.result") {
+        return { ok: true, data: JSON.parse(JSON.stringify(DEMO_BASELINE)), error: null };
       }
       if (command === "evidence_file") {
         if (args.path.endsWith(".png")) {
@@ -387,6 +446,12 @@
       }
       if (command === "read_method" && args.method === "gate.get") {
         return { ok: true, data: JSON.parse(JSON.stringify(rules)), error: null };
+      }
+      if (command === "notices_get") return { ...notices };
+      if (command === "notices_save") {
+        notices.approvals = Boolean(args.approvals);
+        notices.failures = Boolean(args.failures);
+        return { ok: true, data: { ...notices }, error: null };
       }
       if (command === "gates_save") {
         const loosened = ["rm", "network", "credential"].some((gate) => rules.gates[gate] && !args.gates[gate]);

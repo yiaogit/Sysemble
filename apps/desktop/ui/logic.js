@@ -363,7 +363,122 @@
     };
   }
 
+  // The query the Evidence page sends (design 0020 §6). The image, check
+  // and job filters come from an opened piece of evidence ("the same check",
+  // ...), so they are whole digests and job numbers, never typed.
+  const SINCE = { all: null, hour: "1h", day: "24h", week: "7d" };
+  function evidenceQuery(filter) {
+    const wanted = filter || {};
+    const params = { limit: 50 };
+    if (wanted.verdict && wanted.verdict !== "all") params.verdict = wanted.verdict;
+    if (wanted.workspace && wanted.workspace !== "all") params.workspace = wanted.workspace;
+    const since = SINCE[wanted.since || "all"];
+    if (since) params.since = since;
+    for (const key of ["image", "check", "job"]) {
+      if (typeof wanted[key] === "string" && wanted[key]) params[key] = wanted[key];
+    }
+    return params;
+  }
+
+  // What an opened manifest can narrow the list to: the same check (by its
+  // digest), the same image (the first image or disk input), the same job.
+  // The runtime wants at least 12 hex digits for the first two.
+  function evidenceNarrowing(manifest) {
+    const inputs = (manifest && manifest.inputs) || {};
+    const digest = (text) => (typeof text === "string" && /^[0-9a-f]{12,}$/i.test(text) ? text.toLowerCase() : null);
+    const image = (Array.isArray(inputs.files) ? inputs.files : []).find((file) => file.role === "image" || file.role === "disk");
+    return {
+      check: digest(inputs.check_sha256),
+      image: image ? digest(image.sha256) : null,
+      job: manifest && typeof manifest.job === "string" && manifest.job ? manifest.job : null,
+    };
+  }
+
+  const shown = (value) => (typeof value === "string" ? value : JSON.stringify(value));
+
+  // A job's result drawn as a table (design 0020 §6): a matrix's cells or a
+  // bisection's steps, in the job's own order. `null` for anything else.
+  function jobTable(status, currentId) {
+    const result = status && status.result;
+    if (!result || typeof result !== "object") return null;
+    const current = (evidence) => Boolean(currentId) && evidence === currentId;
+    if (Array.isArray(result.cells) && result.cells.length > 0) {
+      const columns = [];
+      for (const cell of result.cells) {
+        for (const setting of cell.settings || []) {
+          const key = `${setting.target}.${setting.field}`;
+          if (!columns.includes(key)) columns.push(key);
+        }
+      }
+      return {
+        kind: "matrix",
+        verdict: result.verdict,
+        columns,
+        rows: result.cells.map((cell) => {
+          const values = new Map((cell.settings || []).map((setting) => [`${setting.target}.${setting.field}`, shown(setting.value)]));
+          return {
+            cell: cell.cell,
+            values: columns.map((key) => values.get(key) || ""),
+            verdict: cell.verdict,
+            note: cell.reason || null,
+            notStarted: cell.not_started || null,
+            evidence: cell.evidence || null,
+            current: current(cell.evidence),
+          };
+        }),
+      };
+    }
+    if (Array.isArray(result.steps) && typeof result.status === "string") {
+      return {
+        kind: "bisect",
+        status: result.status,
+        firstBad: result.first_bad || null,
+        lastGood: result.last_good || null,
+        candidates: result.candidates,
+        rows: result.steps.map((step) => ({
+          commit: String(step.commit || "").slice(0, 12),
+          subject: String(step.subject || ""),
+          build: step.build_exit === null || step.build_exit === undefined ? null : step.build_exit,
+          verdict: step.verdict || null,
+          note: step.reason || null,
+          cls: step.class,
+          evidence: step.evidence || null,
+          current: current(step.evidence),
+        })),
+      };
+    }
+    return null;
+  }
+
+  // `baseline.result` as the page shows it: every baseline check, every
+  // deviation with its waiver, the overall result (design 0020 §6).
+  function baselineTable(answer, currentId) {
+    if (!answer || !Array.isArray(answer.checks)) return null;
+    return {
+      own: answer.own_verdict,
+      overall: answer.overall,
+      checks: answer.checks.map((check) => ({
+        name: check.name,
+        verdict: check.verdict,
+        note: check.reason || null,
+        evidence: check.evidence || null,
+        current: Boolean(currentId) && check.evidence === currentId,
+      })),
+      deviations: (Array.isArray(answer.deviations) ? answer.deviations : []).map((deviation) => ({
+        id: deviation.id,
+        whole: deviation.step === 0,
+        verdict: deviation.verdict,
+        note: deviation.reason || null,
+        waiver: deviation.waiver || null,
+      })),
+    };
+  }
+
   const api = {
+    evidenceQuery,
+    evidenceNarrowing,
+    jobTable,
+    baselineTable,
     evidencePicks,
     nodeReview,
     boundaryLines,

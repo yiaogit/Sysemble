@@ -503,3 +503,134 @@ test("the frontier keeps the end of each line and its nearest milestone", () => 
   // `all` wins over `frontier`.
   assert.equal(treeRows({ nodes }, { frontier: true, all: true }).drawn, nodes.length);
 });
+
+const { evidenceQuery, evidenceNarrowing, jobTable, baselineTable } = require("../ui/logic.js");
+
+test("the evidence query sends only what narrows the list", () => {
+  assert.deepEqual(evidenceQuery({ verdict: "all", workspace: "all" }), { limit: 50 });
+  assert.deepEqual(evidenceQuery({ verdict: "fail", workspace: "dev", since: "day", job: "jabcdefghij" }), {
+    limit: 50,
+    verdict: "fail",
+    workspace: "dev",
+    since: "24h",
+    job: "jabcdefghij",
+  });
+  // An unknown time choice is no time filter; an empty hash is none.
+  assert.deepEqual(evidenceQuery({ since: "year", check: "" }), { limit: 50 });
+  assert.equal(evidenceQuery({ since: "hour" }).since, "1h");
+  assert.equal(evidenceQuery({ since: "week" }).since, "7d");
+});
+
+test("an opened manifest narrows to its check, its image and its job", () => {
+  const manifest = {
+    job: "jabcdefghij",
+    inputs: {
+      check_sha256: "ABCDEF0123456789abcdef",
+      files: [
+        { path: "check.yaml", role: "check", sha256: "1111111111111111" },
+        { path: "disk.img", role: "disk", sha256: "2222222222222222" },
+        { path: "other.img", role: "image", sha256: "3333333333333333" },
+      ],
+    },
+  };
+  assert.deepEqual(evidenceNarrowing(manifest), { check: "abcdef0123456789abcdef", image: "2222222222222222", job: "jabcdefghij" });
+  // Too short to be a prefix the runtime takes, or missing: nothing.
+  assert.deepEqual(evidenceNarrowing({ inputs: { check_sha256: "abc", files: [] } }), { check: null, image: null, job: null });
+  assert.deepEqual(evidenceNarrowing(null), { check: null, image: null, job: null });
+});
+
+test("a matrix's cells become rows with one column per setting", () => {
+  const status = {
+    result: {
+      verdict: "fail",
+      cells: [
+        { cell: 1, settings: [{ target: "web", field: "memory_mb", value: 512 }], verdict: "pass", reason: null, evidence: "e4", not_started: null },
+        {
+          cell: 2,
+          settings: [
+            { target: "web", field: "memory_mb", value: 1024 },
+            { target: "web", field: "image", value: "base" },
+          ],
+          verdict: "fail",
+          reason: null,
+          evidence: "e5",
+          not_started: null,
+        },
+        { cell: 3, settings: [], verdict: "inconclusive", reason: "budget", evidence: null, not_started: "budget" },
+      ],
+    },
+  };
+  const table = jobTable(status, "e5");
+  assert.equal(table.kind, "matrix");
+  assert.deepEqual(table.columns, ["web.memory_mb", "web.image"]);
+  assert.deepEqual(table.rows[0].values, ["512", ""]);
+  assert.deepEqual(table.rows[1].values, ["1024", "base"]);
+  assert.deepEqual(
+    table.rows.map((row) => [row.cell, row.verdict, row.current, row.evidence, row.note, row.notStarted]),
+    [
+      [1, "pass", false, "e4", null, null],
+      [2, "fail", true, "e5", null, null],
+      [3, "inconclusive", false, null, "budget", "budget"],
+    ],
+  );
+});
+
+test("a bisection's steps become rows in the order they ran", () => {
+  const status = {
+    result: {
+      status: "found",
+      first_bad: "bbbbbbbbbbbbbbbbbbbb",
+      last_good: "aaaaaaaaaaaaaaaaaaaa",
+      candidates: 4,
+      remaining: [],
+      steps: [
+        { commit: "cccccccccccccccccccc", subject: "mid", build_exit: 0, verdict: "pass", reason: null, class: "good", evidence: "e7" },
+        { commit: "dddddddddddddddddddd", subject: "broken build", build_exit: 2, verdict: null, reason: null, class: "skipped", evidence: null },
+        { commit: "bbbbbbbbbbbbbbbbbbbb", subject: "the bad one", build_exit: null, verdict: "fail", reason: null, class: "bad", evidence: "e8" },
+      ],
+    },
+  };
+  const table = jobTable(status, "e8");
+  assert.equal(table.kind, "bisect");
+  assert.equal(table.status, "found");
+  assert.equal(table.firstBad, "bbbbbbbbbbbbbbbbbbbb");
+  assert.deepEqual(
+    table.rows.map((row) => [row.commit, row.build, row.verdict, row.cls, row.current]),
+    [
+      ["cccccccccccc", 0, "pass", "good", false],
+      ["dddddddddddd", 2, null, "skipped", false],
+      ["bbbbbbbbbbbb", null, "fail", "bad", true],
+    ],
+  );
+  // A plain verdict's result is no table; neither is a missing job.
+  assert.equal(jobTable({ result: { verdict: "pass", runs: [], cells: [] } }, "e1"), null);
+  assert.equal(jobTable(null, "e1"), null);
+});
+
+test("a baseline's result lists every check, every deviation and its waiver", () => {
+  const answer = {
+    job: "jabcdefghij",
+    own_verdict: "pass",
+    overall: "fail",
+    checks: [
+      { name: "login", verdict: "pass", reason: null, evidence: "e2" },
+      { name: "web", verdict: "inconclusive", reason: "baseline_target_missing", evidence: null },
+    ],
+    deviations: [
+      { id: "web:0", check: "web", step: 0, verdict: "inconclusive", reason: "baseline_target_missing", waiver: null },
+      { id: "login:2", check: "login", step: 2, verdict: "fail", reason: null, waiver: { reason: "known", note: "ok", approved_at: "2026-12-08T00:00:00Z" } },
+    ],
+  };
+  const table = baselineTable(answer, "e2");
+  assert.equal(table.own, "pass");
+  assert.equal(table.overall, "fail");
+  assert.deepEqual(table.checks.map((check) => [check.name, check.current, check.note]), [
+    ["login", true, null],
+    ["web", false, "baseline_target_missing"],
+  ]);
+  assert.deepEqual(table.deviations.map((deviation) => [deviation.id, deviation.whole, Boolean(deviation.waiver)]), [
+    ["web:0", true, false],
+    ["login:2", false, true],
+  ]);
+  assert.equal(baselineTable({}, "e2"), null);
+});

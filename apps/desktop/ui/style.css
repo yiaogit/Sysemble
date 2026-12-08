@@ -1581,3 +1581,102 @@ select {
   background: var(--surface);
   min-width: 140px;
 }
+
+/* ------------------------------------- evidence: result tables (0020 §6) */
+
+.table-wrap {
+  overflow-x: auto;
+}
+.result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.result-table caption {
+  text-align: left;
+  padding-bottom: 6px;
+}
+.result-table th,
+.result-table td {
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+.result-table th {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.result-table .verdict {
+  white-space: nowrap;
+}
+.result-table code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+/* The row of the evidence that is open: a mark at its start as well as a
+   tint, so it does not rest on colour alone. */
+.result-table tr.current td {
+  background: var(--hover);
+}
+.result-table tr.current td:first-child {
+  box-shadow: inset 3px 0 0 var(--text);
+}
+.link-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.evidence-file {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+/* The verdict words differ in length; a common width keeps the rows'
+   text in one column. */
+.evidence-row .verdict {
+  min-width: 4.6em;
+  text-align: center;
+}
+.frame-button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.frame-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+dialog.zoom {
+  max-width: 96vw;
+  max-height: 96vh;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: inherit;
+}
+dialog.zoom::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+dialog.zoom img {
+  display: block;
+  max-width: calc(96vw - 34px);
+  max-height: calc(96vh - 90px);
+  min-width: min(640px, calc(96vw - 34px));
+  image-rendering: pixelated;
+  margin-bottom: 12px;
+}
+dialog.zoom .row {
+  justify-content: flex-end;
+}

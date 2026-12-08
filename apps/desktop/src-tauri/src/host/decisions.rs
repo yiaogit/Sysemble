@@ -30,8 +30,24 @@ pub trait OwnerCheck: Send + Sync {
     fn check(&self, reason: &str) -> OwnerAnswer;
 }
 
-/// Until the system check is wired in (S23), no decision that needs it can
-/// be made: safer than letting it through unchecked.
+/// What a failed LocalAuthentication evaluation's `LAError` code means for a
+/// decision. Only success passes; this sorts the rest into what the window
+/// says (design 0020 §2).
+pub fn answer_for_la_code(code: isize) -> OwnerAnswer {
+    match code {
+        // userCancel, systemCancel, appCancel
+        -2 | -4 | -9 => OwnerAnswer::Cancelled,
+        // passcodeNotSet, biometryNotAvailable, biometryNotEnrolled,
+        // notInteractive
+        -5 | -6 | -7 | -1004 => OwnerAnswer::Unavailable,
+        // authenticationFailed, userFallback, biometryLockout, invalidContext
+        // and any code this build does not know
+        _ => OwnerAnswer::Failed,
+    }
+}
+
+/// Where the system check is not there (another host, the tests), no
+/// decision that needs it can be made: safer than letting it through.
 pub struct NoOwnerCheck;
 
 impl OwnerCheck for NoOwnerCheck {
@@ -219,11 +235,17 @@ pub fn set_gates(
     let longer = now["approval_timeout_s"]
         .as_u64()
         .is_none_or(|current| approval_timeout_s > current);
-    let loosened = longer
-        || ["rm", "network", "credential"].iter().any(|gate| {
-            now["gates"][gate].as_bool() == Some(true) && gates[gate].as_bool() == Some(false)
-        });
-    if let Some(stopped) = owner_first(owner, loosened, "turn an approval gate off") {
+    let gate_off = ["rm", "network", "credential"].iter().any(|gate| {
+        now["gates"][gate].as_bool() == Some(true) && gates[gate].as_bool() == Some(false)
+    });
+    let loosened = longer || gate_off;
+    // The system shows this to the device owner; it names what is loosened.
+    let reason = if gate_off {
+        "turn an approval gate off"
+    } else {
+        "give requests longer to wait for approval"
+    };
+    if let Some(stopped) = owner_first(owner, loosened, reason) {
         return stopped;
     }
     let mut params = json!({"gates": gates, "approval_timeout_s": approval_timeout_s});
@@ -285,17 +307,18 @@ mod tests {
         }
     }
 
-    struct Answer(OwnerAnswer, Mutex<usize>);
+    struct Answer(OwnerAnswer, Mutex<usize>, Mutex<Vec<String>>);
 
     impl OwnerCheck for Answer {
-        fn check(&self, _reason: &str) -> OwnerAnswer {
+        fn check(&self, reason: &str) -> OwnerAnswer {
             *self.1.lock().unwrap() += 1;
+            self.2.lock().unwrap().push(reason.to_string());
             self.0
         }
     }
 
     fn answer(owner: OwnerAnswer) -> Answer {
-        Answer(owner, Mutex::new(0))
+        Answer(owner, Mutex::new(0), Mutex::new(Vec::new()))
     }
 
     #[test]
@@ -403,6 +426,25 @@ mod tests {
         set_gates(&caller, &longer, same, 3600);
         assert_eq!(caller.sent("gate.set").len(), 1);
         assert!(caller.sent("gate.set")[0].get("auth").is_none());
+        // What the owner is asked names what is loosened.
+        assert_eq!(
+            *longer.2.lock().unwrap(),
+            ["give requests longer to wait for approval"]
+        );
+        assert_eq!(*check.2.lock().unwrap(), ["turn an approval gate off"]);
+    }
+
+    #[test]
+    fn only_success_passes_and_the_rest_is_sorted() {
+        for code in [-2, -4, -9] {
+            assert_eq!(answer_for_la_code(code), OwnerAnswer::Cancelled, "{code}");
+        }
+        for code in [-5, -6, -7, -1004] {
+            assert_eq!(answer_for_la_code(code), OwnerAnswer::Unavailable, "{code}");
+        }
+        for code in [-1, -3, -8, -10, 0, 1, -9999] {
+            assert_eq!(answer_for_la_code(code), OwnerAnswer::Failed, "{code}");
+        }
     }
 
     #[test]

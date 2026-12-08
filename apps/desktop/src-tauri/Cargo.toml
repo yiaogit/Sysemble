@@ -37,6 +37,10 @@ zstd = "0.13"
 # Tauri shell falls back to a normal window there.
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+# System notifications (design 0020 §9) through the Objective-C runtime; the
+# same versions the window stack already builds, so nothing new is fetched.
+objc2 = "0.6"
+block2 = "0.6"
 
 [profile.dev]
 # Keeping debug symbols out of the WebView stack keeps the first cold build

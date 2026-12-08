@@ -1237,6 +1237,23 @@
     const marks = [hereMark(node)].filter(Boolean);
     if (marks.length > 0) children.push(h("div", { class: "marks" }, ...marks));
 
+    // The user's own decision on this node, with what they wrote (design
+    // 0020 §4). Their words are theirs, so they are not marked as quoted.
+    const review = node.review;
+    if (logic.nodeReview(node)) {
+      const block = h("div", null, h("div", { class: "section-label", text: t("tree.review") }));
+      block.append(
+        h(
+          "div",
+          { class: "row" },
+          reviewMark(node),
+          review.decided_at ? h("span", { class: "muted small", text: I.relative(review.decided_at, now) }) : null,
+        ),
+      );
+      if (review.note) block.append(h("p", { text: t("tree.review.note", { note: review.note }) }));
+      children.push(block);
+    }
+
     const verdicts = h("div", null, h("div", { class: "section-label", text: t("tree.verdicts") }));
     const evidence = list(node.evidence);
     if (evidence.length === 0) verdicts.append(h("div", { class: "output", text: t("tree.verdicts.none") }));
@@ -1417,14 +1434,13 @@
   /* ------------------------------------------ M4: evidence (design 0020 §6) */
 
   const VERDICTS = ["all", "pass", "fail", "inconclusive"];
+  const SINCE_CHOICES = ["all", "hour", "day", "week"];
+  const NARROWING = ["check", "image", "job"];
+  const EVIDENCE_FILTER = { verdict: "all", workspace: "all", since: "all", check: null, image: null, job: null };
 
   async function readEvidenceList() {
-    const filter = ui.evidence.filter;
-    const params = { limit: 50 };
-    if (filter.verdict !== "all") params.verdict = filter.verdict;
-    if (filter.workspace !== "all") params.workspace = filter.workspace;
     try {
-      const answer = await invoke("read_method", { method: "evidence.list", params });
+      const answer = await invoke("read_method", { method: "evidence.list", params: logic.evidenceQuery(ui.evidence.filter) });
       ui.evidence.list = answer.ok ? list(answer.data.evidence).slice().reverse() : [];
       ui.evidence.error = answer.ok ? null : answer.error;
     } catch (error) {
@@ -1434,26 +1450,49 @@
     render(true);
   }
 
-  async function openEvidence(id) {
-    ui.evidence = { ...ui.evidence, open: id, got: null, frame: null, serial: null, verify: null };
+  // Narrow the list from an opened piece of evidence: only that, with the
+  // other filters cleared, so the list says exactly what the button said.
+  function narrowEvidence(key, value) {
+    ui.evidence = { ...ui.evidence, filter: { ...EVIDENCE_FILTER, [key]: value }, open: null, got: null, list: null };
     render(true);
+    readEvidenceList();
+  }
+
+  async function openEvidence(id) {
+    ui.evidence = { ...ui.evidence, open: id, got: null, frame: null, serial: null, verify: null, job: null, baseline: null };
+    render(true);
+    const still = () => ui.evidence.open === id;
     try {
       const answer = await invoke("read_method", { method: "evidence.get", params: { id } });
-      if (ui.evidence.open !== id) return;
+      if (!still()) return;
       if (!answer.ok) {
         ui.evidence.error = answer.error;
         render(true);
         return;
       }
       ui.evidence.got = answer.data;
+      render(true);
+      const manifest = answer.data.manifest;
       const picks = logic.evidencePicks(answer.data.files);
       for (const [key, path] of Object.entries(picks)) {
         if (!path) continue;
         const file = await invoke("evidence_file", { id, path });
-        if (ui.evidence.open === id && file.ok) ui.evidence[key] = file.data;
+        if (still() && file.ok) ui.evidence[key] = file.data;
+      }
+      // The job the evidence belongs to: a matrix or a bisection is drawn as
+      // a table, a verdict with a baseline gets the baseline's result.
+      if (manifest.job) {
+        const status = await invoke("read_method", { method: "job.status", params: { job: manifest.job } });
+        if (!still()) return;
+        ui.evidence.job = status.ok ? { state: "ready", status: status.data } : { state: "gone" };
+        const result = status.ok && status.data.result;
+        if (manifest.baseline || (result && result.baseline)) {
+          const baseline = await invoke("read_method", { method: "baseline.result", params: { job: manifest.job } });
+          if (still() && baseline.ok) ui.evidence.baseline = baseline.data;
+        }
       }
     } catch (error) {
-      ui.evidence.error = { message: String(error) };
+      if (still()) ui.evidence.error = { message: String(error) };
     }
     ui.evidence.stamp += 1;
     render(true);
@@ -1470,6 +1509,146 @@
     }
     ui.evidence.stamp += 1;
     render(true);
+  }
+
+  // A verdict as the tables show it: the semantic colour with its word, so
+  // the colour is never the only sign (0007 §6).
+  const verdictCell = (verdict) =>
+    verdict ? h("span", { class: `verdict ${verdict}`, text: t(`verdict.${verdict}`) }) : h("span", { class: "muted", text: "—" });
+
+  const evidenceLink = (id) =>
+    id
+      ? h("button", { class: "link-button", type: "button", text: id, onclick: () => openEvidence(id) })
+      : h("span", { class: "muted", text: "—" });
+
+  function resultTable(caption, head, rows) {
+    return h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "result-table" },
+        h("caption", { class: "section-label", text: caption }),
+        h("thead", null, h("tr", null, ...head.map((text) => h("th", { scope: "col", text })))),
+        h("tbody", null, ...rows),
+      ),
+    );
+  }
+
+  const tableRow = (current, ...cells) =>
+    h("tr", { class: current ? "current" : null, "aria-current": current ? "true" : null }, ...cells.map((cell) => h("td", null, cell)));
+
+  function jobCard(manifest) {
+    const job = ui.evidence.job;
+    if (!job) return null;
+    if (job.state === "gone") {
+      return h("p", { class: "muted small", text: t("evidence.job.gone", { job: manifest.job }) });
+    }
+    const table = logic.jobTable(job.status, manifest.id);
+    if (!table) return null;
+    if (table.kind === "matrix") {
+      return h(
+        "div",
+        { class: "card item stack" },
+        h("div", { class: "row" }, h("div", { class: "title grow", text: t("evidence.matrix.title") }), verdictCell(table.verdict)),
+        resultTable(
+          t("evidence.matrix.caption", { n: table.rows.length }),
+          [t("evidence.col.cell"), ...table.columns, t("evidence.col.verdict"), t("evidence.col.note"), t("evidence.col.evidence")],
+          table.rows.map((row) =>
+            tableRow(
+              row.current,
+              String(row.cell),
+              ...row.values.map((value) => h("code", { text: value })),
+              verdictCell(row.verdict),
+              row.notStarted ? t("evidence.not_started", { why: row.notStarted }) : row.note || "",
+              evidenceLink(row.evidence),
+            ),
+          ),
+        ),
+      );
+    }
+    const ends =
+      table.firstBad || table.lastGood
+        ? t("evidence.bisect.ends", { bad: (table.firstBad || "—").slice(0, 12), good: (table.lastGood || "—").slice(0, 12) })
+        : null;
+    return h(
+      "div",
+      { class: "card item stack" },
+      h("div", { class: "title", text: t("evidence.bisect.title") }),
+      h("p", { class: "muted", text: `${t(`evidence.bisect.status.${table.status}`)}${ends ? ` · ${ends}` : ""}` }),
+      resultTable(
+        t("evidence.bisect.caption", { n: table.rows.length, all: table.candidates }),
+        [t("evidence.col.commit"), t("evidence.col.subject"), t("evidence.col.build"), t("evidence.col.verdict"), t("evidence.col.class"), t("evidence.col.evidence")],
+        table.rows.map((row) =>
+          tableRow(
+            row.current,
+            h("code", { text: row.commit }),
+            row.subject,
+            row.build === null ? "—" : String(row.build),
+            verdictCell(row.verdict),
+            t(`evidence.class.${row.cls}`),
+            evidenceLink(row.evidence),
+          ),
+        ),
+      ),
+    );
+  }
+
+  function baselineCard(manifest, now) {
+    const table = logic.baselineTable(ui.evidence.baseline, manifest.id);
+    if (!table) return null;
+    return h(
+      "div",
+      { class: "card item stack" },
+      h(
+        "div",
+        { class: "row" },
+        h("div", { class: "title grow", text: t("evidence.base.title") }),
+        h("span", { class: "muted", text: t("evidence.base.overall") }),
+        verdictCell(table.overall),
+      ),
+      h("p", { class: "muted", text: t("evidence.base.own", { verdict: t(`verdict.${table.own}`) }) }),
+      resultTable(
+        t("evidence.base.checks"),
+        [t("evidence.col.check"), t("evidence.col.verdict"), t("evidence.col.note"), t("evidence.col.evidence")],
+        table.checks.map((check) => tableRow(check.current, check.name, verdictCell(check.verdict), check.note || "", evidenceLink(check.evidence))),
+      ),
+      table.deviations.length === 0
+        ? h("p", { class: "muted", text: t("evidence.base.none") })
+        : resultTable(
+            t("evidence.base.deviations"),
+            [t("evidence.col.deviation"), t("evidence.col.verdict"), t("evidence.col.note"), t("evidence.col.waiver")],
+            table.deviations.map((deviation) =>
+              tableRow(
+                false,
+                h("code", { text: deviation.id }),
+                verdictCell(deviation.verdict),
+                deviation.whole ? t("evidence.base.whole", { reason: deviation.note || "" }) : deviation.note || "",
+                deviation.waiver
+                  ? h(
+                      "span",
+                      null,
+                      h("span", { text: t("evidence.base.waived", { when: I.relative(deviation.waiver.approved_at, now) }) }),
+                      h("span", { class: "quoted", title: t("quoted.agent_note"), text: deviation.waiver.reason }),
+                    )
+                  : t("evidence.base.not_waived"),
+              ),
+            ),
+          ),
+    );
+  }
+
+  function zoomFrame(source) {
+    const close = h("button", { class: "button", type: "button", text: t("evidence.zoom.close") });
+    const dialog = h("dialog", { class: "zoom", "aria-label": t("evidence.frame") }, h("img", { src: source, alt: t("evidence.frame") }), h("div", { class: "row" }, close));
+    close.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    close.focus();
   }
 
   function evidenceDetail(now) {
@@ -1516,10 +1695,12 @@
         );
       }
     }
+    // The window cannot open a picture in a new one, so it is enlarged in
+    // place: a modal dialog that Esc, the button or a click outside closes.
     const frame = state.frame
       ? h(
-          "a",
-          { href: state.frame.data, target: "_blank", rel: "noopener", title: t("evidence.frame.open") },
+          "button",
+          { class: "frame-button", type: "button", title: t("evidence.frame.open"), onclick: () => zoomFrame(state.frame.data) },
           h("img", { class: "evidence-frame", src: state.frame.data, alt: t("evidence.frame") }),
         )
       : null;
@@ -1544,6 +1725,14 @@
       h("summary", { text: t("evidence.inputs") }),
       facts(list(manifest.inputs && manifest.inputs.files).map((input) => [input.path, `${input.role} · ${String(input.sha256).slice(0, 12)}…`])),
     );
+    const narrowing = logic.evidenceNarrowing(manifest);
+    const same = h(
+      "div",
+      { class: "chips" },
+      ...NARROWING.filter((key) => narrowing[key]).map((key) =>
+        h("button", { class: "chip-button", type: "button", text: t(`evidence.same.${key}`), onclick: () => narrowEvidence(key, narrowing[key]) }),
+      ),
+    );
     return [
       back,
       head,
@@ -1552,15 +1741,18 @@
       steps,
       frame,
       serial,
+      jobCard(manifest),
+      baselineCard(manifest, now),
       verifyRow,
       inputs,
+      same,
     ];
   }
 
   function renderEvidence(now) {
     const root = $("view-evidence");
     if (!ui.evidence) {
-      ui.evidence = { filter: { verdict: "all", workspace: "all" }, list: null, open: null, stamp: 0, error: null };
+      ui.evidence = { filter: { ...EVIDENCE_FILTER }, list: null, open: null, stamp: 0, error: null };
       readEvidenceList();
     }
     if (ui.evidence.open) {
@@ -1580,11 +1772,33 @@
         },
       });
     const workspaces = ["all", ...new Set(list(snapshot && snapshot.stations).map((view) => view.list.name))];
+    const narrowed = NARROWING.filter((key) => filter[key]);
     const children = [
       viewHead(t("evidence.title"), t("evidence.sub")),
-      h("div", { class: "chips" }, ...VERDICTS.map((value) => chip("verdict", value, value === "all" ? t("log.all") : t(`verdict.${value}`)))),
-      h("div", { class: "chips" }, ...workspaces.map((value) => chip("workspace", value, value === "all" ? t("log.all") : value))),
+      h("div", { class: "chips", role: "group", "aria-label": t("evidence.filter.verdict") }, ...VERDICTS.map((value) => chip("verdict", value, value === "all" ? t("log.all") : t(`verdict.${value}`)))),
+      h("div", { class: "chips", role: "group", "aria-label": t("evidence.filter.workspace") }, ...workspaces.map((value) => chip("workspace", value, value === "all" ? t("log.all") : value))),
+      h("div", { class: "chips", role: "group", "aria-label": t("evidence.filter.since") }, ...SINCE_CHOICES.map((value) => chip("since", value, t(`evidence.since.${value}`)))),
+      narrowed.length > 0
+        ? h(
+            "div",
+            { class: "chips" },
+            ...narrowed.map((key) =>
+              h("button", {
+                class: "chip-button",
+                type: "button",
+                "aria-pressed": "true",
+                title: t("evidence.narrow.clear"),
+                text: `${t(`evidence.narrow.${key}`, { value: key === "job" ? filter[key] : `${filter[key].slice(0, 12)}…` })} ×`,
+                onclick: () => {
+                  ui.evidence.filter = { ...filter, [key]: null };
+                  readEvidenceList();
+                },
+              }),
+            ),
+          )
+        : null,
     ];
+    if (ui.evidence.error) children.push(h("p", { class: "problem", text: ui.evidence.error.message || "" }));
     const rows = ui.evidence.list;
     if (rows === null) children.push(h("p", { class: "muted", text: t("evidence.loading") }));
     else if (rows.length === 0) children.push(h("div", { class: "card empty-state" }, h("div", { class: "sub", text: t("evidence.none") })));
@@ -1598,7 +1812,12 @@
               "button",
               { class: "line-row evidence-row", type: "button", onclick: () => openEvidence(row.id) },
               h("span", { class: `verdict ${row.verdict}`, text: t(`verdict.${row.verdict}`) }),
-              h("span", { class: "text", text: t("evidence.row", { id: row.id, env: row.workspace }) + (row.reason ? ` · ${row.reason}` : "") }),
+              h(
+                "span",
+                { class: "text" },
+                h("span", { text: t("evidence.row", { id: row.id, env: row.workspace }) + (row.reason ? ` · ${row.reason}` : "") }),
+                row.check_file ? h("code", { class: "evidence-file", title: t("quoted.check_file"), text: row.check_file }) : null,
+              ),
               row.problem ? h("span", { class: "problem", text: row.problem }) : null,
               h("span", { class: "when", text: I.relative(row.created_at, now) }),
             ),
@@ -1606,7 +1825,7 @@
         ),
       );
     }
-    root.replaceChildren(...children);
+    root.replaceChildren(...children.filter(Boolean));
   }
 
   // The record chain's check (design 0020 §7), read once per visit.
@@ -1883,6 +2102,66 @@
     );
   }
 
+  /* ---------------------------------- M4: notifications (design 0020 §9) */
+
+  async function loadNotices() {
+    if (!invoke || ui.notices) return;
+    ui.notices = { state: "loading" };
+    try {
+      ui.notices = { state: "ready", now: await invoke("notices_get") };
+    } catch (error) {
+      ui.notices = { state: "error", error: { message: String(error) } };
+    }
+    render(true);
+  }
+
+  async function saveNotices(next) {
+    ui.notices = { ...ui.notices, state: "saving", error: null };
+    render(true);
+    try {
+      const answer = await invoke("notices_save", next);
+      ui.notices = answer.ok
+        ? { state: "ready", now: answer.data, error: null }
+        : { ...ui.notices, state: "ready", error: answer.error };
+    } catch (error) {
+      ui.notices = { ...ui.notices, state: "ready", error: { message: String(error) } };
+    }
+    render(true);
+  }
+
+  // Each switch takes effect when it is flipped; there is nothing to approve
+  // (turning one off only means hearing less).
+  function noticesCard() {
+    loadNotices();
+    const notices = ui.notices;
+    const head = h("div", null, h("div", { class: "title", text: t("notices.title") }), h("div", { class: "sub", text: t("notices.sub") }));
+    if (!notices || notices.state === "loading") return h("div", { class: "card item stack" }, head);
+    if (notices.state === "error") {
+      return h("div", { class: "card item stack" }, head, h("div", { class: "sub", text: (notices.error && notices.error.message) || "" }));
+    }
+    const now = notices.now;
+    const toggle = (key) =>
+      h(
+        "label",
+        { class: "row" },
+        h("input", {
+          type: "checkbox",
+          checked: now[key] ? "checked" : null,
+          disabled: notices.state === "saving",
+          onchange: (event) => saveNotices({ ...now, [key]: event.target.checked }),
+        }),
+        h("span", { text: t(`notices.${key}`) }),
+      );
+    return h(
+      "div",
+      { class: "card item stack" },
+      head,
+      toggle("approvals"),
+      toggle("failures"),
+      notices.error ? h("div", { class: "note", text: notices.error.message || t("notices.failed") }) : null,
+    );
+  }
+
   function renderSettings(snap) {
     const root = $("view-settings");
     const children = [viewHead(t("settings.title"))];
@@ -1935,6 +2214,7 @@
       }
       children.push(health);
       children.push(rulesCard());
+      children.push(noticesCard());
       const hint = snap.setup && snap.setup.provision && snap.setup.provision.path_hint;
       if (hint) children.push(pathHint(hint));
     }
@@ -2384,6 +2664,10 @@
     listen("quit-stopping", () => {
       $("quit-modal").hidden = true;
       $("quit-stopping").hidden = false;
+    }).catch(() => {});
+    // The menu bar's "N things need you" opens Pending (design 0020 §2).
+    listen("show-view", (event) => {
+      if (event && typeof event.payload === "string") go(event.payload);
     }).catch(() => {});
   }
 
