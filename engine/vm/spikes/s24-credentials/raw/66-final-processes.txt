@@ -1,0 +1,8 @@
+pgrep ssh-agent -D -a /tmp/s24.l93XZ8:
+pgrep cred_server:
+pgrep our testhost PID 71909:
+pgrep all sysemble-testhost:
+37289 /tmp/a-m4a-wp1-target/debug/sysemble-testhost --home /var/folders/ns/908x4hxn4dbdj8dg0ydx6rxh0000gn/T/sysemble-testhost-37288-0-trust --trust-client-actor
+pgrep sysemble-vm:
+control socket:
+ls: /tmp/sysemble-501/eefefd2b: No such file or directory

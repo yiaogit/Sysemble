@@ -1,0 +1,2 @@
+mux_client_forward: forwarding request failed: port not forwarded
+muxclient: master cancel forward request failed

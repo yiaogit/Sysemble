@@ -1,0 +1,9 @@
+date_utc=2026-12-08T01:28:55Z
+head=7a8f3a37b8dbdd1755067cc85b541976dd948924
+ProductName:		macOS
+ProductVersion:		26.6.2
+BuildVersion:		25G83
+Darwin YiaodeMacBook-Air.local 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:11:03 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T8132 arm64
+OpenSSH_10.3p1, LibreSSL 3.3.6
+image:
+sysemble-vm:0.4.1 3995eab07b8c4bb7e54a35203378b4e5199607f2ac3b58b1c115409504c35832

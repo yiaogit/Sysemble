@@ -1,0 +1,4 @@
+total 0
+drwx------@    3 yiao  wheel      96 Dec  8 02:28 .
+drwxrwxrwt  6339 root  wheel  202848 Dec  8 02:28 ..
+srw-------@    1 yiao  wheel       0 Dec  8 02:28 eefefd2b

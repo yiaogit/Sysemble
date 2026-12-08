@@ -1,0 +1,3 @@
+username=x-access-token
+password=s24-fake-token-0123456789
+

@@ -1,0 +1,2 @@
+S24_MARKER=yes
+SSH_AUTH_SOCK=

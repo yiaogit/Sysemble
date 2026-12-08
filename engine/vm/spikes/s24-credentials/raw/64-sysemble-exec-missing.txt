@@ -1,0 +1,2 @@
+error: unknown command `exec`
+run `sysemble --help` for details

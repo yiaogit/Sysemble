@@ -1,0 +1,15 @@
+export D=/tmp/s24.l93XZ8
+export HOME=/tmp/s24.l93XZ8/home
+export SYSEMBLE_HOME=/tmp/s24.l93XZ8/home
+export SYSEMBLE_SESSION=s24
+export SYSEMBLE_NO_AUTOSTART=1
+export SYSEMBLE_TEST_HELPER=/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/macos/.build/release/sysemble-vm
+export SYSEMBLE_TEST_IMAGE_ROOT=/tmp/s24.l93XZ8/image-root
+export SYSEMBLE_TEST_DEFAULT_IMAGE=sysemble-vm:0.4.1
+export SYSEMBLE_GUEST_TOOL=/Users/yiao/Documents/linux软件设计框架/sysemble/target/guest/aarch64/sysemble-guest
+export SYSEMBLE_VM_HELPER=/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/macos/.build/release/sysemble-vm
+export SYSEMBLE_VM_IMAGE_DIR=/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/image/build
+export CLI=/Users/yiao/Documents/linux软件设计框架/sysemble/target/debug/sysemble
+export HOST=/Users/yiao/Documents/linux软件设计框架/sysemble/target/debug/sysemble-testhost
+export IMG=/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/image/build
+export REF=sysemble-vm:0.4.1

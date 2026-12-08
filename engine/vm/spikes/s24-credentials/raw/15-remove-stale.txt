@@ -1,0 +1,2 @@
+removed
+ls: cannot access '/tmp/s24-agent.sock': No such file or directory

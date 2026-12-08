@@ -1,0 +1,3 @@
+credential request protocol=https host=git.example.test served=yes
+credential request protocol=https host=other.example.test served=no
+credential request protocol=https host=git.example.test served=yes

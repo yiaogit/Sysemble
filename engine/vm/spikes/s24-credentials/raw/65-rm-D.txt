@@ -1,0 +1,2 @@
+rm_rc=0
+D_REMOVED

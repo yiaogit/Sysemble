@@ -1,0 +1,4 @@
+srw------- 1 dev dialout 0 Dec  8 01:29 /tmp/s24-agent.sock
+ls_rc=0
+Error connecting to agent: Connection refused
+ssh_add_rc=2

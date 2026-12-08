@@ -1,0 +1,1 @@
+{"data":{"env":"s24","state":"stopped"},"job":null,"ok":true,"warnings":[]}

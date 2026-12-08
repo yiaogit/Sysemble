@@ -1,0 +1,3 @@
+-rwxr-xr-x 1 dev dialout 688 Dec  8  2026 /work/s24-helper
+#!/usr/bin/env python3
+helper_store_rc=0

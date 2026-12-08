@@ -1,0 +1,2 @@
+srw------- 1 dev dialout 0 Dec  8 01:29 /tmp/s24-agent.sock
+dev dialout 600 socket

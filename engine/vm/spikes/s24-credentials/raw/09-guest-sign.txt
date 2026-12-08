@@ -1,0 +1,3 @@
+Signing file /work/m
+Write signature to /work/m.sig
+-rw-r--r-- 1 dev dialout 294 Dec  8  2026 /work/m.sig
