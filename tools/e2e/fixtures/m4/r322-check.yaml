@@ -1,0 +1,11 @@
+# A minimal agent check used with --baseline minimal in R322: one target,
+# boot to login, and one assertion that always holds.
+apiVersion: sysemble.dev/check/v2
+networks:
+  lan: {subnet: 10.80.0.0/24}
+targets:
+  main: m3/targets/server.yaml
+steps:
+  - boot: {target: main}
+  - wait: {target: main, stage: login, timeout: 300}
+  - assert: {target: main, exec: "true"}

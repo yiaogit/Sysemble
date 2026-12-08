@@ -1,0 +1,14 @@
+# A check that makes the target print an attached credential value and copies
+# a file whose name contains it.  The real value is substituted by R320 from
+# this template; the workspace and the evidence are supposed to mask it.
+apiVersion: sysemble.dev/check/v2
+networks:
+  lan: {subnet: 10.80.0.0/24}
+targets:
+  t: m3/targets/server.yaml
+steps:
+  - boot: {target: t}
+  - wait: {target: t, stage: login}
+  - copy: {target: t, src: m4/token, to: /tmp/m4-token}
+  - assert: {target: t, exec: "cat /tmp/m4-token"}
+  - copy: {target: t, from: /tmp/m4-token, dst: "m4/out-__TOKEN__"}

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Real-VM end-to-end checks for the M1 runtime (K1-K14) and, after them, the
 # M2 segment (R100-R124, tools/e2e/lib/m2_segment.sh) and the M3 segment
-# (R200-R224, tools/e2e/lib/m3_segment.sh).
+# (R200-R224, tools/e2e/lib/m3_segment.sh) and the M4 segment
+# (R300-R321, tools/e2e/lib/m4_segment.sh).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -11,6 +12,7 @@
 #   bash tools/e2e/runtime_real.sh [--keep] [--image-dir <dir>] [--only R05,R12]
 #                                  [--long] [--no-m2] [--m2-only]
 #                                  [--no-m3] [--m3-only]
+#                                  [--no-m4] [--m4-only]
 #
 # Host prerequisites: Apple Silicon macOS, the built helper, the base image,
 # target/debug/sysemble and target/debug/sysemble-testhost. The script
@@ -29,6 +31,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/m2_segment.sh"
 # shellcheck source=tools/e2e/lib/m3_segment.sh
 . "$ROOT/tools/e2e/lib/m3_segment.sh"
+# shellcheck source=tools/e2e/lib/m4_segment.sh
+. "$ROOT/tools/e2e/lib/m4_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -40,6 +44,8 @@ NO_M2=0
 M2_ONLY=0
 NO_M3=0
 M3_ONLY=0
+NO_M4=0
+M4_ONLY=0
 TRUST=1
 HOST_PID=""
 CLI_SEQ=0
@@ -76,6 +82,8 @@ Usage: bash tools/e2e/runtime_real.sh [options]
   --m2-only           run only the M2 segment
   --no-m3             skip the M3 segment (R200-R224)
   --m3-only           run only the M3 segment
+  --no-m4             skip the M4 segment (R300-R321)
+  --m4-only           run only the M4 segment
   --project           clone, build and test a small real C project (needs network)
   -h, --help          show this help
 
@@ -96,6 +104,9 @@ check() { # id description function
   fi
   if [ "$M3_ONLY" -eq 1 ]; then
     case "$1" in R2[0-9][0-9]) ;; *) return 0 ;; esac
+  fi
+  if [ "$M4_ONLY" -eq 1 ]; then
+    case "$1" in R3[0-9][0-9]) ;; *) return 0 ;; esac
   fi
   if [ "$ONLY_SET" -eq 1 ]; then
     case ",$ONLY," in
@@ -132,6 +143,8 @@ while [ "$#" -gt 0 ]; do
     --m2-only) M2_ONLY=1; shift ;;
     --no-m3) NO_M3=1; shift ;;
     --m3-only) M3_ONLY=1; shift ;;
+    --no-m4) NO_M4=1; shift ;;
+    --m4-only) M4_ONLY=1; shift ;;
     --project) PROJECT=1; shift ;;
     --image-dir)
       [ "$#" -ge 2 ] || die "--image-dir needs a value"
@@ -228,6 +241,8 @@ export SYSEMBLE_SESSION="m1"
 export SYSEMBLE_TEST_HELPER="$HELPER"
 export SYSEMBLE_TEST_IMAGE_ROOT="$TMP/image-root"
 export SYSEMBLE_TEST_DEFAULT_IMAGE="$IMAGE_REF"
+# The baselines the app ships (M4 contract Q8), for the M4 segment's R322.
+export SYSEMBLE_TEST_BASELINES="$ROOT/apps/desktop/baselines"
 export SYSEMBLE_GUEST_TOOL="$GUEST_TOOL"
 export SYSEMBLE_VM_HELPER="$HELPER"
 export SYSEMBLE_VM_IMAGE_DIR="$IMAGE_DIR"
@@ -2617,8 +2632,9 @@ check R39 "network off" r39
 check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
-if [ "$NO_M2" -eq 0 ] && [ "$M3_ONLY" -eq 0 ]; then m2_segment_run; fi
-if [ "$NO_M3" -eq 0 ] && [ "$M2_ONLY" -eq 0 ]; then m3_segment_run; fi
+if [ "$NO_M2" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m2_segment_run; fi
+if [ "$NO_M3" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m3_segment_run; fi
+if [ "$NO_M4" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ]; then m4_segment_run; fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ -n "$FAILED_IDS" ] && printf 'FAILED:%s\n' "$FAILED_IDS"
