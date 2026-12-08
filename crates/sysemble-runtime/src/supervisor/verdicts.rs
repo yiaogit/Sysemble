@@ -535,18 +535,30 @@ impl Supervisor {
         let paths = crate::baseline::agent_paths(&plan.definition);
         let mut checks = Vec::new();
         for check in &baseline.checks {
-            match crate::baseline::instantiate(check, &paths) {
+            let targets: BTreeMap<String, (Vec<u8>, TargetDefinition)> = plan
+                .targets
+                .iter()
+                .filter(|(name, _)| check.targets.contains(name))
+                .map(|(name, both)| (name.clone(), both.clone()))
+                .collect();
+            let parsed: BTreeMap<String, TargetDefinition> = targets
+                .iter()
+                .map(|(name, (_, target))| (name.clone(), target.clone()))
+                .collect();
+            // The networks those targets are on, as the agent's check
+            // declares them.
+            let networks: BTreeMap<String, sysemble_api::NetworkSpec> = parsed
+                .values()
+                .flat_map(|target| target.networks.iter().map(|nic| nic.name.clone()))
+                .filter_map(|name| {
+                    plan.definition
+                        .networks
+                        .get(&name)
+                        .map(|spec| (name, spec.clone()))
+                })
+                .collect();
+            match crate::baseline::instantiate_with(check, &paths, &networks) {
                 Ok((check_text, definition)) => {
-                    let targets: BTreeMap<String, (Vec<u8>, TargetDefinition)> = plan
-                        .targets
-                        .iter()
-                        .filter(|(name, _)| check.targets.contains(name))
-                        .map(|(name, both)| (name.clone(), both.clone()))
-                        .collect();
-                    let parsed: BTreeMap<String, TargetDefinition> = targets
-                        .iter()
-                        .map(|(name, (_, target))| (name.clone(), target.clone()))
-                        .collect();
                     let problems = definition.problems_with(&parsed);
                     if !problems.is_empty() {
                         return Err(ApiError::invalid(format!(
@@ -574,6 +586,12 @@ impl Supervisor {
                             after: None,
                         }),
                     ));
+                }
+                Err(crate::baseline::Instantiation::Conflict(why)) => {
+                    return Err(ApiError::invalid(format!(
+                        "baseline `{}` check `{}` cannot run with this check's targets: {why}",
+                        baseline.name, check.name
+                    )))
                 }
                 Err(crate::baseline::Instantiation::Missing(_)) => {
                     checks.push((check.name.clone(), Err(Reason::BaselineTargetMissing)))

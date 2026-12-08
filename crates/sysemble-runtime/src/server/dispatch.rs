@@ -126,6 +126,12 @@ fn select_handler(name: &'static str) -> Handler {
         // Never reached: the waiver gate always holds it (design 0019 §4).
         "baseline.waive" => handle_baseline_waive,
         "review.diff" => handle_review_diff,
+        "credential.list" => handle_credential_list,
+        "credential.add" => handle_credential_add,
+        "credential.rm" => handle_credential_rm,
+        // Reached when the `credential` gate is off; otherwise it is held.
+        "credential.attach" => handle_credential_attach,
+        "credential.detach" => handle_credential_detach,
         "env.diff" => handle_env_diff,
         "env.restore" => handle_env_restore,
         "env.reset" => handle_env_reset,
@@ -279,6 +285,32 @@ fn handle_env_tree(context: &mut RequestContext<'_>) -> Result<Value, ApiError> 
 fn handle_review_request(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::ReviewRequestParams = context.parse_params()?;
     encode(supervisor(context)?.review_request(&params, &context.client.session)?)
+}
+
+fn handle_credential_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let _: sysemble_api::CredentialListParams = context.parse_params()?;
+    encode(supervisor(context)?.credential_list())
+}
+
+fn handle_credential_add(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CredentialAddParams = context.parse_params()?;
+    encode(supervisor(context)?.credential_add(&params)?)
+}
+
+fn handle_credential_rm(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CredentialRmParams = context.parse_params()?;
+    encode(supervisor(context)?.credential_rm(&params.name)?)
+}
+
+fn handle_credential_attach(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CredentialAttachParams = context.parse_params()?;
+    encode(supervisor(context)?.credential_attach(&params, &context.client.session)?)
+}
+
+fn handle_credential_detach(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CredentialDetachParams = context.parse_params()?;
+    let by_user = context.actor == Actor::User;
+    encode(supervisor(context)?.credential_detach(&params, &context.client.session, by_user)?)
 }
 
 fn handle_review_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -807,13 +839,18 @@ pub(crate) fn dispatch(
 ) -> (Option<String>, Result<Value, ApiError>) {
     let id = raw.get("id").and_then(Value::as_str).map(str::to_string);
 
+    // An envelope that is refused here never reaches `dispatch_request`;
+    // its error can quote what was sent, so it passes the masking too.
     if let Err(error) = check_protocol_version(&raw) {
-        return (id, Err(error));
+        return (id, masked(runtime.masker().as_ref(), Err(error)));
     }
 
     let request: Request = match serde_json::from_value(raw) {
         Ok(request) => request,
-        Err(error) => return (id, Err(ApiError::invalid(format!("request: {error}")))),
+        Err(error) => {
+            let error = ApiError::invalid(format!("request: {error}"));
+            return (id, masked(runtime.masker().as_ref(), Err(error)));
+        }
     };
     let actor = runtime.socket_actor(&request.client);
     dispatch_request(runtime, request, actor, Origin::Socket, events)
@@ -929,10 +966,22 @@ pub(crate) fn dispatch_request(
             summary = format!("{summary} -> {checkpoint}");
         }
     }
-    let params_for_record = match &params {
+    let mut params_for_record = match &params {
         Value::Null => json!({}),
         other => other.clone(),
     };
+    // The one exception to K11: a credential's value leaves no digest
+    // behind either (M4 contract Q7 item 1).
+    if request.method == "credential.add" {
+        if let Some(object) = params_for_record.as_object_mut() {
+            object.remove("value");
+        }
+    }
+    // What the tool writes down passes the masking too (Q7 item 4).
+    let masker = runtime.masker();
+    if let Some(masker) = &masker {
+        summary = masker.mask_str(&summary).into_owned();
+    }
     if should_record(&request.method) {
         let entry = OplogEntry {
             session: request.client.session.clone(),
@@ -959,7 +1008,33 @@ pub(crate) fn dispatch_request(
         }
     }
 
-    (id, outcome)
+    // The answer's exit (Q7 item 4): before it leaves for a socket or the
+    // app.
+    (id, masked(masker.as_ref(), outcome))
+}
+
+/// Every string of an answer or an error, keys included, masked.
+fn masked(
+    masker: Option<&std::sync::Arc<crate::credential::mask::Masker>>,
+    outcome: Result<Value, ApiError>,
+) -> Result<Value, ApiError> {
+    let Some(masker) = masker else {
+        return outcome;
+    };
+    match outcome {
+        Ok(mut value) => {
+            masker.mask_value(&mut value);
+            Ok(value)
+        }
+        Err(mut error) => {
+            error.message = masker.mask_str(&error.message).into_owned();
+            error.next = error.next.map(|next| masker.mask_str(&next).into_owned());
+            if let Some(details) = error.details.as_mut() {
+                masker.mask_value(details);
+            }
+            Err(error)
+        }
+    }
 }
 
 #[cfg(test)]

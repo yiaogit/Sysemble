@@ -218,7 +218,13 @@ fn real_sshd_exec_inspect_run_timeout_disconnect_and_cleanup() {
         },
     ];
     let results = executor
-        .run_steps(&fixture.access, &steps, "r9-steps", &events)
+        .run_steps(
+            &fixture.access,
+            &steps,
+            "r9-steps",
+            &std::collections::BTreeMap::new(),
+            &events,
+        )
         .expect("run_steps");
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].stdout.trim(), "one");
@@ -227,4 +233,63 @@ fn real_sshd_exec_inspect_run_timeout_disconnect_and_cleanup() {
     drop(events);
     let _ = reader.join();
     assert_eq!(fixture.records().trim(), "", "run_steps left pgid records");
+}
+
+/// A socket carried into the workspace does not depend on the shared master
+/// connection, which goes away a minute after its last command
+/// (`ControlPersist`): ending the master leaves the carrying in place, and
+/// dropping the carrying ends it (design 0016 §4–§5).
+#[test]
+#[ignore = "requires the Docker sshd described in target/reports/M1-R9.md"]
+fn real_sshd_a_carried_socket_outlives_the_master_connection() {
+    let fixture = RealSsh::from_env();
+    let executor = SshExecutor;
+    let dir = std::env::temp_dir().join(format!("r9-carry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let host = dir.join("host.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&host).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let _ = std::io::Write::write_all(&mut stream, b"from the host\n");
+        }
+    });
+    let remote = "/tmp/sysemble-r9/carry.sock";
+    let forward = executor
+        .forward_socket(&fixture.access, remote, &host)
+        .expect("forward");
+    let read = |fixture: &RealSsh| {
+        fixture.direct(&format!(
+            "python3 -c \"import socket;s=socket.socket(socket.AF_UNIX);s.connect('{remote}');print(s.recv(64).decode().strip())\" 2>&1"
+        ))
+    };
+    assert_eq!(read(&fixture).trim(), "from the host");
+
+    // End the shared master: the carrying is a connection of its own.
+    let control = sysemble_runtime::exec::ssh::control_path(&fixture.access).unwrap();
+    let _ = std::process::Command::new("ssh")
+        .arg("-o")
+        .arg(format!("ControlPath={}", control.display()))
+        .args(["-O", "exit"])
+        .arg(format!("{}@{}", fixture.access.user, fixture.address))
+        .output();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!control.exists(), "the master is still there");
+    assert_eq!(read(&fixture).trim(), "from the host");
+
+    // Dropping it ends the carrying; cancelling removes the file.
+    drop(forward);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_ne!(read(&fixture).trim(), "from the host");
+    executor
+        .cancel_socket(&fixture.access, remote, &host)
+        .unwrap();
+    assert_eq!(
+        fixture
+            .direct(&format!("test -e {remote} && echo there || echo gone"))
+            .trim(),
+        "gone"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

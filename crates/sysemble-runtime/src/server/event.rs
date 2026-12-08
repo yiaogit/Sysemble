@@ -25,6 +25,15 @@ pub struct EventSink {
     writer: Arc<Mutex<Option<UnixStream>>>,
     closed: Arc<AtomicBool>,
     refs: Arc<std::sync::atomic::AtomicUsize>,
+    /// The masking of credential values on the way out (M4 contract Q7
+    /// item 4): one held-back tail per stream, shared by every clone.
+    masks: Arc<Mutex<Option<EventMasks>>>,
+}
+
+struct EventMasks {
+    masker: Arc<crate::credential::mask::Masker>,
+    out: crate::credential::mask::StreamMask,
+    err: crate::credential::mask::StreamMask,
 }
 
 impl Clone for EventSink {
@@ -35,6 +44,7 @@ impl Clone for EventSink {
             writer: Arc::clone(&self.writer),
             closed: Arc::clone(&self.closed),
             refs: Arc::clone(&self.refs),
+            masks: Arc::clone(&self.masks),
         }
     }
 }
@@ -101,6 +111,54 @@ impl EventSink {
             writer: Arc::new(Mutex::new(Some(writer))),
             closed,
             refs: Arc::new(std::sync::atomic::AtomicUsize::new(1)),
+            masks: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Mask what this sink sends (Q7 item 4). Call [`EventSink::finish`]
+    /// before the final frame so a held-back tail is not lost.
+    pub fn with_masker(self, masker: Option<Arc<crate::credential::mask::Masker>>) -> Self {
+        *self.masks.lock().unwrap_or_else(|p| p.into_inner()) = masker.map(|masker| EventMasks {
+            out: masker.stream(),
+            err: masker.stream(),
+            masker,
+        });
+        self
+    }
+
+    /// Send what the masking still holds back; the streams end here.
+    pub fn finish(&self) {
+        let rests = {
+            let mut guard = self.masks.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(masks) = guard.as_mut() else {
+                return;
+            };
+            let out = std::mem::replace(&mut masks.out, masks.masker.stream()).finish();
+            let err = std::mem::replace(&mut masks.err, masks.masker.stream()).finish();
+            [(EventKind::Stdout, out), (EventKind::Stderr, err)]
+        };
+        for (kind, rest) in rests {
+            if !rest.is_empty() {
+                let _ = self.send_raw(kind, &rest);
+            }
+        }
+    }
+
+    /// The masked form of a piece, or `None` when this sink does not mask.
+    fn masked(&self, kind: EventKind, data: &[u8]) -> Option<Vec<u8>> {
+        let mut guard = self.masks.lock().unwrap_or_else(|p| p.into_inner());
+        let masks = guard.as_mut()?;
+        Some(match kind {
+            EventKind::Stdout => masks.out.push(data),
+            EventKind::Stderr => masks.err.push(data),
+            _ => masks.masker.mask_bytes(data).into_owned(),
+        })
+    }
+
+    fn send_raw(&self, kind: EventKind, data: &[u8]) -> io::Result<()> {
+        match std::str::from_utf8(data) {
+            Ok(text) => self.send_plain(kind, text),
+            Err(_) => self.send_bytes_plain(kind, data),
         }
     }
 
@@ -111,6 +169,7 @@ impl EventSink {
             writer: Arc::new(Mutex::new(None)),
             closed: Arc::new(AtomicBool::new(false)),
             refs: Arc::new(std::sync::atomic::AtomicUsize::new(1)),
+            masks: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -145,6 +204,22 @@ impl EventSink {
     }
 
     fn send_bytes(&self, kind: EventKind, data: &[u8]) -> io::Result<()> {
+        match self.masked(kind, data) {
+            Some(masked) if masked.is_empty() => Ok(()),
+            Some(masked) => self.send_raw(kind, &masked),
+            None => self.send_bytes_plain(kind, data),
+        }
+    }
+
+    fn send(&self, kind: EventKind, data: &str) -> io::Result<()> {
+        match self.masked(kind, data.as_bytes()) {
+            Some(masked) if masked.is_empty() => Ok(()),
+            Some(masked) => self.send_raw(kind, &masked),
+            None => self.send_plain(kind, data),
+        }
+    }
+
+    fn send_bytes_plain(&self, kind: EventKind, data: &[u8]) -> io::Result<()> {
         if self.closed.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -163,7 +238,7 @@ impl EventSink {
         Ok(())
     }
 
-    fn send(&self, kind: EventKind, data: &str) -> io::Result<()> {
+    fn send_plain(&self, kind: EventKind, data: &str) -> io::Result<()> {
         for chunk in split_utf8_chunks(data, EVENT_DATA_MAX_BYTES) {
             if self.closed.load(Ordering::SeqCst) {
                 return Ok(());

@@ -7,6 +7,7 @@ mod bisect_guest;
 mod budget;
 mod checkpoint;
 mod checks;
+mod credentials;
 mod helper;
 mod verdicts;
 
@@ -89,6 +90,9 @@ pub struct SupervisorConfig {
     /// Where the baselines are (M4 contract Q8 item 1); `None` is the app's
     /// `baselines/` under its resources.
     pub baselines: Option<PathBuf>,
+    /// Where credential values are kept (M4 contract Q7): the keychain in
+    /// the app, memory in the test host, nowhere otherwise.
+    pub vault: Arc<dyn crate::credential::store::Vault>,
     /// Repo build directory (K15 level 4); only used when its manifest ref matches.
     pub repo_image_build: Option<PathBuf>,
     /// `sysemble-guest` binary; `None` searches the K14 order.
@@ -136,6 +140,7 @@ impl SupervisorConfig {
                 .map(PathBuf::from),
             app_resources: None,
             baselines: None,
+            vault: Arc::new(crate::credential::store::NoVault),
             repo_image_build: None,
             default_image_ref: crate::DEFAULT_IMAGE_REF.to_string(),
             executor: Arc::new(crate::exec::ssh::SshExecutor),
@@ -349,6 +354,10 @@ pub struct Supervisor {
     /// The requests for the user's confirmation (M4 contract Q5). One store,
     /// so that its lock covers every request.
     reviews: crate::review::ReviewStore,
+    /// Registered credentials and what each workspace carries (Q7).
+    credentials: crate::credential::store::Store,
+    /// The key agents and credential servers of the workspaces (Q7).
+    channels: crate::credential::channel::Channels,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -425,6 +434,10 @@ impl Supervisor {
         let evidence = crate::evidence::EvidenceStore::open(config.home.join("evidence")).map_err(
             |error| ApiError::internal(format!("cannot open the evidence directory: {error}")),
         )?;
+        let credentials =
+            crate::credential::store::Store::open(&config.home, Arc::clone(&config.vault));
+        jobs.set_masker(credentials.masker());
+        evidence.set_masker(credentials.masker());
         Ok(Arc::new(Self {
             workspaces: std::sync::Mutex::new(workspaces),
             helpers: std::sync::Mutex::new(BTreeMap::new()),
@@ -447,6 +460,11 @@ impl Supervisor {
             evidence,
             oplog: std::sync::OnceLock::new(),
             reviews: crate::review::ReviewStore::new(&config.home),
+            credentials,
+            channels: crate::credential::channel::Channels::new(
+                crate::exec::ssh::control_dir(),
+                &config.home,
+            ),
             config,
         }))
     }
@@ -730,6 +748,8 @@ impl Supervisor {
                     .unwrap_or_else(|p| p.into_inner())
                     .remove(name);
                 self.records().insert(name.to_string(), failed);
+                // The machine is gone, and what was attached to it with it.
+                self.credentials_off(name);
                 Ok(false)
             }
         }
@@ -1403,6 +1423,9 @@ impl Supervisor {
     }
 
     fn stop_workspace(&self, name: &str) -> Result<(), ApiError> {
+        // Attached credentials come off whatever the reason for the stop:
+        // down, restore, reset, rm, finish, shutdown (M4 contract Q7 item 3).
+        self.credentials_off(name);
         // Whatever target ran inside stops with the machine it ran in and
         // stays (contract N5); what replaces or removes the disk forgets it.
         self.stop_targets(name);
@@ -2531,6 +2554,8 @@ impl Supervisor {
             )));
         }
         let _ = self.config.executor.sync_clock(&access);
+        // A machine that just started carries nothing (Q7 item 3).
+        self.credentials_off(&spec.name);
         record.state = "ready".to_string();
         // Make the in-memory handle and the ready record visible together:
         // status/list must never observe ready-before-handle.
@@ -2663,9 +2688,11 @@ impl Supervisor {
         }
         let _reservation = self.admit_shared(&name, "env.exec", actor)?;
         let (record, access) = self.ready_access(&name)?;
+        let mut env = self.credential_env(&name, &params.env_vars);
+        env.extend(params.env_vars.clone());
         let request = ExecRequest {
             argv: params.argv.clone(),
-            env: params.env_vars.clone(),
+            env,
             timeout: params.timeout_s.map(Duration::from_secs),
         };
         self.awake.enter().map_err(ApiError::internal)?;
@@ -2699,10 +2726,12 @@ impl Supervisor {
         let _reservation = self.admit_shared(name, "env.exec --detach", actor)?;
         let (record, _access) = self.ready_access(name)?;
         let _ = record;
+        let mut env = self.credential_env(name, &params.env_vars);
+        env.extend(params.env_vars.clone());
         let job = self.jobs.start_guest_job(
             name,
             &params.argv,
-            &params.env_vars,
+            &env,
             &self.paths(name).logs(),
             self.config.executor.as_ref(),
             self.access(&self.records()[name]),
@@ -2738,10 +2767,11 @@ impl Supervisor {
             std::process::id(),
             RUN_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         );
+        let added = self.credential_env(&name, &BTreeMap::new());
         let results = self
             .config
             .executor
-            .run_steps(&access, &steps, &subdir, events);
+            .run_steps(&access, &steps, &subdir, &added, events);
         self.awake.leave();
         let _ = record;
         let results = results.map_err(exec_error)?;

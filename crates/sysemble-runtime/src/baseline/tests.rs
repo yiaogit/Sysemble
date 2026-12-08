@@ -102,6 +102,59 @@ fn a_check_takes_the_agents_target_of_the_same_name() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+fn a_check_takes_the_networks_its_borrowed_targets_are_on() {
+    let root = root("nets");
+    let own = "apiVersion: sysemble.dev/check/v2\ntargets: [main]\nnetworks:\n  lan: {subnet: 10.77.0.0/24}\nsteps:\n  - boot: {}\n";
+    write(&root, "minimal", &[("login", LOGIN), ("own", own)]);
+    let baseline = load(Some(&root), "minimal").unwrap();
+    let paths = BTreeMap::from([("main".to_string(), "server.yaml".to_string())]);
+    let networks = BTreeMap::from([
+        (
+            "lan".to_string(),
+            sysemble_api::NetworkSpec {
+                subnet: "10.60.0.0/24".to_string(),
+            },
+        ),
+        (
+            "wan".to_string(),
+            sysemble_api::NetworkSpec {
+                subnet: "10.61.0.0/24".to_string(),
+            },
+        ),
+    ]);
+    // The agent's declarations come with its targets.
+    let login = baseline.checks.iter().find(|c| c.name == "login").unwrap();
+    let (text, definition) = instantiate_with(login, &paths, &networks).unwrap();
+    assert_eq!(definition.networks["lan"].subnet, "10.60.0.0/24");
+    assert_eq!(definition.networks["wan"].subnet, "10.61.0.0/24");
+    assert!(String::from_utf8(text).unwrap().contains("10.60.0.0/24"));
+    // A network the baseline declares itself must be declared the same: the
+    // borrowed target was made for the agent's subnet.
+    let own = baseline.checks.iter().find(|c| c.name == "own").unwrap();
+    match instantiate_with(own, &paths, &networks).unwrap_err() {
+        Instantiation::Conflict(why) => {
+            assert!(
+                why.contains("10.77.0.0/24") && why.contains("10.60.0.0/24"),
+                "{why}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    let same = BTreeMap::from([(
+        "lan".to_string(),
+        sysemble_api::NetworkSpec {
+            subnet: "10.77.0.0/24".to_string(),
+        },
+    )]);
+    let (_, definition) = instantiate_with(own, &paths, &same).unwrap();
+    assert_eq!(definition.networks["lan"].subnet, "10.77.0.0/24");
+    // Without any, nothing is added.
+    let (_, definition) = instantiate(login, &paths).unwrap();
+    assert!(definition.networks.is_empty());
+    let _ = fs::remove_dir_all(&root);
+}
+
 fn step(index: u32, verdict: Verdict, reason: Option<Reason>) -> StepRecord {
     StepRecord {
         index,
@@ -242,8 +295,20 @@ fn the_baseline_shipped_with_the_app_reads() {
         minimal.summary().checks,
         ["login", "listeners", "world-writable"]
     );
+    let paths = BTreeMap::from([("main".to_string(), "main.yaml".to_string())]);
     for check in &minimal.checks {
         assert_eq!(check.targets, ["main"], "{}", check.name);
+        // Each one can come to a verdict: a check without an assertion is
+        // always `no_assert` (the first real run of `login` was).
+        let (_, definition) = instantiate(check, &paths).unwrap();
+        assert!(
+            definition
+                .steps
+                .iter()
+                .any(|step| matches!(step, sysemble_api::CheckStep::Assert(_))),
+            "{} has no assertion",
+            check.name
+        );
     }
     assert_eq!(list(Some(&root)).len(), 1);
 }

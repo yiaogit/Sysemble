@@ -25,7 +25,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 mod index;
 
@@ -229,6 +229,9 @@ pub struct EvidenceStore {
     /// Held from taking a number to registering it.
     sealing: Mutex<()>,
     index: index::EvidenceIndex,
+    /// The file exit of the masking of credential values (M4 contract Q7
+    /// item 4): every file of a verdict passes it before the seal.
+    masker: std::sync::OnceLock<Arc<crate::credential::mask::Masker>>,
 }
 
 impl EvidenceStore {
@@ -240,7 +243,13 @@ impl EvidenceStore {
             dir,
             sealing: Mutex::new(()),
             index,
+            masker: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Give the store the masking; set once, by the supervisor.
+    pub fn set_masker(&self, masker: Arc<crate::credential::mask::Masker>) {
+        let _ = self.masker.set(masker);
     }
 
     pub fn dir(&self) -> &Path {
@@ -624,7 +633,22 @@ impl Staging {
             id: one.id.clone(),
             digest: one.digest.clone(),
         });
-        let manifest = build(id.clone(), previous);
+        // The file exit (Q7 item 4): what is sealed is what was masked —
+        // the files' contents and their names, and the manifest itself.
+        let masker = store.masker.get().filter(|masker| masker.active());
+        let mut masked = Vec::new();
+        if let Some(masker) = masker {
+            mask_tree(masker, &self.dir, "", &mut masked)
+                .map_err(|error| failed("masked", &error))?;
+        }
+        let mut manifest = build(id.clone(), previous);
+        manifest.limitations.extend(masked);
+        if let Some(masker) = masker {
+            let mut value =
+                serde_json::to_value(&manifest).map_err(|error| failed("masked", &error))?;
+            masker.mask_value(&mut value);
+            manifest = serde_json::from_value(value).map_err(|error| failed("masked", &error))?;
+        }
         let (verdict, workspace, job) = (
             manifest.verdict,
             manifest.workspace.clone(),
@@ -690,6 +714,66 @@ impl Staging {
             dir: place,
         })
     }
+}
+
+/// Mask everything under `dir` (links are not followed, nor renamed): the
+/// contents of every file, and every name that holds a value — a file an
+/// agent brought out can be named after one. `masked` gets one limitation
+/// line for each file or directory that changed, by its new path.
+fn mask_tree(
+    masker: &Arc<crate::credential::mask::Masker>,
+    dir: &Path,
+    prefix: &str,
+    masked: &mut Vec<String>,
+) -> io::Result<()> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let kind = entry.file_type()?;
+        let original = entry.file_name();
+        let mut name = original.clone();
+        let mut path = entry.path();
+        let renamed = masker.mask_bytes(original.as_bytes());
+        if !kind.is_symlink() && renamed.as_ref() != original.as_bytes() {
+            // Another entry may already have the masked name.
+            let base = renamed.into_owned();
+            let mut candidate = std::ffi::OsString::from_vec(base.clone());
+            let mut number = 1;
+            while fs::symlink_metadata(dir.join(&candidate)).is_ok() {
+                number += 1;
+                let mut next = base.clone();
+                next.extend_from_slice(format!("~{number}").as_bytes());
+                candidate = std::ffi::OsString::from_vec(next);
+            }
+            fs::rename(&path, dir.join(&candidate))?;
+            path = dir.join(&candidate);
+            name = candidate;
+        }
+        let name_text = name.to_string_lossy().into_owned();
+        let relative = if prefix.is_empty() {
+            name_text
+        } else {
+            format!("{prefix}/{name_text}")
+        };
+        if name != original {
+            masked.push(format!(
+                "{relative}: an attached credential's value was in its name and was masked"
+            ));
+        }
+        if kind.is_dir() {
+            mask_tree(masker, &path, &relative, masked)?;
+        } else if kind.is_file() {
+            let found = masker.mask_file(&path)?;
+            if found > 0 {
+                masked.push(format!(
+                    "{relative}: an attached credential's value appeared in it and was masked ({found} place{}), so it may differ from a digest taken before the seal",
+                    if found == 1 { "" } else { "s" }
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -277,9 +277,10 @@ impl Executor for ValExecutor {
         access: &WorkspaceAccess,
         steps: &[Step],
         subdir: &str,
+        env: &std::collections::BTreeMap<String, String>,
         events: &EventSink,
     ) -> Result<Vec<StepResult>, ExecError> {
-        self.local.run_steps(access, steps, subdir, events)
+        self.local.run_steps(access, steps, subdir, env, events)
     }
 
     fn inspect(

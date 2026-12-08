@@ -16,6 +16,7 @@ pub mod baseline;
 pub mod bisect;
 pub mod check;
 pub mod control;
+pub mod credential;
 pub mod diff;
 pub mod doctor;
 pub mod evidence;

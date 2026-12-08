@@ -77,6 +77,53 @@ pub struct StepResult {
     pub stderr_dropped_bytes: u64,
 }
 
+/// A socket carried into a workspace (design 0016 §4, §5). Dropping it
+/// ends the carrying.
+///
+/// Over SSH it is a connection of its own (`ssh -N -R`), not a forward on
+/// the shared master connection: that one goes away a minute after its last
+/// command (`ControlPersist`), and the forwards on it would go with it.
+pub struct Forward {
+    child: Option<std::process::Child>,
+}
+
+impl Forward {
+    /// Nothing to keep: the carrying stands by itself (a link, in tests).
+    pub fn standing() -> Self {
+        Self { child: None }
+    }
+
+    /// Carried by this process, for as long as it runs.
+    pub fn process(child: std::process::Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    /// Whether it still carries: a process that has ended does not.
+    pub fn alive(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(None)),
+            None => true,
+        }
+    }
+}
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl std::fmt::Debug for Forward {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Forward")
+            .field("pid", &self.child.as_ref().map(std::process::Child::id))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UnitSpec {
     pub unit: String,
@@ -148,6 +195,9 @@ impl std::fmt::Display for ExecError {
     }
 }
 
+/// Where forwarded sockets live in a real workspace (design 0016 §4).
+pub const GUEST_SOCKET_DIR: &str = "/tmp/sysemble";
+
 pub trait Executor: Send + Sync + 'static {
     fn connect(&self, access: &WorkspaceAccess) -> Result<(), ExecError>;
 
@@ -178,11 +228,14 @@ pub trait Executor: Send + Sync + 'static {
     /// Run `steps` in one shell session; results are written under
     /// `access.control_dir/<subdir>/` (the guest sees the same directory at
     /// `/run/sysemble/<subdir>`).
+    /// `env` is added to the environment every step runs in (the
+    /// credential channels, design 0016 §4–§5).
     fn run_steps(
         &self,
         access: &WorkspaceAccess,
         steps: &[Step],
         subdir: &str,
+        env: &BTreeMap<String, String>,
         events: &EventSink,
     ) -> Result<Vec<StepResult>, ExecError>;
 
@@ -226,6 +279,38 @@ pub trait Executor: Send + Sync + 'static {
         local_tool: &Path,
         guest_path: &str,
     ) -> Result<bool, ExecError>;
+
+    /// The directory in the workspace that the runtime's forwarded sockets
+    /// live in (design 0016 §4, §5): `/tmp/sysemble` in a real guest.
+    fn socket_dir(&self, _access: &WorkspaceAccess) -> String {
+        GUEST_SOCKET_DIR.to_string()
+    }
+
+    /// Make `remote` in the workspace reach the host socket `local` (S24),
+    /// for as long as the returned [`Forward`] is kept. A file left at
+    /// `remote` by an earlier forward is removed first; the directory is
+    /// created private to the workspace's user.
+    fn forward_socket(
+        &self,
+        _access: &WorkspaceAccess,
+        _remote: &str,
+        _local: &Path,
+    ) -> Result<Forward, ExecError> {
+        Err(ExecError::Failed(
+            "this executor cannot forward a socket into the workspace".to_string(),
+        ))
+    }
+
+    /// Remove the file a forward left at `remote`, once its [`Forward`] is
+    /// dropped. A workspace that cannot be reached is not an error.
+    fn cancel_socket(
+        &self,
+        _access: &WorkspaceAccess,
+        _remote: &str,
+        _local: &Path,
+    ) -> Result<(), ExecError> {
+        Ok(())
+    }
 
     /// Start `sysemble-guest freeze --thaw-after-ms`.
     fn start_freeze(

@@ -11,6 +11,7 @@ mod bisect;
 mod check;
 #[cfg(test)]
 mod check_v2_tests;
+mod credential;
 mod env;
 mod evidence;
 mod history;
@@ -25,6 +26,7 @@ pub use approval::*;
 pub use baseline::*;
 pub use bisect::*;
 pub use check::*;
+pub use credential::*;
 pub use env::*;
 pub use evidence::*;
 pub use history::*;

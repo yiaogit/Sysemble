@@ -277,3 +277,47 @@ fn a_verdict_with_a_baseline_lists_deviations_and_waivers_change_the_overall_res
         assert_eq!(error_code(&answer), "SYSEMBLE_INVALID_ARGUMENT", "{answer}");
     }
 }
+
+/// A target on a network of the agent's check: the baseline's checks take
+/// the network's declaration with the target (design 0019 §2), and their
+/// evidence shows the same network.
+#[test]
+fn a_baseline_check_takes_the_network_its_borrowed_target_is_on() {
+    let bench = Bench::new("m4a-baseline-net");
+    let client = &bench.client;
+    fs::write(
+        bench.fixture.repo.join("lan-target.yaml"),
+        "apiVersion: sysemble.dev/target/v2\nimage: out/disk.img\narch: x86_64\nmemory_mb: 256\nnetworks:\n  - {name: lan}\naccess:\n  ssh:\n    user: root\n    password: test-only-password\n",
+    )
+    .unwrap();
+    fs::write(
+        bench.fixture.repo.join("lan-check.yaml"),
+        "apiVersion: sysemble.dev/check/v2\nnetworks:\n  lan: {subnet: 10.81.0.0/24}\ntargets:\n  main: lan-target.yaml\nsteps:\n  - boot: {}\n  - assert: {exec: \"cat /etc/version\", expect_stdout: \"1.0\"}\n",
+    )
+    .unwrap();
+    let started = client.call_as(
+        "verify.run",
+        json!({"env": "dev", "file": "lan-check.yaml", "baseline": "mini"}),
+        "agent",
+    );
+    let job = started["result"]["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{started}"))
+        .to_string();
+    let waited = client.wait_job(&job, 90);
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    let result = &waited["result"]["result"];
+    assert_eq!(result["verdict"], "pass", "{result}");
+    assert_eq!(
+        result["baseline"]["checks"],
+        json!([
+            {"name": "ok", "verdict": "pass", "reason": null, "evidence": "e2"},
+            {"name": "bad", "verdict": "fail", "reason": null, "evidence": "e3"},
+            {"name": "web", "verdict": "inconclusive", "reason": "baseline_target_missing", "evidence": null}
+        ])
+    );
+    let lan = json!([{"name": "lan", "subnet": "10.81.0.0/24"}]);
+    for id in ["e1", "e2", "e3"] {
+        assert_eq!(bench.manifest(id)["networks"], lan, "{id}");
+    }
+}

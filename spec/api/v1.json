@@ -1609,6 +1609,428 @@
       "summary": "自测：在工位里按检验定义一步一步执行，给出通过、不通过或没有结论。",
       "target_param": "env"
     },
+    "credential.add": {
+      "cli": null,
+      "cli_args": [],
+      "description": "值存进系统钥匙串，不写进任何文件；要 `auth: device_owner`。操作记录里这一行的 `params_sha256` 按去掉 `value` 之后的参数算（M4 契约 Q7 第 1 条）。从套接字来一律拒绝。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "default": null,
+            "description": "必须是 `device_owner`（Q3 第 3 条）。",
+            "enum": [
+              "device_owner"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hosts": {
+            "description": "允许用于的主机名，一到 16 个，精确匹配。",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
+          "kind": {
+            "description": "What a credential is.",
+            "oneOf": [
+              {
+                "description": "An SSH private key; it never enters the workspace.",
+                "enum": [
+                  "ssh"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "An HTTPS token, given to `git` in the workspace for its hosts only.",
+                "enum": [
+                  "token"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "name": {
+            "description": "名字，照工位名的规则。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "value": {
+            "description": "值：`ssh` 是 OpenSSH 格式、没有口令保护的私钥全文；`token` 是一行文字。 只经过进程内调用；记录里的摘要不含它。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hosts",
+          "kind",
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "What a credential is.",
+            "oneOf": [
+              {
+                "description": "An SSH private key; it never enters the workspace.",
+                "enum": [
+                  "ssh"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "An HTTPS token, given to `git` in the workspace for its hosts only.",
+                "enum": [
+                  "token"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hosts",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "登记一项凭据（只能由用户在 App 里做）。",
+      "target_param": null
+    },
+    "credential.attach": {
+      "cli": "credential attach",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "凭据的名字（credential list 列出的）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "NAME"
+        }
+      ],
+      "description": "`ssh` 的私钥不进工位：工位里的 SSH 客户端经转发进来的密钥代理签名（运行时起的命令带着 `SSH_AUTH_SOCK`）。`token` 只在 `git` 访问它的主机名时、经凭据助手给那一次 `git`，不写进工位的磁盘。挂着的 `token` 的值在工具交出去与写下的文字里一律换成 `[credential:<名字>]`。闸门 `credential` 开着（默认）时返回 `SYSEMBLE_APPROVAL_REQUIRED`，`details.job` 是等批准的任务。工位停机、恢复、重置、删除时自动摘下（M4 契约 Q7）。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_APPROVAL_REQUIRED",
+        "SYSEMBLE_INTERNAL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "description": "工位；省略时同 M1 的规则取本会话唯一的工位。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "attached": {
+            "type": "boolean"
+          },
+          "env": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attached",
+          "env",
+          "name"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把一项凭据挂到一台在运行的工位上。",
+      "target_param": "env"
+    },
+    "credential.detach": {
+      "cli": "credential detach",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "凭据的名字（credential list 列出的）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "NAME"
+        }
+      ],
+      "description": "摘下之后工位里再也用不到它；这台工位上这一种一项都不剩时，那条通道整个拆掉。没挂着时返回 `SYSEMBLE_INVALID_ARGUMENT`。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "description": "工位；省略时同 M1 的规则取本会话唯一的工位。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "attached": {
+            "type": "boolean"
+          },
+          "env": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attached",
+          "env",
+          "name"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "从一台工位上摘下一项凭据。",
+      "target_param": "env"
+    },
+    "credential.list": {
+      "cli": "credential list",
+      "cli_args": [],
+      "description": "每项给出名字、种类（`ssh` 或 `token`）、允许用于的主机名、此刻挂在哪些工位上、登记的时刻；从不给值。凭据只能由用户在 App 里登记（M4 契约 Q7）。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "credentials": {
+            "description": "By name.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One credential as `credential.list` gives it: never the value.",
+              "properties": {
+                "added_at": {
+                  "type": "string"
+                },
+                "attached_to": {
+                  "description": "Workspaces it is attached to now, by name.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "hosts": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "description": "What a credential is.",
+                  "oneOf": [
+                    {
+                      "description": "An SSH private key; it never enters the workspace.",
+                      "enum": [
+                        "ssh"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "An HTTPS token, given to `git` in the workspace for its hosts only.",
+                      "enum": [
+                        "token"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "added_at",
+                "attached_to",
+                "hosts",
+                "kind",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "credentials"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出登记过的凭据（不含值）。",
+      "target_param": null
+    },
+    "credential.rm": {
+      "cli": null,
+      "cli_args": [],
+      "description": "先从每台挂着它的工位上摘下，再从钥匙串与登记里删去；回答写明从哪些工位摘下。从套接字来一律拒绝（M4 契约 Q7 第 3 条）。",
+      "errors": [
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "detached_from": {
+            "description": "The workspaces it was taken off first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "detached_from",
+          "name"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "删掉一项凭据（只能由用户在 App 里做）。",
+      "target_param": null
+    },
     "doctor": {
       "cli": "doctor",
       "cli_args": [],

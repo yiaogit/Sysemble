@@ -299,6 +299,14 @@ impl Runtime {
         self.supervisor.as_ref()
     }
 
+    /// The masking of attached credential values (M4 contract Q7 item 4);
+    /// `None` without a supervisor.
+    pub(crate) fn masker(&self) -> Option<Arc<crate::credential::mask::Masker>> {
+        self.supervisor
+            .as_ref()
+            .map(|supervisor| supervisor.masker())
+    }
+
     pub(crate) fn handler(&self, method: &str) -> Option<Handler> {
         self.handlers.get(method).copied()
     }

@@ -38,6 +38,9 @@ pub(crate) fn intercept(
         return Ok(None);
     };
     let policy = runtime.policy().state();
+    // The sentence the user reads; for a credential it names the entry the
+    // runtime found, not anything the agent wrote.
+    let mut summary = None;
     let (gate, env) = match spec.name {
         "env.up" if policy.gates.is_on(Gate::Network) => {
             let typed: EnvUpParams = parse(params)?;
@@ -75,6 +78,22 @@ pub(crate) fn intercept(
             }
             (Gate::Waiver, env)
         }
+        "credential.attach" if policy.gates.is_on(Gate::Credential) => {
+            let typed: sysemble_api::CredentialAttachParams = parse(params)?;
+            let plan = supervisor.attach_checks(&typed, &client.session)?;
+            // Already on: nothing to approve.
+            if plan.already {
+                return Ok(None);
+            }
+            summary = Some(format!(
+                "attach credential {} ({}, for {}) to workspace {}",
+                plan.entry.name,
+                plan.entry.kind.as_str(),
+                plan.entry.hosts.join(", "),
+                plan.env
+            ));
+            (Gate::Credential, plan.env)
+        }
         "env.rm" if policy.gates.is_on(Gate::Rm) => {
             let typed: EnvRmParams = parse(params)?;
             let (remove, name) = supervisor.rm_would_remove(&typed, &client.session)?;
@@ -90,7 +109,7 @@ pub(crate) fn intercept(
         spec.name,
         params.clone(),
         client,
-        summary_of(gate, Some(&env)),
+        summary.unwrap_or_else(|| summary_of(gate, Some(&env))),
         policy.approval_timeout_s,
     );
     let job = supervisor
@@ -244,6 +263,20 @@ fn let_go(
                     .close_held(job, "failed", error.clone().into_body(), decision)?;
             }
             Ok(())
+        }
+        "credential.attach" => {
+            let params: sysemble_api::CredentialAttachParams = parse(&held.params)?;
+            let session = held.session.clone();
+            let runner = Arc::clone(supervisor);
+            supervisor
+                .jobs
+                .start_held_call(job, decision, move |_context| {
+                    let answer = runner.credential_attach(&params, &session)?;
+                    serde_json::to_value(answer).map_err(|error| {
+                        ApiError::internal(format!("cannot encode result: {error}"))
+                    })
+                })
+                .map(|_| ())
         }
         "env.rm" => {
             let params: EnvRmParams = parse(&held.params)?;

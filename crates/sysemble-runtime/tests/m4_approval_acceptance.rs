@@ -404,3 +404,41 @@ fn every_way_a_request_ends_is_listed_as_decided() {
     assert!(rows("waiting").is_empty());
     assert_eq!(rows("all"), decided);
 }
+
+/// A request waiting on a workspace that is removed meanwhile is taken back:
+/// it ends `cancelled` and can no longer be decided (Q4 item 10, Q15 item 3).
+#[test]
+fn a_request_waiting_on_a_workspace_that_is_removed_is_cancelled() {
+    let fixture = Fixture::new("m4a-gone");
+    let runtime = fixture.start();
+    let client = Client::new(runtime.socket_path());
+    let up = client.up("gone", &fixture.repo, json!({}));
+    assert_eq!(up["result"]["state"], "succeeded", "{up}");
+    tighten(&client);
+
+    let job = held_job(&client.call_as("env.rm", json!({"env": "gone"}), "agent"));
+    assert_eq!(state_of(&client, &job), "awaiting_approval");
+    // The user switches the gate off (a request already waiting keeps
+    // waiting); a second removal goes through.
+    let loosened = client.call_as(
+        "gate.set",
+        json!({"gates": {"rm": false, "network": true, "credential": true},
+               "approval_timeout_s": 3600, "auth": "device_owner"}),
+        "user",
+    );
+    assert!(loosened.get("error").is_none(), "{loosened}");
+    assert_eq!(state_of(&client, &job), "awaiting_approval");
+    let removed = client.call_as("env.rm", json!({"env": "gone"}), "agent");
+    assert!(removed.get("error").is_none(), "{removed}");
+    if let Some(rm_job) = removed["result"]["job"].as_str() {
+        let done = client.wait_job(rm_job, 30);
+        assert_eq!(done["result"]["state"], "succeeded", "{done}");
+        assert_eq!(done["result"]["result"]["removed"], true, "{done}");
+    }
+    let done = client.wait_job(&job, 30);
+    assert_eq!(done["result"]["state"], "cancelled", "{done}");
+    assert_eq!(
+        error_code(&decide(&client, &job, "approve", None)),
+        "SYSEMBLE_INVALID_ARGUMENT"
+    );
+}

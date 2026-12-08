@@ -198,6 +198,9 @@ pub struct JobManager {
     /// Set when the runtime is shutting down. From then on the watcher's
     /// passes change nothing; see `stop_watching`.
     watch_stopped: std::sync::atomic::AtomicBool,
+    /// The file exit of the masking of credential values (M4 contract Q7
+    /// item 4): job records and job logs pass it on their way to disk.
+    masker: std::sync::OnceLock<Arc<crate::credential::mask::Masker>>,
 }
 
 impl JobManager {
@@ -231,7 +234,20 @@ impl JobManager {
             awake,
             awake_jobs: Mutex::new(BTreeSet::new()),
             watch_stopped: std::sync::atomic::AtomicBool::new(false),
+            masker: std::sync::OnceLock::new(),
         }))
+    }
+
+    /// Give the jobs the masking; set once, by the supervisor.
+    pub fn set_masker(&self, masker: Arc<crate::credential::mask::Masker>) {
+        let _ = self.masker.set(masker);
+    }
+
+    fn masked_bytes<'a>(&self, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        match self.masker.get() {
+            Some(masker) => masker.mask_bytes(bytes),
+            None => std::borrow::Cow::Borrowed(bytes),
+        }
     }
 
     /// Stop the watcher's passes from changing any job, now and for good.
@@ -325,7 +341,16 @@ impl JobManager {
     fn write(&self, record: &JobRecord) {
         let dir = self.dir.join(&record.job);
         let _ = fs::create_dir_all(&dir);
-        let _ = write_json_atomic(&dir.join("job.json"), record);
+        match self.masker.get().filter(|masker| masker.active()) {
+            Some(masker) => {
+                let mut value = serde_json::to_value(record).unwrap_or(Value::Null);
+                masker.mask_value(&mut value);
+                let _ = write_json_atomic(&dir.join("job.json"), &value);
+            }
+            None => {
+                let _ = write_json_atomic(&dir.join("job.json"), record);
+            }
+        }
         let _ = write_json_atomic(
             &dir.join("log"),
             &serde_json::json!({"note": "see stdout.log / stderr.log"}),
@@ -1348,14 +1373,17 @@ impl JobManager {
         };
         let dir = self.dir.join(job);
         let _ = fs::create_dir_all(&dir);
-        let _ = fs::write(dir.join("stdout.log"), entry.stdout_bytes());
-        let _ = fs::write(dir.join("stderr.log"), entry.stderr_bytes());
+        let stdout = entry.stdout_bytes();
+        let stderr = entry.stderr_bytes();
+        let (stdout, stderr) = (self.masked_bytes(&stdout), self.masked_bytes(&stderr));
+        let _ = fs::write(dir.join("stdout.log"), &stdout);
+        let _ = fs::write(dir.join("stderr.log"), &stderr);
         let _ = fs::write(
             dir.join("log"),
             format!(
                 "== stdout ==\n{}\n== stderr ==\n{}\n",
-                String::from_utf8_lossy(&entry.stdout_bytes()),
-                String::from_utf8_lossy(&entry.stderr_bytes())
+                String::from_utf8_lossy(&stdout),
+                String::from_utf8_lossy(&stderr)
             ),
         );
     }
@@ -1449,6 +1477,52 @@ mod tests {
             exit_code: 0,
             stopped_on_request: false,
         })
+    }
+
+    /// Runs the job's body at once, on the calling thread.
+    fn same_thread(_: String, body: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
+        body();
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_job_writes_down_has_attached_credential_values_masked() {
+        let dir = TempDir::new("masked");
+        let jobs = manager(&dir);
+        let masker = Arc::new(crate::credential::mask::Masker::new());
+        masker.set(&[("gh".to_string(), b"ghp_JOB0123456789".to_vec())]);
+        jobs.set_masker(masker);
+        let job = jobs
+            .spawn_host_job_on(
+                "check.run",
+                Some("dev".to_string()),
+                "s",
+                true,
+                |context| {
+                    context.progress("said ghp_JOB0123456789 once")?;
+                    Ok(Judged {
+                        result: serde_json::json!({"note": "and ghp_JOB0123456789 again"}),
+                        exit_code: 0,
+                        stopped_on_request: false,
+                    })
+                },
+                same_thread,
+            )
+            .unwrap();
+        let place = dir.0.join("jobs").join(&job);
+        let mut seen = 0;
+        for name in ["job.json", "stdout.log", "log"] {
+            let text = fs::read_to_string(place.join(name)).unwrap();
+            assert!(!text.contains("ghp_JOB"), "{name}: {text}");
+            seen += text.matches("[credential:gh]").count();
+        }
+        assert_eq!(seen, 3, "the result once, the log line twice");
+        // In memory the job is as it was: the answer's exit masks it.
+        let record = jobs.records().get(&job).cloned().unwrap();
+        assert_eq!(
+            record.result.unwrap()["note"],
+            "and ghp_JOB0123456789 again"
+        );
     }
 
     #[test]

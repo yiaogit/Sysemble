@@ -208,6 +208,7 @@ pub fn load(root: Option<&Path>, name: &str) -> Result<Baseline, ApiError> {
                 return Err(damaged(name, format!("checks/{}.yaml: {why}", check.name)))
             }
             Err(Instantiation::Missing(_)) => unreachable!("every name was given"),
+            Err(Instantiation::Conflict(_)) => unreachable!("no networks were given"),
         }
     }
     Ok(Baseline {
@@ -245,6 +246,9 @@ pub enum Instantiation {
     Missing(String),
     /// The result is not a valid definition (a damaged baseline).
     Broken(String),
+    /// The baseline check declares a network a borrowed target is on, with
+    /// another subnet than the agent's check gives it.
+    Conflict(String),
 }
 
 /// The baseline check as a `check/v2` definition: its target names mapped
@@ -253,6 +257,20 @@ pub enum Instantiation {
 pub fn instantiate(
     check: &BaselineCheck,
     agent_paths: &BTreeMap<String, String>,
+) -> Result<(Vec<u8>, CheckDefinition), Instantiation> {
+    instantiate_with(check, agent_paths, &BTreeMap::new())
+}
+
+/// [`instantiate`], with the networks the borrowed targets are on: a
+/// target's definition names the networks it is on, and the agent's check
+/// declares them; the baseline cannot know their names, so the declarations
+/// come with the targets (design 0019 §2). A network the baseline check
+/// declares itself must be declared the same: the borrowed target was made
+/// for the agent's, so another subnet is refused, not chosen.
+pub fn instantiate_with(
+    check: &BaselineCheck,
+    agent_paths: &BTreeMap<String, String>,
+    networks: &BTreeMap<String, sysemble_api::NetworkSpec>,
 ) -> Result<(Vec<u8>, CheckDefinition), Instantiation> {
     let mut targets = serde_yaml::Mapping::new();
     for name in &check.targets {
@@ -270,6 +288,35 @@ pub fn instantiate(
             serde_yaml::Value::String("targets".to_string()),
             serde_yaml::Value::Mapping(targets),
         );
+        if !networks.is_empty() {
+            let key = serde_yaml::Value::String("networks".to_string());
+            let mut declared = match mapping.get(&key) {
+                Some(serde_yaml::Value::Mapping(own)) => own.clone(),
+                _ => serde_yaml::Mapping::new(),
+            };
+            for (name, spec) in networks {
+                let key = serde_yaml::Value::String(name.clone());
+                let value = serde_yaml::to_value(spec)
+                    .map_err(|error| Instantiation::Broken(error.to_string()))?;
+                match declared.get(&key) {
+                    None => {
+                        declared.insert(key, value);
+                    }
+                    Some(own) if *own == value => {}
+                    Some(own) => {
+                        let own = own
+                            .get("subnet")
+                            .and_then(serde_yaml::Value::as_str)
+                            .unwrap_or("?");
+                        return Err(Instantiation::Conflict(format!(
+                            "networks.{name}: the baseline declares subnet {own}, the agent's check {}",
+                            spec.subnet
+                        )));
+                    }
+                }
+            }
+            mapping.insert(key, serde_yaml::Value::Mapping(declared));
+        }
     }
     let text = serde_yaml::to_string(&value)
         .map_err(|error| Instantiation::Broken(error.to_string()))?

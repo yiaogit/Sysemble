@@ -229,6 +229,47 @@ fn guest_tool_install_script_uses_an_exec_tmpfs_and_verifies() {
     assert!(!verify.contains(" mv "), "{verify}");
 }
 
+/// What the fragment leaves in place, on any Unix: the new bytes, mode 0755
+/// (the login user runs the tool as git's credential helper, design 0016
+/// §5), and nothing beside it.
+#[test]
+fn the_tool_the_fragment_puts_in_place_is_0755() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(format!("sysemble-tool-mode-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    // `sudo` here just runs what it is given.
+    let sudo = dir.join("bin/sudo");
+    fs::write(&sudo, "#!/bin/sh\nexec \"$@\"\n").unwrap();
+    fs::set_permissions(&sudo, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
+    let tool = dir.join("tool");
+    fs::write(&tool, b"old").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+    let source = dir.join("fresh");
+    fs::write(&source, b"new").unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+    let fragment = sysemble_runtime::exec::ssh::replace_tool_fragment(
+        source.to_str().unwrap(),
+        tool.to_str().unwrap(),
+    );
+    let replaced = Command::new("sh")
+        .arg("-c")
+        .arg(&fragment)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(replaced.status.success(), "{replaced:?}");
+    assert_eq!(fs::read(&tool).unwrap(), b"new");
+    assert_eq!(
+        fs::metadata(&tool).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert!(!dir.join("tool.new").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// The fragment that puts the tool in place, run for real against a tool
 /// that is being executed at that moment. (Linux: that is where the tool
 /// runs, and where writing onto a running program is refused.)
@@ -305,9 +346,11 @@ fn a_tool_that_is_running_can_still_be_replaced() {
         .unwrap();
     assert!(replaced.status.success(), "{replaced:?}");
     assert_eq!(fs::read(&tool).unwrap(), fs::read("/bin/true").unwrap());
+    // 0755: the login user runs it as git's credential helper (design 0016
+    // §5); it is not setuid, so this grants nothing the login user lacks.
     assert_eq!(
         fs::metadata(&tool).unwrap().permissions().mode() & 0o777,
-        0o700
+        0o755
     );
     assert!(!dir.join("tool.new").exists());
     // It is another file under the same name, not the old file with new

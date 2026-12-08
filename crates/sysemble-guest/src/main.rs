@@ -1,18 +1,21 @@
 //! sysemble-guest: the small tool that Sysemble copies into a guest.
 //!
-//! It has three jobs, all of which must run inside the virtual machine:
+//! It has these jobs, all of which must run inside the virtual machine:
 //!
 //! * `freeze` -- freeze a filesystem so that the host can clone a clean disk
 //!   for a checkpoint, then thaw it again (the host pauses the VM in between);
 //! * `diff` -- compare two root filesystems (two block devices mounted
 //!   read-only, or two ordinary directory trees) and report what changed;
-//! * `target` -- start, inspect, drive and stop a test target (Linux only).
+//! * `target` -- start, inspect, drive and stop a test target (Linux only);
+//! * `credential` -- the `git` credential helper that asks the runtime's
+//!   credential channel for an attached token.
 //!
 //! The binary is built for aarch64 Linux (musl, fully static) so it runs on any
 //! distribution. This crate is also a normal workspace member: on macOS the
 //! directory diff works unchanged and the Linux-only subcommands report that
 //! they need Linux with a non-zero exit code.
 
+mod credential;
 mod diff;
 mod exit;
 mod freeze;
@@ -45,6 +48,7 @@ fn main() -> ExitCode {
         }
         Some("freeze") => freeze::main(rest),
         Some("diff") => diff::cli(rest),
+        Some("credential") => credential::main(rest),
         Some("target") => return target::main(rest),
         #[cfg(target_os = "linux")]
         Some("net") => return std::process::ExitCode::from(net::main(rest)),
@@ -80,6 +84,7 @@ usage:
                       [--exclude-file <FILE>]
   sysemble-guest target <up|status|down|serial|frame|textbuf|keys|serial-write> ...
   sysemble-guest net <up|down|probe|probe-connect> ...
+  sysemble-guest credential <get|store|erase>
   sysemble-guest --help | --version
 
 commands:
@@ -93,6 +98,9 @@ commands:
            Linux only; see `sysemble-guest target --help`.
   net      Create, remove and probe the named networks that targets use.
            Linux only.
+  credential
+           The git credential helper: asks the channel the runtime
+           forwarded into this workspace for an attached token.
 
 Run `sysemble-guest <command> --help` for the options of one command."
     )

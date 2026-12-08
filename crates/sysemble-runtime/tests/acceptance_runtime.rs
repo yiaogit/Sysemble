@@ -444,6 +444,9 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "baseline.show"
                         | "baseline.result"
                         | "baseline.waive"
+                        | "credential.list"
+                        | "credential.attach"
+                        | "credential.detach"
                         | "gc"
                         | "doctor"
                 ) {

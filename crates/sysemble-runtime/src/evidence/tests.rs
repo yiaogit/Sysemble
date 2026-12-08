@@ -233,6 +233,94 @@ fn a_seal_numbers_protects_places_and_registers() {
 }
 
 #[test]
+fn what_is_sealed_has_attached_credential_values_masked() {
+    let home = Home::new("mask");
+    let masker = Arc::new(crate::credential::mask::Masker::new());
+    masker.set(&[("gh".to_string(), b"ghp_SEAL0123456789".to_vec())]);
+    home.store.set_masker(Arc::clone(&masker));
+    home.asked("jcccccccccc");
+    let staging = home.staged("jcccccccccc");
+    staging
+        .append("serial/boot-1.raw", b"token ghp_SEAL0123456789\n")
+        .unwrap();
+    staging
+        .write(
+            "steps/3/files/out.bin",
+            b"\x00ghp_SEAL0123456789\x00ghp_SEAL0123456789",
+        )
+        .unwrap();
+    // A file an agent brought out, named after the value, in a directory
+    // named after it too.
+    staging
+        .write(
+            "steps/3/files/ghp_SEAL0123456789/copy-ghp_SEAL0123456789",
+            b"plain\n",
+        )
+        .unwrap();
+    let seal = staging
+        .seal(&home.store, &home.oplog, |id, previous| {
+            let mut manifest = manifest(&id, "jcccccccccc", Verdict::Pass, previous);
+            // What a step said, quoting the value.
+            manifest
+                .limitations
+                .push("step 3 printed ghp_SEAL0123456789".to_string());
+            manifest
+        })
+        .unwrap();
+
+    assert_eq!(
+        fs::read(seal.dir.join("serial/boot-1.raw")).unwrap(),
+        b"Linux version\ntoken [credential:gh]\n"
+    );
+    assert_eq!(
+        fs::read(seal.dir.join("steps/3/files/out.bin")).unwrap(),
+        b"\x00[credential:gh]\x00[credential:gh]"
+    );
+    assert_eq!(
+        fs::read(
+            seal.dir
+                .join("steps/3/files/[credential:gh]/copy-[credential:gh]")
+        )
+        .unwrap(),
+        b"plain\n"
+    );
+    // Untouched files stay as they were; the manifest says which changed,
+    // by their new names, and is masked itself.
+    assert_eq!(fs::read(seal.dir.join("steps/2/stdout")).unwrap(), b"1.0\n");
+    let read = read_manifest(&seal.dir).unwrap();
+    let masked: Vec<&String> = read
+        .limitations
+        .iter()
+        .filter(|line| line.contains("attached credential"))
+        .collect();
+    assert_eq!(masked.len(), 4, "{:?}", read.limitations);
+    assert!(masked[0].starts_with("serial/boot-1.raw: ") && masked[0].contains("(1 place)"));
+    assert!(
+        masked[1].starts_with("steps/3/files/[credential:gh]: ") && masked[1].contains("its name")
+    );
+    assert!(masked[2].starts_with("steps/3/files/[credential:gh]/copy-[credential:gh]: "));
+    assert!(masked[3].starts_with("steps/3/files/out.bin: ") && masked[3].contains("(2 places)"));
+    assert!(read
+        .limitations
+        .iter()
+        .any(|line| line == "step 3 printed [credential:gh]"));
+    // The digest is of what was sealed.
+    let (digest, files) = digest_of(&seal.dir).unwrap();
+    assert_eq!(digest, seal.digest);
+    // Nothing anywhere under the evidence holds the value, in a name or in
+    // the bytes (the manifest included).
+    for file in files {
+        assert!(!file.path.contains("ghp_SEAL"), "{}", file.path);
+        let bytes = fs::read(seal.dir.join(&file.path)).unwrap();
+        assert!(
+            !bytes.windows(9).any(|window| window == b"ghp_SEAL0"),
+            "{}",
+            file.path
+        );
+    }
+}
+
+#[test]
 fn a_failure_at_any_step_leaves_no_directory_and_no_line() {
     for step in [
         Step::Manifest,

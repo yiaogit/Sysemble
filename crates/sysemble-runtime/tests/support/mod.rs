@@ -593,9 +593,10 @@ impl Executor for ScriptedExecutor {
         access: &WorkspaceAccess,
         steps: &[Step],
         subdir: &str,
+        env: &std::collections::BTreeMap<String, String>,
         events: &sysemble_runtime::server::event::EventSink,
     ) -> Result<Vec<StepResult>, ExecError> {
-        self.inner.run_steps(access, steps, subdir, events)
+        self.inner.run_steps(access, steps, subdir, env, events)
     }
     fn inspect(
         &self,

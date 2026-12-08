@@ -71,6 +71,55 @@ impl LocalExecutor {
 }
 
 impl Executor for LocalExecutor {
+    /// The "workspace" here is the host itself, so the sockets of each
+    /// workspace go to a short private directory of their own (a socket path
+    /// has to stay under the Unix limit, and tests run side by side).
+    fn socket_dir(&self, access: &WorkspaceAccess) -> String {
+        let digest = crate::oplog::sha256_hex(access.logs_dir.to_string_lossy().as_bytes());
+        super::ssh::control_dir()
+            .join(format!("g-{}", &digest[..8]))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// A link at `remote` to the host socket stands in for the forward.
+    fn forward_socket(
+        &self,
+        _access: &WorkspaceAccess,
+        remote: &str,
+        local: &Path,
+    ) -> Result<super::Forward, ExecError> {
+        let remote = Path::new(remote);
+        if let Some(dir) = remote.parent() {
+            super::ssh::ensure_private_directory(&super::ssh::control_dir())?;
+            fs::create_dir_all(dir).map_err(|error| ExecError::Failed(error.to_string()))?;
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        }
+        let _ = fs::remove_file(remote);
+        std::os::unix::fs::symlink(local, remote).map_err(|error| {
+            ExecError::Failed(format!("cannot forward {}: {error}", remote.display()))
+        })?;
+        self.calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(format!("forward {}", remote.display()));
+        Ok(super::Forward::standing())
+    }
+
+    fn cancel_socket(
+        &self,
+        _access: &WorkspaceAccess,
+        remote: &str,
+        _local: &Path,
+    ) -> Result<(), ExecError> {
+        let _ = fs::remove_file(remote);
+        self.calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(format!("cancel {remote}"));
+        Ok(())
+    }
+
     fn connect(&self, access: &WorkspaceAccess) -> Result<(), ExecError> {
         self.calls
             .lock()
@@ -125,12 +174,14 @@ impl Executor for LocalExecutor {
         access: &WorkspaceAccess,
         steps: &[Step],
         subdir: &str,
+        env: &std::collections::BTreeMap<String, String>,
         events: &EventSink,
     ) -> Result<Vec<StepResult>, ExecError> {
         let directory = access.control_dir.join(subdir);
         write_runner(&directory, steps)?;
         let mut command = Command::new("sh");
         command.arg(directory.join("runner.sh")).arg(&directory);
+        command.envs(env);
         let _captured = process::capture_with_events(
             &mut command,
             Some(std::time::Duration::from_secs(3600)),

@@ -111,6 +111,9 @@ fn main() -> ExitCode {
 
     let home = arguments.home.clone();
     let mut supervisor = SupervisorConfig::new(&home);
+    // Credential values in memory, gone with the process (design 0016 §2):
+    // the test host never touches the system keychain.
+    supervisor.vault = Arc::new(sysemble_runtime::credential::store::MemoryVault::default());
     if let Ok(helper) = std::env::var("SYSEMBLE_TEST_HELPER") {
         supervisor.helper_program = PathBuf::from(helper);
     }
@@ -119,6 +122,11 @@ fn main() -> ExitCode {
     }
     if let Ok(image) = std::env::var("SYSEMBLE_TEST_DEFAULT_IMAGE") {
         supervisor.default_image_ref = image;
+    }
+    // The baselines the app ships (M4 contract Q8); the test host has no
+    // app resources to find them in.
+    if let Ok(dir) = std::env::var("SYSEMBLE_TEST_BASELINES") {
+        supervisor.baselines = Some(PathBuf::from(dir));
     }
     if std::env::var("SYSEMBLE_TEST_LOCAL_EXEC").as_deref() == Ok("1") {
         supervisor.executor = Arc::new(LocalExecutor::new());

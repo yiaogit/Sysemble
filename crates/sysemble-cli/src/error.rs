@@ -16,6 +16,9 @@ pub struct CliError {
     retryable: bool,
     message: String,
     next: Option<String>,
+    /// The error's `details` (M4 contract Q4 item 4: `{job, gate}` for a
+    /// request held for approval); passed through as the runtime gave it.
+    details: Option<Value>,
     known: Option<ErrorCode>,
 }
 
@@ -27,6 +30,7 @@ impl CliError {
             retryable: code.retryable(),
             message: message.into(),
             next: None,
+            details: None,
             known: Some(code),
         }
     }
@@ -65,6 +69,10 @@ impl CliError {
             .and_then(Value::as_str)
             .filter(|next| !next.is_empty())
             .map(str::to_string);
+        let details = value
+            .get("details")
+            .filter(|details| details.is_object())
+            .cloned();
         let known = serde_json::from_value::<ErrorCode>(Value::String(code.clone())).ok();
         Ok(Self {
             exit_code: known.map(ErrorCode::exit_code).unwrap_or(79),
@@ -75,6 +83,7 @@ impl CliError {
             code,
             message,
             next,
+            details,
             known,
         })
     }
@@ -114,14 +123,19 @@ impl CliError {
     }
 
     /// The error object for the JSON envelope. Always has the four contract
-    /// fields; unknown codes keep their wire string.
+    /// fields, and `details` when the runtime gave one (M4 contract Q4
+    /// item 4: absent otherwise); unknown codes keep their wire string.
     pub fn error_value(&self) -> Value {
-        serde_json::json!({
+        let mut value = serde_json::json!({
             "code": self.code,
             "message": self.message,
             "retryable": self.retryable,
             "next": self.next,
-        })
+        });
+        if let Some(details) = &self.details {
+            value["details"] = details.clone();
+        }
+        value
     }
 
     /// Wrap a typed handler error from the runtime.
@@ -140,6 +154,7 @@ impl From<ErrorBody> for CliError {
     fn from(body: ErrorBody) -> Self {
         let mut error = Self::new(body.code, body.message);
         error.next = body.next;
+        error.details = body.details;
         // K14: retryable comes from the code only.
         error.retryable = body.code.retryable();
         error
@@ -169,6 +184,38 @@ mod tests {
         assert_eq!(error.exit_code(), 79);
         assert!(!error.is_retryable());
         assert_eq!(error.error_value()["code"], "SYSEMBLE_FROM_THE_FUTURE");
+    }
+
+    #[test]
+    fn details_are_passed_through_and_absent_when_not_given() {
+        let held = CliError::from_wire(&serde_json::json!({
+            "code": "SYSEMBLE_APPROVAL_REQUIRED",
+            "message": "this needs the user's approval first",
+            "retryable": false,
+            "next": "sysemble job wait j1",
+            "details": {"job": "j1", "gate": "network"}
+        }))
+        .unwrap();
+        assert_eq!(
+            held.error_value()["details"],
+            serde_json::json!({"job": "j1", "gate": "network"})
+        );
+        let plain = CliError::from_wire(&serde_json::json!({
+            "code": "SYSEMBLE_NOT_FOUND",
+            "message": "missing",
+            "retryable": false,
+            "next": null
+        }))
+        .unwrap();
+        assert!(plain.error_value().get("details").is_none());
+        let from_body = CliError::from(ErrorBody {
+            code: ErrorCode::SysembleApprovalRequired,
+            message: "held".into(),
+            retryable: false,
+            next: None,
+            details: Some(serde_json::json!({"job": "j2", "gate": "rm"})),
+        });
+        assert_eq!(from_body.error_value()["details"]["gate"], "rm");
     }
 
     #[test]

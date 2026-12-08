@@ -56,6 +56,43 @@ fn ensure_control_master(access: &WorkspaceAccess) {
 }
 
 impl SshExecutor {
+    /// A connection of its own that carries one socket into the workspace
+    /// (`-R`) and nothing else: not on the shared master, which goes away
+    /// when it has been idle; it ends when the workspace cannot be reached
+    /// for 45 seconds, or the forward cannot be made.
+    fn carrier(&self, access: &WorkspaceAccess) -> Command {
+        let mut command = Command::new("ssh");
+        command.args([
+            "-i",
+            &access.key.to_string_lossy(),
+            "-p",
+            &access.port.to_string(),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            &format!(
+                "UserKnownHostsFile={}",
+                ssh_option_value(&access.known_hosts.to_string_lossy())
+            ),
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ControlPath=none",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "ConnectTimeout=10",
+            "-N",
+        ]);
+        command
+    }
+
     fn base(&self, access: &WorkspaceAccess) -> Result<Command, ExecError> {
         let mut command = Command::new("ssh");
         let control = control_path(access)?;
@@ -97,6 +134,34 @@ impl SshExecutor {
         let mut command = self.base(access)?;
         command.arg(remote);
         process::capture(&mut command, Some(Duration::from_secs(60)))
+    }
+}
+
+/// How long a forward may take to be listening in the workspace.
+const FORWARD_READY: Duration = Duration::from_secs(10);
+
+/// A forwarded socket's path: absolute, plain characters only, and short
+/// enough for a Unix socket.
+fn check_socket_path(path: &str) -> Result<(), ExecError> {
+    let plain = path.starts_with('/')
+        && path.len() <= 100
+        && !path.contains("..")
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte));
+    if plain {
+        Ok(())
+    } else {
+        Err(ExecError::Failed(format!(
+            "`{path}` is not a path a socket can be forwarded to"
+        )))
+    }
+}
+
+fn remote_parent(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(0) | None => "/",
+        Some(at) => &path[..at],
     }
 }
 
@@ -246,8 +311,10 @@ fn terminate_remote_exec(access: &WorkspaceAccess, exec_id: &str) {
     }
 }
 
-/// Put `source` in place as the root-only executable `tool`, as a shell
-/// fragment. The copy is made beside the destination and then renamed over
+/// Put `source` in place as the executable `tool` (owned by root, and
+/// runnable by the login user too: `git` runs it as the credential helper,
+/// design 0016 §5 — it is not setuid, and gives that user nothing their
+/// `sudo` does not), as a shell fragment. The copy is made beside the destination and then renamed over
 /// it: a tool that is running at that moment (the watcher of a target runs
 /// for as long as the target does) cannot be written to — `cp` onto it fails
 /// with "Text file busy" — but it can be replaced, and whoever is running the
@@ -258,7 +325,7 @@ pub fn replace_tool_fragment(source: &str, tool: &str) -> String {
     let tool = shell_quote(tool);
     // A copy that could not be finished is not left lying beside the tool.
     format!(
-        "{{ sudo cp {source} {fresh} && sudo chmod 0700 {fresh} && sudo mv -f {fresh} {tool}; }} || {{ sudo rm -f {fresh}; false; }}"
+        "{{ sudo cp {source} {fresh} && sudo chmod 0755 {fresh} && sudo mv -f {fresh} {tool}; }} || {{ sudo rm -f {fresh}; false; }}"
     )
 }
 
@@ -365,6 +432,7 @@ impl Executor for SshExecutor {
         access: &WorkspaceAccess,
         steps: &[Step],
         subdir: &str,
+        env: &std::collections::BTreeMap<String, String>,
         events: &EventSink,
     ) -> Result<Vec<StepResult>, ExecError> {
         ensure_control_master(access);
@@ -377,7 +445,7 @@ impl Executor for SshExecutor {
                 format!("/run/sysemble/{subdir}/runner.sh"),
                 format!("/run/sysemble/{subdir}"),
             ],
-            &std::collections::BTreeMap::new(),
+            env,
             &exec_id,
         );
         let mut command = self.base(access)?;
@@ -591,6 +659,75 @@ impl Executor for SshExecutor {
             stderr: read_one(&paths.stderr)?,
             dropped_bytes: 0,
         })
+    }
+
+    fn forward_socket(
+        &self,
+        access: &WorkspaceAccess,
+        remote: &str,
+        local: &Path,
+    ) -> Result<crate::exec::Forward, ExecError> {
+        check_socket_path(remote)?;
+        // The forward cannot bind over a file left by an earlier one (S24).
+        let dir = remote_parent(remote);
+        let prepare = format!(
+            "mkdir -p {dir} && chmod 700 {dir} && rm -f {remote}",
+            dir = shell_quote(dir),
+            remote = shell_quote(remote)
+        );
+        let captured = self.run_remote(access, &prepare)?;
+        if captured.exit_code != 0 {
+            return Err(ExecError::Failed(format!(
+                "cannot prepare {remote} in the workspace: {}",
+                String::from_utf8_lossy(&captured.stderr).trim()
+            )));
+        }
+        let mut command = self.carrier(access);
+        command
+            .arg("-R")
+            .arg(format!("{remote}:{}", local.display()))
+            .arg(format!("{}@{}", access.user, access.address))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = command.spawn().map_err(|error| {
+            ExecError::Failed(format!("cannot start the forward of {remote}: {error}"))
+        })?;
+        let mut forward = crate::exec::Forward::process(child);
+        // Ready when the far end listens; a forward that cannot be made ends
+        // its process (`ExitOnForwardFailure`).
+        let probe = format!("test -S {}", shell_quote(remote));
+        let deadline = std::time::Instant::now() + FORWARD_READY;
+        loop {
+            if !forward.alive() {
+                return Err(ExecError::Failed(format!(
+                    "the workspace connection did not forward {remote}"
+                )));
+            }
+            if self.run_remote(access, &probe)?.exit_code == 0 {
+                return Ok(forward);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(ExecError::Failed(format!(
+                    "{remote} was not listening in the workspace within {} s",
+                    FORWARD_READY.as_secs()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn cancel_socket(
+        &self,
+        access: &WorkspaceAccess,
+        remote: &str,
+        local: &Path,
+    ) -> Result<(), ExecError> {
+        check_socket_path(remote)?;
+        let _ = local;
+        // The carrying process is gone; the file it bound stays (S24).
+        let _ = self.run_remote(access, &format!("rm -f {}", shell_quote(remote)));
+        Ok(())
     }
 
     fn deliver_tool(

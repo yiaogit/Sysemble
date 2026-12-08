@@ -92,6 +92,12 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "job.cancel" => kv(&[("job", text(data, "job")), ("state", text(data, "state"))]),
         "gate.get" | "gate.set" => gate_lines(data),
         "approval.list" => approval_list(data),
+        "credential.list" => credential_list(data),
+        "credential.attach" | "credential.detach" => kv(&[
+            ("env", text(data, "env")),
+            ("name", text(data, "name")),
+            ("attached", boolean(data, "attached")),
+        ]),
         "approval.decide" => kv(&[("job", text(data, "job")), ("state", text(data, "state"))]),
         "review.request" => kv(&[
             ("review", text(data, "review")),
@@ -554,6 +560,41 @@ fn gate_lines(data: &Value) -> Vec<String> {
         _ => {}
     }
     lines
+}
+
+/// Names, kinds, hosts and where each is attached; never a value (Q7).
+fn credential_list(data: &Value) -> Vec<String> {
+    let Some(items) = data.get("credentials").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if items.is_empty() {
+        return vec!["no credentials".to_string()];
+    }
+    let joined = |item: &Value, key: &str| {
+        let words: Vec<&str> = item
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|values| values.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if words.is_empty() {
+            "-".to_string()
+        } else {
+            words.join(",")
+        }
+    };
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| {
+            vec![
+                text(item, "name"),
+                text(item, "kind"),
+                joined(item, "hosts"),
+                joined(item, "attached_to"),
+                text(item, "added_at"),
+            ]
+        })
+        .collect();
+    table(&["NAME", "KIND", "HOSTS", "ATTACHED", "ADDED"], rows)
 }
 
 fn approval_list(data: &Value) -> Vec<String> {
@@ -3261,6 +3302,33 @@ mod tests {
         assert_eq!(
             method_lines("gate.get", &defaults).last().unwrap(),
             "note: no rules have been saved; these are the defaults"
+        );
+    }
+
+    #[test]
+    fn credential_lines_name_hosts_and_workspaces_and_nothing_else() {
+        let data = json!({"credentials":[
+            {"name":"gh","kind":"token","hosts":["github.com","git.example.test:8443"],"attached_to":["dev","two"],"added_at":"2026-12-08T02:00:00Z"},
+            {"name":"deploy","kind":"ssh","hosts":["git.example.test"],"attached_to":[],"added_at":"2026-12-08T02:01:00Z"}
+        ]});
+        assert_eq!(
+            method_lines("credential.list", &data),
+            [
+                "NAME    KIND   HOSTS                             ATTACHED  ADDED",
+                "gh      token  github.com,git.example.test:8443  dev,two   2026-12-08T02:00:00Z",
+                "deploy  ssh    git.example.test                  -         2026-12-08T02:01:00Z",
+            ]
+        );
+        assert_eq!(
+            method_lines("credential.list", &json!({"credentials": []})),
+            ["no credentials"]
+        );
+        assert_eq!(
+            method_lines(
+                "credential.attach",
+                &json!({"env": "dev", "name": "gh", "attached": true})
+            ),
+            ["  env       dev", "  name      gh", "  attached  true"]
         );
     }
 

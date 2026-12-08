@@ -18,6 +18,8 @@ png = "0.18"
 base64 = "0.23"
 # Boot-stage rules can be regular expressions.
 regex = "1"
+# Masking credential values (M4 Q7): the matcher `regex` already builds on.
+aho-corasick = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

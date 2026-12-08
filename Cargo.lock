@@ -434,6 +434,7 @@ dependencies = [
 name = "sysemble-runtime"
 version = "0.0.1"
 dependencies = [
+ "aho-corasick",
  "base64",
  "libc",
  "png",

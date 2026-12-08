@@ -72,10 +72,15 @@ pub(crate) fn handle(runtime: Arc<Runtime>, stream: UnixStream) {
     let id_hint = raw.get("id").and_then(Value::as_str).map(str::to_string);
 
     let events = match writer.try_clone() {
-        Ok(event_writer) => EventSink::new(id_hint.clone().unwrap_or_default(), event_writer),
+        Ok(event_writer) => EventSink::new(id_hint.clone().unwrap_or_default(), event_writer)
+            .with_masker(runtime.masker()),
         Err(_) => return,
     };
+    let ending = events.clone();
     let (id, outcome) = dispatch::dispatch(runtime.as_ref(), raw, events);
+    // What the masking held back of the output goes out before the answer.
+    ending.finish();
+    drop(ending);
     match outcome {
         Ok(result) => {
             let frame = ResultFrame::new(id.unwrap_or_default(), result);
