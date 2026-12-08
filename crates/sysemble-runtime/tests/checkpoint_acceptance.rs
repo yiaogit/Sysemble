@@ -844,3 +844,51 @@ fn checkpoint_times_out_with_busy_while_reservation_is_held() {
     drop(reservation);
     assert_ready_and_running(&client);
 }
+
+/// The test hook the real-machine R45 uses: with the file system frozen and
+/// the machine paused, the checkpoint writes the workspace's name to the
+/// marker and waits before cloning; nothing else changes.
+#[test]
+fn a_held_checkpoint_marks_the_frozen_window_and_then_completes() {
+    let fixture = Fixture::new("ck-hold");
+    let marker = fixture.home.path().join("held");
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let mut config = fixture.config();
+    config.checkpoint_trace = Some(Arc::clone(&trace));
+    config.checkpoint_hold = Some((Duration::from_millis(1500), marker.clone()));
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    up(&client, &fixture);
+    let socket = runtime.socket_path().to_path_buf();
+    let taking = std::thread::spawn(move || {
+        Client::new(&socket).call("env.checkpoint", json!({"env":"dev","label":"held"}))
+    });
+    let started = std::time::Instant::now();
+    while !marker.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the window never opened"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "dev");
+    {
+        // Inside the window: frozen, paused, nothing cloned yet.
+        let stages = trace.lock().unwrap().clone();
+        assert!(stages.contains(&"pause".to_string()), "{stages:?}");
+        assert!(!stages.contains(&"clone".to_string()), "{stages:?}");
+    }
+    // The runtime still answers, and says the machine is paused (what the
+    // real-machine R45 looks at before it kills the runtime).
+    let asked = std::time::Instant::now();
+    let status = client.call("env.status", json!({"env":"dev"}));
+    assert_eq!(status["result"]["helper"]["paused"], true, "{status}");
+    assert!(
+        asked.elapsed() < Duration::from_millis(1000),
+        "status waited for the checkpoint"
+    );
+    let result = taking.join().unwrap();
+    assert_eq!(result["result"]["checkpoint"], "c1", "{result}");
+    assert!(started.elapsed() >= Duration::from_millis(1000));
+    assert_ready_and_running(&client);
+}

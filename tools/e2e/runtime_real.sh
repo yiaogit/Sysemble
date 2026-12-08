@@ -1640,7 +1640,100 @@ r44() {
 }
 
 r45() {
-  skip "runtime kill during a frozen checkpoint is not automated in this script; it needs a controlled long freeze and is covered by unit/guest tests"
+  # The runtime killed with a checkpoint in its frozen window (the guest's
+  # file system frozen, the machine paused): a test host that holds that
+  # window open (SYSEMBLE_TEST_CHECKPOINT_HOLD_MS) is killed inside it.
+  # Afterwards: the machine went down with the runtime, no checkpoint was
+  # recorded, what was written before is there, the file system is not left
+  # frozen, and the next checkpoint works.
+  require_up || return 0
+  local problems="" marker="$SYSEMBLE_HOME/run/test-checkpoint-held"
+  run_cli env exec dev --json -- sh -c 'printf r45-before > /home/dev/r45-before && sync'
+  [ "$RC" -eq 0 ] || { fail "R45 could not write a file in the guest first (rc=$RC)"; return 0; }
+  run_cli_timeout 30 env checkpoint list dev --json
+  local before; before=$(jqr '.data.checkpoints | length' "$OUT")
+  case "$before" in ''|*[!0-9]*) fail "R45 checkpoint list before: $(head -c 300 "$OUT" | tr '\n' ' ')"; return 0 ;; esac
+
+  host_stop
+  rm -f "$marker"
+  export SYSEMBLE_TEST_CHECKPOINT_HOLD_MS=60000
+  if ! host_start 1; then
+    unset SYSEMBLE_TEST_CHECKPOINT_HOLD_MS
+    UP_OK=0
+    fail "R45 the holding test host did not start: $(tail -c 300 "$HOST_LOG" | tr '\n' ' ')"
+    return 0
+  fi
+  unset SYSEMBLE_TEST_CHECKPOINT_HOLD_MS
+  run_cli_timeout 330 env up --name dev --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json
+  if [ "$RC" -ne 0 ] || [ "$(jqr '.data.result.state' "$OUT")" != "ready" ]; then
+    UP_OK=0
+    fail "R45 dev did not come up under the holding test host (rc=$RC)"
+    return 0
+  fi
+  local helper; helper=$(jqr '.data.result.helper.pid' "$OUT")
+  local ckout="$TMP/evidence/r45-checkpoint.out"
+  ( cd "$TMP/repo" && "$CLI" env checkpoint dev --label r45 --json ) >"$ckout" 2>&1 &
+  local ckpid=$!
+  local held=0
+  for _ in $(seq 1 300); do
+    [ -f "$marker" ] && { held=1; break; }
+    sleep 0.1
+  done
+  if [ "$held" -ne 1 ]; then
+    kill "$ckpid" 2>/dev/null || true
+    host_stop
+    host_start 1 || true
+    UP_OK=0
+    fail "R45 the checkpoint never reached its frozen window within 30 s: $(head -c 300 "$ckout" | tr '\n' ' ')"
+    return 0
+  fi
+  # Inside the window: the machine is paused (the runtime still answers).
+  run_cli_timeout 10 env status dev --json
+  jqb '.data.helper.paused == true' "$OUT" || problems="$problems not-paused-in-window:$(jqr '.data.helper.paused' "$OUT")"
+  kill -9 "$HOST_PID" 2>/dev/null || true
+  wait "$HOST_PID" 2>/dev/null || true
+  HOST_PID=""
+  wait "$ckpid" 2>/dev/null || true
+  local gone=0
+  for _ in $(seq 1 150); do
+    if [ -z "$helper" ] || ! kill -0 "$helper" 2>/dev/null; then gone=1; break; fi
+    sleep 0.1
+  done
+  [ "$gone" -eq 1 ] || problems="$problems helper-$helper-survived"
+  rm -f "$marker"
+  if ! host_start 1; then
+    UP_OK=0
+    fail "R45 the test host did not start again after kill -9"
+    return 0
+  fi
+  run_cli_timeout 30 env checkpoint list dev --json
+  [ "$RC" -eq 0 ] || problems="$problems list-rc:$RC"
+  [ "$(jqr '.data.checkpoints | length' "$OUT")" = "$before" ] || problems="$problems checkpoint-recorded:$(jqr '.data.checkpoints | length' "$OUT")/$before"
+  jq -e '[.data.checkpoints[]? | select(.label == "r45")] | length == 0' "$OUT" >/dev/null 2>&1 || problems="$problems r45-listed"
+  run_cli env status dev --json
+  local state; state=$(jqr '.data.state' "$OUT")
+  case "$state" in stopped|failed) ;; *) problems="$problems state-after-kill:$state" ;; esac
+  run_cli_timeout 330 env up --name dev --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json
+  if [ "$RC" -ne 0 ] || [ "$(jqr '.data.result.state' "$OUT")" != "ready" ]; then
+    UP_OK=0
+    fail "R45 dev did not come back up after the kill (rc=$RC):$problems"
+    return 0
+  fi
+  HELPER_PID=$(jqr '.data.result.helper.pid' "$OUT")
+  run_cli env exec dev --json -- sh -c 'test "$(cat /home/dev/r45-before)" = r45-before'
+  [ "$RC" -eq 0 ] || problems="$problems written-before-lost"
+  run_cli env exec dev --json -- sudo sh -c 'touch /var/r45-after && rm /var/r45-after && touch /home/dev/r45-after && rm /home/dev/r45-after'
+  [ "$RC" -eq 0 ] || problems="$problems not-writable"
+  run_cli_timeout 30 env checkpoint dev --label r45-after --json
+  [ "$RC" -eq 0 ] || problems="$problems next-checkpoint-rc:$RC"
+  run_cli_timeout 30 env checkpoint list dev --json
+  [ "$(jqr '.data.checkpoints | length' "$OUT")" = "$((before + 1))" ] || problems="$problems count-after:$(jqr '.data.checkpoints | length' "$OUT")"
+  local leftover; leftover=$(find "$SYSEMBLE_HOME/workspaces/dev/checkpoints" -maxdepth 1 -name '.tmp-*' 2>/dev/null | wc -l | tr -d ' ')
+  if [ -z "$problems" ]; then
+    pass "kill -9 in the frozen window (machine paused): the machine went down with it, no checkpoint recorded, earlier writes kept, file system writable, next checkpoint works (half-made directories left for gc: $leftover)"
+  else
+    fail "kill -9 in the frozen window:$problems"
+  fi
 }
 
 r46() {

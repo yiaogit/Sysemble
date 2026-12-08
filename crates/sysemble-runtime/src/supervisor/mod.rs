@@ -110,6 +110,11 @@ pub struct SupervisorConfig {
     pub freeze_timeout: Duration,
     /// Test hook: fail the clone stage.
     pub fail_checkpoint_clone: bool,
+    /// Test hook (the real-machine suite's R45): with the guest's file
+    /// system frozen and the machine paused, write the workspace's name to
+    /// the file and wait this long before cloning, so the runtime can be
+    /// killed inside that window.
+    pub checkpoint_hold: Option<(Duration, PathBuf)>,
     /// Test hook: fail the meta.json stage.
     pub fail_checkpoint_meta: bool,
     /// Test hook: fail restore's clone before replacing the disk.
@@ -159,6 +164,7 @@ impl SupervisorConfig {
             up_test_panic_before_record: false,
             freeze_timeout: Duration::from_secs(10),
             fail_checkpoint_clone: false,
+            checkpoint_hold: None,
             fail_checkpoint_meta: false,
             fail_restore_clone: false,
             target_driver: None,
@@ -3046,6 +3052,10 @@ impl Supervisor {
                 paused = true;
                 pause_ms = pause_started.elapsed().as_millis() as u64;
                 self.trace("pause");
+                if let Some((hold, marker)) = &self.config.checkpoint_hold {
+                    let _ = fs::write(marker, name.as_bytes());
+                    std::thread::sleep(*hold);
+                }
             }
             if self.config.fail_checkpoint_clone {
                 return Err(ApiError::internal(

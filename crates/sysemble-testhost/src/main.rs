@@ -154,6 +154,17 @@ fn main() -> ExitCode {
             supervisor.recovery_delay = Duration::from_millis(value);
         }
     }
+    // R45: hold a checkpoint with the guest frozen and the machine paused,
+    // so the suite can kill the runtime inside that window; the file says
+    // when the window is open.
+    if let Ok(value) = std::env::var("SYSEMBLE_TEST_CHECKPOINT_HOLD_MS") {
+        if let Ok(value) = value.parse::<u64>() {
+            supervisor.checkpoint_hold = Some((
+                Duration::from_millis(value),
+                home.join("run").join("test-checkpoint-held"),
+            ));
+        }
+    }
     let config = RuntimeConfig::new(home)
         .with_ready(false)
         .with_recovery(!arguments.not_ready)
