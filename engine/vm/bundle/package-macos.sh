@@ -461,7 +461,9 @@ verify_app() {
   printf '%s\n' "$cli_output" | sed -n '1,2p'
   skill_output=$("$app/Contents/Helpers/$CLI_EXECUTABLE" skill 2>&1) ||
     die "bundled command line cannot print the skill guide"
-  first_line=$(printf '%s\n' "$skill_output" | head -n 1)
+  # sed reads to EOF as well: the guide is longer than a pipe holds, and
+  # head would stop reading and leave printf to die of SIGPIPE.
+  first_line=$(printf '%s\n' "$skill_output" | sed -n '1p')
   last_line=$(printf '%s\n' "$skill_output" | tail -n 1)
   case "$first_line" in
     "sysemble skill v"*) ;;
