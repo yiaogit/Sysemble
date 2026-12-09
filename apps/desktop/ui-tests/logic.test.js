@@ -70,7 +70,10 @@ test("the page asks logic.js when to redraw and how to order jobs", () => {
   const page = fs.readFileSync(path.join(ui, "index.html"), "utf8");
 
   assert.equal(app.split("logic.redrawKey(").length - 1, 1, "render() builds its key in one place");
-  assert.equal(app.split("logic.newestFirst(").length - 1, 1, "the to-do list orders jobs in one place");
+  // The to-do list takes its jobs, filtered and newest first, from
+  // logic.troubledJobs (which orders them with newestFirst), in one place.
+  assert.equal(app.split("logic.troubledJobs(").length - 1, 1, "the to-do list picks and orders jobs in one place");
+  assert.equal(app.split("logic.newestFirst(").length - 1, 0, "no second ordering of jobs in app.js");
   assert.ok(!/Math\.floor\(now\.getTime\(\) \/ 60000\)/.test(app), "no second clock-based redraw rule in app.js");
 
   const logicAt = page.indexOf('<script src="logic.js">');
@@ -694,4 +697,84 @@ test("a held credential request names the credential the runtime found", () => {
   for (const other of ["attach a credential to workspace dev", "start workspace dev with its network on", "", null, "attach credential gh (token, for a) to workspace dev; rm -rf"]) {
     assert.equal(credentialAsked(other), null, String(other));
   }
+});
+
+const { heldEndings, troubledJobs, recordPlace, recordDecision } = require("../ui/logic.js");
+
+const HOUR = 60 * MINUTE;
+const at = (ms) => new Date(ms).toISOString();
+const ended = (job, state, env = "m4a-net", gate = "network") => ({
+  job,
+  gate,
+  method: gate === "rm" ? "env.rm" : "env.up",
+  env,
+  summary: "s",
+  requested_at: at(0),
+  expires_at: at(24 * HOUR),
+  state,
+  decided_at: at(MINUTE),
+  note: null,
+  auth: null,
+});
+
+test("a request the user denied is not reported as a failed job; one that expired is, as expired", () => {
+  const now = 2 * HOUR;
+  const jobs = [
+    { job: "j1", kind: "env.up", state: "failed", env: "m4a-net", created_at: at(HOUR) },
+    { job: "j2", kind: "env.up", state: "failed", env: "m4a-net", created_at: at(HOUR + 1) },
+    { job: "j3", kind: "env.rm", state: "failed", env: "dev", created_at: at(HOUR + 2) },
+    { job: "j4", kind: "env.exec --detach", state: "failed", env: "dev", created_at: at(HOUR + 3) },
+    { job: "j5", kind: "env.exec --detach", state: "interrupted", env: null, created_at: at(HOUR + 4) },
+    { job: "j6", kind: "env.up", state: "succeeded", env: "dev", created_at: at(HOUR + 5) },
+  ];
+  const decided = [
+    ended("j1", "denied"),
+    ended("j2", "expired"),
+    // Approved, then failed while it ran: a real failure.
+    ended("j3", "approved", "dev", "rm"),
+  ];
+  const rows = troubledJobs(jobs, decided, now, 24 * HOUR);
+  assert.deepEqual(
+    rows.map((row) => [row.job.job, row.expired]),
+    [
+      ["j5", false],
+      ["j4", false],
+      ["j3", false],
+      ["j2", true],
+    ],
+  );
+  assert.equal(rows.find((row) => row.job.job === "j2").ending.state, "expired");
+  assert.equal(rows.find((row) => row.job.job === "j4").ending, null);
+  // Older than the window: not reported at all.
+  assert.deepEqual(troubledJobs(jobs, decided, now + 48 * HOUR, 24 * HOUR), []);
+  // No list of ended requests (an older runtime, or none yet): as before.
+  assert.equal(troubledJobs(jobs, undefined, now, 24 * HOUR).length, 5);
+  assert.deepEqual(troubledJobs(undefined, decided, now, 24 * HOUR), []);
+});
+
+test("a decision in the History is filed under its workspace and says which way it went", () => {
+  const endings = heldEndings([
+    ended("j1", "denied"),
+    ended("j2", "approved", "dev", "rm"),
+    ended("j3", "withdrawn"),
+    // An older copy of the same job further down the list is ignored.
+    ended("j1", "approved", "other"),
+  ]);
+  const decide = (target, result = "ok") => ({ method: "approval.decide", target, result, actor: "user" });
+  assert.equal(recordPlace(decide("j1"), endings), "m4a-net");
+  assert.equal(recordPlace(decide("j2"), endings), "dev");
+  // Not listed any more, or about no workspace: its target is a job id, not
+  // a place to file it under.
+  assert.equal(recordPlace(decide("j9"), endings), "");
+  assert.equal(recordPlace(decide("j4"), heldEndings([{ ...ended("j4", "approved"), env: null }])), "");
+  assert.equal(recordPlace({ method: "env.rm", target: "dev", result: "ok" }, endings), "dev");
+  assert.equal(recordPlace({ method: "history.verify", target: "", result: "ok" }, endings), "");
+
+  assert.equal(recordDecision(decide("j1"), endings).decision, "deny");
+  assert.equal(recordDecision(decide("j1"), endings).ending.env, "m4a-net");
+  assert.equal(recordDecision(decide("j2"), endings).decision, "approve");
+  assert.equal(recordDecision(decide("j3"), endings), null);
+  assert.equal(recordDecision(decide("j9"), endings), null);
+  assert.equal(recordDecision(decide("j2", "SYSEMBLE_NOT_FOUND"), endings), null);
+  assert.equal(recordDecision({ method: "review.decide", target: "j2", result: "ok" }, endings), null);
 });

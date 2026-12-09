@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 use sysemble_api::{
-    ApiError, EnvListItem, EnvState, EnvStatusResult, EnvTreeResult, HistoryQueryResult,
-    HistoryRecord, JobListResult, JobSummary,
+    ApiError, ApprovalInfo, ApprovalListResult, EnvListItem, EnvState, EnvStatusResult,
+    EnvTreeResult, HistoryQueryResult, HistoryRecord, JobListResult, JobSummary,
 };
 
 use super::components::ComponentStatus;
@@ -109,6 +109,12 @@ pub struct DashboardSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub station_warnings: Vec<String>,
     pub jobs: Vec<JobSummary>,
+    /// Requests that waited for the user's approval and have an ending
+    /// (approved, denied, expired, withdrawn), newest first. A job that
+    /// failed because the user said no is the user's own decision, not a
+    /// failure to report, and the History names each decision by what it
+    /// was about; both need this list.
+    pub decided: Vec<ApprovalInfo>,
     pub history: Vec<HistoryRecord>,
     /// Every runtime error seen while building this snapshot, with its code.
     pub errors: Vec<UiError>,
@@ -116,8 +122,14 @@ pub struct DashboardSnapshot {
     pub setup: SetupView,
 }
 
+/// How many ended approvals one snapshot reads (the most `approval.list`
+/// gives). Jobs are reported for a day at most and the History shows the
+/// newest records, so the newest endings are the ones that matter.
+pub const DECIDED_MAX: u32 = 500;
+
 /// Build the snapshot with the read-only calls the window needs:
-/// `env.list`, one `env.status` per row, `job.list` and `history.query`.
+/// `env.list`, one `env.status` per row, `job.list`, `approval.list` for the
+/// ended requests and `history.query`.
 pub fn build_dashboard<C: InProcessCaller + ?Sized>(
     caller: &C,
     runtime: RuntimeView,
@@ -178,6 +190,21 @@ pub fn build_dashboard<C: InProcessCaller + ?Sized>(
         Err(error) => push_error(&mut errors, UiError::from_api("job.list", error)),
     }
 
+    let mut decided = Vec::new();
+    match caller.call_in_process(
+        "approval.list",
+        json!({ "state": "decided", "limit": DECIDED_MAX }),
+    ) {
+        Ok(value) => match serde_json::from_value::<ApprovalListResult>(value) {
+            Ok(list) => decided = list.approvals,
+            Err(error) => push_error(
+                &mut errors,
+                UiError::internal("approval.list", format!("unexpected result shape: {error}")),
+            ),
+        },
+        Err(error) => push_error(&mut errors, UiError::from_api("approval.list", error)),
+    }
+
     let mut history = Vec::new();
     match caller.call_in_process("history.query", json!({ "limit": 50 })) {
         Ok(value) => match serde_json::from_value::<HistoryQueryResult>(value) {
@@ -195,6 +222,7 @@ pub fn build_dashboard<C: InProcessCaller + ?Sized>(
         stations,
         station_warnings,
         jobs,
+        decided,
         history,
         errors,
         quit: QuitView::default(),
@@ -365,6 +393,12 @@ mod tests {
             "params_sha256": "abc", "summary": "takeover dev", "result": "ok",
             "duration_ms": 3, "job": null, "prev": "0", "hash": "1"
         });
+        let ended = json!({
+            "job": "j0000000002", "gate": "rm", "method": "env.rm", "env": "dev",
+            "summary": "remove dev", "requested_at": "2026-12-01T00:00:00.000Z",
+            "expires_at": "2026-12-02T00:00:00.000Z", "state": "denied",
+            "decided_at": "2026-12-01T00:01:00.000Z", "note": "not now", "auth": null
+        });
 
         let caller = FakeCaller {
             results: BTreeMap::from([
@@ -377,6 +411,10 @@ mod tests {
                 ),
                 ("env.status".to_string(), Ok(status.clone())),
                 ("job.list".to_string(), Ok(json!({"jobs": [job.clone()]}))),
+                (
+                    "approval.list".to_string(),
+                    Ok(json!({"approvals": [ended.clone()]})),
+                ),
                 (
                     "history.query".to_string(),
                     Ok(json!({
@@ -404,6 +442,7 @@ mod tests {
             status
         );
         assert_eq!(serde_json::to_value(&snapshot.jobs[0]).unwrap(), job);
+        assert_eq!(serde_json::to_value(&snapshot.decided[0]).unwrap(), ended);
         assert_eq!(serde_json::to_value(&snapshot.history[0]).unwrap(), record);
     }
 
@@ -423,6 +462,7 @@ mod tests {
                     "job.list".to_string(),
                     Err(ApiError::new(ErrorCode::SysembleNotReady, "restoring")),
                 ),
+                ("approval.list".to_string(), Ok(json!({"approvals": []}))),
                 (
                     "history.query".to_string(),
                     Ok(json!({"records": [], "matched": 0, "returned": 0, "truncated": false})),

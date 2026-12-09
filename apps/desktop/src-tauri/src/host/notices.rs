@@ -4,7 +4,10 @@
 //! and background jobs that failed. Each new one becomes one sentence, with
 //! no parameters in it; several at once become one sentence with a count.
 //! What is already there when the app starts is not announced, and nothing
-//! is announced twice.
+//! is announced twice. A held request that ends in a "no" (the user denied
+//! it, or nobody answered in time) leaves a failed job behind; that is not a
+//! failure to announce: the request was announced when it came, and the
+//! "no" is the user's own or the rule they set.
 //!
 //! This module decides *what* to say. Saying it is [`Deliver`]'s business:
 //! the macOS shell posts through the system's notification centre, a test
@@ -23,7 +26,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sysemble_api::{ApprovalInfo, ApprovalListResult, Gate, JobListResult, JobState, JobSummary};
+use sysemble_api::{
+    ApprovalInfo, ApprovalListResult, ApprovalState, Gate, JobListResult, JobState, JobSummary,
+};
 
 use super::dashboard::InProcessCaller;
 
@@ -165,11 +170,14 @@ impl Watcher {
     /// Compare one look with the last. `None` for a list that could not be
     /// read this time: it is neither announced nor forgotten. A switch that
     /// is off still updates what has been seen, so turning it on later does
-    /// not bring back old news.
+    /// not bring back old news. `decided` is the list of held requests that
+    /// have ended; without it a failed job cannot be told apart from a
+    /// denied request, so the jobs count as not read this time.
     pub fn observe(
         &mut self,
         waiting: Option<&[ApprovalInfo]>,
         jobs: Option<&[JobSummary]>,
+        decided: Option<&[ApprovalInfo]>,
         settings: NoticeSettings,
     ) -> Vec<Notice> {
         let mut notices = Vec::new();
@@ -195,10 +203,15 @@ impl Watcher {
             // waits needs remembering.
             self.approvals = Some(now);
         }
-        if let Some(jobs) = jobs {
+        if let (Some(jobs), Some(decided)) = (jobs, decided) {
+            let said_no: HashSet<&str> = decided
+                .iter()
+                .filter(|item| matches!(item.state, ApprovalState::Denied | ApprovalState::Expired))
+                .map(|item| item.job.as_str())
+                .collect();
             let failed: Vec<&JobSummary> = jobs
                 .iter()
-                .filter(|job| job.state == JobState::Failed)
+                .filter(|job| job.state == JobState::Failed && !said_no.contains(job.job.as_str()))
                 .collect();
             let now: HashSet<String> = failed.iter().map(|job| job.job.clone()).collect();
             if let Some(seen) = &self.failed {
@@ -235,7 +248,20 @@ impl Watcher {
             .ok()
             .and_then(|value| serde_json::from_value::<JobListResult>(value).ok())
             .map(|list| list.jobs);
-        self.observe(waiting.as_deref(), jobs.as_deref(), settings)
+        let decided = caller
+            .call_in_process(
+                "approval.list",
+                json!({"state": "decided", "limit": super::dashboard::DECIDED_MAX}),
+            )
+            .ok()
+            .and_then(|value| serde_json::from_value::<ApprovalListResult>(value).ok())
+            .map(|list| list.approvals);
+        self.observe(
+            waiting.as_deref(),
+            jobs.as_deref(),
+            decided.as_deref(),
+            settings,
+        )
     }
 }
 
@@ -293,18 +319,22 @@ mod tests {
         let mut watcher = Watcher::new();
         let waiting = [approval("j1", Gate::Network, Some("dev"))];
         let jobs = [job("j2", JobState::Failed, Some("dev"))];
-        assert!(watcher.observe(Some(&waiting), Some(&jobs), ON).is_empty());
+        assert!(watcher
+            .observe(Some(&waiting), Some(&jobs), Some(&[]), ON)
+            .is_empty());
         // The same again is still nothing new.
-        assert!(watcher.observe(Some(&waiting), Some(&jobs), ON).is_empty());
+        assert!(watcher
+            .observe(Some(&waiting), Some(&jobs), Some(&[]), ON)
+            .is_empty());
     }
 
     #[test]
     fn one_new_request_is_named_and_several_are_counted() {
         let mut watcher = Watcher::new();
-        watcher.observe(Some(&[]), Some(&[]), ON);
+        watcher.observe(Some(&[]), Some(&[]), Some(&[]), ON);
         let one = [approval("j1", Gate::Network, Some("dev"))];
         assert_eq!(
-            watcher.observe(Some(&one), Some(&[]), ON),
+            watcher.observe(Some(&one), Some(&[]), Some(&[]), ON),
             vec![Notice::Approval {
                 gate: Gate::Network,
                 env: Some("dev".to_string())
@@ -316,7 +346,7 @@ mod tests {
             approval("j4", Gate::Waiver, None),
         ];
         assert_eq!(
-            watcher.observe(Some(&three), Some(&[]), ON),
+            watcher.observe(Some(&three), Some(&[]), Some(&[]), ON),
             vec![Notice::Approvals(2)]
         );
     }
@@ -327,16 +357,19 @@ mod tests {
         watcher.observe(
             Some(&[]),
             Some(&[job("j1", JobState::Running, Some("dev"))]),
+            Some(&[]),
             ON,
         );
         let failed = [job("j1", JobState::Failed, Some("dev"))];
         assert_eq!(
-            watcher.observe(Some(&[]), Some(&failed), ON),
+            watcher.observe(Some(&[]), Some(&failed), Some(&[]), ON),
             vec![Notice::Failed {
                 env: Some("dev".to_string())
             }]
         );
-        assert!(watcher.observe(Some(&[]), Some(&failed), ON).is_empty());
+        assert!(watcher
+            .observe(Some(&[]), Some(&failed), Some(&[]), ON)
+            .is_empty());
         // Cancelled and interrupted are not failures.
         let others = [
             job("j1", JobState::Failed, Some("dev")),
@@ -346,7 +379,7 @@ mod tests {
             job("j8", JobState::Failed, None),
         ];
         assert_eq!(
-            watcher.observe(Some(&[]), Some(&others), ON),
+            watcher.observe(Some(&[]), Some(&others), Some(&[]), ON),
             vec![Notice::Failures(2)]
         );
     }
@@ -354,33 +387,39 @@ mod tests {
     #[test]
     fn a_list_that_cannot_be_read_is_neither_announced_nor_forgotten() {
         let mut watcher = Watcher::new();
-        watcher.observe(Some(&[]), Some(&[]), ON);
+        watcher.observe(Some(&[]), Some(&[]), Some(&[]), ON);
         let one = [approval("j1", Gate::Rm, Some("dev"))];
         // The approval list fails this time; the job list is fine.
-        assert!(watcher.observe(None, Some(&[]), ON).is_empty());
+        assert!(watcher.observe(None, Some(&[]), Some(&[]), ON).is_empty());
         // Next time it is new, and announced.
-        assert_eq!(watcher.observe(Some(&one), None, ON).len(), 1);
+        assert_eq!(watcher.observe(Some(&one), None, Some(&[]), ON).len(), 1);
         // A list never read yet does not count as empty: the first look at
         // jobs after a failed start only remembers.
         let mut late = Watcher::new();
-        late.observe(Some(&[]), None, ON);
+        late.observe(Some(&[]), None, Some(&[]), ON);
         let failed = [job("j2", JobState::Failed, None)];
-        assert!(late.observe(Some(&[]), Some(&failed), ON).is_empty());
+        assert!(late
+            .observe(Some(&[]), Some(&failed), Some(&[]), ON)
+            .is_empty());
     }
 
     #[test]
     fn a_switch_that_is_off_still_remembers() {
         let mut watcher = Watcher::new();
-        watcher.observe(Some(&[]), Some(&[]), ON);
+        watcher.observe(Some(&[]), Some(&[]), Some(&[]), ON);
         let off = NoticeSettings {
             approvals: false,
             failures: false,
         };
         let one = [approval("j1", Gate::Network, Some("dev"))];
         let failed = [job("j2", JobState::Failed, None)];
-        assert!(watcher.observe(Some(&one), Some(&failed), off).is_empty());
+        assert!(watcher
+            .observe(Some(&one), Some(&failed), Some(&[]), off)
+            .is_empty());
         // Turned back on: the old news stays old.
-        assert!(watcher.observe(Some(&one), Some(&failed), ON).is_empty());
+        assert!(watcher
+            .observe(Some(&one), Some(&failed), Some(&[]), ON)
+            .is_empty());
         // Only one switch off: the other still speaks.
         let only_failures = NoticeSettings {
             approvals: false,
@@ -395,7 +434,7 @@ mod tests {
             job("j3", JobState::Failed, None),
         ];
         assert_eq!(
-            watcher.observe(Some(&more), Some(&more_failed), only_failures),
+            watcher.observe(Some(&more), Some(&more_failed), Some(&[]), only_failures),
             vec![Notice::Failed { env: None }]
         );
     }
@@ -475,6 +514,7 @@ mod tests {
 
     struct Fake {
         approvals: Mutex<Result<serde_json::Value, ApiError>>,
+        decided: Mutex<Result<serde_json::Value, ApiError>>,
         jobs: Mutex<Result<serde_json::Value, ApiError>>,
     }
 
@@ -482,12 +522,13 @@ mod tests {
         fn call_in_process(
             &self,
             method: &str,
-            _params: serde_json::Value,
+            params: serde_json::Value,
         ) -> Result<serde_json::Value, ApiError> {
-            match method {
-                "approval.list" => self.approvals.lock().unwrap().clone(),
-                "job.list" => self.jobs.lock().unwrap().clone(),
-                other => panic!("unexpected {other}"),
+            match (method, params["state"].as_str()) {
+                ("approval.list", Some("waiting")) => self.approvals.lock().unwrap().clone(),
+                ("approval.list", Some("decided")) => self.decided.lock().unwrap().clone(),
+                ("job.list", _) => self.jobs.lock().unwrap().clone(),
+                (other, state) => panic!("unexpected {other} {state:?}"),
             }
         }
     }
@@ -496,6 +537,7 @@ mod tests {
     fn a_look_reads_both_lists_through_the_runtime() {
         let fake = Fake {
             approvals: Mutex::new(Ok(json!({"approvals": []}))),
+            decided: Mutex::new(Ok(json!({"approvals": []}))),
             jobs: Mutex::new(Err(ApiError::new(ErrorCode::SysembleInternal, "down"))),
         };
         let mut watcher = Watcher::new();
@@ -513,5 +555,91 @@ mod tests {
                 env: Some("dev".to_string())
             }]
         );
+    }
+
+    fn ended(id: &str, state: ApprovalState) -> ApprovalInfo {
+        ApprovalInfo {
+            state,
+            decided_at: Some("2026-12-07T00:01:00Z".to_string()),
+            ..approval(id, Gate::Network, Some("dev"))
+        }
+    }
+
+    #[test]
+    fn a_request_that_ended_in_a_no_is_not_announced_as_a_failure() {
+        let mut watcher = Watcher::new();
+        let held = [
+            job("j1", JobState::AwaitingApproval, Some("dev")),
+            job("j2", JobState::AwaitingApproval, Some("dev")),
+            job("j3", JobState::AwaitingApproval, Some("dev")),
+        ];
+        watcher.observe(Some(&[]), Some(&held), Some(&[]), ON);
+        // The user denied j1, nobody answered j2 in time, j3 was approved
+        // and then failed while it ran: only j3 is a failure.
+        let jobs = [
+            job("j1", JobState::Failed, Some("dev")),
+            job("j2", JobState::Failed, Some("dev")),
+            job("j3", JobState::Failed, Some("dev")),
+        ];
+        let decided = [
+            ended("j1", ApprovalState::Denied),
+            ended("j2", ApprovalState::Expired),
+            ended("j3", ApprovalState::Approved),
+        ];
+        assert_eq!(
+            watcher.observe(Some(&[]), Some(&jobs), Some(&decided), ON),
+            vec![Notice::Failed {
+                env: Some("dev".to_string())
+            }]
+        );
+        assert!(watcher
+            .observe(Some(&[]), Some(&jobs), Some(&decided), ON)
+            .is_empty());
+    }
+
+    #[test]
+    fn without_the_ended_requests_the_jobs_count_as_not_read() {
+        let mut watcher = Watcher::new();
+        watcher.observe(Some(&[]), Some(&[]), Some(&[]), ON);
+        let jobs = [job("j1", JobState::Failed, Some("dev"))];
+        // The ended requests cannot be read: j1 might be a denial, so it is
+        // neither announced nor remembered.
+        assert!(watcher.observe(Some(&[]), Some(&jobs), None, ON).is_empty());
+        // Read again: it was a real failure, and it is new.
+        assert_eq!(
+            watcher.observe(Some(&[]), Some(&jobs), Some(&[]), ON),
+            vec![Notice::Failed {
+                env: Some("dev".to_string())
+            }]
+        );
+        // And had it been a denial, it would never be announced.
+        let mut other = Watcher::new();
+        other.observe(Some(&[]), Some(&[]), Some(&[]), ON);
+        assert!(other.observe(Some(&[]), Some(&jobs), None, ON).is_empty());
+        let denied = [ended("j1", ApprovalState::Denied)];
+        assert!(other
+            .observe(Some(&[]), Some(&jobs), Some(&denied), ON)
+            .is_empty());
+    }
+
+    #[test]
+    fn a_look_asks_for_the_ended_requests_and_leaves_a_denial_unsaid() {
+        let fake = Fake {
+            approvals: Mutex::new(Ok(json!({"approvals": []}))),
+            decided: Mutex::new(Ok(json!({"approvals": []}))),
+            jobs: Mutex::new(Ok(json!({"jobs": []}))),
+        };
+        let mut watcher = Watcher::new();
+        assert!(watcher.look(&fake, ON).is_empty());
+        *fake.jobs.lock().unwrap() = Ok(json!({"jobs": [
+            serde_json::to_value(job("j1", JobState::Failed, Some("dev"))).unwrap()
+        ]}));
+        *fake.decided.lock().unwrap() = Ok(json!({"approvals": [
+            serde_json::to_value(ended("j1", ApprovalState::Denied)).unwrap()
+        ]}));
+        assert!(watcher.look(&fake, ON).is_empty());
+        // The ended requests cannot be read: still nothing said.
+        *fake.decided.lock().unwrap() = Err(ApiError::new(ErrorCode::SysembleInternal, "down"));
+        assert!(watcher.look(&fake, ON).is_empty());
     }
 }

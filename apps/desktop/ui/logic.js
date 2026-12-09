@@ -237,6 +237,61 @@
     ];
   }
 
+  // How each held request ended: job -> the ended approval, from the
+  // snapshot's `decided` list (newest first; the first one listed wins).
+  function heldEndings(decided) {
+    const endings = new Map();
+    for (const item of Array.isArray(decided) ? decided : []) {
+      if (item && item.job && !endings.has(item.job)) endings.set(item.job, item);
+    }
+    return endings;
+  }
+
+  // The failed and interrupted jobs the Pending view reports, newest first,
+  // created within `windowMs` of `nowMs`. A request the user denied leaves a
+  // failed job behind; that is the user's own decision, shown in Progress
+  // and History, not a failure to look into, so it is left out. A request
+  // nobody decided in time is kept and marked `expired`: nothing ran.
+  function troubledJobs(jobs, decided, nowMs, windowMs) {
+    const endings = heldEndings(decided);
+    const out = [];
+    const troubled = (Array.isArray(jobs) ? jobs : []).filter(
+      (job) => job.state === "failed" || job.state === "interrupted",
+    );
+    for (const job of newestFirst(troubled)) {
+      const created = Date.parse(job.created_at || "");
+      if (Number.isFinite(created) && nowMs - created > windowMs) continue;
+      const ending = endings.get(job.job) || null;
+      if (job.state === "failed" && ending && ending.state === "denied") continue;
+      out.push({ job, expired: job.state === "failed" && Boolean(ending) && ending.state === "expired", ending });
+    }
+    return out;
+  }
+
+  // A History row's workspace, for the filter: a decision on a held request
+  // is about the workspace the request was for (none when the request named
+  // none, or is no longer listed: its target is a job id, not a workspace);
+  // anything else is about its target.
+  function recordPlace(record, endings) {
+    if (!record) return "";
+    if (record.method === "approval.decide") {
+      const ending = endings.get(record.target);
+      return (ending && ending.env) || "";
+    }
+    return record.target || "";
+  }
+
+  // "approve" or "deny" for a History row that decided a held request,
+  // with the ended request it decided; null for every other row.
+  function recordDecision(record, endings) {
+    if (!record || record.method !== "approval.decide" || record.result !== "ok") return null;
+    const ending = endings.get(record.target);
+    if (!ending) return null;
+    if (ending.state === "approved") return { decision: "approve", ending };
+    if (ending.state === "denied") return { decision: "deny", ending };
+    return null;
+  }
+
   // The keys of the Pending view (design 0020 §10). `state` is
   // `{selected, noting}`: the selected row, and whether a note is being
   // written for a denial or a rejection. Answers the new state and what to
@@ -566,6 +621,10 @@
     treeOrder,
     TREE_DEPTH,
     pendingItems,
+    heldEndings,
+    troubledJobs,
+    recordPlace,
+    recordDecision,
     pendingKey,
     afterDecision,
     ruleTags,

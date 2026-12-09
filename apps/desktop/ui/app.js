@@ -47,6 +47,7 @@
     treeAll: false,
     logFilter: "all",
     logShown: LOG_FIRST,
+    logOpenedFor: null, // the workspace "View" opened the History for
     inboxAll: false,
     // M4: what waits for the user's decision (design 0020 §2, §3).
     decide: { selected: 0, noting: false, note: "", busy: false },
@@ -323,12 +324,24 @@
       }
     }
 
-    const troubled = logic.newestFirst(
-      list(snap.jobs).filter((job) => job.state === "failed" || job.state === "interrupted"),
-    );
-    for (const job of troubled) {
-      const created = new Date(job.created_at).getTime();
-      if (Number.isFinite(created) && now.getTime() - created > DAY_MS) continue;
+    // "View" opens the workspace while it is there; one that is gone (or
+    // never started, because the request was not carried out) is looked up
+    // in the History instead.
+    const stationNames = new Set(list(snap.stations).map((view) => view.list.name));
+    const viewAction = (env) =>
+      !env ? null : stationNames.has(env) ? { label: t("inbox.view"), station: env } : { label: t("inbox.view"), log: env };
+    for (const { job, expired, ending } of logic.troubledJobs(list(snap.jobs), list(snap.decided), now.getTime(), DAY_MS)) {
+      if (expired) {
+        push({
+          id: `job:${job.job}`,
+          level: "warn",
+          dismissable: true,
+          title: t("inbox.job.expired", { what: gateTitle(ending) }),
+          sub: t("inbox.job.expired.sub", { when: I.relative(ending.decided_at || job.created_at, now) }),
+          action: viewAction(job.env),
+        });
+        continue;
+      }
       push({
         id: `job:${job.job}`,
         level: "err",
@@ -337,7 +350,7 @@
           ? t(job.state === "failed" ? "inbox.job.failed" : "inbox.job.interrupted", { name: job.env })
           : t("inbox.job.noenv"),
         sub: `${jobName(job.kind)} · ${I.relative(job.created_at, now)}`,
-        action: job.env ? { label: t("inbox.view"), station: job.env } : null,
+        action: viewAction(job.env),
       });
     }
 
@@ -388,10 +401,25 @@
     }).trim();
   }
 
+  // A History row in words. A decision on a held request says which way it
+  // went and what it was about; the record itself keeps only a digest of
+  // the decision, so this comes from the ended request.
+  function logSentence(record, endings) {
+    const decided = logic.recordDecision(record, endings);
+    if (!decided) return sentence(record);
+    return t(decided.decision === "approve" ? "log.decide.approve" : "log.decide.deny", {
+      who: t(`who.${record.actor || "user"}`),
+      what: gateTitle(decided.ending),
+    }).trim();
+  }
+
   // The short label next to a record that did not end "ok"; null when it did.
   function outcomeLabel(record) {
     if (!record.result || record.result === "ok") return null;
     if (record.result === "SYSEMBLE_USER_IN_CONTROL") return t("log.refused.user");
+    // Not refused: the request became a job that waits for the user. Its
+    // ending is the decision row the user's answer writes.
+    if (record.result === "SYSEMBLE_APPROVAL_REQUIRED") return t("log.held");
     return t(REFUSED.has(record.result) ? "log.refused" : "log.failed");
   }
 
@@ -502,6 +530,7 @@
           onclick: () => {
             if (item.action.run) runStationAction(item.action.run.env, item.action.run.action);
             else if (item.action.station) openStation(item.action.station);
+            else if (item.action.log) openLog(item.action.log);
             else if (item.action.go) go(item.action.go);
           },
         }),
@@ -525,6 +554,15 @@
     return parts.join(" · ");
   }
 
+  // What a held request asks for, in one line: "删除工位 dev", "dev 想通网".
+  // `item` is an approval as `approval.list` gives it, or a Pending item.
+  function gateTitle(item) {
+    const asked = item.gate === "credential" ? logic.credentialAsked(item.summary) : null;
+    return asked
+      ? t("decide.gate.credential.named", { env: item.env || asked.env, name: asked.name })
+      : t(`decide.gate.${item.gate}`, { env: item.env || "" });
+  }
+
   function decisionRow(item, index) {
     const selected = index === ui.decide.selected;
     const busy = ui.decide.busy;
@@ -533,9 +571,7 @@
     let sub;
     if (item.kind === "approval") {
       const asked = item.gate === "credential" ? logic.credentialAsked(item.summary) : null;
-      title = asked
-        ? t("decide.gate.credential.named", { env: item.env || asked.env, name: asked.name })
-        : t(`decide.gate.${item.gate}`, { env: item.env || "" });
+      title = gateTitle(item);
       sub = asked
         ? [t(`cred.kind.${asked.kind}`), t("cred.hosts", { hosts: asked.hosts.join(t("list.sep")) }), waitedText(item)].join(" · ")
         : waitedText(item);
@@ -965,8 +1001,9 @@
       .filter((job) => !ACTIVE_JOB.has(job.state))
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
       .slice(0, 3);
+    const endings = logic.heldEndings(snap.decided);
     const history = list(snap.history)
-      .filter((record) => record.target === name)
+      .filter((record) => logic.recordPlace(record, endings) === name)
       .slice(-3)
       .reverse();
     const { buttons, cost } = stationActions(view);
@@ -1049,7 +1086,7 @@
           h(
             "div",
             { class: "line-row" },
-            h("span", { class: "text", text: sentence(record) }),
+            h("span", { class: "text", text: logSentence(record, endings) }),
             record.result !== "ok" ? h("span", { class: outcomeClass(record, "problem"), text: outcomeLabel(record) }) : null,
             h("span", { class: "when", text: I.relative(record.ts, now) }),
           ),
@@ -1060,10 +1097,7 @@
           class: "show-more",
           type: "button",
           text: t("station.history.all"),
-          onclick: () => {
-            ui.logFilter = name;
-            go("log");
-          },
+          onclick: () => openLog(name),
         }),
       );
       children.push(block);
@@ -1885,13 +1919,20 @@
   function renderLog(snap, now) {
     const root = $("view-log");
     const records = snap ? list(snap.history).slice().reverse() : [];
+    const endings = logic.heldEndings(snap ? snap.decided : []);
+    const place = (record) => logic.recordPlace(record, endings);
     const targets = [];
     for (const view of snap ? list(snap.stations) : []) targets.push(view.list.name);
     for (const record of records) {
-      if (record.target && String(record.method).startsWith("env.") && !targets.includes(record.target)) {
-        targets.push(record.target);
-      }
+      let where = "";
+      if (String(record.method).startsWith("env.")) where = record.target;
+      else if (record.method === "approval.decide") where = place(record);
+      if (where && !targets.includes(where)) targets.push(where);
     }
+    // A workspace the History was opened for keeps its chip even when none
+    // of the newest records name it (the list then says so), until another
+    // chip is picked.
+    if (ui.logOpenedFor && !targets.includes(ui.logOpenedFor)) targets.unshift(ui.logOpenedFor);
     if (ui.logFilter !== "all" && !targets.includes(ui.logFilter)) ui.logFilter = "all";
     const chip = (id, label) =>
       h("button", {
@@ -1902,10 +1943,11 @@
         onclick: () => {
           ui.logFilter = id;
           ui.logShown = LOG_FIRST;
+          if (id !== ui.logOpenedFor) ui.logOpenedFor = null;
           render(true);
         },
       });
-    const filtered = records.filter((record) => ui.logFilter === "all" || record.target === ui.logFilter);
+    const filtered = records.filter((record) => ui.logFilter === "all" || place(record) === ui.logFilter);
     const children = [viewHead(t("log.title")), chainLine()];
     if (targets.length > 0) {
       children.push(h("div", { class: "chips" }, chip("all", t("log.all")), ...targets.slice(0, 8).map((name) => chip(name, name))));
@@ -1923,7 +1965,7 @@
               "summary",
               null,
               h("span", { class: "when", text: I.relative(record.ts, now) }),
-              h("span", { class: "text", text: sentence(record) }),
+              h("span", { class: "text", text: logSentence(record, endings) }),
               failed ? h("span", { class: outcomeClass(record, "failed"), text: outcomeLabel(record) }) : null,
             ),
             facts([
@@ -2774,6 +2816,14 @@
   function openStation(name) {
     ui.selected = name;
     go("stations");
+  }
+
+  // The History, narrowed to one workspace.
+  function openLog(name) {
+    ui.logFilter = name;
+    ui.logShown = LOG_FIRST;
+    ui.logOpenedFor = name;
+    go("log");
   }
 
   function armStop(name) {
