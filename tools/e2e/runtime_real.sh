@@ -2,7 +2,8 @@
 # Real-VM end-to-end checks for the M1 runtime (K1-K14) and, after them, the
 # M2 segment (R100-R124, tools/e2e/lib/m2_segment.sh) and the M3 segment
 # (R200-R224, tools/e2e/lib/m3_segment.sh) and the M4 segment
-# (R300-R321, tools/e2e/lib/m4_segment.sh).
+# (R300-R322, tools/e2e/lib/m4_segment.sh) and the MH segment
+# (R400-R406, tools/e2e/lib/mh_segment.sh).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -33,6 +34,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/m3_segment.sh"
 # shellcheck source=tools/e2e/lib/m4_segment.sh
 . "$ROOT/tools/e2e/lib/m4_segment.sh"
+# shellcheck source=tools/e2e/lib/mh_segment.sh
+. "$ROOT/tools/e2e/lib/mh_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -109,15 +112,16 @@ check() { # id description function
     case "$1" in R3[0-9][0-9]) ;; *) return 0 ;; esac
   fi
   if [ "$ONLY_SET" -eq 1 ]; then
-    case ",$ONLY," in
-      *",$1,"*) ;;
-      *)
-        case "$1" in
-          R01|R02|R03|R04) ;; # setup always runs
-          *) return 0 ;;
-        esac
-        ;;
-    esac
+    if [[ ",$ONLY," == *",$1,"* ]]; then
+      :
+    elif [[ ",$ONLY," == *",MH,"* && "$1" =~ ^R4[0-9][0-9]$ ]]; then
+      :
+    else
+      case "$1" in
+        R01|R02|R03|R04) ;; # setup always runs
+        *) return 0 ;;
+      esac
+    fi
   fi
   shift 2
   "$@"
@@ -2728,6 +2732,7 @@ check R65 "image digest guard" r65
 if [ "$NO_M2" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m2_segment_run; fi
 if [ "$NO_M3" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m3_segment_run; fi
 if [ "$NO_M4" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ]; then m4_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mh_segment_run; fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ -n "$FAILED_IDS" ] && printf 'FAILED:%s\n' "$FAILED_IDS"
