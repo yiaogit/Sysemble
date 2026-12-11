@@ -278,7 +278,7 @@ impl Client {
             .unwrap();
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
         let request = json!({
-            "v":2,"id":format!("r{id}"),"method":method,"params":params,
+            "v": 3,"id":format!("r{id}"),"method":method,"params":params,
             "client":{"cli":"test","session":session,"agent":"test","cwd":"/tmp","actor":actor}
         });
         stream

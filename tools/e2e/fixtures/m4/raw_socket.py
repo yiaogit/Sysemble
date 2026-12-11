@@ -14,7 +14,7 @@ if len(sys.argv) != 6:
     raise SystemExit(2)
 path, method, params_text, session, actor = sys.argv[1:6]
 request = {
-    "v": 2,
+    "v": 3,
     "id": "raw-e2e",
     "method": method,
     "params": json.loads(params_text),

@@ -57,29 +57,37 @@ pub fn start(
                 .to_string(),
         ));
     }
-    if let Some(from) = &params.from {
-        if supervisor.checkpoint_disk_path(&env, from).is_none() {
+    for id in [&params.from, &params.to].into_iter().flatten() {
+        if supervisor.checkpoint_disk_path(&env, id).is_none() {
             return Err(ApiError::new(
                 ErrorCode::SysembleNotFound,
-                format!("checkpoint `{from}` does not exist in workspace `{env}`"),
+                format!("checkpoint `{id}` does not exist in workspace `{env}`"),
             ));
         }
     }
     let supervisor = Arc::clone(supervisor);
     let job_supervisor = Arc::clone(&supervisor);
     let from = params.from.clone();
+    let to = params.to.clone();
     let full = params.full;
     let job_env = env.clone();
     let job = supervisor
         .jobs
         .spawn_host("env.diff", Some(env.clone()), session, move |job| {
             let job = Arc::new(job);
-            run(&job_supervisor, &job_env, from.as_deref(), full, &job)
+            run(
+                &job_supervisor,
+                &job_env,
+                from.as_deref(),
+                to.as_deref(),
+                full,
+                &job,
+            )
         })?;
     Ok(EnvDiffResult {
         job,
         from: params.from.clone(),
-        to: None,
+        to: params.to.clone(),
     })
 }
 
@@ -98,6 +106,7 @@ fn run(
     supervisor: &Arc<crate::supervisor::Supervisor>,
     env: &str,
     from: Option<&str>,
+    to: Option<&str>,
     full: bool,
     job: &Arc<HostJobContext>,
 ) -> Result<Value, ApiError> {
@@ -112,37 +121,50 @@ fn run(
     let overall = RunnerConfig::default().overall_timeout;
     check_cancelled(job)?;
 
-    // 2. Temporary snapshot of the current workspace disk, outside the
-    //    checkpoint tree. A running guest is frozen for the clone; a stopped
+    // 2. The later side. With `to` it is a published checkpoint and nothing
+    //    of the workspace as it is now is looked at. Without it, a temporary
+    //    snapshot of the current workspace disk, outside the checkpoint
+    //    tree: a running guest is frozen for the clone; a stopped
     //    workspace's disk is already clean.
-    job.progress("temporary checkpoint")?;
-    let snapshot_started = Instant::now();
-    let mut snapshot = TemporarySnapshot::new(supervisor, &job.job)?;
-    // Same reservation as `env.checkpoint`/`env.restore`/`env.reset`: a
-    // concurrent checkpoint may wait for us (and we wait up to 3 s for it),
-    // but two FIFREEZE calls must never overlap. The lock covers only the
-    // freeze/clone/thaw, not the validation machine or the comparison.
-    let reservation = supervisor.reserve_workspace(env, Duration::from_secs(3))?;
-    snapshot.create(supervisor, env, &record)?;
-    drop(reservation);
-    let temporary_checkpoint_ms = snapshot_started.elapsed().as_millis() as u64;
+    let mut snapshot = None;
+    let mut temporary_checkpoint_ms = 0;
+    let later = match to {
+        Some(id) => supervisor.checkpoint_disk_path(env, id).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::SysembleNotFound,
+                format!("checkpoint `{id}` does not exist in workspace `{env}`"),
+            )
+        })?,
+        None => {
+            job.progress("temporary checkpoint")?;
+            let snapshot_started = Instant::now();
+            let temporary = TemporarySnapshot::new(supervisor, &job.job)?;
+            // Same reservation as `env.checkpoint`/`env.restore`/`env.reset`:
+            // a concurrent checkpoint may wait for us (and we wait up to 3 s
+            // for it), but two FIFREEZE calls must never overlap. The lock
+            // covers only the freeze/clone/thaw, not the validation machine
+            // or the comparison.
+            let reservation = supervisor.reserve_workspace(env, Duration::from_secs(3))?;
+            temporary.create(supervisor, env, &record)?;
+            drop(reservation);
+            temporary_checkpoint_ms = snapshot_started.elapsed().as_millis() as u64;
+            let disk = temporary.disk.clone();
+            snapshot = Some(temporary);
+            disk
+        }
+    };
     check_cancelled(job)?;
     check_overall(total_started, overall)?;
 
     // 3–4. Validation machine with the two disks read-only; the comparison.
-    let compared = compare_disks(
-        supervisor,
-        &baseline.disk,
-        &snapshot.disk,
-        full,
-        job,
-        total_started,
-    )?;
+    let compared = compare_disks(supervisor, &baseline.disk, &later, full, job, total_started)?;
     let mut payload = compared.payload;
 
     // 5. Remove the snapshot (the machine is gone already).
     let remove_started = Instant::now();
-    snapshot.remove();
+    if let Some(mut temporary) = snapshot.take() {
+        temporary.remove();
+    }
     let destroy_ms = compared.destroy_ms + remove_started.elapsed().as_millis() as u64;
     check_cancelled(job)?;
     let runner_start_ms = compared.runner_start_ms;

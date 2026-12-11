@@ -273,6 +273,7 @@ fn handle_env_checkpoint(context: &mut RequestContext<'_>) -> Result<Value, ApiE
     let checkpoint = crate::supervisor::CheckpointContext {
         kind: None,
         oplog_seq: Some(context.runtime.oplog().last_seq()),
+        over_commands: false,
     };
     encode(supervisor(context)?.checkpoint_with(&params, &context.client.session, checkpoint)?)
 }
@@ -580,7 +581,7 @@ fn handle_env_takeover(context: &mut RequestContext<'_>) -> Result<Value, ApiErr
 }
 
 fn handle_env_handback(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
-    let params: EnvTakeoverParams = context.parse_params()?;
+    let params: sysemble_api::EnvHandbackParams = context.parse_params()?;
     encode(supervisor(context)?.handback(&params, &context.client.session)?)
 }
 

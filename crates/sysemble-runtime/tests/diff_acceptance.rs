@@ -607,3 +607,55 @@ fn read_all(dir: &Path) -> String {
     }
     text
 }
+
+#[test]
+fn diff_to_a_checkpoint_compares_two_checkpoints_and_does_not_look_at_the_workspace() {
+    let fixture = Fixture::new("diff-to");
+    let (runtime, _supervisor, executor) = start(&fixture, &val_support::sample_diff_json());
+    let client = Client::new(runtime.socket_path());
+    up(&client, &fixture);
+    write_disk(&fixture, b"version-one");
+    let older = checkpoint(&client);
+    write_disk(&fixture, b"version-two");
+    let newer = checkpoint(&client);
+    // The workspace has moved on since; that is not part of the comparison.
+    write_disk(&fixture, b"version-three");
+    let freezes_before = *executor.freeze_calls.lock().unwrap();
+
+    let started = client.call(
+        "env.diff",
+        json!({"env": "dev", "from": older, "to": newer}),
+    );
+    assert_eq!(started["result"]["from"], older, "{started}");
+    assert_eq!(started["result"]["to"], newer, "{started}");
+    let job = started["result"]["job"].as_str().unwrap().to_string();
+    let waited = client.wait_job(&job, 30);
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    let payload = &waited["result"]["result"];
+    assert_eq!(payload["baseline"]["checkpoint"], older);
+    assert_eq!(payload["timings_ms"]["temporary_checkpoint"], 0);
+
+    let helper_args = executor.guest_args.lock().unwrap().clone();
+    let disks = val_support::extra_disks_from_helper_args(&helper_args);
+    let checkpoints = fixture.home.path().join("workspaces/dev/checkpoints");
+    assert_eq!(
+        disks,
+        vec![
+            format!("{}:ro", checkpoints.join(&older).join("disk.img").display()),
+            format!("{}:ro", checkpoints.join(&newer).join("disk.img").display()),
+        ],
+        "{helper_args}"
+    );
+    // No temporary snapshot: the guest was not frozen for this.
+    assert_eq!(*executor.freeze_calls.lock().unwrap(), freezes_before);
+    assert!(runner_entries(&fixture)
+        .iter()
+        .all(|entry| !entry.starts_with(".diff-")));
+
+    // A later side that does not exist is refused before any job starts.
+    let missing = client.call(
+        "env.diff",
+        json!({"env": "dev", "from": older, "to": "c99"}),
+    );
+    assert_eq!(missing["error"]["code"], "SYSEMBLE_NOT_FOUND", "{missing}");
+}

@@ -8,6 +8,7 @@ mod budget;
 mod checkpoint;
 mod checks;
 mod credentials;
+mod handover;
 mod helper;
 mod verdicts;
 
@@ -46,13 +47,13 @@ use sysemble_api::{
     Actor, ApiError, BaseImageRef, Channels, CheckpointInfo, CheckpointKind, CredentialsMode,
     EnvCheckpointParams, EnvCheckpointResult, EnvCheckpointsParams, EnvCheckpointsResult,
     EnvDownParams, EnvDownResult, EnvExecParams, EnvExecResult, EnvFinishParams, EnvFinishResult,
-    EnvInspectParams, EnvInspectResult, EnvListItem, EnvListResult, EnvResetParams, EnvResetResult,
-    EnvRestoreParams, EnvRestoreResult, EnvRmParams, EnvRmResult, EnvRunParams, EnvRunResult,
-    EnvState, EnvStatusParams, EnvStatusResult, EnvTakeoverParams, EnvTakeoverResult,
-    EnvTreeParams, EnvTreeResult, EnvUpParams, EnvUpResult, ErrorCode, FinishAction, FinishOutcome,
-    HelperStatus, NetworkMode, NodeRef, Owner, RepoMode, RepoPoint, RepoStatus,
-    ReviewRequestParams, ReviewRequestResult, ReviewState, RunStep, SshAccess, SummaryResult,
-    RESTORE_REPO_NOTE,
+    EnvHandbackParams, EnvHandbackResult, EnvInspectParams, EnvInspectResult, EnvListItem,
+    EnvListResult, EnvResetParams, EnvResetResult, EnvRestoreParams, EnvRestoreResult, EnvRmParams,
+    EnvRmResult, EnvRunParams, EnvRunResult, EnvState, EnvStatusParams, EnvStatusResult,
+    EnvTakeoverParams, EnvTakeoverResult, EnvTreeParams, EnvTreeResult, EnvUpParams, EnvUpResult,
+    ErrorCode, FinishAction, FinishOutcome, HelperStatus, NetworkMode, NodeRef, Owner, RepoMode,
+    RepoPoint, RepoStatus, ReviewRequestParams, ReviewRequestResult, ReviewState, RunStep,
+    SshAccess, SummaryResult, RESTORE_REPO_NOTE,
 };
 use sysemble_env::{is_image_path, load_image_dir, ImageSource, ResolvedImage};
 
@@ -256,6 +257,31 @@ struct UpSpec {
     source_hold: Option<Reservation>,
 }
 
+/// A path as it can be pasted into a shell: as it is when it has nothing a
+/// shell would split or expand, in single quotes otherwise (the app's home
+/// is under a directory with a space in its name).
+fn paste_safe(path: &str) -> String {
+    let plain = !path.is_empty()
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c));
+    if plain {
+        path.to_string()
+    } else {
+        crate::exec::wrapper::shell_quote(path)
+    }
+}
+
+/// Whether the user is the one in control: after a takeover, and also when
+/// the agent handed the workspace over.
+fn user_controls(owner: Owner) -> bool {
+    matches!(owner, Owner::User | Owner::AgentToUser)
+}
+
+/// The labels of the two checkpoints of a handover (design 0021).
+pub const HANDOVER_BEFORE: &str = "before takeover";
+pub const HANDOVER_AFTER: &str = "at handback";
+
 /// What `env.checkpoint` cannot know from its parameters.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CheckpointContext {
@@ -265,6 +291,11 @@ pub struct CheckpointContext {
     /// The number of the last record in the operation log, when the caller
     /// can ask the log.
     pub oplog_seq: Option<u64>,
+    /// Take the checkpoint even while commands are running in the
+    /// workspace (they are frozen with everything else for the moment of
+    /// the clone and go on afterwards). Only another disk or lifecycle
+    /// operation is in the way. For the checkpoints of a handover.
+    pub over_commands: bool,
 }
 
 /// The script that asks, inside a workspace, whether the repository has
@@ -325,6 +356,10 @@ pub struct Supervisor {
     shutdown_lock: std::sync::Mutex<()>,
     /// Serialises ownership transitions with command admission checks.
     ownership_lock: std::sync::Mutex<()>,
+    /// One lock per workspace, held for the whole of a takeover or a
+    /// handback, so that two of them for the same workspace run one after
+    /// the other and the second sees what the first did.
+    handover_locks: std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::Mutex<()>>>>,
     /// Workspace names whose env.up job has been returned but whose record
     /// may not be written yet.
     pending_ups: std::sync::Mutex<BTreeMap<String, String>>,
@@ -453,6 +488,7 @@ impl Supervisor {
             awake: Arc::clone(&config.sleep),
             shutdown_lock: std::sync::Mutex::new(()),
             ownership_lock: std::sync::Mutex::new(()),
+            handover_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
@@ -831,6 +867,9 @@ impl Supervisor {
                 shutdown_ms: state.shutdown_ms,
             },
             warnings: record.warnings.clone(),
+            handover: handover::Handovers::new(&paths.dir)
+                .last()
+                .map(|last| last.info(&record.name)),
         }
     }
 
@@ -874,6 +913,35 @@ impl Supervisor {
         self.reserve_workspace_kind(env, wait, "workspace operation")
     }
 
+    /// Like [`Self::reserve_workspace_kind`], but commands running in the
+    /// workspace are not in the way (see [`CheckpointContext::over_commands`]).
+    fn reserve_over_commands(
+        &self,
+        env: &str,
+        wait: Duration,
+        kind: &str,
+    ) -> Result<Reservation, ApiError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            let attempt = {
+                let _guard = self
+                    .ownership_lock
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                self.locks.try_reserve_over_shared(env, kind)
+            };
+            match attempt {
+                Ok(reservation) => return Ok(reservation),
+                Err(error)
+                    if error.code == ErrorCode::SysembleBusy && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => return Err(self.annotate_busy(env, error)),
+            }
+        }
+    }
+
     pub fn reserve_workspace_kind(
         &self,
         env: &str,
@@ -909,28 +977,197 @@ impl Supervisor {
         Some(self.paths(name).read_ownership().owner())
     }
 
+    /// The user takes a workspace over (design 0021 §2.1). Control changes
+    /// first: from then on the agent's new changes are refused. Then the
+    /// tool keeps the disk as it is at that moment. A checkpoint that cannot
+    /// be made does not stop a takeover.
     pub fn takeover(
         &self,
         params: &EnvTakeoverParams,
         session: &str,
     ) -> Result<EnvTakeoverResult, ApiError> {
-        self.set_owner(&params.env, Owner::User, session)
+        let name = params.env.as_str();
+        let handover_lock = self.handover_lock(name);
+        let _handover = handover_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let (owner, previous) = self.set_owner(name, Owner::User, session)?;
+        // Already the user's, also when the agent had handed it over: the
+        // moment to keep has passed, and nothing more is done.
+        if user_controls(previous) {
+            return Ok(EnvTakeoverResult {
+                env: name.to_string(),
+                owner,
+                checkpoint: None,
+                warnings: Vec::new(),
+            });
+        }
+        let mut warnings = Vec::new();
+        let checkpoint = match self.handover_checkpoint(name, session, HANDOVER_BEFORE) {
+            Ok(id) => Some(id),
+            Err(error) => {
+                warnings.push(format!(
+                    "the state before the takeover was not kept ({}): {}",
+                    error.code.as_str(),
+                    error.message
+                ));
+                None
+            }
+        };
+        let handovers = handover::Handovers::new(&self.paths(name).dir);
+        if let Err(error) = handovers.begin(&now_timestamp(), checkpoint.clone()) {
+            warnings.push(format!("the handover was not written down: {error}"));
+        }
+        Ok(EnvTakeoverResult {
+            env: name.to_string(),
+            owner,
+            checkpoint,
+            warnings,
+        })
     }
 
+    /// The user hands a workspace back (design 0021 §2.2). The disk is kept
+    /// as the user leaves it; with `discard` it is then put back to what it
+    /// was before the takeover, and what the user did stays in the
+    /// checkpoint just made. Control changes last.
     pub fn handback(
         &self,
-        params: &EnvTakeoverParams,
+        params: &EnvHandbackParams,
         session: &str,
-    ) -> Result<EnvTakeoverResult, ApiError> {
-        self.set_owner(&params.env, Owner::Agent, session)
+    ) -> Result<EnvHandbackResult, ApiError> {
+        let name = params.env.as_str();
+        self.resolve_for_operation(Some(name), session)?;
+        // A workspace in the middle of a disk or lifecycle operation is busy
+        // for a handback too, whoever controls it (as it always was).
+        if let Some(kind) = self.locks.exclusive_kind(name) {
+            let error = ApiError::new(
+                ErrorCode::SysembleBusy,
+                format!("workspace `{name}` is busy with {kind}"),
+            )
+            .with_next("wait for the current operation to finish, then retry");
+            return Err(self.annotate_busy(name, error));
+        }
+        let handover_lock = self.handover_lock(name);
+        let _handover = handover_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let paths = self.paths(name);
+        let current = paths.read_ownership().owner();
+        if !user_controls(current) {
+            return Ok(EnvHandbackResult {
+                env: name.to_string(),
+                owner: current,
+                checkpoint: None,
+                discarded: false,
+                warnings: Vec::new(),
+            });
+        }
+        let handovers = handover::Handovers::new(&paths.dir);
+        let before = handovers.open().and_then(|record| record.before);
+        if params.discard {
+            let there = before
+                .as_deref()
+                .is_some_and(|id| self.checkpoint_disk_path(name, id).is_some());
+            if !there {
+                return Err(ApiError::new(
+                    ErrorCode::SysembleNotFound,
+                    format!(
+                        "workspace `{name}` has no checkpoint of the state before the takeover; \
+                         nothing was changed and you are still in control"
+                    ),
+                )
+                .with_next("hand it back without discarding, or restore a checkpoint yourself"));
+            }
+        }
+        let mut warnings = Vec::new();
+        let after = match self.handover_checkpoint(name, session, HANDOVER_AFTER) {
+            Ok(id) => Some(id),
+            // What the user did would be gone for good: not without a copy.
+            Err(error) if params.discard => {
+                return Err(ApiError::new(
+                    error.code,
+                    format!(
+                        "your changes could not be kept first, so nothing was discarded and you \
+                         are still in control: {}",
+                        error.message
+                    ),
+                ));
+            }
+            Err(error) => {
+                warnings.push(format!(
+                    "the state at the handback was not kept ({}): {}",
+                    error.code.as_str(),
+                    error.message
+                ));
+                None
+            }
+        };
+        if let (true, Some(before)) = (params.discard, before.as_deref()) {
+            self.restore(
+                &EnvRestoreParams {
+                    env: Some(name.to_string()),
+                    checkpoint: before.to_string(),
+                },
+                session,
+            )
+            .map_err(|error| {
+                ApiError::new(
+                    error.code,
+                    format!(
+                        "the workspace could not be put back to {before}; you are still in \
+                         control and your changes are in {}: {}",
+                        after.as_deref().unwrap_or("the workspace"),
+                        error.message
+                    ),
+                )
+            })?;
+        }
+        let (owner, _) = self.set_owner(name, Owner::Agent, session)?;
+        if let Err(error) = handovers.end(&now_timestamp(), after.clone(), params.discard) {
+            warnings.push(format!("the handover was not written down: {error}"));
+        }
+        Ok(EnvHandbackResult {
+            env: name.to_string(),
+            owner,
+            checkpoint: after,
+            discarded: params.discard,
+            warnings,
+        })
     }
 
+    fn handover_lock(&self, name: &str) -> Arc<std::sync::Mutex<()>> {
+        let mut locks = self
+            .handover_locks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        Arc::clone(locks.entry(name.to_string()).or_default())
+    }
+
+    /// A checkpoint the tool takes for a handover: commands still running in
+    /// the workspace are not waited for.
+    fn handover_checkpoint(
+        &self,
+        name: &str,
+        session: &str,
+        label: &str,
+    ) -> Result<String, ApiError> {
+        let params = EnvCheckpointParams {
+            env: Some(name.to_string()),
+            label: Some(label.to_string()),
+            stage: None,
+        };
+        let context = CheckpointContext {
+            kind: Some(CheckpointKind::Handover),
+            oplog_seq: self.oplog().ok().map(|oplog| oplog.last_seq()),
+            over_commands: true,
+        };
+        Ok(self.checkpoint_with(&params, session, context)?.checkpoint)
+    }
+
+    /// Write who controls a workspace; gives the owner now and the one
+    /// before.
     fn set_owner(
         &self,
         name: &str,
         owner: Owner,
         session: &str,
-    ) -> Result<EnvTakeoverResult, ApiError> {
+    ) -> Result<(Owner, Owner), ApiError> {
         self.resolve_for_operation(Some(name), session)?;
         let _ownership_guard = self
             .ownership_lock
@@ -946,14 +1183,14 @@ impl Supervisor {
         }
         let paths = self.paths(name);
         let mut ownership = paths.read_ownership();
-        ownership.set(owner, session);
-        paths
-            .write_ownership(&ownership)
-            .map_err(|error| ApiError::internal(format!("cannot write ownership.json: {error}")))?;
-        Ok(EnvTakeoverResult {
-            env: name.to_string(),
-            owner: ownership.owner(),
-        })
+        let previous = ownership.owner();
+        if previous != owner {
+            ownership.set(owner, session);
+            paths.write_ownership(&ownership).map_err(|error| {
+                ApiError::internal(format!("cannot write ownership.json: {error}"))
+            })?;
+        }
+        Ok((ownership.owner(), previous))
     }
 
     pub fn down(&self, params: &EnvDownParams, session: &str) -> Result<EnvDownResult, ApiError> {
@@ -1570,6 +1807,7 @@ impl Supervisor {
         let context = CheckpointContext {
             kind: Some(CheckpointKind::Auto),
             oplog_seq: self.oplog().ok().map(|oplog| oplog.last_seq()),
+            over_commands: false,
         };
         Ok(self.checkpoint_with(&params, "runner", context)?.checkpoint)
     }
@@ -2424,7 +2662,7 @@ impl Supervisor {
         record.ssh.known_hosts = paths.ssh().join("known_hosts").display().to_string();
         record.ssh.command = format!(
             "ssh -i {} -p {} {}@{}",
-            key.private.display(),
+            paste_safe(&key.private.display().to_string()),
             spec.ssh_port,
             spec.ssh_user,
             address
@@ -2972,8 +3210,11 @@ impl Supervisor {
             None
         };
         let name = self.resolve_for_operation(params.env.as_deref(), session)?;
-        let _reservation =
-            self.reserve_workspace_kind(&name, Duration::from_secs(3), "env.checkpoint")?;
+        let _reservation = if context.over_commands {
+            self.reserve_over_commands(&name, Duration::from_secs(3), "env.checkpoint")?
+        } else {
+            self.reserve_workspace_kind(&name, Duration::from_secs(3), "env.checkpoint")?
+        };
         let mut record = self.records().get(&name).cloned().ok_or_else(|| {
             ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
         })?;
@@ -3874,4 +4115,24 @@ fn resolve_image_with_config(
             ),
         )
         .with_next("install the image under $SYSEMBLE_HOME/images/<name>-<version>/ or set SYSEMBLE_VM_IMAGE_DIR"))
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::paste_safe;
+
+    #[test]
+    fn a_path_is_quoted_only_when_a_shell_would_take_it_apart() {
+        assert_eq!(
+            paste_safe("/tmp/home/workspaces/dev/ssh/id_ed25519"),
+            "/tmp/home/workspaces/dev/ssh/id_ed25519"
+        );
+        assert_eq!(
+            paste_safe("/Users/a/Library/Application Support/Sysemble/ssh/id"),
+            "'/Users/a/Library/Application Support/Sysemble/ssh/id'"
+        );
+        assert_eq!(paste_safe("/tmp/it's"), "'/tmp/it'\\''s'");
+        assert_eq!(paste_safe("/tmp/$HOME"), "'/tmp/$HOME'");
+        assert_eq!(paste_safe(""), "''");
+    }
 }

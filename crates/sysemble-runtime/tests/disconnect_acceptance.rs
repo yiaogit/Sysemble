@@ -37,7 +37,7 @@ fn client_disconnect_stops_a_silent_exec() {
     assert_eq!(up["result"]["state"], "succeeded", "{up}");
     let pid_file = fixture.home.path().join("silent.pid");
     let request = json!({
-        "v":2,"id":"d1","method":"env.exec",
+        "v": 3,"id":"d1","method":"env.exec",
         "params":{"env":"dev","argv":["sh","-c",format!("echo $$ > {}; sleep 60", pid_file.display())]},
         "client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}
     });
@@ -72,7 +72,7 @@ fn client_disconnect_stops_a_silent_run() {
     let pid_file = fixture.home.path().join("silent-run.pid");
     let script = format!("#@step wait\necho $$ > {}\nsleep 60\n", pid_file.display());
     let request = json!({
-        "v":2,"id":"d2","method":"env.run",
+        "v": 3,"id":"d2","method":"env.run",
         "params":{"env":"dev","script":script},
         "client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}
     });
@@ -105,7 +105,7 @@ fn client_write_half_close_is_treated_as_disconnect() {
     client.up("dev", &fixture.repo, json!({}));
     let pid_file = fixture.home.path().join("half.pid");
     let request = json!({
-        "v":2,"id":"h1","method":"env.exec",
+        "v": 3,"id":"h1","method":"env.exec",
         "params":{"env":"dev","argv":["sh","-c",format!("echo $$ > {}; sleep 60", pid_file.display())]},
         "client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}
     });

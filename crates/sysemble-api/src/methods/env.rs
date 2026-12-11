@@ -194,6 +194,10 @@ pub struct EnvStatusResult {
     pub ssh: SshAccess,
     pub helper: HelperStatus,
     pub warnings: Vec<String>,
+    /// 最近一次用户接管（与交还）；这台工位没有被接管过时为 `null`。冻结点
+    /// 不含仓库目录：仓库动没动，看两个冻结点各自记下的提交号。
+    #[serde(default)]
+    pub handover: Option<HandoverInfo>,
 }
 
 // ---------------------------------------------------------------------------
@@ -580,6 +584,13 @@ pub struct EnvDiffParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = "^c[0-9]+$"))]
     pub from: Option<String>,
+    /// 较晚的一侧（命令行 `--to`）：一个已有的检查点。省略时比的是工位现在
+    /// 的磁盘（先做一个临时检查点）；给了就只比较两个检查点，工位此刻是
+    /// 什么样、在不在运行都不影响结果。只给它、不给 `from` 时，基准照省略
+    /// `from` 的规则取（头，没有检查点时是基础镜像）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = "^c[0-9]+$"))]
+    pub to: Option<String>,
     /// `--full`：全量计算摘要。
     #[serde(default)]
     pub full: bool,
@@ -598,8 +609,9 @@ pub struct EnvDiffResult {
     pub job: String,
     /// 较早的检查点（命令行 `--from`）；基准是头或基础镜像时为 `null`。
     pub from: Option<String>,
-    /// 较晚的一侧。运行时为这次差异做的临时快照不占检查点编号，因此这里
-    /// 是 `null`；差异结果里的 `baseline` 说明实际比较的基准。
+    /// 较晚的一侧：`--to` 给出的检查点。没给时比的是工位现在的磁盘，运行时
+    /// 为它做的临时快照不占检查点编号，因此这里是 `null`；差异结果里的
+    /// `baseline` 说明实际比较的基准。
     pub to: Option<String>,
 }
 
@@ -763,18 +775,74 @@ impl MethodParams for EnvTakeoverParams {
     }
 }
 
-/// Result of `env.takeover` / `env.handback`.
+/// Result of `env.takeover` (design 0021 §2.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvTakeoverResult {
     pub env: String,
     pub owner: Owner,
+    /// 接管前的冻结点：工具在把控制权交给用户之后打的检查点。没打成时为
+    /// `null`，原因在 `warnings`；已经是用户在控制时再接管也为 `null`。
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
-/// Parameters of `env.handback`; same shape as `env.takeover`.
-pub type EnvHandbackParams = EnvTakeoverParams;
-/// Result of `env.handback`; same shape as `env.takeover`.
-pub type EnvHandbackResult = EnvTakeoverResult;
+/// Parameters of `env.handback`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnvHandbackParams {
+    /// 工位名。
+    #[schemars(regex(pattern = "^[a-z][a-z0-9-]{0,31}$"))]
+    pub env: String,
+    /// 撤回：把工位的磁盘恢复到接管前的冻结点再交还（工位会重启；仓库
+    /// 目录不回退）。用户在控制期间的改动留在交还时的冻结点里。
+    #[serde(default)]
+    pub discard: bool,
+}
+
+impl MethodParams for EnvHandbackParams {
+    fn example() -> Value {
+        json!({"env": "dev"})
+    }
+}
+
+/// Result of `env.handback` (design 0021 §2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnvHandbackResult {
+    pub env: String,
+    pub owner: Owner,
+    /// 交还时的冻结点；没打成、或者本来就不是用户在控制时为 `null`。
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    /// 是否撤回了用户的改动。
+    #[serde(default)]
+    pub discarded: bool,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+/// One time the user took a workspace over and (later) handed it back
+/// (design 0021 §2.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HandoverInfo {
+    /// 用户接管的时间，UTC，毫秒精度。
+    pub taken_at: String,
+    /// 交还的时间；还没交还时为 `null`。
+    pub returned_at: Option<String>,
+    /// 接管前的冻结点；没打成时为 `null`。
+    pub before: Option<String>,
+    /// 交还时的冻结点；还没交还、或没打成时为 `null`。
+    pub after: Option<String>,
+    /// 交还时是否把磁盘恢复到了接管前（用户的改动不在工位上，在 `after` 里）。
+    pub discarded: bool,
+    /// 想知道用户改了什么时该执行的命令；撤回了、还没交还、或没有接管前
+    /// 的冻结点时为 `null`。
+    pub next: Option<String>,
+}
 
 /// Checkpoint metadata (contract K8 `meta.json`, plus the parent link).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

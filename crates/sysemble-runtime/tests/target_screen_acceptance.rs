@@ -534,7 +534,7 @@ fn a_caller_that_disconnects_ends_its_wait_and_its_typing() {
     let (bench, _client) = Bench::new("ts-gone");
     let request = |id: &str, method: &str, params: Value| {
         json!({
-            "v": 2, "id": id, "method": method, "params": params,
+            "v": 3, "id": id, "method": method, "params": params,
             "client": {"cli": "t", "session": "s-test", "agent": "t", "cwd": "/tmp", "actor": "user"}
         })
     };

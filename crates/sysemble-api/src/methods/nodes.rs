@@ -37,6 +37,9 @@ pub enum CheckpointKind {
     Manual,
     /// Taken by the tool itself before a verdict (`verify.run`).
     Auto,
+    /// Taken by the tool itself when the user takes a workspace over and
+    /// when they hand it back (design 0021).
+    Handover,
 }
 
 impl CheckpointKind {
@@ -45,6 +48,7 @@ impl CheckpointKind {
             CheckpointKind::Milestone => "milestone",
             CheckpointKind::Manual => "manual",
             CheckpointKind::Auto => "auto",
+            CheckpointKind::Handover => "handover",
         }
     }
 
@@ -347,6 +351,7 @@ mod tests {
             CheckpointKind::Milestone,
             CheckpointKind::Manual,
             CheckpointKind::Auto,
+            CheckpointKind::Handover,
         ] {
             let text = serde_json::to_value(kind).unwrap();
             assert_eq!(text, json!(kind.as_str()));

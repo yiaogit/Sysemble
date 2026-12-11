@@ -2224,6 +2224,13 @@
                   "auto"
                 ],
                 "type": "string"
+              },
+              {
+                "description": "Taken by the tool itself when the user takes a workspace over and when they hand it back (design 0021).",
+                "enum": [
+                  "handover"
+                ],
+                "type": "string"
               }
             ]
           },
@@ -2375,6 +2382,13 @@
                         "auto"
                       ],
                       "type": "string"
+                    },
+                    {
+                      "description": "Taken by the tool itself when the user takes a workspace over and when they hand it back (design 0021).",
+                      "enum": [
+                        "handover"
+                      ],
+                      "type": "string"
                     }
                   ]
                 },
@@ -2466,6 +2480,19 @@
         },
         {
           "choices": [],
+          "default": null,
+          "field": "to",
+          "help": "较晚的一侧：一个已有的检查点；省略时比的是工位现在的磁盘",
+          "key_value": false,
+          "kind": "string",
+          "option": "--to",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "编号"
+        },
+        {
+          "choices": [],
           "default": "false",
           "field": "full",
           "help": "全量计算文件摘要",
@@ -2478,7 +2505,7 @@
           "value_name": null
         }
       ],
-      "description": "在封闭检验机里比较文件、软件包、服务和账户；不带宽时先做临时检查点。耗时操作，返回任务号，差异内容在任务结果里。",
+      "description": "在封闭检验机里比较文件、软件包、服务和账户；不带宽时先做临时检查点。给了 `--to` 就只比较两个已有的检查点，不看工位现在的磁盘。耗时操作，返回任务号，差异内容在任务结果里。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -2517,6 +2544,14 @@
             "default": false,
             "description": "`--full`：全量计算摘要。",
             "type": "boolean"
+          },
+          "to": {
+            "description": "较晚的一侧（命令行 `--to`）：一个已有的检查点。省略时比的是工位现在 的磁盘（先做一个临时检查点）；给了就只比较两个检查点，工位此刻是 什么样、在不在运行都不影响结果。只给它、不给 `from` 时，基准照省略 `from` 的规则取（头，没有检查点时是基础镜像）。",
+            "pattern": "^c[0-9]+$",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -2538,7 +2573,7 @@
             "type": "string"
           },
           "to": {
-            "description": "较晚的一侧。运行时为这次差异做的临时快照不占检查点编号，因此这里 是 `null`；差异结果里的 `baseline` 说明实际比较的基准。",
+            "description": "较晚的一侧：`--to` 给出的检查点。没给时比的是工位现在的磁盘，运行时 为它做的临时快照不占检查点编号，因此这里是 `null`；差异结果里的 `baseline` 说明实际比较的基准。",
             "type": [
               "string",
               "null"
@@ -2904,7 +2939,7 @@
     "env.handback": {
       "cli": null,
       "cli_args": [],
-      "description": "只能由 `actor: user` 调用（App 界面）。交还后控制权回到 agent。",
+      "description": "只能由 `actor: user` 调用（App 界面）。交还前工具自己再打一个检查点（种类 `handover`），然后控制权回到 agent；这一次接管与交还记在 `env.status` 的 `handover` 里。`discard` 为真时先把磁盘恢复到接管前的冻结点（工位会重启，仓库目录不回退；用户的改动留在交还时的冻结点里）；没有接管前的冻结点时返回 SYSEMBLE_NOT_FOUND，控制权不变。不是用户在控制时什么也不做。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -2916,8 +2951,13 @@
       "long_running": false,
       "params": {
         "additionalProperties": false,
-        "description": "Parameters of `env.takeover`.",
+        "description": "Parameters of `env.handback`.",
         "properties": {
+          "discard": {
+            "default": false,
+            "description": "撤回：把工位的磁盘恢复到接管前的冻结点再交还（工位会重启；仓库 目录不回退）。用户在控制期间的改动留在交还时的冻结点里。",
+            "type": "boolean"
+          },
           "env": {
             "description": "工位名。",
             "pattern": "^[a-z][a-z0-9-]{0,31}$",
@@ -2933,8 +2973,21 @@
       "requires_user": true,
       "result": {
         "additionalProperties": false,
-        "description": "Result of `env.takeover` / `env.handback`.",
+        "description": "Result of `env.handback` (design 0021 §2.2).",
         "properties": {
+          "checkpoint": {
+            "default": null,
+            "description": "交还时的冻结点；没打成、或者本来就不是用户在控制时为 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "discarded": {
+            "default": false,
+            "description": "是否撤回了用户的改动。",
+            "type": "boolean"
+          },
           "env": {
             "type": "string"
           },
@@ -2963,6 +3016,13 @@
                 "type": "string"
               }
             ]
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -3942,6 +4002,57 @@
               "null"
             ]
           },
+          "handover": {
+            "additionalProperties": false,
+            "default": null,
+            "description": "最近一次用户接管（与交还）；这台工位没有被接管过时为 `null`。冻结点 不含仓库目录：仓库动没动，看两个冻结点各自记下的提交号。",
+            "properties": {
+              "after": {
+                "description": "交还时的冻结点；还没交还、或没打成时为 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "description": "接管前的冻结点；没打成时为 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "discarded": {
+                "description": "交还时是否把磁盘恢复到了接管前（用户的改动不在工位上，在 `after` 里）。",
+                "type": "boolean"
+              },
+              "next": {
+                "description": "想知道用户改了什么时该执行的命令；撤回了、还没交还、或没有接管前 的冻结点时为 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "returned_at": {
+                "description": "交还的时间；还没交还时为 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "taken_at": {
+                "description": "用户接管的时间，UTC，毫秒精度。",
+                "type": "string"
+              }
+            },
+            "required": [
+              "discarded",
+              "taken_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "helper": {
             "additionalProperties": false,
             "description": "Fields of the helper-written `state.json` (contract K2).",
@@ -4184,7 +4295,7 @@
     "env.takeover": {
       "cli": null,
       "cli_args": [],
-      "description": "只能由 `actor: user` 调用（App 界面）；接管后来自 agent 的非只读请求一律返回 SYSEMBLE_USER_IN_CONTROL。",
+      "description": "只能由 `actor: user` 调用（App 界面）；接管后来自 agent 的非只读请求一律返回 SYSEMBLE_USER_IN_CONTROL。控制权交给用户之后，工具自己打一个检查点（种类 `handover`），结果里的 `checkpoint` 是它的编号；打不成时接管照样成功，原因在 `warnings`。已经是用户在控制时什么也不做。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -4213,8 +4324,16 @@
       "requires_user": true,
       "result": {
         "additionalProperties": false,
-        "description": "Result of `env.takeover` / `env.handback`.",
+        "description": "Result of `env.takeover` (design 0021 §2.1).",
         "properties": {
+          "checkpoint": {
+            "default": null,
+            "description": "接管前的冻结点：工具在把控制权交给用户之后打的检查点。没打成时为 `null`，原因在 `warnings`；已经是用户在控制时再接管也为 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "env": {
             "type": "string"
           },
@@ -4243,6 +4362,13 @@
                 "type": "string"
               }
             ]
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -4378,6 +4504,13 @@
                       "description": "Taken by the tool itself before a verdict (`verify.run`).",
                       "enum": [
                         "auto"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Taken by the tool itself when the user takes a workspace over and when they hand it back (design 0021).",
+                      "enum": [
+                        "handover"
                       ],
                       "type": "string"
                     }
@@ -8779,6 +8912,13 @@
                           "auto"
                         ],
                         "type": "string"
+                      },
+                      {
+                        "description": "Taken by the tool itself when the user takes a workspace over and when they hand it back (design 0021).",
+                        "enum": [
+                          "handover"
+                        ],
+                        "type": "string"
                       }
                     ]
                   },
@@ -9309,6 +9449,13 @@
                         "description": "Taken by the tool itself before a verdict (`verify.run`).",
                         "enum": [
                           "auto"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "Taken by the tool itself when the user takes a workspace over and when they hand it back (design 0021).",
+                        "enum": [
+                          "handover"
                         ],
                         "type": "string"
                       }
@@ -13126,5 +13273,5 @@
       "target_param": "env"
     }
   },
-  "protocol_version": 2
+  "protocol_version": 3
 }

@@ -124,7 +124,7 @@ fn on_the_socket(socket: &Path, method: &str, params: Value, actor: &str) -> Val
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let request = json!({
-        "v": 2, "id": "raw-1", "method": method, "params": params,
+        "v": 3, "id": "raw-1", "method": method, "params": params,
         "client": {"cli": "test", "session": "s-test", "agent": "test", "cwd": "/tmp", "actor": actor}
     });
     writeln!(stream, "{request}").unwrap();
@@ -498,7 +498,7 @@ fn an_attached_token_is_masked_in_answers_events_and_job_logs() {
     writeln!(
         stream,
         "{}",
-        json!({"v": 2, "id": "raw-2", "method": "env.list", "params": {}, "client": {"cli": "test", "session": "s", "agent": "a", "cwd": "/", "actor": TOKEN}})
+        json!({"v": 3, "id": "raw-2", "method": "env.list", "params": {}, "client": {"cli": "test", "session": "s", "agent": "a", "cwd": "/", "actor": TOKEN}})
     )
     .unwrap();
     let mut text = String::new();
