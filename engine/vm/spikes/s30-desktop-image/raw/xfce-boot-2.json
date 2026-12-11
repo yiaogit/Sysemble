@@ -1,0 +1,26 @@
+{
+  "exit" : 0,
+  "first_report_s" : 2.9319510459899902,
+  "height" : 1080,
+  "hidden_all_along" : true,
+  "memory_mib" : 2048,
+  "mode" : "desktop",
+  "notes" : [
+
+  ],
+  "quick" : true,
+  "report_at_desktop" : {
+    "avail_kb" : "1709484",
+    "mouse" : "x:960,y:540,screen:0,window:27262979",
+    "ok" : "0",
+    "term" : "1",
+    "up" : "12.62",
+    "used_kb" : "310428",
+    "xorg" : "1"
+  },
+  "terminal_after_s" : 6.8198480606079102,
+  "total_s" : 13.183115005493164,
+  "variant" : "xfce",
+  "width" : 1920,
+  "xorg_after_s" : 4.7437880039215088
+}

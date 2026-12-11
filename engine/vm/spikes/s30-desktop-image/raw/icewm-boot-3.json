@@ -1,0 +1,26 @@
+{
+  "exit" : 0,
+  "first_report_s" : 2.9346189498901367,
+  "height" : 1080,
+  "hidden_all_along" : true,
+  "memory_mib" : 2048,
+  "mode" : "desktop",
+  "notes" : [
+
+  ],
+  "quick" : true,
+  "report_at_desktop" : {
+    "avail_kb" : "1837668",
+    "mouse" : "x:960,y:540,screen:0,window:6291677",
+    "ok" : "0",
+    "term" : "1",
+    "up" : "12.62",
+    "used_kb" : "182244",
+    "xorg" : "1"
+  },
+  "terminal_after_s" : 6.8098559379577637,
+  "total_s" : 13.178025007247925,
+  "variant" : "icewm",
+  "width" : 1920,
+  "xorg_after_s" : 5.0031759738922119
+}

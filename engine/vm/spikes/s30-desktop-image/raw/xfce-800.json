@@ -1,0 +1,85 @@
+{
+  "exit" : 0,
+  "first_report_s" : 2.9469650983810425,
+  "height" : 800,
+  "hidden_all_along" : true,
+  "keyboard_ok" : true,
+  "memory_mib" : 2048,
+  "mode" : "desktop",
+  "notes" : [
+
+  ],
+  "pointer_200_300" : {
+    "guest" : "x:199,y:299,screen:0,window:27262979",
+    "sent" : "x:200,y:300"
+  },
+  "pointer_center" : {
+    "guest" : "",
+    "sent" : "x:640,y:400"
+  },
+  "quick" : false,
+  "report_at_desktop" : {
+    "avail_kb" : "1740068",
+    "mouse" : "x:640,y:400,screen:0,window:27262979",
+    "ok" : "0",
+    "term" : "1",
+    "up" : "12.59",
+    "used_kb" : "279844",
+    "xorg" : "1"
+  },
+  "terminal_after_s" : 6.839089035987854,
+  "total_s" : 113.77533900737762,
+  "variant" : "xfce",
+  "watch_idle" : {
+    "changes" : 1,
+    "changes_per_s" : 0.016666085309863517,
+    "cpu_percent_this_process" : 6.9266783792759874,
+    "grab_ms_median" : 1.4539957046508789,
+    "grab_ms_p95" : 1.6000270843505859,
+    "grabs" : 1728,
+    "report" : {
+      "avail_kb" : "1749588",
+      "mouse" : "x:640,y:400,screen:0,window:27262979",
+      "ok" : "0",
+      "term" : "1",
+      "up" : "72.92",
+      "used_kb" : "270324",
+      "xorg" : "1"
+    },
+    "seconds" : 60.002092957496643,
+    "surface" : "1280x800",
+    "vm_processes_after" : [
+      "ps did not run: Error Domain=NSPOSIXErrorDomain Code=1 \"Operation not permitted\""
+    ],
+    "vm_processes_before" : [
+      "ps did not run: Error Domain=NSPOSIXErrorDomain Code=1 \"Operation not permitted\""
+    ]
+  },
+  "watch_scrolling" : {
+    "changes" : 123,
+    "changes_per_s" : 6.149431174859985,
+    "cpu_percent_this_process" : 1.7280951504240034,
+    "grab_ms_median" : 0.30601024627685547,
+    "grab_ms_p95" : 0.36311149597167969,
+    "grabs" : 573,
+    "report" : {
+      "avail_kb" : "1755508",
+      "mouse" : "x:39,y:13,screen:0,window:20971523",
+      "ok" : "1",
+      "term" : "1",
+      "up" : "113.08",
+      "used_kb" : "264404",
+      "xorg" : "1"
+    },
+    "seconds" : 20.001850008964539,
+    "surface" : "1280x800",
+    "vm_processes_after" : [
+      "ps did not run: Error Domain=NSPOSIXErrorDomain Code=1 \"Operation not permitted\""
+    ],
+    "vm_processes_before" : [
+      "ps did not run: Error Domain=NSPOSIXErrorDomain Code=1 \"Operation not permitted\""
+    ]
+  },
+  "width" : 1280,
+  "xorg_after_s" : 4.7600359916687012
+}

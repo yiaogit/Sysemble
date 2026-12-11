@@ -1,0 +1,20 @@
+{
+  "exit" : 0,
+  "height" : 1080,
+  "hidden_all_along" : true,
+  "install" : "sh \/mnt\/s\/install.sh xfce \/mnt\/s\/out; echo script_rc=$?; echo __S3\r30_DONE_4_$?__\r\n\u001b[?2004l\rupdate_rc=0\r\n[   11.665161] random: crng init done\r\ninstall_rc=0\r\n6 upgraded, 180 newly installed, 0 to remove and 6 not upgraded.\r\nNeed to get 90.5 MB of archives.\r\nAfter this operation, 407 MB of additional disk space will be used.\r\nupdate_s=2 install_s=70\r\ndev_rc=0\r\npanel_rc=0\r\nsetup done\r\nscript_rc=0\r\n__S30_DONE_4_0__\r\n\u001b[?2004hroot@(none):\/# ",
+  "install_total_s" : 79.617442011833191,
+  "memory_mib" : 2048,
+  "mode" : "install",
+  "net" : "IF=$(ls \/sys\/class\/net | grep -v '^lo$' | head -1); ip link set lo\ro up; ip link set $IF up; ip addr add 192.168.64.232\/24 dev $IF; ip route add def\rfault via 192.168.64.1; cp -P \/etc\/resolv.conf \/root\/s30-resolv.orig; rm -f \/etc\/\r\/resolv.conf; echo nameserver 192.168.64.1 > \/etc\/resolv.conf; sleep 2; ping -c 2\r2 -W 2 192.168.64.1; echo ping_rc=$?; echo __S30_DONE_2_$?__\r\n\u001b[?2004l\rPING 192.168.64.1 (192.168.64.1) 56(84) bytes of data.\r\n64 bytes from 192.168.64.1: icmp_seq=1 ttl=64 time=0.366 ms\r\n64 bytes from 192.168.64.1: icmp_seq=2 ttl=64 time=0.324 ms\r\n\r\n--- 192.168.64.1 ping statistics ---\r\n2 packets transmitted, 2 received, 0% packet loss, time 1028ms\r\nrtt min\/avg\/max\/mdev = 0.324\/0.345\/0.366\/0.021 ms\r\nping_rc=0\r\n__S30_DONE_2_0__\r\n\u001b[?2004hroot@(none):\/# ",
+  "notes" : [
+
+  ],
+  "quick" : false,
+  "seal" : "rm -f \/etc\/resolv.conf; cp -P \/root\/s30-resolv.orig \/etc\/resolv.co\ronf; rm -f \/root\/s30-resolv.orig; umount \/mnt\/s; sync; mount -o remount,ro \/; ech\rho ro_rc=$?; echo __S30_DONE_5_$?__\r\n\u001b[?2004l\r[   79.021808] virtio-fs: response too short (0)\r\n[   79.425009] EXT4-fs (vda): re-mounted 2007fcc5-aad1-4051-baef-970e1096f32d ro.\r\nro_rc=0\r\n__S30_DONE_5_0__\r\n\u001b[?2004hroot@(none):\/# ",
+  "setup" : "mount -t proc proc \/proc; mount -t sysfs sys \/sys; mount -t devtmp\rpfs dev \/dev; mkdir -p \/dev\/pts; mount -t devpts devpts \/dev\/pts; mount -t tmpfs \r tmpfs \/run; mkdir -p \/run\/lock; mount -t tmpfs tmpfs \/tmp; modprobe -a virtio_ne\ret virtiofs; sleep 1; date; echo __S30_DONE_1_$?__\r\n\u001b[?2004l\rFri Dec 11 21:38:08 UTC 2026\r\n__S30_DONE_1_0__\r\n\u001b[?2004hroot@(none):\/# ",
+  "share" : "mkdir -p \/mnt\/s; mount -t virtiofs s30 \/mnt\/s; echo mount_rc=$?; l\rls \/mnt\/s; echo __S30_DONE_3_$?__\r\n\u001b[?2004l\rmount_rc=0\r\ninstall.sh  out\r\n__S30_DONE_3_0__\r\n\u001b[?2004hroot@(none):\/# ",
+  "total_s" : 79.617529988288879,
+  "variant" : "xfce",
+  "width" : 1920
+}
