@@ -1,0 +1,36 @@
+--- id; sudo -n true; echo sudo_rc=$?; ls -l /dev/input/event*; echo ---; lsmod | grep -i hid || echo no-hid; echo ---; ls /sys/bus/usb/devices
+id; sudo -n true; echo sudo_rc=$?; ls -l /dev/input/event*; echo ---; lsmod | grep -i hid || echo no-hid; echo ---; ls /sys/bus/usb/devices
+uid=1000(m2e2e) gid=1000(m2e2e) groups=1000(m2e2e)
+sudo_rc=0
+crw-rw---- 1 root input 13, 64 Dec 10 10:33 /dev/input/event0
+crw-rw---- 1 root input 13, 65 Dec 10 10:33 /dev/input/event1
+crw-rw---- 1 root input 13, 66 Dec 10 10:33 /dev/input/event2
+---
+no-hid
+---
+ls: cannot access '/sys/bus/usb/devices': No such file or directory
+$ 
+--- for e in /sys/class/input/event*/; do echo $(basename $e):$(cat $e/device/name); done
+for e in /sys/class/input/event*/; do echo $(basename $e):$(cat $e/device/name); done
+event0:AT Translated Set 2 keyboard
+event1:Power Button
+event2:QEMU Virtio Tablet
+$ 
+--- grep -i virtio /proc/interrupts || true
+grep -i virtio /proc/interrupts || true
+ 24:          0   PCI-MSI 49152-edge      virtio1-config
+ 25:       3952   PCI-MSI 49153-edge      virtio1-req.0
+ 26:          0   PCI-MSI 32768-edge      virtio0-config
+ 27:         21   PCI-MSI 32769-edge      virtio0-input.0
+ 28:         42   PCI-MSI 32770-edge      virtio0-output.0
+ 29:          0   PCI-MSI 65536-edge      virtio2-config
+ 30:        216   PCI-MSI 65537-edge      virtio2-req.0
+ 31:          0   PCI-MSI 81920-edge      virtio3-config
+ 32:          0   PCI-MSI 81921-edge      virtio3-virtqueues
+ 33:          0   PCI-MSI 98304-edge      virtio4-config
+ 34:          0   PCI-MSI 98305-edge      virtio4-virtqueues
+$ 
+--- sudo -n sh -c "cat /dev/input/event2 >/tmp/e2probe" & echo reader=$!
+sudo -n sh -c "cat /dev/input/event2 >/tmp/e2probe" & echo reader=$!
+reader=444
+$ 

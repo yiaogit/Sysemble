@@ -1,0 +1,13 @@
+{
+  "banner": "RFB 003.008",
+  "bpp": 32,
+  "bytes_5s": 17856,
+  "first_update_s": 0.08505241689272225,
+  "height": 400,
+  "key_to_first_update_s": 0.08091745898127556,
+  "keys_sent": 23,
+  "name": "QEMU",
+  "update_rate_per_s": 4.8,
+  "updates_5s": 24,
+  "width": 720
+}

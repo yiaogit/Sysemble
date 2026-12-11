@@ -1,0 +1,38 @@
+            [,show-tabs=on|off][,show-cursor=on|off][,window-close=on|off]
+            [,show-menubar=on|off][,zoom-to-fit=on|off]
+-display vnc=<display>[,<optargs>]
+-display curses[,charset=<encoding>]
+-display egl-headless[,rendernode=<file>]
+--
+                select video card type
+-full-screen    start in full screen
+-vnc <display>  shorthand for -display vnc=<display>
+
+i386 target only:
+---
+name "usb-host", bus usb-bus
+name "usb-hub", bus usb-bus
+name "ich9-usb-ehci1", bus PCI
+name "ich9-usb-ehci2", bus PCI
+name "ich9-usb-uhci1", bus PCI
+name "ich9-usb-uhci2", bus PCI
+name "ich9-usb-uhci3", bus PCI
+name "ich9-usb-uhci4", bus PCI
+name "ich9-usb-uhci5", bus PCI
+name "ich9-usb-uhci6", bus PCI
+name "nec-usb-xhci", bus PCI
+name "piix3-usb-uhci", bus PCI
+name "piix4-usb-uhci", bus PCI
+name "usb-ehci", bus PCI
+name "usb-bot", bus usb-bus
+name "usb-mtp", bus usb-bus, desc "USB Media Transfer Protocol device"
+name "usb-storage", bus usb-bus
+name "usb-uas", bus usb-bus
+name "usb-net", bus usb-bus
+name "usb-braille", bus usb-bus
+---
+/usr/bin/qemu-img
+/usr/bin/python3
+-rw-r--r-- 1 dev dialout 347668480 Dec  4 15:39 /work/m2/cloud.qcow2
+-rw-r--r-- 1 dev dialout   8388608 Dec 10 10:06 /work/m2/seed.img
+

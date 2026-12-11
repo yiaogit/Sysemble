@@ -1,0 +1,1 @@
+{"data":{"channel":"ssh","duration_ms":116,"exit_code":1,"stderr":"head: error writing 'standard output': No space left on device\n","stderr_dropped_bytes":0,"stdout":"","stdout_dropped_bytes":0},"job":null,"ok":true,"warnings":[]}

@@ -1,0 +1,37 @@
+{
+  "display" : true,
+  "exit" : 0,
+  "framebuffer" : "ls -l \/dev\/fb0 \/dev\/tty0 2>&1; cat \/sys\/class\/graphics\/fb0\/virtual\rl_size 2>&1; echo __S29_DONE_2_$?__\r\n\u001b[?2004l\rcrw------- 1 root root 29, 0 Dec 11 19:35 \/dev\/fb0\r\ncrw------- 1 root root  4, 0 Dec 11 19:35 \/dev\/tty0\r\n1920,1080\r\n__S29_DONE_2_0__\r\n\u001b[?2004hroot@(none):\/# ",
+  "frames_scrolling" : {
+    "cpu_percent" : 25.34134732334919,
+    "frames" : 23626,
+    "frames_changed" : 371,
+    "frames_per_s" : 393.75251144182278,
+    "grab_ms_median" : 0.60009956359863281,
+    "grab_ms_p95" : 0.70500373840332031,
+    "png_bytes" : 115952,
+    "png_ms_median" : 33.230066299438477,
+    "surface" : "1920x1080"
+  },
+  "frames_still" : {
+    "cpu_percent" : 52.850356187312642,
+    "frames" : 15995,
+    "frames_changed" : 146,
+    "frames_per_s" : 266.56669477764143,
+    "grab_ms_median" : 1.8830299377441406,
+    "grab_ms_p95" : 2.4189949035644531,
+    "png_bytes" : 27317,
+    "png_ms_median" : 42.04106330871582,
+    "surface" : "1920x1080"
+  },
+  "height" : 1080,
+  "hidden_all_along" : true,
+  "memory_mib" : 2048,
+  "mode" : "frames",
+  "notes" : [
+
+  ],
+  "resident_mib" : 52.25,
+  "shell_after_s" : 1.2685090303421021,
+  "width" : 1920
+}

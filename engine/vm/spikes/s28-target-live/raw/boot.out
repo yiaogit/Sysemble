@@ -1,0 +1,6 @@
+{'pointer': False, 'run': 1, 'seconds': 36.83360712509602, 'login': True}
+{'pointer': False, 'run': 2, 'seconds': 34.3740326249972, 'login': True}
+{'pointer': False, 'run': 3, 'seconds': 39.45216791704297, 'login': True}
+{'pointer': True, 'run': 1, 'seconds': 33.943768749944866, 'login': True}
+{'pointer': True, 'run': 2, 'seconds': 33.69388012494892, 'login': True}
+{'pointer': True, 'run': 3, 'seconds': 36.61031925003044, 'login': True}

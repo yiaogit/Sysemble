@@ -1,0 +1,29 @@
+id; sudo -n true; echo sudo_rc=$?; ls -l /dev/input/event2; sudo -n stdbuf -o0 cat /dev/input/event2 >/tmp/e2p 2>&1 & echo reader=$!
+uid=1000(m2e2e) gid=1000(m2e2e) groups=1000(m2e2e)
+sudo_rc=0
+crw-rw---- 1 root input 13, 66 Dec 10 10:35 /dev/input/event2
+reader=433
+$ 
+READY sudo -n head -c 40 /tmp/e2p | base64 -w0
+$ 
+MICE {"return": [{"index": 2, "name": "QEMU PS/2 Mouse", "current": false, "absolute": false}, {"index": 3, "name": "QEMU Virtio Tablet", "current": true, "absolute": true}]}
+grep -i virtio /proc/interrupts | grep input
+ 27:         12   PCI-MSI 32769-edge      virtio0-input.0
+$ 
+SEND 0 0 {'return': {}}
+SEND 8192 8192 {'return': {}}
+SEND 16384 16384 {'return': {}}
+SEND 24576 24576 {'return': {}}
+SEND 32767 32767 {'return': {}}
+BTN {'return': {}} {'return': {}}
+WHEEL {'return': {}} {'return': {}}
+grep -i virtio /proc/interrupts | grep input
+ 27:         12   PCI-MSI 32769-edge      virtio0-input.0
+$ 
+Traceback (most recent call last):
+  File "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s28-target-live/r2_pointer2.py", line 41, in <module>
+    raw=base64.b64decode(''.join(re.findall(r'[A-Za-z0-9+/=]+',b64)))
+  File "/opt/homebrew/Cellar/python@3.14/3.14.3_1/Frameworks/Python.framework/Versions/3.14/lib/python3.14/base64.py", line 85, in b64decode
+    return binascii.a2b_base64(s, strict_mode=validate)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+binascii.Error: Invalid base64-encoded string: number of data characters (597) cannot be 1 more than a multiple of 4

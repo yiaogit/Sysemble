@@ -1,0 +1,14 @@
+{
+  "display" : false,
+  "exit" : 0,
+  "height" : 768,
+  "hidden_all_along" : true,
+  "login_after_s" : 9.4132099151611328,
+  "memory_mib" : 2048,
+  "mode" : "boot",
+  "notes" : [
+
+  ],
+  "resident_mib_30s_after_login" : 37.09375,
+  "width" : 1024
+}

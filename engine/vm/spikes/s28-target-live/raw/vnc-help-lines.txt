@@ -1,0 +1,2 @@
+-display vnc=<display>[,<optargs>]
+-vnc <display>  shorthand for -display vnc=<display>

@@ -1,0 +1,38 @@
+[
+  {
+    "pointer": false,
+    "run": 1,
+    "seconds": 36.83360712509602,
+    "login": true
+  },
+  {
+    "pointer": false,
+    "run": 2,
+    "seconds": 34.3740326249972,
+    "login": true
+  },
+  {
+    "pointer": false,
+    "run": 3,
+    "seconds": 39.45216791704297,
+    "login": true
+  },
+  {
+    "pointer": true,
+    "run": 1,
+    "seconds": 33.943768749944866,
+    "login": true
+  },
+  {
+    "pointer": true,
+    "run": 2,
+    "seconds": 33.69388012494892,
+    "login": true
+  },
+  {
+    "pointer": true,
+    "run": 3,
+    "seconds": 36.61031925003044,
+    "login": true
+  }
+]

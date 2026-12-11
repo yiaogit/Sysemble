@@ -1,0 +1,6 @@
+--- devices ---
+for e in /sys/class/input/event*/; do echo $(basename $e):$(cat $e/device/name); done
+event0:AT Translated Set 2 keyboard
+event1:Power Button
+$ 
+no tablet device

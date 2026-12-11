@@ -1,0 +1,44 @@
+sudo -n kill 444 2>/dev/null || true; sudo -n rm -f /tmp/e2probe2; sudo -n sh -c "echo READY; exec cat /dev/input/event2" > /tmp/e2probe2 2>&1 & echo reader_started
+reader_started
+[1] - Terminated                 sudo -n sh -c "cat /dev/input/event2 >/tmp/e2probe"
+$ 
+sudo -n head -c 80 /tmp/e2probe2 | base64 -w0; echo
+UkVBRFkK
+$ 
+QUERY-MICE {"return": [{"index": 2, "name": "QEMU PS/2 Mouse", "current": false, "absolute": false}, {"index": 3, "name": "QEMU Virtio Tablet", "current": true, "absolute": true}]}
+mouse_set 0 {'return': "Error: Mouse at index '0' not found\r\n"}
+mouse_set 1 {'return': "Error: Input device 'QEMU PS/2 Keyboard' is not a mouse\r\n"}
+mouse_set 2 {'return': ''}
+INTERRUPTS-BEFORE grep -i virtio /proc/interrupts | grep input
+ 27:         21   PCI-MSI 32769-edge      virtio0-input.0
+$ 
+=== device None
+QMP None {'return': {}}
+QMP None {'return': {}}
+QMP None {'return': {}}
+QMP None {'return': {}}
+QMP None {'return': {}}
+QMP None {'return': {}}
+QMP None {'return': {}}
+QMP None {'return': {}}
+QMP None {'return': {}}
+QMP None {'return': {}}
+=== device pt
+Traceback (most recent call last):
+  File "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s28-target-live/r2_pointer.py", line 45, in <module>
+    send([{'type':'abs','data':{'axis':'x','value':32767}},{'type':'abs','data':{'axis':'y','value':32767}}],device)
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s28-target-live/r2_pointer.py", line 39, in send
+    r=qcmd({'execute':'input-send-event','arguments':args})
+  File "/Users/yiao/Documents/linux软件设计框架/sysemble/engine/vm/spikes/s28-target-live/r2_pointer.py", line 26, in qcmd
+    f.write((json.dumps(o)+'\n').encode()); return json.loads(f.readline())
+                                                   ~~~~~~~~~~^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.14/3.14.3_1/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/opt/homebrew/Cellar/python@3.14/3.14.3_1/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.14/3.14.3_1/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)

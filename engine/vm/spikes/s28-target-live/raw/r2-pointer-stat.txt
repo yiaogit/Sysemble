@@ -1,0 +1,4 @@
+sudo -n stat -c "size=%s" /tmp/e2p; echo rc=$?
+size=432
+rc=0
+$ 
