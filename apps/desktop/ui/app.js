@@ -55,6 +55,7 @@
     healthOpen: false,
     pending: null, // { env, action } while a station action runs
     stopArmed: null, // station name whose Stop awaits a second click
+    discardArmed: null, // station name whose "back to before takeover" awaits a second click
     openDetails: new Set(),
     dismissed: loadDismissed(),
   };
@@ -922,16 +923,56 @@
     if (state === "ready") {
       const mine = userControls(view);
       const action = mine ? "handback" : "takeover";
+      const handover = logic.handoverView(view.status, mine);
+      if (mine) {
+        buttons.push(
+          h("button", {
+            class: "button",
+            type: "button",
+            text: inFlight === "terminal" ? t("action.working") : t("action.terminal"),
+            disabled: busy,
+            onclick: () => runStationAction(name, "terminal"),
+          }),
+        );
+        if (handover.discard) {
+          const discarding = ui.discardArmed === name;
+          buttons.push(
+            h("button", {
+              class: `button${discarding ? " danger" : ""}`,
+              type: "button",
+              text: inFlight === "discard" ? t("action.working") : t(discarding ? "action.discard.confirm" : "action.discard"),
+              disabled: busy,
+              onclick: () => (discarding ? runStationAction(name, "discard") : armDiscard(name)),
+            }),
+          );
+          if (discarding) cost = t("cost.discard", { id: handover.before });
+        }
+      } else if (handover.changes) {
+        buttons.push(
+          h("button", {
+            class: "button",
+            type: "button",
+            text: inFlight === "changes" ? t("action.working") : t("action.changes"),
+            title: t("cost.changes"),
+            disabled: busy,
+            onclick: () => runStationAction(name, "changes"),
+          }),
+        );
+      }
       buttons.push(
         h("button", {
           class: "button primary",
           type: "button",
-          text: inFlight && inFlight !== "down" ? t("action.working") : t(`action.${action}`),
+          text: inFlight === action ? t("action.working") : t(`action.${action}`),
           disabled: busy,
           onclick: () => runStationAction(name, action),
         }),
       );
-      if (!cost) cost = t(mine ? "cost.handback" : "cost.takeover");
+      if (!cost) {
+        cost = mine
+          ? `${t("cost.handback")} ${handover.before ? t("cost.handback.kept", { id: handover.before }) : t("cost.handback.notkept")}`
+          : t("cost.takeover");
+      }
     } else if (!cost) {
       cost = t(state === "stopped" ? "cost.stopped" : state === "failed" ? "cost.failed" : "cost.busy");
     }
@@ -1208,11 +1249,12 @@
     const here = list(row.node.current_of).length > 0;
     if (here) pic.append(svg("circle", { class: "halo", cx: x, cy: mid, r: 10.5 }));
     const kind = row.node.kind;
-    pic.append(svg("circle", { class: `dot ${kind}`, cx: x, cy: mid, r: kind === "milestone" ? 6 : kind === "auto" ? 3 : 4.5 }));
+    pic.append(svg("circle", { class: `dot ${kind}`, cx: x, cy: mid, r: kind === "milestone" ? 6 : kind === "auto" ? 3 : kind === "handover" ? 3.5 : 4.5 }));
     return pic;
   }
 
   function nodeTitle(node) {
+    if (node.kind === "handover") return t(node.label === "at handback" ? "tree.kind.handover.after" : "tree.kind.handover.before");
     if (node.kind === "milestone" && node.stage) return node.stage;
     if (node.kind === "manual" && node.label) return node.label;
     return t(`tree.kind.${node.kind === "auto" ? "auto" : node.kind === "milestone" ? "milestone" : "manual"}`);
@@ -2826,7 +2868,21 @@
     go("log");
   }
 
+  // "Back to before the takeover" is asked twice, like stopping: the first
+  // press shows what it costs, the second does it.
+  function armDiscard(name) {
+    ui.discardArmed = name;
+    ui.stopArmed = null;
+    if (stopTimer) clearTimeout(stopTimer);
+    stopTimer = setTimeout(() => {
+      ui.discardArmed = null;
+      render(true);
+    }, STOP_CONFIRM_MS);
+    render(true);
+  }
+
   function armStop(name) {
+    ui.discardArmed = null;
     ui.stopArmed = name;
     if (stopTimer) clearTimeout(stopTimer);
     stopTimer = setTimeout(() => {
@@ -2868,11 +2924,17 @@
     if (!invoke || ui.pending) return;
     ui.pending = { env, action };
     ui.stopArmed = null;
+    ui.discardArmed = null;
     render(true);
     try {
       const result = await invoke("station_action", { env, action });
-      if (result && result.ok === true) showToast("ok", t(`toast.done.${action}`, { name: env }));
-      else showFailure(t(`toast.failed.${action}`, { name: env }), result && result.error);
+      if (result && result.ok === true) {
+        // A handover whose checkpoint could not be made still went through;
+        // say so, in the interface's own words.
+        const data = result.data || {};
+        const unkept = (action === "takeover" || action === "handback") && !data.checkpoint && list(data.warnings).length > 0;
+        showToast("ok", t(`toast.done.${action}`, { name: env }), unkept ? t(`toast.unkept.${action}`) : "");
+      } else showFailure(t(`toast.failed.${action}`, { name: env }), result && result.error);
     } catch (error) {
       showFailure(t(`toast.failed.${action}`, { name: env }), error);
     } finally {

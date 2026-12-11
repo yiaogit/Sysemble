@@ -381,7 +381,11 @@ mod tests {
             "base": {"ref": "sysemble-vm:0.4.0", "disk_sha256": "abc"},
             "ssh": {"host": "192.168.64.200", "port": 22, "user": "dev", "key": "/tmp/key", "known_hosts": "/tmp/known_hosts", "command": "ssh dev@192.168.64.200"},
             "helper": {"state": "running", "pid": 42, "boot_id": "b", "ready": true, "paused": false, "stop_reason": null, "shutdown_graceful": null, "shutdown_ms": null},
-            "warnings": []
+            "warnings": [],
+            "handover": {
+                "taken_at": "2026-12-01T00:00:00.000Z", "returned_at": null,
+                "before": "c1", "after": null, "discarded": false, "next": null
+            }
         });
         let job = json!({
             "job": "j0000000001", "kind": "env.up", "state": "running",

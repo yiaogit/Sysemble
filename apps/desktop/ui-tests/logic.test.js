@@ -778,3 +778,27 @@ test("a decision in the History is filed under its workspace and says which way 
   assert.equal(recordDecision(decide("j2", "SYSEMBLE_NOT_FOUND"), endings), null);
   assert.equal(recordDecision({ method: "review.decide", target: "j2", result: "ok" }, endings), null);
 });
+
+test("the station page offers undoing a takeover only when there is a state to go back to", () => {
+  const { handoverView } = require("../ui/logic.js");
+  const open = { taken_at: "t1", returned_at: null, before: "c3", after: null, discarded: false, next: null };
+  // The user is in control and the state before was kept.
+  assert.deepEqual(
+    (({ open: o, before, discard, changes }) => ({ o, before, discard, changes }))(handoverView({ handover: open }, true)),
+    { o: true, before: "c3", discard: true, changes: null },
+  );
+  // In control, but no checkpoint was made: nothing to go back to.
+  assert.equal(handoverView({ handover: { ...open, before: null } }, true).discard, false);
+  // In control, but the status shows an older, closed handover (the record of this one was lost).
+  const closed = { ...open, returned_at: "t2", after: "c4" };
+  assert.equal(handoverView({ handover: closed }, true).discard, false);
+  // Handed back with the changes kept: they can be looked at.
+  assert.equal(handoverView({ handover: closed }, false).changes, "c3");
+  // Handed back and undone, or never taken over, or no state before: nothing to look at.
+  assert.equal(handoverView({ handover: { ...closed, discarded: true } }, false).changes, null);
+  assert.equal(handoverView({ handover: { ...closed, before: null } }, false).changes, null);
+  assert.equal(handoverView({ handover: null }, false).changes, null);
+  assert.equal(handoverView(null, true).discard, false);
+  // The agent is in control again while an open record is shown: no undo offered.
+  assert.equal(handoverView({ handover: open }, false).discard, false);
+});

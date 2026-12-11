@@ -700,6 +700,12 @@ details > summary {
   stroke: none;
 }
 
+.dot.handover {
+  fill: var(--sunken);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
 .tree-row[aria-current="true"] .dot.manual {
   fill: var(--sunken);
 }

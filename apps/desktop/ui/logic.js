@@ -237,6 +237,27 @@
     ];
   }
 
+  // What the station page shows about the user's control of a workspace
+  // (design 0021 §4), from the `handover` of its status.
+  //   open:     the user is in control and this is that handover
+  //   before:   the checkpoint of the state before the takeover, or null
+  //   discard:  whether "back to before the takeover" can be offered
+  //   changes:  the checkpoint to compare with after a handback that kept
+  //             the user's changes, or null
+  function handoverView(status, mine) {
+    const handover = status && status.handover ? status.handover : null;
+    const open = Boolean(mine && handover && !handover.returned_at);
+    const before = open ? handover.before || null : null;
+    const closedKept = Boolean(!mine && handover && handover.returned_at && !handover.discarded && handover.before);
+    return {
+      open,
+      before,
+      discard: Boolean(before),
+      changes: closedKept ? handover.before : null,
+      last: handover,
+    };
+  }
+
   // How each held request ended: job -> the ended approval, from the
   // snapshot's `decided` list (newest first; the first one listed wins).
   function heldEndings(decided) {
@@ -622,6 +643,7 @@
     TREE_DEPTH,
     pendingItems,
     heldEndings,
+    handoverView,
     troubledJobs,
     recordPlace,
     recordDecision,

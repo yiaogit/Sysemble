@@ -20,6 +20,7 @@ pub mod owner_mac;
 pub mod provision;
 pub mod quit;
 pub mod setup;
+pub mod terminal;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -149,6 +150,10 @@ pub struct DesktopApp {
     shutdown_done: AtomicBool,
     /// The system's device-owner check (M4 contract Q3 item 3).
     owner: Arc<dyn self::decisions::OwnerCheck>,
+    /// Whether the app runs for a person. Only then does "open a terminal"
+    /// start the system's terminal program; tests and automated runs get
+    /// the script written and nothing started.
+    for_a_person: bool,
 }
 
 impl DesktopApp {
@@ -224,6 +229,7 @@ impl DesktopApp {
             shutdown_lock: Mutex::new(()),
             shutdown_done: AtomicBool::new(false),
             owner: owner_check(options.system_owner_check),
+            for_a_person: options.system_owner_check,
         };
         if let Some(supervisor) = app.runtime.runtime().supervisor() {
             setup.start_image_install(supervisor, options.provision.clone());
@@ -433,6 +439,101 @@ impl DesktopApp {
         self.action("env.handback", json!({ "env": env }))
     }
 
+    /// Hand back and put the workspace's disk back to what it was before
+    /// the takeover (design 0021 §2.2).
+    pub fn handback_discarding(&self, env: &str) -> ActionResult {
+        self.action("env.handback", json!({ "env": env, "discard": true }))
+    }
+
+    /// Start the comparison that shows what the user changed while in
+    /// control (design 0021 §2.3): the disk now against the checkpoint made
+    /// before the last takeover. Only after a handback that kept the changes.
+    pub fn handover_changes(&self, env: &str) -> ActionResult {
+        const METHOD: &str = "handover_changes";
+        let status = match self.call("env.status", json!({ "env": env })) {
+            Ok(status) => status,
+            Err(error) => return ActionResult::err(UiError::from_api("env.status", error)),
+        };
+        let handover = &status["handover"];
+        let before = handover["before"].as_str();
+        let kept = handover["returned_at"].is_string() && handover["discarded"] == false;
+        match (kept, before) {
+            (true, Some(before)) => {
+                let mut params = json!({ "env": env, "from": before });
+                if let Some(after) = handover["after"].as_str() {
+                    params["to"] = json!(after);
+                }
+                self.action("env.diff", params)
+            }
+            _ => ActionResult::err(UiError {
+                method: METHOD.to_string(),
+                code: sysemble_api::ErrorCode::SysembleNotFound
+                    .as_str()
+                    .to_string(),
+                message: format!("workspace `{env}` has no handover with changes to compare"),
+                retryable: false,
+                next: None,
+            }),
+        }
+    }
+
+    /// Open a terminal logged in to a workspace (design 0021 §2.5): only one
+    /// that is running and that the user controls.
+    pub fn open_terminal(&self, env: &str) -> ActionResult {
+        const METHOD: &str = "open_terminal";
+        let refused = |message: String, next: &str| {
+            ActionResult::err(UiError {
+                method: METHOD.to_string(),
+                code: sysemble_api::ErrorCode::SysembleInvalidArgument
+                    .as_str()
+                    .to_string(),
+                message,
+                retryable: false,
+                next: Some(next.to_string()),
+            })
+        };
+        let status = match self.call("env.status", json!({ "env": env })) {
+            Ok(status) => status,
+            Err(error) => return ActionResult::err(UiError::from_api("env.status", error)),
+        };
+        if status["owner"] != "user" {
+            return refused(
+                format!("workspace `{env}` is not under your control"),
+                "take it over first",
+            );
+        }
+        if status["ready"] != true {
+            return refused(
+                format!("workspace `{env}` is not running"),
+                "start it first",
+            );
+        }
+        let script = match self::terminal::script(&status["ssh"]) {
+            Ok(script) => script,
+            Err(self::terminal::Unusable(why)) => {
+                return ActionResult::err(UiError::internal(METHOD, why))
+            }
+        };
+        let path = match self::terminal::write(&self.home, env, &script) {
+            Ok(path) => path,
+            Err(error) => {
+                return ActionResult::err(UiError::internal(
+                    METHOD,
+                    format!("cannot write the login script: {error}"),
+                ))
+            }
+        };
+        let mut opened = false;
+        if self.for_a_person {
+            if let Err(error) = self::terminal::open(&path) {
+                return ActionResult::err(UiError::internal(METHOD, error.to_string()));
+            }
+            opened = true;
+        }
+        self.trace(&format!("open_terminal {env} -> opened={opened}"));
+        ActionResult::ok(json!({ "env": env, "opened": opened }))
+    }
+
     pub fn down(&self, env: &str) -> ActionResult {
         self.action("env.down", json!({ "env": env }))
     }
@@ -560,6 +661,9 @@ impl DesktopApp {
         match action {
             "takeover" => self.takeover(env),
             "handback" => self.handback(env),
+            "discard" => self.handback_discarding(env),
+            "terminal" => self.open_terminal(env),
+            "changes" => self.handover_changes(env),
             "down" => self.down(env),
             other => ActionResult::err(UiError {
                 method: "station_action".to_string(),
@@ -568,7 +672,9 @@ impl DesktopApp {
                     .to_string(),
                 message: format!("unknown station action `{other}`"),
                 retryable: false,
-                next: Some("use takeover, handback or down".to_string()),
+                next: Some(
+                    "use takeover, handback, discard, terminal, changes or down".to_string(),
+                ),
             }),
         }
     }

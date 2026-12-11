@@ -34,7 +34,7 @@ fn app_assembly_starts_a_runtime_the_cli_can_see() {
 
     let hello = support::socket_frame(&fixture.socket(), "hello", json!({}), "agent");
     assert_eq!(hello["result"]["ready"], true, "hello: {hello}");
-    assert_eq!(hello["result"]["protocol"], 2);
+    assert_eq!(hello["result"]["protocol"], 3);
 
     let cli = repo_root().join("target/debug/sysemble");
     if !cli.is_file() {
@@ -374,5 +374,68 @@ fn a_snapshot_changes_only_when_something_it_shows_changes() {
     assert_ne!(still_running, taken, "a takeover did not show");
 
     support::down(&host, "dev");
+    host.shutdown();
+}
+
+#[test]
+fn a_takeover_can_be_undone_and_a_terminal_is_only_for_a_workspace_the_user_controls() {
+    let fixture = support::Fixture::new("handover");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    support::up(&host, "dev", &fixture.repo);
+    let disk = fixture.home().join("workspaces/dev/vm-disk.img");
+
+    // Not the user's yet: no terminal.
+    let refused = host.station_action("dev", "terminal");
+    assert!(!refused.ok);
+    assert_eq!(
+        refused.error.as_ref().unwrap().code,
+        "SYSEMBLE_INVALID_ARGUMENT"
+    );
+    assert!(!fixture.home().join("run/terminal-dev.command").exists());
+
+    // Never taken over: no changes of the user's to compare.
+    let nothing = host.station_action("dev", "changes");
+    assert_eq!(nothing.error.as_ref().unwrap().code, "SYSEMBLE_NOT_FOUND");
+
+    std::fs::write(&disk, b"before").unwrap();
+    let takeover = host.station_action("dev", "takeover");
+    assert!(takeover.ok, "{:?}", takeover.error);
+    let taken = takeover.data.unwrap();
+    assert_eq!(taken["owner"], "user");
+    assert_eq!(taken["checkpoint"], "c1");
+
+    // The script is written; nothing is started, because this host does
+    // not run for a person.
+    let terminal = host.station_action("dev", "terminal");
+    assert!(terminal.ok, "{:?}", terminal.error);
+    assert_eq!(terminal.data.unwrap()["opened"], false);
+    let script = std::fs::read_to_string(fixture.home().join("run/terminal-dev.command")).unwrap();
+    assert!(script.starts_with("#!/bin/sh\nexec ssh -i '"), "{script}");
+    assert!(script.contains("StrictHostKeyChecking=yes"), "{script}");
+    assert!(script.trim_end().ends_with("'"), "{script}");
+
+    std::fs::write(&disk, b"user-broke-it").unwrap();
+    let discard = host.station_action("dev", "discard");
+    assert!(discard.ok, "{:?}", discard.error);
+    let back = discard.data.unwrap();
+    assert_eq!(back["owner"], "agent");
+    assert_eq!(back["discarded"], true);
+    assert_eq!(back["checkpoint"], "c2");
+    assert_eq!(std::fs::read(&disk).unwrap(), b"before");
+
+    // What the window shows afterwards comes from the status.
+    let status = host.call("env.status", json!({"env": "dev"})).unwrap();
+    assert_eq!(status["handover"]["before"], "c1");
+    assert_eq!(status["handover"]["after"], "c2");
+    assert_eq!(status["handover"]["discarded"], true);
+
+    // Handed back: no terminal again. Undone: nothing to compare either.
+    assert!(!host.station_action("dev", "terminal").ok);
+    assert_eq!(
+        host.station_action("dev", "changes").error.unwrap().code,
+        "SYSEMBLE_NOT_FOUND"
+    );
+
     host.shutdown();
 }
