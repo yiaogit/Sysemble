@@ -49,6 +49,75 @@ pub struct EnvUpParams {
     /// 省略时取来源工位的；永远是新建，名字已被占用时拒绝（contract L12）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// 给工位一块显示（带桌面的工位，MH 契约 Q3）：`true` 是 1280×800，或写出
+    /// `{width, height}`；`false` 是不要。省略时依次取 `env.yaml`、这台工位上次
+    /// 的设置、关。`from` 另起的工位不沿用来源工位的：要就写出来。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<DisplayRequest>,
+}
+
+/// A display as it is asked for: the switch, or a size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum DisplayRequest {
+    /// `true`：1280×800；`false`：不要显示。
+    Switch(bool),
+    /// 写出大小。
+    Size(DisplaySize),
+}
+
+/// The size of a workspace's display, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DisplaySize {
+    /// 640 到 1920，偶数。
+    #[schemars(range(min = 640, max = 1920))]
+    pub width: u32,
+    /// 480 到 1080，偶数。
+    #[schemars(range(min = 480, max = 1080))]
+    pub height: u32,
+}
+
+impl DisplaySize {
+    /// What `display: true` means.
+    pub const DEFAULT: DisplaySize = DisplaySize {
+        width: 1280,
+        height: 800,
+    };
+
+    /// Why this size is not taken, if it is not.
+    pub fn problem(&self) -> Option<String> {
+        let fits = (640..=1920).contains(&self.width) && (480..=1080).contains(&self.height);
+        if fits && self.width.is_multiple_of(2) && self.height.is_multiple_of(2) {
+            return None;
+        }
+        Some(format!(
+            "a display of {}x{} is not offered: the width is an even number from 640 to 1920, \
+             the height an even number from 480 to 1080",
+            self.width, self.height
+        ))
+    }
+}
+
+impl DisplayRequest {
+    /// The size asked for; `None`: no display.
+    pub fn size(&self) -> Option<DisplaySize> {
+        match self {
+            DisplayRequest::Switch(false) => None,
+            DisplayRequest::Switch(true) => Some(DisplaySize::DEFAULT),
+            DisplayRequest::Size(size) => Some(*size),
+        }
+    }
+}
+
+/// The display of a workspace, in `env.status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnvDisplay {
+    pub width: u32,
+    pub height: u32,
+    /// 桌面的窗口此刻是否开着。原生窗口还没有做，这一项现在恒为 `false`。
+    pub window_open: bool,
 }
 
 impl EnvUpParams {
@@ -86,6 +155,29 @@ impl MethodParams for EnvUpParams {
                         .to_string(),
                 );
             }
+        }
+        // The switch or a size: the two shapes are told apart here, where
+        // what is wrong with one can be said.
+        match params.get("display") {
+            None | Some(Value::Null) | Some(Value::Bool(_)) => {}
+            Some(display @ Value::Object(_)) => {
+                match serde_json::from_value::<DisplaySize>(display.clone()) {
+                    Ok(size) => {
+                        if let Some(problem) = size.problem() {
+                            problems.push(format!("/params/display: {problem}"));
+                        }
+                    }
+                    Err(_) => problems.push(
+                        "/params/display: a size is written {\"width\": W, \"height\": H}, \
+                         both whole numbers and nothing else"
+                            .to_string(),
+                    ),
+                }
+            }
+            Some(_) => problems.push(
+                "/params/display: must be true, false, or a size {\"width\": W, \"height\": H}"
+                    .to_string(),
+            ),
         }
         problems
     }
@@ -198,7 +290,39 @@ pub struct EnvStatusResult {
     /// 不含仓库目录：仓库动没动，看两个冻结点各自记下的提交号。
     #[serde(default)]
     pub handover: Option<HandoverInfo>,
+    /// 这台工位的显示；没开 `display` 的工位没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<EnvDisplay>,
 }
+
+// ---------------------------------------------------------------------------
+// env.frame
+// ---------------------------------------------------------------------------
+
+/// Parameters of `env.frame`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnvFrameParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 只取一块：`x,y,宽,高`，单位是帧的像素。不给就是整帧。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = "^[0-9]+,[0-9]+,[0-9]+,[0-9]+$"))]
+    pub region: Option<String>,
+    /// 整数倍放大（最近邻），1 到 4，默认 1。先裁剪，再放大。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 4))]
+    pub scale: Option<u32>,
+}
+
+impl MethodParams for EnvFrameParams {
+    fn example() -> Value {
+        json!({"env": "dev"})
+    }
+}
+
+/// Result of `env.frame`: the same shape as `target.frame`'s.
+pub type EnvFrameResult = super::TargetFrameResult;
 
 // ---------------------------------------------------------------------------
 // env.inspect
@@ -873,6 +997,62 @@ pub struct CheckpointInfo {
 #[cfg(test)]
 mod node_param_tests {
     use super::*;
+
+    #[test]
+    fn a_display_is_asked_for_as_a_switch_or_a_size() {
+        let on: EnvUpParams =
+            serde_json::from_value(json!({"name": "dev", "display": true})).unwrap();
+        assert_eq!(on.display.unwrap().size(), Some(DisplaySize::DEFAULT));
+        let off: EnvUpParams = serde_json::from_value(json!({"display": false})).unwrap();
+        assert_eq!(off.display.unwrap().size(), None);
+        let sized: EnvUpParams =
+            serde_json::from_value(json!({"display": {"width": 800, "height": 600}})).unwrap();
+        assert_eq!(
+            sized.display.unwrap().size(),
+            Some(DisplaySize {
+                width: 800,
+                height: 600
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(sized).unwrap()["display"],
+            json!({"width": 800, "height": 600})
+        );
+        assert!(serde_json::from_value::<EnvUpParams>(json!({"display": "on"})).is_err());
+
+        // What the checks say of each wrong shape and size.
+        let said = |display: Value| EnvUpParams::semantic_checks(&json!({"display": display}));
+        assert!(said(json!(true)).is_empty());
+        assert!(said(json!({"width": 640, "height": 480})).is_empty());
+        assert!(said(json!({"width": 1920, "height": 1080})).is_empty());
+        for wrong in [
+            json!({"width": 638, "height": 480}),
+            json!({"width": 641, "height": 480}),
+            json!({"width": 1280, "height": 1082}),
+        ] {
+            let problems = said(wrong.clone());
+            assert_eq!(problems.len(), 1, "{wrong}");
+            assert!(
+                problems[0].starts_with("/params/display: a display of"),
+                "{problems:?}"
+            );
+        }
+        for wrong in [json!("on"), json!(1), json!([800, 600])] {
+            assert!(
+                said(wrong.clone())[0].contains("must be true, false, or a size"),
+                "{wrong}"
+            );
+        }
+        for wrong in [
+            json!({"width": 800}),
+            json!({"width": 800, "height": 600, "depth": 24}),
+        ] {
+            assert!(
+                said(wrong.clone())[0].contains("a size is written"),
+                "{wrong}"
+            );
+        }
+    }
 
     fn up_problems(params: Value) -> Vec<String> {
         EnvUpParams::semantic_checks(&params)

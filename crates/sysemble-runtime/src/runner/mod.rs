@@ -309,6 +309,8 @@ impl Runner {
             egress_off: false,
             shutdown_timeout: self.config.shutdown_timeout,
             log_path: self.paths.logs.join("helper.log"),
+            // A sealed verifier never has a display (design 0024 §6).
+            display: None,
         };
         let started = Instant::now();
         let mut helper = Helper::launch(&spec).map_err(|error| {

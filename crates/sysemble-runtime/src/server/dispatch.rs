@@ -96,6 +96,7 @@ fn select_handler(name: &'static str) -> Handler {
         "target.serial" => handle_target_serial,
         "target.ui" => handle_target_ui,
         "target.frame" => handle_target_frame,
+        "env.frame" => handle_env_frame,
         "target.display" => handle_target_display,
         "target.input" => handle_target_input,
         "target.exec" => handle_target_exec,
@@ -437,6 +438,11 @@ fn handle_target_ui(context: &mut RequestContext<'_>) -> Result<Value, ApiError>
 fn handle_target_frame(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetFrameParams = context.parse_params()?;
     encode(supervisor(context)?.target_frame(&params, &context.client.session)?)
+}
+
+fn handle_env_frame(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EnvFrameParams = context.parse_params()?;
+    encode(supervisor(context)?.env_frame(&params, &context.client.session)?)
 }
 
 fn handle_target_display(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {

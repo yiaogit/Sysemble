@@ -34,6 +34,8 @@ pub struct HelperSpec {
     pub egress_off: bool,
     pub shutdown_timeout: u64,
     pub log_path: PathBuf,
+    /// A display of this many pixels (design 0024); never for a runner.
+    pub display: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +147,9 @@ impl Helper {
         if spec.egress_off {
             command.arg("--egress").arg("off");
         }
+        if let Some((width, height)) = spec.display {
+            command.arg("--display").arg(format!("{width}x{height}"));
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -231,6 +236,56 @@ impl Helper {
                         code,
                         reason: self.failure_reason("helper closed its stdout before ready"),
                     });
+                }
+            }
+        }
+    }
+
+    /// Ask the helper something with more to it than a command's name, and
+    /// give its whole answer: one question, one answer (design 0024 §3).
+    /// `question` must carry `cmd`. An answer that is not `ok` is an error
+    /// with what the helper said.
+    pub fn ask(&mut self, question: &Value, timeout: Duration) -> Result<Value, HelperError> {
+        let command = question
+            .get("cmd")
+            .and_then(Value::as_str)
+            .ok_or_else(|| HelperError::Control("a question without `cmd`".to_string()))?
+            .to_string();
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| HelperError::Control("stdin is closed".to_string()))?;
+        writeln!(stdin, "{question}")
+            .and_then(|_| stdin.flush())
+            .map_err(|error| HelperError::Control(error.to_string()))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(HelperError::Timeout(timeout));
+            }
+            match self
+                .lines
+                .recv_timeout((deadline - now).min(Duration::from_millis(50)))
+            {
+                Ok(value) => {
+                    if value.get("cmd").and_then(Value::as_str) == Some(command.as_str()) {
+                        if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                            return Ok(value);
+                        }
+                        return Err(HelperError::Control(
+                            value
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or("helper rejected the command")
+                                .to_string(),
+                        ));
+                    }
+                    self.remember(value);
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(HelperError::Control("helper closed its stdout".to_string()))
                 }
             }
         }

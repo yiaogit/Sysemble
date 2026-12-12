@@ -278,7 +278,7 @@ impl Client {
             .unwrap();
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
         let request = json!({
-            "v": 4,"id":format!("r{id}"),"method":method,"params":params,
+            "v": 5,"id":format!("r{id}"),"method":method,"params":params,
             "client":{"cli":"test","session":session,"agent":"test","cwd":"/tmp","actor":actor}
         });
         stream
@@ -332,7 +332,10 @@ impl Client {
             .last()
             .unwrap()
             .clone();
-        let job = up["result"]["job"].as_str().expect("job id").to_string();
+        let job = up["result"]["job"]
+            .as_str()
+            .unwrap_or_else(|| panic!("env.up gave no job: {up}"))
+            .to_string();
         self.call("job.wait", json!({"job": job, "timeout_s": 20}))
     }
 

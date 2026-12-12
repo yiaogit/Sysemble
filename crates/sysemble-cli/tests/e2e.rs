@@ -99,7 +99,7 @@ fn testhost_version_end_to_end() {
     let value = one_json_object(&output);
     assert_eq!(value["ok"], true);
     assert_eq!(value["data"]["cli"], VERSION);
-    assert_eq!(value["data"]["protocol"], 4);
+    assert_eq!(value["data"]["protocol"], 5);
     assert_eq!(value["data"]["runtime"]["ready"], true);
     assert_eq!(value["data"]["runtime"]["app_version"], VERSION);
 }

@@ -148,7 +148,7 @@ fn hello(socket: &Path) -> Value {
     let frames = request(
         socket,
         json!({
-            "v": 4,
+            "v": 5,
             "id": "h1",
             "method": "hello",
             "params": {},
@@ -190,7 +190,7 @@ fn acceptance_17_testhost_ready_sigterm_and_socket_cleanup() {
     );
     assert!(socket.exists(), "socket file should exist after ready");
     let reply = hello(&socket);
-    assert_eq!(reply["result"]["protocol"], 4);
+    assert_eq!(reply["result"]["protocol"], 5);
     assert_eq!(reply["result"]["ready"], true);
 
     stop_with_sigterm(&mut child);
@@ -215,7 +215,7 @@ fn acceptance_02_testhost_not_ready_gate() {
     let frames = request(
         &socket,
         json!({
-            "v": 4,
+            "v": 5,
             "id": "l1",
             "method": "env.list",
             "params": {},
@@ -261,7 +261,7 @@ fn trust_client_actor_flag_enables_declared_user() {
     let frames = request(
         &socket,
         json!({
-            "v": 4,
+            "v": 5,
             "id": "t1",
             "method": "env.takeover",
             "params": {"env": "dev"},
@@ -282,7 +282,7 @@ fn trust_client_actor_flag_enables_declared_user() {
     let door = socket.with_file_name("user-door.sock");
     let frames = request(
         &door,
-        json!({"v": 4, "id": "t2", "method": "env.takeover", "params": {"env": "dev"}}),
+        json!({"v": 5, "id": "t2", "method": "env.takeover", "params": {"env": "dev"}}),
     );
     let last = frames.last().expect("reply");
     assert_eq!(
@@ -347,7 +347,7 @@ fn full_chain_env_up_exec_down_through_testhost() {
 
     let up = request(
         &socket,
-        json!({"v": 4,"id":"u1","method":"env.up","params":{"name":"dev","repo":repo.display().to_string()},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
+        json!({"v": 5,"id":"u1","method":"env.up","params":{"name":"dev","repo":repo.display().to_string()},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
     );
     let job = up.last().unwrap()["result"]["job"]
         .as_str()
@@ -355,7 +355,7 @@ fn full_chain_env_up_exec_down_through_testhost() {
         .to_string();
     let waited = request(
         &socket,
-        json!({"v": 4,"id":"w1","method":"job.wait","params":{"job":job,"timeout_s":20},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
+        json!({"v": 5,"id":"w1","method":"job.wait","params":{"job":job,"timeout_s":20},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
     );
     assert_eq!(
         waited.last().unwrap()["result"]["state"],
@@ -366,7 +366,7 @@ fn full_chain_env_up_exec_down_through_testhost() {
     assert_eq!(hello["result"]["ready"], true);
     let exec = request(
         &socket,
-        json!({"v": 4,"id":"e1","method":"env.exec","params":{"env":"dev","argv":["sh","-c","printf chain"]},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
+        json!({"v": 5,"id":"e1","method":"env.exec","params":{"env":"dev","argv":["sh","-c","printf chain"]},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
     );
     let stdout: String = exec
         .iter()
@@ -448,7 +448,7 @@ fn long_home_starts_with_a_short_api_socket() {
     assert!(socket.starts_with(&short_root));
     let frames = request(
         &socket,
-        json!({"v": 4,"id":"h","method":"hello","params":{},"client":{"cli":"t","session":"s","agent":"t","cwd":"/tmp","actor":"user"}}),
+        json!({"v": 5,"id":"h","method":"hello","params":{},"client":{"cli":"t","session":"s","agent":"t","cwd":"/tmp","actor":"user"}}),
     );
     assert_eq!(frames.last().unwrap()["result"]["ready"], true);
     stop_with_sigterm(&mut child);

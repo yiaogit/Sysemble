@@ -42,6 +42,8 @@ pub mod env_codes {
     pub const RESOURCES_CPUS: &str = "env.resources.cpus";
     /// `resources.memory_mb` is outside 2048..=16384.
     pub const RESOURCES_MEMORY_MB: &str = "env.resources.memory_mb";
+    /// `display` names a size that is not offered.
+    pub const DISPLAY_SIZE: &str = "env.display.size";
     /// `ssh.key` is set but empty.
     pub const SSH_KEY_EMPTY: &str = "env.ssh.key.empty";
     /// `ssh.key` is set but the matching `.pub` file is missing.
@@ -115,6 +117,54 @@ pub struct EnvFile {
     pub resources: Resources,
     #[serde(default)]
     pub ssh: Ssh,
+    /// A display for the workspace (a desktop): `true` for the usual size,
+    /// or `{width, height}`. Absent or `false`: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<Display>,
+}
+
+/// `display` in `env.yaml`: the switch, or a size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Display {
+    Switch(bool),
+    Size(DisplaySize),
+}
+
+/// A display's size in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisplaySize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl DisplaySize {
+    /// What `display: true` means.
+    pub const DEFAULT: DisplaySize = DisplaySize {
+        width: 1280,
+        height: 800,
+    };
+
+    /// Whether this size is offered: even numbers, 640-1920 wide and
+    /// 480-1080 high.
+    pub fn offered(&self) -> bool {
+        (640..=1920).contains(&self.width)
+            && (480..=1080).contains(&self.height)
+            && self.width.is_multiple_of(2)
+            && self.height.is_multiple_of(2)
+    }
+}
+
+impl Display {
+    /// The size asked for; `None`: no display.
+    pub fn size(&self) -> Option<DisplaySize> {
+        match self {
+            Display::Switch(false) => None,
+            Display::Switch(true) => Some(DisplaySize::DEFAULT),
+            Display::Size(size) => Some(*size),
+        }
+    }
 }
 
 /// A loaded (and possibly invalid) environment definition.
@@ -329,6 +379,20 @@ fn validate_file(env_path: &Path, file: &EnvFile) -> Vec<Diagnostic> {
         ));
     }
 
+    if let Some(size) = file.display.and_then(|display| display.size()) {
+        if !size.offered() {
+            diagnostics.push(Diagnostic::error(
+                env_codes::DISPLAY_SIZE,
+                "/display",
+                format!(
+                    "display {}x{} is not offered: the width is an even number from 640 to 1920, \
+                     the height an even number from 480 to 1080",
+                    size.width, size.height
+                ),
+            ));
+        }
+    }
+
     if let Some(key) = &file.ssh.key {
         if key.trim().is_empty() {
             diagnostics.push(Diagnostic::error(
@@ -501,6 +565,62 @@ repo:
         let loaded = load_and_validate(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         loaded
+    }
+
+    #[test]
+    fn display_is_a_switch_or_a_size_and_only_offered_sizes_pass() {
+        let none = validate_with(ENV);
+        assert!(!none.has_errors());
+        assert_eq!(none.file.display, None);
+
+        let on = validate_with(&format!("{ENV}display: true\n"));
+        assert!(!on.has_errors());
+        assert_eq!(on.file.display.unwrap().size(), Some(DisplaySize::DEFAULT));
+        let off = validate_with(&format!("{ENV}display: false\n"));
+        assert!(!off.has_errors());
+        assert_eq!(off.file.display.unwrap().size(), None);
+
+        let sized = validate_with(&format!("{ENV}display:\n  width: 1920\n  height: 1080\n"));
+        assert!(!sized.has_errors());
+        assert_eq!(
+            sized.file.display.unwrap().size(),
+            Some(DisplaySize {
+                width: 1920,
+                height: 1080
+            })
+        );
+
+        for (width, height) in [
+            (638, 480),
+            (1922, 1080),
+            (800, 478),
+            (800, 1082),
+            (801, 600),
+        ] {
+            let loaded = validate_with(&format!(
+                "{ENV}display:\n  width: {width}\n  height: {height}\n"
+            ));
+            assert_eq!(
+                codes(&loaded),
+                vec![env_codes::DISPLAY_SIZE],
+                "{width}x{height}"
+            );
+        }
+        // Neither shape: the file does not parse as an environment.
+        let dir = temp_dir("display-shape");
+        for wrong in [
+            "display: on-please\n",
+            "display:\n  width: 800\n",
+            "display:\n  width: 800\n  height: 600\n  depth: 24\n",
+        ] {
+            let path = write_env(&dir, &format!("{ENV}{wrong}"));
+            let loaded = load_and_validate(&path);
+            assert!(
+                loaded.is_err() || loaded.as_ref().is_ok_and(LoadedEnv::has_errors),
+                "{wrong}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn codes(loaded: &LoadedEnv) -> Vec<&str> {

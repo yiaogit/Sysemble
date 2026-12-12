@@ -67,8 +67,10 @@ fn render_method(text: &mut String, spec: &MethodSpec) {
     ));
     text.push_str(&format!(
         "- 控制权：{}\n\n",
-        if spec.read_only {
+        if !spec.follows_control() {
             "只读方法，不拦截".to_string()
+        } else if spec.read_only {
+            "只读，但看的是控制方正在做的事：用户接管该工位时，来自 agent 的请求返回 `SYSEMBLE_USER_IN_CONTROL`".to_string()
         } else {
             "用户接管该工位时，来自 agent 的请求返回 `SYSEMBLE_USER_IN_CONTROL`".to_string()
         }

@@ -22,7 +22,7 @@ fn user_taken_fixture(tag: &str) -> (Fixture, RuntimeHandle, Client) {
 fn k16_every_workspace_target_is_blocked_after_takeover() {
     let (_fixture, _runtime, client) = user_taken_fixture("control");
     for spec in METHODS {
-        if spec.read_only || spec.name == "hello" {
+        if !spec.follows_control() || spec.name == "hello" {
             continue;
         }
         if matches!(

@@ -83,6 +83,17 @@ pub struct WorkspaceRecord {
     pub origin: Option<OriginRecord>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// The workspace's display (design 0024). Absent: it has none — every
+    /// record written before there were displays reads this way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<DisplayRecord>,
+}
+
+/// The size of a workspace's display, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayRecord {
+    pub width: u32,
+    pub height: u32,
 }
 
 impl WorkspaceRecord {
@@ -132,6 +143,17 @@ impl WorkspaceRecord {
         }
         if self.network != other.network {
             differences.push(format!("network {} -> {}", self.network, other.network));
+        }
+        if self.display != other.display {
+            let show = |display: &Option<DisplayRecord>| match display {
+                Some(display) => format!("{}x{}", display.width, display.height),
+                None => "none".to_string(),
+            };
+            differences.push(format!(
+                "display {} -> {}",
+                show(&self.display),
+                show(&other.display)
+            ));
         }
         if self.image.reference != other.image.reference || self.image.dir != other.image.dir {
             differences.push(format!(

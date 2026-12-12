@@ -177,7 +177,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, ParseFailure> {
             });
         }
 
-        let out = if spec.name == "target.frame" {
+        let out = if writes_a_picture(spec.name) {
             let mut tokens = std::mem::take(&mut method_tokens);
             let result = extract_frame_out(&mut tokens);
             method_tokens = tokens;
@@ -372,8 +372,9 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         Err(error) => return report_error(&error, invocation.json),
     };
 
-    if spec.name == "target.frame" {
+    if writes_a_picture(spec.name) {
         return output_frame(
+            spec.name,
             data,
             invocation.out.as_deref().unwrap_or_default(),
             invocation.json,
@@ -549,12 +550,18 @@ fn exit_status(code: i64) -> u8 {
     (code as u32 & 0xff) as u8
 }
 
-/// Write a `target.frame` result's PNG to the command-line-only `--out` path
-/// and render the frame-specific text/JSON result.
-fn output_frame(data: Value, out: &str, json: bool) -> u8 {
+/// The methods whose result is a picture: the command line takes `--out`
+/// for them, writes the PNG there, and never sends that option on.
+pub(crate) fn writes_a_picture(method: &str) -> bool {
+    matches!(method, "target.frame" | "env.frame")
+}
+
+/// Write a frame result's PNG to the command-line-only `--out` path and
+/// render the frame-specific text/JSON result.
+fn output_frame(method: &'static str, data: Value, out: &str, json: bool) -> u8 {
     let Some(object) = data.as_object() else {
         return report_error(
-            &CliError::internal("target.frame returned a non-object result"),
+            &CliError::internal(format!("{method} returned a non-object result")),
             json,
         );
     };
@@ -567,7 +574,7 @@ fn output_frame(data: Value, out: &str, json: bool) -> u8 {
         Ok(bytes) => bytes,
         Err(error) => {
             return report_error(
-                &CliError::internal(format!("target.frame returned invalid PNG data: {error}")),
+                &CliError::internal(format!("{method} returned invalid PNG data: {error}")),
                 json,
             )
         }
@@ -598,7 +605,7 @@ fn output_frame(data: Value, out: &str, json: bool) -> u8 {
     result.insert("bytes".to_string(), Value::from(bytes.len()));
     let result = Value::Object(result);
     if json {
-        print_success(&result, true, "target.frame", Wait::None, false);
+        print_success(&result, true, method, Wait::None, false);
     } else {
         println!(
             "wrote {out}: {width}x{height} PNG, {} bytes (frame {short}, region {region_text}, scale {scale})",
@@ -1005,7 +1012,7 @@ mod tests {
             for sample in registry_cli::sample_argument_variants(spec, &script_path) {
                 let mut tokens: Vec<String> = path.split(' ').map(str::to_string).collect();
                 tokens.extend(sample);
-                if spec.name == "target.frame" {
+                if writes_a_picture(spec.name) {
                     tokens.push("--out".to_string());
                     tokens.push(format!("{script_path}.png"));
                 }

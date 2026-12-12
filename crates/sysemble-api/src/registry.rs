@@ -379,6 +379,19 @@ const CLI_ENV_UP: &[CliArg] = &[
         choices: &[],
         help: "从一个节点另起一台（例如 dev:c4）；必须同时给 --name，不能与 --file 同用",
     },
+    CliArg {
+        field: "display",
+        option: Some("--display"),
+        value_name: None,
+        kind: CliValueKind::Bool,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "给工位一块显示（1280×800，带桌面）；别的大小写在 env.yaml 的 display 里",
+    },
 ];
 
 const CLI_ENV_LIST: &[CliArg] = &[CliArg {
@@ -1267,6 +1280,36 @@ const CLI_TARGET_FRAME: &[CliArg] = &[
     },
 ];
 
+const CLI_ENV_FRAME: &[CliArg] = &[
+    ENV_POSITIONAL,
+    CliArg {
+        field: "region",
+        option: Some("--region"),
+        value_name: Some("x,y,宽,高"),
+        kind: CliValueKind::String,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "只取一块，单位是帧的像素；不给就是整帧",
+    },
+    CliArg {
+        field: "scale",
+        option: Some("--scale"),
+        value_name: Some("倍数"),
+        kind: CliValueKind::Integer,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: Some("1"),
+        choices: &[],
+        help: "整数倍放大（最近邻），1 到 4；先裁剪，再放大",
+    },
+];
+
 const CLI_TARGET_INPUT: &[CliArg] = &[
     ENV_POSITIONAL,
     TARGET_NAME,
@@ -1656,16 +1699,26 @@ impl MethodSpec {
     pub fn possible_errors(&self) -> Vec<ErrorCode> {
         possible_errors(self)
     }
+
+    /// Whether an agent's call is refused while the user controls the
+    /// workspace. Every method that acts is; of those that only read, the
+    /// one that shows what the one in control is doing is too — the
+    /// workspace's own screen (MH contract Q3). A rule of the interface,
+    /// not isolation.
+    pub fn follows_control(&self) -> bool {
+        !self.read_only || self.name == "env.frame"
+    }
 }
 
 /// Registry-wide errors: `SYSEMBLE_NOT_READY` applies to everything except
-/// `hello`; `SYSEMBLE_USER_IN_CONTROL` applies to every non-read-only method.
+/// `hello`; `SYSEMBLE_USER_IN_CONTROL` applies to every method that follows
+/// who controls the workspace ([`MethodSpec::follows_control`]).
 pub fn possible_errors(spec: &MethodSpec) -> Vec<ErrorCode> {
     let mut codes = spec.errors.to_vec();
     if spec.name != "hello" {
         codes.push(ErrorCode::SysembleNotReady);
     }
-    if !spec.read_only {
+    if spec.follows_control() {
         codes.push(ErrorCode::SysembleUserInControl);
     }
     let mut unique = Vec::with_capacity(codes.len());
@@ -3065,6 +3118,30 @@ pub static METHODS: &[MethodSpec] = &[
         cli_args: CLI_TARGET_FRAME,
     },
     MethodSpec {
+        name: "env.frame",
+        cli: Some("env frame"),
+        summary: "工位的显示此刻的画面（PNG）；工位要开了 display。",
+        description: "只读，不进操作记录。用户任何时候都能取；agent 只在自己控制这台工位时能取，用户接管期间得到 `SYSEMBLE_USER_IN_CONTROL`（这是接口上的规矩，不是隔离）。每次都带图：结果里有整帧的摘要，调用方要省传输就自己比摘要。可以只取一块（`region`），可以整数倍放大（`scale`，最近邻）：先裁剪，再放大。工位没开 `display`：`SYSEMBLE_INVALID_ARGUMENT`。刚起来、客户机还没有点亮显示：等最多 2 秒，仍然没有就是 `SYSEMBLE_BUSY`，稍后再取。命令行把图写到 `--out` 指的文件。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleUserInControl,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvFrameParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvFrameParams>,
+        result_schema: result_schema::<EnvFrameResult>,
+        cli_args: CLI_ENV_FRAME,
+    },
+    MethodSpec {
         name: "target.display",
         cli: None,
         summary: "人操作被测机画面的快路：模拟器自带的远程画面，经一个套接字文件。",
@@ -3459,8 +3536,8 @@ mod tests {
         // `review.list`, `review.decide`, `review.pack`, `review.diff`,
         // `baseline.list`, `baseline.show`, `baseline.result`,
         // `baseline.waive`, and the five `credential.*` so far.
-        // MH (design 0023) adds `target.display`.
-        assert_eq!(count, 72);
+        // MH (design 0023) adds `target.display`; design 0024 `env.frame`.
+        assert_eq!(count, 73);
     }
 
     #[test]
@@ -3491,8 +3568,8 @@ mod tests {
             let errors = possible_errors(spec);
             assert_eq!(
                 errors.contains(&ErrorCode::SysembleUserInControl),
-                !spec.read_only,
-                "{}: USER_IN_CONTROL must follow read_only",
+                spec.follows_control(),
+                "{}: USER_IN_CONTROL must follow who controls",
                 spec.name
             );
             assert_eq!(
@@ -3516,6 +3593,7 @@ mod tests {
         let mut expected = vec![
             "doctor",
             "env.checkpoints",
+            "env.frame",
             "env.inspect",
             "env.list",
             "env.status",

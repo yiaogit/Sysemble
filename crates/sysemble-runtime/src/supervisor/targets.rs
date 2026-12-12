@@ -283,6 +283,7 @@ impl Supervisor {
     /// in it no longer holds.
     fn machine_gone(&self, name: &str) {
         self.close_displays(name, None);
+        self.forget_frame(name);
         self.target_tool_ready
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

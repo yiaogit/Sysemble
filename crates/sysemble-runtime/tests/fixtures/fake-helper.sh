@@ -10,6 +10,7 @@ cpus=""
 memory=""
 shutdown_timeout="10"
 repo_dir=""
+display=""
 original_args="$*"
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -26,6 +27,7 @@ while [ $# -gt 0 ]; do
         --extra-disk) shift ;;
         --egress) shift ;;
         --mode) shift ;;
+        --display) display=$2; shift ;;
         --no-repo|--control-stdin) ;;
     esac
     shift
@@ -136,6 +138,27 @@ while IFS= read -r line; do
                 paused=false
                 write_state running true null null null
                 printf '{"ok":true,"cmd":"resume","ms":1,"state":"running","paused":false}\n'
+            fi
+            ;;
+        frame)
+            # The picture is whatever the test put beside the mode file:
+            # `fake-frame.png`, with `fake-frame-seed` naming its state.
+            frame_path=$(printf '%s' "$line" | sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+            known=$(printf '%s' "$line" | sed -n 's/.*"known"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+            printf '%s\n' "$line" >> "$state_dir/frame-questions.txt"
+            if [ -z "$display" ]; then
+                printf '{"ok":false,"cmd":"frame","error":"this workspace has no display"}\n'
+            elif [ -z "$repo_dir" ] || [ ! -r "$repo_dir/fake-frame.png" ]; then
+                printf '{"ok":false,"cmd":"frame","error":"no picture yet"}\n'
+            else
+                seed=$(cat "$repo_dir/fake-frame-seed" 2>/dev/null || echo 1)
+                if [ -n "$known" ] && [ "$known" = "$seed" ]; then
+                    printf '{"ok":true,"cmd":"frame","ms":0,"unchanged":true,"seed":"%s"}\n' "$seed"
+                else
+                    cp "$repo_dir/fake-frame.png" "$frame_path.tmp" && mv "$frame_path.tmp" "$frame_path"
+                    printf 'x' >> "$state_dir/frames-written.txt"
+                    printf '{"ok":true,"cmd":"frame","ms":1,"seed":"%s"}\n' "$seed"
+                fi
             fi
             ;;
         stop)

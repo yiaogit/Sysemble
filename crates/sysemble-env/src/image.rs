@@ -43,6 +43,10 @@ pub struct ImageDev {
     pub control_tag: String,
     #[serde(default)]
     pub ssh: Option<ImageDevSsh>,
+    /// Whether the image starts a desktop when the kernel command line
+    /// carries `sysemble.display=1` (image 0.5.0 and later).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub display: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -2936,6 +2936,196 @@
       "summary": "收尾：关掉本会话创建的、不在 --keep 里的工位。",
       "target_param": null
     },
+    "env.frame": {
+      "cli": "env frame",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "region",
+          "help": "只取一块，单位是帧的像素；不给就是整帧",
+          "key_value": false,
+          "kind": "string",
+          "option": "--region",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "x,y,宽,高"
+        },
+        {
+          "choices": [],
+          "default": "1",
+          "field": "scale",
+          "help": "整数倍放大（最近邻），1 到 4；先裁剪，再放大",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--scale",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "倍数"
+        }
+      ],
+      "description": "只读，不进操作记录。用户任何时候都能取；agent 只在自己控制这台工位时能取，用户接管期间得到 `SYSEMBLE_USER_IN_CONTROL`（这是接口上的规矩，不是隔离）。每次都带图：结果里有整帧的摘要，调用方要省传输就自己比摘要。可以只取一块（`region`），可以整数倍放大（`scale`，最近邻）：先裁剪，再放大。工位没开 `display`：`SYSEMBLE_INVALID_ARGUMENT`。刚起来、客户机还没有点亮显示：等最多 2 秒，仍然没有就是 `SYSEMBLE_BUSY`，稍后再取。命令行把图写到 `--out` 指的文件。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.frame`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "只取一块：`x,y,宽,高`，单位是帧的像素。不给就是整帧。",
+            "pattern": "^[0-9]+,[0-9]+,[0-9]+,[0-9]+$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scale": {
+            "description": "整数倍放大（最近邻），1 到 4，默认 1。先裁剪，再放大。",
+            "format": "uint32",
+            "maximum": 4,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.frame`. The command line writes `png_base64` to `--out` on the caller's side; the runtime's state does not change.",
+        "properties": {
+          "frame": {
+            "additionalProperties": false,
+            "description": "整帧的摘要、尺寸与时间。",
+            "properties": {
+              "digest": {
+                "description": "SHA-256 of the PNG, hex.",
+                "type": "string"
+              },
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "taken_at": {
+                "description": "When it was taken, RFC 3339 UTC.",
+                "type": "string"
+              },
+              "width": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "digest",
+              "height",
+              "taken_at",
+              "width"
+            ],
+            "type": "object"
+          },
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "png_base64": {
+            "description": "The picture: the region, enlarged. PNG, base64.",
+            "type": "string"
+          },
+          "region": {
+            "additionalProperties": false,
+            "description": "取的是哪一块（整帧时就是整帧的范围）。",
+            "properties": {
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "width": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "x": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "height",
+              "width",
+              "x",
+              "y"
+            ],
+            "type": "object"
+          },
+          "scale": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "description": "返回的图片的宽与高：块的宽、高各乘以倍数。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "frame",
+          "height",
+          "png_base64",
+          "region",
+          "scale",
+          "width"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "工位的显示此刻的画面（PNG）；工位要开了 display。",
+      "target_param": "env"
+    },
     "env.handback": {
       "cli": null,
       "cli_args": [],
@@ -4002,6 +4192,35 @@
               "null"
             ]
           },
+          "display": {
+            "additionalProperties": false,
+            "description": "这台工位的显示；没开 `display` 的工位没有这一项。",
+            "properties": {
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "width": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "window_open": {
+                "description": "桌面的窗口此刻是否开着。原生窗口还没有做，这一项现在恒为 `false`。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "height",
+              "width",
+              "window_open"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "handover": {
             "additionalProperties": false,
             "default": null,
@@ -4789,6 +5008,19 @@
           "required": false,
           "trailing": false,
           "value_name": "工位:检查点"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "display",
+          "help": "给工位一块显示（1280×800，带桌面）；别的大小写在 env.yaml 的 display 里",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--display",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
         }
       ],
       "description": "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
@@ -4820,6 +5052,48 @@
               "integer",
               "null"
             ]
+          },
+          "display": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "description": "`true`：1280×800；`false`：不要显示。",
+                    "type": "boolean"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "写出大小。",
+                    "properties": {
+                      "height": {
+                        "description": "480 到 1080，偶数。",
+                        "format": "uint32",
+                        "maximum": 1080,
+                        "minimum": 480,
+                        "type": "integer"
+                      },
+                      "width": {
+                        "description": "640 到 1920，偶数。",
+                        "format": "uint32",
+                        "maximum": 1920,
+                        "minimum": 640,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "height",
+                      "width"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "description": "A display as it is asked for: the switch, or a size."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "给工位一块显示（带桌面的工位，MH 契约 Q3）：`true` 是 1280×800，或写出 `{width, height}`；`false` 是不要。省略时依次取 `env.yaml`、这台工位上次 的设置、关。`from` 另起的工位不沿用来源工位的：要就写出来。"
           },
           "file": {
             "description": "可选的 `env.yaml` 路径。",
@@ -13399,5 +13673,5 @@
       "target_param": "env"
     }
   },
-  "protocol_version": 4
+  "protocol_version": 5
 }

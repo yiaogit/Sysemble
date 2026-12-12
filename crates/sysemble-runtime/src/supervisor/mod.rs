@@ -9,6 +9,7 @@ mod checkpoint;
 mod checks;
 mod credentials;
 mod display;
+mod frame;
 mod handover;
 mod helper;
 mod verdicts;
@@ -46,15 +47,15 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sysemble_api::{
     Actor, ApiError, BaseImageRef, Channels, CheckpointInfo, CheckpointKind, CredentialsMode,
-    EnvCheckpointParams, EnvCheckpointResult, EnvCheckpointsParams, EnvCheckpointsResult,
-    EnvDownParams, EnvDownResult, EnvExecParams, EnvExecResult, EnvFinishParams, EnvFinishResult,
-    EnvHandbackParams, EnvHandbackResult, EnvInspectParams, EnvInspectResult, EnvListItem,
-    EnvListResult, EnvResetParams, EnvResetResult, EnvRestoreParams, EnvRestoreResult, EnvRmParams,
-    EnvRmResult, EnvRunParams, EnvRunResult, EnvState, EnvStatusParams, EnvStatusResult,
-    EnvTakeoverParams, EnvTakeoverResult, EnvTreeParams, EnvTreeResult, EnvUpParams, EnvUpResult,
-    ErrorCode, FinishAction, FinishOutcome, HelperStatus, NetworkMode, NodeRef, Owner, RepoMode,
-    RepoPoint, RepoStatus, ReviewRequestParams, ReviewRequestResult, ReviewState, RunStep,
-    SshAccess, SummaryResult, RESTORE_REPO_NOTE,
+    DisplayRequest, DisplaySize, EnvCheckpointParams, EnvCheckpointResult, EnvCheckpointsParams,
+    EnvCheckpointsResult, EnvDownParams, EnvDownResult, EnvExecParams, EnvExecResult,
+    EnvFinishParams, EnvFinishResult, EnvHandbackParams, EnvHandbackResult, EnvInspectParams,
+    EnvInspectResult, EnvListItem, EnvListResult, EnvResetParams, EnvResetResult, EnvRestoreParams,
+    EnvRestoreResult, EnvRmParams, EnvRmResult, EnvRunParams, EnvRunResult, EnvState,
+    EnvStatusParams, EnvStatusResult, EnvTakeoverParams, EnvTakeoverResult, EnvTreeParams,
+    EnvTreeResult, EnvUpParams, EnvUpResult, ErrorCode, FinishAction, FinishOutcome, HelperStatus,
+    NetworkMode, NodeRef, Owner, RepoMode, RepoPoint, RepoStatus, ReviewRequestParams,
+    ReviewRequestResult, ReviewState, RunStep, SshAccess, SummaryResult, RESTORE_REPO_NOTE,
 };
 use sysemble_env::{is_image_path, load_image_dir, ImageSource, ResolvedImage};
 
@@ -81,6 +82,10 @@ pub struct SupervisorConfig {
     pub limits: BudgetLimits,
     pub ready_timeout: Duration,
     pub helper_shutdown_timeout: u64,
+    /// Development: give a workspace a display although its image starts
+    /// no desktop (`SYSEMBLE_DISPLAY_WITHOUT_DESKTOP=1`, read once when the
+    /// config is built). What shows is the console.
+    pub display_without_desktop: bool,
     pub recovery_delay: Duration,
     /// Explicit image root (test host / development): either a direct image
     /// directory or a root containing `<version>/`.
@@ -158,6 +163,8 @@ impl SupervisorConfig {
             limits: BudgetLimits::default(),
             ready_timeout: Duration::from_secs(180),
             helper_shutdown_timeout: 10,
+            display_without_desktop: std::env::var_os("SYSEMBLE_DISPLAY_WITHOUT_DESKTOP")
+                .is_some_and(|value| value == "1"),
             recovery_delay: Duration::ZERO,
             guest_tool: None,
             checkpoint_trace: None,
@@ -256,6 +263,9 @@ struct UpSpec {
     /// The hold on the source workspace, taken when the request was
     /// accepted and released as soon as the new disk is in place.
     source_hold: Option<Reservation>,
+    /// The display the workspace is to have (design 0024): its size, or
+    /// none.
+    display: Option<record::DisplayRecord>,
 }
 
 /// A path as it can be pasted into a shell: as it is when it has nothing a
@@ -364,6 +374,10 @@ pub struct Supervisor {
     /// The open fast paths to targets' screens (design 0023), by
     /// `workspace/target`.
     displays: std::sync::Mutex<std::collections::HashMap<String, Arc<display::DisplayHandle>>>,
+    /// The last frame taken of each workspace's own display (design 0024),
+    /// and the lock that makes taking one a single step.
+    frames: std::sync::Mutex<std::collections::HashMap<String, frame::Kept>>,
+    frame_locks: std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::Mutex<()>>>>,
     /// Workspace names whose env.up job has been returned but whose record
     /// may not be written yet.
     pending_ups: std::sync::Mutex<BTreeMap<String, String>>,
@@ -494,6 +508,8 @@ impl Supervisor {
             ownership_lock: std::sync::Mutex::new(()),
             handover_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             displays: std::sync::Mutex::new(std::collections::HashMap::new()),
+            frames: std::sync::Mutex::new(std::collections::HashMap::new()),
+            frame_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
@@ -875,6 +891,13 @@ impl Supervisor {
             handover: handover::Handovers::new(&paths.dir)
                 .last()
                 .map(|last| last.info(&record.name)),
+            display: record.display.map(|display| sysemble_api::EnvDisplay {
+                width: display.width,
+                height: display.height,
+                // The window is not made yet (H3b); the field is, so that
+                // making it changes no shape.
+                window_open: false,
+            }),
         }
     }
 
@@ -1907,6 +1930,56 @@ impl Supervisor {
         self.helper_command(name, "status")
     }
 
+    /// One question to a workspace's helper and its answer; the error is
+    /// what the helper said, or why it could not be asked.
+    fn helper_ask(&self, name: &str, question: &Value) -> Result<Value, String> {
+        let mut helpers = self.helpers.lock().unwrap_or_else(|p| p.into_inner());
+        let helper = helpers
+            .get_mut(name)
+            .ok_or_else(|| format!("workspace `{name}` has no live helper"))?;
+        helper
+            .ask(question, Duration::from_secs(5))
+            .map_err(|error| match error {
+                helper::HelperError::Control(said) => said,
+                other => other.to_string(),
+            })
+    }
+
+    fn frame_lock(&self, name: &str) -> Arc<std::sync::Mutex<()>> {
+        Arc::clone(
+            self.frame_locks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .entry(name.to_string())
+                .or_default(),
+        )
+    }
+
+    fn kept_frame(&self, name: &str) -> Option<frame::Kept> {
+        self.frames
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(name)
+            .cloned()
+    }
+
+    fn keep_frame(&self, name: &str, kept: frame::Kept) {
+        self.frames
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(name.to_string(), kept);
+    }
+
+    /// Forget the kept frame of a workspace and what a helper may have left
+    /// of one on disk: when its machine starts and when it goes away.
+    fn forget_frame(&self, name: &str) {
+        self.frames
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(name);
+        frame::clear_files(&self.paths(name));
+    }
+
     fn helper_command(&self, name: &str, command: &str) -> Result<helper::HelperReply, ApiError> {
         let mut helpers = self.helpers.lock().unwrap_or_else(|p| p.into_inner());
         let helper = helpers.get_mut(name).ok_or_else(|| {
@@ -2303,6 +2376,17 @@ impl Supervisor {
         if let Some(network) = params.network {
             spec.network = network;
         }
+        // A display is not taken over from the source (MH contract Q3: off
+        // unless asked for); who starts from a workspace with a desktop is
+        // told that this one has none.
+        let source_display = spec.display.take();
+        spec.display = self.display_asked(params.display, &spec.image_dir)?;
+        if spec.display.is_none() && source_display.is_some() && params.display.is_none() {
+            spec.warnings.push(format!(
+                "the source workspace `{}` has a display and this one has none; add `display` to get one",
+                node.workspace
+            ));
+        }
         // The repository: the given one, else the source's. A source without
         // one gives a new workspace without one.
         let repo = params.repo.clone().map(PathBuf::from).or(spec.repo.clone());
@@ -2338,6 +2422,7 @@ impl Supervisor {
         let mut repo = params.repo.clone().map(PathBuf::from);
         let mut file_cpus = None;
         let mut file_memory_mb = None;
+        let mut file_display = None;
         let mut image_override = None;
         let mut warnings = Vec::new();
         if let Some(file) = &params.file {
@@ -2363,6 +2448,13 @@ impl Supervisor {
             file_cpus = Some(loaded.file.resources.cpus);
             file_memory_mb = Some(u64::from(loaded.file.resources.memory_mb));
             image_override = loaded.file.image.clone();
+            file_display = loaded.file.display.map(|display| match display.size() {
+                Some(size) => DisplayRequest::Size(DisplaySize {
+                    width: size.width,
+                    height: size.height,
+                }),
+                None => DisplayRequest::Switch(false),
+            });
         }
         let repo_path = repo.unwrap_or_else(|| PathBuf::from(cwd));
         let cpus = params.cpus.or(file_cpus).unwrap_or(4);
@@ -2404,7 +2496,26 @@ impl Supervisor {
             )));
         }
         let ssh = image.manifest.dev.as_ref().and_then(|dev| dev.ssh.clone());
+        // The display: what this request says, else what env.yaml says,
+        // else what this workspace had when it last ran, else none.
+        let display = match params.display.or(file_display) {
+            Some(asked) => self.display_asked(Some(asked), &image.dir)?,
+            None => {
+                let kept = self.records().get(&name).and_then(|record| record.display);
+                match kept {
+                    Some(kept) => self.display_asked(
+                        Some(DisplayRequest::Size(DisplaySize {
+                            width: kept.width,
+                            height: kept.height,
+                        })),
+                        &image.dir,
+                    )?,
+                    None => None,
+                }
+            }
+        };
         Ok(UpSpec {
+            display,
             name,
             cpus,
             memory_mb,
@@ -2442,8 +2553,39 @@ impl Supervisor {
         })
     }
 
+    /// The display a request asks for, checked: the size is one that is
+    /// offered, and the image starts a desktop when told to.
+    fn display_asked(
+        &self,
+        asked: Option<DisplayRequest>,
+        image_dir: &Path,
+    ) -> Result<Option<record::DisplayRecord>, ApiError> {
+        let Some(size) = asked.and_then(|asked| asked.size()) else {
+            return Ok(None);
+        };
+        if let Some(problem) = size.problem() {
+            return Err(ApiError::invalid(problem));
+        }
+        let with_desktop = load_image_dir(image_dir, ImageSource::EnvDir, None)
+            .ok()
+            .and_then(|image| image.manifest.dev)
+            .is_some_and(|dev| dev.display);
+        if !with_desktop && !self.config.display_without_desktop {
+            return Err(ApiError::invalid(format!(
+                "the image in {} has no desktop: a workspace with a display needs image 0.5.0 or later",
+                image_dir.display()
+            ))
+            .with_next("start the workspace without `display`, or install a newer image"));
+        }
+        Ok(Some(record::DisplayRecord {
+            width: size.width,
+            height: size.height,
+        }))
+    }
+
     fn record_for(&self, spec: &UpSpec) -> WorkspaceRecord {
         WorkspaceRecord {
+            display: spec.display,
             name: spec.name.clone(),
             id: String::new(),
             state: "ready".to_string(),
@@ -2708,6 +2850,7 @@ impl Supervisor {
             egress_off: spec.network == NetworkMode::Off,
             shutdown_timeout: self.config.helper_shutdown_timeout,
             log_path: paths.helper_log(),
+            display: spec.display.map(|display| (display.width, display.height)),
         };
         if job.is_some_and(|job| job.cancelled()) {
             return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
@@ -3488,6 +3631,7 @@ impl Supervisor {
             allow_host_key_change,
             from: None,
             source_hold: None,
+            display: record.display,
         })
     }
 
@@ -3526,6 +3670,7 @@ impl Supervisor {
             .map(|disk| disk.sha256.clone())
             .unwrap_or_default();
         let spec = UpSpec {
+            display: record.display,
             name: name.clone(),
             cpus: record.cpus,
             memory_mb: record.memory_mb,
@@ -3648,6 +3793,7 @@ impl Supervisor {
             .map(|disk| disk.sha256.clone())
             .unwrap_or_default();
         let spec = UpSpec {
+            display: record.display,
             name: name.clone(),
             cpus: record.cpus,
             memory_mb: record.memory_mb,
@@ -3867,6 +4013,7 @@ fn load_workspaces(home: &Path) -> BTreeMap<String, WorkspaceRecord> {
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                 .unwrap_or_default();
             let record = WorkspaceRecord {
+                display: None,
                 name: name.to_string(),
                 id: String::new(),
                 state: if state.state.is_empty() {

@@ -68,7 +68,7 @@ pub fn check_control(
         return Some(user_only(spec.name));
     }
 
-    if spec.read_only {
+    if !spec.follows_control() {
         return None;
     }
 
@@ -140,13 +140,31 @@ mod tests {
     }
 
     #[test]
+    fn the_workspaces_own_screen_follows_who_controls_though_it_only_reads() {
+        let frame = find("env.frame").unwrap();
+        assert!(frame.read_only && frame.follows_control());
+        let ownership = stub();
+        // `dev` is the user's in the stub: the agent is refused, the user
+        // and the system are not; a workspace the agent controls is shown.
+        let refused = check_control(frame, Actor::Agent, Some("dev"), &ownership).unwrap();
+        assert_eq!(refused.code, ErrorCode::SysembleUserInControl);
+        assert!(check_control(frame, Actor::User, Some("dev"), &ownership).is_none());
+        assert!(check_control(frame, Actor::System, Some("dev"), &ownership).is_none());
+        assert!(check_control(frame, Actor::Agent, Some("other"), &ownership).is_none());
+        // The target's screen stays readable to the agent, as before.
+        let target = find("target.frame").unwrap();
+        assert!(check_control(target, Actor::Agent, Some("dev"), &ownership).is_none());
+    }
+
+    #[test]
     fn control_hook_exempts_read_only_methods() {
         let ownership = stub();
         for spec in sysemble_api::METHODS {
             let blocked = check_control(spec, Actor::Agent, Some("dev"), &ownership).is_some();
             assert_eq!(
-                blocked, !spec.read_only,
-                "{}: control must follow the read-only flag",
+                blocked,
+                spec.follows_control(),
+                "{}: control must follow the read-only flag (and the one read that follows who controls)",
                 spec.name
             );
         }
