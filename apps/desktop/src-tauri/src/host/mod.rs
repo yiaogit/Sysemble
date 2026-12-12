@@ -538,6 +538,76 @@ impl DesktopApp {
         self.action("env.down", json!({ "env": env }))
     }
 
+    /// One picture of a target's screen for the live view (design 0022 §3).
+    /// When it is the picture the page already has (`known` is its digest),
+    /// only that is said and the picture is not sent again. Not traced: the
+    /// page asks many times a second.
+    pub fn target_frame(&self, env: &str, name: Option<&str>, known: Option<&str>) -> ActionResult {
+        let mut params = json!({ "env": env });
+        if let Some(name) = name {
+            params["name"] = json!(name);
+        }
+        match self.call("target.frame", params) {
+            Ok(mut data) => {
+                if known.is_some() && data["frame"]["digest"].as_str() == known {
+                    data = json!({ "unchanged": true, "frame": data["frame"] });
+                }
+                ActionResult::ok(data)
+            }
+            Err(error) => ActionResult::err(UiError::from_api("target.frame", error)),
+        }
+    }
+
+    /// Keys, text or pointer actions from the person at the live view
+    /// (design 0022 §4). Only while the user controls the workspace: when
+    /// the agent does, the picture is for looking only and nothing is sent.
+    pub fn target_input(&self, env: &str, name: Option<&str>, input: Value) -> ActionResult {
+        const METHOD: &str = "target.input";
+        let status = match self.call("env.status", json!({ "env": env })) {
+            Ok(status) => status,
+            Err(error) => return ActionResult::err(UiError::from_api("env.status", error)),
+        };
+        if status["owner"] == "agent" {
+            return ActionResult::err(UiError {
+                method: METHOD.to_string(),
+                code: sysemble_api::ErrorCode::SysembleInvalidArgument
+                    .as_str()
+                    .to_string(),
+                message: format!(
+                    "workspace `{env}` is under the agent's control; nothing was sent"
+                ),
+                retryable: false,
+                next: Some("take it over first".to_string()),
+            });
+        }
+        let mut params = json!({ "env": env });
+        if let Some(name) = name {
+            params["name"] = json!(name);
+        }
+        let mut given = 0;
+        for field in ["text", "keys", "pointer"] {
+            if let Some(value) = input.get(field).filter(|value| !value.is_null()) {
+                params[field] = value.clone();
+                given += 1;
+            }
+        }
+        if given != 1 || input.as_object().is_some_and(|object| object.len() != 1) {
+            return ActionResult::err(UiError {
+                method: METHOD.to_string(),
+                code: sysemble_api::ErrorCode::SysembleInvalidArgument
+                    .as_str()
+                    .to_string(),
+                message: "give exactly one of text, keys and pointer".to_string(),
+                retryable: false,
+                next: None,
+            });
+        }
+        match self.call(METHOD, params) {
+            Ok(data) => ActionResult::ok(data),
+            Err(error) => ActionResult::err(UiError::from_api(METHOD, error)),
+        }
+    }
+
     /// What waits for the user (design 0020 §2).
     pub fn pending(&self) -> self::decisions::PendingView {
         self::decisions::build_pending(self)

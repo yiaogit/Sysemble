@@ -979,6 +979,206 @@
     return { buttons, cost };
   }
 
+  /* ------------------------------------------------- the target's screen */
+
+  // The live view of a target (design 0022). `ui.screen` holds the last
+  // picture; a loop of its own reads the next one and writes it into the
+  // page without drawing the page again.
+  const SCREEN_MIN_GAP_MS = 67; // at most 15 pictures a second
+  const SCREEN_IDLE_MS = 400;
+
+  function screenTarget(name) {
+    const targets = ui.targets && ui.targets.env === name ? ui.targets.list : null;
+    const shown = ui.screen && ui.screen.env === name && ui.screen.src ? ui.screen.name : null;
+    return logic.liveTarget(targets, shown);
+  }
+
+  function screenCaption(view, target) {
+    const shown = ui.screen && ui.screen.env === view.list.name && ui.screen.name === target.name ? ui.screen : null;
+    const parts = [t("screen.source", { name: target.name })];
+    if (shown && shown.takenAt) parts.push(new Date(shown.takenAt).toLocaleTimeString(I.lang() === "zh" ? "zh-CN" : "en-GB"));
+    if (target.state !== "running") parts.push(t("screen.stopped"));
+    return parts.join(" · ");
+  }
+
+  function screenHint(view, target) {
+    if (target.state !== "running") return t("screen.stopped.hint");
+    if (!userControls(view)) return t("screen.watch");
+    return t(target.pointer ? "screen.operate.pointer" : "screen.operate.keys");
+  }
+
+  function screenBlock(view) {
+    if (!isLive(view)) return null;
+    const name = view.list.name;
+    const target = screenTarget(name);
+    if (!target) return null;
+    const shown = ui.screen && ui.screen.env === name && ui.screen.name === target.name ? ui.screen : null;
+    const mine = userControls(view) && target.state === "running";
+    const img = h("img", {
+      id: "screen-img",
+      class: "screen-img",
+      alt: t("screen.alt", { name: target.name }),
+      draggable: "false",
+      src: shown && shown.src ? shown.src : null,
+    });
+    const box = h(
+      "div",
+      {
+        id: "screen-box",
+        class: `screen${mine ? " mine" : ""}`,
+        tabindex: "0",
+        role: "application",
+        "aria-label": t("screen.alt", { name: target.name }),
+        onfocus: () => {
+          ui.screenFocused = true;
+        },
+        onblur: (event) => {
+          // A box that is being replaced by a new drawing has not lost
+          // the focus as far as the person is concerned.
+          if (document.contains(event.currentTarget)) ui.screenFocused = false;
+        },
+        onkeydown: (event) => screenKey(event, name, target),
+        onclick: (event) => screenPoint(event, name, target, "left"),
+        oncontextmenu: (event) => screenPoint(event, name, target, "right"),
+        onwheel: (event) => screenWheel(event, name, target),
+      },
+      img,
+      shown && shown.src ? null : h("div", { class: "screen-empty", text: t("screen.waiting") }),
+    );
+    return h(
+      "div",
+      null,
+      h("div", { class: "section-label", text: t("station.screen") }),
+      box,
+      h(
+        "div",
+        { class: "screen-line row" },
+        h("span", { id: "screen-caption", class: "muted grow", text: screenCaption(view, target) }),
+        h("span", { class: mine ? "screen-mode mine" : "screen-mode", text: screenHint(view, target) }),
+      ),
+    );
+  }
+
+  function currentStation() {
+    if (!snapshot || !ui.selected) return null;
+    return list(snapshot.stations).find((item) => item.list.name === ui.selected) || null;
+  }
+
+  // One turn of the loop: read a picture if somebody can see it.
+  async function screenTick() {
+    let wait = SCREEN_IDLE_MS;
+    try {
+      const view = ui.view === "stations" && !document.hidden && document.hasFocus() ? currentStation() : null;
+      const target = view && isLive(view) ? screenTarget(view.list.name) : null;
+      // A stopped target keeps its last picture on the page; none is read.
+      if (invoke && target && target.state === "running") {
+        const env = view.list.name;
+        const same = ui.screen && ui.screen.env === env && ui.screen.name === target.name;
+        const started = Date.now();
+        const answer = await invoke("target_frame", { env, name: target.name, known: same ? ui.screen.digest : null });
+        if (answer && answer.ok === true && ui.selected === env) {
+          const data = answer.data || {};
+          const frame = data.frame || {};
+          if (!data.unchanged && data.png_base64) {
+            ui.screen = {
+              env,
+              name: target.name,
+              digest: frame.digest,
+              src: `data:image/png;base64,${data.png_base64}`,
+              width: frame.width,
+              height: frame.height,
+              takenAt: frame.taken_at,
+            };
+            const img = $("screen-img");
+            if (img && img.getAttribute("src")) img.src = ui.screen.src;
+            else render(true);
+          } else if (same) ui.screen.takenAt = frame.taken_at || ui.screen.takenAt;
+          const caption = $("screen-caption");
+          if (caption) caption.textContent = screenCaption(view, target);
+          wait = Math.max(0, SCREEN_MIN_GAP_MS - (Date.now() - started));
+        } else wait = 1000; // not running just now, or busy: the last picture stays
+      }
+    } catch {
+      wait = 1000;
+    }
+    setTimeout(screenTick, wait);
+  }
+
+  // Input from the person at the screen. Presses wait in a line and go out
+  // in order, neighbours together; nothing is sent while the agent controls
+  // the workspace (the host refuses it as well).
+  const screenQueue = [];
+  let screenSending = false;
+
+  async function screenFlush(env, name) {
+    if (screenSending) return;
+    screenSending = true;
+    try {
+      while (screenQueue.length > 0) {
+        const calls = logic.liveBatches(screenQueue.splice(0, screenQueue.length));
+        for (const input of calls) {
+          const answer = await invoke("target_input", { env, name, input });
+          if (!answer || answer.ok !== true) {
+            screenQueue.length = 0;
+            showFailure(t("toast.failed.input", { name }), answer && answer.error);
+            return;
+          }
+        }
+      }
+    } catch (error) {
+      screenQueue.length = 0;
+      showFailure(t("toast.failed.input", { name }), error);
+    } finally {
+      screenSending = false;
+    }
+  }
+
+  function screenMine() {
+    const view = currentStation();
+    const target = view ? screenTarget(view.list.name) : null;
+    return Boolean(invoke && view && userControls(view) && target && target.state === "running");
+  }
+
+  function screenKey(event, env, target) {
+    if (!screenMine()) return;
+    const press = logic.liveKey(event);
+    if (!press) return;
+    event.preventDefault();
+    event.stopPropagation();
+    screenQueue.push(press);
+    screenFlush(env, target.name);
+  }
+
+  function screenSpot(event) {
+    const img = $("screen-img");
+    if (!img || !ui.screen) return null;
+    const rect = img.getBoundingClientRect();
+    return logic.livePoint(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height, ui.screen.width, ui.screen.height);
+  }
+
+  function screenPoint(event, env, target, button) {
+    const box = $("screen-box");
+    if (box) box.focus({ preventScroll: true });
+    if (button === "right") event.preventDefault();
+    if (!screenMine() || !target.pointer) return;
+    const spot = screenSpot(event);
+    if (!spot) return;
+    screenQueue.push({ pointer: `click:${spot.x},${spot.y}${button === "right" ? ",right" : ""}` });
+    screenFlush(env, target.name);
+  }
+
+  function screenWheel(event, env, target) {
+    if (!screenMine() || !target.pointer || !ui.screenFocused) return;
+    const lines = logic.liveScroll(event.deltaY);
+    const spot = screenSpot(event);
+    if (!lines || !spot) return;
+    event.preventDefault();
+    // One scroll waiting is enough: a wheel sends many events.
+    if (screenQueue.some((press) => press.pointer && press.pointer.startsWith("scroll:"))) return;
+    screenQueue.push({ pointer: `move:${spot.x},${spot.y}` }, { pointer: `scroll:${lines}` });
+    screenFlush(env, target.name);
+  }
+
   // What crosses the boundary (design 0020 §5). Targets come from
   // `target.list`, read while the workspace is shown.
   function boundaryBlock(view) {
@@ -1102,6 +1302,8 @@
         ),
       );
     }
+    const screen = screenBlock(view);
+    if (screen) children.push(screen);
     children.push(boundaryBlock(view));
 
     if (finished.length > 0) {
@@ -1206,6 +1408,13 @@
       viewHead(t("stations.title")),
       h("div", { class: "split" }, picker, stationDetail(snap, current, now)),
     );
+    // The page was drawn again while the person was typing into the
+    // target's screen: the typing goes on.
+    if (ui.screenFocused) {
+      const box = $("screen-box");
+      if (box) box.focus({ preventScroll: true });
+      else ui.screenFocused = false;
+    }
   }
 
   /* ------------------------------------------------------------- progress */
@@ -3172,6 +3381,7 @@
     tellLanguage();
     refresh();
     setInterval(refresh, POLL_INTERVAL_MS);
+    screenTick();
     // Relative times ("12 min ago") move on even when nothing else changes.
     setInterval(() => render(false), 30000);
     if (!listen) return;

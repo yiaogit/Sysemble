@@ -34,7 +34,7 @@ fn app_assembly_starts_a_runtime_the_cli_can_see() {
 
     let hello = support::socket_frame(&fixture.socket(), "hello", json!({}), "agent");
     assert_eq!(hello["result"]["ready"], true, "hello: {hello}");
-    assert_eq!(hello["result"]["protocol"], 3);
+    assert_eq!(hello["result"]["protocol"], 4);
 
     let cli = repo_root().join("target/debug/sysemble");
     if !cli.is_file() {
@@ -436,6 +436,57 @@ fn a_takeover_can_be_undone_and_a_terminal_is_only_for_a_workspace_the_user_cont
         host.station_action("dev", "changes").error.unwrap().code,
         "SYSEMBLE_NOT_FOUND"
     );
+
+    host.shutdown();
+}
+
+#[test]
+fn the_screen_of_a_target_takes_input_only_while_the_user_controls_the_workspace() {
+    let fixture = support::Fixture::new("screen");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    support::up(&host, "dev", &fixture.repo);
+
+    // The agent controls it: the window sends nothing, whatever is typed.
+    for input in [
+        json!({"text": "ls"}),
+        json!({"keys": ["enter"]}),
+        json!({"pointer": ["click:1,1"]}),
+    ] {
+        let refused = host.target_input("dev", None, input);
+        let error = refused.error.expect("refused");
+        assert_eq!(error.code, "SYSEMBLE_INVALID_ARGUMENT");
+        assert!(
+            error.message.contains("agent's control"),
+            "{}",
+            error.message
+        );
+    }
+
+    assert!(host.station_action("dev", "takeover").ok);
+    // Now it goes to the runtime. There is no target in this workspace, and
+    // that is the runtime's answer, not the window's.
+    let sent = host.target_input("dev", None, json!({"keys": ["enter"]}));
+    assert_eq!(sent.error.expect("no target").code, "SYSEMBLE_NOT_FOUND");
+    // One kind of input a call, and only the three kinds there are.
+    for wrong in [
+        json!({}),
+        json!({"text": "a", "keys": ["enter"]}),
+        json!({"text": "a", "to": "serial"}),
+        json!({"argv": ["sh"]}),
+    ] {
+        let refused = host.target_input("dev", None, wrong);
+        let error = refused.error.expect("refused");
+        assert_eq!(error.code, "SYSEMBLE_INVALID_ARGUMENT");
+        assert!(error.message.contains("exactly one"), "{}", error.message);
+    }
+
+    // Looking needs no control; without a target there is nothing to see.
+    let frame = host.target_frame("dev", None, None);
+    assert_eq!(frame.error.expect("no target").code, "SYSEMBLE_NOT_FOUND");
+    assert!(host.station_action("dev", "handback").ok);
+    let frame = host.target_frame("dev", Some("main"), Some("0000"));
+    assert_eq!(frame.error.expect("no target").code, "SYSEMBLE_NOT_FOUND");
 
     host.shutdown();
 }

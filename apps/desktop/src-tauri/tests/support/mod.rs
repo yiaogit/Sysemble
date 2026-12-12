@@ -266,7 +266,7 @@ pub fn socket_frame(socket: &Path, method: &str, params: Value, actor: &str) -> 
         .unwrap();
     let id = REQUEST.fetch_add(1, Ordering::SeqCst);
     let request = json!({
-        "v": 3,
+        "v": 4,
         "id": format!("t{id}"),
         "method": method,
         "params": params,

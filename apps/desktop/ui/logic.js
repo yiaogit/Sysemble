@@ -622,7 +622,107 @@
     return list.filter((entry) => Array.isArray(entry.attached_to) && entry.attached_to.includes(env)).map((entry) => entry.name);
   }
 
+  /* ------------------------------------------------- the target's screen */
+
+  // The target whose screen the workspace page shows: the first running one
+  // that has a display (design 0022 §3). When none is running, the one whose
+  // picture is already on the page (`shown`, its name) stays, so that its
+  // last picture can be shown as stopped. `targets` is `target.list`.
+  function liveTarget(targets, shown) {
+    const all = targets || [];
+    return (
+      all.find((target) => target.state === "running" && target.display) ||
+      (shown ? all.find((target) => target.name === shown && target.display) : null) ||
+      null
+    );
+  }
+
+  const LIVE_NAMED_KEYS = {
+    Enter: "enter",
+    Escape: "esc",
+    Tab: "tab",
+    Backspace: "backspace",
+    Delete: "del",
+    Insert: "insert",
+    Home: "home",
+    End: "end",
+    PageUp: "pgup",
+    PageDown: "pgdn",
+    ArrowUp: "up",
+    ArrowDown: "down",
+    ArrowLeft: "left",
+    ArrowRight: "right",
+  };
+
+  // What a key press on the screen sends: `{ text }` for a character that is
+  // simply typed, `{ key }` for a key name of `target.input`, or null for a
+  // press that sends nothing (a modifier on its own, a Command shortcut of
+  // the app, a character that is not on a US keyboard).
+  function liveKey(event) {
+    const key = String(event.key || "");
+    if (event.metaKey) return null;
+    if (["Shift", "Control", "Alt", "Meta", "CapsLock", "Dead", "Process", "Unidentified"].includes(key)) return null;
+    const modifiers = (shift) => (event.ctrlKey ? "ctrl-" : "") + (event.altKey ? "alt-" : "") + (shift ? "shift-" : "");
+    let named = LIVE_NAMED_KEYS[key] || null;
+    if (!named && /^F([1-9]|1[0-2])$/.test(key)) named = key.toLowerCase();
+    if (!named && key === " " && (event.ctrlKey || event.altKey)) named = "space";
+    if (named) return { key: modifiers(event.shiftKey) + named };
+    if (event.ctrlKey || event.altKey) {
+      // With Option held, `key` is whatever the layout makes of it; the
+      // physical key says which letter or digit was meant.
+      const code = String(event.code || "");
+      const base = /^Key[A-Z]$/.test(code)
+        ? code.slice(3).toLowerCase()
+        : /^Digit[0-9]$/.test(code)
+          ? code.slice(5)
+          : /^[a-zA-Z0-9]$/.test(key)
+            ? key.toLowerCase()
+            : null;
+      return base ? { key: modifiers(event.shiftKey) + base } : null;
+    }
+    if (key.length === 1 && key >= " " && key <= "~") return { text: key };
+    return null;
+  }
+
+  // The calls for a run of presses, in order: neighbouring characters go out
+  // as one text, neighbouring key names as one list (at most 32 a call).
+  function liveBatches(presses) {
+    const calls = [];
+    for (const press of presses || []) {
+      const last = calls[calls.length - 1];
+      if (press.text !== undefined) {
+        if (last && last.text !== undefined && last.text.length < 200) last.text += press.text;
+        else calls.push({ text: press.text });
+      } else if (press.key !== undefined) {
+        if (last && last.keys && last.keys.length < 32) last.keys.push(press.key);
+        else calls.push({ keys: [press.key] });
+      } else if (press.pointer !== undefined) {
+        calls.push({ pointer: [press.pointer] });
+      }
+    }
+    return calls;
+  }
+
+  // The pixel of the target's screen under a point of the shown picture.
+  function livePoint(px, py, shownW, shownH, frameW, frameH) {
+    if (!(shownW > 0) || !(shownH > 0) || !(frameW > 0) || !(frameH > 0)) return null;
+    const clamp = (value, size) => Math.max(0, Math.min(size - 1, Math.floor(value)));
+    return { x: clamp((px * frameW) / shownW, frameW), y: clamp((py * frameH) / shownH, frameH) };
+  }
+
+  // Lines to scroll for a wheel event: its direction, a few lines at most.
+  function liveScroll(deltaY) {
+    if (!deltaY) return 0;
+    const lines = Math.max(1, Math.min(5, Math.round(Math.abs(deltaY) / 40)));
+    return deltaY > 0 ? lines : -lines;
+  }
+
   const api = {
+    liveTarget,
+    liveKey,
+    liveBatches,
+    livePoint,
+    liveScroll,
     credentialAsked,
     credentialDraft,
     credentialsOn,

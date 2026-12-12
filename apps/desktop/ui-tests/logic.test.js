@@ -802,3 +802,74 @@ test("the station page offers undoing a takeover only when there is a state to g
   // The agent is in control again while an open record is shown: no undo offered.
   assert.equal(handoverView({ handover: open }, false).discard, false);
 });
+
+test("the target's screen: which target, what a key press sends, where a click lands", () => {
+  const logic = require("../ui/logic.js");
+  // The first running target with a display; none when there is none.
+  assert.equal(logic.liveTarget(null), null);
+  assert.equal(
+    logic.liveTarget([
+      { name: "a", state: "stopped", display: true },
+      { name: "b", state: "running", display: false },
+      { name: "c", state: "running", display: true, pointer: true },
+      { name: "d", state: "running", display: true },
+    ]).name,
+    "c",
+  );
+  assert.equal(logic.liveTarget([{ name: "b", state: "running", display: false }]), null);
+  // A target that stopped keeps its place while its last picture is shown,
+  // until another one runs; one that was never shown has nothing to show.
+  const stopped = [
+    { name: "a", state: "stopped", display: true },
+    { name: "b", state: "stopped", display: true },
+  ];
+  assert.equal(logic.liveTarget(stopped), null);
+  assert.equal(logic.liveTarget(stopped, "b").name, "b");
+  assert.equal(logic.liveTarget(stopped, "b").state, "stopped");
+  assert.equal(logic.liveTarget(stopped, "gone"), null);
+  assert.equal(logic.liveTarget([...stopped, { name: "c", state: "running", display: true }], "b").name, "c");
+
+  const key = (key, more) => logic.liveKey({ key, ...(more || {}) });
+  // Characters are typed as they are; the shift that made them is theirs.
+  assert.deepEqual(key("a"), { text: "a" });
+  assert.deepEqual(key("A", { shiftKey: true }), { text: "A" });
+  assert.deepEqual(key("|", { shiftKey: true }), { text: "|" });
+  assert.deepEqual(key(" "), { text: " " });
+  // Keys with a name, and modifiers in the one order the interface takes.
+  assert.deepEqual(key("Enter"), { key: "enter" });
+  assert.deepEqual(key("Escape"), { key: "esc" });
+  assert.deepEqual(key("ArrowLeft", { shiftKey: true }), { key: "shift-left" });
+  assert.deepEqual(key("F2"), { key: "f2" });
+  assert.deepEqual(key("F12", { altKey: true, ctrlKey: true }), { key: "ctrl-alt-f12" });
+  assert.deepEqual(key("c", { ctrlKey: true }), { key: "ctrl-c" });
+  assert.deepEqual(key("Delete", { ctrlKey: true, altKey: true }), { key: "ctrl-alt-del" });
+  // Option changes the character; the physical key says what was meant.
+  assert.deepEqual(key("ç", { altKey: true, code: "KeyC" }), { key: "alt-c" });
+  assert.deepEqual(key("¡", { altKey: true, shiftKey: true, code: "Digit1" }), { key: "alt-shift-1" });
+  assert.deepEqual(key(" ", { ctrlKey: true }), { key: "ctrl-space" });
+  // Nothing is sent for these.
+  for (const nothing of [key("Shift", { shiftKey: true }), key("Meta", { metaKey: true }), key("c", { metaKey: true }), key("é"), key("Dead"), key("-", { ctrlKey: true, code: "Minus" })]) {
+    assert.equal(nothing, null);
+  }
+
+  // Neighbours of a kind go out together, in order.
+  assert.deepEqual(
+    logic.liveBatches([{ text: "l" }, { text: "s" }, { key: "enter" }, { key: "up" }, { text: "x" }, { pointer: "click:1,2" }, { pointer: "scroll:1" }]),
+    [{ text: "ls" }, { keys: ["enter", "up"] }, { text: "x" }, { pointer: ["click:1,2"] }, { pointer: ["scroll:1"] }],
+  );
+  assert.equal(logic.liveBatches(Array.from({ length: 40 }, () => ({ key: "a" }))).length, 2);
+
+  // A picture shown at half size: the click lands on the pixel under it,
+  // and never outside the screen.
+  assert.deepEqual(logic.livePoint(0, 0, 400, 300, 800, 600), { x: 0, y: 0 });
+  assert.deepEqual(logic.livePoint(200, 150, 400, 300, 800, 600), { x: 400, y: 300 });
+  assert.deepEqual(logic.livePoint(399.9, 299.9, 400, 300, 800, 600), { x: 799, y: 599 });
+  assert.deepEqual(logic.livePoint(400, 300, 400, 300, 800, 600), { x: 799, y: 599 });
+  assert.deepEqual(logic.livePoint(-3, 10, 400, 300, 800, 600), { x: 0, y: 20 });
+  assert.equal(logic.livePoint(1, 1, 0, 300, 800, 600), null);
+
+  assert.equal(logic.liveScroll(0), 0);
+  assert.equal(logic.liveScroll(3), 1);
+  assert.equal(logic.liveScroll(-120), -3);
+  assert.equal(logic.liveScroll(9999), 5);
+});

@@ -164,6 +164,8 @@ pub fn run(host: DesktopApp) {
             runtime_snapshot,
             tree_snapshot,
             station_action,
+            target_frame,
+            target_input,
             job_cancel,
             pending_snapshot,
             approval_decide,
@@ -922,6 +924,38 @@ async fn station_action(
     tauri::async_runtime::spawn_blocking(move || state.host.station_action(&env, &action))
         .await
         .map_err(|error| format!("station action task failed: {error}"))
+}
+
+#[tauri::command]
+async fn target_frame(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    name: Option<String>,
+    known: Option<String>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .host
+            .target_frame(&env, name.as_deref(), known.as_deref())
+    })
+    .await
+    .map_err(|error| format!("target frame task failed: {error}"))
+}
+
+#[tauri::command]
+async fn target_input(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    name: Option<String>,
+    input: serde_json::Value,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.host.target_input(&env, name.as_deref(), input)
+    })
+    .await
+    .map_err(|error| format!("target input task failed: {error}"))
 }
 
 #[tauri::command]
