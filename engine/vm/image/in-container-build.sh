@@ -26,6 +26,12 @@
 # learns the `net` control file (K6) and the `sysemble.runner=1` outbound rule
 # (K9); build mode is unchanged.
 #
+# 0.5.0 (design 0024) adds the workspace desktop: an X server and a small
+# XFCE, started by sysemble-desktop.service for the env user only when the
+# kernel command line carries `sysemble.display=1` (never in a runner). The
+# manifest's `dev` section says `display: true`. Without the token the image
+# behaves as 0.4.1 did: no module loaded, nothing started.
+#
 #   in-container-build.sh --out <dir> [--ref <name>] [--rootfs-dir <dir>]
 #
 # Why the rootfs is NOT built under --out (important on macOS):
@@ -76,10 +82,22 @@ DISK_LABEL="sysemble-engine"
 # OpenGL/sPICE modules out of the image. `python3-minimal` is not added here:
 # it was already pulled in by the pre-existing mmdebstrap dependency in 0.3.0
 # and build mode continues to need mmdebstrap (M1-3 report notes this).
+# 0.5.0 (design 0024): the workspace can have a desktop. The X server with the
+# kernel's own display driver (no 3D), the input driver, the wrapper that lets
+# a service start it, and a small XFCE: session, window manager, desktop,
+# panel, terminal. Recommends stay disabled, so nothing else comes along; no
+# display manager. The list is the one measured in S30
+# (docs/experiments/2026-12-11-s30-desktop-image.md) without its measuring
+# tools. Nothing of it runs unless the kernel command line carries
+# `sysemble.display=1` (sysemble-desktop.service).
+DESKTOP_INCLUDE="xserver-xorg-core,xserver-xorg-input-libinput,xserver-xorg-legacy,xinit,dbus-x11,fonts-dejavu-core,xfce4-session,xfwm4,xfdesktop4,xfce4-panel,xfce4-terminal"
 GUEST_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs,podman,binfmt-support,file,openssh-server,git,sudo,qemu-system-x86,qemu-system-arm,qemu-utils,ovmf,qemu-efi-aarch64,dosfstools,mtools,xfsprogs,btrfs-progs,squashfs-tools,erofs-utils,gdisk,parted,fdisk,kpartx,nftables,iputils-ping,iputils-arping,socat"
 AGENT_UNIT="sysemble-vm-agent.service"
 BOOTSTRAP_UNIT="sysemble-bootstrap.service"
 BOOTSTRAP_SCRIPT="sysemble-bootstrap"
+DESKTOP_UNIT="sysemble-desktop.service"
+DESKTOP_SCRIPT="sysemble-desktop"
+DESKTOP_SESSION="sysemble-desktop-session"
 SSH_SERVICE_DROPIN="ssh-service-sysemble.conf"
 WORKDIR_PROFILE="sysemble-workdir.sh"
 
@@ -311,7 +329,7 @@ install_build_deps() {
 }
 
 prepare_rootfs() {
-  log "stage 1/5: mmdebstrap --variant=minbase --include=<guest list> trixie $ROOTFS_DIR"
+  log "stage 1/5: mmdebstrap --variant=minbase --include=<guest list + desktop list> trixie $ROOTFS_DIR"
   rm -rf "$ROOTFS_DIR" || die "cannot clear $ROOTFS_DIR"
   mkdir -p "$ROOTFS_DIR" || die "cannot create $ROOTFS_DIR"
   # mmdebstrap does not install Recommends by default; pin it explicitly so a
@@ -319,7 +337,7 @@ prepare_rootfs() {
   # or reintroduce python3-minimal through a new recommendation.
   if ! mmdebstrap --variant=minbase \
     --aptopt='Apt::Install-Recommends "false"' \
-    --include="$GUEST_INCLUDE" trixie "$ROOTFS_DIR"; then
+    --include="$GUEST_INCLUDE,$DESKTOP_INCLUDE" trixie "$ROOTFS_DIR"; then
     die "mmdebstrap failed to build the trixie arm64 rootfs"
   fi
   [ -f "$ROOTFS_DIR/etc/os-release" ] ||
@@ -327,7 +345,7 @@ prepare_rootfs() {
 }
 
 copy_guest_files() {
-  log "stage 2/5: installing the guest agent, env bootstrap, units, modules-load, network and login-profile files"
+  log "stage 2/5: installing the guest agent, env bootstrap, desktop, units, modules-load, network and login-profile files"
   install -D -m 0755 "$GUEST_DIR/sysemble-vm-agent" \
     "$ROOTFS_DIR/usr/local/sbin/sysemble-vm-agent" ||
     die "cannot install the guest agent"
@@ -352,12 +370,25 @@ copy_guest_files() {
   install -D -m 0644 "$GUEST_DIR/20-wired.network" \
     "$ROOTFS_DIR/etc/systemd/network/20-wired.network" ||
     die "cannot install 20-wired.network"
+  # 0.5.0 (design 0024): the workspace desktop.
+  install -D -m 0644 "$GUEST_DIR/$DESKTOP_UNIT" \
+    "$ROOTFS_DIR/etc/systemd/system/$DESKTOP_UNIT" ||
+    die "cannot install $DESKTOP_UNIT"
+  install -D -m 0755 "$GUEST_DIR/$DESKTOP_SCRIPT" \
+    "$ROOTFS_DIR/usr/local/sbin/$DESKTOP_SCRIPT" ||
+    die "cannot install the desktop starter"
+  install -D -m 0755 "$GUEST_DIR/$DESKTOP_SESSION" \
+    "$ROOTFS_DIR/usr/local/bin/$DESKTOP_SESSION" ||
+    die "cannot install the desktop session script"
+  install -D -m 0644 "$GUEST_DIR/Xwrapper.config" \
+    "$ROOTFS_DIR/etc/X11/Xwrapper.config" ||
+    die "cannot install /etc/X11/Xwrapper.config"
 }
 
 configure_guest() {
   log "stage 3/5: enabling units and configuring DNS/hostname"
   if ! systemctl --root="$ROOTFS_DIR" enable \
-    "$AGENT_UNIT" "$BOOTSTRAP_UNIT" systemd-networkd.service systemd-resolved.service; then
+    "$AGENT_UNIT" "$BOOTSTRAP_UNIT" "$DESKTOP_UNIT" systemd-networkd.service systemd-resolved.service; then
     die "systemctl --root could not enable the guest units"
   fi
   # Optional but very useful when debugging boot from the virtio console: a
@@ -646,16 +677,76 @@ verify_disk() {
     fi
   done
 
-  # No graphical QEMU frontend or X11/GTK/SDL stack may come in through
-  # Recommends (0.4.0: mmdebstrap runs with Recommends disabled). Inspect the
-  # guest dpkg database, not just the binaries.
+  # No graphical QEMU frontend may come in through Recommends (mmdebstrap
+  # runs with Recommends disabled). Since 0.5.0 the image has X11 and GTK for
+  # the workspace desktop, so the check names what must still stay out: the
+  # emulator's own windows, SDL, and a display manager. Inspect the guest dpkg
+  # database, not just the binaries.
   local gui_packages=""
   gui_packages=$(chroot "$ROOTFS_DIR" dpkg-query -W -f='${Package}\n' 2>/dev/null |
-    grep -E '^(qemu-system-gui|libgtk|libsdl|libx11|libxext|libxcb|libgl1|libegl|libglx|x11-common)' || true)
+    grep -E '^(qemu-system-gui|qemu-system-modules-spice|libsdl|lightdm|gdm3|sddm|xdm|slim|lxdm|nodm)' || true)
   if [ -n "$gui_packages" ]; then
-    die "diskcheck failed: graphical/QEMU frontend packages leaked into the image: $(printf '%s' "$gui_packages" | tr '\n' ' ')"
+    die "diskcheck failed: a graphical QEMU frontend or a display manager leaked into the image: $(printf '%s' "$gui_packages" | tr '\n' ' ')"
   fi
-  log "diskcheck: OK no qemu-system-gui/X11/GTK/SDL packages"
+  log "diskcheck: OK no qemu-system-gui/SDL packages and no display manager"
+
+  # ---- 0.5.0 (design 0024): the workspace desktop ---------------------------
+  value=$(disk_cat "/etc/systemd/system/$DESKTOP_UNIT") || true
+  case "$value" in
+    *"ConditionKernelCommandLine=sysemble.display=1"*) ;;
+    *) die "diskcheck failed: $DESKTOP_UNIT is missing ConditionKernelCommandLine=sysemble.display=1" ;;
+  esac
+  case "$value" in
+    *"ConditionKernelCommandLine=!sysemble.runner=1"*) ;;
+    *) die "diskcheck failed: $DESKTOP_UNIT is missing ConditionKernelCommandLine=!sysemble.runner=1" ;;
+  esac
+  # A directive line, not the word in a comment.
+  if printf '%s\n' "$value" | grep -q '^[[:space:]]*Conflicts='; then
+    die "diskcheck failed: $DESKTOP_UNIT must not carry Conflicts= (it would act without the display token)"
+  fi
+  log "diskcheck: OK $DESKTOP_UNIT runs only with sysemble.display=1, never in a runner"
+
+  value=$(disk_stat "/etc/systemd/system/multi-user.target.wants/$DESKTOP_UNIT") || true
+  case "$value" in
+    *"$DESKTOP_UNIT"*) log "diskcheck: OK $DESKTOP_UNIT is enabled" ;;
+    *) die "diskcheck failed: $DESKTOP_UNIT is not enabled in $OUT/disk.img" ;;
+  esac
+
+  value=$(disk_cat "/usr/local/sbin/$DESKTOP_SCRIPT") || true
+  case "$value" in
+    *"sysemble-desktop:"*) log "diskcheck: OK /usr/local/sbin/$DESKTOP_SCRIPT" ;;
+    *) die "diskcheck failed: the desktop starter is missing from $OUT/disk.img" ;;
+  esac
+  value=$(disk_cat "/usr/local/bin/$DESKTOP_SESSION") || true
+  case "$value" in
+    *"startxfce4"*) log "diskcheck: OK /usr/local/bin/$DESKTOP_SESSION" ;;
+    *) die "diskcheck failed: the desktop session script is missing from $OUT/disk.img" ;;
+  esac
+  value=$(disk_cat /etc/X11/Xwrapper.config) || true
+  case "$value" in
+    *"allowed_users=anybody"*) log "diskcheck: OK /etc/X11/Xwrapper.config lets a service start the X server" ;;
+    *) die "diskcheck failed: /etc/X11/Xwrapper.config is not the one from the guest directory" ;;
+  esac
+
+  local desktop_path=""
+  for desktop_path in /usr/lib/xorg/Xorg /usr/bin/startx /usr/bin/startxfce4 \
+    /usr/bin/xfce4-session /usr/bin/xfwm4 /usr/bin/xfdesktop /usr/bin/xfce4-panel \
+    /usr/bin/xfce4-terminal /usr/bin/setpriv /etc/xdg/xfce4/panel/default.xml; do
+    if disk_present "$desktop_path"; then
+      log "diskcheck: OK $desktop_path"
+    else
+      die "diskcheck failed: $desktop_path is missing from $OUT/disk.img"
+    fi
+  done
+
+  # Nothing of the desktop may load or start on a boot without the token: no
+  # display or input module in the unconditional list.
+  value=$(chroot "$ROOTFS_DIR" sh -c 'cat /etc/modules-load.d/*.conf /etc/modules 2>/dev/null' || true)
+  case "$value" in
+    *virtio_gpu* | *usbhid* | *evdev*)
+      die "diskcheck failed: a display or input module is loaded unconditionally (modules-load.d)" ;;
+    *) log "diskcheck: OK no display or input module in modules-load.d" ;;
+  esac
 }
 
 export_kernel() {
@@ -686,6 +777,10 @@ export_kernel() {
 
   cp -f "$kernel_path" "$OUT/vmlinuz" || die "cannot copy $kernel_path"
   cp -f "$initrd_path" "$OUT/initrd.img" || die "cannot copy $initrd_path"
+  # Readable by whoever checks the artifacts afterwards (a native build runs
+  # under sudo and is verified as another user), whatever mode the files had
+  # in the guest's /boot.
+  chmod 0644 "$OUT/vmlinuz" "$OUT/initrd.img" || die "cannot make the exported kernel and initramfs readable"
 
   kernel_type=$(file -b "$OUT/vmlinuz" || true)
   case "$kernel_type" in
@@ -721,6 +816,29 @@ export_kernel() {
   KERNEL_RELEASE=$release
 }
 
+# artifact_sha256 <name> -- the sha256 of $OUT/<name>, read back through the
+# output directory so the manifest describes what the caller will find there.
+# On Docker Desktop the output directory is a bind mount shared with the host;
+# a read of a file that was just rewritten has been seen to fail there once
+# with "Permission denied" (0.5.0 build, 2026-12-12) although the reads just
+# before it succeeded. The read is tried three times; every failure is logged
+# with what the file looks like at that moment, so a cause can be found.
+artifact_sha256() {
+  local name=$1
+  local attempt=1
+  local digest=""
+  while [ "$attempt" -le 3 ]; do
+    if digest=$(sha256sum "$OUT/$name" 2>/dev/null | cut -d ' ' -f 1) && [ "${#digest}" -eq 64 ]; then
+      printf '%s\n' "$digest"
+      return 0
+    fi
+    log "sha256sum $OUT/$name failed (attempt $attempt of 3): $(ls -ln "$OUT/$name" 2>&1) as $(id -u):$(id -g)" >&2
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+  return 1
+}
+
 write_manifest() {
   local kernel_sha=""
   local initrd_sha=""
@@ -734,9 +852,9 @@ write_manifest() {
   local qemu_img_version=""
 
   log "collecting manifest evidence"
-  kernel_sha=$(sha256sum "$OUT/vmlinuz" | cut -d ' ' -f 1) || die "sha256sum vmlinuz failed"
-  initrd_sha=$(sha256sum "$OUT/initrd.img" | cut -d ' ' -f 1) || die "sha256sum initrd.img failed"
-  disk_sha=$(sha256sum "$OUT/disk.img" | cut -d ' ' -f 1) || die "sha256sum disk.img failed"
+  kernel_sha=$(artifact_sha256 vmlinuz) || die "sha256sum vmlinuz failed"
+  initrd_sha=$(artifact_sha256 initrd.img) || die "sha256sum initrd.img failed"
+  disk_sha=$(artifact_sha256 disk.img) || die "sha256sum disk.img failed"
 
   # 0.4.0 (M1-3): the QEMU versions and the firmware paths travel in the
   # manifest so the host can show/probe the guest tool set without mounting the
@@ -842,6 +960,7 @@ manifest = {
         "norepo": True,
         "egress": True,
         "rules_version": 2,
+        "display": True,
     },
     "tools": {
         "qemu-system-x86_64": qemu_x86_version,
@@ -891,7 +1010,7 @@ print("vm-image:   disk=%s bytes, sha256=%s" % (disk_size, disk_sha[:12]))
 print("vm-image:   packages=%s mmdebstrap=%s" % (packages, mmdebstrap_version))
 print("vm-image:   guest.build_mode=engine-in-vm engine.image=sysemble-engine:0.1.0")
 print("vm-image:   dev.modes=env dev.bootstrap_unit=sysemble-bootstrap.service dev.sudo=true")
-print("vm-image:   dev.runner=true dev.net_static=true dev.norepo=true dev.egress=true dev.rules_version=2")
+print("vm-image:   dev.runner=true dev.net_static=true dev.norepo=true dev.egress=true dev.rules_version=2 dev.display=true")
 print("vm-image:   tools.qemu-system-x86_64=%s tools.qemu-system-aarch64=%s tools.qemu-img=%s"
       % (qemu_x86_version, qemu_arm_version, qemu_img_version))
 print("vm-image:   tools.firmware.x86_64=%s + %s" % (firmware_x86_code, firmware_x86_vars))

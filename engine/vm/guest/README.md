@@ -1,4 +1,4 @@
-# Sysemble VM guest files (v3 env mode + M0-1 slim base + 0.4.1 M1-3c egress/runner rules)
+# Sysemble VM guest files (v3 env mode + M0-1 slim base + 0.4.1 M1-3c egress/runner rules + 0.5.0 desktop)
 
 These files are baked into the arm64 Debian trixie guest rootfs by
 [`engine/vm/image/in-container-build.sh`](../image/in-container-build.sh). The
@@ -25,7 +25,22 @@ image serves two modes:
 
 The guest is also a test workstation since 0.4.0: QEMU for x86_64 and aarch64,
 both UEFI firmware sets, `qemu-img`/`qemu-nbd`, the filesystem/partition tools
-and `nftables` are preinstalled (no GUI frontend, no language toolchain).
+and `nftables` are preinstalled (no GUI frontend for the emulator, no language
+toolchain).
+
+Since 0.5.0 (design 0024) the workspace can have a desktop. Four files here
+make it:
+
+| File | Installed as | What it does |
+|---|---|---|
+| `sysemble-desktop.service` | `/etc/systemd/system/sysemble-desktop.service`, enabled | Runs only with `sysemble.display=1` on the kernel command line, only in env mode, never in a runner; after and requiring the bootstrap. Loads the display and input modules itself, then starts the starter on the seventh virtual terminal. No `Conflicts=`: a boot without the token is untouched. |
+| `sysemble-desktop` | `/usr/local/sbin/sysemble-desktop` | As root: reads the env user from `/run/sysemble/uid_gid`, makes its runtime directory, drops to it and runs `startx` with the session script; the X server has no network listener and never blanks. |
+| `sysemble-desktop-session` | `/usr/local/bin/sysemble-desktop-session` | As the env user inside X: gives the panel its default configuration the first time, opens a terminal in `/work`, then `startxfce4`. |
+| `Xwrapper.config` | `/etc/X11/Xwrapper.config` | Lets a service (not only a console login) start the X server. |
+
+The helper adds the token for a workspace started with `--display` and gives
+the machine the display, keyboard and pointing device; the size of the screen
+is the helper's, nothing here fixes it.
 
 The P1-e5a v2 image added two optional build-mode shares: `rosetta` (Rosetta for
 Linux) and `sysemble-engine` (read-only engine archive). Those are build-mode
@@ -425,10 +440,12 @@ The 0.4.0 (M1-3) image build adds the workstation/runner tools:
 | filesystems / partitions | `dosfstools`, `mtools`, `xfsprogs`, `btrfs-progs`, `squashfs-tools`, `erofs-utils`, `gdisk`, `parted`, `fdisk`, `kpartx` | `mkfs.vfat`, `mcopy`, `mkfs.xfs`, `mkfs.btrfs`, `unsquashfs`/`mksquashfs`, `mkfs.erofs`, `sgdisk`, `parted`, `fdisk`/`sfdisk`, `kpartx` |
 | network | `nftables`, `iputils-ping`, `iputils-arping`, `socat` | `nft` (runner/egress rules), `ping`, `arping` (gratuitous ARP), `socat` |
 
-The 0.4.1 image has 287 dpkg packages and a 12 GiB sparse disk whose allocated
-size is 1,049,673,728 B (1001 MiB). `mmdebstrap` runs with
-`Apt::Install-Recommends "false"`, so `qemu-system-gui`, X11/GTK/SDL and the
-OpenGL/sPICE modules do not leak in.
+The 0.4.1 image had 287 dpkg packages and a 12 GiB sparse disk whose allocated
+size was 1,049,673,728 B (1001 MiB); the 0.5.0 numbers are in
+`engine/vm/image/README.md`. `mmdebstrap` runs with
+`Apt::Install-Recommends "false"`, so `qemu-system-gui`, SDL and the sPICE
+modules do not leak in; X11 and GTK are in the image since 0.5.0, for the
+workspace desktop only.
 `python3-minimal` is **not** added by 0.4.0, but it is still present as a
 transitive dependency of the pre-existing `mmdebstrap` (which build mode needs
 for `minimal-build.sh`); 0.3.0 had exactly the same dependency, so removing it

@@ -1,0 +1,55 @@
+#!/bin/sh
+# sysemble-desktop: start the X server and the desktop session for the env
+# user (design 0024, image 0.5.0). Run as root by sysemble-desktop.service on
+# the seventh virtual terminal; see the unit for when it runs at all.
+#
+# The env user is the one sysemble-bootstrap made from the control directory's
+# uid_gid file ("<uid>:<gid>:<user>"). The X server is started through the
+# wrapper of xserver-xorg-legacy (/etc/X11/Xwrapper.config lets a service do
+# that), with no network listener, and never blanks the screen: the picture is
+# read from outside, and a blanked screen would read as a black one.
+set -u
+
+CONTROL_FILE="${SYSEMBLE_DESKTOP_CONTROL_FILE:-/run/sysemble/uid_gid}"
+SESSION="${SYSEMBLE_DESKTOP_SESSION:-/usr/local/bin/sysemble-desktop-session}"
+
+fail() {
+  echo "sysemble-desktop: $*" >&2
+  exit 1
+}
+
+want_uid=""
+want_gid=""
+user=""
+rest=""
+if [ -r "$CONTROL_FILE" ]; then
+  IFS=: read -r want_uid want_gid user rest <"$CONTROL_FILE" || true
+fi
+# The same shape the bootstrap accepts: a name that starts with a letter or an
+# underscore (never a dash: it would read as an option further down), and
+# nothing after the third field.
+case "$user" in
+  '' | root | [!a-z_]* | *[!a-z0-9_-]*) fail "no env user in $CONTROL_FILE" ;;
+esac
+[ -z "$rest" ] || fail "$CONTROL_FILE has more than three fields"
+[ "${#user}" -le 32 ] || fail "the env user name in $CONTROL_FILE is too long"
+
+uid=$(id -u -- "$user" 2>/dev/null) || fail "the env user '$user' does not exist"
+gid=$(id -g -- "$user" 2>/dev/null) || fail "the env user '$user' has no group"
+# The user the bootstrap made from this file, not some other account that
+# happens to have the name.
+[ "$uid" = "$want_uid" ] && [ "$gid" = "$want_gid" ] ||
+  fail "the env user '$user' is $uid:$gid, not the $want_uid:$want_gid of $CONTROL_FILE"
+home=$(getent passwd -- "$user" | cut -d: -f6)
+[ -n "$home" ] && [ -d "$home" ] || fail "the env user '$user' has no home directory"
+[ "$uid" -ne 0 ] || fail "the env user must not be root"
+
+# What a login would have made: the user's runtime directory.
+runtime="/run/user/$uid"
+install -d -m 0700 -o "$uid" -g "$gid" "$runtime" || fail "cannot make $runtime"
+
+cd "$home" || fail "cannot enter $home"
+exec setpriv --reuid="$uid" --regid="$gid" --init-groups \
+  env -i HOME="$home" USER="$user" LOGNAME="$user" SHELL=/bin/bash \
+  PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR="$runtime" \
+  /usr/bin/startx "$SESSION" -- :0 vt7 -keeptty -nolisten tcp -s 0 -dpms

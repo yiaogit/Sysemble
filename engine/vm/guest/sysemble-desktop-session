@@ -1,0 +1,20 @@
+#!/bin/sh
+# sysemble-desktop-session: what runs inside the X server as the env user
+# (design 0024, image 0.5.0). Started by /usr/local/sbin/sysemble-desktop.
+#
+# The panel asks a question in a dialog the first time it starts without a
+# configuration of its own; give it the distribution's default one. A terminal
+# is opened in the work directory, then the session takes over.
+
+panel="$HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+if [ ! -e "$panel" ] && [ -r /etc/xdg/xfce4/panel/default.xml ]; then
+  mkdir -p "${panel%/*}" && cp /etc/xdg/xfce4/panel/default.xml "$panel"
+fi
+
+(
+  sleep 2
+  if [ -d /work ]; then cd /work || true; fi
+  exec xfce4-terminal
+) &
+
+exec startxfce4

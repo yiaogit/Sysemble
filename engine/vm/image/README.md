@@ -1,4 +1,4 @@
-# Sysemble VM image (0.4.1: egress rules, tightened runner, address broadcast)
+# Sysemble VM image (0.5.0: a desktop the workspace can start)
 
 Builds the frozen arm64 engine-VM image consumed by the macOS
 Virtualization.framework helper (P1-e3b). Version `0.3.0` added the **env mode**
@@ -25,7 +25,16 @@ runner token installs the outbound rule. The manifest grows a `tools` section
 outbound policy (host gateway only, DNS to the host dropped), tightens the
 runner to host:22 inbound plus established host replies outbound, broadcasts a
 newly configured static address with a gratuitous ARP, and advertises
-`dev.egress`/`dev.rules_version=2`. Build mode (`sysemble-vm run`,
+`dev.egress`/`dev.rules_version=2`. Version `0.5.0` (design 0024) adds the
+workspace desktop: an X server with the kernel's own display driver and a
+small XFCE (session, window manager, desktop, panel, terminal; no display
+manager, Recommends off), started for the env user by
+`sysemble-desktop.service` only when the kernel command line carries
+`sysemble.display=1`, never in a runner. The manifest says `dev.display: true`.
+Without the token nothing of it runs or loads: the unit is skipped, the
+display and input modules are loaded by the unit itself and not from
+`modules-load.d`, and the first virtual terminal keeps its login prompt (the
+X server takes the seventh). Build mode (`sysemble-vm run`,
 `sysemble-vm-agent.service`) is unchanged, as is version `0.2.0`'s
 engine-in-VM path.
 
@@ -71,7 +80,7 @@ Options:
 
 | Flag | Meaning |
 |---|---|
-| `--ref <name>` | manifest label (default `sysemble-vm:0.4.1`); not a docker tag |
+| `--ref <name>` | manifest label (default `sysemble-vm:0.5.0`); not a docker tag |
 | `--out <dir>` | output directory (default `engine/vm/image/build`) |
 | `--engine auto\|docker\|native` | `auto` = macOS → docker; Linux arm64 → docker if the daemon answers, else native |
 | `--no-cache` | docker: `--pull=always` for the base image; native: ignored |
@@ -141,7 +150,8 @@ bash engine/vm/image/build-image.sh --verify engine/vm/image/build
    `guest.engine_build`/`engine.image`/`engine.archive` contract fields, the
    v3 `dev` section (`modes`, `cmdline`, `bootstrap_unit`, virtiofs tags,
    `ssh`, `sudo: true`, plus 0.4.0 `runner: true`, `net_static: true` and
-   `norepo: true`, plus 0.4.1 `egress: true` and `rules_version: 2`), and
+   `norepo: true`, plus 0.4.1 `egress: true` and `rules_version: 2`, plus
+   0.5.0 `display: true`), and
    the 0.4.0 `tools` section: `qemu-system-x86_64`, `qemu-system-aarch64` and
    `qemu-img` versions read from the rootfs, and the four firmware paths
    (`tools.firmware.x86_64.{code,vars}`,
@@ -167,8 +177,8 @@ image itself stays sparse (the plan's `du` < logical-size check).
 {
   "schema": 1,
   "name": "sysemble-vm",
-  "version": "0.4.1",
-  "ref": "sysemble-vm:0.4.1",
+  "version": "0.5.0",
+  "ref": "sysemble-vm:0.5.0",
   "arch": "arm64",
   "kernel": {"path": "vmlinuz", "release": "6.12.x-arm64", "sha256": "..."},
   "initrd": {"path": "initrd.img", "sha256": "..."},
@@ -191,7 +201,8 @@ image itself stays sparse (the plan's `du` < logical-size check).
     "net_static": true,
     "norepo": true,
     "egress": true,
-    "rules_version": 2
+    "rules_version": 2,
+    "display": true
   },
   "tools": {
     "qemu-system-x86_64": "10.0.13",
@@ -414,6 +425,7 @@ directory when `/work` is a mount point). The capability is advertised as
 | 0.3.0 (v3, M0-1 slim) | 223 | 819,314,688 B (781 MiB) | + openssh-server, git, sudo; no compiler toolchain |
 | 0.4.0 (M1-3 tools) | 286 | 1,049,591,808 B (1001 MiB) | + QEMU x86_64/aarch64, both UEFI firmware sets, qemu-utils, filesystem/partition tools, nftables, socat; no GUI frontend |
 | 0.4.1 (M1-3c rules) | 287 | 1,049,673,728 B (1001 MiB) | + `iputils-arping` (92 KiB) for the gratuitous ARP; egress/runner rules and the static broadcast |
+| 0.5.0 (design 0024 desktop) | 464 | 1,469,366,272 B (1401 MiB) | + X server, input driver, a small XFCE and a terminal; started only with `sysemble.display=1` |
 
 Measured on 2026-12-01 with the macOS Docker Desktop arm64 native build. 0.4.0
 builds took 68–89 s total wall (62–82 s inside the build container); the final

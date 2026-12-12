@@ -1,0 +1,46 @@
+# Sysemble workspace desktop (design 0024, image 0.5.0).
+#
+# Installed to /etc/systemd/system/sysemble-desktop.service by
+# engine/vm/image/in-container-build.sh and enabled for multi-user.target.
+#
+# The unit runs only when the kernel command line carries `sysemble.display=1`
+# (the helper adds it for a workspace started with a display, design 0024
+# section 3), only in env mode and never in a closed runner. Without the token
+# the unit is skipped and nothing of it runs: no kernel module is loaded, no X
+# server is started, the first virtual terminal keeps its login prompt. That
+# is why there is no Conflicts= with the login prompt here (a Conflicts= takes
+# effect even when the conditions do not hold): the X server takes a virtual
+# terminal of its own, the seventh.
+#
+# The env user is made by sysemble-bootstrap.service, so this unit comes after
+# it and needs it. No display manager: /usr/local/sbin/sysemble-desktop starts
+# the X server and the session for the env user directly.
+#
+# The display and input drivers are loaded here, not from modules-load.d: a
+# workspace without a display loads none of them. A module that is built in or
+# absent is not a failure (the leading `-`); whether the desktop comes up is
+# for the X server to say.
+
+[Unit]
+Description=Sysemble workspace desktop (X and a desktop session for the env user)
+Documentation=https://github.com/yiaogit/Sysemble
+ConditionKernelCommandLine=sysemble.display=1
+ConditionKernelCommandLine=sysemble.mode=env
+ConditionKernelCommandLine=!sysemble.runner=1
+Requires=sysemble-bootstrap.service
+After=sysemble-bootstrap.service systemd-user-sessions.service
+
+[Service]
+ExecStartPre=-/usr/sbin/modprobe -a virtio_gpu hid hid_generic usbhid evdev
+ExecStart=/usr/local/sbin/sysemble-desktop
+TTYPath=/dev/tty7
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+# The session ending (the user logged out of it, or the X server died) brings
+# it back: a workspace with a display always has a desktop to look at.
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

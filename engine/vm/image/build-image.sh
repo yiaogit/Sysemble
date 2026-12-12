@@ -22,7 +22,7 @@
 #
 # --verify re-checks an existing manifest: schema/name/version/arch, kernel
 # release, disk size, the sha256 of kernel/initrd/disk, the dev capability
-# section (including 0.4.1 runner/net_static/norepo/egress/rules_version) and the tools section (QEMU
+# section (including 0.4.1 runner/net_static/norepo/egress/rules_version and 0.5.0 display) and the tools section (QEMU
 # versions + UEFI firmware paths).
 #
 # Requires bash 3.2+ (macOS /bin/bash, GitHub ubuntu-*-arm). No bash 4-only
@@ -86,10 +86,10 @@ usage_error() {
 }
 
 usage() {
-  local help_version="0.4.1"
+  local help_version="0.5.0"
   if [ -f "$VERSION_FILE" ]; then
     help_version=$(tr -d '[:space:]' <"$VERSION_FILE" 2>/dev/null || true)
-    [ -n "$help_version" ] || help_version="0.4.1"
+    [ -n "$help_version" ] || help_version="0.5.0"
   fi
   cat <<EOF
 Usage: engine/vm/image/build-image.sh [options]
@@ -503,6 +503,9 @@ if dev.get("egress") is not True:
     fail("manifest dev.egress must be true, got %r" % (dev.get("egress"),))
 if dev.get("rules_version") != 2:
     fail("manifest dev.rules_version must be 2, got %r" % (dev.get("rules_version"),))
+# 0.5.0 (design 0024): the image has a desktop that starts with sysemble.display=1.
+if dev.get("display") is not True:
+    fail("manifest dev.display must be true, got %r" % (dev.get("display"),))
 
 # M1-3: QEMU versions and UEFI firmware paths. The paths are guest paths; the
 # in-container diskcheck and the artifact tests prove the files exist.

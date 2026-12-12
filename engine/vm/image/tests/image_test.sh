@@ -2,7 +2,7 @@
 # Sysemble VM image tests (P1-e3a/P1-e5a v2, P2-a1 v3, 0.4.0 M1-3).
 #
 # Static (default; no docker, no build artifacts, no network):
-#   - engine/vm/image/version is the frozen 0.4.1
+#   - engine/vm/image/version is the frozen 0.5.0
 #   - build-image.sh / in-container-build.sh / tests/image_test.sh and the
 #     guest scripts pass `bash -n`; the executable ones are +x
 #   - the guest unit matches the frozen contract (Type=simple, ExecStart,
@@ -113,10 +113,10 @@ MINIMAL_BUILD="$GUEST_DIR/minimal-build.sh"
 ENGINE_BUILD="$GUEST_DIR/engine-build.sh"
 GUEST_README="$GUEST_DIR/README.md"
 
-VERSION="0.4.1"
+VERSION="0.5.0"
 if [ -f "$VERSION_FILE" ]; then
   VERSION=$(tr -d '[:space:]' <"$VERSION_FILE" 2>/dev/null || true)
-  [ -n "$VERSION" ] || VERSION="0.4.1"
+  [ -n "$VERSION" ] || VERSION="0.5.0"
 fi
 BUILD_DIR="$IMAGE_DIR/build"
 MANIFEST="$BUILD_DIR/$MANIFEST_NAME"
@@ -277,7 +277,7 @@ static_version() {
     return
   fi
   pass "version file exists"
-  check_eq "version file is exactly 0.4.1" "0.4.1" "$(tr -d '[:space:]' <"$VERSION_FILE")"
+  check_eq "version file is exactly 0.5.0" "0.5.0" "$(tr -d '[:space:]' <"$VERSION_FILE")"
   check_eq "version file has one line" "1" "$(wc -l <"$VERSION_FILE" | tr -d '[:space:]')"
 }
 
@@ -345,6 +345,106 @@ static_bootstrap_unit() {
     "ConditionKernelCommandLine=sysemble.mode=env" "$BOOTSTRAP_UNIT_FILE"
   check_file_contains "bootstrap unit logs to the console" \
     "StandardOutput=journal+console" "$BOOTSTRAP_UNIT_FILE"
+}
+
+# 0.5.0 (design 0024): the workspace desktop. The unit is the whole switch:
+# without `sysemble.display=1` nothing of the desktop runs or loads.
+static_desktop() {
+  local unit="$GUEST_DIR/sysemble-desktop.service"
+  local starter="$GUEST_DIR/sysemble-desktop"
+  local session="$GUEST_DIR/sysemble-desktop-session"
+  local wrapper="$GUEST_DIR/Xwrapper.config"
+  local file=""
+  for file in "$unit" "$starter" "$session" "$wrapper"; do
+    if [ ! -f "$file" ]; then
+      fail "desktop guest file exists" "missing $file"
+      return
+    fi
+  done
+  pass "desktop guest files exist"
+  check_file_contains "desktop unit runs only with sysemble.display=1" \
+    "ConditionKernelCommandLine=sysemble.display=1" "$unit"
+  check_file_contains "desktop unit runs only in env mode" \
+    "ConditionKernelCommandLine=sysemble.mode=env" "$unit"
+  check_file_contains "desktop unit never runs in a runner" \
+    "ConditionKernelCommandLine=!sysemble.runner=1" "$unit"
+  check_file_contains "desktop unit needs the bootstrap" \
+    "Requires=sysemble-bootstrap.service" "$unit"
+  check_file_contains "desktop unit comes after the bootstrap" \
+    "After=sysemble-bootstrap.service" "$unit"
+  check_file_contains "desktop unit loads the display and input modules itself, tolerantly" \
+    "ExecStartPre=-/usr/sbin/modprobe -a virtio_gpu hid hid_generic usbhid evdev" "$unit"
+  check_file_contains "desktop unit starts the starter" \
+    "ExecStart=/usr/local/sbin/sysemble-desktop" "$unit"
+  check_file_contains "desktop unit takes the seventh virtual terminal" \
+    "TTYPath=/dev/tty7" "$unit"
+  check_file_contains "desktop unit is WantedBy=multi-user.target" \
+    "WantedBy=multi-user.target" "$unit"
+  # A Conflicts= would stop the login prompt even on a boot without the token.
+  if grep -q '^Conflicts=' "$unit"; then
+    fail "desktop unit has no Conflicts=" "found a Conflicts= line in $unit"
+  else
+    pass "desktop unit has no Conflicts="
+  fi
+  check_file_contains "desktop starter reads the env user from the control file" \
+    "/run/sysemble/uid_gid" "$starter"
+  check_file_contains "desktop starter drops to the env user" \
+    'setpriv --reuid="$uid" --regid="$gid" --init-groups' "$starter"
+  check_file_contains "desktop starter starts X on the seventh terminal without a listener and never blanks" \
+    "-- :0 vt7 -keeptty -nolisten tcp -s 0 -dpms" "$starter"
+  check_file_contains "desktop starter refuses root, a leading dash and odd characters as the env user" \
+    "'' | root | [!a-z_]* | *[!a-z0-9_-]*) fail" "$starter"
+  check_file_contains "desktop starter takes only the user the control file's uid and gid name" \
+    '[ "$uid" = "$want_uid" ] && [ "$gid" = "$want_gid" ]' "$starter"
+  # Run the starter's checks against control files that must be refused: it
+  # has to stop before it reaches anything that needs root.
+  local starter_dir=""
+  starter_dir=$(mktemp -d "${TMPDIR:-/tmp}/sysemble-desktop-starter.XXXXXX") || {
+    fail "desktop starter control-file checks" "mktemp failed"
+    return
+  }
+  local bad="" bad_out=""
+  for bad in '0:0:root' '1000:1000:-x' '1000:1000:Dev' '1000:1000:a b' '1000:1000:dev:extra' '1000:1000:' ''; do
+    printf '%s\n' "$bad" >"$starter_dir/uid_gid"
+    if bad_out=$(SYSEMBLE_DESKTOP_CONTROL_FILE="$starter_dir/uid_gid" sh "$starter" 2>&1); then
+      fail "desktop starter refuses control file [$bad]" "it went on: $bad_out"
+    else
+      case "$bad_out" in
+        *"sysemble-desktop: no env user"* | *"sysemble-desktop: "*"more than three fields"*)
+          pass "desktop starter refuses control file [$bad]" ;;
+        *) fail "desktop starter refuses control file [$bad]" "unexpected: $bad_out" ;;
+      esac
+    fi
+  done
+  # A name that exists here but with another uid than the file says.
+  printf '4294967000:4294967000:%s\n' "$(id -un)" >"$starter_dir/uid_gid"
+  bad_out=$(SYSEMBLE_DESKTOP_CONTROL_FILE="$starter_dir/uid_gid" sh "$starter" 2>&1) || true
+  case "$(id -un):$bad_out" in
+    root:*) skip "desktop starter refuses a uid that is not the user's (running as root: the name is refused first)" ;;
+    *", not the 4294967000:4294967000 of "* | *"sysemble-desktop: no env user"*)
+      pass "desktop starter refuses a uid that is not the user's" ;;
+    *) fail "desktop starter refuses a uid that is not the user's" "unexpected: $bad_out" ;;
+  esac
+  rm -f "$starter_dir/uid_gid"
+  rmdir "$starter_dir" 2>/dev/null || true
+  check_file_contains "desktop session gives the panel its default configuration" \
+    "/etc/xdg/xfce4/panel/default.xml" "$session"
+  check_file_contains "desktop session ends in the XFCE session" "exec startxfce4" "$session"
+  check_file_contains "Xwrapper lets a service start the X server" \
+    "allowed_users=anybody" "$wrapper"
+  check_file_contains "Xwrapper keeps root rights for the X server" \
+    "needs_root_rights=yes" "$wrapper"
+  if sh -n "$starter" 2>/dev/null && sh -n "$session" 2>/dev/null; then
+    pass "desktop scripts parse as sh"
+  else
+    fail "desktop scripts parse as sh" "sh -n failed"
+  fi
+  # No display or input module in the unconditional list.
+  if grep -R -q -E 'virtio_gpu|usbhid|evdev' "$GUEST_DIR"/*.conf 2>/dev/null; then
+    fail "no display or input module in a modules-load file" "found one in $GUEST_DIR/*.conf"
+  else
+    pass "no display or input module in a modules-load file"
+  fi
 }
 
 static_env_bootstrap() {
@@ -770,6 +870,81 @@ static_engine_build() {
   check_contains "engine-build.sh --help documents /export/plan.json" "/export/plan.json" "$help_output"
 }
 
+# write_verify_fixture <dir> <version> <dev key to leave out, or "">
+# A manifest for the three small files already in <dir>, shaped like the one
+# in-container-build.sh writes.
+write_verify_fixture() {
+  python3 - "$1" "$2" "$3" "$MANIFEST_NAME" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+directory, version, leave_out, name = sys.argv[1:5]
+
+
+def digest(path):
+    with open(os.path.join(directory, path), "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
+dev = {
+    "modes": ["env"],
+    "cmdline": "sysemble.mode=env",
+    "bootstrap_unit": "sysemble-bootstrap.service",
+    "repo_tag": "sysemble-repo",
+    "control_tag": "sysemble-control",
+    "ssh": {"port": 22, "user": "dev"},
+    "sudo": True,
+    "runner": True,
+    "net_static": True,
+    "norepo": True,
+    "egress": True,
+    "rules_version": 2,
+    "display": True,
+}
+if leave_out:
+    del dev[leave_out]
+manifest = {
+    "schema": 1,
+    "name": "sysemble-vm",
+    "version": version,
+    "ref": "sysemble-vm:" + version,
+    "arch": "arm64",
+    "kernel": {"path": "vmlinuz", "release": "6.12.0-arm64", "sha256": digest("vmlinuz")},
+    "initrd": {"path": "initrd.img", "sha256": digest("initrd.img")},
+    "disk": {
+        "path": "disk.img",
+        "sha256": digest("disk.img"),
+        "size_bytes": os.path.getsize(os.path.join(directory, "disk.img")),
+    },
+    "guest": {
+        "agent_unit": "sysemble-vm-agent.service",
+        "minimal_build": "engine/vm/guest/minimal-build.sh",
+        "engine_build": "engine/vm/guest/engine-build.sh",
+        "build_mode": "engine-in-vm",
+    },
+    "dev": dev,
+    "tools": {
+        "qemu-system-x86_64": "10.0.0",
+        "qemu-system-aarch64": "10.0.0",
+        "qemu-img": "10.0.0",
+        "firmware": {
+            "x86_64": {"code": "/usr/share/OVMF/OVMF_CODE_4M.fd", "vars": "/usr/share/OVMF/OVMF_VARS_4M.fd"},
+            "aarch64": {"code": "/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd", "vars": "/usr/share/AAVMF/AAVMF_VARS.fd"},
+        },
+    },
+    "engine": {"image": "sysemble-engine:0.1.0", "archive": "engine-image.tar"},
+    "packages": 464,
+    "mmdebstrap": "1.5.7",
+    "created": "2026-12-12T00:00:00Z",
+}
+with open(os.path.join(directory, name), "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, indent=2)
+    handle.write("\n")
+PY
+}
+
 static_build_cli() {
   local help_output=""
   local help_rc=0
@@ -800,6 +975,45 @@ static_build_cli() {
   check_eq "build-image.sh --verify /nonexistent exits 1" "1" "$verify_rc"
   check_contains "build-image.sh --verify failure is readable" \
     "manifest directory not found" "$verify_output"
+
+  # --verify run for real on a small stand-in image directory: it accepts a
+  # manifest that says everything the image must say, and refuses the same
+  # manifest with one capability taken away. (The checks further down only
+  # look for the refusal's wording in the script; this one runs it.)
+  local fixture=""
+  if ! command -v python3 >/dev/null 2>&1; then
+    skip "build-image.sh --verify on a stand-in image (python3 not available)"
+  elif ! fixture=$(mktemp -d "${TMPDIR:-/tmp}/sysemble-verify-fixture.XXXXXX"); then
+    fail "build-image.sh --verify on a stand-in image" "mktemp failed"
+  else
+    printf 'kernel' >"$fixture/vmlinuz"
+    printf 'initrd' >"$fixture/initrd.img"
+    printf 'disk' >"$fixture/disk.img"
+    write_verify_fixture "$fixture" "$VERSION" ""
+    verify_output=$("$BUILD_IMAGE" --verify "$fixture" 2>&1)
+    verify_rc=$?
+    if [ "$verify_rc" -eq 0 ]; then
+      pass "build-image.sh --verify accepts a complete stand-in manifest"
+      local missing="" wording=""
+      for missing in display runner egress sudo; do
+        write_verify_fixture "$fixture" "$VERSION" "$missing"
+        verify_output=$("$BUILD_IMAGE" --verify "$fixture" 2>&1)
+        verify_rc=$?
+        wording="manifest dev.$missing must be true"
+        if [ "$verify_rc" -ne 0 ] && printf '%s' "$verify_output" | grep -Fq "$wording"; then
+          pass "build-image.sh --verify refuses a manifest without dev.$missing"
+        else
+          fail "build-image.sh --verify refuses a manifest without dev.$missing" \
+            "exit $verify_rc: $(printf '%s' "$verify_output" | tail -n 2 | tr '\n' ' ')"
+        fi
+      done
+    else
+      fail "build-image.sh --verify accepts a complete stand-in manifest" \
+        "exit $verify_rc: $(printf '%s' "$verify_output" | tail -n 3 | tr '\n' ' ')"
+    fi
+    rm -f "$fixture/vmlinuz" "$fixture/initrd.img" "$fixture/disk.img" "$fixture/$MANIFEST_NAME"
+    rmdir "$fixture" 2>/dev/null || true
+  fi
 
   check_file_contains "build-image.sh pins --platform linux/arm64" \
     "--platform linux/arm64" "$BUILD_IMAGE"
@@ -841,8 +1055,13 @@ static_in_container() {
     return
   fi
   pass "in-container-build.sh exists"
-  check_file_contains "in-container uses the same guest package list" \
-    '--include="$GUEST_INCLUDE" trixie "$ROOTFS_DIR"' "$IN_CONTAINER"
+  check_file_contains "in-container uses the guest package list plus the desktop list" \
+    '--include="$GUEST_INCLUDE,$DESKTOP_INCLUDE" trixie "$ROOTFS_DIR"' "$IN_CONTAINER"
+  # 0.5.0 (design 0024): the desktop list is the one measured in S30, without
+  # its measuring tools, and without a display manager.
+  check_eq "in-container desktop package list is the frozen 0.5.0 one" \
+    "xserver-xorg-core,xserver-xorg-input-libinput,xserver-xorg-legacy,xinit,dbus-x11,fonts-dejavu-core,xfce4-session,xfwm4,xfdesktop4,xfce4-panel,xfce4-terminal" \
+    "$(sed -n 's/^DESKTOP_INCLUDE="\(.*\)"$/\1/p' "$IN_CONTAINER" | head -n 1)"
   check_eq "in-container guest package list matches the frozen v3 contract" \
     "$EXPECTED_IN_CONTAINER_INCLUDE" \
     "$(sed -n 's/^GUEST_INCLUDE="\(.*\)"$/\1/p' "$IN_CONTAINER" | head -n 1)"
@@ -954,8 +1173,25 @@ static_in_container() {
   check_file_contains "in-container diskchecks socat" "/usr/bin/socat" "$IN_CONTAINER"
   check_file_contains "in-container diskchecks the UEFI firmware files" \
     "UEFI firmware file" "$IN_CONTAINER"
-  check_file_contains "in-container rejects GUI/QEMU frontend packages" \
-    "no qemu-system-gui/X11/GTK/SDL packages" "$IN_CONTAINER"
+  check_file_contains "in-container rejects QEMU frontend packages and display managers" \
+    "no qemu-system-gui/SDL packages and no display manager" "$IN_CONTAINER"
+  check_file_contains "in-container installs the desktop unit" \
+    '/etc/systemd/system/$DESKTOP_UNIT' "$IN_CONTAINER"
+  check_file_contains "in-container enables the desktop unit" \
+    '"$AGENT_UNIT" "$BOOTSTRAP_UNIT" "$DESKTOP_UNIT"' "$IN_CONTAINER"
+  check_file_contains "in-container installs the desktop starter" \
+    '/usr/local/sbin/$DESKTOP_SCRIPT' "$IN_CONTAINER"
+  check_file_contains "in-container installs the desktop session script" \
+    '/usr/local/bin/$DESKTOP_SESSION' "$IN_CONTAINER"
+  check_file_contains "in-container installs Xwrapper.config" \
+    "/etc/X11/Xwrapper.config" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks the desktop unit's display condition" \
+    "runs only with sysemble.display=1, never in a runner" "$IN_CONTAINER"
+  check_file_contains "in-container diskchecks that no display module loads unconditionally" \
+    "no display or input module in modules-load.d" "$IN_CONTAINER"
+  check_file_contains "in-container writes dev.display" '"display": True' "$IN_CONTAINER"
+  check_file_contains "build-image.sh verify requires dev.display" \
+    "manifest dev.display must be true" "$BUILD_IMAGE"
   check_file_contains "in-container writes tools.qemu-system-x86_64" \
     '"qemu-system-x86_64": qemu_x86_version' "$IN_CONTAINER"
   check_file_contains "in-container writes tools.qemu-system-aarch64" \
@@ -1000,7 +1236,7 @@ static_docs_and_ci() {
   check_file_contains "README.md documents the login profile" "sysemble-workdir.sh" "$README"
   check_file_contains "README.md documents --smoke" "--smoke" "$README"
   # M1-3 0.4.0: tools, static net and runner mode.
-  check_file_contains "README.md documents version 0.4.1" "0.4.1" "$README"
+  check_file_contains "README.md documents version 0.5.0" "0.5.0" "$README"
   check_file_contains "README.md documents the tools manifest section" '"tools"' "$README"
   check_file_contains "README.md documents qemu-system-x86_64" \
     "qemu-system-x86_64" "$README"
@@ -1269,6 +1505,7 @@ emit("dev_net_static", "true" if dev.get("net_static") is True else "false")
 emit("dev_norepo", "true" if dev.get("norepo") is True else "false")
 emit("dev_egress", "true" if dev.get("egress") is True else "false")
 emit("dev_rules_version", dev.get("rules_version"))
+emit("dev_display", "true" if dev.get("display") is True else "false")
 emit("tool_qemu_system_x86_64", tools.get("qemu-system-x86_64"))
 emit("tool_qemu_system_aarch64", tools.get("qemu-system-aarch64"))
 emit("tool_qemu_img", tools.get("qemu-img"))
@@ -1300,7 +1537,7 @@ artifact_manifest() {
   local dev_modes="" dev_cmdline="" dev_bootstrap_unit="" dev_repo_tag=""
   local dev_control_tag="" dev_ssh_port="" dev_ssh_user=""
   local dev_sudo="" dev_has_toolchain="" dev_runner="" dev_net_static=""
-  local dev_norepo="" dev_egress="" dev_rules_version=""
+  local dev_norepo="" dev_egress="" dev_rules_version="" dev_display=""
   local tool_qemu_x86="" tool_qemu_arm="" tool_qemu_img=""
   local firmware_x86_code="" firmware_x86_vars=""
   local firmware_arm_code="" firmware_arm_vars=""
@@ -1340,6 +1577,7 @@ artifact_manifest() {
       dev_norepo) dev_norepo=$value ;;
       dev_egress) dev_egress=$value ;;
       dev_rules_version) dev_rules_version=$value ;;
+      dev_display) dev_display=$value ;;
       tool_qemu_system_x86_64) tool_qemu_x86=$value ;;
       tool_qemu_system_aarch64) tool_qemu_arm=$value ;;
       tool_qemu_img) tool_qemu_img=$value ;;
@@ -1407,6 +1645,8 @@ EOF
   check_eq "manifest dev.norepo is true" "true" "$dev_norepo"
   check_eq "manifest dev.egress is true" "true" "$dev_egress"
   check_eq "manifest dev.rules_version is 2" "2" "$dev_rules_version"
+  # 0.5.0 (design 0024): the image has a desktop.
+  check_eq "manifest dev.display is true" "true" "$dev_display"
   for tool_label in x86_64 aarch64 img; do
     case "$tool_label" in
       x86_64) tool_value=$tool_qemu_x86 ;;
@@ -1663,14 +1903,54 @@ for p in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd \
   fi
 done
 
-# 0.4.0: no QEMU GUI frontend or X11/GTK/SDL stack. The guest dpkg database is
-# the source of truth (a binary may be missing while the library is installed).
+# No QEMU GUI frontend, no SDL, no display manager (since 0.5.0 the image has
+# X11 and GTK for the workspace desktop). The guest dpkg database is the source
+# of truth (a binary may be missing while the library is installed).
 if debugfs -R "cat /var/lib/dpkg/status" "$img" 2>/dev/null |
-  grep -Eq '^Package: (qemu-system-gui|libgtk|libsdl|libx11|libxext|libxcb|libgl1|libegl|libglx|x11-common)'; then
+  grep -Eq '^Package: (qemu-system-gui|qemu-system-modules-spice|libsdl|lightdm|gdm3|sddm|xdm|slim|lxdm|nodm)'; then
   echo "NOGUI FAIL"
 else
   echo "NOGUI OK"
 fi
+
+# 0.5.0 (design 0024): the workspace desktop is in the image and is switched by
+# the kernel command line alone.
+unit=$(debugfs -R "cat /etc/systemd/system/sysemble-desktop.service" "$img" 2>/dev/null)
+case "$unit" in
+  *"ConditionKernelCommandLine=sysemble.display=1"*"ConditionKernelCommandLine=!sysemble.runner=1"*)
+    # A directive line, not the word in a comment.
+    if printf '%s\n' "$unit" | grep -q '^[[:space:]]*Conflicts='; then
+      echo "DESKTOPUNIT FAIL"
+    else
+      echo "DESKTOPUNIT OK"
+    fi ;;
+  *) echo "DESKTOPUNIT FAIL" ;;
+esac
+if stat_of /etc/systemd/system/multi-user.target.wants/sysemble-desktop.service | grep -q 'Type:'; then
+  echo "DESKTOPENABLED OK"
+else
+  echo "DESKTOPENABLED FAIL"
+fi
+for p in /usr/local/sbin/sysemble-desktop /usr/local/bin/sysemble-desktop-session \
+         /usr/lib/xorg/Xorg /usr/bin/startx /usr/bin/startxfce4 /usr/bin/xfce4-terminal \
+         /etc/X11/Xwrapper.config /etc/xdg/xfce4/panel/default.xml; do
+  if stat_of "$p" | grep -q 'Type:'; then
+    echo "DESKTOP $p OK"
+  else
+    echo "DESKTOP $p FAIL"
+  fi
+done
+modules=$(debugfs -R "cat /etc/modules" "$img" 2>/dev/null)
+for f in $(debugfs -R "ls -p /etc/modules-load.d" "$img" 2>/dev/null | awk -F/ '$6 ~ /\.conf$/ {print $6}'); do
+  modules="$modules
+$(debugfs -R "cat /etc/modules-load.d/$f" "$img" 2>/dev/null)"
+done
+case "$modules" in
+  *virtio_gpu* | *usbhid* | *evdev*) echo "DESKTOPMODULES FAIL" ;;
+  # virtiofs is always there: seeing it proves the files were read.
+  *virtiofs*) echo "DESKTOPMODULES OK" ;;
+  *) echo "DESKTOPMODULES UNREAD" ;;
+esac
 
 mode=$(stat_of /etc/profile.d/sysemble-workdir.sh |
   sed -n 's/.*Mode: *\([0-7][0-7][0-7]*\).*/\1/p' | head -n 1)
@@ -1761,7 +2041,16 @@ artifact_guest_install() {
       check_probe_line "disk.img has UEFI firmware $firmware" \
         "FIRMWARE $firmware OK"
     done
-    check_probe_line "disk.img has no QEMU GUI/X11/GTK/SDL packages" "NOGUI OK"
+    check_probe_line "disk.img has no QEMU GUI/SDL packages and no display manager" "NOGUI OK"
+    check_probe_line "disk.img desktop unit is switched by sysemble.display=1 and never runs in a runner" "DESKTOPUNIT OK"
+    check_probe_line "disk.img desktop unit is enabled" "DESKTOPENABLED OK"
+    local desktop_file=""
+    for desktop_file in /usr/local/sbin/sysemble-desktop /usr/local/bin/sysemble-desktop-session \
+      /usr/lib/xorg/Xorg /usr/bin/startx /usr/bin/startxfce4 /usr/bin/xfce4-terminal \
+      /etc/X11/Xwrapper.config /etc/xdg/xfce4/panel/default.xml; do
+      check_probe_line "disk.img has $desktop_file" "DESKTOP $desktop_file OK"
+    done
+    check_probe_line "disk.img loads no display or input module unconditionally" "DESKTOPMODULES OK"
     # M0-1 C4: the login profile is installed 0644 and cd's to /work.
     check_probe_line "disk.img has /etc/profile.d/sysemble-workdir.sh" \
       "PRESENT /etc/profile.d/sysemble-workdir.sh OK"
@@ -1830,7 +2119,13 @@ artifact_build_log() {
   check_file_contains "build log records the UEFI firmware diskchecks" \
     "(UEFI firmware)" "$BUILD_DIR/build-image.log"
   check_file_contains "build log records the no-GUI diskcheck" \
-    "no qemu-system-gui/X11/GTK/SDL packages" "$BUILD_DIR/build-image.log"
+    "no qemu-system-gui/SDL packages and no display manager" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the desktop unit diskcheck" \
+    "sysemble-desktop.service runs only with sysemble.display=1, never in a runner" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records the modules-load diskcheck" \
+    "no display or input module in modules-load.d" "$BUILD_DIR/build-image.log"
+  check_file_contains "build log records dev.display" \
+    "dev.display=true" "$BUILD_DIR/build-image.log"
   check_file_contains "build log records the arping diskcheck" \
     "/usr/bin/arping (M1-3 tool set)" "$BUILD_DIR/build-image.log"
   check_file_contains "build log records dev.egress" \
@@ -1912,6 +2207,7 @@ static_version
 static_scripts
 static_guest_unit
 static_bootstrap_unit
+static_desktop
 static_guest_config
 static_workdir_profile
 static_guest_agent
