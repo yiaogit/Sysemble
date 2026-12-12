@@ -1399,6 +1399,24 @@ struct ProbeOutput {
     stdout: String,
 }
 
+/// Start a command. A file that something still holds open for writing
+/// cannot be run (the system answers "text file busy"); that passes in a
+/// moment — a runtime that is just being installed or updated — so it is
+/// tried again for up to half a second before it counts as a failure.
+fn spawn_when_free(command: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match command.spawn() {
+            #[cfg(unix)]
+            Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Run one probe command, killing it after `timeout`.
 fn run_probe(
     executable: &Path,
@@ -1412,7 +1430,7 @@ fn run_probe(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = command.spawn().map_err(|error| ProbeFailure {
+    let mut child = spawn_when_free(&mut command).map_err(|error| ProbeFailure {
         message: format!("cannot run `{}`: {error}", executable.display()),
         template_error: false,
     })?;
@@ -2018,6 +2036,28 @@ mod tests {
             "reason should name the image build script: {}",
             probe.info.reason
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_runtime_that_is_still_being_written_is_run_once_it_is_free() {
+        let temp = TempDir::new("busy-runtime");
+        let runtime_path = temp.path.join("docker");
+        write_script(&runtime_path, "#!/bin/sh\nprintf '29.1.2\\n'\n");
+        // Somebody still has it open for writing for a moment (where the
+        // system minds that, running it is refused meanwhile).
+        let held = fs::OpenOptions::new()
+            .append(true)
+            .open(&runtime_path)
+            .expect("the script opens for writing");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(held);
+        });
+        let output = run_probe(&runtime_path, &["version"], CLASSIFICATION_TIMEOUT)
+            .expect("the probe runs once the file is free");
+        assert_eq!(output.stdout.trim(), "29.1.2");
+        release.join().expect("the writer ends");
     }
 
     #[cfg(unix)]
