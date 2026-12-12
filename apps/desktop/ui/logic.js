@@ -637,6 +637,54 @@
     );
   }
 
+  // The workspace's own display (design 0024): its size when the workspace
+  // has one and is not stopped, otherwise null. `view` is one station of
+  // the snapshot. This says whether the page has a place for the picture;
+  // whether a new one is read is `deskReads`.
+  function deskState(view) {
+    const status = view && view.status;
+    return (status && status.state) || (view && view.list && view.list.state) || null;
+  }
+
+  function deskOf(view) {
+    const display = view && view.status && view.status.display;
+    const state = deskState(view);
+    if (!display || !(display.width > 0) || !(display.height > 0)) return null;
+    if (state === "stopped" || state === "failed" || state === "archived") return null;
+    return { width: display.width, height: display.height };
+  }
+
+  // Whether a new picture is read just now: only while the workspace is
+  // starting or ready. Starting counts on purpose: the display gives
+  // pictures a few seconds before the workspace is ready, and the page
+  // shows it coming up. While it is being made, checkpointed or stopped,
+  // the last picture stays and nothing is asked.
+  function deskReads(view) {
+    const state = deskState(view);
+    return Boolean(deskOf(view)) && (state === "starting" || state === "ready");
+  }
+
+  // What one answer of `env_frame` makes of the picture on the page: the
+  // new one, the old one with a newer time, or the old one untouched when
+  // the answer is for another workspace or says no.
+  function deskNext(shown, env, answer) {
+    if (!answer || answer.ok !== true) return shown && shown.env === env ? shown : null;
+    const data = answer.data || {};
+    const frame = data.frame || {};
+    if (!data.unchanged && data.png_base64) {
+      return {
+        env,
+        digest: frame.digest,
+        src: `data:image/png;base64,${data.png_base64}`,
+        width: frame.width,
+        height: frame.height,
+        takenAt: frame.taken_at,
+      };
+    }
+    if (shown && shown.env === env) return { ...shown, takenAt: frame.taken_at || shown.takenAt };
+    return null;
+  }
+
   const LIVE_NAMED_KEYS = {
     Enter: "enter",
     Escape: "esc",
@@ -785,6 +833,9 @@
 
   const api = {
     liveTarget,
+    deskOf,
+    deskReads,
+    deskNext,
     liveKey,
     liveBatches,
     livePoint,

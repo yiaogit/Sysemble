@@ -1763,6 +1763,10 @@ dialog.zoom .row {
 .screen.mine {
   cursor: crosshair;
 }
+/* The workspace's own display (design 0024): small, to look at only. */
+.screen.desk {
+  max-width: 480px;
+}
 .screen:focus-visible,
 .screen.mine:focus {
   box-shadow: 0 0 0 2px var(--accent);

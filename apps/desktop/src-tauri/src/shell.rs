@@ -165,6 +165,7 @@ pub fn run(host: DesktopApp) {
             tree_snapshot,
             station_action,
             target_frame,
+            env_frame,
             target_input,
             display_open,
             display_poll,
@@ -928,6 +929,18 @@ async fn station_action(
     tauri::async_runtime::spawn_blocking(move || state.host.station_action(&env, &action))
         .await
         .map_err(|error| format!("station action task failed: {error}"))
+}
+
+#[tauri::command]
+async fn env_frame(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    known: Option<String>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.env_frame(&env, known.as_deref()))
+        .await
+        .map_err(|error| format!("workspace frame task failed: {error}"))
 }
 
 #[tauri::command]

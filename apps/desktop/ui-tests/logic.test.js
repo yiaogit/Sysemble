@@ -803,6 +803,53 @@ test("the station page offers undoing a takeover only when there is a state to g
   assert.equal(handoverView({ handover: open }, false).discard, false);
 });
 
+test("the workspace's own display: who has one, and what an answer makes of the picture", () => {
+  const logic = require("../ui/logic.js");
+  const display = { width: 1280, height: 800, window_open: false };
+  const view = (state, extra) => ({ list: { name: "dev", state }, status: { state, ...extra } });
+  // Only a workspace that has a display and is running has a picture to read.
+  assert.deepEqual(logic.deskOf(view("ready", { display })), { width: 1280, height: 800 });
+  assert.deepEqual(logic.deskOf(view("starting", { display })), { width: 1280, height: 800 });
+  assert.equal(logic.deskOf(view("ready", {})), null);
+  assert.equal(logic.deskOf(view("stopped", { display })), null);
+  assert.equal(logic.deskOf(view("failed", { display })), null);
+  assert.equal(logic.deskOf(view("archived", { display })), null);
+  assert.equal(logic.deskOf(view("ready", { display: { width: 0, height: 0 } })), null);
+  assert.equal(logic.deskOf({ list: { name: "dev", state: "ready" }, status: null }), null);
+  assert.equal(logic.deskOf(null), null);
+  // The place for the picture stays while the workspace is made, checkpointed
+  // or stopping; a new picture is read only while it is starting or ready.
+  for (const state of ["creating", "starting", "ready", "checkpointing", "stopping"]) {
+    assert.deepEqual(logic.deskOf(view(state, { display })), { width: 1280, height: 800 }, state);
+  }
+  assert.equal(logic.deskReads(view("starting", { display })), true);
+  assert.equal(logic.deskReads(view("ready", { display })), true);
+  for (const state of ["creating", "checkpointing", "stopping", "stopped", "failed", "archived", "something-new"]) {
+    assert.equal(logic.deskReads(view(state, { display })), false, state);
+  }
+  assert.equal(logic.deskReads(view("ready", {})), false);
+  assert.equal(logic.deskReads(null), false);
+
+  const frame = (digest, at) => ({ digest, width: 1280, height: 800, taken_at: at });
+  // A new picture replaces what was there.
+  const first = logic.deskNext(null, "dev", { ok: true, data: { frame: frame("d1", "t1"), png_base64: "AAAA" } });
+  assert.deepEqual(first, { env: "dev", digest: "d1", src: "data:image/png;base64,AAAA", width: 1280, height: 800, takenAt: "t1" });
+  // The same picture again: it stays, with the newer time.
+  const again = logic.deskNext(first, "dev", { ok: true, data: { unchanged: true, frame: frame("d1", "t2") } });
+  assert.equal(again.src, first.src);
+  assert.equal(again.takenAt, "t2");
+  // A refusal (just started, stopped meanwhile) keeps the last picture.
+  const refused = { ok: false, data: null, error: { code: "SYSEMBLE_BUSY" } };
+  assert.equal(logic.deskNext(first, "dev", refused), first);
+  assert.equal(logic.deskNext(null, "dev", refused), null);
+  // Another workspace's picture is never shown for this one.
+  assert.equal(logic.deskNext(first, "test", refused), null);
+  assert.equal(logic.deskNext(first, "test", { ok: true, data: { unchanged: true, frame: frame("d1", "t3") } }), null);
+  const other = logic.deskNext(first, "test", { ok: true, data: { frame: frame("d9", "t4"), png_base64: "BBBB" } });
+  assert.equal(other.env, "test");
+  assert.equal(other.src, "data:image/png;base64,BBBB");
+});
+
 test("the target's screen: which target, what a key press sends, where a click lands", () => {
   const logic = require("../ui/logic.js");
   // The first running target with a display; none when there is none.

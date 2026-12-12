@@ -34,7 +34,7 @@ fn app_assembly_starts_a_runtime_the_cli_can_see() {
 
     let hello = support::socket_frame(&fixture.socket(), "hello", json!({}), "agent");
     assert_eq!(hello["result"]["ready"], true, "hello: {hello}");
-    assert_eq!(hello["result"]["protocol"], 4);
+    assert_eq!(hello["result"]["protocol"], 5);
 
     let cli = repo_root().join("target/debug/sysemble");
     if !cli.is_file() {
@@ -487,6 +487,102 @@ fn the_screen_of_a_target_takes_input_only_while_the_user_controls_the_workspace
     assert!(host.station_action("dev", "handback").ok);
     let frame = host.target_frame("dev", Some("main"), Some("0000"));
     assert_eq!(frame.error.expect("no target").code, "SYSEMBLE_NOT_FOUND");
+
+    host.shutdown();
+}
+
+#[test]
+fn the_desktop_of_a_workspace_is_read_for_the_page_and_not_sent_twice() {
+    use sysemble_runtime::target::picture::Picture;
+
+    let fixture = support::Fixture::new("desk");
+    // An image that starts a desktop (0.5.0 and later say so).
+    let manifest = fixture
+        .image_root
+        .join("sysemble-vm-0.4.0/sysemble-vm.json");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replace(r#""dev":{"#, r#""dev":{"display":true,"#),
+    )
+    .unwrap();
+    // What the stand-in helper shows: 64x48, every pixel its own colour.
+    let show = |shade: u8, seed: &str| {
+        let mut rgb = Vec::new();
+        for y in 0..48u32 {
+            for x in 0..64u32 {
+                rgb.extend_from_slice(&[x as u8, y as u8, shade]);
+            }
+        }
+        let png = Picture::from_rgb(64, 48, rgb).unwrap().encode();
+        std::fs::write(fixture.repo.join("fake-frame.png"), png).unwrap();
+        std::fs::write(fixture.repo.join("fake-frame-seed"), seed).unwrap();
+    };
+    show(1, "1");
+
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    let up = host
+        .call(
+            "env.up",
+            json!({"name": "dev", "repo": fixture.repo.display().to_string(), "display": true}),
+        )
+        .expect("env.up with a display");
+    let job = up["job"].as_str().expect("a job").to_string();
+    let waited = host
+        .call("job.wait", json!({"job": job, "timeout_s": 30}))
+        .expect("job.wait");
+    assert_eq!(waited["state"], "succeeded", "{waited}");
+    let status = host.call("env.status", json!({"env": "dev"})).unwrap();
+    assert_eq!(status["display"]["width"], 1280, "{status}");
+    assert_eq!(status["display"]["window_open"], false);
+
+    // The agent controls the workspace and the window can look all the same.
+    let first = host.env_frame("dev", None);
+    assert!(first.ok, "{:?}", first.error);
+    let data = first.data.expect("a picture");
+    assert_eq!(data["frame"]["width"], 64);
+    assert_eq!(data["frame"]["height"], 48);
+    let digest = data["frame"]["digest"].as_str().unwrap().to_string();
+    assert!(data["png_base64"]
+        .as_str()
+        .is_some_and(|png| !png.is_empty()));
+
+    // The page says which picture it has: the same one is not sent again.
+    let same = host
+        .env_frame("dev", Some(&digest))
+        .data
+        .expect("an answer");
+    assert_eq!(same["unchanged"], true);
+    assert_eq!(same["frame"]["digest"], digest.as_str());
+    assert!(same.get("png_base64").is_none());
+
+    // The desktop changed: the new picture comes, whatever the page has.
+    show(2, "2");
+    let next = host
+        .env_frame("dev", Some(&digest))
+        .data
+        .expect("a picture");
+    assert!(next.get("unchanged").is_none());
+    assert_ne!(next["frame"]["digest"], digest.as_str());
+    assert!(next["png_base64"]
+        .as_str()
+        .is_some_and(|png| !png.is_empty()));
+
+    // In the user's hands it is the same.
+    assert!(host.station_action("dev", "takeover").ok);
+    assert!(host.env_frame("dev", None).ok);
+    assert!(host.station_action("dev", "handback").ok);
+
+    // A workspace without a display has no desktop to read.
+    support::up(&host, "plain", &fixture.repo);
+    let refused = host.env_frame("plain", None).error.expect("refused");
+    assert_eq!(refused.code, "SYSEMBLE_INVALID_ARGUMENT");
+    assert!(
+        refused.message.contains("has no display"),
+        "{}",
+        refused.message
+    );
 
     host.shutdown();
 }

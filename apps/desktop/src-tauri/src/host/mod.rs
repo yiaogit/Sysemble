@@ -566,6 +566,21 @@ impl DesktopApp {
         }
     }
 
+    /// One picture of a workspace's own display for the page's small view
+    /// (design 0024 §5). As with a target's: when it is the picture the page
+    /// already has, only that is said. Not traced.
+    pub fn env_frame(&self, env: &str, known: Option<&str>) -> ActionResult {
+        match self.call("env.frame", json!({ "env": env })) {
+            Ok(mut data) => {
+                if known.is_some() && data["frame"]["digest"].as_str() == known {
+                    data = json!({ "unchanged": true, "frame": data["frame"] });
+                }
+                ActionResult::ok(data)
+            }
+            Err(error) => ActionResult::err(UiError::from_api("env.frame", error)),
+        }
+    }
+
     /// Open the fast path to a target's screen (design 0023 §4): ask the
     /// runtime for the way in, connect, say the token. One at a time: an
     /// earlier one ends here. The token goes nowhere but into that

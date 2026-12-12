@@ -78,10 +78,54 @@
     };
   }
 
+  // A pretend workspace desktop (design 0024): a panel, a window and a
+  // clock that moves, so the small view has something that changes.
+  function pretendDesk() {
+    const WIDTH = 1280;
+    const HEIGHT = 800;
+    const canvas = document.createElement("canvas");
+    canvas.width = WIDTH;
+    canvas.height = HEIGHT;
+    const ctx = canvas.getContext("2d");
+    function draw(stamp) {
+      ctx.fillStyle = "#2b4a6f";
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.fillStyle = "#1d1f23";
+      ctx.fillRect(0, 0, WIDTH, 28);
+      ctx.fillStyle = "#e6e6e6";
+      ctx.font = "14px sans-serif";
+      ctx.fillText("Applications", 12, 19);
+      ctx.fillText(stamp, WIDTH - 80, 19);
+      ctx.fillStyle = "#f4f4f4";
+      ctx.fillRect(160, 120, 760, 460);
+      ctx.fillStyle = "#3a3d44";
+      ctx.fillRect(160, 120, 760, 30);
+      ctx.fillStyle = "#e6e6e6";
+      ctx.fillText("Terminal - dev@sysemble-vm: /work", 172, 140);
+      ctx.fillStyle = "#222";
+      ctx.font = "15px monospace";
+      ctx.fillText("dev@sysemble-vm:/work$ make check", 176, 180);
+      ctx.fillText("checking 14 items ... ok", 176, 202);
+    }
+    return {
+      frame(known) {
+        // The clock shows ten-second steps: most reads find the same picture.
+        const now = new Date();
+        const stamp = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(Math.floor(now.getSeconds() / 10) * 10).padStart(2, "0")}`;
+        const frame = { digest: `desk-${stamp}`, width: WIDTH, height: HEIGHT, taken_at: now.toISOString() };
+        if (known === frame.digest) return { ok: true, data: { unchanged: true, frame }, error: null };
+        draw(stamp);
+        return { ok: true, data: { frame, width: WIDTH, height: HEIGHT, scale: 1, png_base64: canvas.toDataURL("image/png").split(",")[1] }, error: null };
+      },
+    };
+  }
+
   const scenarios = {
     busy() {
       const snap = base();
       snap.stations = [station("dev", "ready", "user"), station("test", "stopped", "agent")];
+      // `dev` has a display of its own (design 0024).
+      snap.stations[0].status.display = { width: 1280, height: 800, window_open: false };
       snap.jobs = [
         { job: "jb3k9x2m4q1", kind: "env.exec --detach", state: "failed", env: "dev", created_at: ago(45) },
         { job: "jb3k9x2m4q0", kind: "env.exec --detach", state: "succeeded", env: "dev", created_at: ago(70) },
@@ -470,7 +514,14 @@
     let reads = 0;
     const find = (env) => snap.stations.find((view) => view.list.name === env);
     const screen = pretendScreen();
+    const desk = pretendDesk();
     return async (command, args) => {
+      // The workspace's own display (design 0024): only one that has it.
+      if (command === "env_frame") {
+        const view = find(args.env);
+        if (view && view.status && view.status.display && view.list.state === "ready") return desk.frame(args.known);
+        return { ok: false, data: null, error: { method: "env.frame", code: "SYSEMBLE_INVALID_ARGUMENT", message: `workspace \`${args.env}\` has no display: it was started without \`display\``, retryable: false, next: null } };
+      }
       // The target's screen: the slow way (design 0022) and the fast one
       // (design 0023). `?demo=…&fast=off`: the fast path does not open.
       if (command === "target_frame") return screen.frame(args.known);

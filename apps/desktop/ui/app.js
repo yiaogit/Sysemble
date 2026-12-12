@@ -55,6 +55,7 @@
     healthOpen: false,
     pending: null, // { env, action } while a station action runs
     fastWanted: true, // the fast path to a target's screen opens when it can
+    desk: null, // the last picture of the workspace's own display (design 0024)
     stopArmed: null, // station name whose Stop awaits a second click
     discardArmed: null, // station name whose "back to before takeover" awaits a second click
     openDetails: new Set(),
@@ -971,7 +972,7 @@
       );
       if (!cost) {
         cost = mine
-          ? `${t("cost.handback")} ${handover.before ? t("cost.handback.kept", { id: handover.before }) : t("cost.handback.notkept")}`
+          ? `${t("cost.handback")} ${handover.before ? t("cost.handback.kept", { id: handover.before }) : t("cost.handback.notkept")}${logic.deskOf(view) ? ` ${t("cost.handback.desk")}` : ""}`
           : t("cost.takeover");
       }
     } else if (!cost) {
@@ -1105,6 +1106,75 @@
       ),
       screenFastLine(view, target),
     );
+  }
+
+  // The workspace's own display (design 0024 §5): a small picture to look
+  // at, read once a second while it can be seen. Nothing typed or clicked
+  // here goes anywhere.
+  const DESK_GAP_MS = 1000;
+
+  function deskCaption(view, size) {
+    const shown = ui.desk && ui.desk.env === view.list.name ? ui.desk : null;
+    const parts = [t("desk.size", { width: size.width, height: size.height })];
+    if (shown && shown.takenAt) parts.push(new Date(shown.takenAt).toLocaleTimeString(I.lang() === "zh" ? "zh-CN" : "en-GB"));
+    return parts.join(" · ");
+  }
+
+  function deskBlock(view) {
+    const size = logic.deskOf(view);
+    if (!size) return null;
+    const name = view.list.name;
+    const shown = ui.desk && ui.desk.env === name ? ui.desk : null;
+    const img = h("img", {
+      id: "desk-img",
+      class: "screen-img",
+      alt: t("desk.alt", { name }),
+      draggable: "false",
+      src: shown && shown.src ? shown.src : null,
+    });
+    return h(
+      "div",
+      null,
+      h("div", { class: "section-label", text: t("station.desk") }),
+      h(
+        "div",
+        { id: "desk-box", class: "screen desk" },
+        img,
+        shown && shown.src ? null : h("div", { class: "screen-empty", text: t("desk.waiting") }),
+      ),
+      h(
+        "div",
+        { class: "screen-line row" },
+        h("span", { id: "desk-caption", class: "muted grow", text: deskCaption(view, size) }),
+        h("span", { class: "screen-mode", text: t("desk.readonly") }),
+      ),
+    );
+  }
+
+  async function deskTick() {
+    try {
+      const view = ui.view === "stations" && !document.hidden ? currentStation() : null;
+      const size = view && logic.deskReads(view) ? logic.deskOf(view) : null;
+      if (invoke && size) {
+        const env = view.list.name;
+        const same = ui.desk && ui.desk.env === env;
+        const answer = await invoke("env_frame", { env, known: same ? ui.desk.digest : null });
+        if (ui.selected === env) {
+          const before = ui.desk;
+          ui.desk = logic.deskNext(before, env, answer);
+          if (ui.desk && (!before || before.src !== ui.desk.src)) {
+            const img = $("desk-img");
+            if (img && img.getAttribute("src")) img.src = ui.desk.src;
+            else render(true);
+          }
+          const caption = $("desk-caption");
+          if (caption && ui.desk) caption.textContent = deskCaption(view, size);
+        }
+      }
+    } catch {
+      // The next turn asks again.
+    }
+    setTimeout(deskTick, DESK_GAP_MS);
   }
 
   function currentStation() {
@@ -1566,6 +1636,8 @@
         ),
       );
     }
+    const desk = deskBlock(view);
+    if (desk) children.push(desk);
     const screen = screenBlock(view);
     if (screen) children.push(screen);
     children.push(boundaryBlock(view));
@@ -3646,6 +3718,7 @@
     refresh();
     setInterval(refresh, POLL_INTERVAL_MS);
     screenTick();
+    deskTick();
     // Relative times ("12 min ago") move on even when nothing else changes.
     setInterval(() => render(false), 30000);
     if (!listen) return;
