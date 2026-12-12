@@ -8,6 +8,7 @@ mod budget;
 mod checkpoint;
 mod checks;
 mod credentials;
+mod display;
 mod handover;
 mod helper;
 mod verdicts;
@@ -360,6 +361,9 @@ pub struct Supervisor {
     /// handback, so that two of them for the same workspace run one after
     /// the other and the second sees what the first did.
     handover_locks: std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::Mutex<()>>>>,
+    /// The open fast paths to targets' screens (design 0023), by
+    /// `workspace/target`.
+    displays: std::sync::Mutex<std::collections::HashMap<String, Arc<display::DisplayHandle>>>,
     /// Workspace names whose env.up job has been returned but whose record
     /// may not be written yet.
     pending_ups: std::sync::Mutex<BTreeMap<String, String>>,
@@ -489,6 +493,7 @@ impl Supervisor {
             shutdown_lock: std::sync::Mutex::new(()),
             ownership_lock: std::sync::Mutex::new(()),
             handover_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
+            displays: std::sync::Mutex::new(std::collections::HashMap::new()),
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
@@ -1049,6 +1054,9 @@ impl Supervisor {
         let _handover = handover_lock.lock().unwrap_or_else(|p| p.into_inner());
         let paths = self.paths(name);
         let current = paths.read_ownership().owner();
+        // The user's way to the targets' screens ends with the user's
+        // control, before anything else of the handback (design 0023 §3).
+        self.close_displays(name, None);
         if !user_controls(current) {
             return Ok(EnvHandbackResult {
                 env: name.to_string(),

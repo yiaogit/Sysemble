@@ -313,6 +313,40 @@ fn group11b_pointer_actions_become_events_and_a_position_outside_sends_nothing()
 }
 
 #[test]
+fn group11c_the_remote_display_is_served_only_when_asked_and_then_on_every_start() {
+    let vnc = |target: &Target| -> Option<String> {
+        let args = target.last_args();
+        args.iter()
+            .position(|arg| arg == "-vnc")
+            .map(|at| args[at + 1].clone())
+    };
+    // Not asked for: the emulator is started as it always was.
+    let target = Target::new("target-display-off");
+    let disk = make_disk(&target);
+    let launch = make_launch(&target, &disk);
+    assert_eq!(target.up_new(&launch).code(), 0);
+    assert_eq!(vnc(&target), None);
+    assert_eq!(target.down(true, None).code(), 0);
+    assert_eq!(target.up_resume().code(), 0);
+    assert_eq!(vnc(&target), None);
+    assert_eq!(target.down(false, None).code(), 0);
+
+    // Asked for: a socket file in the state directory, no network address;
+    // a later start that does not ask again serves it too.
+    let target = Target::new("target-display-on");
+    let disk = make_disk(&target);
+    let launch = make_launch(&target, &disk);
+    let run = target.up_new_with_display_socket(&launch);
+    assert_eq!(run.code(), 0, "{}", run.stdout);
+    let expected = format!("unix:{}/display.sock", target.state_dir.to_string_lossy());
+    assert_eq!(vnc(&target).as_deref(), Some(expected.as_str()));
+    assert_eq!(target.down(true, None).code(), 0);
+    assert_eq!(target.up_resume().code(), 0);
+    assert_eq!(vnc(&target).as_deref(), Some(expected.as_str()));
+    assert_eq!(target.down(false, None).code(), 0);
+}
+
+#[test]
 fn group12_serial_offsets_and_bounds() {
     let target = Target::new("target-serial");
     let disk = make_disk(&target);

@@ -61,6 +61,7 @@ struct Live {
 
 #[derive(Default)]
 struct State {
+    display_socket: Option<String>,
     machine: Option<Machine>,
     fail_next_start: Option<DriverError>,
     fail_next_down: Option<DriverError>,
@@ -460,6 +461,11 @@ impl FakeTarget {
     /// Every pointer action handed over, in order.
     pub fn pointer_received(&self) -> Vec<PointerAction> {
         self.lock().pointer.clone()
+    }
+
+    /// Say that the remote display is served at this socket file.
+    pub fn serve_display_at(&self, socket: &str) {
+        self.lock().display_socket = Some(socket.to_string());
     }
 
     /// Make the screen this size from now on.
@@ -1419,6 +1425,10 @@ impl TargetDriver for FakeTarget {
 
     fn beside(&self, name: &str) -> Option<Arc<dyn TargetDriver>> {
         Some(self.sibling(name))
+    }
+
+    fn display_socket(&self) -> Option<String> {
+        self.lock().display_socket.clone()
     }
 
     fn link(

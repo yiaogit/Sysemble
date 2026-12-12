@@ -87,6 +87,7 @@ pub struct GuestDriver {
     runner: Box<dyn ToolRunner>,
     exchange: Exchange,
     state_dir: String,
+    remote_display: bool,
 }
 
 /// Removes an exchange file when the call is over, however it ends.
@@ -107,7 +108,16 @@ impl GuestDriver {
             runner,
             exchange,
             state_dir: STATE_DIR.to_string(),
+            remote_display: false,
         }
+    }
+
+    /// Have the emulator serve its remote display at a socket file in the
+    /// state directory, on every start from now on (design 0023 §2). For
+    /// the targets of a workspace; a sealed verifier's are started without.
+    pub fn with_remote_display(mut self) -> Self {
+        self.remote_display = true;
+        self
     }
 
     /// Keep the target somewhere else than [`STATE_DIR`]. For tests that run
@@ -194,7 +204,11 @@ impl GuestDriver {
     }
 
     fn started(&self, instance: &Instance, extra: &[String]) -> Result<UpReport, DriverError> {
-        wire::up_report(self.call("up", instance, extra, START_TIMEOUT)?)
+        let mut extra = extra.to_vec();
+        if self.remote_display {
+            extra.push("--display-socket".to_string());
+        }
+        wire::up_report(self.call("up", instance, &extra, START_TIMEOUT)?)
     }
 }
 
@@ -234,6 +248,11 @@ impl TargetDriver for GuestDriver {
 
     fn resume(&self, instance: &Instance) -> Result<UpReport, DriverError> {
         self.started(instance, &["--resume".to_string()])
+    }
+
+    fn display_socket(&self) -> Option<String> {
+        self.remote_display
+            .then(|| format!("{}/display.sock", self.state_dir))
     }
 
     fn status(&self, instance: &Instance) -> Result<StatusReport, DriverError> {

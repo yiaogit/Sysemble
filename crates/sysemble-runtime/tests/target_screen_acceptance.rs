@@ -585,3 +585,257 @@ fn a_caller_that_disconnects_ends_its_wait_and_its_typing() {
     // Whole batches only, whatever number of them went out.
     assert_eq!(sent % 32, 0, "{sent}");
 }
+
+// ---- the fast path to the screen (design 0023 §3)
+
+/// A stand-in for the emulator's remote display: it says a greeting to
+/// whoever connects and then repeats what it is sent.
+fn pretend_display(path: &std::path::Path) {
+    let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let _ = stream.write_all(b"RFB 003.008\n");
+                let mut buffer = [0u8; 256];
+                while let Ok(count) = stream.read(&mut buffer) {
+                    if count == 0 || stream.write_all(&buffer[..count]).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Where this home's display sockets are made, without their last part:
+/// under its `run/`, or in the short directory when the home is far down.
+fn display_stem(bench: &Bench) -> std::path::PathBuf {
+    sysemble_runtime::home::HomeLayout::new(bench.fixture.home.path()).display_socket_stem()
+}
+
+/// How many display sockets wait for their one connection.
+fn waiting(bench: &Bench) -> usize {
+    let stem = display_stem(bench);
+    let start = stem.file_name().unwrap().to_string_lossy().into_owned();
+    fs::read_dir(stem.parent().unwrap())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&start))
+        .count()
+}
+
+/// A short path for the stand-in of the emulator's display: the home of a
+/// test can be too far down for a socket of its own.
+fn pretend_path(tag: &str) -> std::path::PathBuf {
+    let path = std::path::PathBuf::from(format!("/tmp/sx-pd-{tag}-{}.sock", std::process::id()));
+    let _ = fs::remove_file(&path);
+    path
+}
+
+fn take(client: &Client) {
+    let taken = client.call_as("env.takeover", json!({"env":"dev"}), "user");
+    assert_eq!(taken["result"]["owner"], "user", "{taken}");
+}
+
+fn open_display(client: &Client) -> Value {
+    client.call_as("target.display", json!({"env":"dev"}), "user")
+}
+
+/// Connect to a display socket. The wait for an answer is limited here,
+/// once: on some systems a socket the other side has closed takes no more
+/// settings.
+fn dial(socket: impl AsRef<std::path::Path>) -> UnixStream {
+    let stream = UnixStream::connect(socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+}
+
+/// The next `want` bytes, or fewer when the connection ends or nothing
+/// more comes in time.
+fn read_some(stream: &mut UnixStream, want: usize) -> Vec<u8> {
+    use std::io::Read;
+    let mut got = vec![0u8; want];
+    let mut have = 0;
+    while have < want {
+        match stream.read(&mut got[have..]) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => have += count,
+        }
+    }
+    got.truncate(have);
+    got
+}
+
+/// Whether the other side has closed the connection: its end is read, not
+/// merely nothing for a while.
+fn closed(stream: &mut UnixStream) -> bool {
+    use std::io::Read;
+    let mut byte = [0u8; 1];
+    match stream.read(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(error) => !matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ),
+    }
+}
+
+#[test]
+fn the_display_opens_for_the_user_in_control_with_a_token_and_ends_at_the_handback() {
+    let (bench, client) = Bench::new("display-open");
+    let inside = pretend_path("open");
+    pretend_display(&inside);
+    bench.driver.serve_display_at(&inside.to_string_lossy());
+    bench.show_numbered(64, 48);
+
+    // The agent controls the workspace: nobody gets the display.
+    let refused = open_display(&client);
+    assert_eq!(
+        refused["error"]["code"], "SYSEMBLE_INVALID_ARGUMENT",
+        "{refused}"
+    );
+    assert!(
+        refused["error"]["next"].as_str().unwrap().contains("take"),
+        "{refused}"
+    );
+    // And the agent never does, whoever controls it.
+    let agent = client.call_as("target.display", json!({"env":"dev"}), "agent");
+    assert_eq!(
+        agent["error"]["code"], "SYSEMBLE_USER_IN_CONTROL",
+        "{agent}"
+    );
+    assert!(
+        agent["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("only be called by the user"),
+        "{agent}"
+    );
+
+    take(&client);
+    let agent = client.call_as("target.display", json!({"env":"dev"}), "agent");
+    assert_eq!(
+        agent["error"]["code"], "SYSEMBLE_USER_IN_CONTROL",
+        "{agent}"
+    );
+    assert_eq!(waiting(&bench), 0);
+
+    let opened = open_display(&client);
+    let result = &opened["result"];
+    assert_eq!(result["width"], 64, "{opened}");
+    assert_eq!(result["height"], 48);
+    assert_eq!(result["expires_s"], 10);
+    let token = result["token"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 64);
+    let socket = std::path::PathBuf::from(result["socket"].as_str().unwrap());
+    let stem = display_stem(&bench).to_string_lossy().into_owned();
+    assert!(socket.to_string_lossy().starts_with(&stem), "{socket:?}");
+    assert_eq!(socket.to_string_lossy().len(), stem.len() + 16 + 5);
+    assert!(socket.as_os_str().len() < 104, "{socket:?}");
+    assert_eq!(waiting(&bench), 1);
+
+    let mut stream = dial(&socket);
+    stream.write_all(format!("{token}\n").as_bytes()).unwrap();
+    assert_eq!(read_some(&mut stream, 12), b"RFB 003.008\n");
+    stream.write_all(b"hello").unwrap();
+    assert_eq!(read_some(&mut stream, 5), b"hello");
+    // One connection: the file is gone once it is taken.
+    assert!(!socket.exists());
+
+    // The token is in no record of what was done.
+    let history = client.call("history", json!({}));
+    assert!(!history.to_string().contains(&token), "{history}");
+
+    // The handback ends it.
+    let back = client.call_as("env.handback", json!({"env":"dev"}), "user");
+    assert_eq!(back["result"]["owner"], "agent", "{back}");
+    assert!(closed(&mut stream), "the handback did not close it");
+    assert_eq!(waiting(&bench), 0);
+    let again = open_display(&client);
+    assert_eq!(
+        again["error"]["code"], "SYSEMBLE_INVALID_ARGUMENT",
+        "{again}"
+    );
+    let _ = fs::remove_file(inside);
+}
+
+#[test]
+fn a_second_opening_ends_the_first_and_stopping_the_target_ends_them_all() {
+    let (bench, client) = Bench::new("display-again");
+    let inside = pretend_path("again");
+    pretend_display(&inside);
+    bench.driver.serve_display_at(&inside.to_string_lossy());
+    bench.show_numbered(64, 48);
+    take(&client);
+
+    let first = open_display(&client);
+    let first_socket = first["result"]["socket"].as_str().unwrap().to_string();
+    let first_token = first["result"]["token"].as_str().unwrap().to_string();
+    let mut one = dial(&first_socket);
+    one.write_all(format!("{first_token}\n").as_bytes())
+        .unwrap();
+    assert_eq!(read_some(&mut one, 12), b"RFB 003.008\n");
+
+    let second = open_display(&client);
+    let second_socket = second["result"]["socket"].as_str().unwrap().to_string();
+    let second_token = second["result"]["token"].as_str().unwrap().to_string();
+    assert_ne!(first_socket, second_socket);
+    assert_ne!(first_token, second_token);
+    // The first connection is closed by the second opening.
+    assert!(
+        closed(&mut one),
+        "the second opening did not close the first"
+    );
+    assert_eq!(waiting(&bench), 1);
+
+    // The first token at the second socket is the one wrong attempt.
+    let mut wrong = dial(&second_socket);
+    wrong
+        .write_all(format!("{first_token}\n").as_bytes())
+        .unwrap();
+    assert!(closed(&mut wrong), "a wrong token was not closed");
+    assert!(UnixStream::connect(&second_socket).is_err());
+
+    let third = open_display(&client);
+    let third_socket = third["result"]["socket"].as_str().unwrap().to_string();
+    let third_token = third["result"]["token"].as_str().unwrap().to_string();
+    let mut three = dial(&third_socket);
+    three
+        .write_all(format!("{third_token}\n").as_bytes())
+        .unwrap();
+    assert_eq!(read_some(&mut three, 12), b"RFB 003.008\n");
+
+    // The workspace stops: so does the way to its target's screen.
+    let down = client.call_as("env.down", json!({"env":"dev"}), "user");
+    assert!(down.get("result").is_some(), "{down}");
+    assert!(
+        closed(&mut three),
+        "stopping the workspace did not close it"
+    );
+    assert_eq!(waiting(&bench), 0);
+    let _ = fs::remove_file(inside);
+}
+
+#[test]
+fn a_target_that_serves_no_display_has_none_to_open() {
+    let (bench, client) = Bench::new("display-none");
+    bench.show_numbered(64, 48);
+    take(&client);
+    // The stand-in was not told to serve one.
+    let none = open_display(&client);
+    assert_eq!(none["error"]["code"], "SYSEMBLE_INVALID_ARGUMENT", "{none}");
+    assert!(
+        none["error"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("target.frame"),
+        "{none}"
+    );
+    assert_eq!(waiting(&bench), 0);
+}

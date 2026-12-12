@@ -170,6 +170,18 @@ impl Target {
         self.run_os(&self.args("up", &["--resume"]))
     }
 
+    /// A new target whose emulator serves its remote display on a socket.
+    pub fn up_new_with_display_socket(&self, launch: &Path) -> Run {
+        self.run_os(&self.args(
+            "up",
+            &[
+                "--launch",
+                launch.to_str().expect("launch path UTF-8"),
+                "--display-socket",
+            ],
+        ))
+    }
+
     pub fn status(&self) -> Run {
         self.run_os(&self.args("status", &[]))
     }

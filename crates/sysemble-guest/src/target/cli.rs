@@ -20,6 +20,9 @@ pub enum Action {
     Up {
         launch: Option<PathBuf>,
         resume: bool,
+        /// Have the emulator serve its remote display on a socket file in
+        /// the state directory, from this start on.
+        display_socket: bool,
     },
     Status,
     Down {
@@ -172,6 +175,7 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
     let mut instance: Option<String> = None;
     let mut launch: Option<PathBuf> = None;
     let mut resume = false;
+    let mut display_socket = false;
     let mut keep = false;
     let mut reason = Reason::Down;
     let mut since: Option<u64> = None;
@@ -275,6 +279,13 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
                 }
                 seen.push("--resume");
                 resume = true;
+            }
+            "--display-socket" => {
+                if inline.is_some() {
+                    return Err(Failure::usage("--display-socket does not take a value"));
+                }
+                seen.push("--display-socket");
+                display_socket = true;
             }
             "--keep" => {
                 if inline.is_some() {
@@ -410,8 +421,12 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
                     "--launch and --resume are mutually exclusive and one is required",
                 ));
             }
-            check_options(&seen, &["--launch", "--resume"], "up")?;
-            Action::Up { launch, resume }
+            check_options(&seen, &["--launch", "--resume", "--display-socket"], "up")?;
+            Action::Up {
+                launch,
+                resume,
+                display_socket,
+            }
         }
         "status" => {
             check_options(&seen, &[], "status")?;

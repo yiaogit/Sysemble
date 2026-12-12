@@ -1270,6 +1270,40 @@ impl MethodParams for TargetFrameParams {
     }
 }
 
+/// Parameters of `target.display`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDisplayParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl MethodParams for TargetDisplayParams {
+    fn example() -> Value {
+        json!({"env": "dev"})
+    }
+}
+
+/// How long the one-time token of `target.display` is good for, in seconds.
+pub const DISPLAY_TOKEN_SECONDS: u32 = 10;
+
+/// Result of `target.display`: where to connect, and the word to say first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetDisplayResult {
+    /// 宿主上的套接字文件。连上之后先送 `token` 加换行，再讲远程画面协议。
+    pub socket: String,
+    /// 一次性口令：只接受第一条连接，10 秒内有效，错一次这次打开就作废。
+    pub token: String,
+    pub expires_s: u32,
+    /// 打开那一刻画面的大小，单位像素。
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Result of `target.frame`. The command line writes `png_base64` to `--out`
 /// on the caller's side; the runtime's state does not change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

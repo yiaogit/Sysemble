@@ -14,13 +14,13 @@ use std::time::Duration;
 use sysemble_api::{
     is_env_name, About, AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, LinkAction,
     TargetCheckpointResult, TargetCopyParams, TargetCopyResult, TargetDiffParams, TargetDiffResult,
-    TargetDownParams, TargetDownResult, TargetExecParams, TargetExecResult, TargetFaultParams,
-    TargetFaultResult, TargetFrameParams, TargetFrameResult, TargetInputParams, TargetInputResult,
-    TargetLinkParams, TargetLinkResult, TargetListParams, TargetListResult, TargetQueryParams,
-    TargetRestoreParams, TargetRestoreResult, TargetSerialParams, TargetSerialResult, TargetState,
-    TargetStatusResult, TargetSummary, TargetUiResult, TargetUpParams, TargetUpResult,
-    TargetWaitParams, TargetWaitResult, BALLOON_DEFAULT_TIMEOUT_S, BALLOON_TOLERANCE_MB,
-    DEFAULT_TARGET_NAME, MAX_TIMEOUT_S,
+    TargetDisplayParams, TargetDisplayResult, TargetDownParams, TargetDownResult, TargetExecParams,
+    TargetExecResult, TargetFaultParams, TargetFaultResult, TargetFrameParams, TargetFrameResult,
+    TargetInputParams, TargetInputResult, TargetLinkParams, TargetLinkResult, TargetListParams,
+    TargetListResult, TargetQueryParams, TargetRestoreParams, TargetRestoreResult,
+    TargetSerialParams, TargetSerialResult, TargetState, TargetStatusResult, TargetSummary,
+    TargetUiResult, TargetUpParams, TargetUpResult, TargetWaitParams, TargetWaitResult,
+    BALLOON_DEFAULT_TIMEOUT_S, BALLOON_TOLERANCE_MB, DEFAULT_TARGET_NAME, MAX_TIMEOUT_S,
 };
 
 use super::{checkpoint, Supervisor};
@@ -282,6 +282,7 @@ impl Supervisor {
     /// at again before it is next used, and what was read from the targets
     /// in it no longer holds.
     fn machine_gone(&self, name: &str) {
+        self.close_displays(name, None);
         self.target_tool_ready
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -694,7 +695,7 @@ impl Supervisor {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(name.to_string());
         }
-        self.driver_on(access, &state_dir_of(target))
+        self.driver_with(access, &state_dir_of(target), true)
     }
 
     /// The driver itself: the delivered tool run through the executor, and
@@ -703,6 +704,18 @@ impl Supervisor {
         &self,
         access: &WorkspaceAccess,
         state_dir: &str,
+    ) -> Result<Arc<dyn TargetDriver>, ApiError> {
+        self.driver_with(access, state_dir, false)
+    }
+
+    /// `remote_display`: whether the emulator also serves its remote
+    /// display at a socket file (design 0023 §2) — for the targets of a
+    /// workspace, never for a sealed verifier's.
+    fn driver_with(
+        &self,
+        access: &WorkspaceAccess,
+        state_dir: &str,
+        remote_display: bool,
     ) -> Result<Arc<dyn TargetDriver>, ApiError> {
         let control = access.control_dir.as_path();
         let opened = match (
@@ -717,17 +730,20 @@ impl Supervisor {
             )),
         };
         let exchange = opened.map_err(|error| ApiError::internal(error.message))?;
-        Ok(Arc::new(
-            GuestDriver::new(
-                Box::new(ExecutorRunner {
-                    executor: Arc::clone(&self.config.executor),
-                    access: access.clone(),
-                    tool: self.guest_tool()?,
-                }),
-                exchange,
-            )
-            .with_state_dir(state_dir),
-        ))
+        let driver = GuestDriver::new(
+            Box::new(ExecutorRunner {
+                executor: Arc::clone(&self.config.executor),
+                access: access.clone(),
+                tool: self.guest_tool()?,
+            }),
+            exchange,
+        )
+        .with_state_dir(state_dir);
+        Ok(Arc::new(if remote_display {
+            driver.with_remote_display()
+        } else {
+            driver
+        }))
     }
 
     /// The text of the definition file `relative` (a path under the
@@ -1173,6 +1189,109 @@ impl Supervisor {
             "target.frame",
             |target, _| target.frame(params.region.as_deref(), params.scale),
         )
+    }
+
+    /// End the open fast paths to the screens of workspace `name`'s
+    /// targets: all of them, or only `target`'s.
+    pub(crate) fn close_displays(&self, name: &str, target: Option<&str>) {
+        let prefix = format!("{name}/");
+        let closing: Vec<Arc<crate::supervisor::display::DisplayHandle>> = {
+            let mut displays = self
+                .displays
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let keys: Vec<String> = displays
+                .keys()
+                .filter(|key| match target {
+                    Some(target) => **key == format!("{prefix}{target}"),
+                    None => key.starts_with(&prefix),
+                })
+                .cloned()
+                .collect();
+            keys.iter().filter_map(|key| displays.remove(key)).collect()
+        };
+        for handle in closing {
+            handle.close();
+        }
+    }
+
+    /// How many fast paths are open (or waiting for their connection) to
+    /// the screens of workspace `name`'s targets.
+    pub fn open_displays(&self, name: &str) -> usize {
+        let prefix = format!("{name}/");
+        let mut displays = self
+            .displays
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        displays.retain(|_, handle| !handle.finished());
+        displays
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .count()
+    }
+
+    /// `target.display` (design 0023 §3): the user's fast path to a
+    /// target's screen. Only while the user controls the workspace.
+    pub fn target_display(
+        &self,
+        params: &TargetDisplayParams,
+        session: &str,
+    ) -> Result<TargetDisplayResult, ApiError> {
+        let (name, which) =
+            self.addressed(params.env.as_deref(), session, params.name.as_deref())?;
+        let owner = self.paths(&name).read_ownership().owner();
+        if !super::user_controls(owner) {
+            return Err(ApiError::invalid(format!(
+                "workspace `{name}` is under the agent's control; its target's display is not opened"
+            ))
+            .with_next("take the workspace over first"));
+        }
+        let (_record, access) = self.ready_access(&name)?;
+        let _reservation = self.reserve_shared(&name, "target.display")?;
+        let _call = self.begin_target_call(&name)?;
+        let driver = self.target_driver(&name, &which, &access)?;
+        let target = Target {
+            name: &name,
+            store: self.roster(&name)?.store(&which),
+            driver: driver.as_ref(),
+        };
+        // Running, with a screen; and how large that screen is now.
+        let frame = target.frame(None, None)?.frame;
+        // One at a time for a target: an earlier one ends here.
+        self.close_displays(&name, Some(&which));
+        let guest_socket = driver.display_socket().ok_or_else(|| {
+            ApiError::invalid("this target serves no remote display")
+                .with_next("look with target.frame and type with target.input")
+        })?;
+        let executor = Arc::clone(&self.config.executor);
+        let layout = crate::home::HomeLayout::new(&self.config.home);
+        let stem = layout.display_socket_stem();
+        if let Some(dir) = stem.parent().filter(|dir| *dir != layout.run_dir()) {
+            // `run/` is there and private already; the short directory may
+            // not be, and is checked like the API socket's.
+            crate::exec::ssh::ensure_private_directory(dir).map_err(|error| {
+                ApiError::internal(format!("cannot use {}: {error:?}", dir.display()))
+            })?;
+        }
+        let label = format!("{name}/{which}");
+        let noted = label.clone();
+        let opened = crate::supervisor::display::open(
+            &stem,
+            Box::new(move || executor.open_socket(&access, &guest_socket)),
+            Box::new(move |what| eprintln!("sysemble-runtime: display of {noted}: {what}")),
+        )
+        .map_err(|error| ApiError::internal(format!("cannot open the display socket: {error}")))?;
+        self.displays
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(label, Arc::clone(&opened.handle));
+        Ok(TargetDisplayResult {
+            socket: opened.socket.to_string_lossy().into_owned(),
+            token: opened.token,
+            expires_s: sysemble_api::DISPLAY_TOKEN_SECONDS,
+            width: frame.width,
+            height: frame.height,
+        })
     }
 
     /// `target.input`. Typing a long text takes minutes; the workspace is

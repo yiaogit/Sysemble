@@ -86,6 +86,25 @@ impl HomeLayout {
         short_socket_root().join(format!("api-{}.sock", &digest[..8]))
     }
 
+    /// Where the socket of an open target display is made (design 0023
+    /// §3), without its last part: `run/display-`, which the caller ends
+    /// with 16 characters of its own and `.sock`; or, when that would be
+    /// at least 100 bytes, `/tmp/sysemble-<uid>/display-<digest>-` — the
+    /// same short directory and the same mark of this home as the API
+    /// socket's short form (K16).
+    pub fn display_socket_stem(&self) -> PathBuf {
+        const OWN_PART: usize = 16 + ".sock".len();
+        let normal = self.run_dir().join("display-");
+        if normal.as_os_str().as_bytes().len() + OWN_PART < 100 {
+            return normal;
+        }
+        let normalized = std::fs::canonicalize(&self.root)
+            .or_else(|_| std::path::absolute(&self.root))
+            .unwrap_or_else(|_| self.root.clone());
+        let digest = crate::oplog::sha256_hex(normalized.as_os_str().as_bytes());
+        short_socket_root().join(format!("display-{}-", &digest[..8]))
+    }
+
     /// Diagnostic record of the actual API socket location (written by
     /// [`HomeLayout::ensure`]); only present for the short form.
     pub fn socket_location_file(&self) -> PathBuf {
@@ -132,6 +151,37 @@ mod tests {
     use std::sync::Mutex;
 
     static SHORT_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_display_socket_is_under_run_or_short_when_that_is_too_long() {
+        let near = HomeLayout::new("/tmp/h");
+        assert_eq!(
+            near.display_socket_stem(),
+            PathBuf::from("/tmp/h/run/display-")
+        );
+        let _env_lock = SHORT_ENV_LOCK.lock().unwrap();
+        let previous = std::env::var_os(SHORT_SOCKET_ROOT_ENV);
+        std::env::set_var(SHORT_SOCKET_ROOT_ENV, "/tmp/sys-short");
+        // 66 bytes of home: with `/run/display-`, 16 characters and
+        // `.sock` that is 100.
+        let far = HomeLayout::new(format!("/tmp/{}", "h".repeat(61)));
+        let stem = far.display_socket_stem();
+        let other = HomeLayout::new(format!("/tmp/{}", "g".repeat(61))).display_socket_stem();
+        // One byte less of home is still under `run/`.
+        let edge = HomeLayout::new(format!("/tmp/{}", "h".repeat(60))).display_socket_stem();
+        match previous {
+            Some(value) => std::env::set_var(SHORT_SOCKET_ROOT_ENV, value),
+            None => std::env::remove_var(SHORT_SOCKET_ROOT_ENV),
+        }
+        let text = stem.to_string_lossy().into_owned();
+        assert!(text.starts_with("/tmp/sys-short/display-"), "{text}");
+        assert!(text.ends_with('-'), "{text}");
+        assert_eq!(text.len(), "/tmp/sys-short/display-".len() + 9, "{text}");
+        // Two homes never share a stem.
+        assert_ne!(stem, other);
+        assert!(edge.starts_with("/tmp/"), "{}", edge.display());
+        assert!(edge.ends_with("run/display-"), "{}", edge.display());
+    }
 
     #[test]
     fn long_home_uses_a_short_socket_and_records_it() {

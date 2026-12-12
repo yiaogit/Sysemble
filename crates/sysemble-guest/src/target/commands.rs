@@ -39,9 +39,17 @@ const KEYS_MAX: usize = 32;
 pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
     let state_dir = &common.state_dir;
     match action {
-        Action::Up { launch, resume } => {
-            up(state_dir, &common.instance, launch.as_deref(), *resume)
-        }
+        Action::Up {
+            launch,
+            resume,
+            display_socket,
+        } => up(
+            state_dir,
+            &common.instance,
+            launch.as_deref(),
+            *resume,
+            *display_socket,
+        ),
         Action::Status => status(state_dir, &common.instance),
         Action::Down { keep, reason } => down(state_dir, &common.instance, *keep, *reason),
         Action::Serial {
@@ -136,11 +144,18 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
 // up
 // ---------------------------------------------------------------------------
 
+/// Leave the mark that this target serves its remote display.
+fn mark_display_socket(state_dir: &Path) -> Result<(), Failure> {
+    fs::write(state::display_socket_mark(state_dir), b"1\n")
+        .map_err(|error| Failure::internal(format!("cannot mark the remote display: {error}")))
+}
+
 fn up(
     state_dir: &Path,
     instance: &str,
     launch_path: Option<&Path>,
     resume: bool,
+    display_socket: bool,
 ) -> Result<Value, Failure> {
     reach::cleanup_stale(state_dir);
     let _lock = lock::lock(
@@ -149,7 +164,7 @@ fn up(
         "the target state directory",
     )?;
     if resume {
-        return resume_target(state_dir, instance);
+        return resume_target(state_dir, instance, display_socket);
     }
     let _ = saves::cleanup_diff_only(state_dir);
     let launch_path = launch_path.ok_or_else(|| Failure::usage("--launch is required"))?;
@@ -201,6 +216,12 @@ fn up(
     if let Err(failure) = prepare_disks(&launch, state_dir) {
         let _ = fs::remove_dir_all(state_dir);
         return Err(failure);
+    }
+    if display_socket {
+        if let Err(failure) = mark_display_socket(state_dir) {
+            let _ = fs::remove_dir_all(state_dir);
+            return Err(failure);
+        }
     }
     let emulator = match launch::build_emulator(&launch, state_dir, 1) {
         Ok(emulator) => emulator,
@@ -256,7 +277,7 @@ fn up(
     }
 }
 
-fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
+fn resume_target(state_dir: &Path, instance: &str, display_socket: bool) -> Result<Value, Failure> {
     let old_state = state::requiring(state_dir, instance)?;
     if state::running(&old_state) {
         return Err(Failure::running("the target is already running"));
@@ -278,8 +299,11 @@ fn resume_target(state_dir: &Path, instance: &str) -> Result<Value, Failure> {
     util::atomic_write(&state::before_path(state_dir), &old_bytes)
         .map_err(|error| Failure::internal(format!("cannot save state.before.json: {error}")))?;
 
-    for name in ["qmp.sock", "serial.in", "stop-reason"] {
+    for name in ["qmp.sock", "serial.in", "stop-reason", "display.sock"] {
         let _ = fs::remove_file(state_dir.join(name));
+    }
+    if display_socket {
+        mark_display_socket(state_dir)?;
     }
     fs::create_dir_all(state_dir.join("serial")).map_err(|error| {
         Failure::internal(format!("cannot create the serial directory: {error}"))

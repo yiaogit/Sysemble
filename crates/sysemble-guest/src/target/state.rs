@@ -28,6 +28,17 @@ pub fn emulator_stderr_path(state_dir: &Path, boot: u64) -> PathBuf {
     state_dir.join(format!("emulator-{boot}.stderr"))
 }
 
+/// Where the emulator serves its remote display, when it was asked to.
+pub fn display_socket(state_dir: &Path) -> PathBuf {
+    state_dir.join("display.sock")
+}
+
+/// The mark that this target's emulator is to serve its remote display. It
+/// stays with the target, so every later start serves it too.
+pub fn display_socket_mark(state_dir: &Path) -> PathBuf {
+    state_dir.join("display-socket")
+}
+
 pub fn qmp_socket(state_dir: &Path) -> PathBuf {
     state_dir.join("qmp.sock")
 }

@@ -533,6 +533,13 @@ impl ScriptedExecutor {
 }
 
 impl Executor for ScriptedExecutor {
+    fn open_socket(
+        &self,
+        access: &WorkspaceAccess,
+        guest_path: &str,
+    ) -> Result<sysemble_runtime::exec::SocketStream, ExecError> {
+        self.inner.open_socket(access, guest_path)
+    }
     fn connect(&self, access: &WorkspaceAccess) -> Result<(), ExecError> {
         if self.fail_connect.load(Ordering::SeqCst)
             || self

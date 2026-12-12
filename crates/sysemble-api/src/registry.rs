@@ -3065,6 +3065,32 @@ pub static METHODS: &[MethodSpec] = &[
         cli_args: CLI_TARGET_FRAME,
     },
     MethodSpec {
+        name: "target.display",
+        cli: None,
+        summary: "人操作被测机画面的快路：模拟器自带的远程画面，经一个套接字文件。",
+        description: "只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立。运行时在宿主上监听一个套接字文件、把路径与一次性口令交回；调用方连上之后先送口令加换行，运行时核对之后把这条连接接到工位里模拟器的远程画面上。口令 10 秒内有效，只接受第一条连接，送错这次打开就作废。交还、被测机停止、工位停止时连接被关掉。不开任何网络端口。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: true,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleTimeout,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleTargetExited,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetDisplayParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetDisplayParams>,
+        result_schema: result_schema::<TargetDisplayResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
         name: "target.input",
         cli: Some("target input"),
         summary: "向被测机键入文字、按键或送指点动作。",
@@ -3433,7 +3459,8 @@ mod tests {
         // `review.list`, `review.decide`, `review.pack`, `review.diff`,
         // `baseline.list`, `baseline.show`, `baseline.result`,
         // `baseline.waive`, and the five `credential.*` so far.
-        assert_eq!(count, 71);
+        // MH (design 0023) adds `target.display`.
+        assert_eq!(count, 72);
     }
 
     #[test]

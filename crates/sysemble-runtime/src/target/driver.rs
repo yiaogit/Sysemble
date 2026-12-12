@@ -646,6 +646,13 @@ pub trait TargetDriver: Send + Sync {
         None
     }
 
+    /// The socket file in the hosting machine at which this driver's target
+    /// serves its remote display while it runs (design 0023 §2). `None`: it
+    /// serves none.
+    fn display_socket(&self) -> Option<String> {
+        None
+    }
+
     /// Make named network `net.id` exist in the hosting machine as asked:
     /// what is there decides, what is missing is made (design 0008 §8.4).
     /// Not about any one target; every target's driver can do it.

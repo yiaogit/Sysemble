@@ -124,6 +124,14 @@ impl std::fmt::Debug for Forward {
     }
 }
 
+/// Bytes to and from a socket file inside a workspace (design 0023 §3).
+/// `close` ends both directions from another thread.
+pub struct SocketStream {
+    pub reader: Box<dyn std::io::Read + Send>,
+    pub writer: Box<dyn std::io::Write + Send>,
+    pub close: Box<dyn Fn() + Send + Sync>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UnitSpec {
     pub unit: String,
@@ -310,6 +318,18 @@ pub trait Executor: Send + Sync + 'static {
         _local: &Path,
     ) -> Result<(), ExecError> {
         Ok(())
+    }
+
+    /// Connect to the socket file `guest_path` inside the workspace, as
+    /// root there (the emulator's files are root's).
+    fn open_socket(
+        &self,
+        _access: &WorkspaceAccess,
+        _guest_path: &str,
+    ) -> Result<SocketStream, ExecError> {
+        Err(ExecError::Failed(
+            "this executor cannot reach a socket in the workspace".to_string(),
+        ))
     }
 
     /// Start `sysemble-guest freeze --thaw-after-ms`.

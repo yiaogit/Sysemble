@@ -754,6 +754,16 @@ pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Em
             argv.push("-device".to_string());
             argv.push("virtio-keyboard-pci".to_string());
         }
+        if super::state::display_socket_mark(state_dir).is_file() {
+            // The emulator's own remote display, on a socket file only: no
+            // network port. The workspace's host asks for it; a sealed
+            // verifier's never does. It adds no hardware to the target.
+            argv.push("-vnc".to_string());
+            argv.push(format!(
+                "unix:{}",
+                super::state::display_socket(state_dir).display()
+            ));
+        }
         if launch.pointer {
             // An absolute pointing device a kernel without USB drivers also
             // has a driver for (seen with a cloud image: the USB tablet did

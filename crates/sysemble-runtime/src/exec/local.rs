@@ -82,6 +82,31 @@ impl Executor for LocalExecutor {
             .into_owned()
     }
 
+    /// The "workspace" is this machine: the socket file is connected to
+    /// directly.
+    fn open_socket(
+        &self,
+        _access: &WorkspaceAccess,
+        guest_path: &str,
+    ) -> Result<super::SocketStream, ExecError> {
+        let stream = std::os::unix::net::UnixStream::connect(guest_path).map_err(|error| {
+            ExecError::Failed(format!("cannot connect to {guest_path}: {error}"))
+        })?;
+        let reader = stream
+            .try_clone()
+            .map_err(|error| ExecError::Failed(error.to_string()))?;
+        let writer = stream
+            .try_clone()
+            .map_err(|error| ExecError::Failed(error.to_string()))?;
+        Ok(super::SocketStream {
+            reader: Box::new(reader),
+            writer: Box::new(writer),
+            close: Box::new(move || {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }),
+        })
+    }
+
     /// A link at `remote` to the host socket stands in for the forward.
     fn forward_socket(
         &self,

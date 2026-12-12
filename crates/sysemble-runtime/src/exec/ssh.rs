@@ -717,6 +717,74 @@ impl Executor for SshExecutor {
         }
     }
 
+    fn open_socket(
+        &self,
+        access: &WorkspaceAccess,
+        guest_path: &str,
+    ) -> Result<crate::exec::SocketStream, ExecError> {
+        check_socket_path(guest_path)?;
+        // A connection of its own, like a forward: it lives as long as the
+        // stream does, whatever happens to the shared one.
+        let mut command = Command::new("ssh");
+        command.args([
+            "-i",
+            &access.key.to_string_lossy(),
+            "-p",
+            &access.port.to_string(),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            &format!(
+                "UserKnownHostsFile={}",
+                ssh_option_value(&access.known_hosts.to_string_lossy())
+            ),
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ControlPath=none",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "ConnectTimeout=10",
+        ]);
+        command
+            .arg(format!("{}@{}", access.user, access.address))
+            .arg(format!(
+                "exec sudo -n socat STDIO UNIX-CONNECT:{}",
+                shell_quote(guest_path)
+            ))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().map_err(|error| {
+            ExecError::Failed(format!(
+                "cannot start the connection to {guest_path}: {error}"
+            ))
+        })?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(ExecError::Failed(format!(
+                "the connection to {guest_path} has no pipes"
+            )));
+        };
+        let child = std::sync::Arc::new(std::sync::Mutex::new(child));
+        Ok(crate::exec::SocketStream {
+            reader: Box::new(stdout),
+            writer: Box::new(stdin),
+            close: Box::new(move || {
+                if let Ok(mut child) = child.lock() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }),
+        })
+    }
+
     fn cancel_socket(
         &self,
         access: &WorkspaceAccess,

@@ -10521,6 +10521,87 @@
       "summary": "比较被测机的两个状态。",
       "target_param": "env"
     },
+    "target.display": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立。运行时在宿主上监听一个套接字文件、把路径与一次性口令交回；调用方连上之后先送口令加换行，运行时核对之后把这条连接接到工位里模拟器的远程画面上。口令 10 秒内有效，只接受第一条连接，送错这次打开就作废。交还、被测机停止、工位停止时连接被关掉。不开任何网络端口。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.display`.",
+        "properties": {
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `target.display`: where to connect, and the word to say first.",
+        "properties": {
+          "expires_s": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "height": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "socket": {
+            "description": "宿主上的套接字文件。连上之后先送 `token` 加换行，再讲远程画面协议。",
+            "type": "string"
+          },
+          "token": {
+            "description": "一次性口令：只接受第一条连接，10 秒内有效，错一次这次打开就作废。",
+            "type": "string"
+          },
+          "width": {
+            "description": "打开那一刻画面的大小，单位像素。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expires_s",
+          "height",
+          "socket",
+          "token",
+          "width"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "人操作被测机画面的快路：模拟器自带的远程画面，经一个套接字文件。",
+      "target_param": "env"
+    },
     "target.down": {
       "cli": "target down",
       "cli_args": [
