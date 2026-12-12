@@ -509,7 +509,7 @@ fn behavior_11_recovery_inventory() {
             "--name",
             "leftover",
             "--image-dir",
-            fixture.image_root.join("0.4.1").to_str().unwrap(),
+            fixture.image_root.join("0.5.0").to_str().unwrap(),
             "--control-stdin",
         ])
         .stdin(std::process::Stdio::piped())

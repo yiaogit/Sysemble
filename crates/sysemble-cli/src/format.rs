@@ -3128,7 +3128,7 @@ mod tests {
                 }],
                 "check_sha256": "303d92c719510000000000000000000000000000000000000000000000000000",
                 "target_sha256": "a89077fc05360000000000000000000000000000000000000000000000000000",
-                "base_image": "sysemble-vm:0.4.1",
+                "base_image": "sysemble-vm:0.5.0",
                 "base_image_sha256": "abc0000000000000000000000000000000000000000000000000000000000000",
                 "runtime_version": "0.0.1",
                 "emulator": {"version": "9.2.0", "machine": "pc-q35", "accel": "hvf", "arch": "x86_64"}
@@ -3237,7 +3237,7 @@ mod tests {
             "out/disk.img",
             "sha256 3b1f0c000000",
             "definitions: check sha256 303d92c71951  target sha256 a89077fc0536",
-            "verifier: sysemble-vm:0.4.1 (sha256 abc000000000)  runtime 0.0.1  emulator 9.2.0 pc-q35 hvf x86_64",
+            "verifier: sysemble-vm:0.5.0 (sha256 abc000000000)  runtime 0.0.1  emulator 9.2.0 pc-q35 hvf x86_64",
             "origin: workspace dev, checkpoint c2",
             "previous: e6 (sha256 a68182fc612c)",
             "digest: a41f970e2b1f0000000000000000000000000000000000000000000000000000",

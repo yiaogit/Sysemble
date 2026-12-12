@@ -496,7 +496,7 @@ impl Bench {
                 check_sha256: made.sha.to_string(),
                 check_file: Some(made.file.to_string()),
                 target_sha256: "2".repeat(64),
-                base_image: "sysemble-vm:0.4.1".to_string(),
+                base_image: "sysemble-vm:0.5.0".to_string(),
                 base_image_sha256: "3".repeat(64),
                 runtime_version: "0.0.1".to_string(),
                 emulator: EmulatorInfo {

@@ -320,14 +320,14 @@ fn full_chain_env_up_exec_down_through_testhost() {
     let repo = home.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let image_root = home.path().join("images");
-    let image = image_root.join("0.4.1");
+    let image = image_root.join("0.5.0");
     std::fs::create_dir_all(&image).unwrap();
     for file in ["vmlinuz", "initrd.img", "disk.img"] {
         std::fs::write(image.join(file), b"x").unwrap();
     }
     std::fs::write(
         image.join("sysemble-vm.json"),
-        r#"{"schema":1,"name":"sysemble-vm","version":"0.4.1","ref":"sysemble-vm:0.4.1","disk":{"sha256":"abc"},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}"#,
+        r#"{"schema":1,"name":"sysemble-vm","version":"0.5.0","ref":"sysemble-vm:0.5.0","disk":{"sha256":"abc"},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}"#,
     )
     .unwrap();
     let helper = home.path().join("fake-helper.sh");

@@ -15,7 +15,7 @@ use sysemble_runtime::target::picture::Picture;
 
 /// The image the fixture made, told to say whether it starts a desktop.
 fn image_with_desktop(fixture: &Fixture, yes: bool) {
-    let manifest = fixture.image_root.join("0.4.1/sysemble-vm.json");
+    let manifest = fixture.image_root.join("0.5.0/sysemble-vm.json");
     let mut value: Value = serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
     value["dev"]["display"] = json!(yes);
     fs::write(&manifest, serde_json::to_string(&value).unwrap()).unwrap();

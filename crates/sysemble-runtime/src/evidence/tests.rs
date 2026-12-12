@@ -107,7 +107,7 @@ fn manifest(
             check_file: None,
             check_sha256: "1".repeat(64),
             target_sha256: "2".repeat(64),
-            base_image: "sysemble-vm:0.4.1".to_string(),
+            base_image: "sysemble-vm:0.5.0".to_string(),
             base_image_sha256: "3".repeat(64),
             runtime_version: "0.0.1".to_string(),
             emulator: EmulatorInfo {

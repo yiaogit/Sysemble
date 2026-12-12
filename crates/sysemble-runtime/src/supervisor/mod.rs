@@ -342,7 +342,7 @@ pub struct SupervisorSettings {
     pub helper_program: PathBuf,
     /// Whether `SYSEMBLE_VM_HELPER` supplied the helper path.
     pub helper_from_development_override: bool,
-    /// The default image ref, e.g. `sysemble-vm:0.4.1`.
+    /// The default image ref, e.g. `sysemble-vm:0.5.0`.
     pub default_image_ref: String,
     /// Maximum number of active workspaces.
     pub max_workspaces: usize,

@@ -2,7 +2,7 @@
 //! starts a real validation machine and must be run explicitly with env vars.
 //!
 //! M19_CHECK_HOME     temporary SYSEMBLE_HOME for the runner (created empty)
-//! M19_IMAGE_ROOT     directory containing `0.4.1/` (or the configured ref)
+//! M19_IMAGE_ROOT     directory containing `0.5.0/` (or the configured ref)
 //! M19_CHECKPOINT_DISK checkpoint disk image
 //! M19_LIVE_COPY      `cp -c` copy of a running workspace disk
 //!

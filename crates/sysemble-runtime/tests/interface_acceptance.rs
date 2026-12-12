@@ -62,7 +62,7 @@ fn settings_exposes_helper_image_and_budget() {
     let supervisor = Supervisor::new(config).unwrap();
     let settings = supervisor.settings();
     assert_eq!(settings.helper_program, home.join("helper"));
-    assert_eq!(settings.default_image_ref, "sysemble-vm:0.4.1");
+    assert_eq!(settings.default_image_ref, "sysemble-vm:0.5.0");
     assert_eq!(settings.max_workspaces, 7);
     assert_eq!(settings.max_memory_mb, 12345);
     let _ = fs::remove_dir_all(home);
@@ -76,19 +76,19 @@ fn resolve_image_uses_each_level_and_lists_searched_paths() {
     // Level 1: explicit config root / <version>.
     let (home, _) = make_supervisor("image-explicit");
     let root = home.join("explicit");
-    write_image(&root.join("0.4.1"), "sysemble-vm:0.4.1");
+    write_image(&root.join("0.5.0"), "sysemble-vm:0.5.0");
     let mut config = SupervisorConfig::new(&home);
     config.image_root = root.clone();
     let supervisor = Supervisor::new(config).unwrap();
     assert_eq!(
         supervisor.resolve_image(None).unwrap().dir,
-        root.join("0.4.1")
+        root.join("0.5.0")
     );
 
     // Level 2: $SYSEMBLE_HOME/images/<name>-<version>/ (config.home is used
     // when the env var is absent).
     let (home2, _) = make_supervisor("image-home");
-    write_image(&home2.join("images/sysemble-vm-0.4.1"), "sysemble-vm:0.4.1");
+    write_image(&home2.join("images/sysemble-vm-0.5.0"), "sysemble-vm:0.5.0");
     let mut config = SupervisorConfig::new(&home2);
     config.image_root = home2.join("missing");
     config.app_resources = Some(home2.join("missing-resources"));
@@ -96,14 +96,14 @@ fn resolve_image_uses_each_level_and_lists_searched_paths() {
     let supervisor = Supervisor::new(config).unwrap();
     assert_eq!(
         supervisor.resolve_image(None).unwrap().dir,
-        home2.join("images/sysemble-vm-0.4.1")
+        home2.join("images/sysemble-vm-0.5.0")
     );
 
     // Level 3: app resources.
     let (home3, _) = make_supervisor("image-resources");
     write_image(
-        &home3.join("resources/images/sysemble-vm-0.4.1"),
-        "sysemble-vm:0.4.1",
+        &home3.join("resources/images/sysemble-vm-0.5.0"),
+        "sysemble-vm:0.5.0",
     );
     let mut config = SupervisorConfig::new(&home3);
     config.image_root = home3.join("missing");
@@ -112,13 +112,13 @@ fn resolve_image_uses_each_level_and_lists_searched_paths() {
     let supervisor = Supervisor::new(config).unwrap();
     assert_eq!(
         supervisor.resolve_image(None).unwrap().dir,
-        home3.join("resources/images/sysemble-vm-0.4.1")
+        home3.join("resources/images/sysemble-vm-0.5.0")
     );
 
     // Level 4: repo build, but only with a matching manifest ref.
     let (home4, _) = make_supervisor("image-build");
     let build = home4.join("build");
-    write_image(&build, "sysemble-vm:0.4.1");
+    write_image(&build, "sysemble-vm:0.5.0");
     let mut config = SupervisorConfig::new(&home4);
     config.image_root = home4.join("missing");
     config.app_resources = Some(home4.join("missing-resources"));
@@ -136,7 +136,7 @@ fn resolve_image_uses_each_level_and_lists_searched_paths() {
     let error = supervisor.resolve_image(None).unwrap_err();
     assert_eq!(error.code, sysemble_api::ErrorCode::SysembleHostUnsupported);
     assert!(error.message.contains("missing-root"), "{error}");
-    assert!(error.message.contains("sysemble-vm-0.4.1"), "{error}");
+    assert!(error.message.contains("sysemble-vm-0.5.0"), "{error}");
     assert!(error.message.contains("missing-build"), "{error}");
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(home2);
@@ -154,7 +154,7 @@ fn resolve_image_uses_the_explicit_environment_dir() {
     let _image_env = IMAGE_ENV_LOCK.lock().unwrap();
     let (home, _) = make_supervisor("image-env-dir");
     let image = home.join("explicit-env-image");
-    write_image(&image, "sysemble-vm:0.4.1");
+    write_image(&image, "sysemble-vm:0.5.0");
     let previous = std::env::var_os("SYSEMBLE_VM_IMAGE_DIR");
     std::env::set_var("SYSEMBLE_VM_IMAGE_DIR", &image);
     let mut config = SupervisorConfig::new(&home);
@@ -175,7 +175,7 @@ fn resolve_image_uses_the_explicit_environment_dir() {
 fn resolve_image_uses_sysemble_home_images() {
     let _image_env = IMAGE_ENV_LOCK.lock().unwrap();
     let (home, _) = make_supervisor("image-sysemble-home");
-    write_image(&home.join("images/sysemble-vm-0.4.1"), "sysemble-vm:0.4.1");
+    write_image(&home.join("images/sysemble-vm-0.5.0"), "sysemble-vm:0.5.0");
     let config_home = home.join("config-home");
     let previous = std::env::var_os("SYSEMBLE_HOME");
     std::env::set_var("SYSEMBLE_HOME", &home);
@@ -189,7 +189,7 @@ fn resolve_image_uses_sysemble_home_images() {
         Some(value) => std::env::set_var("SYSEMBLE_HOME", value),
         None => std::env::remove_var("SYSEMBLE_HOME"),
     }
-    assert_eq!(resolved.dir, home.join("images/sysemble-vm-0.4.1"));
+    assert_eq!(resolved.dir, home.join("images/sysemble-vm-0.5.0"));
     let _ = fs::remove_dir_all(home);
 }
 
@@ -613,7 +613,7 @@ fn default_image_does_not_fall_back_to_an_old_0_4_0_directory() {
     let supervisor = Supervisor::new(config).unwrap();
     let error = supervisor.resolve_image(None).unwrap_err();
     assert_eq!(error.code, sysemble_api::ErrorCode::SysembleHostUnsupported);
-    assert!(error.message.contains("sysemble-vm-0.4.1"), "{error}");
+    assert!(error.message.contains("sysemble-vm-0.5.0"), "{error}");
     assert!(error.message.contains("searched"), "{error}");
     let _ = fs::remove_dir_all(home);
 }
@@ -623,9 +623,9 @@ fn explicit_image_root_prefers_name_version_directory() {
     let _image_env = IMAGE_ENV_LOCK.lock().unwrap();
     let home = temp_dir("image-name-version");
     let root = home.join("root");
-    write_image(&root.join("sysemble-vm-0.4.1"), "sysemble-vm:0.4.1");
+    write_image(&root.join("sysemble-vm-0.5.0"), "sysemble-vm:0.5.0");
     // The version-only directory must lose to the K15 name-version form.
-    write_image(&root.join("0.4.1"), "sysemble-vm:0.4.1");
+    write_image(&root.join("0.5.0"), "sysemble-vm:0.5.0");
     let mut config = SupervisorConfig::new(&home);
     config.image_root = root.clone();
     config.app_resources = Some(home.join("missing-resources"));
@@ -633,7 +633,7 @@ fn explicit_image_root_prefers_name_version_directory() {
     let supervisor = Supervisor::new(config).unwrap();
     assert_eq!(
         supervisor.resolve_image(None).unwrap().dir,
-        root.join("sysemble-vm-0.4.1")
+        root.join("sysemble-vm-0.5.0")
     );
     let _ = fs::remove_dir_all(home);
 }
@@ -642,7 +642,7 @@ fn explicit_image_root_prefers_name_version_directory() {
 fn image_install_temp_dir_reports_retryable_busy() {
     let _image_env = IMAGE_ENV_LOCK.lock().unwrap();
     let home = temp_dir("image-installing");
-    let install = home.join("images/.tmp-sysemble-vm-0.4.1-1234");
+    let install = home.join("images/.tmp-sysemble-vm-0.5.0-1234");
     fs::create_dir_all(&install).unwrap();
     let mut config = SupervisorConfig::new(&home);
     config.image_root = home.join("missing");
@@ -669,7 +669,7 @@ fn image_digest_change_blocks_up_until_reset() {
     assert_eq!(up["result"]["state"], "succeeded", "{up}");
     let down = client.call("env.down", json!({"env":"dev"}));
     assert_eq!(down["result"]["state"], "stopped", "{down}");
-    let image = fixture.image_root.join("0.4.1");
+    let image = fixture.image_root.join("0.5.0");
     let manifest_path = image.join("sysemble-vm.json");
     let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
     manifest["disk"]["sha256"] = json!("def");

@@ -204,7 +204,7 @@ pub fn image(root: &Path) -> PathBuf {
     let version = sysemble_runtime::DEFAULT_IMAGE_REF
         .split_once(':')
         .map(|(_, version)| version)
-        .unwrap_or("0.4.1");
+        .unwrap_or("0.5.0");
     let dir = root.join(version);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("vmlinuz"), b"kernel").unwrap();
@@ -212,7 +212,7 @@ pub fn image(root: &Path) -> PathBuf {
     fs::write(dir.join("disk.img"), b"disk").unwrap();
     fs::write(
         dir.join("sysemble-vm.json"),
-        r#"{"schema":1,"name":"sysemble-vm","version":"0.4.1","ref":"sysemble-vm:0.4.1","arch":"arm64","disk":{"path":"disk.img","sha256":"abc","size_bytes":4},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}"#,
+        r#"{"schema":1,"name":"sysemble-vm","version":"0.5.0","ref":"sysemble-vm:0.5.0","arch":"arm64","disk":{"path":"disk.img","sha256":"abc","size_bytes":4},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}"#,
     )
     .unwrap();
     dir

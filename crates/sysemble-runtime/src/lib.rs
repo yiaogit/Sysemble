@@ -45,7 +45,7 @@ pub use supervisor::{Supervisor, SupervisorConfig};
 
 /// The single runtime default image reference (K16/R5). `sysemble-env` keeps
 /// its own M0 `DEFAULT_IMAGE` (0.3.0) for the direct legacy path.
-pub const DEFAULT_IMAGE_REF: &str = "sysemble-vm:0.4.1";
+pub const DEFAULT_IMAGE_REF: &str = "sysemble-vm:0.5.0";
 
 /// Prefix the desktop installer uses for in-flight image directories under
 /// `$SYSEMBLE_HOME/images/` (matches `apps/desktop` `TEMP_PREFIX`).
