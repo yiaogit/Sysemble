@@ -37,10 +37,12 @@ enum VZVMBuilder {
         mode: ServeMode,
         noRepo: Bool,
         repoRO: Bool = false,
-        egressOff: Bool = false
+        egressOff: Bool = false,
+        display: Bool = false
     ) -> String {
         var line = ServeCommandLine.make(
-            mode: mode, noRepo: noRepo, repoRO: repoRO, egressOff: egressOff
+            mode: mode, noRepo: noRepo, repoRO: repoRO, egressOff: egressOff,
+            display: display
         )
         // Test-only hook (documented in README): append a diagnostic fragment
         // such as `init=/bin/sh` so a test can read /proc/cmdline on an image
@@ -231,6 +233,7 @@ enum VZVMBuilder {
         cpus: Int,
         memoryMB: Int,
         mac: String?,
+        display: DisplaySize? = nil,
         serialRead: FileHandle,
         serialWrite: FileHandle
     ) throws -> VZVirtualMachineConfiguration {
@@ -244,7 +247,8 @@ enum VZVMBuilder {
             mode: mode,
             noRepo: repo == nil,
             repoRO: repo != nil && repoReadOnly,
-            egressOff: egress == .off
+            egressOff: egress == .off,
+            display: display != nil
         )
 
         let disk: VZDiskImageStorageDeviceAttachment
@@ -332,6 +336,20 @@ enum VZVMBuilder {
         configuration.serialPorts = [serial]
         configuration.cpuCount = cpus
         configuration.memorySize = UInt64(memoryMB) * 1024 * 1024
+        if let display, mode != .runner {
+            // One picture of the size asked for, a keyboard, and a pointing
+            // device that works in the picture's own coordinates (design
+            // 0024 §3; the three devices of S29 and S30).
+            let graphics = VZVirtioGraphicsDeviceConfiguration()
+            graphics.scanouts = [
+                VZVirtioGraphicsScanoutConfiguration(
+                    widthInPixels: display.width, heightInPixels: display.height
+                )
+            ]
+            configuration.graphicsDevices = [graphics]
+            configuration.keyboards = [VZUSBKeyboardConfiguration()]
+            configuration.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
+        }
 
         do {
             try configuration.validate()

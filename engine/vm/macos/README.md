@@ -393,6 +393,7 @@ sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env> \
                   [--cpus 4] [--memory-mb 4096] [--ready-timeout 180] \
                   [--mac 02:xx:xx:xx:xx:xx] [--mode env|runner] \
                   [--egress on|off] [--extra-disk <path>[:ro]]... \
+                  [--display <width>x<height>] \
                   [--control-stdin] [--shutdown-timeout 10] [--json]
 ```
 
@@ -411,6 +412,7 @@ sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env> \
 | `--mode env\|runner` | `env` | `runner` keeps `sysemble.mode=env`, applies the stricter K9/K16 closed-runner rules, and appends `sysemble.runner=1` last. |
 | `--egress on\|off` | `on` | `off` appends `sysemble.egress=off` (K16). In runner mode the flag is accepted but the generic marker is not added, because `sysemble.runner=1` already implies stricter rules. |
 | `--extra-disk <path>[:ro]` | off | Repeatable. Attached after the root disk as `/dev/vdb`, `/dev/vdc`, ... in the order given. `:ro` attaches read-only. The path must be an existing regular file. |
+| `--display <W>x<H>` | none | The workspace gets a display of that size (even numbers, 640-1920 by 480-1080), a keyboard and a pointing device, and the kernel command line ends with `sysemble.display=1`; an image with a desktop starts it. Nothing is shown on the host: the picture is read with the `frame` command below. Refused with `--mode runner`. Without the option nothing about the helper changes. |
 | `--control-stdin` | off | stdin is the K5 JSON command channel; stdout becomes a JSON-lines stream (see below). Without it stdin is never read. |
 | `--shutdown-timeout N` | `10` | Seconds to wait for the guest's graceful shutdown during teardown (stdin EOF, `stop`, SIGTERM/SIGINT) before forcing `stop()`. |
 | `--json` | off | Without `--control-stdin`: print the ready object as pretty JSON instead of `ready: <ip>`. With `--control-stdin`, stdout is already JSON lines. |
@@ -475,6 +477,7 @@ write end open. Commands are one JSON object per line:
 
 ```json
 {"cmd":"pause"}   {"cmd":"resume"}   {"cmd":"stop"}   {"cmd":"status"}
+{"cmd":"frame","path":"<a file directly in the state directory>","known":"<seed>"}
 ```
 
 Every command gets exactly one reply line. **stdout rule:** with
@@ -483,7 +486,15 @@ exactly one of:
 
 - `"cmd"` — a reply to a command. Success:
   `{"ok":true,"cmd":"pause","ms":3,"state":"running","paused":true}`;
-  `status` also carries `"ready":bool`. Failure:
+  `status` also carries `"ready":bool`, and for a workspace with a display
+  `"display":{"width":…,"height":…,"shown":false}` (`shown` says whether the
+  window that holds the picture is on the host's screen, which it never is). `frame` (only with `--display`) writes
+  the display's picture to `path` as a PNG and answers with `"seed"` (a
+  string that names this state of the picture), `"width"`, `"height"` and
+  `"bytes"`; when `known` is the seed of the picture as it still is, nothing
+  is written and the answer carries `"unchanged":true`. Its failures:
+  `no picture yet` (the guest has not lit the display), `this workspace has
+  no display`, `the machine has stopped`, `the path is not a file in the state directory`. Failure:
   `{"ok":false,"cmd":"…","error":"…"}`. `state` is the same helper lifecycle
   value as `state.json` `state`; `paused` is the VM pause flag; `ms` is the
   time spent handling the command.

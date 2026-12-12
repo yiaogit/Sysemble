@@ -35,6 +35,7 @@ enum CLI {
                     [--repo <dir> [--repo-ro] | --no-repo]
                     [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
                     [--mac <addr>] [--mode env|runner] [--egress on|off]
+                    [--display <width>x<height>]
                     [--extra-disk <path>[:ro]]... [--control-stdin]
                     [--shutdown-timeout 10] [--json]
       sysemble-vm --help
@@ -405,7 +406,7 @@ enum CLI {
                 }
             case "--image-dir", "--repo", "--state-dir", "--name",
                  "--cpus", "--memory-mb", "--ready-timeout", "--mac",
-                 "--shutdown-timeout", "--mode", "--egress":
+                 "--shutdown-timeout", "--mode", "--egress", "--display":
                 if let inlineValue {
                     guard !inlineValue.isEmpty else {
                         throw HelperError.usage("\(name) requires a non-empty value")
@@ -480,6 +481,22 @@ enum CLI {
             )
         }
 
+        var display: DisplaySize?
+        if let displayValue = values["--display"] {
+            guard let parsed = DisplaySize.parse(displayValue) else {
+                throw HelperError.usage(
+                    "--display must be <width>x<height> with an even width from "
+                        + "\(DisplaySize.widthRange.lowerBound) to \(DisplaySize.widthRange.upperBound) "
+                        + "and an even height from \(DisplaySize.heightRange.lowerBound) to "
+                        + "\(DisplaySize.heightRange.upperBound), got '\(displayValue)'"
+                )
+            }
+            guard mode != .runner else {
+                throw HelperError.usage("--display is not available with --mode runner")
+            }
+            display = parsed
+        }
+
         let extraDisks = try extraDiskValues.map { try parseExtraDisk($0) }
         let repo = noRepo
             ? nil
@@ -504,7 +521,8 @@ enum CLI {
             ),
             mode: mode,
             egress: egress,
-            extraDisks: extraDisks
+            extraDisks: extraDisks,
+            display: display
         )
         // Keep a strong reference for the whole run: VZ completion handlers
         // capture the runner weakly and must outlive this call.

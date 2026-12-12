@@ -58,6 +58,9 @@ struct ServeOptions {
     /// --egress on|off; runner mode ignores the generic marker and rule.
     let egress: EgressMode
     let extraDisks: [ExtraDisk]
+    /// --display <W>x<H>: the workspace has a display (design 0024); never in
+    /// runner mode.
+    let display: DisplaySize?
 }
 
 final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
@@ -99,6 +102,10 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     private let bootID = UUID().uuidString
 
     private var vm: VZVirtualMachine?
+    /// The workspace's display, when it was started with `--display`.
+    private var display: WorkspaceDisplay?
+    /// The machine stopped and the display went with it.
+    private var displayClosed = false
     private var serialRead: FileHandle?
     private var serialWrite: FileHandle?
     private var signalSources: [DispatchSourceSignal] = []
@@ -180,6 +187,11 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 return teardown(reason: signalReason(signal))
             }
 
+            if options.display != nil {
+                // Before the machine exists: the application object. From
+                // here on `pump` takes and sends events (see Display.swift).
+                WorkspaceDisplay.prepareApplication()
+            }
             let configuration = try buildConfiguration(diskImage: diskImage)
             if let reason = pendingTeardownReason() {
                 return teardown(reason: reason)
@@ -191,6 +203,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             let virtualMachine = VZVirtualMachine(configuration: configuration, queue: .main)
             virtualMachine.delegate = self
             vm = virtualMachine
+            if let size = options.display {
+                display = WorkspaceDisplay(size: size, machine: virtualMachine)
+            }
 
             return runVM(virtualMachine)
         } catch let error as HelperError {
@@ -347,6 +362,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 cpus: options.cpus,
                 memoryMB: options.memoryMB,
                 mac: options.mac,
+                display: options.display,
                 serialRead: readHandle,
                 serialWrite: writeHandle
             )
@@ -674,11 +690,60 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 ms: monotonicMillis() - started
             )
         case .status:
-            emitControlReply(
-                cmd: command.name,
-                ms: 0,
-                extra: ["ready": ready]
-            )
+            var extra: [String: Any] = ["ready": ready]
+            if let display {
+                // `shown` must always be false: the picture is read, never
+                // put on the host's screen.
+                extra["display"] = [
+                    "width": display.size.width,
+                    "height": display.size.height,
+                    "shown": display.shown,
+                ]
+            }
+            emitControlReply(cmd: command.name, ms: 0, extra: extra)
+        case .frame(let path, let known):
+            guard let display else {
+                // Never asked for: there is none. Asked for and not made
+                // yet (the machine is still being put together): no picture
+                // yet, the same answer as a display the guest has not lit.
+                // Asked for and gone: the machine stopped and took it along.
+                let reason: String
+                if options.display == nil {
+                    reason = "this workspace has no display"
+                } else if displayClosed {
+                    reason = "the machine has stopped"
+                } else {
+                    reason = "no picture yet"
+                }
+                emitControlError(cmd: command.name, error: reason)
+                return
+            }
+            guard isFile(path, directlyIn: options.stateDir) else {
+                emitControlError(
+                    cmd: command.name,
+                    error: "the path is not a file in the state directory"
+                )
+                return
+            }
+            let started = monotonicMillis()
+            switch display.frame(to: path, known: known) {
+            case .unchanged(let seed, let width, let height):
+                emitControlReply(
+                    cmd: command.name,
+                    ms: monotonicMillis() - started,
+                    extra: ["unchanged": true, "seed": seed, "width": width, "height": height]
+                )
+            case .written(let seed, let width, let height, let bytes):
+                emitControlReply(
+                    cmd: command.name,
+                    ms: monotonicMillis() - started,
+                    extra: ["seed": seed, "width": width, "height": height, "bytes": bytes]
+                )
+            case .noPicture:
+                emitControlError(cmd: command.name, error: "no picture yet")
+            case .failed(let reason):
+                emitControlError(cmd: command.name, error: reason)
+            }
         }
     }
 
@@ -847,6 +912,11 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         let outcome = stopVM(grace: options.shutdownTimeout)
         let millis = monotonicMillis() - started
         paused = false
+        // The machine has stopped: the view lets go of it, then the window
+        // goes.
+        display?.close()
+        display = nil
+        displayClosed = true
         if let message = outcome.message {
             writeStderr("sysemble-vm: warning: \(message)")
         }
@@ -1042,8 +1112,16 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         serialRead = nil
     }
 
+    /// One turn of the main loop, for at most `interval`. Every wait in this
+    /// file goes through here. Without a display the run loop is turned, as
+    /// it always was; with one, application events are taken and sent, which
+    /// is what keeps the unseen view's picture coming (S32).
     private func pump(_ interval: TimeInterval) {
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: interval))
+        if display != nil {
+            WorkspaceDisplay.pump(interval)
+        } else {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: interval))
+        }
     }
 
     // MARK: - Signals
@@ -1121,6 +1199,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         // teardown path uses --shutdown-timeout.
         let stopMessage = stopVM(grace: 20).message
         paused = false
+        display?.close()
+        display = nil
+        displayClosed = true
         if let stopMessage {
             writeStderr("sysemble-vm: warning: \(stopMessage)")
         }

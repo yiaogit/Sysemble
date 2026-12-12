@@ -4,6 +4,12 @@
 // keeps the write end open. The parent writes one JSON object per line:
 //
 //   {"cmd":"pause"}   {"cmd":"resume"}   {"cmd":"stop"}   {"cmd":"status"}
+//   {"cmd":"frame","path":"<a file in the state directory>","known":"<seed>"}
+//
+// `frame` (design 0024 §3) is for a workspace started with `--display`: the
+// picture of its display is written to `path` as a PNG, unless `known` still
+// names the picture, in which case the answer says `"unchanged":true` and
+// nothing is written. `known` may be left out.
 //
 // The helper answers every complete line with one JSON object per line on
 // stdout. When the parent exits (or is killed) the write end closes; the helper
@@ -28,6 +34,7 @@ struct ControlCommand {
         case resume
         case stop
         case status
+        case frame(path: String, known: String?)
     }
 
     let action: Action?
@@ -57,6 +64,15 @@ struct ControlCommand {
         case "resume": action = .resume
         case "stop": action = .stop
         case "status": action = .status
+        case "frame":
+            guard let path = object["path"] as? String, !path.isEmpty else {
+                return ControlCommand(
+                    action: nil,
+                    name: name,
+                    error: "frame needs a string field \"path\""
+                )
+            }
+            action = .frame(path: path, known: object["known"] as? String)
         default: action = nil
         }
         if action == nil {

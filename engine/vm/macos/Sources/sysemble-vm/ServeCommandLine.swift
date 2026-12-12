@@ -7,14 +7,16 @@
 // Fixed fragment order (M1-K5, extended by M1-2b and M1-2d/K16):
 //
 //   <base> sysemble.mode=env [sysemble.repo=ro] [sysemble.norepo=1]
-//          [sysemble.egress=off] [sysemble.runner=1]
+//          [sysemble.egress=off] [sysemble.runner=1] [sysemble.display=1]
 //
 // `sysemble.mode=env` is always present. `--repo-ro` adds
 // `sysemble.repo=ro`; `--no-repo` adds `sysemble.norepo=1` (the two are
 // mutually exclusive). `--egress off` adds `sysemble.egress=off`, except in
 // runner mode: `sysemble.runner=1` already implies the stricter closed-runner
 // rules, so the egress marker is not duplicated. `--mode runner` adds
-// `sysemble.runner=1` last.
+// `sysemble.runner=1`. `--display` adds `sysemble.display=1` last, and only
+// in env mode: a runner never has a display (the option is refused before
+// this is reached; the fragment is left out here all the same).
 
 /// `serve --mode`.
 enum ServeMode: String {
@@ -51,11 +53,16 @@ enum ServeCommandLine {
     /// the guest to add the stricter closed-runner rules (K9/K16).
     static let runnerModeFragment = "sysemble.runner=1"
 
+    /// `--display`: the workspace has a display, and an image with a
+    /// desktop starts it (design 0024).
+    static let displayFragment = "sysemble.display=1"
+
     static func make(
         mode: ServeMode,
         noRepo: Bool,
         repoRO: Bool,
-        egressOff: Bool
+        egressOff: Bool,
+        display: Bool = false
     ) -> String {
         var line = base + " " + envModeFragment
         if repoRO {
@@ -71,6 +78,9 @@ enum ServeCommandLine {
         }
         if mode == .runner {
             line += " " + runnerModeFragment
+        }
+        if display && mode != .runner {
+            line += " " + displayFragment
         }
         return line
     }

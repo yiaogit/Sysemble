@@ -33,5 +33,24 @@ struct CmdlineProbe {
             )
             print("\(combo.label):\(line)")
         }
+        // `--display` (design 0024): the fragment comes last, in env mode
+        // only. The option is refused with `--mode runner` before a command
+        // line is made; the composer leaves it out there all the same.
+        typealias Shown = (label: String, mode: ServeMode, noRepo: Bool, egressOff: Bool)
+        let shown: [Shown] = [
+            ("display-env-repo-on", .env, false, false),
+            ("display-env-norepo-off", .env, true, true),
+            ("display-runner-repo-on", .runner, false, false),
+        ]
+        for combo in shown {
+            let line = ServeCommandLine.make(
+                mode: combo.mode,
+                noRepo: combo.noRepo,
+                repoRO: false,
+                egressOff: combo.egressOff,
+                display: true
+            )
+            print("\(combo.label):\(line)")
+        }
     }
 }

@@ -496,6 +496,28 @@ expect_rc "serve --egress off is parsed and reaches the path check" 3 \
   "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
   --state-dir "$TMP/serve-state" --name dev --egress off
 
+# --display (design 0024): a size that is offered, never with a runner.
+expect_rc "serve --display without a value is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --display
+for bad_display in 1281x800 1280x801 638x480 1922x1080 1280x478 1280x1082 abc 1280x x800 1280x800x2; do
+  expect_rc "serve --display $bad_display is a usage error" 2 \
+    "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+    --state-dir "$TMP/serve-state" --name dev --display "$bad_display"
+done
+expect_rc "serve --display with --mode runner is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mode runner --display 1280x800
+expect_rc "serve --display 1280x800 is parsed and reaches the path check" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --display 1280x800
+expect_rc "serve --display 640x480 is parsed and reaches the path check" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --display 640x480
+expect_rc "serve --display 1920x1080 is parsed and reaches the path check" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --display 1920x1080
+
 # --no-repo removes the --repo requirement: parsing proceeds to the image check.
 expect_rc "serve --no-repo does not require --repo (reaches the path check)" 3 \
   "$BIN" serve --image-dir "$FAKE/image-missing" \
@@ -561,16 +583,71 @@ runner-repo-ro-on:$CMDLINE_BASE sysemble.mode=env sysemble.repo=ro sysemble.runn
 runner-repo-ro-off:$CMDLINE_BASE sysemble.mode=env sysemble.repo=ro sysemble.runner=1
 runner-norepo-on:$CMDLINE_BASE sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
 runner-norepo-off:$CMDLINE_BASE sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
+display-env-repo-on:$CMDLINE_BASE sysemble.mode=env sysemble.display=1
+display-env-norepo-off:$CMDLINE_BASE sysemble.mode=env sysemble.norepo=1 sysemble.egress=off sysemble.display=1
+display-runner-repo-on:$CMDLINE_BASE sysemble.mode=env sysemble.runner=1
 EOF
 )
     ACTUAL_CMDLINES=$("$TMP/serve-cmdline")
     if [ "$ACTUAL_CMDLINES" = "$EXPECTED_CMDLINES" ]; then
-      pass "serve kernel cmdline matches for all 12 repo/mode/egress combinations"
+      pass "serve kernel cmdline matches for all 12 repo/mode/egress combinations and the 3 with a display"
     else
       fail "serve kernel cmdline mismatch: $(printf '%s' "$ACTUAL_CMDLINES" | tr '\n' ' ')"
     fi
   else
     fail "cannot compile the ServeCommandLine probe: $(head -n 3 "$TMP/cmdline-build.err" | tr '\n' ' ')"
+  fi
+fi
+
+# The `frame` command writes where the parent says: only a plain file directly
+# in the state directory, never through a link. Compiled alone, no VM.
+STATEPATH_SWIFT="$DIR/Sources/sysemble-vm/StatePath.swift"
+STATEPATH_PROBE="$DIR/tests/statepath_probe.swift"
+if [ ! -f "$STATEPATH_SWIFT" ] || [ ! -f "$STATEPATH_PROBE" ]; then
+  fail "StatePath.swift or tests/statepath_probe.swift is missing"
+elif ! command -v swiftc >/dev/null 2>&1; then
+  skip "paths for the frame command (swiftc not available)"
+else
+  mkdir -p "$TMP/swift-module-cache" "$TMP/statepath"
+  if swiftc -module-cache-path "$TMP/swift-module-cache" \
+    -o "$TMP/statepath-probe" "$STATEPATH_SWIFT" "$STATEPATH_PROBE" \
+    >"$TMP/statepath-build.out" 2>"$TMP/statepath-build.err"; then
+    EXPECTED_STATEPATH=$(cat <<'EOF'
+new-file:yes
+existing-file:yes
+through-a-link-to-the-directory:yes
+link-to-a-file-elsewhere:no
+link-to-nothing:no
+a-directory:no
+in-a-subdirectory:no
+through-a-link-out:no
+climbing-out:no
+climbing-and-back:no
+sibling-with-the-same-start:no
+the-directory-itself:no
+trailing-slash:no
+doubled-slash:yes
+doubled-slash-into-a-subdirectory:no
+dot-part:no
+relative:no
+empty:no
+elsewhere:no
+write-new:written
+write-taken:refused
+write-through-a-link:refused
+write-through-a-dangling-link:refused
+victim:keep
+made-elsewhere:no
+EOF
+)
+    ACTUAL_STATEPATH=$("$TMP/statepath-probe" "$TMP/statepath" 2>&1)
+    if [ "$ACTUAL_STATEPATH" = "$EXPECTED_STATEPATH" ]; then
+      pass "the frame command's path is a plain file directly in the state directory, and no write goes through a link"
+    else
+      fail "frame path rules differ: $(printf '%s' "$ACTUAL_STATEPATH" | tr '\n' ' ')"
+    fi
+  else
+    fail "cannot compile the StatePath probe: $(head -n 3 "$TMP/statepath-build.err" | tr '\n' ' ')"
   fi
 fi
 
@@ -584,6 +661,16 @@ if grep -q 'sysemble.runner=1' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift"
   pass "the cmdline composer has repo-ro/egress markers and VZVM derives them"
 else
   fail "the repo-ro/egress cmdline wiring is incomplete"
+fi
+
+# The display's devices are added in one place, and only when asked for.
+if [ "$(grep -c 'VZVirtioGraphicsDeviceConfiguration()' "$DIR/Sources/sysemble-vm/VZVM.swift")" = 1 ] &&
+    grep -q 'display: DisplaySize? = nil' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
+    grep -q 'orderOut' "$DIR/Sources/sysemble-vm/Display.swift" &&
+    ! grep -q 'makeKeyAndOrderFront\|orderFront' "$DIR/Sources/sysemble-vm/Display.swift"; then
+  pass "VZVM adds the display devices only when asked, and the window is never put on the screen"
+else
+  fail "the display wiring is incomplete or shows a window"
 fi
 
 if grep -q 'readOnly: repoReadOnly' "$DIR/Sources/sysemble-vm/VZVM.swift"; then

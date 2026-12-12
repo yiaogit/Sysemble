@@ -26,7 +26,10 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("Vision"),
                 .linkedFramework("ImageIO"),
-                .linkedFramework("CoreGraphics")
+                .linkedFramework("CoreGraphics"),
+                // The workspace's display (`serve --display`): the machine's
+                // view and the application object that keeps it drawn.
+                .linkedFramework("AppKit")
             ]
         )
     ]
