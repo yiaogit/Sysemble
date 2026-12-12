@@ -34,7 +34,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== safety fence"
-mkdir -p "$home" "$user_home" "$images/0.4.1" "$root/repo" "$root/chrome-home"
+mkdir -p "$home" "$user_home" "$images/0.5.0" "$root/repo" "$root/chrome-home"
 chrome_home="$root/chrome-home"
 real_before="$root/real-before.txt"
 real_after="$root/real-after.txt"
@@ -48,9 +48,9 @@ echo "  SYSEMBLE_USER_HOME=$user_home"
 echo "== fixture (fake helper and guest; no VM)"
 cp "$repo_root/crates/sysemble-runtime/tests/fixtures/fake-helper.sh" "$root/fake-helper.sh"
 chmod 755 "$root/fake-helper.sh"
-for file in vmlinuz initrd.img disk.img; do printf fake > "$images/0.4.1/$file"; done
-cat > "$images/0.4.1/sysemble-vm.json" <<'JSON'
-{"schema":1,"name":"sysemble-vm","version":"0.4.1","ref":"sysemble-vm:0.4.1","arch":"arm64","disk":{"path":"disk.img","sha256":"abc","size_bytes":4},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}
+for file in vmlinuz initrd.img disk.img; do printf fake > "$images/0.5.0/$file"; done
+cat > "$images/0.5.0/sysemble-vm.json" <<'JSON'
+{"schema":1,"name":"sysemble-vm","version":"0.5.0","ref":"sysemble-vm:0.5.0","arch":"arm64","disk":{"path":"disk.img","sha256":"abc","size_bytes":4},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}
 JSON
 printf '#!/bin/sh\nprintf "frozen\\n"\n' > "$root/sysemble-guest"
 chmod 755 "$root/sysemble-guest"

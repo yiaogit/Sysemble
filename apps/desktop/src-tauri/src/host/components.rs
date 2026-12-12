@@ -295,7 +295,7 @@ pub fn image_root(home: &Path, overrides: &ComponentOverrides) -> PathBuf {
 /// The image reference the runtime should use. Order:
 /// `SYSEMBLE_TEST_DEFAULT_IMAGE` > the bundled `bundle.json` > the highest
 /// installed image under `$SYSEMBLE_HOME/images` > the repository image build >
-/// `sysemble-vm:0.4.1` (runtime `DEFAULT_IMAGE_REF`).
+/// `sysemble-vm:0.5.0` (runtime `DEFAULT_IMAGE_REF`).
 pub fn expected_image_ref(
     home: &Path,
     resource_dir: Option<&Path>,

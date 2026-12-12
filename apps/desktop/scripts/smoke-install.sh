@@ -64,7 +64,7 @@ except Exception:
 raise SystemExit(0 if data.get("status") == sys.argv[2] else 1)
 PY
 }
-installed_image() { [ -f "$home/images/sysemble-vm-0.4.1/installed.json" ]; }
+installed_image() { [ -f "$home/images/sysemble-vm-0.5.0/installed.json" ]; }
 app_gone() { ! kill -0 "$1" 2>/dev/null; }
 send() { # send <socket> <method> <params-json>
     python3 - "$@" <<'PY'
@@ -151,7 +151,7 @@ PY
 )
 echo "  setup error: $error"
 case "$error" in *sha256*) ;; *) fail "corrupt-bundle error does not mention sha256: $error" ;; esac
-[ ! -e "$home/images/sysemble-vm-0.4.1" ] || fail "a corrupt bundle published a target"
+[ ! -e "$home/images/sysemble-vm-0.5.0" ] || fail "a corrupt bundle published a target"
 if [ -d "$home/images" ]; then
     tmp_count=$(find "$home/images" -maxdepth 1 -name '.tmp-*' | wc -l | tr -d ' ')
 else

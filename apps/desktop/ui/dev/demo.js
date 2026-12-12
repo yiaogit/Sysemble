@@ -26,7 +26,7 @@
         created_at: ago(300),
         cpus: 2,
         memory_mb: 2048,
-        image: "sysemble-vm:0.4.1",
+        image: "sysemble-vm:0.5.0",
         channels: { repo: "rw", network: "off", credentials: "none" },
         repo: { host: "/Users/demo/project", guest: "/work", access: "rw", host_uid: 501, host_gid: 20 },
         helper: { paused: false },
@@ -54,7 +54,7 @@
         started_ms: 3600000,
         components: [
           { kind: "helper", path: "/Applications/Sysemble.app/Contents/Helpers/sysemble-vm", found: true, source: "bundle", detail: "" },
-          { kind: "base_image", path: "~/Library/Application Support/Sysemble/images/0.4.1", found: true, source: "home", detail: "" },
+          { kind: "base_image", path: "~/Library/Application Support/Sysemble/images/0.5.0", found: true, source: "home", detail: "" },
           { kind: "guest_tool", path: "/Applications/Sysemble.app/Contents/Resources/sysemble-guest", found: true, source: "bundle", detail: "" },
         ],
         missing: [],
@@ -67,7 +67,7 @@
       quit: { state: "running", plan: null },
       setup: {
         bundle: null,
-        image: { status: "ready", phase: "ready", percent: 100, version: "0.4.1", path: null, error: null, reused: true },
+        image: { status: "ready", phase: "ready", percent: 100, version: "0.5.0", path: null, error: null, reused: true },
         provision: {
           cli_link: { status: "unchanged", path: "~/.local/bin/sysemble", target: "", message: "" },
           skills: [{ id: "agent", target: "", status: "unchanged", version: "1", message: "" }],
@@ -601,7 +601,7 @@
         const row = DEMO_EVIDENCE.find((one) => one.id === args.params.id) || DEMO_EVIDENCE[0];
         const manifest = {
           id: row.id, created_at: row.created_at, job: row.job, workspace: row.workspace,
-          inputs: { files: [{ role: "image", path: "out/disk.img", sha256: row.image, size: 1024 }], check_sha256: row.check, check_file: row.check_file || undefined, target_sha256: "2".repeat(64), base_image: "sysemble-vm:0.4.1", base_image_sha256: "3".repeat(64), runtime_version: "0.0.1", emulator: { version: "9", machine: "virt", accel: "hvf", arch: "aarch64" } },
+          inputs: { files: [{ role: "image", path: "out/disk.img", sha256: row.image, size: 1024 }], check_sha256: row.check, check_file: row.check_file || undefined, target_sha256: "2".repeat(64), base_image: "sysemble-vm:0.5.0", base_image_sha256: "3".repeat(64), runtime_version: "0.0.1", emulator: { version: "9", machine: "virt", accel: "hvf", arch: "aarch64" } },
           environment: "simulated", protection: "sealed", origin: { workspace: row.workspace, checkpoint: "c5", stage: null },
           verdict: row.verdict, reason: row.reason, tally: { pass: row.verdict === "pass" ? 1 : 0, fail: row.verdict === "fail" ? 1 : 0, inconclusive: row.verdict === "inconclusive" ? 1 : 0 },
           runs: [{ run: 1, verdict: row.verdict, reason: row.reason, steps: [
