@@ -54,6 +54,7 @@
     compare: null,
     healthOpen: false,
     pending: null, // { env, action } while a station action runs
+    fastWanted: true, // the fast path to a target's screen opens when it can
     stopArmed: null, // station name whose Stop awaits a second click
     discardArmed: null, // station name whose "back to before takeover" awaits a second click
     openDetails: new Set(),
@@ -996,6 +997,7 @@
   function screenCaption(view, target) {
     const shown = ui.screen && ui.screen.env === view.list.name && ui.screen.name === target.name ? ui.screen : null;
     const parts = [t("screen.source", { name: target.name })];
+    if (fastOn(view.list.name, target.name)) return parts.concat(t("screen.fast.live")).join(" · ");
     if (shown && shown.takenAt) parts.push(new Date(shown.takenAt).toLocaleTimeString(I.lang() === "zh" ? "zh-CN" : "en-GB"));
     if (target.state !== "running") parts.push(t("screen.stopped"));
     return parts.join(" · ");
@@ -1004,7 +1006,44 @@
   function screenHint(view, target) {
     if (target.state !== "running") return t("screen.stopped.hint");
     if (!userControls(view)) return t("screen.watch");
+    if (fastOn(view.list.name, target.name)) return t(target.pointer ? "screen.fast.pointer" : "screen.fast.keys");
     return t(target.pointer ? "screen.operate.pointer" : "screen.operate.keys");
+  }
+
+  // The switch for the fast path, and what to say when it did not open.
+  function screenFastLine(view, target) {
+    if (!userControls(view) || target.state !== "running") return null;
+    const name = view.list.name;
+    const failed = fast.failed && fast.failed.env === name && fast.failed.name === target.name;
+    const parts = [];
+    if (failed) parts.push(h("span", { class: "muted", text: t("screen.fast.failed") }));
+    if (failed && ui.fastWanted) {
+      parts.push(
+        h("button", {
+          class: "button quiet small",
+          type: "button",
+          text: t("screen.fast.retry"),
+          onclick: () => {
+            fast.failed = null;
+            render(true);
+          },
+        }),
+      );
+    }
+    parts.push(
+      h("button", {
+        class: "button quiet small",
+        type: "button",
+        text: t(ui.fastWanted ? "screen.fast.turnoff" : "screen.fast.turnon"),
+        onclick: () => {
+          ui.fastWanted = !ui.fastWanted;
+          fast.failed = null;
+          if (!ui.fastWanted) fastClose();
+          render(true);
+        },
+      }),
+    );
+    return h("div", { class: "screen-fast row" }, ...parts);
   }
 
   function screenBlock(view) {
@@ -1014,6 +1053,7 @@
     if (!target) return null;
     const shown = ui.screen && ui.screen.env === name && ui.screen.name === target.name ? ui.screen : null;
     const mine = userControls(view) && target.state === "running";
+    const live = mine && fastOn(name, target.name);
     const img = h("img", {
       id: "screen-img",
       class: "screen-img",
@@ -1035,15 +1075,22 @@
         onblur: (event) => {
           // A box that is being replaced by a new drawing has not lost
           // the focus as far as the person is concerned.
-          if (document.contains(event.currentTarget)) ui.screenFocused = false;
+          if (document.contains(event.currentTarget)) {
+            ui.screenFocused = false;
+            fastRelease();
+          }
         },
-        onkeydown: (event) => screenKey(event, name, target),
-        onclick: (event) => screenPoint(event, name, target, "left"),
-        oncontextmenu: (event) => screenPoint(event, name, target, "right"),
-        onwheel: (event) => screenWheel(event, name, target),
+        onkeydown: (event) => (live ? fastKey(event, true) : screenKey(event, name, target)),
+        onkeyup: (event) => (live ? fastKey(event, false) : null),
+        onclick: (event) => (live ? null : screenPoint(event, name, target, "left")),
+        oncontextmenu: (event) => (live ? event.preventDefault() : screenPoint(event, name, target, "right")),
+        onwheel: (event) => (live ? fastWheel(event, target) : screenWheel(event, name, target)),
+        onpointerdown: (event) => (live ? fastPoint(event, target, "down") : null),
+        onpointermove: (event) => (live ? fastPoint(event, target, "move") : null),
+        onpointerup: (event) => (live ? fastPoint(event, target, "up") : null),
       },
-      img,
-      shown && shown.src ? null : h("div", { class: "screen-empty", text: t("screen.waiting") }),
+      live ? fast.canvas : img,
+      live || (shown && shown.src) ? null : h("div", { class: "screen-empty", text: t("screen.waiting") }),
     );
     return h(
       "div",
@@ -1056,6 +1103,7 @@
         h("span", { id: "screen-caption", class: "muted grow", text: screenCaption(view, target) }),
         h("span", { class: mine ? "screen-mode mine" : "screen-mode", text: screenHint(view, target) }),
       ),
+      screenFastLine(view, target),
     );
   }
 
@@ -1068,10 +1116,19 @@
   async function screenTick() {
     let wait = SCREEN_IDLE_MS;
     try {
-      const view = ui.view === "stations" && !document.hidden && document.hasFocus() ? currentStation() : null;
-      const target = view && isLive(view) ? screenTarget(view.list.name) : null;
+      const shownView = ui.view === "stations" && !document.hidden ? currentStation() : null;
+      const shownTarget = shownView && isLive(shownView) ? screenTarget(shownView.list.name) : null;
+      // The fast path is open while the person controls a running target
+      // that is on the page, and wants it; whatever ends that closes it.
+      const mine = Boolean(invoke && shownTarget && shownTarget.state === "running" && userControls(shownView));
+      if (!mine) fast.failed = null;
+      if (fast.id !== null && !(mine && ui.fastWanted && fastOn(shownView.list.name, shownTarget.name))) await fastClose();
+      if (mine && ui.fastWanted && fast.id === null && !fast.failed) await fastOpen(shownView.list.name, shownTarget);
+      const view = shownView && document.hasFocus() ? shownView : null;
+      const target = view ? shownTarget : null;
       // A stopped target keeps its last picture on the page; none is read.
-      if (invoke && target && target.state === "running") {
+      // Nor is one while the fast path draws it.
+      if (invoke && target && target.state === "running" && !fastOn(view.list.name, target.name)) {
         const env = view.list.name;
         const same = ui.screen && ui.screen.env === env && ui.screen.name === target.name;
         const started = Date.now();
@@ -1177,6 +1234,213 @@
     if (screenQueue.some((press) => press.pointer && press.pointer.startsWith("scroll:"))) return;
     screenQueue.push({ pointer: `move:${spot.x},${spot.y}` }, { pointer: `scroll:${lines}` });
     screenFlush(env, target.name);
+  }
+
+  // The fast path (design 0023 §4): one connection through the host, on
+  // which the picture comes piece by piece and the keys and the pointer go
+  // as they happen. The canvas is kept across drawings of the page.
+  const FAST_WAIT_MS = 250;
+  const fast = {
+    id: null,
+    env: null,
+    name: null,
+    canvas: null,
+    ctx: null,
+    serial: null,
+    failed: null, // { env, name } when the last opening did not work
+    held: new Set(), // the keys that are down in the target
+    queue: [],
+    sending: false,
+  };
+
+  function fastOn(env, name) {
+    return fast.id !== null && fast.env === env && fast.name === name;
+  }
+
+  async function fastOpen(env, target) {
+    let answer = null;
+    try {
+      answer = await invoke("display_open", { env, name: target.name });
+    } catch {
+      answer = null;
+    }
+    if (!answer || answer.ok !== true || !answer.data) {
+      fast.failed = { env, name: target.name };
+      render(true);
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.id = "screen-canvas";
+    canvas.className = "screen-img";
+    canvas.width = answer.data.width;
+    canvas.height = answer.data.height;
+    Object.assign(fast, {
+      id: answer.data.id,
+      env,
+      name: target.name,
+      canvas,
+      ctx: canvas.getContext("2d"),
+      serial: null,
+      failed: null,
+    });
+    fast.held.clear();
+    fast.queue.length = 0;
+    render(true);
+    fastLoop(fast.id);
+  }
+
+  // Ask for the picture again and again; each answer waits at the host
+  // until something changed.
+  async function fastLoop(id) {
+    let ended = true;
+    while (fast.id === id) {
+      let packet = null;
+      try {
+        packet = logic.displayPacket(await invoke("display_poll", { id, known: fast.serial, waitMs: FAST_WAIT_MS }));
+      } catch {
+        packet = null;
+      }
+      if (fast.id !== id) {
+        ended = false;
+        break;
+      }
+      if (!packet || packet.kind === "closed") break;
+      if (packet.kind !== "piece") continue;
+      if (fast.canvas.width !== packet.width || fast.canvas.height !== packet.height) {
+        fast.canvas.width = packet.width;
+        fast.canvas.height = packet.height;
+      }
+      if (packet.w > 0 && packet.h > 0) fast.ctx.putImageData(new ImageData(packet.pixels, packet.w, packet.h), packet.x, packet.y);
+      fast.serial = packet.serial;
+    }
+    // It ended at the other side (a handback, the target stopped, the
+    // connection broke): the slow way goes on from the picture it had.
+    if (ended && fast.id === id) {
+      const view = currentStation();
+      const still = view && fast.env === view.list.name && userControls(view) && (screenTarget(fast.env) || {}).state === "running";
+      if (still) fast.failed = { env: fast.env, name: fast.name };
+      fastForget(true);
+    }
+  }
+
+  // Drop the open display from the page. `keep`: its last picture stays
+  // as the picture of the slow way until that reads a newer one.
+  function fastForget(keep) {
+    if (keep && fast.canvas && fast.serial !== null) {
+      try {
+        ui.screen = {
+          env: fast.env,
+          name: fast.name,
+          digest: null,
+          src: fast.canvas.toDataURL("image/png"),
+          width: fast.canvas.width,
+          height: fast.canvas.height,
+          takenAt: new Date().toISOString(),
+        };
+      } catch {
+        // The picture could not be kept; the slow way reads its own.
+      }
+    }
+    Object.assign(fast, { id: null, env: null, name: null, canvas: null, ctx: null, serial: null });
+    fast.held.clear();
+    fast.queue.length = 0;
+    render(true);
+  }
+
+  async function fastClose() {
+    const id = fast.id;
+    if (id === null) return;
+    fastForget(true);
+    try {
+      await invoke("display_close", { id });
+    } catch {
+      // Closed at the host or not, the page has let go of it.
+    }
+  }
+
+  function fastSend(touch) {
+    if (fast.id === null) return;
+    logic.fastQueue(fast.queue, touch);
+    fastFlush();
+  }
+
+  async function fastFlush() {
+    if (fast.sending) return;
+    fast.sending = true;
+    const id = fast.id;
+    try {
+      while (fast.queue.length > 0 && fast.id === id) {
+        const answer = await invoke("display_touch", { id, touches: fast.queue.splice(0, 64) });
+        // A display that closed is noticed by the loop that reads it.
+        if (!answer || answer.ok !== true) fast.queue.length = 0;
+      }
+    } catch {
+      fast.queue.length = 0;
+    } finally {
+      fast.sending = false;
+    }
+  }
+
+  // Every key that is down in the target goes up: the person looked away,
+  // or pressed a command key (after which this page is not told of
+  // releases).
+  function fastRelease() {
+    for (const code of fast.held) fastSend({ kind: "key", code, down: false });
+    fast.held.clear();
+  }
+
+  function fastKey(event, down) {
+    if (fast.id === null) return;
+    if (event.key === "Meta" || event.metaKey) {
+      fastRelease();
+      return;
+    }
+    const touches = logic.fastKeys(event, down);
+    if (touches.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    for (const touch of touches) {
+      if (touch.down) fast.held.add(touch.code);
+      else fast.held.delete(touch.code);
+      fastSend(touch);
+    }
+  }
+
+  function fastSpot(event) {
+    if (!fast.canvas) return null;
+    const rect = fast.canvas.getBoundingClientRect();
+    return logic.livePoint(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height, fast.canvas.width, fast.canvas.height);
+  }
+
+  function fastPoint(event, target, what) {
+    const box = $("screen-box");
+    if (what === "down") {
+      if (box) box.focus({ preventScroll: true });
+      // A drag that leaves the picture still ends at the picture.
+      if (box && box.setPointerCapture) {
+        try {
+          box.setPointerCapture(event.pointerId);
+        } catch {
+          // Not a pointer that can be held; the drag ends at the edge.
+        }
+      }
+    }
+    if (fast.id === null || !target.pointer) return;
+    const spot = fastSpot(event);
+    if (!spot) return;
+    if (what !== "move") event.preventDefault();
+    fastSend({ kind: "pointer", x: spot.x, y: spot.y, buttons: logic.fastButtons(event.buttons) });
+  }
+
+  function fastWheel(event, target) {
+    if (fast.id === null || !target.pointer || !ui.screenFocused) return;
+    const lines = logic.liveScroll(event.deltaY);
+    const spot = fastSpot(event);
+    if (!lines || !spot) return;
+    event.preventDefault();
+    // One wheel step waiting is enough: a wheel sends many events.
+    if (fast.queue.some((touch) => touch.kind === "wheel")) return;
+    fastSend({ kind: "wheel", x: spot.x, y: spot.y, lines });
   }
 
   // What crosses the boundary (design 0020 §5). Targets come from

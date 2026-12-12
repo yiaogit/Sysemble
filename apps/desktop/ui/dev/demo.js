@@ -341,6 +341,124 @@
     errors: [],
   };
 
+  // A pretend target screen (designs 0022 and 0023): a terminal that shows
+  // what was typed and where the pointer is, read the slow way as pictures
+  // and the fast way as pieces.
+  function pretendScreen() {
+    const WIDTH = 720;
+    const HEIGHT = 400;
+    const canvas = document.createElement("canvas");
+    canvas.width = WIDTH;
+    canvas.height = HEIGHT;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const state = { lines: ["Debian GNU/Linux 12 target tty1", "", "target login: "], pointer: null, shift: false, serial: 1, open: null, delivered: null, opened: 0, wake: null };
+    const LETTERS = { Space: " ", Minus: "-", Equal: "=", Comma: ",", Period: ".", Slash: "/", Semicolon: ";" };
+    function draw() {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.fillStyle = "#c8c8c8";
+      ctx.font = "16px monospace";
+      ctx.textBaseline = "top";
+      state.lines.slice(-24).forEach((line, row) => ctx.fillText(line, 4, 4 + row * 16));
+      if (state.pointer) {
+        ctx.fillStyle = state.pointer.buttons ? "#ff5252" : "#4fc3f7";
+        ctx.fillRect(state.pointer.x - 3, state.pointer.y - 3, 7, 7);
+      }
+    }
+    function changed() {
+      state.serial += 1;
+      draw();
+      if (state.wake) state.wake();
+    }
+    function type(text) {
+      for (const char of text) {
+        if (char === "\n") state.lines.push("$ ");
+        else if (char === "\b") state.lines[state.lines.length - 1] = state.lines[state.lines.length - 1].slice(0, -1);
+        else state.lines[state.lines.length - 1] += char;
+      }
+      changed();
+    }
+    function packet(kind, full, body) {
+      const bytes = new Uint8Array(20 + body.length);
+      const head = new DataView(bytes.buffer);
+      head.setUint8(0, kind);
+      head.setUint8(1, full ? 1 : 0);
+      head.setUint32(4, state.serial, true);
+      if (kind === 1) {
+        [WIDTH, HEIGHT, 0, 0, WIDTH, HEIGHT].forEach((value, index) => head.setUint16(8 + index * 2, value, true));
+      }
+      bytes.set(body, 20);
+      return bytes.buffer;
+    }
+    draw();
+    return {
+      state,
+      frame(known) {
+        const frame = { digest: `demo-${state.serial}`, width: WIDTH, height: HEIGHT, taken_at: new Date().toISOString() };
+        if (known === frame.digest) return { ok: true, data: { unchanged: true, frame }, error: null };
+        return { ok: true, data: { frame, png_base64: canvas.toDataURL("image/png").split(",")[1] }, error: null };
+      },
+      input(input) {
+        if (input.text) type(input.text);
+        for (const key of input.keys || []) type(key === "enter" ? "\n" : key === "backspace" ? "\b" : `<${key}>`);
+        for (const action of input.pointer || []) {
+          const at = /^(?:move|click):(\d+),(\d+)/.exec(action);
+          if (at) state.pointer = { x: Number(at[1]), y: Number(at[2]), buttons: action.startsWith("click") ? 1 : 0 };
+        }
+        if ((input.pointer || []).length) changed();
+        return { ok: true, data: { sent: 1, to: input.pointer ? "pointer" : "keyboard", screen: { width: WIDTH, height: HEIGHT } }, error: null };
+      },
+      open() {
+        state.opened += 1;
+        state.open = state.opened;
+        state.delivered = null;
+        return { ok: true, data: { id: state.open, width: WIDTH, height: HEIGHT }, error: null };
+      },
+      async poll(id, known, waitMs) {
+        const closed = () => packet(2, false, new TextEncoder().encode("the display closed"));
+        if (id !== state.open) return closed();
+        if (known !== null && known === state.delivered && known === state.serial) {
+          await new Promise((resolve) => {
+            state.wake = resolve;
+            setTimeout(resolve, waitMs);
+          });
+          state.wake = null;
+          if (id !== state.open) return closed();
+          if (known === state.serial) return packet(0, false, new Uint8Array(0));
+        }
+        state.delivered = state.serial;
+        return packet(1, true, ctx.getImageData(0, 0, WIDTH, HEIGHT).data);
+      },
+      touch(id, touches) {
+        if (id !== state.open) return { ok: false, data: null, error: { method: "target.display", code: "SYSEMBLE_INVALID_ARGUMENT", message: "the display is not open", retryable: false, next: null } };
+        for (const touch of touches) {
+          if (touch.kind === "key") {
+            if (touch.code.startsWith("Shift")) state.shift = touch.down;
+            else if (touch.down) {
+              const letter = /^Key([A-Z])$/.exec(touch.code);
+              const digit = /^Digit([0-9])$/.exec(touch.code);
+              if (letter) type(state.shift ? letter[1] : letter[1].toLowerCase());
+              else if (digit) type(digit[1]);
+              else if (touch.code === "Enter") type("\n");
+              else if (touch.code === "Backspace") type("\b");
+              else if (LETTERS[touch.code]) type(LETTERS[touch.code]);
+            }
+          } else if (touch.kind === "pointer") {
+            state.pointer = { x: touch.x, y: touch.y, buttons: touch.buttons };
+            changed();
+          } else if (touch.kind === "wheel") type(touch.lines > 0 ? "<wheel down>" : "<wheel up>");
+        }
+        return { ok: true, data: { sent: touches.length }, error: null };
+      },
+      close() {
+        const was = state.open !== null;
+        state.open = null;
+        if (state.wake) state.wake();
+        return { ok: true, data: { closed: was }, error: null };
+      },
+    };
+  }
+
   function connect(name) {
     // `?demo=rules`: the approval rules were changed outside the app.
     if (name === "rules") {
@@ -351,7 +469,21 @@
     const forest = trees(name);
     let reads = 0;
     const find = (env) => snap.stations.find((view) => view.list.name === env);
+    const screen = pretendScreen();
     return async (command, args) => {
+      // The target's screen: the slow way (design 0022) and the fast one
+      // (design 0023). `?demo=…&fast=off`: the fast path does not open.
+      if (command === "target_frame") return screen.frame(args.known);
+      if (command === "target_input") return screen.input(args.input || {});
+      if (command === "display_open") {
+        if (new URLSearchParams(location.search).get("fast") === "off") {
+          return { ok: false, data: null, error: { method: "target.display", code: "SYSEMBLE_GUEST_UNREACHABLE", message: "the display did not answer", retryable: true, next: null } };
+        }
+        return screen.open();
+      }
+      if (command === "display_poll") return screen.poll(args.id, args.known, args.waitMs);
+      if (command === "display_touch") return screen.touch(args.id, args.touches);
+      if (command === "display_close") return screen.close();
       if (command === "runtime_snapshot") {
         reads += 1;
         // `?demo=flaky`: every read after the first fails, to review the stale note.
@@ -368,6 +500,7 @@
           view.list.owner = "user";
           snap.history.push(record(0, "user", "env.takeover", args.env));
         } else if (args.action === "handback") {
+          screen.close();
           view.list.owner = "agent";
           snap.history.push(record(0, "user", "env.handback", args.env));
         } else if (args.action === "down") {
@@ -392,7 +525,7 @@
         return { outcome: "done", answer: { review: args.review, state: args.confirm ? "confirmed" : "rejected" } };
       }
       if (command === "read_method" && args.method === "target.list") {
-        return { ok: true, data: { targets: [{ name: "main", state: "running", memory_mb: 1024, networks: [], made_by: "agent" }] }, error: null };
+        return { ok: true, data: { targets: [{ name: "main", state: "running", memory_mb: 1024, networks: [], made_by: "agent", display: true, pointer: true }] }, error: null };
       }
       if (command === "read_method" && args.method === "job.logs") {
         const lines = Array.from({ length: 30 }, (_, n) => `[${String(n).padStart(2, "0")}] compiling unit ${n} of 30`);

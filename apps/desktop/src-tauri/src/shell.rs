@@ -166,6 +166,10 @@ pub fn run(host: DesktopApp) {
             station_action,
             target_frame,
             target_input,
+            display_open,
+            display_poll,
+            display_touch,
+            display_close,
             job_cancel,
             pending_snapshot,
             approval_decide,
@@ -941,6 +945,56 @@ async fn target_frame(
     })
     .await
     .map_err(|error| format!("target frame task failed: {error}"))
+}
+
+#[tauri::command]
+async fn display_open(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    name: Option<String>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.display_open(&env, name.as_deref()))
+        .await
+        .map_err(|error| format!("display open task failed: {error}"))
+}
+
+/// The answer is bytes, not text: the pixels go to the page as they are.
+#[tauri::command]
+async fn display_poll(
+    state: tauri::State<'_, Arc<ShellState>>,
+    id: u64,
+    known: Option<u32>,
+    wait_ms: u64,
+) -> Result<tauri::ipc::Response, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.display_poll(id, known, wait_ms))
+        .await
+        .map(tauri::ipc::Response::new)
+        .map_err(|error| format!("display poll task failed: {error}"))
+}
+
+#[tauri::command]
+async fn display_touch(
+    state: tauri::State<'_, Arc<ShellState>>,
+    id: u64,
+    touches: serde_json::Value,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.display_touch(id, touches))
+        .await
+        .map_err(|error| format!("display touch task failed: {error}"))
+}
+
+#[tauri::command]
+async fn display_close(
+    state: tauri::State<'_, Arc<ShellState>>,
+    id: Option<u64>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.display_close(id))
+        .await
+        .map_err(|error| format!("display close task failed: {error}"))
 }
 
 #[tauri::command]

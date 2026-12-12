@@ -31,6 +31,9 @@ libc = "0.2"
 # P1-e5c first-run installer: streaming sha256 verification and zstd decoding.
 sha2 = "0.10"
 zstd = "0.13"
+# The packed pictures of a target's display (design 0023 §4); the same
+# version the window stack already builds, so nothing new is fetched.
+flate2 = "1"
 
 # The tray icon is a macOS product feature. Keeping the feature off on other
 # hosts keeps the Ubuntu desktop-check CI job from needing libappindicator; the

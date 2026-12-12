@@ -8,6 +8,7 @@ pub mod activation;
 pub mod components;
 pub mod dashboard;
 pub mod decisions;
+pub mod display;
 pub mod evidence;
 #[cfg(target_os = "macos")]
 pub mod keychain_mac;
@@ -19,6 +20,7 @@ pub mod options;
 pub mod owner_mac;
 pub mod provision;
 pub mod quit;
+pub mod rfb;
 pub mod setup;
 pub mod terminal;
 
@@ -154,6 +156,10 @@ pub struct DesktopApp {
     /// start the system's terminal program; tests and automated runs get
     /// the script written and nothing started.
     for_a_person: bool,
+    /// The one open fast path to a target's screen (design 0023 §4), and
+    /// the number the page knows it by.
+    display: Mutex<Option<(u64, Arc<self::display::Display>)>>,
+    display_count: std::sync::atomic::AtomicU64,
 }
 
 impl DesktopApp {
@@ -230,6 +236,8 @@ impl DesktopApp {
             shutdown_done: AtomicBool::new(false),
             owner: owner_check(options.system_owner_check),
             for_a_person: options.system_owner_check,
+            display: Mutex::new(None),
+            display_count: std::sync::atomic::AtomicU64::new(0),
         };
         if let Some(supervisor) = app.runtime.runtime().supervisor() {
             setup.start_image_install(supervisor, options.provision.clone());
@@ -558,6 +566,132 @@ impl DesktopApp {
         }
     }
 
+    /// Open the fast path to a target's screen (design 0023 §4): ask the
+    /// runtime for the way in, connect, say the token. One at a time: an
+    /// earlier one ends here. The token goes nowhere but into that
+    /// connection.
+    pub fn display_open(&self, env: &str, name: Option<&str>) -> ActionResult {
+        const METHOD: &str = "target.display";
+        self.display_close(None);
+        let mut params = json!({ "env": env });
+        if let Some(name) = name {
+            params["name"] = json!(name);
+        }
+        let started = Instant::now();
+        let opened = match self.call(METHOD, params) {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.trace(&format!("{METHOD} -> {}", error.code.as_str()));
+                return ActionResult::err(UiError::from_api(METHOD, error));
+            }
+        };
+        let failed = |message: String| {
+            ActionResult::err(UiError {
+                method: METHOD.to_string(),
+                code: sysemble_api::ErrorCode::SysembleGuestUnreachable
+                    .as_str()
+                    .to_string(),
+                message,
+                retryable: true,
+                next: Some("the picture goes on the slow way; open it again to retry".to_string()),
+            })
+        };
+        let (Some(socket), Some(token)) = (opened["socket"].as_str(), opened["token"].as_str())
+        else {
+            return failed("the runtime named no way to the display".to_string());
+        };
+        let display = match self::display::Display::connect(Path::new(socket), token) {
+            Ok(display) => Arc::new(display),
+            Err(error) => {
+                self.trace(&format!("{METHOD} -> no connection: {error}"));
+                return failed(format!("the display did not answer: {error}"));
+            }
+        };
+        let id = self
+            .display_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let (width, height) = display.size();
+        *self
+            .display
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((id, display));
+        self.trace(&format!(
+            "{METHOD} -> ok, {width}x{height} ({} ms)",
+            started.elapsed().as_millis()
+        ));
+        ActionResult::ok(json!({ "id": id, "width": width, "height": height }))
+    }
+
+    fn display_of(&self, id: u64) -> Option<Arc<self::display::Display>> {
+        self.display
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .filter(|(open, _)| *open == id)
+            .map(|(_, display)| Arc::clone(display))
+    }
+
+    /// What changed on the open display since the page's `known` serial,
+    /// as the bytes [`self::display::Packet::bytes`] describes. Not traced:
+    /// the page asks all the time.
+    pub fn display_poll(&self, id: u64, known: Option<u32>, wait_ms: u64) -> Vec<u8> {
+        match self.display_of(id) {
+            Some(display) => display.poll(known, Duration::from_millis(wait_ms)),
+            None => self::display::Packet::Closed {
+                reason: "not open".to_string(),
+            },
+        }
+        .bytes()
+    }
+
+    /// Keys and pointer from the person at the open display. Not traced.
+    pub fn display_touch(&self, id: u64, touches: Value) -> ActionResult {
+        const METHOD: &str = "target.display";
+        let refused = |message: String| {
+            ActionResult::err(UiError {
+                method: METHOD.to_string(),
+                code: sysemble_api::ErrorCode::SysembleInvalidArgument
+                    .as_str()
+                    .to_string(),
+                message,
+                retryable: false,
+                next: None,
+            })
+        };
+        let touches: Vec<self::display::Touch> = match serde_json::from_value(touches) {
+            Ok(touches) => touches,
+            Err(error) => return refused(format!("not something done at a display: {error}")),
+        };
+        let Some(display) = self.display_of(id) else {
+            return refused("the display is not open".to_string());
+        };
+        match display.touch(&touches) {
+            Ok(sent) => ActionResult::ok(json!({ "sent": sent })),
+            Err(reason) => refused(reason),
+        }
+    }
+
+    /// Close the open display: the one numbered `id`, or whichever is open.
+    pub fn display_close(&self, id: Option<u64>) -> ActionResult {
+        let closing = {
+            let mut open = self
+                .display
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match (&*open, id) {
+                (Some((open_id, _)), Some(id)) if *open_id != id => None,
+                _ => open.take(),
+            }
+        };
+        let closed = closing.is_some();
+        if let Some((_, display)) = closing {
+            display.close();
+            self.trace("target.display closed");
+        }
+        ActionResult::ok(json!({ "closed": closed }))
+    }
+
     /// Keys, text or pointer actions from the person at the live view
     /// (design 0022 §4). Only while the user controls the workspace: when
     /// the agent does, the picture is for looking only and nothing is sent.
@@ -852,6 +986,7 @@ impl DesktopApp {
             return;
         }
         self.trace("runtime shutdown begin");
+        self.display_close(None);
         self.runtime.shutdown();
         self.trace("runtime shutdown end");
     }

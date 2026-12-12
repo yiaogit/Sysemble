@@ -873,3 +873,63 @@ test("the target's screen: which target, what a key press sends, where a click l
   assert.equal(logic.liveScroll(-120), -3);
   assert.equal(logic.liveScroll(9999), 5);
 });
+
+test("the fast path: what the host's answer holds, which keys go, how the pointer waits", () => {
+  const logic = require("../ui/logic.js");
+  const packet = (head, body) => {
+    const bytes = new Uint8Array(20 + body.length);
+    bytes.set(head);
+    bytes.set(body, 20);
+    return bytes.buffer;
+  };
+  // Nothing new: only the serial.
+  assert.deepEqual(logic.displayPacket(packet([0, 0, 0, 0, 4, 3, 2, 1], [])), { kind: "same", serial: 0x01020304 });
+  // A piece: one pixel at (1,2) of an 800x600 screen.
+  const piece = logic.displayPacket(packet([1, 0, 0, 0, 7, 0, 0, 0, 32, 3, 88, 2, 1, 0, 2, 0, 1, 0, 1, 0], [9, 8, 7, 255]));
+  assert.equal(piece.kind, "piece");
+  assert.deepEqual(
+    [piece.serial, piece.full, piece.width, piece.height, piece.x, piece.y, piece.w, piece.h],
+    [7, false, 800, 600, 1, 2, 1, 1],
+  );
+  assert.deepEqual(Array.from(piece.pixels), [9, 8, 7, 255]);
+  assert.equal(logic.displayPacket(packet([1, 1, 0, 0, 7, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0], [1, 2, 3, 255, 4, 5, 6, 255])).full, true);
+  // The end, with its reason.
+  assert.deepEqual(logic.displayPacket(packet([2], [103, 111, 110, 101])), { kind: "closed", reason: "gone" });
+  // What is no answer is none: too short, an unknown kind, pixels that
+  // are not as many as the head says, a piece outside its screen.
+  assert.equal(logic.displayPacket(new ArrayBuffer(8)), null);
+  assert.equal(logic.displayPacket("text"), null);
+  assert.equal(logic.displayPacket(packet([5], [])), null);
+  assert.equal(logic.displayPacket(packet([1, 0, 0, 0, 7, 0, 0, 0, 32, 3, 88, 2, 1, 0, 2, 0, 1, 0, 1, 0], [9, 8, 7])), null);
+  assert.equal(logic.displayPacket(packet([1, 0, 0, 0, 7, 0, 0, 0, 2, 0, 2, 0, 2, 0, 0, 0, 1, 0, 1, 0], [9, 8, 7, 255])), null);
+
+  // Keys go by where they are on the keyboard; the command keys stay here.
+  assert.deepEqual(logic.fastKeys({ code: "KeyA", key: "a" }, true), [{ kind: "key", code: "KeyA", down: true }]);
+  assert.deepEqual(logic.fastKeys({ code: "ShiftLeft", key: "Shift", shiftKey: true }, false), [{ kind: "key", code: "ShiftLeft", down: false }]);
+  for (const here of [{ code: "MetaLeft" }, { code: "MetaRight" }, { code: "KeyQ", metaKey: true }, { code: "" }, {}]) {
+    assert.deepEqual(logic.fastKeys(here, true), []);
+  }
+  // The lock key is a whole press whichever way this computer reports it.
+  const lock = [
+    { kind: "key", code: "CapsLock", down: true },
+    { kind: "key", code: "CapsLock", down: false },
+  ];
+  assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, true), lock);
+  assert.deepEqual(logic.fastKeys({ code: "CapsLock" }, false), lock);
+
+  // The page counts the right button second, the host the middle one.
+  assert.deepEqual([0, 1, 2, 4, 7].map(logic.fastButtons), [0, 1, 4, 2, 7]);
+
+  // Moves replace the move before them; a press or a release never does,
+  // and nothing replaces a key.
+  const move = (x, buttons) => ({ kind: "pointer", x, y: 0, buttons });
+  const queue = [];
+  logic.fastQueue(queue, move(1, 0));
+  logic.fastQueue(queue, move(2, 0));
+  logic.fastQueue(queue, move(2, 1));
+  logic.fastQueue(queue, move(3, 1));
+  logic.fastQueue(queue, { kind: "key", code: "KeyA", down: true });
+  logic.fastQueue(queue, move(4, 1));
+  logic.fastQueue(queue, move(4, 0));
+  assert.deepEqual(queue, [move(2, 0), move(3, 1), { kind: "key", code: "KeyA", down: true }, move(4, 1), move(4, 0)]);
+});

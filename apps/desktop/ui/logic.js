@@ -717,12 +717,82 @@
     return deltaY > 0 ? lines : -lines;
   }
 
+  // The fast path to a target's screen (design 0023 §4).
+
+  // What the host answered when asked for the picture: 20 bytes of head
+  // (little-endian), then the pixels of a piece or the reason of the end.
+  // `null`: not an answer.
+  function displayPacket(buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 20) return null;
+    const head = new DataView(buffer, 0, 20);
+    const serial = head.getUint32(4, true);
+    const kind = head.getUint8(0);
+    if (kind === 0) return { kind: "same", serial };
+    if (kind === 2) return { kind: "closed", reason: new TextDecoder().decode(new Uint8Array(buffer, 20)) };
+    if (kind !== 1) return null;
+    const piece = {
+      kind: "piece",
+      serial,
+      full: head.getUint8(1) === 1,
+      width: head.getUint16(8, true),
+      height: head.getUint16(10, true),
+      x: head.getUint16(12, true),
+      y: head.getUint16(14, true),
+      w: head.getUint16(16, true),
+      h: head.getUint16(18, true),
+    };
+    if (buffer.byteLength !== 20 + piece.w * piece.h * 4) return null;
+    if (piece.x + piece.w > piece.width || piece.y + piece.h > piece.height) return null;
+    piece.pixels = new Uint8ClampedArray(buffer, 20, piece.w * piece.h * 4);
+    return piece;
+  }
+
+  // A key going down or up, for the fast path: the physical key goes to
+  // the target as it is. Nothing is sent while a command key is held, nor
+  // the command keys themselves: those are this computer's. The answer is
+  // what to send, in order (nothing: an empty list).
+  function fastKeys(event, down) {
+    const code = String(event.code || "");
+    if (!code || code.startsWith("Meta") || code.startsWith("OS") || event.metaKey) return [];
+    // This computer reports the lock key as going down when the lock goes
+    // on and up when it goes off; the target wants a whole press each time.
+    if (code === "CapsLock") {
+      return [
+        { kind: "key", code, down: true },
+        { kind: "key", code, down: false },
+      ];
+    }
+    return [{ kind: "key", code, down: Boolean(down) }];
+  }
+
+  // The buttons a page says are held (1 left, 2 right, 4 middle), as the
+  // host counts them (1 left, 2 middle, 4 right).
+  function fastButtons(buttons) {
+    const held = Number(buttons) || 0;
+    return (held & 1) | (held & 2 ? 4 : 0) | (held & 4 ? 2 : 0);
+  }
+
+  // Add something the person did to the line that waits to be sent. A
+  // pointer that only moved replaces the move before it: where it is now is
+  // what matters.
+  function fastQueue(queue, touch) {
+    const last = queue[queue.length - 1];
+    if (touch.kind === "pointer" && last && last.kind === "pointer" && last.buttons === touch.buttons) {
+      queue[queue.length - 1] = touch;
+    } else queue.push(touch);
+    return queue;
+  }
+
   const api = {
     liveTarget,
     liveKey,
     liveBatches,
     livePoint,
     liveScroll,
+    displayPacket,
+    fastKeys,
+    fastButtons,
+    fastQueue,
     credentialAsked,
     credentialDraft,
     credentialsOn,

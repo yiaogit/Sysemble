@@ -1774,7 +1774,7 @@ dialog.zoom .row {
   user-select: none;
   -webkit-user-drag: none;
 }
-.screen-img:not([src]) {
+img.screen-img:not([src]) {
   display: none;
 }
 .screen-empty {
@@ -1795,4 +1795,11 @@ dialog.zoom .row {
 }
 .screen-mode.mine {
   color: var(--accent);
+}
+.screen-fast {
+  margin-top: 6px;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  font-size: 12px;
 }

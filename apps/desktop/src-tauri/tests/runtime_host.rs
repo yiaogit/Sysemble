@@ -490,3 +490,59 @@ fn the_screen_of_a_target_takes_input_only_while_the_user_controls_the_workspace
 
     host.shutdown();
 }
+
+#[test]
+fn the_fast_path_to_a_screen_opens_only_while_the_user_controls_the_workspace() {
+    let fixture = support::Fixture::new("display");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    support::up(&host, "dev", &fixture.repo);
+
+    // The agent controls it: the runtime opens nothing.
+    let refused = host.display_open("dev", None);
+    let error = refused.error.expect("refused");
+    assert_eq!(error.code, "SYSEMBLE_INVALID_ARGUMENT");
+    assert!(
+        error.message.contains("agent's control"),
+        "{}",
+        error.message
+    );
+
+    assert!(host.station_action("dev", "takeover").ok);
+    // Now the runtime looks for the target; this workspace has none.
+    let none = host.display_open("dev", None);
+    assert_eq!(none.error.expect("no target").code, "SYSEMBLE_NOT_FOUND");
+
+    // With nothing open there is nothing to ask, touch or close.
+    let packet = host.display_poll(1, None, 0);
+    assert_eq!(packet[0], 2);
+    assert_eq!(&packet[20..], b"not open");
+    let touched = host.display_touch(1, json!([{"kind": "key", "code": "KeyA", "down": true}]));
+    assert!(touched.error.expect("refused").message.contains("not open"));
+    let wrong = host.display_touch(1, json!([{"kind": "text", "text": "ls"}]));
+    assert!(wrong
+        .error
+        .expect("refused")
+        .message
+        .contains("not something done at a display"));
+    let closed = host.display_close(None);
+    assert_eq!(closed.data.expect("data")["closed"], false);
+
+    // No way in was left behind in the run directory.
+    let stem = sysemble_runtime::home::HomeLayout::new(host.home()).display_socket_stem();
+    let start = stem
+        .file_name()
+        .expect("a stem")
+        .to_string_lossy()
+        .into_owned();
+    let left: Vec<String> = std::fs::read_dir(stem.parent().expect("its directory"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(&start))
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
+
+    host.shutdown();
+}
