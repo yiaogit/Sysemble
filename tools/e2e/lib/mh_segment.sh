@@ -276,6 +276,7 @@ mh_targets_prepare() {
   python3 "$tool" fill "$fixtures/seed/user-data.in" "$MH_REPO/m2/user-data" PASSWORD="$MH_DIR/password" ISSUE="$MH_REPO/m2/issue" || { MH_TARGETS_WHY="could not fill user-data"; return 1; }
   cp "$fixtures/seed/meta-data" "$MH_REPO/m2/meta-data" || return 1
   python3 "$tool" fill "$fixtures/targets/text.yaml.in" "$MH_REPO/m2/t-text.yaml" PASSWORD="$MH_DIR/password" || { MH_TARGETS_WHY="could not fill the text target"; return 1; }
+  python3 "$tool" fill "$fixtures/targets/graphic.yaml.in" "$MH_REPO/m2/t-graphic.yaml" PASSWORD="$MH_DIR/password" || { MH_TARGETS_WHY="could not fill the graphic target"; return 1; }
   awk '1; /^apiVersion:/{print "pointer: true"}' "$MH_REPO/m2/t-text.yaml" >"$MH_REPO/m2/t-pointer.yaml"
   [ -f "$MH_REPO/m2/t-pointer.yaml" ] || { MH_TARGETS_WHY="could not write the pointer target definition"; return 1; }
   run_cli_timeout 120 env exec "$MH_ENV" --json -- sudo sh -c \
@@ -392,6 +393,8 @@ PY
 r410() {
   mh_h2a_ready R410 || return 0
   MH_PROBLEMS=""
+  run_cli_timeout 30 env exec "$MH_ENV" --json -- ss -ltn
+  jqr '.data.stdout // empty' "$OUT" >"$MH_DIR/out/ports-before.txt" 2>/dev/null || true
   if ! mh_target_up t m2/t-text.yaml; then
     fail "R410 target t did not start: $(mh_show "$OUT" 400)"; return 0
   fi
@@ -527,6 +530,369 @@ r415() {
   mh_done "R415 out-of-range: invalid argument names $w and ${w}x${h}; no guest event was sent"
 }
 
+# ------------------------------------------------------------- H2b helpers
+
+MH_DISPLAY_SOCKET=""
+MH_DISPLAY_TOKEN=""
+MH_DISPLAY_EXPIRES=""
+MH_R425_TOKEN=""
+MH_PROBE="$ROOT/apps/desktop/src-tauri/target/debug/examples/display_probe"
+MH_TARGET_STATE_T="/var/tmp/sysemble-target-t"
+MH_TARGET_STATE_G="/var/tmp/sysemble-target-g"
+
+mh_display_sockets() { find "$SYSEMBLE_HOME/run" -maxdepth 1 -name 'display-*.sock' -print 2>/dev/null; }
+mh_display_open() { # target-name
+  local resp
+  resp=$(mh_user target.display "{\"env\":\"$MH_ENV\",\"name\":\"$1\"}")
+  MH_DISPLAY_RESP=$resp
+  [ -n "$resp" ] || return 1
+  MH_DISPLAY_SOCKET=$(printf '%s' "$resp" | jq -r '.result.socket // empty' 2>/dev/null)
+  MH_DISPLAY_TOKEN=$(printf '%s' "$resp" | jq -r '.result.token // empty' 2>/dev/null)
+  MH_DISPLAY_EXPIRES=$(printf '%s' "$resp" | jq -r '.result.expires_s // empty' 2>/dev/null)
+  [ -n "$MH_DISPLAY_SOCKET" ] && [ -n "$MH_DISPLAY_TOKEN" ]
+}
+mh_display_probe() { # outfile args...
+  local out=$1; shift
+  printf '%s\n' "$MH_DISPLAY_TOKEN" | "$MH_PROBE" "$MH_DISPLAY_SOCKET" "$@" >"$out" 2>"$out.err"
+}
+mh_connect_no_token() { # socket
+  python3 - "$1" <<'PY'
+import socket,sys,time
+try:
+    s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3); s.connect(sys.argv[1])
+    start=time.time(); data=b''
+    while time.time()-start < 3:
+        try: x=s.recv(4096)
+        except socket.timeout: break
+        if not x: break
+        data+=x
+    print('bytes=%d elapsed=%.3f closed=%s' % (len(data), time.time()-start, not data))
+except Exception as e:
+    print('error=%s' % e)
+PY
+}
+mh_connect_data() { # socket data
+  python3 - "$1" "$2" <<'PY'
+import socket,sys,time
+try:
+    s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3); s.connect(sys.argv[1])
+    s.sendall(sys.argv[2].encode('latin1')); start=time.time(); data=b''
+    while time.time()-start < 3:
+        try: x=s.recv(4096)
+        except socket.timeout: break
+        if not x: break
+        data+=x
+    print('bytes=%d elapsed=%.3f closed=%s' % (len(data), time.time()-start, not data))
+except Exception as e:
+    print('error=%s' % e)
+PY
+}
+mh_ports() { # file
+  run_cli_timeout 30 env exec "$MH_ENV" --json -- ss -ltn
+  jqr '.data.stdout // empty' "$OUT" >"$1" 2>/dev/null || true
+}
+mh_ports_new_59() { # before after
+  comm -13 <(sort "$1") <(sort "$2") | grep -E ':(59[0-9][0-9])[[:space:]]' || true
+}
+mh_target_state_show() { # dir
+  run_cli_timeout 30 env exec "$MH_ENV" --json -- sh -c \
+    "test -S '$1/display.sock' && test -f '$1/display-socket' && echo ok || echo missing"
+  jqr '.data.stdout // empty' "$OUT"
+}
+mh_target_vnc_line() {
+  run_cli_timeout 30 env exec "$MH_ENV" --json -- sh -c \
+    "ps -ef | grep '[q]emu-system' | grep -- '-vnc unix:$MH_TARGET_STATE_T/display.sock' | head -1"
+  jqr '.data.stdout // empty' "$OUT"
+}
+mh_lsof_listen() {
+  lsof -nP -iTCP -sTCP:LISTEN 2>&1
+}
+
+# ------------------------------------------------------------- H2b checks
+
+r420() {
+  mh_h2a_ready R420 || return 0
+  MH_PROBLEMS=""
+  if ! mh_target_up t m2/t-text.yaml; then fail "R420 text target did not restart: $(mh_show "$OUT" 400)"; return 0; fi
+  local launch; launch=$(mh_launch_all)
+  printf '%s' "$launch" | grep -q '"version":2' || printf '%s' "$launch" | grep -q '"version":3' || mh_add "launch.json version is neither 2 nor 3"
+  printf '%s' "$launch" | grep -q '"display_socket"' && mh_add "launch.json gained a display_socket field"
+  local state; state=$(mh_target_state_show "$MH_TARGET_STATE_T")
+  [ "$state" = ok ] || mh_add "target state has no display.sock/marker: $state"
+  local line; line=$(mh_target_vnc_line)
+  [ -n "$line" ] || mh_add "emulator command line has no -vnc unix:$MH_TARGET_STATE_T/display.sock"
+  mh_ports "$MH_DIR/out/ports-after.txt"
+  local new; new=$(mh_ports_new_59 "$MH_DIR/out/ports-before.txt" "$MH_DIR/out/ports-after.txt")
+  [ -z "$new" ] || mh_add "new listening TCP port(s) in 59xx: $new"
+  mh_done "R420 display.sock marker/socket and -vnc present; launch unchanged; no new 59xx listener"
+}
+
+r421() {
+  mh_h2a_ready R421 || return 0
+  MH_PROBLEMS=""
+  local resp agent_code agent_msg user_code user_next
+  resp=$(socket_call target.display "{\"env\":\"$MH_ENV\",\"name\":\"t\"}" "$MH_SESSION" agent)
+  agent_code=$(printf '%s' "$resp" | jq -r '.error.code // empty' 2>/dev/null)
+  agent_msg=$(printf '%s' "$resp" | jq -r '.error.message // empty' 2>/dev/null)
+  [ "$agent_code" = SYSEMBLE_USER_IN_CONTROL ] || mh_add "agent code=$agent_code, expected SYSEMBLE_USER_IN_CONTROL: $(printf '%s' "$resp" | head -c 300)"
+  printf '%s' "$agent_msg" | grep -qF 'only be called by the user' || mh_add "agent message=[$agent_msg], expected only be called by the user"
+  resp=$(mh_user target.display "{\"env\":\"$MH_ENV\",\"name\":\"t\"}")
+  user_code=$(printf '%s' "$resp" | jq -r '.error.code // empty' 2>/dev/null)
+  user_next=$(printf '%s' "$resp" | jq -r '.error.next // empty' 2>/dev/null)
+  [ "$user_code" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "user code=$user_code, expected SYSEMBLE_INVALID_ARGUMENT"
+  printf '%s' "$user_next" | grep -qi take || mh_add "user next=[$user_next], expected take"
+  [ -z "$(mh_display_sockets)" ] || mh_add "run/ has display sockets after refused opens: $(mh_display_sockets | tr '\n' ' ')"
+  mh_done "R421 agent=$agent_code (only be called by the user) user=$user_code (take); no display socket left"
+}
+
+r422() {
+  mh_h2a_ready R422 || return 0
+  MH_PROBLEMS=""
+  mh_user env.takeover "{\"env\":\"$MH_ENV\"}" >/dev/null
+  mh_display_open t || { fail "R422 target.display did not open: $(printf '%s' "${MH_DISPLAY_RESP:-}" | head -c 300)"; return 0; }
+  [ "$MH_DISPLAY_EXPIRES" = 10 ] || mh_add "expires_s=$MH_DISPLAY_EXPIRES, expected 10"
+  printf '%s' "$MH_DISPLAY_TOKEN" | grep -Eq '^[0-9a-f]{64}$' || mh_add "token is not 64 hex characters"
+  case "$MH_DISPLAY_SOCKET" in "$SYSEMBLE_HOME/run/"*) ;; *) mh_add "socket=$MH_DISPLAY_SOCKET is not under $SYSEMBLE_HOME/run" ;; esac
+  [ "$(stat -f '%Lp' "$MH_DISPLAY_SOCKET" 2>/dev/null)" = 600 ] || mh_add "socket mode is not 600"
+  local res; res=$(mh_connect_no_token "$MH_DISPLAY_SOCKET")
+  printf '%s' "$res" | grep -q 'bytes=0' || mh_add "no-token connection read bytes/err: $res"
+  printf '%s' "$res" | grep -q 'closed=True' || mh_add "no-token connection did not close within 3s: $res"
+  [ ! -e "$MH_DISPLAY_SOCKET" ] || mh_add "socket still exists after no-token connection"
+  if python3 - "$MH_DISPLAY_SOCKET" <<'PY' 2>/dev/null
+import socket,sys
+s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(1); s.connect(sys.argv[1])
+PY
+  then mh_add "correct-token connection still works after the opening was cancelled"; fi
+  mh_done "R422 expires=10, token=64 hex, socket=600; no-token connection closed within 3s with 0 bytes and the opening was cancelled"
+}
+
+r423() {
+  mh_h2a_ready R423 || return 0
+  MH_PROBLEMS=""
+  mh_display_open t || { fail "R423 first target.display did not open"; return 0; }
+  local sock; sock=$MH_DISPLAY_SOCKET
+  local res; res=$(mh_connect_data "$sock" "$(printf '0%.0s' $(seq 1 64))")
+  printf '%s' "$res" | grep -q 'bytes=0' || mh_add "wrong-token response: $res"
+  printf '%s' "$res" | grep -q 'closed=True' || mh_add "wrong-token connection did not close: $res"
+  [ ! -e "$sock" ] || mh_add "socket survives a wrong token"
+  mh_display_open t || { fail "R423 second target.display did not open"; return 0; }
+  sock=$MH_DISPLAY_SOCKET
+  res=$(mh_connect_data "$sock" "$(printf 'A%.0s' $(seq 1 200))")
+  printf '%s' "$res" | grep -q 'bytes=0' || mh_add "no-newline response: $res"
+  printf '%s' "$res" | grep -q 'closed=True' || mh_add "no-newline connection did not close: $res"
+  [ ! -e "$sock" ] || mh_add "socket survives a 200-byte no-newline opening"
+  mh_done "R423 64 zeros and 200 bytes without newline are closed silently and the socket is gone"
+}
+
+r424() {
+  mh_h2a_ready R424 || return 0
+  MH_PROBLEMS=""
+  mh_display_open t || { fail "R424 target.display did not open"; return 0; }
+  sleep 11
+  [ ! -e "$MH_DISPLAY_SOCKET" ] || mh_add "socket still exists after 11 s without a connection"
+  mh_done "R424 an unused opening disappears after 11 s"
+}
+
+r425() {
+  mh_h2a_ready R425 || return 0
+  MH_PROBLEMS=""
+  mkdir -p "$ROOT/target/reports/h2b-e2e-2"
+  mh_display_open t || { fail "R425 target.display did not open: $(printf '%s' "${MH_DISPLAY_RESP:-}" | head -c 300)"; return 0; }
+  local before_lsof after_lsof lsof_note=""
+  before_lsof=$(mh_lsof_listen 2>&1) || lsof_note="$before_lsof"
+  local psock=$MH_DISPLAY_SOCKET ptoken=$MH_DISPLAY_TOKEN pfile="$MH_DIR/out/r425-probe.json"
+  ( printf '%s
+' "$ptoken" | "$MH_PROBE" "$psock" --keys 20 --key KeyA --dump "$MH_DIR/out/r425.ppm" >"$pfile" 2>"$pfile.err" ) &
+  local ppid=$!
+  local accepted=0
+  for _ in $(seq 1 50); do
+    [ ! -e "$psock" ] && { accepted=1; break; }
+    kill -0 "$ppid" 2>/dev/null || break
+    sleep 0.1
+  done
+  [ "$accepted" -eq 1 ] || mh_add "R425 the socket did not disappear when the probe connected"
+  local second=""
+  if [ "$accepted" -eq 1 ]; then
+    second=$(mh_connect_no_token "$psock")
+    printf '%s' "$second" | grep -q 'error=' || mh_add "R425 a second connection while the probe ran was not refused: $second"
+    printf '%s' "$second" >"$MH_DIR/out/r425-second.txt"
+  fi
+  wait "$ppid"; local rc=$?
+  [ "$rc" -eq 0 ] || { fail "R425 display_probe failed rc=$rc: $(mh_show "$pfile.err" 400)"; return 0; }
+  cp "$pfile" "$ROOT/target/reports/h2b-e2e-2/r425-probe.json" 2>/dev/null || true
+  after_lsof=$(mh_lsof_listen 2>&1) || lsof_note="$after_lsof"
+  local probe; probe=$(cat "$pfile")
+  local w h connect first answered median p95
+  w=$(printf '%s' "$probe" | jq -r '.width'); h=$(printf '%s' "$probe" | jq -r '.height')
+  connect=$(printf '%s' "$probe" | jq -r '.connect_ms'); first=$(printf '%s' "$probe" | jq -r '.first_picture_ms')
+  answered=$(printf '%s' "$probe" | jq -r '.key.answered // 0'); median=$(printf '%s' "$probe" | jq -r '.key.median_ms // "null"'); p95=$(printf '%s' "$probe" | jq -r '.key.p95_ms // "null"')
+  run_cli_timeout 30 target frame "$MH_ENV" --name t --out "$MH_DIR/out/r425-frame.png" --json
+  local fw fh; fw=$(jqr '.data.frame.width // empty' "$OUT"); fh=$(jqr '.data.frame.height // empty' "$OUT")
+  [ "$fw" = "$w" ] && [ "$fh" = "$h" ] || mh_add "probe ${w}x${h}, frame ${fw}x${fh}"
+  [ "$answered" -ge 18 ] || mh_add "answered=$answered, expected at least 18"
+  [ ! -e "$MH_DISPLAY_SOCKET" ] || mh_add "display socket still exists while/after the probe"
+  # keep the token in a variable for R428; do not write it anywhere
+  MH_R425_TOKEN=$MH_DISPLAY_TOKEN
+  if [ -z "$lsof_note" ]; then
+    printf '%s' "$before_lsof" >"$MH_DIR/out/r425-lsof-before.txt"
+    printf '%s' "$after_lsof" >"$MH_DIR/out/r425-lsof-after.txt"
+    [ "$before_lsof" = "$after_lsof" ] || mh_add "host TCP listen list changed while the fast path was open"
+  else
+    printf '%s' "$lsof_note" >"$MH_DIR/out/r425-lsof-unavailable.txt"
+  fi
+  # A second opening presses Backspace over the typed characters.
+  mh_display_open t || { mh_add "R425 second target.display did not open"; mh_done "R425"; return 0; }
+  mh_display_probe "$MH_DIR/out/r425-backspace.json" --keys 20 --key Backspace --gap-ms 50
+  [ "$?" -eq 0 ] || mh_add "R425 Backspace probe failed: $(mh_show "$MH_DIR/out/r425-backspace.json.err" 300)"
+  local png=""; if command -v sips >/dev/null 2>&1; then
+    sips -s format png "$MH_DIR/out/r425.ppm" --out "$ROOT/target/reports/h2b-e2e-2/r425.png" >/dev/null 2>&1 && png="$ROOT/target/reports/h2b-e2e-2/r425.png"
+  fi
+  [ -n "$png" ] || mh_add "could not convert the PPM to PNG; the PPM is at $MH_DIR/out/r425.ppm"
+  mh_done "R425 text ${w}x${h}: answered=$answered connect_ms=$connect first_picture_ms=$first median_ms=$median p95_ms=$p95; probe output saved"
+}
+
+r426() {
+  mh_h2a_ready R426 || return 0
+  MH_PROBLEMS=""
+  mh_user env.handback "{\"env\":\"$MH_ENV\"}" >/dev/null
+  run_cli_timeout 90 target down "$MH_ENV" --name t --json >/dev/null 2>&1 || true
+  if ! mh_target_up g m2/t-graphic.yaml; then fail "R426 graphic target did not start: $(mh_show "$OUT" 400)"; return 0; fi
+  # The agent starts a delayed screen workload before the user takes control;
+  # the first five seconds are the static control, then it changes.
+  run_cli_timeout 30 target exec "$MH_ENV" --name g --json -- sh -c \
+    'sudo -n sh -c "sleep 5; while :; do seq 1 999999 > /dev/tty1; done" >/dev/null 2>&1 & echo started'
+  [ "$RC" -eq 0 ] || mh_add "R426 could not schedule the screen workload: $(mh_show "$OUT")"
+  mh_user env.takeover "{\"env\":\"$MH_ENV\"}" >/dev/null
+  mh_display_open g || { fail "R426 target.display did not open"; return 0; }
+  mh_display_probe "$MH_DIR/out/r426-static.json" --watch 5
+  local src=$?
+  [ "$src" -eq 0 ] || mh_add "R426 static watch failed: $(mh_show "$MH_DIR/out/r426-static.json.err" 300)"
+  sleep 1
+  mh_display_open g || { mh_add "R426 changing target.display did not open"; mh_done "R426"; return 0; }
+  mh_display_probe "$MH_DIR/out/r426-changing.json" --watch 10
+  local crc=$?
+  [ "$crc" -eq 0 ] || { fail "R426 changing probe failed: $(mh_show "$MH_DIR/out/r426-changing.json.err" 300)"; return 0; }
+  cp "$MH_DIR/out/r426-static.json" "$ROOT/target/reports/h2b-e2e-2/r426-static.json" 2>/dev/null || true
+  cp "$MH_DIR/out/r426-changing.json" "$ROOT/target/reports/h2b-e2e-2/r426-changing.json" 2>/dev/null || true
+  local s c
+  s=$(jq -c '.watch // empty' "$MH_DIR/out/r426-static.json"); c=$(jq -c '.watch // empty' "$MH_DIR/out/r426-changing.json")
+  mh_done "R426 800x600 static watch=$s changing watch=$c"
+}
+
+r427() {
+  mh_h2a_ready R427 || return 0
+  MH_PROBLEMS=""
+  mh_display_open g || { fail "R427 target.display did not open"; return 0; }
+  local sock=$MH_DISPLAY_SOCKET token=$MH_DISPLAY_TOKEN
+  ( printf '%s\n' "$token" | "$MH_PROBE" "$sock" --watch 30 >"$MH_DIR/out/r427-probe.json" 2>&1 ) &
+  local pid=$!
+  sleep 1
+  mh_user env.handback "{\"env\":\"$MH_ENV\"}" >/dev/null
+  local gone=0
+  for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || { gone=1; break; }; sleep 0.1; done
+  if [ "$gone" -ne 1 ]; then kill "$pid" 2>/dev/null || true; mh_add "R427 probe did not end within 3 s of handback"; fi
+  wait "$pid" 2>/dev/null; local prc=$?
+  [ "$prc" -ne 0 ] || mh_add "R427 probe exited zero after handback"
+  printf '%s' "$(cat "$MH_DIR/out/r427-probe.json")" | grep -qi closed || mh_add "R427 probe output has no closed: $(head -c 300 "$MH_DIR/out/r427-probe.json")"
+  [ -z "$(mh_display_sockets)" ] || mh_add "display socket left after handback: $(mh_display_sockets | tr '\n' ' ')"
+  local r; r=$(mh_user target.display "{\"env\":\"$MH_ENV\",\"name\":\"g\"}")
+  [ "$(printf '%s' "$r" | jq -r '.error.code // empty')" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "target.display after handback did not return SYSEMBLE_INVALID_ARGUMENT"
+  mh_done "R427 handback closed the probe in under 3 s; no display socket; target.display after handback invalid"
+}
+
+r428() {
+  mh_h2a_ready R428 || return 0
+  MH_PROBLEMS=""
+  [ -n "$MH_R425_TOKEN" ] || { fail "R428 no R425 token held"; return 0; }
+  local hits
+  hits=$(grep -rlF -- "$MH_R425_TOKEN" "$SYSEMBLE_HOME" 2>/dev/null | head -10)
+  [ -z "$hits" ] || mh_add "R425 token appears in home files: $hits"
+  unset MH_R425_TOKEN
+  mh_done "R428 the R425 token appears in no file under the host home"
+}
+
+r429() {
+  mh_h2a_ready R429 || return 0
+  MH_PROBLEMS=""
+  mh_user env.takeover "{\"env\":\"$MH_ENV\"}" >/dev/null
+  mh_display_open g || { fail "R429 target.display did not open"; return 0; }
+  local sock=$MH_DISPLAY_SOCKET token=$MH_DISPLAY_TOKEN
+  ( printf '%s\n' "$token" | "$MH_PROBE" "$sock" --watch 30 >"$MH_DIR/out/r429-probe.json" 2>&1 ) &
+  local pid=$!
+  sleep 1
+  mh_user env.down "{\"env\":\"$MH_ENV\"}" >/dev/null
+  local gone=0
+  for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || { gone=1; break; }; sleep 0.1; done
+  if [ "$gone" -ne 1 ]; then kill "$pid" 2>/dev/null || true; mh_add "R429 probe did not end within 3 s of env down"; fi
+  wait "$pid" 2>/dev/null || true
+  [ -z "$(mh_display_sockets)" ] || mh_add "display socket left after env down: $(mh_display_sockets | tr '\n' ' ')"
+  mh_done "R429 env down ended the probe and removed the display socket"
+}
+
+
+r430() {
+  mh_h2a_ready R430 || return 0
+  MH_PROBLEMS=""
+  local deep suffix name old_home="$SYSEMBLE_HOME" old_socket="$SOCKET" old_log="$HOST_LOG" old_pid="$HOST_PID"
+  suffix=$(python3 -c 'import secrets; print(secrets.token_hex(4))')
+  deep="$MH_DIR/deep-$(python3 -c 'print("d"*64)')-$suffix"
+  mkdir -p "$deep/home" "$deep/repo" || { fail "R430 could not create the deep home"; return 0; }
+  name="mh-deep-$suffix"
+  host_stop
+  export SYSEMBLE_HOME="$deep/home"
+  HOST_LOG="$deep/host.log"
+  ln -s "$IMAGE_DIR" "$SYSEMBLE_HOME/images/$VERSION" 2>/dev/null || true
+  if ! host_start 1; then
+    fail "R430 deep-home host did not start: $(mh_show "$HOST_LOG" 400)"; MH_READY=0; return 0
+  fi
+  SOCKET=$(awk '/^ready /{print $2; exit}' "$HOST_LOG")
+  MH_ENV="$name"
+  run_cli_timeout 400 env up --name "$MH_ENV" --repo "$MH_REPO" --wait=300 --json
+  if [ "$RC" -ne 0 ]; then
+    fail "R430 deep workspace did not start: $(mh_show "$OUT" 400)"
+    host_stop; rm -rf -- "$deep"; MH_READY=0; return 0
+  fi
+  if ! mh_target_up t m2/t-text.yaml; then
+    fail "R430 deep target did not start: $(mh_show "$OUT" 400)"
+    run_cli_timeout 90 env rm "$MH_ENV" --json >/dev/null 2>&1 || true; host_stop; rm -rf -- "$deep"; MH_READY=0; return 0
+  fi
+  mh_user env.takeover "{\"env\":\"$MH_ENV\"}" >/dev/null
+  if ! mh_display_open t; then
+    mkdir -p "$ROOT/target/reports/h2b-e2e-2"
+    printf '%s' "${MH_DISPLAY_RESP:-}" | jq 'if .result.token then del(.result.token) else . end' >"$ROOT/target/reports/h2b-e2e-2/r430-error.json" 2>/dev/null || true
+    fail "R430 deep target.display did not open: $(printf '%s' "${MH_DISPLAY_RESP:-}" | jq -c 'if .result.token then del(.result.token) else . end' 2>/dev/null | head -c 400); deep=$deep"
+    host_stop
+    MH_READY=0
+    return 0
+  fi
+  local sock=$MH_DISPLAY_SOCKET token=$MH_DISPLAY_TOKEN
+  case "$sock" in /tmp/sysemble-$(id -u)/display-*) ;; *) mh_add "deep socket=$sock is not under /tmp/sysemble-$(id -u)/display-" ;; esac
+  [ "$(stat -f '%Lp' "$sock" 2>/dev/null)" = 600 ] || mh_add "deep socket mode is not 600"
+  [ "${#sock}" -lt 104 ] || mh_add "deep socket path is ${#sock} bytes, expected <104"
+  printf '%s\n' "$token" | "$MH_PROBE" "$sock" >"$MH_DIR/out/r430-probe.json" 2>"$MH_DIR/out/r430-probe.err"
+  local prc=$?
+  [ "$prc" -eq 0 ] || mh_add "R430 probe failed rc=$prc: $(mh_show "$MH_DIR/out/r430-probe.err" 300)"
+  cp "$MH_DIR/out/r430-probe.json" "$ROOT/target/reports/h2b-e2e-2/r430-probe.json" 2>/dev/null || true
+  local pw ph fw fh first
+  pw=$(jq -r '.width // empty' "$MH_DIR/out/r430-probe.json" 2>/dev/null); ph=$(jq -r '.height // empty' "$MH_DIR/out/r430-probe.json" 2>/dev/null)
+  first=$(jq -r '.first_picture_ms // empty' "$MH_DIR/out/r430-probe.json" 2>/dev/null)
+  run_cli_timeout 30 target frame "$MH_ENV" --name t --out "$MH_DIR/out/r430-frame.png" --json
+  fw=$(jqr '.data.frame.width // empty' "$OUT"); fh=$(jqr '.data.frame.height // empty' "$OUT")
+  [ "$pw" = "$fw" ] && [ "$ph" = "$fh" ] || mh_add "R430 probe=${pw}x${ph}, frame=${fw}x${fh}"
+  [ -n "$first" ] || mh_add "R430 first_picture_ms is empty"
+  local stem; stem=$(basename "$sock"); stem=${stem%-*}; # display-<digest>-<random> -> display-<digest>
+  mh_user env.handback "{\"env\":\"$MH_ENV\"}" >/dev/null
+  sleep 1
+  local left; left=$(find "/tmp/sysemble-$(id -u)" -maxdepth 1 -name "$stem-*" -print 2>/dev/null)
+  [ -z "$left" ] || mh_add "R430 display files left after handback: $left"
+  run_cli_timeout 90 env rm "$MH_ENV" --json >/dev/null 2>&1 || true
+  host_stop
+  rm -rf -- "$deep"
+  MH_READY=0
+  MH_TARGETS_READY=0
+  mh_done "R430 deep home (${#SYSEMBLE_HOME} bytes) short socket=$sock len=${#sock}, 600, first_picture_ms=$first, ${pw}x${ph}; cleaned"
+}
+
 mh_check() {
   local started; started=$(now_ms)
   local before=$((PASS + FAIL + SKIP))
@@ -566,6 +932,17 @@ mh_segment_run() {
   mh_check R413 "target with a pointer" r413
   mh_check R414 "pointer coordinates and buttons" r414
   mh_check R415 "out-of-range pointer is all-or-nothing" r415
+  mh_check R420 "display socket on the target" r420
+  mh_check R421 "who may open target.display" r421
+  mh_check R422 "no token" r422
+  mh_check R423 "wrong token" r423
+  mh_check R424 "token expiry" r424
+  mh_check R425 "text fast path" r425
+  mh_check R426 "changing graphic fast path" r426
+  mh_check R427 "handback closes the fast path" r427
+  mh_check R428 "token leaves no trace" r428
+  mh_check R429 "workspace stop closes the fast path" r429
+  mh_check R430 "deep home uses the short display socket" r430
   mh_end
   MH_SECONDS=$(( ($(now_ms) - started) / 1000 ))
   printf 'MH segment took %s s\n' "$MH_SECONDS"
