@@ -27,6 +27,8 @@ MH_INPUT_TAG=""
 MH_EVENT_DEV=""
 MH_TARGET_TEXT=t
 MH_TARGET_POINTER=tp
+# The previous image (see the M3 segment for the same line).
+: "${OLD_IMAGE_DIR:=${SYSEMBLE_E2E_OLD_IMAGE_DIR:-$ROOT/target/images/0.4.1}}"
 
 mh_show() { head -c "${2:-300}" "$1" 2>/dev/null | tr '\n' ' '; }
 mh_add() { MH_PROBLEMS="$MH_PROBLEMS $*;"; }
@@ -52,7 +54,6 @@ mh_begin() {
   export SYSEMBLE_HOME="$MH_DIR/home"
   SOCKET="$SYSEMBLE_HOME/run/api.sock"
   ln -s "$IMAGE_DIR" "$SYSEMBLE_HOME/images/$VERSION" 2>/dev/null || true
-  export SYSEMBLE_DISPLAY_WITHOUT_DESKTOP=1
   host_start 1 || return 1
   run_cli_timeout 400 env up --name "$MH_ENV" --repo "$MH_REPO" --wait=300 --json
   [ "$RC" -eq 0 ] && [ "$(mh_value '.data.result.state')" = ready ] || return 1
@@ -65,7 +66,6 @@ mh_end() {
   mh_targets_cleanup
   [ "$MH_READY" -eq 1 ] && run_cli_timeout 120 env rm "$MH_ENV" --json >/dev/null 2>&1 || true
   host_stop
-  unset SYSEMBLE_DISPLAY_WITHOUT_DESKTOP
   [ -n "$MH_DIR" ] && chmod -R u+w "$MH_DIR/home/evidence" "$MH_DIR/home/artifacts" 2>/dev/null || true
   return 0
 }
@@ -997,64 +997,51 @@ r441() {
   mh_done "R441 frame 1280x800, digest non-empty, PNG $size bytes"
 }
 
+mh_desktop_solid() { # r g b
+  local r=$1 g=$2 b=$3 color; color=$(printf '#%02x%02x%02x' "$r" "$g" "$b")
+  run_cli_timeout 40 env exec "$MH_DISPLAY_ENV" --json -- sh -c \
+    "export DISPLAY=:0 XAUTHORITY=/home/dev/.Xauthority; pid=\$(pgrep -x xfce4-session | head -1); if [ -n \"\$pid\" ] && [ -r /proc/\$pid/environ ]; then export DBUS_SESSION_BUS_ADDRESS=\$(tr '\\000' '\\n' < /proc/\$pid/environ | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p'); fi; mon=\$(xrandr --query 2>/dev/null | awk '/ connected/{print \$1; exit}'); [ -n \"\$mon\" ] || mon=monitor0; base=/backdrop/screen0/monitor\$mon/workspace0; if command -v xfconf-query >/dev/null 2>&1; then xfconf-query -c xfce4-desktop -p \$base/color-style -n -t int -s 0 --create >/dev/null 2>&1 || true; xfconf-query -c xfce4-desktop -p \$base/rgba1 -n -t string -s 'rgba($r,$g,$b,1.0)' --create >/dev/null 2>&1 || true; xfconf-query -c xfce4-desktop -p \$base/image-style -n -t int -s 0 --create >/dev/null 2>&1 || true; fi; if command -v xsetroot >/dev/null 2>&1; then xsetroot -solid '$color' 2>/dev/null || true; fi; if command -v xfdesktop >/dev/null 2>&1; then xfdesktop --reload >/dev/null 2>&1 || true; fi; if ! command -v xfconf-query >/dev/null 2>&1 && ! command -v xsetroot >/dev/null 2>&1; then exit 64; fi"
+}
+
+
+mh_desktop_terminal() { # r g b
+  local r=$1 g=$2 b=$3 color; color=$(printf '#%02x%02x%02x' "$r" "$g" "$b")
+  run_cli_timeout 40 env exec "$MH_DISPLAY_ENV" --json -- sh -c \
+    "export DISPLAY=:0 XAUTHORITY=/home/dev/.Xauthority; pid=\$(pgrep -x xfce4-session | head -1); if [ -n \"\$pid\" ] && [ -r /proc/\$pid/environ ]; then export DBUS_SESSION_BUS_ADDRESS=\$(tr '\\000' '\\n' < /proc/\$pid/environ | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p'); fi; for p in \$(pgrep -f '^xfce4-terminal.*r442term' 2>/dev/null); do kill \$p 2>/dev/null || true; done; sleep 0.5; nohup xfce4-terminal --disable-server --geometry=60x12+900+600 --title=r442term --color-bg='$color' --color-text='#ffffff' --hide-menubar --hide-toolbar --hide-scrollbar -x sh -c 'printf r442; sleep 600' >/dev/null 2>&1 & sleep 2; pgrep -f '^xfce4-terminal.*r442term' >/dev/null"
+}
+
 r442() {
   MH_PROBLEMS=""
   [ -n "$MH_DISPLAY_ENV" ] || { fail "R442 no display env"; return 0; }
-  local script b64
-  script=$(python3 - <<'PY'
-print("printf '\\033[2J\\033[H%s' " + "X"*40)
-PY
-)
-  b64=$(printf '%s' "$script" | base64 | tr -d '\n')
-  run_cli_timeout 30 env exec "$MH_DISPLAY_ENV" --json -- sh -c \
-    "echo '$b64' | base64 -d >/tmp/r442.sh; if sudo -n sh -c 'sh /tmp/r442.sh > /dev/tty1' 2>/dev/null; then echo tty1; elif sudo -n sh -c 'sh /tmp/r442.sh > /dev/console' 2>/dev/null; then echo console; else exit 1; fi"
-  [ "$RC" -eq 0 ] || { fail "R442 could not write the console: $(mh_show "$OUT" 400)"; return 0; }
-  local used_console; used_console=$(mh_value '.data.stdout' | tr -d '\n')
-  [ -n "$used_console" ] || used_console=unknown
-  sleep 1
-  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a1.png" --region 0,0,160,16
+  if ! mh_desktop_terminal 170 0 0; then fail "R442 could not start the red desktop window: $(mh_show "$OUT" 400)"; return 0; fi
+  sleep 2.5
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a1.png" --region 1000,700,160,16
   [ "$RC" -eq 0 ] || { fail "R442 A1 frame failed: $(mh_show "$OUT" 300)"; return 0; }
   local a1; a1=$(mh_png_digest "$MH_DIR/out/r442-a1.png")
   sleep 1.5
-  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a2.png" --region 0,0,160,16
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a2.png" --region 1000,700,160,16
   [ "$RC" -eq 0 ] || { fail "R442 A2 frame failed: $(mh_show "$OUT" 300)"; return 0; }
   local a2; a2=$(mh_png_digest "$MH_DIR/out/r442-a2.png")
-  # write 40 O
-  script=$(python3 - <<'PY'
-print("printf '\\033[2J\\033[H%s' " + "O"*40)
-PY
-)
-  b64=$(printf '%s' "$script" | base64 | tr -d '\n')
-  run_cli_timeout 30 env exec "$MH_DISPLAY_ENV" --json -- sh -c \
-    "echo '$b64' | base64 -d >/tmp/r442.sh; if sudo -n sh -c 'sh /tmp/r442.sh > /dev/tty1' 2>/dev/null; then echo tty1; elif sudo -n sh -c 'sh /tmp/r442.sh > /dev/console' 2>/dev/null; then echo console; else exit 1; fi" >/dev/null
-  [ "$RC" -eq 0 ] || { fail "R442 could not write the O line: $(mh_show "$OUT" 400)"; return 0; }
-  sleep 1
-  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-b.png" --region 0,0,160,16
+  if ! mh_desktop_terminal 0 0 170; then fail "R442 could not start the blue desktop window: $(mh_show "$OUT" 400)"; return 0; fi
+  sleep 2.5
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-b.png" --region 1000,700,160,16
   [ "$RC" -eq 0 ] || { fail "R442 B frame failed: $(mh_show "$OUT" 300)"; return 0; }
   local b; b=$(mh_png_digest "$MH_DIR/out/r442-b.png")
-  # write 40 X again
-  script=$(python3 - <<'PY'
-print("printf '\\033[2J\\033[H%s' " + "X"*40)
-PY
-)
-  b64=$(printf '%s' "$script" | base64 | tr -d '\n')
-  run_cli_timeout 30 env exec "$MH_DISPLAY_ENV" --json -- sh -c \
-    "echo '$b64' | base64 -d >/tmp/r442.sh; if sudo -n sh -c 'sh /tmp/r442.sh > /dev/tty1' 2>/dev/null; then echo tty1; elif sudo -n sh -c 'sh /tmp/r442.sh > /dev/console' 2>/dev/null; then echo console; else exit 1; fi" >/dev/null
-  [ "$RC" -eq 0 ] || { fail "R442 could not rewrite the X line: $(mh_show "$OUT" 400)"; return 0; }
-  sleep 1
-  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a3.png" --region 0,0,160,16
+  if ! mh_desktop_terminal 170 0 0; then fail "R442 could not restart the red desktop window: $(mh_show "$OUT" 400)"; return 0; fi
+  sleep 2.5
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a3.png" --region 1000,700,160,16
   [ "$RC" -eq 0 ] || { fail "R442 A3 frame failed: $(mh_show "$OUT" 300)"; return 0; }
   local a3; a3=$(mh_png_digest "$MH_DIR/out/r442-a3.png")
-  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-k.png" --region 640,400,160,16
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-k.png" --region 0,0,160,16
   [ "$RC" -eq 0 ] || { fail "R442 K frame failed: $(mh_show "$OUT" 300)"; return 0; }
   local k; k=$(mh_png_digest "$MH_DIR/out/r442-k.png")
   local sa sb sk; sa=$(printf '%s' "$a1" | cut -c1-12); sb=$(printf '%s' "$b" | cut -c1-12); sk=$(printf '%s' "$k" | cut -c1-12)
   [ -n "$a1" ] || mh_add "A1 digest is empty"
-  [ "$a1" = "$a2" ] || mh_add "A1=$(printf '%s' "$a1" | cut -c1-12) A2=$(printf '%s' "$a2" | cut -c1-12), expected equal"
-  [ "$b" != "$a1" ] || mh_add "B=$(printf '%s' "$b" | cut -c1-12) equals A1, expected different"
+  [ "$a1" = "$a2" ] || mh_add "A1=$sa A2=$(printf '%s' "$a2" | cut -c1-12), expected equal"
+  [ "$b" != "$a1" ] || mh_add "B=$sb equals A1, expected different"
   [ "$a3" = "$a1" ] || mh_add "A3=$(printf '%s' "$a3" | cut -c1-12) A1=$sa, expected equal"
   [ "$k" != "$a1" ] || mh_add "K=$sk equals A1, expected different"
-  mh_done "R442 region 0,0,160,16: A1=$sa A2 equal; B=$sb differs; A3 returns to A1=$sa; K=$sk differs; console=$used_console"
+  mh_done "R442 fixed desktop window regions: A1=$sa A2 equal; B=$sb differs; A3 returns to A1=$sa; K (panel)=$sk differs"
 }
 
 r443() {
@@ -1144,25 +1131,29 @@ r446() {
 
 r447() {
   MH_PROBLEMS=""
-  local suffix; suffix=$(python3 -c 'import secrets; print(secrets.token_hex(3))'); local name="mhx-$suffix"
-  host_stop
-  unset SYSEMBLE_DISPLAY_WITHOUT_DESKTOP
-  export SYSEMBLE_HOME="$MH_DIR/home"
-  HOST_LOG="$TMP/host-no-display.log"
-  SOCKET="$SYSEMBLE_HOME/run/api.sock"
-  if ! host_start 1; then fail "R447 host without the switch did not start: $(mh_show "$HOST_LOG" 400)"; return 0; fi
-  SOCKET=$(awk '/^ready /{print $2; exit}' "$HOST_LOG")
-  run_cli_timeout 400 env up --name "$name" --repo "$MH_REPO" --display --wait=300 --json
-  [ "$(mh_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "no-desktop up code=$(mh_code), expected SYSEMBLE_INVALID_ARGUMENT: $(mh_show "$OUT" 300)"
-  printf '%s' "$(mh_value '.error.message')" | grep -q 'has no desktop' || mh_add "no-desktop message=$(mh_value '.error.message')"
+  local suffix; suffix=$(python3 -c 'import secrets; print(secrets.token_hex(3))')
+  local name="mhx-$suffix" nodesk="$MH_DIR/image-nodesk" yaml="$MH_DIR/nodesk.yaml"
+  rm -rf "$nodesk"; mkdir -p "$nodesk"
+  ln -s "$IMAGE_DIR/disk.img" "$nodesk/disk.img"
+  ln -s "$IMAGE_DIR/vmlinuz" "$nodesk/vmlinuz"
+  ln -s "$IMAGE_DIR/initrd.img" "$nodesk/initrd.img"
+  jq 'del(.dev.display) | .ref="sysemble-vm:0.5.0-nodesk" | .version="0.5.0-nodesk"' \
+    "$IMAGE_DIR/sysemble-vm.json" >"$nodesk/sysemble-vm.json"
+  ln -sfn "$nodesk" "$TMP/image-root/0.5.0-nodesk"
+  cat >"$yaml" <<EOF
+apiVersion: sysemble/env/v1
+name: $name
+image: $nodesk
+repo:
+  path: ../repo
+display: true
+EOF
+  run_cli_timeout 400 env up --file "$yaml" --wait=300 --json
+  [ "$(mh_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "nodesk up code=$(mh_code), expected SYSEMBLE_INVALID_ARGUMENT: $(mh_show "$OUT" 400)"
+  printf '%s' "$(mh_value '.error.message')" | grep -q 'has no desktop' || mh_add "nodesk message=$(mh_value '.error.message')"
   run_cli_timeout 30 env list --json
-  printf '%s' "$(jqr '.data.envs[]?.name' "$OUT")" | grep -qx "$name" && mh_add "mhx workspace was left after refusal"
-  host_stop
-  export SYSEMBLE_DISPLAY_WITHOUT_DESKTOP=1
-  HOST_LOG="$TMP/host.log"
-  host_start 1 || { fail "R447 could not restore the display-enabled host"; return 0; }
-  SOCKET=$(awk '/^ready /{print $2; exit}' "$HOST_LOG")
-  mh_done "R447 without the switch: invalid with has no desktop; no mhx workspace; host restored"
+  printf '%s\n' "$(jqr '.data.envs[]?.name' "$OUT")" | grep -qx "$name" && mh_add "$name was left after the nodesk refusal"
+  mh_done "R447 manifest without dev.display: invalid with has no desktop; no $name workspace"
 }
 
 r448() {
@@ -1196,11 +1187,174 @@ mh_ensure_host() {
     export SYSEMBLE_HOME="$MH_DIR/home"
     SOCKET="$SYSEMBLE_HOME/run/api.sock"
     HOST_LOG="$TMP/host.log"
-    export SYSEMBLE_DISPLAY_WITHOUT_DESKTOP=1
     host_start 1 || return 1
   fi
   return 0
 }
+
+
+# ------------------------------------------------------------- H3a image 0.5.0 checks
+
+mh_desktop_wait() { # name
+  local i out term
+  for i in $(seq 1 30); do
+    out=$(MH_ENV="$1" mh_login 'systemctl is-active sysemble-desktop.service 2>/dev/null')
+    term=$(MH_ENV="$1" mh_login 'ps -C xfce4-terminal --no-headers | wc -l' 2>/dev/null | tr -d ' ')
+    [ "$out" = active ] && [ "${term:-0}" -ge 1 ] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+mh_desktop_state() { # name
+  local n=$1
+  MH_ENV="$n" mh_login "echo svc=\$(systemctl is-active sysemble-desktop.service 2>/dev/null)"
+  MH_ENV="$n" mh_login "echo cond=\$(systemctl show sysemble-desktop.service -p ConditionResult 2>/dev/null | cut -d= -f2)"
+  MH_ENV="$n" mh_login "echo tty=\$(cat /sys/class/tty/tty0/active 2>/dev/null)"
+  MH_ENV="$n" mh_login "echo getty=\$(systemctl is-active getty@tty1.service 2>/dev/null)"
+  MH_ENV="$n" mh_login "echo xorg=\$(pgrep -x Xorg | wc -l)"
+  MH_ENV="$n" mh_login "echo xsess=\$(pgrep -x xfce4-session | wc -l)"
+  MH_ENV="$n" mh_login "echo xfwm=\$(pgrep -x xfwm4 | wc -l)"
+  MH_ENV="$n" mh_login "echo panel=\$(ps -C xfce4-panel --no-headers | wc -l)"
+  MH_ENV="$n" mh_login "echo term=\$(ps -C xfce4-terminal --no-headers | wc -l)"
+  MH_ENV="$n" mh_login "echo sessuser=\$(ps -o user= -C xfce4-session 2>/dev/null | head -1 | tr -d ' ')"
+  MH_ENV="$n" mh_login "echo tcp6000=\$(ss -ltn 2>/dev/null | grep -c ':6000 ')"
+  MH_ENV="$n" mh_login "echo mem=\$(awk '/MemTotal/{t=\$2}/MemAvailable/{a=\$2}END{print int((t-a)/1024)}' /proc/meminfo)"
+}
+
+
+mh_nodisplay_state() { # name
+  local n=$1
+  MH_ENV="$n" mh_login "echo svc=\$(systemctl is-active sysemble-desktop.service 2>/dev/null)"
+  MH_ENV="$n" mh_login "echo cond=\$(systemctl show sysemble-desktop.service -p ConditionResult 2>/dev/null | cut -d= -f2)"
+  MH_ENV="$n" mh_login "echo tty=\$(cat /sys/class/tty/tty0/active 2>/dev/null)"
+  MH_ENV="$n" mh_login "echo getty=\$(systemctl is-active getty@tty1.service 2>/dev/null)"
+  MH_ENV="$n" mh_login "echo xorg=\$(pgrep -x Xorg | wc -l)"
+  MH_ENV="$n" mh_login "echo gpu=\$(lsmod | grep -c '^virtio_gpu ')"
+  MH_ENV="$n" mh_login "echo usbhid=\$(lsmod | grep -c '^usbhid ')"
+  MH_ENV="$n" mh_login "echo hid=\$(lsmod | grep -c '^hid_generic ')"
+  MH_ENV="$n" mh_login "echo dri=\$([ -e /dev/dri ] && echo yes || echo no)"
+  MH_ENV="$n" mh_login "echo fb=\$([ -e /sys/class/graphics/fb0 ] && echo yes || echo no)"
+}
+
+
+mh_module_list() { # name
+  MH_ENV="$1" mh_login "lsmod 2>/dev/null | awk '{print \$1}' | sort"
+}
+
+r449() {
+  MH_PROBLEMS=""
+  local suffix; suffix=$(python3 -c 'import secrets; print(secrets.token_hex(3))')
+  MH_DISPLAY_ENV="mhd-$suffix"
+  run_cli_timeout 400 env up --name "$MH_DISPLAY_ENV" --repo "$MH_REPO" --display --wait=300 --json
+  [ "$RC" -eq 0 ] || { fail "R449 display env up failed: $(mh_show "$OUT" 400)"; return 0; }
+  mh_desktop_wait "$MH_DISPLAY_ENV" || { fail "R449 desktop did not become active within 30 s"; return 0; }
+  local st; st=$(mh_desktop_state "$MH_DISPLAY_ENV")
+  local svc tty getty xorg xsess xfwm panel term sessuser tcp mem
+  svc=$(printf '%s\n' "$st" | sed -n 's/^svc=//p'); tty=$(printf '%s\n' "$st" | sed -n 's/^tty=//p'); getty=$(printf '%s\n' "$st" | sed -n 's/^getty=//p'); xorg=$(printf '%s\n' "$st" | sed -n 's/^xorg=//p'); xsess=$(printf '%s\n' "$st" | sed -n 's/^xsess=//p'); xfwm=$(printf '%s\n' "$st" | sed -n 's/^xfwm=//p'); panel=$(printf '%s\n' "$st" | sed -n 's/^panel=//p'); term=$(printf '%s\n' "$st" | sed -n 's/^term=//p'); sessuser=$(printf '%s\n' "$st" | sed -n 's/^sessuser=//p'); tcp=$(printf '%s\n' "$st" | sed -n 's/^tcp6000=//p'); mem=$(printf '%s\n' "$st" | sed -n 's/^mem=//p')
+  [ "$svc" = active ] || mh_add "desktop service=$svc"
+  [ "$tty" = tty7 ] || mh_add "active tty=$tty"
+  [ "$getty" = active ] || mh_add "getty@tty1=$getty"
+  [ "$xorg" -ge 1 ] || mh_add "Xorg count=$xorg"
+  [ "$xsess" -ge 1 ] || mh_add "xfce4-session count=$xsess"
+  [ "$xfwm" -ge 1 ] || mh_add "xfwm4 count=$xfwm"
+  [ "$panel" -ge 1 ] || mh_add "xfce4-panel count=$panel"
+  [ "$term" -ge 1 ] || mh_add "xfce4-terminal count=$term"
+  [ "$sessuser" = dev ] || mh_add "xfce4-session user=$sessuser"
+  [ "$tcp" = 0 ] || mh_add "X server TCP 6000 listeners=$tcp"
+  [ -n "$mem" ] || mh_add "memory reading empty"
+  mh_env_frame "$MH_DISPLAY_ENV" "$ROOT/target/reports/h3a-e2e/desktop.png"
+  [ "$RC" -eq 0 ] || { fail "R449 full frame failed: $(mh_show "$OUT" 300)"; return 0; }
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r449-panel.png" --region 0,0,160,28
+  local pd; pd=$(mh_png_digest "$MH_DIR/out/r449-panel.png")
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r449-center.png" --region 560,380,160,16
+  local cd; cd=$(mh_png_digest "$MH_DIR/out/r449-center.png")
+  [ "$pd" != "$cd" ] || mh_add "panel and centre region digests are equal"
+  mh_done "R449 desktop active, tty7, getty active, X/session/WM/panel/terminal running as dev, no 6000; memory=${mem} MiB; panel=${pd:0:12} centre=${cd:0:12}"
+}
+
+r450() {
+  MH_PROBLEMS=""
+  [ -n "$MH_DISPLAY_ENV" ] || { fail "R450 no display env"; return 0; }
+  run_cli_timeout 90 env down "$MH_DISPLAY_ENV" --json
+  [ "$RC" -eq 0 ] || mh_add "R450 down failed: $(mh_show "$OUT" 300)"
+  run_cli_timeout 400 env up --name "$MH_DISPLAY_ENV" --repo "$MH_REPO" --wait=300 --json
+  [ "$RC" -eq 0 ] || { fail "R450 up without --display failed: $(mh_show "$OUT" 400)"; return 0; }
+  mh_desktop_wait "$MH_DISPLAY_ENV" || { fail "R450 desktop did not return within 30 s"; return 0; }
+  local st; st=$(mh_desktop_state "$MH_DISPLAY_ENV")
+  printf '%s\n' "$st" | grep -qx 'svc=active' || mh_add "service after restart=$(printf '%s\n' "$st" | sed -n 's/^svc=//p')"
+  printf '%s\n' "$st" | grep -qx 'tty=tty7' || mh_add "tty after restart=$(printf '%s\n' "$st" | sed -n 's/^tty=//p')"
+  local x; x=$(printf '%s\n' "$st" | sed -n 's/^xorg=//p'); [ "$x" -ge 1 ] || mh_add "Xorg after restart=$x"
+  local xs; xs=$(printf '%s\n' "$st" | sed -n 's/^xsess=//p'); [ "$xs" -ge 1 ] || mh_add "session after restart=$xs"
+  run_cli_timeout 30 env frame "$MH_DISPLAY_ENV" --out "$MH_DIR/out/r450.png" --json
+  [ "$RC" -eq 0 ] || mh_add "frame after restart failed: $(mh_show "$OUT" 300)"
+  mh_done "R450 workspace restarted without --display; desktop back on tty7 and frame works"
+}
+
+r451() {
+  MH_PROBLEMS=""
+  # Free the base MH workspace's 4 GiB before the two-image comparison.
+  if [ -n "${MH_ENV:-}" ]; then
+    run_cli_timeout 90 env down "$MH_ENV" --json >/dev/null 2>&1 || true
+    run_cli_timeout 90 env rm "$MH_ENV" --json >/dev/null 2>&1 || true
+  fi
+  # The display workspace from R449/R450 is not needed from here.
+  if [ -n "$MH_DISPLAY_ENV" ]; then
+    run_cli_timeout 90 env down "$MH_DISPLAY_ENV" --json >/dev/null 2>&1 || true
+    run_cli_timeout 90 env rm "$MH_DISPLAY_ENV" --json >/dev/null 2>&1 || true
+    MH_DISPLAY_ENV=""
+  fi
+  local suffix; suffix=$(python3 -c 'import secrets; print(secrets.token_hex(3))')
+  local name="mhn-$suffix"; local start ready
+  start=$(now_ms)
+  run_cli_timeout 400 env up --name "$name" --repo "$MH_REPO" --wait=300 --json
+  [ "$RC" -eq 0 ] || { fail "R451 no-display 0.5 env up failed: $(mh_show "$OUT" 400)"; return 0; }
+  ready=$(( ($(now_ms) - start) / 1000 ))
+  local st; st=$(mh_nodisplay_state "$name")
+  printf '%s\n' "$st" | grep -qx 'svc=inactive' || mh_add "no-display service=$(printf '%s\n' "$st" | sed -n 's/^svc=//p')"
+  printf '%s\n' "$st" | grep -qx 'cond=no' || mh_add "no-display condition=$(printf '%s\n' "$st" | sed -n 's/^cond=//p')"
+  printf '%s\n' "$st" | grep -qx 'xorg=0' || mh_add "no-display Xorg=$(printf '%s\n' "$st" | sed -n 's/^xorg=//p')"
+  printf '%s\n' "$st" | grep -qx 'gpu=0' || mh_add "no-display virtio_gpu=$(printf '%s\n' "$st" | sed -n 's/^gpu=//p')"
+  printf '%s\n' "$st" | grep -qx 'usbhid=0' || mh_add "no-display usbhid=$(printf '%s\n' "$st" | sed -n 's/^usbhid=//p')"
+  printf '%s\n' "$st" | grep -qx 'hid=0' || mh_add "no-display hid_generic=$(printf '%s\n' "$st" | sed -n 's/^hid=//p')"
+  printf '%s\n' "$st" | grep -qx 'dri=no' || mh_add "no-display /dev/dri present"
+  printf '%s\n' "$st" | grep -qx 'fb=no' || mh_add "no-display fb0 present"
+  printf '%s\n' "$st" | grep -qx 'tty=tty1' || mh_add "no-display tty=$(printf '%s\n' "$st" | sed -n 's/^tty=//p')"
+  printf '%s\n' "$st" | grep -qx 'getty=active' || mh_add "no-display getty=$(printf '%s\n' "$st" | sed -n 's/^getty=//p')"
+  local mods05 mods04 ready04
+  mods05=$(mh_module_list "$name")
+  run_cli_timeout 90 env rm "$name" --json >/dev/null 2>&1 || true
+  # The comparison needs the previous image, which is a build product kept
+  # by hand (not in the repository). Without it the rest still stands.
+  if [ ! -f "$OLD_IMAGE_DIR/sysemble-vm.json" ]; then
+    mh_done "R451 no display: ready ${ready}s; service inactive/condition no, no X/modules/dri/fb, tty1 getty; module lists NOT compared (no 0.4.1 image at $OLD_IMAGE_DIR)"
+    return 0
+  fi
+  ln -sfn "$OLD_IMAGE_DIR" "$TMP/image-root/0.4.1"
+  local yaml="$MH_DIR/image-041.yaml"; cat >"$yaml" <<EOF
+apiVersion: sysemble/env/v1
+name: mh041-$suffix
+repo:
+  path: ../repo
+image: sysemble-vm:0.4.1
+EOF
+  start=$(now_ms)
+  run_cli_timeout 400 env up --name "mh041-$suffix" --file "$yaml" --wait=300 --json
+  [ "$RC" -eq 0 ] || { fail "R451 0.4.1 env up failed: $(mh_show "$OUT" 400)"; return 0; }
+  ready04=$(( ($(now_ms) - start) / 1000 ))
+  run_cli_timeout 30 env status "mh041-$suffix" --json
+  if [ "$(mh_value '.data.state')" != ready ]; then
+    local list; list=$(run_cli_timeout 30 env list --all --json; mh_value '.data.envs[]?.name' | tr '
+' ' ')
+    fail "R451 0.4.1 workspace not ready: $(mh_show "$OUT" 300); list=[$list]"; return 0
+  fi
+  mods04=$(mh_module_list "mh041-$suffix")
+  [ "$mods05" = "$mods04" ] || mh_add "0.5.0 no-display modules differ from 0.4.1: only05=[$(comm -23 <(printf '%s\n' "$mods05") <(printf '%s\n' "$mods04") | tr '\n' ' ')] only04=[$(comm -13 <(printf '%s\n' "$mods05") <(printf '%s\n' "$mods04") | tr '\n' ' ')]"
+  run_cli_timeout 120 env rm "mh041-$suffix" --json >/dev/null 2>&1 || true
+  mh_done "R451 no display: ready ${ready}s vs 0.4.1 ${ready04}s; service inactive/condition no, no X/modules/dri/fb, tty1 getty; module lists equal"
+}
+
+# R452/R453 are in the M3 segment (r225/r226); no duplicate here.
 
 mh_check() {
   local started; started=$(now_ms)
@@ -1261,6 +1415,11 @@ mh_segment_run() {
   mh_check R446 "workspace without a display is unchanged" r446
   mh_check R447 "no desktop image is refused without the switch" r447
   mh_check R448 "display sizes" r448
+  mh_check R449 "desktop comes up" r449
+  mh_check R450 "desktop survives a workspace restart" r450
+  mh_check R451 "no-display workspace has no desktop" r451
+  # R452/R453 (sealed verifier has no display; cross-image verdict inputs)
+  # live in the M3 segment, where the check definitions and fixtures are.
   mh_end
   MH_SECONDS=$(( ($(now_ms) - started) / 1000 ))
   printf 'MH segment took %s s\n' "$MH_SECONDS"

@@ -80,10 +80,10 @@ Usage: bash tools/e2e/runtime_real.sh [options]
   --long              run the 20-minute job (default: 90-second job), the
                       long M2 checks (empty disk, 20 power cuts, 3 repeats)
                       and the long M3 checks (scenario, matrix, bisection,
-                      history)
+                      history, a verdict under two images)
   --no-m2             skip the M2 segment (R100-R124)
   --m2-only           run only the M2 segment
-  --no-m3             skip the M3 segment (R200-R224)
+  --no-m3             skip the M3 segment (R200-R226)
   --m3-only           run only the M3 segment
   --no-m4             skip the M4 segment (R300-R321)
   --m4-only           run only the M4 segment
@@ -92,6 +92,12 @@ Usage: bash tools/e2e/runtime_real.sh [options]
 
 The script uses a fresh mktemp directory as SYSEMBLE_HOME by default. It never
 touches ~/Library/Application Support/Sysemble.
+
+Two checks compare against the previous image: R451 (the modules a workspace
+without a display loads) and, with --long, R226 (the inputs of a verdict).
+That image is a build product kept under target/images/ (the segments name
+its version), or at SYSEMBLE_E2E_OLD_IMAGE_DIR; where it is missing R451 does
+the rest and says the lists were not compared, and R226 is skipped.
 EOF
 }
 
@@ -255,6 +261,20 @@ export SYSEMBLE_VM_IMAGE_DIR="$IMAGE_DIR"
 mkdir -p "$SYSEMBLE_HOME/images"
 ln -s "$IMAGE_DIR" "$SYSEMBLE_HOME/images/$VERSION"
 SOCKET="$SYSEMBLE_HOME/run/api.sock"
+
+host_start_at() { # home log default-image image-root
+  local home=$1 log=$2 default=$3 root=$4
+  : >"$log"
+  env SYSEMBLE_TEST_DEFAULT_IMAGE="$default" SYSEMBLE_TEST_IMAGE_ROOT="$root" \
+    "$HOST" --home "$home" --trust-client-actor >"$log" 2>&1 &
+  HOST_PID=$!
+  for _ in $(seq 1 600); do
+    grep -q '^ready ' "$log" 2>/dev/null && return 0
+    kill -0 "$HOST_PID" 2>/dev/null || return 1
+    sleep 0.1
+  done
+  return 1
+}
 
 host_start() { # [trusted=1] [budget-count]
   local trust=${1:-1}

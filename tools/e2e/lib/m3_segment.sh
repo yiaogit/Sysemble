@@ -16,6 +16,10 @@
 # here is adjusted to what the runtime happens to do.
 
 M3_ENV=m3e2e
+# The previous image, a build product kept by hand for the checks that compare
+# against it (R226, R451). Not in the repository; where it is missing those
+# checks say so instead of failing.
+: "${OLD_IMAGE_DIR:=${SYSEMBLE_E2E_OLD_IMAGE_DIR:-$ROOT/target/images/0.4.1}}"
 M3_DIR=""          # $TMP/m3
 M3_REPO=""         # the shared directory, /work in the workspace
 M3_READY=0         # R200 went through
@@ -789,6 +793,161 @@ r224() {
 
 # ---------------------------------------------------------------- the run
 
+
+# Closed verifier on the current image: it must have no display.
+r225() {
+  m3_need || return 0
+  M3_PROBLEMS=""
+  local runners="$SYSEMBLE_HOME/runners" before rid="" job line ip key
+  before=$(ls "$runners" 2>/dev/null | sort | tr '\n' ' ')
+  run_cli_timeout 60 verify "$M3_ENV" --file m3/pass.yaml --json
+  job=$(jqr '.data.job // empty' "$OUT")
+  [ -n "$job" ] || { fail "R225 check run did not give a job: $(m3_show "$OUT" 400)"; return 0; }
+  for _ in $(seq 1 240); do
+    rid=$(ls "$runners" 2>/dev/null | sort | tr '\n' ' ')
+    rid=$(comm -13 <(printf '%s\n' "$before" | tr ' ' '\n' | sed '/^$/d' | sort) <(printf '%s\n' "$rid" | tr ' ' '\n' | sed '/^$/d' | sort) | head -1)
+    [ -n "$rid" ] && break
+    sleep 0.5
+  done
+  [ -n "$rid" ] || { m3_add "no new runner directory appeared"; }
+  line=""
+  for _ in $(seq 1 20); do
+    line=$(pgrep -fl 'sysemble-vm' 2>/dev/null | grep -E -- '--mode[= ]runner' | head -1)
+    [ -n "$line" ] || line=$(ps -ef 2>/dev/null | grep -E 'sysemble-vm.*serve' | grep -E -- '--mode[= ]runner' | grep -v grep | head -1)
+    [ -n "$line" ] && break
+    sleep 0.5
+  done
+  [ -n "$line" ] || m3_add "no runner helper command line found (rid=$rid, dirs=$(ls "$runners" 2>/dev/null | tr '\n' ' '), ps=$(ps -ef 2>/dev/null | grep -E 'runner|sysemble-vm' | grep -v grep | head -c 200))"
+  printf '%s' "$line" | grep -q -- '--display' && m3_add "runner helper has --display: $line"
+  if [ -n "$rid" ]; then
+    ip=""
+    for _ in $(seq 1 20); do ip=$(find "$runners/$rid" -name ip.txt -print -quit 2>/dev/null | xargs -r cat 2>/dev/null); [ -n "$ip" ] && break; sleep 0.5; done
+    key="$SYSEMBLE_HOME/keys/runtime_ed25519"
+    if [ -n "$ip" ] && [ -f "$key" ]; then
+      local inside
+      inside=$(ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 "dev@$ip" \
+        "sh -c 'echo cmdline=\$(cat /proc/cmdline); echo xorg=\$(pgrep -x Xorg | wc -l); echo dri=\$([ -e /dev/dri ] && echo yes || echo no); echo fb=\$([ -e /sys/class/graphics/fb0 ] && echo yes || echo no); echo cond=\$(systemctl show sysemble-desktop.service -p ConditionResult 2>/dev/null | cut -d= -f2)'" 2>&1)
+      printf '%s' "$inside" | grep -q 'sysemble.display' && m3_add "runner cmdline has sysemble.display: $(printf '%s' "$inside" | head -c 250)"
+      printf '%s' "$inside" | grep -qx 'xorg=0' || m3_add "runner Xorg=$(printf '%s' "$inside" | sed -n 's/^xorg=//p')"
+      printf '%s' "$inside" | grep -qx 'dri=no' || m3_add "runner /dev/dri=$(printf '%s' "$inside" | sed -n 's/^dri=//p')"
+      printf '%s' "$inside" | grep -qx 'fb=no' || m3_add "runner fb0=$(printf '%s' "$inside" | sed -n 's/^fb=//p')"
+      printf '%s' "$inside" | grep -qx 'cond=no' || m3_add "runner desktop ConditionResult=$(printf '%s' "$inside" | sed -n 's/^cond=//p')"
+    else
+      m3_add "could not enter the runner: ip=${ip:-none} key=$([ -f "$key" ] && echo present || echo missing)"
+    fi
+  fi
+  run_cli_timeout 700 job wait "$job" --timeout 600 --json
+  local jrc=$?
+  [ "$jrc" -eq 0 ] || m3_add "verify job rc=$jrc: $(m3_show "$OUT" 500)"
+  [ "$(jqr '.data.result.verdict // empty' "$OUT")" = pass ] || m3_add "verdict=$(jqr '.data.result.verdict // empty' "$OUT") reason=$(jqr '.data.result.reason // empty' "$OUT")"
+  [ -z "$rid" ] || [ ! -d "$runners/$rid" ] || m3_add "runner directory $rid remains"
+  m3_done "R225 runner helper has no --display; guest cmdline has no sysemble.display; no Xorg, /dev/dri, fb0; desktop ConditionResult=no; verdict pass"
+}
+
+# The same verdict definition under the default image and 0.4.1. The closed
+# verifier takes the runtime's default image, not the workspace's, so the
+# 0.4.1 side needs a second host whose default is 0.4.1. This check stops the
+# segment's own workspace on the way: keep it the last one of the segment.
+r226() {
+  m3_need || return 0
+  m3_long "two-host cross-image verdict" || return 0
+  # The 0.4.1 image is a build product kept by hand, not in the repository.
+  [ -f "$OLD_IMAGE_DIR/sysemble-vm.json" ] || { skip "two-host cross-image verdict: needs the 0.4.1 image at $OLD_IMAGE_DIR"; return 0; }
+  M3_PROBLEMS=""
+  local ev05 ev04 job
+  run_cli_timeout 900 verify "$M3_ENV" --file m3/pass.yaml --wait=800 --json
+  [ "$RC" -eq 0 ] || { fail "R226 0.5 verdict failed: $(m3_show "$OUT" 400)"; return 0; }
+  ev05=$(jqr '.data.result.evidence // empty' "$OUT")
+  [ -n "$ev05" ] || { fail "R226 0.5 run has no evidence"; return 0; }
+  # Stop the 0.5 workspace before the second host starts its own machine.
+  run_cli_timeout 120 env down "$M3_ENV" --json >/dev/null 2>&1 || true
+  # A second host with its own home and with the 0.4.1 image as its default.
+  local save_home="$SYSEMBLE_HOME" save_socket="$SOCKET" save_log="$HOST_LOG" save_pid="$HOST_PID"
+  local save_root="${SYSEMBLE_TEST_IMAGE_ROOT:-}" save_default="${SYSEMBLE_TEST_DEFAULT_IMAGE:-}"
+  local home04="$M3_DIR/home04" root04="$M3_DIR/image-root04"
+  mkdir -p "$home04" "$root04"
+  ln -sfn "$OLD_IMAGE_DIR" "$root04/0.4.1"
+  export SYSEMBLE_HOME="$home04"
+  SOCKET="$home04/run/api.sock"
+  HOST_LOG="$M3_DIR/host04.log"
+  if ! host_start_at "$home04" "$HOST_LOG" "sysemble-vm:0.4.1" "$root04"; then
+    fail "R226 second host did not start: $(m3_show "$HOST_LOG" 400)"
+    export SYSEMBLE_HOME="$save_home"; SOCKET="$save_socket"; HOST_LOG="$save_log"; HOST_PID="$save_pid"
+    SYSEMBLE_TEST_IMAGE_ROOT="$save_root"; SYSEMBLE_TEST_DEFAULT_IMAGE="$save_default"
+    return 0
+  fi
+  SOCKET=$(awk '/^ready /{print $2; exit}' "$HOST_LOG")
+  run_cli_timeout 400 env up --name m3-041 --repo "$M3_REPO" --wait=300 --json
+  if [ "$RC" -ne 0 ]; then
+    fail "R226 0.4.1 workspace did not start on the second host: $(m3_show "$OUT" 400)"
+    host_stop; chmod -R u+w "$home04" 2>/dev/null || true; rm -rf -- "$home04" "$root04"
+    export SYSEMBLE_HOME="$save_home"; SOCKET="$save_socket"; HOST_LOG="$save_log"; HOST_PID="$save_pid"
+    SYSEMBLE_TEST_IMAGE_ROOT="$save_root"; SYSEMBLE_TEST_DEFAULT_IMAGE="$save_default"
+    return 0
+  fi
+  run_cli_timeout 900 verify m3-041 --file m3/pass.yaml --wait=800 --json
+  if [ "$RC" -ne 0 ]; then
+    fail "R226 0.4.1 verdict failed: $(m3_show "$OUT" 400)"
+    run_cli_timeout 120 env rm m3-041 --json >/dev/null 2>&1 || true
+    host_stop; chmod -R u+w "$home04" 2>/dev/null || true; rm -rf -- "$home04" "$root04"
+    export SYSEMBLE_HOME="$save_home"; SOCKET="$save_socket"; HOST_LOG="$save_log"; HOST_PID="$save_pid"
+    SYSEMBLE_TEST_IMAGE_ROOT="$save_root"; SYSEMBLE_TEST_DEFAULT_IMAGE="$save_default"
+    return 0
+  fi
+  ev04=$(jqr '.data.result.evidence // empty' "$OUT")
+  if [ -z "$ev04" ]; then
+    fail "R226 0.4.1 run has no evidence"
+    run_cli_timeout 120 env rm m3-041 --json >/dev/null 2>&1 || true
+    host_stop; chmod -R u+w "$home04" 2>/dev/null || true; rm -rf -- "$home04" "$root04"
+    export SYSEMBLE_HOME="$save_home"; SOCKET="$save_socket"; HOST_LOG="$save_log"; HOST_PID="$save_pid"
+    SYSEMBLE_TEST_IMAGE_ROOT="$save_root"; SYSEMBLE_TEST_DEFAULT_IMAGE="$save_default"
+    return 0
+  fi
+  # Read the 0.4.1 evidence while its host is still current; after switching
+  # home back, e1 would name the other host's first evidence.
+  mkdir -p "$ROOT/target/reports/h3a-e2e"
+  local full05="$ROOT/target/reports/h3a-e2e/r226-05-inputs-full.json"
+  local full04="$ROOT/target/reports/h3a-e2e/r226-04-inputs-full.json"
+  local v05 v04
+  run_cli_timeout 60 evidence show "$ev04" --json
+  jq -S '.data.manifest.inputs' "$OUT" >"$full04"
+  v04=$(jqr '.data.manifest.verdict // empty' "$OUT")
+  run_cli_timeout 120 env rm m3-041 --json >/dev/null 2>&1 || true
+  host_stop
+  chmod -R u+w "$home04" 2>/dev/null || true
+  rm -rf -- "$home04" "$root04"
+  export SYSEMBLE_HOME="$save_home"; SOCKET="$save_socket"; HOST_LOG="$save_log"; HOST_PID="$save_pid"
+  SYSEMBLE_TEST_IMAGE_ROOT="$save_root"; SYSEMBLE_TEST_DEFAULT_IMAGE="$save_default"
+  run_cli_timeout 60 evidence show "$ev05" --json
+  jq -S '.data.manifest.inputs' "$OUT" >"$full05"
+  v05=$(jqr '.data.manifest.verdict // empty' "$OUT")
+  local bi05 bi04 sh05 sh04 disk05 disk04
+  bi05=$(jq -r '.base_image // empty' "$full05"); bi04=$(jq -r '.base_image // empty' "$full04")
+  sh05=$(jq -r '.base_image_sha256 // empty' "$full05"); sh04=$(jq -r '.base_image_sha256 // empty' "$full04")
+  disk05=$(jq -r '.disk.sha256 // empty' "$IMAGE_DIR/sysemble-vm.json")
+  disk04=$(jq -r '.disk.sha256 // empty' "$OLD_IMAGE_DIR/sysemble-vm.json")
+  [ "$bi05" = "sysemble-vm:0.5.0" ] || m3_add "0.5 base_image=[$bi05], expected sysemble-vm:0.5.0"
+  [ "$bi04" = "sysemble-vm:0.4.1" ] || m3_add "0.4.1 base_image=[$bi04], expected sysemble-vm:0.4.1"
+  [ "$sh05" = "$disk05" ] || m3_add "0.5 base_image_sha256=[$sh05], manifest disk.sha256=[$disk05]"
+  [ "$sh04" = "$disk04" ] || m3_add "0.4.1 base_image_sha256=[$sh04], manifest disk.sha256=[$disk04]"
+  [ "$sh05" != "$sh04" ] || m3_add "both base images have the same sha256=[$sh05]"
+  local keys05 keys04 files05 files04 removed05 removed04 cmp05 cmp04 keydiff
+  keys05=$(jq -r '. | keys_unsorted[]' "$full05" | sort)
+  keys04=$(jq -r '. | keys_unsorted[]' "$full04" | sort)
+  keydiff=$(comm -3 <(printf '%s\n' "$keys05") <(printf '%s\n' "$keys04") | tr '\n' ' ')
+  [ -z "$keydiff" ] || m3_add "top-level input keys differ: $keydiff"
+  files05=$(jq '.files | length' "$full05"); files04=$(jq '.files | length' "$full04")
+  removed05=$(jq --arg s "$sh05" '[.files[] | select(.sha256 == $s)] | length' "$full05")
+  removed04=$(jq --arg s "$sh04" '[.files[] | select(.sha256 == $s)] | length' "$full04")
+  cmp05="$M3_DIR/out/r226-05-compare.json"; cmp04="$M3_DIR/out/r226-04-compare.json"
+  jq -S --arg s "$sh05" 'del(.base_image,.base_image_sha256) | .files |= map(select(.sha256 != $s))' "$full05" >"$cmp05"
+  jq -S --arg s "$sh04" 'del(.base_image,.base_image_sha256) | .files |= map(select(.sha256 != $s))' "$full04" >"$cmp04"
+  cmp -s "$cmp05" "$cmp04" || m3_add "non-base inputs differ: $(diff -u "$cmp05" "$cmp04" | head -30 | tr '\n' ' ')"
+  [ "$v05" = "$v04" ] || m3_add "verdicts differ: 0.5=$v05 0.4.1=$v04"
+  m3_done "R226 base images 0.5=$bi05/$sh05 (manifest $disk05), 0.4.1=$bi04/$sh04 (manifest $disk04); differing keys=base_image,base_image_sha256; files $files05/$files04, same non-base $((files05-removed05))/$((files04-removed04)), base-image file entries $removed05/$removed04; verdicts $v05=$v04"
+}
+
 m3_check() { # id description function
   local started; started=$(now_ms)
   local before=$((PASS + FAIL + SKIP))
@@ -823,6 +982,8 @@ m3_segment_run() {
   m3_check R222 "bisection" r222
   m3_check R223 "history" r223
   m3_check R224 "no regression" r224
+  m3_check R225 "closed verifier has no display" r225
+  m3_check R226 "verdict inputs match across images" r226
   m3_end
   M3_SECONDS=$(( ($(now_ms) - started) / 1000 ))
   printf 'M3 segment took %s s\n' "$M3_SECONDS"
