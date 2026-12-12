@@ -116,6 +116,8 @@ check() { # id description function
       :
     elif [[ ",$ONLY," == *",MH,"* && "$1" =~ ^R4[0-9][0-9]$ ]]; then
       :
+    elif [[ ",$ONLY," == *",R44x,"* && "$1" =~ ^R44[0-9]$ ]]; then
+      :
     else
       case "$1" in
         R01|R02|R03|R04) ;; # setup always runs

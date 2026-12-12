@@ -14,6 +14,12 @@ MH_READY=0
 MH_SECONDS=0
 MH_SESSION=mh
 MH_PROBLEMS=""
+MH_DISPLAY_ENV=""
+MH_DISPLAY_HELPER_PID=""
+MH_DISPLAY_RSS=""
+MH_NODISPLAY_ENV=""
+MH_DISPLAY_READY_SEC=""
+MH_NO_DISPLAY_RSS=""
 MH_TARGETS_READY=0
 MH_TARGETS_WHY=""
 MH_TAG=""
@@ -46,6 +52,7 @@ mh_begin() {
   export SYSEMBLE_HOME="$MH_DIR/home"
   SOCKET="$SYSEMBLE_HOME/run/api.sock"
   ln -s "$IMAGE_DIR" "$SYSEMBLE_HOME/images/$VERSION" 2>/dev/null || true
+  export SYSEMBLE_DISPLAY_WITHOUT_DESKTOP=1
   host_start 1 || return 1
   run_cli_timeout 400 env up --name "$MH_ENV" --repo "$MH_REPO" --wait=300 --json
   [ "$RC" -eq 0 ] && [ "$(mh_value '.data.result.state')" = ready ] || return 1
@@ -58,6 +65,7 @@ mh_end() {
   mh_targets_cleanup
   [ "$MH_READY" -eq 1 ] && run_cli_timeout 120 env rm "$MH_ENV" --json >/dev/null 2>&1 || true
   host_stop
+  unset SYSEMBLE_DISPLAY_WITHOUT_DESKTOP
   [ -n "$MH_DIR" ] && chmod -R u+w "$MH_DIR/home/evidence" "$MH_DIR/home/artifacts" 2>/dev/null || true
   return 0
 }
@@ -893,6 +901,307 @@ r430() {
   mh_done "R430 deep home (${#SYSEMBLE_HOME} bytes) short socket=$sock len=${#sock}, 600, first_picture_ms=$first, ${pw}x${ph}; cleaned"
 }
 
+
+# ------------------------------------------------------------- H3a helpers
+
+mh_png_digest() { # file -> SHA-256 of the PNG bytes
+  shasum -a 256 "$1" 2>/dev/null | awk '{print $1}'
+}
+mh_png_size() { # file -> "WxH"
+  python3 - "$1" <<'PY'
+import struct,sys
+with open(sys.argv[1],'rb') as f: d=f.read(33)
+if d[:8] != b'\x89PNG\r\n\x1a\n' or d[12:16] != b'IHDR': print('not-png'); raise SystemExit
+w,h=struct.unpack('>II',d[16:24]); print('%dx%d'%(w,h))
+PY
+}
+mh_helper_pid() { # env-name
+  pgrep -f "sysemble-vm serve.*$1" 2>/dev/null | head -1
+}
+mh_helper_line() {
+  pgrep -fl 'sysemble-vm serve' 2>/dev/null
+}
+mh_rss() { # pid -> KiB
+  local v; v=$(ps -o rss= -p "$1" 2>/dev/null | tr -d ' \n')
+  if [ -n "$v" ]; then printf '%s' "$v"; return; fi
+  python3 - "$1" <<'PY'
+import ctypes,os,struct,sys
+try:
+    lib=ctypes.CDLL('/usr/lib/libproc.dylib')
+    lib.proc_pidinfo.argtypes=[ctypes.c_int,ctypes.c_int,ctypes.c_uint64,ctypes.c_void_p,ctypes.c_int]
+    lib.proc_pidinfo.restype=ctypes.c_int
+    buf=ctypes.create_string_buffer(256)
+    if lib.proc_pidinfo(int(sys.argv[1]),4,0,buf,256) > 0:
+        print(struct.unpack_from('<2Q',buf.raw,0)[1]//1024)
+except Exception:
+    pass
+PY
+}
+mh_env_status() { # name
+  run_cli_timeout 30 env status "$1" --json
+}
+mh_env_frame() { # name outfile [extra...]
+  local n=$1 out=$2; shift 2
+  run_cli_timeout 60 env frame "$n" --out "$out" "$@" --json
+}
+mh_wait_job() { # job id
+  run_cli_timeout 400 job wait "$1" --json
+}
+
+# ------------------------------------------------------------- H3a checks
+
+r440() {
+  MH_PROBLEMS=""
+  if ! mh_ensure_host; then fail "R440 could not start the MH host"; return 0; fi
+  # The base MH workspace is not reused for H3a.
+  if [ -n "${MH_ENV:-}" ]; then
+    mh_user env.handback "{\"env\":\"$MH_ENV\"}" >/dev/null 2>&1 || true
+    run_cli_timeout 90 env rm "$MH_ENV" --json >/dev/null 2>&1 || true
+  fi
+  local suffix; suffix=$(python3 -c 'import secrets; print(secrets.token_hex(3))')
+  MH_DISPLAY_ENV="mhd-$suffix"
+  local st; st=$(now_ms)
+  run_cli_timeout 400 env up --name "$MH_DISPLAY_ENV" --repo "$MH_REPO" --display --wait=300 --json
+  [ "$RC" -eq 0 ] && [ "$(mh_value '.data.result.state')" = ready ] || { fail "R440 display env up failed: $(mh_show "$OUT" 500)"; return 0; }
+  MH_DISPLAY_READY_SEC=$(( ($(now_ms) - st) / 1000 ))
+  MH_ENV="$MH_DISPLAY_ENV"
+  mh_env_status "$MH_DISPLAY_ENV"
+  [ "$RC" -eq 0 ] || { fail "R440 env status failed: $(mh_show "$OUT" 300)"; return 0; }
+  local dw dh wo; dw=$(mh_value '.data.display.width'); dh=$(mh_value '.data.display.height'); wo=$(mh_value '.data.display.window_open')
+  [ "$dw" = 1280 ] && [ "$dh" = 800 ] || mh_add "display=${dw}x${dh}, expected 1280x800"
+  [ "$wo" = false ] || mh_add "display.window_open=$wo, expected false"
+  local line pid; line=$(pgrep -fl "sysemble-vm serve.*$MH_DISPLAY_ENV" 2>/dev/null | head -1); pid=$(printf '%s\n' "$line" | awk '{print $1}')
+  [ -n "$line" ] || mh_add "no helper serve line found for $MH_DISPLAY_ENV"
+  printf '%s' "$line" | grep -q -- '--display 1280x800' || mh_add "helper line lacks --display 1280x800: $line"
+  MH_DISPLAY_HELPER_PID=$pid
+  [ -n "$pid" ] && MH_DISPLAY_RSS=$(mh_rss "$pid")
+  run_cli_timeout 30 env exec "$MH_DISPLAY_ENV" --json -- cat /proc/cmdline
+  [ "$RC" -eq 0 ] || mh_add "could not read /proc/cmdline: $(mh_show "$OUT")"
+  printf '%s' "$(mh_value '.data.stdout')" | grep -q 'sysemble.display=1' || mh_add "/proc/cmdline lacks sysemble.display=1: $(mh_value '.data.stdout')"
+  mh_done "R440 display ready in ${MH_DISPLAY_READY_SEC}s, status=1280x800 window_open=false, helper=--display 1280x800, cmdline marker present"
+}
+
+r441() {
+  MH_PROBLEMS=""
+  [ -n "$MH_DISPLAY_ENV" ] || { fail "R441 no display env"; return 0; }
+  mkdir -p "$ROOT/target/reports/h3a-e2e"
+  mh_env_frame "$MH_DISPLAY_ENV" "$ROOT/target/reports/h3a-e2e/r441.png"
+  [ "$RC" -eq 0 ] || { fail "R441 env frame failed: $(mh_show "$OUT" 500)"; return 0; }
+  local digest size dims
+  digest=$(mh_value '.data.frame.digest'); size=$(stat -f '%z' "$ROOT/target/reports/h3a-e2e/r441.png" 2>/dev/null || echo 0)
+  dims=$(mh_png_size "$ROOT/target/reports/h3a-e2e/r441.png")
+  MH_R441_DIGEST=$digest
+  [ -n "$digest" ] || mh_add "frame.digest is empty"
+  [ "$dims" = 1280x800 ] || mh_add "PNG is $dims, expected 1280x800"
+  [ "$size" -gt 2048 ] || mh_add "PNG is only $size bytes, expected more than 2 KB"
+  mh_done "R441 frame 1280x800, digest non-empty, PNG $size bytes"
+}
+
+r442() {
+  MH_PROBLEMS=""
+  [ -n "$MH_DISPLAY_ENV" ] || { fail "R442 no display env"; return 0; }
+  local script b64
+  script=$(python3 - <<'PY'
+print("printf '\\033[2J\\033[H%s' " + "X"*40)
+PY
+)
+  b64=$(printf '%s' "$script" | base64 | tr -d '\n')
+  run_cli_timeout 30 env exec "$MH_DISPLAY_ENV" --json -- sh -c \
+    "echo '$b64' | base64 -d >/tmp/r442.sh; if sudo -n sh -c 'sh /tmp/r442.sh > /dev/tty1' 2>/dev/null; then echo tty1; elif sudo -n sh -c 'sh /tmp/r442.sh > /dev/console' 2>/dev/null; then echo console; else exit 1; fi"
+  [ "$RC" -eq 0 ] || { fail "R442 could not write the console: $(mh_show "$OUT" 400)"; return 0; }
+  local used_console; used_console=$(mh_value '.data.stdout' | tr -d '\n')
+  [ -n "$used_console" ] || used_console=unknown
+  sleep 1
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a1.png" --region 0,0,160,16
+  [ "$RC" -eq 0 ] || { fail "R442 A1 frame failed: $(mh_show "$OUT" 300)"; return 0; }
+  local a1; a1=$(mh_png_digest "$MH_DIR/out/r442-a1.png")
+  sleep 1.5
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a2.png" --region 0,0,160,16
+  [ "$RC" -eq 0 ] || { fail "R442 A2 frame failed: $(mh_show "$OUT" 300)"; return 0; }
+  local a2; a2=$(mh_png_digest "$MH_DIR/out/r442-a2.png")
+  # write 40 O
+  script=$(python3 - <<'PY'
+print("printf '\\033[2J\\033[H%s' " + "O"*40)
+PY
+)
+  b64=$(printf '%s' "$script" | base64 | tr -d '\n')
+  run_cli_timeout 30 env exec "$MH_DISPLAY_ENV" --json -- sh -c \
+    "echo '$b64' | base64 -d >/tmp/r442.sh; if sudo -n sh -c 'sh /tmp/r442.sh > /dev/tty1' 2>/dev/null; then echo tty1; elif sudo -n sh -c 'sh /tmp/r442.sh > /dev/console' 2>/dev/null; then echo console; else exit 1; fi" >/dev/null
+  [ "$RC" -eq 0 ] || { fail "R442 could not write the O line: $(mh_show "$OUT" 400)"; return 0; }
+  sleep 1
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-b.png" --region 0,0,160,16
+  [ "$RC" -eq 0 ] || { fail "R442 B frame failed: $(mh_show "$OUT" 300)"; return 0; }
+  local b; b=$(mh_png_digest "$MH_DIR/out/r442-b.png")
+  # write 40 X again
+  script=$(python3 - <<'PY'
+print("printf '\\033[2J\\033[H%s' " + "X"*40)
+PY
+)
+  b64=$(printf '%s' "$script" | base64 | tr -d '\n')
+  run_cli_timeout 30 env exec "$MH_DISPLAY_ENV" --json -- sh -c \
+    "echo '$b64' | base64 -d >/tmp/r442.sh; if sudo -n sh -c 'sh /tmp/r442.sh > /dev/tty1' 2>/dev/null; then echo tty1; elif sudo -n sh -c 'sh /tmp/r442.sh > /dev/console' 2>/dev/null; then echo console; else exit 1; fi" >/dev/null
+  [ "$RC" -eq 0 ] || { fail "R442 could not rewrite the X line: $(mh_show "$OUT" 400)"; return 0; }
+  sleep 1
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-a3.png" --region 0,0,160,16
+  [ "$RC" -eq 0 ] || { fail "R442 A3 frame failed: $(mh_show "$OUT" 300)"; return 0; }
+  local a3; a3=$(mh_png_digest "$MH_DIR/out/r442-a3.png")
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r442-k.png" --region 640,400,160,16
+  [ "$RC" -eq 0 ] || { fail "R442 K frame failed: $(mh_show "$OUT" 300)"; return 0; }
+  local k; k=$(mh_png_digest "$MH_DIR/out/r442-k.png")
+  local sa sb sk; sa=$(printf '%s' "$a1" | cut -c1-12); sb=$(printf '%s' "$b" | cut -c1-12); sk=$(printf '%s' "$k" | cut -c1-12)
+  [ -n "$a1" ] || mh_add "A1 digest is empty"
+  [ "$a1" = "$a2" ] || mh_add "A1=$(printf '%s' "$a1" | cut -c1-12) A2=$(printf '%s' "$a2" | cut -c1-12), expected equal"
+  [ "$b" != "$a1" ] || mh_add "B=$(printf '%s' "$b" | cut -c1-12) equals A1, expected different"
+  [ "$a3" = "$a1" ] || mh_add "A3=$(printf '%s' "$a3" | cut -c1-12) A1=$sa, expected equal"
+  [ "$k" != "$a1" ] || mh_add "K=$sk equals A1, expected different"
+  mh_done "R442 region 0,0,160,16: A1=$sa A2 equal; B=$sb differs; A3 returns to A1=$sa; K=$sk differs; console=$used_console"
+}
+
+r443() {
+  MH_PROBLEMS=""
+  [ -n "$MH_DISPLAY_ENV" ] || { fail "R443 no display env"; return 0; }
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r443-small.png" --region 0,0,320,200
+  [ "$RC" -eq 0 ] || { fail "R443 region failed: $(mh_show "$OUT" 300)"; return 0; }
+  [ "$(mh_png_size "$MH_DIR/out/r443-small.png")" = 320x200 ] || mh_add "region size=$(mh_png_size "$MH_DIR/out/r443-small.png"), expected 320x200"
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r443-large.png" --region 0,0,320,200 --scale 2
+  [ "$RC" -eq 0 ] || { fail "R443 scale failed: $(mh_show "$OUT" 300)"; return 0; }
+  [ "$(mh_png_size "$MH_DIR/out/r443-large.png")" = 640x400 ] || mh_add "scaled size=$(mh_png_size "$MH_DIR/out/r443-large.png"), expected 640x400"
+  mh_env_frame "$MH_DISPLAY_ENV" "$MH_DIR/out/r443-out.png" --region 1200,700,200,200
+  [ "$(mh_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "out-of-range code=$(mh_code), expected SYSEMBLE_INVALID_ARGUMENT: $(mh_show "$OUT" 300)"
+  mh_done "R443 320x200, 640x400, and out-of-range invalid"
+}
+
+r444() {
+  MH_PROBLEMS=""
+  [ -n "$MH_DISPLAY_ENV" ] || { fail "R444 no display env"; return 0; }
+  local take owner; take=$(mh_user env.takeover "{\"env\":\"$MH_DISPLAY_ENV\"}"); owner=$(printf '%s' "$take" | jq -r '.result.owner // empty')
+  [ "$owner" = user ] || mh_add "takeover owner=$owner"
+  run_cli_timeout 30 env frame "$MH_DISPLAY_ENV" --out "$MH_DIR/out/r444-agent.png" --json
+  [ "$(mh_code)" = SYSEMBLE_USER_IN_CONTROL ] || mh_add "agent frame while user controls code=$(mh_code), expected SYSEMBLE_USER_IN_CONTROL: $(mh_show "$OUT" 300)"
+  local user; user=$(mh_user env.frame "{\"env\":\"$MH_DISPLAY_ENV\"}")
+  printf '%s' "$user" | jq -e '.result.png_base64 | length > 0' >/dev/null 2>&1 || mh_add "user env.frame has no png_base64: $(printf '%s' "$user" | head -c 300)"
+  mh_user env.handback "{\"env\":\"$MH_DISPLAY_ENV\"}" >/dev/null
+  run_cli_timeout 30 env frame "$MH_DISPLAY_ENV" --out "$MH_DIR/out/r444-back.png" --json
+  [ "$RC" -eq 0 ] || mh_add "agent frame after handback failed: $(mh_show "$OUT" 300)"
+  mh_done "R444 agent refused, user frame has png_base64, agent frame works after handback"
+}
+
+r445() {
+  MH_PROBLEMS=""
+  [ -n "$MH_DISPLAY_ENV" ] || { fail "R445 no display env"; return 0; }
+  run_cli_timeout 90 env down "$MH_DISPLAY_ENV" --json
+  [ "$RC" -eq 0 ] || mh_add "env down failed: $(mh_show "$OUT" 300)"
+  run_cli_timeout 30 env frame "$MH_DISPLAY_ENV" --out "$MH_DIR/out/r445-down.png" --json
+  [ "$(mh_code)" = SYSEMBLE_BUSY ] || mh_add "frame after down code=$(mh_code), expected SYSEMBLE_BUSY: $(mh_show "$OUT" 300)"
+  printf '%s' "$(mh_value '.error.message')" | grep -q 'not running' || mh_add "frame after down message=$(mh_value '.error.message')"
+  run_cli_timeout 400 env up --name "$MH_DISPLAY_ENV" --repo "$MH_REPO" --wait=300 --json
+  [ "$RC" -eq 0 ] || { fail "R445 env up without --display failed: $(mh_show "$OUT" 400)"; return 0; }
+  mh_env_status "$MH_DISPLAY_ENV"
+  [ "$(mh_value '.data.display.width')" = 1280 ] && [ "$(mh_value '.data.display.height')" = 800 ] || mh_add "record display after up=$(mh_value '.data.display')"
+  run_cli_timeout 30 env frame "$MH_DISPLAY_ENV" --out "$MH_DIR/out/r445-restored.png" --json
+  [ "$RC" -eq 0 ] || mh_add "frame after record restore failed: $(mh_show "$OUT" 300)"
+  local resp code msg; resp=$(socket_call env.up "{\"name\":\"$MH_DISPLAY_ENV\",\"display\":false}" "$MH_SESSION")
+  code=$(printf '%s' "$resp" | jq -r '.error.code // empty' 2>/dev/null); msg=$(printf '%s' "$resp" | jq -r '.error.message // empty' 2>/dev/null)
+  [ "$code" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "running display:false code=$code"
+  printf '%s' "$msg" | grep -qF 'already running with a different configuration' || mh_add "running display:false message=[$msg]"
+  printf '%s' "$msg" | grep -qF 'display' || mh_add "running display:false message lacks display=[$msg]"
+  run_cli_timeout 90 env down "$MH_DISPLAY_ENV" --json
+  local resp2 job; resp2=$(socket_call env.up "{\"name\":\"$MH_DISPLAY_ENV\",\"repo\":\"$MH_REPO\",\"display\":false}" "$MH_SESSION")
+  printf '%s' "$resp2" | jq -e '.error == null' >/dev/null 2>&1 || mh_add "display:false up after down failed: $(printf '%s' "$resp2" | head -c 300)"
+  job=$(printf '%s' "$resp2" | jq -r '.result.job // empty' 2>/dev/null)
+  [ -n "$job" ] && mh_wait_job "$job" >/dev/null
+  mh_env_status "$MH_DISPLAY_ENV"
+  jq -e '.data | has("display")' "$OUT" >/dev/null 2>&1 && mh_add "status still has a display key after display:false: $(mh_value '.data.display')" || true
+  run_cli_timeout 30 env frame "$MH_DISPLAY_ENV" --out "$MH_DIR/out/r445-off.png" --json
+  [ "$(mh_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "frame with display off code=$(mh_code), expected SYSEMBLE_INVALID_ARGUMENT"
+  printf '%s' "$(mh_value '.error.message')" | grep -q 'has no display' || mh_add "frame off message=$(mh_value '.error.message')"
+  run_cli_timeout 90 env rm "$MH_DISPLAY_ENV" --json >/dev/null 2>&1 || true
+  mh_done "R445 down BUSY; record restore; running display:false rejected; off state has no display"
+}
+
+r446() {
+  MH_PROBLEMS=""
+  if ! mh_ensure_host; then fail "R446 no host"; return 0; fi
+  local suffix; suffix=$(python3 -c 'import secrets; print(secrets.token_hex(3))'); MH_NODISPLAY_ENV="mhn-$suffix"
+  local start; start=$(now_ms)
+  run_cli_timeout 400 env up --name "$MH_NODISPLAY_ENV" --repo "$MH_REPO" --wait=300 --json
+  [ "$RC" -eq 0 ] || { fail "R446 no-display env up failed: $(mh_show "$OUT" 400)"; return 0; }
+  local ready=$(( ($(now_ms) - start) / 1000 ))
+  mh_env_status "$MH_NODISPLAY_ENV"
+  jq -e '.data | has("display")' "$OUT" >/dev/null 2>&1 && mh_add "no-display status has a display key: $(mh_value '.data.display')" || true
+  run_cli_timeout 30 env frame "$MH_NODISPLAY_ENV" --out "$MH_DIR/out/r446.png" --json
+  [ "$(mh_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "no-display frame code=$(mh_code), expected SYSEMBLE_INVALID_ARGUMENT"
+  printf '%s' "$(mh_value '.error.message')" | grep -q 'has no display' || mh_add "no-display frame message=$(mh_value '.error.message')"
+  local line pid; line=$(pgrep -fl "sysemble-vm serve.*$MH_NODISPLAY_ENV" 2>/dev/null | head -1); pid=$(printf '%s\n' "$line" | awk '{print $1}')
+  [ -n "$line" ] || mh_add "no-display helper line not found"
+  printf '%s' "$line" | grep -q -- '--display' && mh_add "no-display helper has --display: $line"
+  MH_NO_DISPLAY_RSS=$([ -n "$pid" ] && mh_rss "$pid")
+  run_cli_timeout 30 env exec "$MH_NODISPLAY_ENV" --json -- cat /proc/cmdline
+  printf '%s' "$(mh_value '.data.stdout')" | grep -q 'sysemble.display' && mh_add "no-display cmdline has sysemble.display: $(mh_value '.data.stdout')"
+  run_cli_timeout 90 env rm "$MH_NODISPLAY_ENV" --json >/dev/null 2>&1 || true
+  mh_done "R446 no display: ready in ${ready}s, display absent, helper no --display, cmdline clean, rss display=${MH_DISPLAY_RSS:-unavailable} no-display=${MH_NO_DISPLAY_RSS:-unavailable}"
+}
+
+r447() {
+  MH_PROBLEMS=""
+  local suffix; suffix=$(python3 -c 'import secrets; print(secrets.token_hex(3))'); local name="mhx-$suffix"
+  host_stop
+  unset SYSEMBLE_DISPLAY_WITHOUT_DESKTOP
+  export SYSEMBLE_HOME="$MH_DIR/home"
+  HOST_LOG="$TMP/host-no-display.log"
+  SOCKET="$SYSEMBLE_HOME/run/api.sock"
+  if ! host_start 1; then fail "R447 host without the switch did not start: $(mh_show "$HOST_LOG" 400)"; return 0; fi
+  SOCKET=$(awk '/^ready /{print $2; exit}' "$HOST_LOG")
+  run_cli_timeout 400 env up --name "$name" --repo "$MH_REPO" --display --wait=300 --json
+  [ "$(mh_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "no-desktop up code=$(mh_code), expected SYSEMBLE_INVALID_ARGUMENT: $(mh_show "$OUT" 300)"
+  printf '%s' "$(mh_value '.error.message')" | grep -q 'has no desktop' || mh_add "no-desktop message=$(mh_value '.error.message')"
+  run_cli_timeout 30 env list --json
+  printf '%s' "$(jqr '.data.envs[]?.name' "$OUT")" | grep -qx "$name" && mh_add "mhx workspace was left after refusal"
+  host_stop
+  export SYSEMBLE_DISPLAY_WITHOUT_DESKTOP=1
+  HOST_LOG="$TMP/host.log"
+  host_start 1 || { fail "R447 could not restore the display-enabled host"; return 0; }
+  SOCKET=$(awk '/^ready /{print $2; exit}' "$HOST_LOG")
+  mh_done "R447 without the switch: invalid with has no desktop; no mhx workspace; host restored"
+}
+
+r448() {
+  MH_PROBLEMS=""
+  if ! mh_ensure_host; then fail "R448 no host"; return 0; fi
+  local suffix; suffix=$(python3 -c 'import secrets; print(secrets.token_hex(3))'); local name="mhs-$suffix"
+  local resp job; resp=$(socket_call env.up "{\"name\":\"$name\",\"repo\":\"$MH_REPO\",\"display\":{\"width\":1024,\"height\":768}}" "$MH_SESSION")
+  printf '%s' "$resp" | jq -e '.error == null' >/dev/null 2>&1 || { fail "R448 sized env up failed: $(printf '%s' "$resp" | head -c 400)"; return 0; }
+  job=$(printf '%s' "$resp" | jq -r '.result.job // empty' 2>/dev/null)
+  [ -n "$job" ] && mh_wait_job "$job" >/dev/null
+  mh_env_status "$name"
+  [ "$(mh_value '.data.display.width')" = 1024 ] && [ "$(mh_value '.data.display.height')" = 768 ] || mh_add "sized status display=$(mh_value '.data.display')"
+  run_cli_timeout 60 env frame "$name" --out "$MH_DIR/out/r448.png" --json
+  [ "$RC" -eq 0 ] || mh_add "sized frame failed: $(mh_show "$OUT" 300)"
+  [ "$(mh_png_size "$MH_DIR/out/r448.png")" = 1024x768 ] || mh_add "sized frame PNG=$(mh_png_size "$MH_DIR/out/r448.png")"
+  local bad1 bad2
+  bad1=$(socket_call env.up "{\"name\":\"mhbad-a-$suffix\",\"display\":{\"width\":1001,\"height\":700}}" "$MH_SESSION")
+  bad2=$(socket_call env.up "{\"name\":\"mhbad-b-$suffix\",\"display\":{\"width\":4000,\"height\":3000}}" "$MH_SESSION")
+  printf '%s' "$bad1" | jq -r '.error.code // empty' | grep -qx SYSEMBLE_INVALID_ARGUMENT || mh_add "1001x700 code=$(printf '%s' "$bad1" | jq -r '.error.code // empty')"
+  printf '%s' "$bad1" | jq -r '.error.message // empty' | grep -q 'not offered' || mh_add "1001x700 message=$(printf '%s' "$bad1" | jq -r '.error.message // empty')"
+  printf '%s' "$bad2" | jq -r '.error.code // empty' | grep -qx SYSEMBLE_INVALID_ARGUMENT || mh_add "4000x3000 code=$(printf '%s' "$bad2" | jq -r '.error.code // empty')"
+  printf '%s' "$bad2" | jq -r '.error.message // empty' | grep -q 'not offered' || mh_add "4000x3000 message=$(printf '%s' "$bad2" | jq -r '.error.message // empty')"
+  run_cli_timeout 30 env list --json
+  for n in "mhbad-a-$suffix" "mhbad-b-$suffix"; do printf '%s\n' "$(jqr '.data.envs[]?.name' "$OUT")" | grep -qx "$n" && mh_add "invalid-size workspace $n was left"; done
+  run_cli_timeout 90 env rm "$name" --json >/dev/null 2>&1 || true
+  mh_done "R448 1024x768 works; 1001x700 and 4000x3000 invalid with not offered and no workspace"
+}
+
+mh_ensure_host() {
+  if [ -z "${HOST_PID:-}" ] || ! kill -0 "$HOST_PID" 2>/dev/null || [ ! -S "$SOCKET" ]; then
+    export SYSEMBLE_HOME="$MH_DIR/home"
+    SOCKET="$SYSEMBLE_HOME/run/api.sock"
+    HOST_LOG="$TMP/host.log"
+    export SYSEMBLE_DISPLAY_WITHOUT_DESKTOP=1
+    host_start 1 || return 1
+  fi
+  return 0
+}
+
 mh_check() {
   local started; started=$(now_ms)
   local before=$((PASS + FAIL + SKIP))
@@ -904,14 +1213,14 @@ mh_wanted() {
   if [ "$M2_ONLY" -eq 1 ] || [ "$M3_ONLY" -eq 1 ] || [ "$M4_ONLY" -eq 1 ]; then return 1; fi
   [ "$ONLY_SET" -eq 0 ] && return 0
   case ",$ONLY," in
-    *,MH,*|*,R4[0-9][0-9],*) return 0 ;;
+    *,MH,*|*,R4[0-9][0-9],*|*,R44x,*) return 0 ;;
   esac
   return 1
 }
 
 mh_segment_run() {
   mh_wanted || return 0
-  printf '\n--- MH segment (H1 handover, design 0021) ---\n'
+  printf '\n--- MH segment (H1 handover 0021, H2a/H2b target views, H3a workspace display 0024) ---\n'
   local started; started=$(now_ms)
   ID=R400
   if ! mh_begin; then
@@ -943,6 +1252,15 @@ mh_segment_run() {
   mh_check R428 "token leaves no trace" r428
   mh_check R429 "workspace stop closes the fast path" r429
   mh_check R430 "deep home uses the short display socket" r430
+  mh_check R440 "workspace display comes up" r440
+  mh_check R441 "workspace frame is an image" r441
+  mh_check R442 "workspace frame follows console output" r442
+  mh_check R443 "workspace frame region and scale" r443
+  mh_check R444 "workspace frame follows control" r444
+  mh_check R445 "display stops, is kept and can be turned off" r445
+  mh_check R446 "workspace without a display is unchanged" r446
+  mh_check R447 "no desktop image is refused without the switch" r447
+  mh_check R448 "display sizes" r448
   mh_end
   MH_SECONDS=$(( ($(now_ms) - started) / 1000 ))
   printf 'MH segment took %s s\n' "$MH_SECONDS"
