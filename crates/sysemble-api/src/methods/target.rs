@@ -216,6 +216,10 @@ pub struct TargetDefinition {
     /// 默认 `true`；`false` 时没有画面，也没有模拟键盘。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
+    /// 默认 `false`；`true` 时被测机多一个绝对定位的指点设备（virtio），`target.input` 的指点动作才送得进去。
+    /// 它改变被测机的硬件，所以要写在定义里；需要有画面。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<bool>,
     /// 额外的盘，按顺序接在主盘后面。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<TargetDisk>,
@@ -391,6 +395,10 @@ impl TargetDefinition {
         self.display.unwrap_or(true)
     }
 
+    pub fn pointer(&self) -> bool {
+        self.pointer.unwrap_or(false)
+    }
+
     pub fn boot_timeout_s(&self) -> u64 {
         self.boot_timeout_s.unwrap_or(DEFAULT_BOOT_TIMEOUT_S)
     }
@@ -461,6 +469,9 @@ impl TargetDefinition {
                     "clock: only a `{TARGET_API_VERSION_V2}` definition may have a clock"
                 ));
             }
+        }
+        if self.pointer() && !self.display() {
+            problems.push("pointer: a target without a display has no pointing device".to_string());
         }
         if self.networks.len() > NICS_MAX {
             problems.push(format!(
@@ -857,6 +868,117 @@ pub const NAMED_KEYS: &[&str] = &[
 /// Modifiers, in the only order they may be written.
 pub const KEY_MODIFIERS: &[&str] = &["ctrl", "alt", "shift"];
 
+/// The most pointer actions one `target.input` call takes.
+pub const POINTER_ACTIONS_MAX: usize = 64;
+
+/// The most lines one `scroll` action scrolls, either way.
+pub const SCROLL_LINES_MAX: i32 = 100;
+
+/// A button of the pointing device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Right,
+    Middle,
+}
+
+impl PointerButton {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PointerButton::Left => "left",
+            PointerButton::Right => "right",
+            PointerButton::Middle => "middle",
+        }
+    }
+
+    fn parse(text: &str) -> Option<PointerButton> {
+        match text {
+            "left" => Some(PointerButton::Left),
+            "right" => Some(PointerButton::Right),
+            "middle" => Some(PointerButton::Middle),
+            _ => None,
+        }
+    }
+}
+
+/// One pointer action of `target.input`. Positions are pixels of the
+/// target's screen, counted from its top left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerAction {
+    Move {
+        x: u32,
+        y: u32,
+    },
+    Press(PointerButton),
+    Release(PointerButton),
+    Click {
+        x: u32,
+        y: u32,
+        button: PointerButton,
+    },
+    /// Positive scrolls down.
+    Scroll {
+        lines: i32,
+    },
+}
+
+/// Read one pointer action as it is written in `target.input`:
+/// `move:X,Y`, `click:X,Y` or `click:X,Y,BUTTON`, `press:BUTTON`,
+/// `release:BUTTON`, `scroll:LINES`. The error says what is wrong.
+pub fn parse_pointer_action(text: &str) -> Result<PointerAction, String> {
+    const FORMS: &str =
+        "the forms are move:X,Y  click:X,Y[,BUTTON]  press:BUTTON  release:BUTTON  scroll:LINES";
+    let (kind, rest) = text
+        .split_once(':')
+        .ok_or_else(|| format!("`{text}` is not a pointer action; {FORMS}"))?;
+    let button = |name: &str| {
+        PointerButton::parse(name)
+            .ok_or_else(|| format!("`{name}` is not a button; the buttons are left, right, middle"))
+    };
+    let position = |x: &str, y: &str| -> Result<(u32, u32), String> {
+        match (x.parse::<u32>(), y.parse::<u32>()) {
+            (Ok(x), Ok(y)) => Ok((x, y)),
+            _ => Err(format!(
+                "`{x},{y}` is not a position; a position is two whole numbers, X,Y"
+            )),
+        }
+    };
+    let parts: Vec<&str> = rest.split(',').collect();
+    match (kind, parts.as_slice()) {
+        ("move", [x, y]) => {
+            let (x, y) = position(x, y)?;
+            Ok(PointerAction::Move { x, y })
+        }
+        ("click", [x, y]) => {
+            let (x, y) = position(x, y)?;
+            Ok(PointerAction::Click {
+                x,
+                y,
+                button: PointerButton::Left,
+            })
+        }
+        ("click", [x, y, name]) => {
+            let (x, y) = position(x, y)?;
+            Ok(PointerAction::Click {
+                x,
+                y,
+                button: button(name)?,
+            })
+        }
+        ("press", [name]) => Ok(PointerAction::Press(button(name)?)),
+        ("release", [name]) => Ok(PointerAction::Release(button(name)?)),
+        ("scroll", [lines]) => match lines.parse::<i32>() {
+            Ok(lines) if lines != 0 && lines.abs() <= SCROLL_LINES_MAX => {
+                Ok(PointerAction::Scroll { lines })
+            }
+            _ => Err(format!(
+                "`{lines}` is not a number of lines; it is a whole number from -{SCROLL_LINES_MAX} to {SCROLL_LINES_MAX}, not 0"
+            )),
+        },
+        _ => Err(format!("`{text}` is not a pointer action; {FORMS}")),
+    }
+}
+
 /// Whether `name` is a key name (see [`NAMED_KEYS`]).
 pub fn is_key_name(name: &str) -> bool {
     let mut rest = name;
@@ -1218,6 +1340,12 @@ pub struct TargetInputParams {
     /// 要按的键，按顺序（命令行 `--key`，可重复）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
+    /// 指点动作，按顺序（命令行 `--pointer`，可重复）：`move:X,Y`、`click:X,Y`、`click:X,Y,按钮`、
+    /// `press:按钮`、`release:按钮`、`scroll:行数`（正数向下）。坐标是画面的像素，原点在左上；
+    /// 按钮是 `left`、`right`、`middle`。要被测机的定义里开了 `pointer`。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 64))]
+    pub pointer: Vec<String>,
     /// 送到哪里，默认模拟键盘。送到串口时只支持文字。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<InputSink>,
@@ -1236,8 +1364,32 @@ impl MethodParams for TargetInputParams {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        if has_text == !keys.is_empty() {
-            problems.push("/params: give exactly one of `text` and `keys`".to_string());
+        let pointer = params
+            .get("pointer")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let given = usize::from(has_text)
+            + usize::from(!keys.is_empty())
+            + usize::from(!pointer.is_empty());
+        if given != 1 {
+            problems.push("/params: give exactly one of `text`, `keys` and `pointer`".to_string());
+        }
+        if pointer.len() > POINTER_ACTIONS_MAX {
+            problems.push(format!(
+                "/params/pointer: {} actions; at most {POINTER_ACTIONS_MAX} go in one call",
+                pointer.len()
+            ));
+        }
+        for action in pointer.iter().filter_map(Value::as_str) {
+            if let Err(problem) = parse_pointer_action(action) {
+                problems.push(format!("/params/pointer: {problem}"));
+            }
+        }
+        if params.get("to").and_then(Value::as_str) == Some("serial") && !pointer.is_empty() {
+            problems.push(
+                "/params/pointer: pointer actions cannot be sent to the serial port".to_string(),
+            );
         }
         for key in keys.iter().filter_map(Value::as_str) {
             if !is_key_name(key) {
@@ -1257,9 +1409,29 @@ impl MethodParams for TargetInputParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TargetInputResult {
-    /// 发出了多少次按键（或多少字节，送到串口时）。
+    /// 发出了多少次按键（或多少字节，送到串口时；或多少个指点动作）。
     pub sent: u32,
-    pub to: InputSink,
+    pub to: InputWent,
+    /// 只在指点动作时有：换算坐标时用的画面大小，单位像素。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<ScreenSize>,
+}
+
+/// Where the input of one `target.input` call went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InputWent {
+    Keyboard,
+    Serial,
+    Pointer,
+}
+
+/// The size of a target's screen, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenSize {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Parameters of `target.exec`.
@@ -1521,6 +1693,10 @@ pub struct TargetSummary {
     pub name: String,
     pub state: TargetState,
     pub memory_mb: u64,
+    /// 有没有画面（也就是有没有模拟键盘）。
+    pub display: bool,
+    /// 有没有指点设备。
+    pub pointer: bool,
     /// 接着的网络，按定义里的顺序。
     pub networks: Vec<String>,
     pub made_by: super::MadeBy,

@@ -474,7 +474,7 @@ fn integer_sample(spec: &MethodSpec, arg: &CliArg) -> String {
 pub fn one_of_fields(spec: &MethodSpec) -> &'static [&'static str] {
     match spec.name {
         "target.wait" => &["serial", "text", "stage"],
-        "target.input" => &["text", "keys"],
+        "target.input" => &["text", "keys", "pointer"],
         "target.link" => &[
             "delay_ms",
             "jitter_ms",
@@ -561,6 +561,7 @@ fn option_sample(spec: &MethodSpec, arg: &CliArg) -> String {
         CliValueKind::Integer => format!("{option}={}", integer_sample(spec, arg)),
         CliValueKind::Bool => option.to_string(),
         CliValueKind::Strings if arg.field == "keys" => format!("{option}=enter"),
+        CliValueKind::Strings if arg.field == "pointer" => format!("{option}=click:10,20"),
         _ => format!("{option}={}", text_sample(arg)),
     }
 }
@@ -920,7 +921,7 @@ mod tests {
         let (script, script_path) = temp_script("target-alternatives");
         for (name, fields) in [
             ("target.wait", vec!["serial", "text", "stage"]),
-            ("target.input", vec!["text", "keys"]),
+            ("target.input", vec!["text", "keys", "pointer"]),
         ] {
             let spec = sysemble_api::find(name).unwrap();
             let variants = sample_argument_variants(spec, &script_path);

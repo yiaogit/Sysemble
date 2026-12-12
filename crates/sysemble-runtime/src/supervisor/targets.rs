@@ -914,6 +914,8 @@ impl Supervisor {
                 name: target,
                 state,
                 memory_mb: record.memory_mb,
+                display: record.display,
+                pointer: record.pointer,
                 networks: record.nics.iter().map(|nic| nic.net.clone()).collect(),
                 made_by: match record.made_by {
                     crate::target::store::MadeBy::Agent => sysemble_api::MadeBy::Agent,
@@ -1190,6 +1192,7 @@ impl Supervisor {
                 target.input(
                     params.text.as_deref(),
                     &params.keys,
+                    &params.pointer,
                     params.to.unwrap_or(InputSink::Keyboard),
                     &|| !events.is_closed(),
                 )

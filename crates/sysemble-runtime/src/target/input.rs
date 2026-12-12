@@ -1,12 +1,16 @@
-//! `target.input` (design 0009 §6): keys and text to the keyboard, text to
-//! the serial port.
+//! `target.input` (design 0009 §6; pointer actions: design 0022): keys and
+//! text to the keyboard, text to the serial port, actions to the pointing
+//! device.
 //!
 //! Sent is not received (contract L6). A receipt says how much went out;
 //! what the system under test made of it is for the caller to look at.
 
-use sysemble_api::{ApiError, ErrorCode, InputSink, TargetInputResult};
+use sysemble_api::{
+    parse_pointer_action, ApiError, ErrorCode, InputSink, InputWent, PointerAction, ScreenSize,
+    TargetInputResult, POINTER_ACTIONS_MAX,
+};
 
-use crate::target::driver::{DriverError, DriverErrorKind, KEYS_PER_CALL};
+use crate::target::driver::{DriverError, DriverErrorKind, KEYS_PER_CALL, SCROLL_LINES_PER_CALL};
 use crate::target::keys::{self, Press, MAX_KEY_NAMES, MAX_TEXT_CHARACTERS};
 use crate::target::service::{common, Target};
 use crate::target::store::TargetRecord;
@@ -59,6 +63,41 @@ fn presses_for_typing(text: &str) -> Result<Vec<Press>, ApiError> {
     })
 }
 
+/// The actions for a list as it was written. One that is not an action is
+/// refused with its place in the list (the parameter check has seen them
+/// already; this is the backstop).
+fn pointer_actions(written: &[String]) -> Result<Vec<PointerAction>, ApiError> {
+    if written.len() > POINTER_ACTIONS_MAX {
+        return Err(invalid(format!(
+            "{} pointer actions are more than one call sends; the most is {POINTER_ACTIONS_MAX}",
+            written.len()
+        ))
+        .with_next("send them in several calls"));
+    }
+    let actions: Vec<PointerAction> = written
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            parse_pointer_action(text)
+                .map_err(|problem| invalid(format!("pointer action {}: {problem}", index + 1)))
+        })
+        .collect::<Result<_, _>>()?;
+    let lines: u32 = actions
+        .iter()
+        .map(|action| match action {
+            PointerAction::Scroll { lines } => lines.unsigned_abs(),
+            _ => 0,
+        })
+        .sum();
+    if lines > SCROLL_LINES_PER_CALL {
+        return Err(invalid(format!(
+            "{lines} lines are more than one call scrolls; the most is {SCROLL_LINES_PER_CALL}"
+        ))
+        .with_next("scroll in several calls"));
+    }
+    Ok(actions)
+}
+
 impl Target<'_> {
     /// What a driver error means in the middle of sending input.
     fn input_failed(&self, record: &mut TargetRecord, error: DriverError) -> ApiError {
@@ -78,12 +117,22 @@ impl Target<'_> {
         &self,
         text: Option<&str>,
         key_names: &[String],
+        pointer: &[String],
         to: InputSink,
         still_wanted: &dyn Fn() -> bool,
     ) -> Result<TargetInputResult, ApiError> {
+        if !pointer.is_empty() {
+            if text.is_some() || !key_names.is_empty() {
+                return Err(invalid("give exactly one of `text`, `keys` and `pointer`"));
+            }
+            if to == InputSink::Serial {
+                return Err(invalid("pointer actions cannot be sent to the serial port"));
+            }
+            return self.point(pointer_actions(pointer)?);
+        }
         match (text, key_names.is_empty(), to) {
             (Some(_), false, _) | (None, true, _) => {
-                Err(invalid("give exactly one of `text` and `keys`"))
+                Err(invalid("give exactly one of `text`, `keys` and `pointer`"))
             }
             (None, false, InputSink::Serial) => Err(invalid(
                 "keys cannot be sent to the serial port; send text instead",
@@ -134,8 +183,47 @@ impl Target<'_> {
         }
         Ok(TargetInputResult {
             sent,
-            to: InputSink::Keyboard,
+            to: InputWent::Keyboard,
+            screen: None,
         })
+    }
+
+    /// Pointer actions: all of them or none. A target without a pointing
+    /// device is refused before the driver is asked; a position outside the
+    /// screen is the driver's to refuse, because only it sees the screen as
+    /// it is when the actions arrive.
+    fn point(&self, actions: Vec<PointerAction>) -> Result<TargetInputResult, ApiError> {
+        let mut record = self.with_screen()?;
+        if !record.pointer {
+            return Err(
+                invalid("this target has no pointing device; nothing was sent").with_next(
+                    "add `pointer: true` to its definition and start it again: sysemble target up",
+                ),
+            );
+        }
+        match self.driver.pointer(&record.instance, &actions) {
+            Ok(receipt) => Ok(TargetInputResult {
+                sent: receipt.sent,
+                to: InputWent::Pointer,
+                screen: Some(ScreenSize {
+                    width: receipt.width,
+                    height: receipt.height,
+                }),
+            }),
+            Err(error)
+                if matches!(
+                    error.kind,
+                    DriverErrorKind::Invalid | DriverErrorKind::Usage
+                ) =>
+            {
+                Err(invalid(format!(
+                    "{}; {} pointer action(s) had already been sent",
+                    error.message,
+                    error.sent.unwrap_or(0)
+                )))
+            }
+            Err(error) => Err(self.input_failed(&mut record, error)),
+        }
     }
 
     fn write_serial(
@@ -171,7 +259,8 @@ impl Target<'_> {
         }
         Ok(TargetInputResult {
             sent: u32::try_from(sent).unwrap_or(u32::MAX),
-            to: InputSink::Serial,
+            to: InputWent::Serial,
+            screen: None,
         })
     }
 }
@@ -184,6 +273,7 @@ mod tests {
     use crate::target::store::TargetStore;
     use std::cell::Cell;
     use std::path::PathBuf;
+    use sysemble_api::PointerButton;
 
     const WITH_DISPLAY: &str =
         "apiVersion: sysemble.dev/target/v1\nimage: out/disk.img\narch: x86_64\n";
@@ -224,18 +314,18 @@ mod tests {
 
         fn type_text(&self, text: &str) -> Result<TargetInputResult, ApiError> {
             self.target()
-                .input(Some(text), &[], InputSink::Keyboard, &|| true)
+                .input(Some(text), &[], &[], InputSink::Keyboard, &|| true)
         }
 
         fn keys(&self, names: &[&str]) -> Result<TargetInputResult, ApiError> {
             let names: Vec<String> = names.iter().map(|name| (*name).to_string()).collect();
             self.target()
-                .input(None, &names, InputSink::Keyboard, &|| true)
+                .input(None, &names, &[], InputSink::Keyboard, &|| true)
         }
 
         fn to_serial(&self, text: &str) -> Result<TargetInputResult, ApiError> {
             self.target()
-                .input(Some(text), &[], InputSink::Serial, &|| true)
+                .input(Some(text), &[], &[], InputSink::Serial, &|| true)
         }
 
         fn key_calls(&self) -> usize {
@@ -261,7 +351,7 @@ mod tests {
     fn key_names_and_text_reach_the_keyboard_as_presses() {
         let bench = Bench::new("keys", WITH_DISPLAY);
         let receipt = bench.keys(&["ctrl-alt-del", "enter", "f2"]).expect("keys");
-        assert_eq!((receipt.sent, receipt.to), (3, InputSink::Keyboard));
+        assert_eq!((receipt.sent, receipt.to), (3, InputWent::Keyboard));
         let receipt = bench.type_text("Ls\n").expect("type");
         assert_eq!(receipt.sent, 3);
         assert_eq!(
@@ -345,10 +435,10 @@ mod tests {
         let name = vec!["enter".to_string()];
         let target = bench.target();
         for result in [
-            target.input(None, &[], InputSink::Keyboard, &|| true),
-            target.input(Some("x"), &name, InputSink::Keyboard, &|| true),
-            target.input(None, &name, InputSink::Serial, &|| true),
-            target.input(Some("x"), &name, InputSink::Serial, &|| true),
+            target.input(None, &[], &[], InputSink::Keyboard, &|| true),
+            target.input(Some("x"), &name, &[], InputSink::Keyboard, &|| true),
+            target.input(None, &name, &[], InputSink::Serial, &|| true),
+            target.input(Some("x"), &name, &[], InputSink::Serial, &|| true),
         ] {
             assert_eq!(result.unwrap_err().code, ErrorCode::SysembleInvalidArgument);
         }
@@ -365,7 +455,7 @@ mod tests {
         // Not typable on a keyboard, but bytes are bytes; and line ends are
         // left as they are written.
         let receipt = bench.to_serial("caf\u{e9}\r\n\u{1b}[A").expect("serial");
-        assert_eq!((receipt.sent, receipt.to), (10, InputSink::Serial));
+        assert_eq!((receipt.sent, receipt.to), (10, InputWent::Serial));
         assert_eq!(
             bench.driver.serial_received(),
             "caf\u{e9}\r\n\u{1b}[A".as_bytes()
@@ -381,6 +471,165 @@ mod tests {
             "{calls:?}"
         );
         assert!(bench.driver.serial_received().ends_with(long.as_bytes()));
+    }
+
+    const WITH_POINTER: &str =
+        "apiVersion: sysemble.dev/target/v1\nimage: out/disk.img\narch: x86_64\npointer: true\n";
+
+    fn actions(written: &[&str]) -> Vec<String> {
+        written.iter().map(|action| action.to_string()).collect()
+    }
+
+    #[test]
+    fn pointer_actions_reach_the_device_in_order_and_the_receipt_has_the_screen() {
+        let bench = Bench::new("pointer", WITH_POINTER);
+        let written = actions(&[
+            "move:0,0",
+            "click:799,599",
+            "click:400,300,right",
+            "press:left",
+            "move:10,20",
+            "release:left",
+            "scroll:3",
+            "scroll:-2",
+        ]);
+        let receipt = bench
+            .target()
+            .input(None, &[], &written, InputSink::Keyboard, &|| true)
+            .unwrap();
+        assert_eq!(receipt.sent, 8);
+        assert_eq!(receipt.to, InputWent::Pointer);
+        assert_eq!(
+            receipt.screen,
+            Some(ScreenSize {
+                width: 800,
+                height: 600
+            })
+        );
+        assert_eq!(
+            bench.driver.pointer_received(),
+            [
+                PointerAction::Move { x: 0, y: 0 },
+                PointerAction::Click {
+                    x: 799,
+                    y: 599,
+                    button: PointerButton::Left
+                },
+                PointerAction::Click {
+                    x: 400,
+                    y: 300,
+                    button: PointerButton::Right
+                },
+                PointerAction::Press(PointerButton::Left),
+                PointerAction::Move { x: 10, y: 20 },
+                PointerAction::Release(PointerButton::Left),
+                PointerAction::Scroll { lines: 3 },
+                PointerAction::Scroll { lines: -2 },
+            ]
+        );
+        // No frame was taken first: the screen is asked for when the
+        // actions arrive.
+        assert!(!bench.driver.calls().iter().any(|call| call == "frame"));
+    }
+
+    #[test]
+    fn a_position_outside_the_screen_as_it_is_now_sends_nothing() {
+        let bench = Bench::new("pointer-outside", WITH_POINTER);
+        let outside = actions(&["move:1,1", "click:800,10"]);
+        let error = bench
+            .target()
+            .input(None, &[], &outside, InputSink::Keyboard, &|| true)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SysembleInvalidArgument);
+        assert!(error.message.contains("800,10"), "{}", error.message);
+        assert!(error.message.contains("800x600"), "{}", error.message);
+        assert!(bench.driver.pointer_received().is_empty());
+        // The same position is inside a larger screen.
+        bench.driver.set_screen(1024, 768);
+        let receipt = bench
+            .target()
+            .input(None, &[], &outside, InputSink::Keyboard, &|| true)
+            .unwrap();
+        assert_eq!(receipt.screen.unwrap().width, 1024);
+        assert_eq!(bench.driver.pointer_received().len(), 2);
+    }
+
+    #[test]
+    fn a_target_without_a_pointing_device_refuses_pointer_actions_and_says_what_to_do() {
+        let bench = Bench::new("pointer-none", WITH_DISPLAY);
+        let error = bench
+            .target()
+            .input(
+                None,
+                &[],
+                &actions(&["move:1,1"]),
+                InputSink::Keyboard,
+                &|| true,
+            )
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SysembleInvalidArgument);
+        assert!(
+            error.message.contains("no pointing device"),
+            "{}",
+            error.message
+        );
+        assert!(error
+            .next
+            .as_deref()
+            .unwrap_or("")
+            .contains("pointer: true"));
+        // The driver was never asked.
+        assert!(!bench.driver.calls().iter().any(|call| call == "pointer"));
+        // Its keyboard is as it was.
+        assert_eq!(bench.keys(&["enter"]).unwrap().sent, 1);
+    }
+
+    #[test]
+    fn pointer_actions_go_with_nothing_else_and_not_to_the_serial_port() {
+        let bench = Bench::new("pointer-mix", WITH_POINTER);
+        let target = bench.target();
+        let one = actions(&["move:1,1"]);
+        let key = vec!["enter".to_string()];
+        for refused in [
+            target.input(Some("x"), &[], &one, InputSink::Keyboard, &|| true),
+            target.input(None, &key, &one, InputSink::Keyboard, &|| true),
+            target.input(None, &[], &one, InputSink::Serial, &|| true),
+            target.input(
+                None,
+                &[],
+                &actions(&["jump:1,1"]),
+                InputSink::Keyboard,
+                &|| true,
+            ),
+            target.input(
+                None,
+                &[],
+                &actions(&["scroll:0"]),
+                InputSink::Keyboard,
+                &|| true,
+            ),
+            target.input(
+                None,
+                &[],
+                &actions(&["click:1,1,side"]),
+                InputSink::Keyboard,
+                &|| true,
+            ),
+        ] {
+            assert_eq!(
+                refused.unwrap_err().code,
+                ErrorCode::SysembleInvalidArgument
+            );
+        }
+        let too_many = vec!["move:1,1".to_string(); POINTER_ACTIONS_MAX + 1];
+        assert_eq!(
+            target
+                .input(None, &[], &too_many, InputSink::Keyboard, &|| true)
+                .unwrap_err()
+                .code,
+            ErrorCode::SysembleInvalidArgument
+        );
+        assert!(bench.driver.pointer_received().is_empty());
     }
 
     #[test]
@@ -436,7 +685,7 @@ mod tests {
         let text = "a".repeat(100);
         let receipt = bench
             .target()
-            .input(Some(&text), &[], InputSink::Keyboard, &still_wanted)
+            .input(Some(&text), &[], &[], InputSink::Keyboard, &still_wanted)
             .expect("what was sent");
         assert_eq!(receipt.sent, KEYS_PER_CALL as u32);
         assert_eq!(bench.driver.keys_received().len(), KEYS_PER_CALL);
@@ -445,13 +694,13 @@ mod tests {
         let long = "b".repeat(SERIAL_BATCH_BYTES * 3);
         let receipt = bench
             .target()
-            .input(Some(&long), &[], InputSink::Serial, &still_wanted)
+            .input(Some(&long), &[], &[], InputSink::Serial, &still_wanted)
             .expect("what was sent");
         assert_eq!(receipt.sent, SERIAL_BATCH_BYTES as u32);
         // Gone from the start: nothing at all.
         let receipt = bench
             .target()
-            .input(Some("zzz"), &[], InputSink::Keyboard, &|| false)
+            .input(Some("zzz"), &[], &[], InputSink::Keyboard, &|| false)
             .expect("nothing sent");
         assert_eq!(receipt.sent, 0);
         assert_eq!(bench.driver.keys_received().len(), KEYS_PER_CALL);

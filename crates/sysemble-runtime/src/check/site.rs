@@ -258,7 +258,7 @@ impl<S: Site> Bench for SiteBench<'_, S> {
     ) -> Result<(), Stopped> {
         let sent = self
             .site
-            .with(|target, _| target.input(text, keys, to, wanted));
+            .with(|target, _| target.input(text, keys, &[], to, wanted));
         match sent {
             Ok(_) => Ok(()),
             Err(_) if !wanted() => Err(Stopped::NotWanted),

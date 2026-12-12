@@ -1176,7 +1176,7 @@ fn client_info_is_sent_and_actor_is_not() {
     let output = command.output().expect("run sysemble");
     assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
     let request = &server.requests()[0];
-    assert_eq!(request["v"], 3);
+    assert_eq!(request["v"], 4);
     assert_eq!(request["method"], "env.list");
     assert!(request["id"].as_str().is_some_and(|id| !id.is_empty()));
     assert_eq!(request["client"]["cli"], VERSION);
@@ -1276,7 +1276,7 @@ fn version_reports_the_runtime_when_it_is_running() {
             stream,
             &result_frame(
                 &id,
-                &json!({"protocol": 3, "app_version": "9.9.9", "ready": true}),
+                &json!({"protocol": 4, "app_version": "9.9.9", "ready": true}),
             ),
         );
     });
@@ -1959,7 +1959,7 @@ fn doctor_merges_local_and_runtime_checks_without_duplicates() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 3, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 4, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -2014,7 +2014,7 @@ fn doctor_merges_local_and_runtime_checks_without_duplicates() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 3, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 4, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -2306,7 +2306,7 @@ fn cli_doctor_passes_on_a_fresh_home_with_all_components() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 3, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 4, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {

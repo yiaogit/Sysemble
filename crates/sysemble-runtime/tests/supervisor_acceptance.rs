@@ -725,7 +725,7 @@ fn behavior_15_client_disconnect_stops_the_command() {
         pid_file.display()
     );
     let mut stream = UnixStream::connect(runtime.socket_path()).unwrap();
-    let request = json!({"v": 3,"id":"d","method":"env.exec","params":{"env":"dev","argv":["sh","-c",script]},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}});
+    let request = json!({"v": 4,"id":"d","method":"env.exec","params":{"env":"dev","argv":["sh","-c",script]},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}});
     stream
         .write_all(serde_json::to_string(&request).unwrap().as_bytes())
         .unwrap();
@@ -1321,7 +1321,7 @@ fn waiting_connection_disconnect_does_not_cancel_env_up() {
     // A client that sends job.wait and disconnects mid-wait only stops waiting.
     let mut stream = std::os::unix::net::UnixStream::connect(&client.socket).unwrap();
     let request = json!({
-        "v": 3,"id":"wait-disconnect","method":"job.wait",
+        "v": 4,"id":"wait-disconnect","method":"job.wait",
         "params":{"job":job,"timeout_s":30},
         "client":{"cli":"test","session":"s-test","agent":"test","cwd":"/tmp","actor":"user"}
     });

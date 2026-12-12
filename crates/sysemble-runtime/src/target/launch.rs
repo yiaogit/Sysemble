@@ -19,6 +19,11 @@ pub const LAUNCH_VERSION_V1: u32 = 1;
 /// The version the host writes from M3 on (design 0008 §8.2).
 pub const LAUNCH_VERSION: u32 = 2;
 
+/// Version 2 with a pointing device (MH contract Q2). Written only for a
+/// definition that asks for one, so every other target's launch description
+/// is what it was.
+pub const LAUNCH_VERSION_POINTER: u32 = 3;
+
 /// Where the target's SSH port is forwarded to inside the hosting virtual
 /// machine (loopback only).
 pub const HOST_SSH_PORT: u16 = 2222;
@@ -154,6 +159,10 @@ pub struct LaunchSpec {
     /// milliseconds (always present, 0 without a clock).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_offset_ms: Option<i64>,
+    /// Version 3: an absolute pointing device. Present (and `true`) exactly
+    /// in version 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<bool>,
 }
 
 /// One interface on a named network (design 0008 §8.2). The names of the
@@ -249,7 +258,11 @@ pub fn translate(
         .and_then(|access| access.ssh.as_ref())
         .map(|ssh| ssh.port());
     LaunchSpec {
-        version: LAUNCH_VERSION,
+        version: if definition.pointer() {
+            LAUNCH_VERSION_POINTER
+        } else {
+            LAUNCH_VERSION
+        },
         instance: instance.clone(),
         arch: definition.arch,
         firmware: definition.firmware(),
@@ -278,6 +291,7 @@ pub fn translate(
         ssh_host_port: ssh_guest_port.map(|_| super::roster::ssh_host_port_of(seat.slot)),
         nics: Some(seat.nics.clone()),
         clock_offset_ms: Some(seat.clock_offset_ms),
+        pointer: definition.pointer().then_some(true),
     }
 }
 
@@ -454,6 +468,69 @@ mod tests {
         .unwrap();
         value["extra"] = json!(1);
         assert!(serde_json::from_value::<LaunchSpec>(value).is_err());
+    }
+
+    #[test]
+    fn a_pointing_device_is_version_3_and_nothing_else_changes() {
+        let seat = Seat {
+            slot: 1,
+            nics: Vec::new(),
+            clock_offset_ms: 0,
+        };
+        let plain = json!({
+            "apiVersion": "sysemble.dev/target/v1", "image": "out/disk.img", "arch": "x86_64"
+        });
+        let mut pointing = plain.clone();
+        pointing["pointer"] = json!(true);
+        let mut explicit_off = plain.clone();
+        explicit_off["pointer"] = json!(false);
+
+        let without = serde_json::to_value(translate(
+            &definition(plain),
+            &fixed(),
+            &in_workspace,
+            &seat,
+        ))
+        .unwrap();
+        // A definition without the switch, or with it off, is described
+        // exactly as before: version 2 and no such field at all.
+        assert_eq!(without["version"], 2);
+        assert!(without.get("pointer").is_none(), "{without}");
+        assert_eq!(
+            without,
+            serde_json::to_value(translate(
+                &definition(explicit_off),
+                &fixed(),
+                &in_workspace,
+                &seat
+            ))
+            .unwrap()
+        );
+
+        let with = definition(pointing);
+        assert!(with.problems().is_empty(), "{:?}", with.problems());
+        let mut with =
+            serde_json::to_value(translate(&with, &fixed(), &in_workspace, &seat)).unwrap();
+        assert_eq!(with["version"], 3);
+        assert_eq!(with["pointer"], true);
+        // Apart from those two it is the same description.
+        with["version"] = json!(2);
+        with.as_object_mut().unwrap().remove("pointer");
+        assert_eq!(with, without);
+
+        // No display, no pointing device.
+        let blind = definition(json!({
+            "apiVersion": "sysemble.dev/target/v1", "image": "out/disk.img", "arch": "x86_64",
+            "display": false, "pointer": true
+        }));
+        assert!(
+            blind
+                .problems()
+                .iter()
+                .any(|problem| problem.starts_with("pointer:")),
+            "{:?}",
+            blind.problems()
+        );
     }
 
     #[test]

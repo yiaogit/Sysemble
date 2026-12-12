@@ -25,6 +25,7 @@ use super::driver::{
 };
 use super::launch::{
     clock_offset_ms, now_ms, translate, Instance, LaunchNic, Seat, LAUNCH_VERSION,
+    LAUNCH_VERSION_POINTER,
 };
 use super::roster::{tap_of, NetworkBook};
 use super::store::{
@@ -599,6 +600,7 @@ impl Target<'_> {
             arch: definition.arch,
             memory_mb: definition.memory_mb(),
             display: definition.display(),
+            pointer: definition.pointer(),
             access: definition.channel(),
             boot: report.boot,
             started_at: report.started_at,
@@ -621,7 +623,11 @@ impl Target<'_> {
                 accel: report.emulator.accel,
                 argv: report.emulator.argv,
             }),
-            launch_version: LAUNCH_VERSION,
+            launch_version: if definition.pointer() {
+                LAUNCH_VERSION_POINTER
+            } else {
+                LAUNCH_VERSION
+            },
             slot: seat.slot,
             nics: seat
                 .nics

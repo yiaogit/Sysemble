@@ -187,6 +187,131 @@ fn group11_keys_limits_rejection_and_spacing() {
     assert_eq!(target.down(false, None).code(), 0);
 }
 
+/// A launch description of version 3: version 2 with a pointing device.
+fn with_pointer(launch: &Path) -> std::path::PathBuf {
+    let mut value: Value = serde_json::from_slice(&fs::read(launch).unwrap()).unwrap();
+    value["version"] = json!(3);
+    value["pointer"] = json!(true);
+    value["nics"] = json!([]);
+    let path = launch.with_file_name("launch-pointer.json");
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    path
+}
+
+fn recorded(target: &Target) -> Vec<Value> {
+    fs::read_to_string(&target.keys_record)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn group11b_pointer_actions_become_events_and_a_position_outside_sends_nothing() {
+    // The fake emulator's screen is 2 by 2 pixels.
+    let target = Target::new("target-pointer");
+    let disk = make_disk(&target);
+    let launch = with_pointer(&make_launch(&target, &disk));
+    assert_eq!(target.up_new(&launch).code(), 0);
+    assert!(
+        target
+            .last_args()
+            .iter()
+            .any(|arg| arg == "virtio-tablet-pci"),
+        "{:?}",
+        target.last_args()
+    );
+
+    let actions = target.write(
+        "actions.json",
+        br#"[{"action":"move","x":1,"y":0},
+             {"action":"click","x":0,"y":1,"button":"right"},
+             {"action":"press","button":"left"},
+             {"action":"release","button":"left"},
+             {"action":"scroll","lines":2},
+             {"action":"scroll","lines":-1}]"#,
+    );
+    let run = target.pointer(&actions);
+    assert_eq!(run.code(), 0, "{}", run.stdout);
+    let value = json_run(&run);
+    assert_eq!(
+        (
+            value["sent"].clone(),
+            value["width"].clone(),
+            value["height"].clone()
+        ),
+        (json!(6), json!(2), json!(2))
+    );
+    let events: Vec<Value> = recorded(&target)
+        .into_iter()
+        .map(|line| {
+            // No device is ever named.
+            assert!(line["device"].is_null(), "{line}");
+            line["events"].clone()
+        })
+        .collect();
+    let abs = |x: u64, y: u64| {
+        json!([{"type": "abs", "data": {"axis": "x", "value": x}},
+               {"type": "abs", "data": {"axis": "y", "value": y}}])
+    };
+    let button =
+        |name: &str, down: bool| json!([{"type": "btn", "data": {"down": down, "button": name}}]);
+    assert_eq!(
+        events,
+        [
+            abs(32767, 0),
+            abs(0, 32767),
+            button("right", true),
+            button("right", false),
+            button("left", true),
+            button("left", false),
+            button("wheel-down", true),
+            button("wheel-down", false),
+            button("wheel-down", true),
+            button("wheel-down", false),
+            button("wheel-up", true),
+            button("wheel-up", false),
+        ]
+    );
+
+    // One position outside the screen: the whole call is refused before
+    // anything goes out.
+    let before = recorded(&target).len();
+    let outside = target.write(
+        "outside.json",
+        br#"[{"action":"move","x":0,"y":0},{"action":"click","x":2,"y":0,"button":"left"}]"#,
+    );
+    let run = target.pointer(&outside);
+    assert_eq!(error_code(&run), "invalid", "{}", run.stdout);
+    let value = json_run(&run);
+    assert_eq!(value["error"]["sent"], 0);
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("outside the 2x2 screen"),
+        "{value}"
+    );
+    assert_eq!(recorded(&target).len(), before);
+    assert_eq!(target.down(false, None).code(), 0);
+
+    // A target started without a pointing device has none, and its
+    // emulator was not given one.
+    let target = Target::new("target-pointer-none");
+    let disk = make_disk(&target);
+    let launch = make_launch(&target, &disk);
+    assert_eq!(target.up_new(&launch).code(), 0);
+    assert!(!target
+        .last_args()
+        .iter()
+        .any(|arg| arg == "virtio-tablet-pci"));
+    let one = target.write("one.json", br#"[{"action":"move","x":0,"y":0}]"#);
+    let run = target.pointer(&one);
+    assert_eq!(error_code(&run), "invalid", "{}", run.stdout);
+    assert!(recorded(&target).is_empty());
+    assert_eq!(target.down(false, None).code(), 0);
+}
+
 #[test]
 fn group12_serial_offsets_and_bounds() {
     let target = Target::new("target-serial");

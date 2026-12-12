@@ -142,6 +142,7 @@ impl Pair {
             ssh_host_port: None,
             nics: None,
             clock_offset_ms: None,
+            pointer: None,
         }
     }
 

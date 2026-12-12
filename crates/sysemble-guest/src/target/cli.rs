@@ -42,6 +42,10 @@ pub enum Action {
         gap_ms: u64,
         hold_ms: u64,
     },
+    Pointer {
+        from: PathBuf,
+        gap_ms: u64,
+    },
     SerialWrite {
         from: PathBuf,
     },
@@ -444,6 +448,11 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
                 gap_ms,
                 hold_ms,
             }
+        }
+        "pointer" => {
+            check_options(&seen, &["--from", "--gap-ms"], "pointer")?;
+            let from = from.ok_or_else(|| Failure::usage("--from is required"))?;
+            Action::Pointer { from, gap_ms }
         }
         "serial-write" => {
             check_options(&seen, &["--from"], "serial-write")?;

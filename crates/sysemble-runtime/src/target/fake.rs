@@ -16,9 +16,9 @@ use sha2::{Digest, Sha256};
 
 use super::driver::{
     DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Frame,
-    LinkReport, LinkSeen, Loaded, Login, LoginSecret, Moved, NetUp, NetUpReport, PresentStatus,
-    Probed, ProbedKind, Saved, SavedFile, SerialChunk, StatusReport, StopReason, TargetDriver,
-    TextBuffer, UpReport, Was, COPY_MAX, KEYS_PER_CALL, OUTPUT_MAX, SERIAL_READ_MAX,
+    LinkReport, LinkSeen, Loaded, Login, LoginSecret, Moved, NetUp, NetUpReport, PointerReceipt,
+    PresentStatus, Probed, ProbedKind, Saved, SavedFile, SerialChunk, StatusReport, StopReason,
+    TargetDriver, TextBuffer, UpReport, Was, COPY_MAX, KEYS_PER_CALL, OUTPUT_MAX, SERIAL_READ_MAX,
     SERIAL_WRITE_MAX,
 };
 use super::launch::{Instance, LaunchSpec, Media, HOST_SSH_PORT};
@@ -26,6 +26,7 @@ use super::wire::{TEXTBUF_BYTES, TEXTBUF_COLS, TEXTBUF_ROWS};
 use crate::oplog::now_timestamp;
 use sysemble_api::Arch;
 use sysemble_api::Firmware;
+use sysemble_api::PointerAction;
 
 /// Where the fake's outbox is, in its pretend hosting machine.
 const OUTBOX_DIR: &str = "/run/sysemble/target";
@@ -74,6 +75,9 @@ struct State {
     busy: bool,
     calls: Vec<String>,
     keys: Vec<Vec<String>>,
+    pointer: Vec<PointerAction>,
+    /// The size of the screen pointer positions are measured against.
+    screen: (u32, u32),
     serial_in: Vec<u8>,
     /// What a successful login has to look like. `None` accepts any login.
     login: Option<(String, String)>,
@@ -451,6 +455,16 @@ impl FakeTarget {
     /// Every key press handed over, in order.
     pub fn keys_received(&self) -> Vec<Vec<String>> {
         self.lock().keys.clone()
+    }
+
+    /// Every pointer action handed over, in order.
+    pub fn pointer_received(&self) -> Vec<PointerAction> {
+        self.lock().pointer.clone()
+    }
+
+    /// Make the screen this size from now on.
+    pub fn set_screen(&self, width: u32, height: u32) {
+        self.lock().screen = (width, height);
     }
 
     /// Everything written to the serial port.
@@ -859,6 +873,59 @@ impl TargetDriver for FakeTarget {
         }
         state.keys.extend_from_slice(keys);
         Ok(sent)
+    }
+
+    fn pointer(
+        &self,
+        instance: &Instance,
+        actions: &[PointerAction],
+    ) -> Result<PointerReceipt, DriverError> {
+        let mut state = self.lock();
+        state.calls.push("pointer".to_string());
+        if state.busy {
+            return Err(DriverError::new(DriverErrorKind::Busy, "locked"));
+        }
+        // 800 by 600 until a test says otherwise.
+        let (width, height) = match state.screen {
+            (0, 0) => (800, 600),
+            set => set,
+        };
+        let machine = named(&mut state, instance).ok_or_else(not_found)?;
+        if !machine.running {
+            return Err(not_running());
+        }
+        if machine.launch.pointer != Some(true) {
+            return Err(DriverError::new(
+                DriverErrorKind::Invalid,
+                "this target has no pointing device",
+            ));
+        }
+        // All of them or none, as the real driver does it.
+        for (index, action) in actions.iter().enumerate() {
+            let position = match *action {
+                PointerAction::Move { x, y } | PointerAction::Click { x, y, .. } => Some((x, y)),
+                _ => None,
+            };
+            if let Some((x, y)) = position {
+                if x >= width || y >= height {
+                    let mut error = DriverError::new(
+                        DriverErrorKind::Invalid,
+                        format!(
+                            "pointer action {}: {x},{y} is outside the {width}x{height} screen",
+                            index + 1
+                        ),
+                    );
+                    error.sent = Some(0);
+                    return Err(error);
+                }
+            }
+        }
+        state.pointer.extend_from_slice(actions);
+        Ok(PointerReceipt {
+            sent: actions.len() as u32,
+            width,
+            height,
+        })
     }
 
     fn serial_write(&self, instance: &Instance, bytes: &[u8]) -> Result<u64, DriverError> {

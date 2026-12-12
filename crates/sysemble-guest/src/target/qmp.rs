@@ -127,6 +127,13 @@ impl Qmp {
         .map(|_| ())
     }
 
+    /// Events for the input devices, as the emulator names them. No device
+    /// is named: naming one made the emulator exit (seen with a real one).
+    pub fn input_send_event(&mut self, events: &[Value]) -> Result<(), String> {
+        self.call("input-send-event", Some(json!({"events": events})))
+            .map(|_| ())
+    }
+
     pub fn send_key(&mut self, keys: &[String]) -> Result<(), String> {
         let keys: Vec<Value> = keys
             .iter()

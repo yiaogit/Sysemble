@@ -213,7 +213,7 @@ fn stopping_the_workspace_stops_its_target_and_keeps_it() {
     let listed = ok(&client.call("target.list", json!({"env": "dev"}))).clone();
     assert_eq!(
         listed["targets"],
-        json!([{"name": "main", "state": "stopped", "memory_mb": 256, "networks": [], "made_by": "agent"}]),
+        json!([{"name": "main", "state": "stopped", "memory_mb": 256, "display": true, "pointer": false, "networks": [], "made_by": "agent"}]),
         "{listed}"
     );
     // The stand-in driver does not know its machine stopped: told here.

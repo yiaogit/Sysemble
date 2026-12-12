@@ -1641,7 +1641,14 @@ fn target_wait(data: &Value) -> Vec<String> {
 
 fn target_input(data: &Value) -> Vec<String> {
     let sent = number(data, "sent");
-    if text(data, "to") == "serial" {
+    if text(data, "to") == "pointer" {
+        let screen = data.get("screen").cloned().unwrap_or(Value::Null);
+        vec![format!(
+            "sent {sent} pointer action(s); the screen is {}x{}",
+            number(&screen, "width"),
+            number(&screen, "height")
+        )]
+    } else if text(data, "to") == "serial" {
         vec![format!("sent {sent} byte(s) to the serial port")]
     } else {
         vec![format!("sent {sent} key press(es) to the keyboard")]

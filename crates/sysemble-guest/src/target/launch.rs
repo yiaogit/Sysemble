@@ -43,6 +43,8 @@ pub struct Launch {
     pub cpus: u64,
     pub memory_mb: u64,
     pub display: bool,
+    /// An absolute pointing device (launch version 3).
+    pub pointer: bool,
     pub main: MainDisk,
     pub disks: Vec<ExtraDisk>,
     pub ssh_guest_port: Option<u16>,
@@ -71,9 +73,9 @@ pub fn instance_from_raw(raw: &[u8]) -> Result<String, Failure> {
         .ok_or_else(|| Failure::invalid("launch.json must be a JSON object"))?;
     if !matches!(
         object.get("version").and_then(Value::as_u64),
-        Some(1) | Some(2)
+        Some(1) | Some(2) | Some(3)
     ) {
-        return Err(Failure::invalid("launch.json version must be 1 or 2"));
+        return Err(Failure::invalid("launch.json version must be 1, 2 or 3"));
     }
     string_field(object, "instance")
 }
@@ -87,10 +89,28 @@ pub fn parse(raw: Vec<u8>) -> Result<Launch, Failure> {
     let version = object
         .get("version")
         .and_then(Value::as_u64)
-        .ok_or_else(|| Failure::invalid("launch.json version must be 1 or 2"))?;
-    if version != 1 && version != 2 {
-        return Err(Failure::invalid("launch.json version must be 1 or 2"));
+        .ok_or_else(|| Failure::invalid("launch.json version must be 1, 2 or 3"))?;
+    if !(1..=3).contains(&version) {
+        return Err(Failure::invalid("launch.json version must be 1, 2 or 3"));
     }
+    // Version 3 is version 2 with a pointing device.
+    let pointer = match (version, object.get("pointer")) {
+        (3, Some(Value::Bool(true))) => true,
+        (3, _) => {
+            return Err(Failure::invalid(
+                "launch.json version 3 must have pointer: true",
+            ))
+        }
+        (_, None) => false,
+        (_, Some(_)) => {
+            return Err(Failure::invalid(
+                "launch.json pointer is only for version 3",
+            ))
+        }
+    };
+    // Everything else about version 3 is version 2; the rest of this tool
+    // asks "is it version 2" in many places and gets the same answer.
+    let version = if version == 3 { 2 } else { version };
     string_field(object, "instance")?;
     let arch = string_field(object, "arch")?;
     if arch != X86_64 && arch != AARCH64 {
@@ -193,6 +213,7 @@ pub fn parse(raw: Vec<u8>) -> Result<Launch, Failure> {
         cpus,
         memory_mb,
         display,
+        pointer,
         main,
         disks,
         ssh_guest_port,
@@ -732,6 +753,13 @@ pub fn build_emulator(launch: &Launch, state_dir: &Path, boot: u64) -> Result<Em
             // the one whose driver came up last.
             argv.push("-device".to_string());
             argv.push("virtio-keyboard-pci".to_string());
+        }
+        if launch.pointer {
+            // An absolute pointing device a kernel without USB drivers also
+            // has a driver for (seen with a cloud image: the USB tablet did
+            // not appear, this one did).
+            argv.push("-device".to_string());
+            argv.push("virtio-tablet-pci".to_string());
         }
     } else {
         argv.push("-display".to_string());

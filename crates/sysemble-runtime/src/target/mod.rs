@@ -53,5 +53,5 @@ pub use fake::FakeTarget;
 pub use guest::{GuestDriver, ToolRunner};
 pub use launch::{
     in_workspace, media_of, translate, Instance, LaunchDisk, LaunchNic, LaunchSpec, MainImage,
-    Media, Seat, LAUNCH_VERSION, LAUNCH_VERSION_V1,
+    Media, Seat, LAUNCH_VERSION, LAUNCH_VERSION_POINTER, LAUNCH_VERSION_V1,
 };

@@ -10,13 +10,15 @@
 use std::time::Duration;
 
 use serde_json::Value;
+use sysemble_api::{PointerAction, POINTER_ACTIONS_MAX};
 
 use super::change::{LinkChange, Probe};
 use super::driver::{
     DownReport, DriverError, DriverErrorKind, ExecReport, Frame, LinkReport, Loaded, Login,
-    LoginSecret, Moved, NetUp, NetUpReport, Probed, Saved, SerialChunk, StatusReport, StopReason,
-    TargetDriver, TextBuffer, UpReport, DIFF_REPORT_MAX, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS,
-    OUTPUT_MAX, SAVE_TIME_LIMIT, SERIAL_READ_MAX, SERIAL_WRITE_MAX,
+    LoginSecret, Moved, NetUp, NetUpReport, PointerReceipt, Probed, Saved, SerialChunk,
+    StatusReport, StopReason, TargetDriver, TextBuffer, UpReport, DIFF_REPORT_MAX, KEYS_PER_CALL,
+    KEY_GAP_MS, KEY_HOLD_MS, OUTPUT_MAX, POINTER_GAP_MS, SAVE_TIME_LIMIT, SERIAL_READ_MAX,
+    SERIAL_WRITE_MAX,
 };
 use super::exchange::{png_dimensions, verified, Exchange};
 use super::launch::{Instance, LaunchSpec};
@@ -25,6 +27,23 @@ use super::wire::{
     TEXTBUF_ROWS,
 };
 use crate::exec::{CapturedOutput, ExecError};
+
+/// One pointer action as the tool in the virtual machine reads it.
+fn pointer_action_on_the_wire(action: &PointerAction) -> Value {
+    match *action {
+        PointerAction::Move { x, y } => serde_json::json!({"action": "move", "x": x, "y": y}),
+        PointerAction::Press(button) => {
+            serde_json::json!({"action": "press", "button": button.as_str()})
+        }
+        PointerAction::Release(button) => {
+            serde_json::json!({"action": "release", "button": button.as_str()})
+        }
+        PointerAction::Click { x, y, button } => {
+            serde_json::json!({"action": "click", "x": x, "y": y, "button": button.as_str()})
+        }
+        PointerAction::Scroll { lines } => serde_json::json!({"action": "scroll", "lines": lines}),
+    }
+}
 
 /// Where the driver keeps the one target of a virtual machine.
 pub const STATE_DIR: &str = "/var/tmp/sysemble-target";
@@ -349,6 +368,36 @@ impl TargetDriver for GuestDriver {
             CALL_TIMEOUT,
         )?;
         wire::keys_sent(value, keys.len())
+    }
+
+    fn pointer(
+        &self,
+        instance: &Instance,
+        actions: &[PointerAction],
+    ) -> Result<PointerReceipt, DriverError> {
+        if actions.len() > POINTER_ACTIONS_MAX {
+            return Err(DriverError::new(
+                DriverErrorKind::Usage,
+                format!("at most {POINTER_ACTIONS_MAX} pointer actions go in one call"),
+            ));
+        }
+        let wire: Vec<Value> = actions.iter().map(pointer_action_on_the_wire).collect();
+        let input = self.leftover("pointer");
+        let text = serde_json::to_vec(&wire)
+            .map_err(|_| DriverError::malformed("the pointer actions cannot be written"))?;
+        self.exchange.put(&input.name, &text)?;
+        let value = self.call(
+            "pointer",
+            instance,
+            &[
+                "--from".to_string(),
+                self.exchange.guest_path(&input.name),
+                "--gap-ms".to_string(),
+                POINTER_GAP_MS.to_string(),
+            ],
+            CALL_TIMEOUT,
+        )?;
+        wire::pointer_sent(value, actions.len())
     }
 
     fn serial_write(&self, instance: &Instance, bytes: &[u8]) -> Result<u64, DriverError> {

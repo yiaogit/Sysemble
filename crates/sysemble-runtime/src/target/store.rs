@@ -95,6 +95,10 @@ pub struct TargetRecord {
     pub arch: Arch,
     pub memory_mb: u64,
     pub display: bool,
+    /// Whether it has a pointing device. A record written before there was
+    /// one has none.
+    #[serde(default)]
+    pub pointer: bool,
     pub access: Option<AccessChannel>,
     /// The boot the host knows of.
     pub boot: u32,
@@ -440,6 +444,7 @@ mod tests {
             arch: Arch::X86_64,
             memory_mb: 2048,
             display: true,
+            pointer: false,
             access: Some(AccessChannel::Ssh),
             boot: 1,
             started_at: "2026-12-04T06:00:00.000Z".to_string(),

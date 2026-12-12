@@ -156,6 +156,15 @@ pub fn read_launch(state_dir: &Path) -> Result<Value, Failure> {
 
 /// Read only the launch fields a read-only command needs; the full launch was
 /// validated when the target was started.
+/// Whether the target was started with a pointing device.
+pub fn launch_pointer(state_dir: &Path) -> Result<bool, Failure> {
+    let launch = read_launch(state_dir)?;
+    Ok(launch
+        .get("pointer")
+        .and_then(Value::as_bool)
+        .unwrap_or(false))
+}
+
 pub fn launch_display_arch(state_dir: &Path) -> Result<(bool, String), Failure> {
     let launch = read_launch(state_dir)?;
     let display = launch

@@ -9,11 +9,31 @@
 
 use std::time::Duration;
 
+use sysemble_api::PointerAction;
+
 use super::launch::{Instance, LaunchSpec};
+
+/// What a driver says after pointer actions went out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PointerReceipt {
+    /// How many actions went out.
+    pub sent: u32,
+    /// The size of the screen the positions were measured against.
+    pub width: u32,
+    pub height: u32,
+}
 
 /// Most keys one `keys` call may carry (design 0008 §4.8). A longer text is
 /// sent in several calls so that a frame can be taken in between.
 pub const KEYS_PER_CALL: usize = 32;
+
+/// The pause between the emulator events of pointer actions, in
+/// milliseconds: long enough for a guest to see a press before its release.
+pub const POINTER_GAP_MS: u64 = 10;
+
+/// The most lines all the `scroll` actions of one call scroll together.
+/// Every line is two events with a pause after each.
+pub const SCROLL_LINES_PER_CALL: u32 = 200;
 
 /// Most bytes one `serial-write` call may carry.
 pub const SERIAL_WRITE_MAX: usize = 65_536;
@@ -477,6 +497,21 @@ pub trait TargetDriver: Send + Sync {
     /// names them. At most [`KEYS_PER_CALL`] entries. Returns how many went
     /// out.
     fn keys(&self, instance: &Instance, keys: &[Vec<String>]) -> Result<u32, DriverError>;
+
+    /// Send pointer actions, in order. Positions are pixels of the screen
+    /// as it is when the call arrives; one outside it refuses the whole
+    /// call before anything is sent. At most
+    /// [`sysemble_api::POINTER_ACTIONS_MAX`].
+    fn pointer(
+        &self,
+        _instance: &Instance,
+        _actions: &[PointerAction],
+    ) -> Result<PointerReceipt, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "this driver has no pointing device",
+        ))
+    }
 
     /// Write bytes to the serial port as they are. At most
     /// [`SERIAL_WRITE_MAX`]. Returns how many were written.

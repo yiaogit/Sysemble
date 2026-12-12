@@ -216,6 +216,13 @@ impl Target {
         self.run_os(&self.args("keys", &extra))
     }
 
+    pub fn pointer(&self, from: &Path) -> Run {
+        self.run_os(&self.args(
+            "pointer",
+            &["--from", from.to_str().unwrap(), "--gap-ms", "1"],
+        ))
+    }
+
     pub fn serial_write(&self, from: &Path) -> Run {
         self.run_os(&self.args("serial-write", &["--from", from.to_str().unwrap()]))
     }

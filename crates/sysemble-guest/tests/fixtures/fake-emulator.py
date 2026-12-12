@@ -183,6 +183,15 @@ class QmpServer:
                                                "desc": "unknown key"}})
                 else:
                     self.send(conn, {"return": {}})
+            elif execute == "input-send-event":
+                arguments = request.get("arguments") or {}
+                target = os.environ.get("FAKE_TARGET_KEYS")
+                if target:
+                    with open(target, "a", encoding="utf-8") as handle:
+                        handle.write(json.dumps({"events": arguments.get("events", []),
+                                                 "device": arguments.get("device"),
+                                                 "ms": time.time() * 1000.0}) + "\n")
+                self.send(conn, {"return": {}})
             elif execute == "quit":
                 self.send(conn, {"return": {}})
                 os._exit(0)

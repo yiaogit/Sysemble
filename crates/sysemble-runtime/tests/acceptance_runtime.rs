@@ -89,7 +89,7 @@ fn request_with_actor(
     send(
         socket,
         &json!({
-            "v": 3,
+            "v": 4,
             "id": format!("t{id}"),
             "method": method,
             "params": params,
@@ -148,7 +148,7 @@ fn error_code(frames: &[Value]) -> &str {
 
 fn assert_hello_ok(socket: &Path) {
     let frames = request(socket, "hello", json!({}));
-    assert_eq!(result(&frames)["protocol"], 3);
+    assert_eq!(result(&frames)["protocol"], 4);
 }
 
 /// Acceptance 1: `hello` returns protocol version, version and readiness.
@@ -215,7 +215,7 @@ fn acceptance_03_unknown_version_mismatch_lists_both_versions() {
         "next should name the client version: {next}"
     );
     assert!(
-        next.contains('3'),
+        next.contains('4'),
         "next should name the runtime version: {next}"
     );
 
@@ -250,7 +250,7 @@ fn acceptance_04_malformed_requests_are_invalid_arguments() {
     // Missing `method`.
     let frames = send(
         socket,
-        &json!({"v": 3, "id": "m1", "params": {}, "client": client(None)}),
+        &json!({"v": 4, "id": "m1", "params": {}, "client": client(None)}),
     );
     assert_eq!(error_code(&frames), "SYSEMBLE_INVALID_ARGUMENT");
     assert!(error(&frames)["message"]
@@ -283,7 +283,7 @@ fn acceptance_04_malformed_requests_are_invalid_arguments() {
 
     // Unknown envelope field.
     let mut request = json!({
-        "v": 3,
+        "v": 4,
         "id": "e1",
         "method": "hello",
         "params": {},
@@ -356,7 +356,7 @@ fn acceptance_05_every_registered_method_dispatches() {
         let frames = request_with_actor(socket, spec.name, params, Some("user"));
         match spec.name {
             "hello" => {
-                assert_eq!(result(&frames)["protocol"], 3, "{}", spec.name);
+                assert_eq!(result(&frames)["protocol"], 4, "{}", spec.name);
             }
             "history.query" => {
                 assert!(result(&frames)["records"].is_array(), "{}", spec.name);
@@ -919,7 +919,7 @@ fn in_process_identity_is_trusted_and_recorded() {
             sysemble_runtime::InProcessIdentity::User,
         )
         .expect("hello");
-    assert_eq!(hello["protocol"], 3);
+    assert_eq!(hello["protocol"], 4);
     assert_eq!(
         oplog_records(home.path()).len(),
         before,

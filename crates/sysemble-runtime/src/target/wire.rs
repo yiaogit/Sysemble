@@ -17,9 +17,9 @@ use std::time::Duration;
 use super::change::{LinkChange, Probe, ProbeOutcome};
 use super::driver::{
     DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo,
-    LinkReport, LinkSeen, Loaded, Moved, NetUp, NetUpReport, PresentStatus, Probed, ProbedKind,
-    Saved, SavedFile, StatusReport, UpReport, Was, COPY_MAX, DIFF_REPORT_MAX, OUTPUT_MAX,
-    SAVE_FILES_MAX, SERIAL_READ_MAX,
+    LinkReport, LinkSeen, Loaded, Moved, NetUp, NetUpReport, PointerReceipt, PresentStatus, Probed,
+    ProbedKind, Saved, SavedFile, StatusReport, UpReport, Was, COPY_MAX, DIFF_REPORT_MAX,
+    OUTPUT_MAX, SAVE_FILES_MAX, SERIAL_READ_MAX,
 };
 use super::launch::HOST_SSH_PORT;
 use super::roster::{bridge_of, ssh_host_port_of, TARGETS_MAX};
@@ -761,6 +761,31 @@ pub fn keys_sent(value: Value, offered: usize) -> Result<u32, DriverError> {
         ));
     }
     Ok(wire.sent)
+}
+
+/// The answer of `pointer`: how many actions went out, never more than were
+/// handed over, and the screen they were measured against.
+pub fn pointer_sent(value: Value, offered: usize) -> Result<PointerReceipt, DriverError> {
+    #[derive(Deserialize)]
+    struct WirePointer {
+        sent: u32,
+        width: u32,
+        height: u32,
+    }
+    let wire: WirePointer = shaped(value, "pointer")?;
+    if wire.sent as usize > offered {
+        return Err(DriverError::malformed(
+            "more pointer actions sent than were handed over",
+        ));
+    }
+    if wire.width == 0 || wire.height == 0 {
+        return Err(DriverError::malformed("a screen has a width and a height"));
+    }
+    Ok(PointerReceipt {
+        sent: wire.sent,
+        width: wire.width,
+        height: wire.height,
+    })
 }
 
 /// The answer of `serial-write`.

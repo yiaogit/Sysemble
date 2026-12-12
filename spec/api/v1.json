@@ -11324,6 +11324,19 @@
           "value_name": "键名"
         },
         {
+          "choices": [],
+          "default": null,
+          "field": "pointer",
+          "help": "指点动作，可重复，按顺序：move:X,Y、click:X,Y[,按钮]、press:按钮、release:按钮、scroll:行数",
+          "key_value": false,
+          "kind": "strings",
+          "option": "--pointer",
+          "repeatable": true,
+          "required": false,
+          "trailing": false,
+          "value_name": "动作"
+        },
+        {
           "choices": [
             "keyboard",
             "serial"
@@ -11340,7 +11353,7 @@
           "value_name": "去向"
         }
       ],
-      "description": "`text` 与 `keys` 恰好给一个。默认送到模拟键盘：文字按美式键盘逐字符换成按键（可见的 ASCII 字符、制表符、行尾；别的字符拒绝，一个键也不发），键名如 `enter`、`esc`、`ctrl-alt-del`、`f2`。`to` 为 `serial` 时把文字的字节原样写进串口（只支持 `text`）。一次最多 4096 个字符或 256 个键。回执里的 `sent` 是发出了多少，不表示被测系统收到并处理了。被测机没有显示设备时不能送到键盘。",
+      "description": "`text`、`keys`、`pointer` 恰好给一个。`pointer` 是一串指点动作（移动、按下、松开、点击、滚动），坐标是画面的像素、原点在左上，范围是调用那一刻画面的大小，回执里的 `screen` 带回这个大小；出界或被测机的定义里没开 `pointer` 时拒绝，一个动作也不发。默认送到模拟键盘：文字按美式键盘逐字符换成按键（可见的 ASCII 字符、制表符、行尾；别的字符拒绝，一个键也不发），键名如 `enter`、`esc`、`ctrl-alt-del`、`f2`。`to` 为 `serial` 时把文字的字节原样写进串口（只支持 `text`）。一次最多 4096 个字符或 256 个键。回执里的 `sent` 是发出了多少，不表示被测系统收到并处理了。被测机没有显示设备时不能送到键盘。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -11377,6 +11390,14 @@
               "string",
               "null"
             ]
+          },
+          "pointer": {
+            "description": "指点动作，按顺序（命令行 `--pointer`，可重复）：`move:X,Y`、`click:X,Y`、`click:X,Y,按钮`、 `press:按钮`、`release:按钮`、`scroll:行数`（正数向下）。坐标是画面的像素，原点在左上； 按钮是 `left`、`right`、`middle`。要被测机的定义里开了 `pointer`。",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
           },
           "text": {
             "description": "要键入的文字（命令行 `--type`）。",
@@ -11421,30 +11442,44 @@
         "additionalProperties": false,
         "description": "Result of `target.input`. Sent is not the same as received.",
         "properties": {
+          "screen": {
+            "additionalProperties": false,
+            "description": "只在指点动作时有：换算坐标时用的画面大小，单位像素。",
+            "properties": {
+              "height": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "width": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "height",
+              "width"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "sent": {
-            "description": "发出了多少次按键（或多少字节，送到串口时）。",
+            "description": "发出了多少次按键（或多少字节，送到串口时；或多少个指点动作）。",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
           "to": {
-            "description": "Where typed text or keys are sent.",
-            "oneOf": [
-              {
-                "description": "The emulated keyboard.",
-                "enum": [
-                  "keyboard"
-                ],
-                "type": "string"
-              },
-              {
-                "description": "The serial port; text only.",
-                "enum": [
-                  "serial"
-                ],
-                "type": "string"
-              }
-            ]
+            "description": "Where the input of one `target.input` call went.",
+            "enum": [
+              "keyboard",
+              "serial",
+              "pointer"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -11454,7 +11489,7 @@
         "type": "object"
       },
       "streaming": false,
-      "summary": "向被测机键入文字或按键。",
+      "summary": "向被测机键入文字、按键或送指点动作。",
       "target_param": "env"
     },
     "target.link": {
@@ -11857,6 +11892,10 @@
               "additionalProperties": false,
               "description": "One target in a workspace, as `target.list` reports it.",
               "properties": {
+                "display": {
+                  "description": "有没有画面（也就是有没有模拟键盘）。",
+                  "type": "boolean"
+                },
                 "made_by": {
                   "description": "Who made a network or a target in a workspace (N5, N9): the agent with `net.create` or `target.up`, or a self-test following a definition.",
                   "enum": [
@@ -11880,6 +11919,10 @@
                   },
                   "type": "array"
                 },
+                "pointer": {
+                  "description": "有没有指点设备。",
+                  "type": "boolean"
+                },
                 "state": {
                   "description": "Whether a target is running.",
                   "oneOf": [
@@ -11901,10 +11944,12 @@
                 }
               },
               "required": [
+                "display",
                 "made_by",
                 "memory_mb",
                 "name",
                 "networks",
+                "pointer",
                 "state"
               ],
               "type": "object"
@@ -13273,5 +13318,5 @@
       "target_param": "env"
     }
   },
-  "protocol_version": 3
+  "protocol_version": 4
 }

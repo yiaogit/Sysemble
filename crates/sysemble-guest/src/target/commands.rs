@@ -56,6 +56,7 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             gap_ms,
             hold_ms,
         } => keys(state_dir, &common.instance, from, *gap_ms, *hold_ms),
+        Action::Pointer { from, gap_ms } => pointer(state_dir, &common.instance, from, *gap_ms),
         Action::SerialWrite { from } => serial_write(state_dir, &common.instance, from),
         Action::Exec {
             login,
@@ -1020,6 +1021,159 @@ fn keys(
         }
     }
     Ok(json!({"sent": keys.len()}))
+}
+
+/// The most pointer actions one call takes.
+const POINTER_MAX: usize = 64;
+
+/// The largest value of an axis of the pointing device.
+const POINTER_AXIS_MAX: u64 = 32767;
+
+/// Where pixel `at` of `size` pixels is on an axis of the pointing device.
+fn on_axis(at: u64, size: u64) -> u64 {
+    if size <= 1 {
+        0
+    } else {
+        (at * POINTER_AXIS_MAX + (size - 1) / 2) / (size - 1)
+    }
+}
+
+/// The emulator's events for one pointer action, in the groups they are
+/// sent in. A position outside the screen is an error.
+fn pointer_events(
+    action: &Value,
+    index: usize,
+    width: u64,
+    height: u64,
+) -> Result<Vec<Vec<Value>>, Failure> {
+    let wrong = |what: &str| Failure::invalid(format!("pointer action {}: {what}", index + 1));
+    let object = action
+        .as_object()
+        .ok_or_else(|| wrong("is not an object"))?;
+    let kind = object
+        .get("action")
+        .and_then(Value::as_str)
+        .ok_or_else(|| wrong("has no action"))?;
+    let number = |name: &str| {
+        object
+            .get(name)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| wrong(&format!("`{name}` must be a whole number")))
+    };
+    let position = || -> Result<Vec<Value>, Failure> {
+        let (x, y) = (number("x")?, number("y")?);
+        if x >= width || y >= height {
+            return Err(wrong(&format!(
+                "{x},{y} is outside the {width}x{height} screen"
+            )));
+        }
+        Ok(vec![
+            json!({"type": "abs", "data": {"axis": "x", "value": on_axis(x, width)}}),
+            json!({"type": "abs", "data": {"axis": "y", "value": on_axis(y, height)}}),
+        ])
+    };
+    let button = || -> Result<&str, Failure> {
+        match object.get("button").and_then(Value::as_str) {
+            Some(name @ ("left" | "right" | "middle")) => Ok(name),
+            _ => Err(wrong("`button` must be left, right or middle")),
+        }
+    };
+    let pressed =
+        |name: &str, down: bool| json!({"type": "btn", "data": {"down": down, "button": name}});
+    match kind {
+        "move" => Ok(vec![position()?]),
+        "press" => Ok(vec![vec![pressed(button()?, true)]]),
+        "release" => Ok(vec![vec![pressed(button()?, false)]]),
+        "click" => {
+            let name = button()?;
+            Ok(vec![
+                position()?,
+                vec![pressed(name, true)],
+                vec![pressed(name, false)],
+            ])
+        }
+        "scroll" => {
+            let lines = object
+                .get("lines")
+                .and_then(Value::as_i64)
+                .filter(|lines| *lines != 0 && lines.unsigned_abs() <= 100)
+                .ok_or_else(|| wrong("`lines` must be a whole number from -100 to 100, not 0"))?;
+            // Positive scrolls down.
+            let wheel = if lines > 0 { "wheel-down" } else { "wheel-up" };
+            let mut groups = Vec::new();
+            for _ in 0..lines.unsigned_abs() {
+                groups.push(vec![pressed(wheel, true)]);
+                groups.push(vec![pressed(wheel, false)]);
+            }
+            Ok(groups)
+        }
+        _ => Err(wrong("is not move, press, release, click or scroll")),
+    }
+}
+
+fn pointer(state_dir: &Path, instance: &str, from: &Path, gap_ms: u64) -> Result<Value, Failure> {
+    let state = state::requiring(state_dir, instance)?;
+    let (display, _arch) = state::launch_display_arch(state_dir)?;
+    if !state::running(&state) {
+        return Err(Failure::not_running("the target is not running"));
+    }
+    if !display || !state::launch_pointer(state_dir)? {
+        return Err(Failure::invalid("this target has no pointing device"));
+    }
+    let bytes =
+        fs::read(from).map_err(|error| Failure::invalid(format!("cannot read --from: {error}")))?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| Failure::invalid(format!("--from is not valid JSON: {error}")))?;
+    let actions = value
+        .as_array()
+        .ok_or_else(|| Failure::invalid("--from must be a JSON array of pointer actions"))?;
+    if actions.len() > POINTER_MAX {
+        return Err(Failure::usage(format!(
+            "at most {POINTER_MAX} pointer actions may be sent at once"
+        )));
+    }
+    let _qmp_lock = lock::lock(
+        &state_dir.join("qmp.lock"),
+        QMP_LOCK,
+        "the management interface",
+    )?;
+    let mut qmp = qmp::Qmp::open(&state::qmp_socket(state_dir), QMP_TIMEOUT)?;
+    // The size of the screen as it is now: positions are pixels of it.
+    let temporary = util::unique_state_temp(state_dir, "pointer.png");
+    let dumped = qmp.screendump(&temporary).map_err(Failure::not_ready);
+    let header = fs::read(&temporary);
+    let _ = fs::remove_file(&temporary);
+    dumped?;
+    let (width, height) = header
+        .ok()
+        .and_then(|bytes| png_dimensions(&bytes))
+        .ok_or_else(|| Failure::not_ready("the emulator did not say how large its screen is"))?;
+    // Everything is checked before the first event goes out.
+    let mut groups: Vec<(usize, Vec<Vec<Value>>)> = Vec::with_capacity(actions.len());
+    for (index, action) in actions.iter().enumerate() {
+        let events = pointer_events(action, index, u64::from(width), u64::from(height))
+            .map_err(|failure| failure.with_sent(0))?;
+        groups.push((index, events));
+    }
+    let gap = Duration::from_millis(gap_ms);
+    for (index, events) in &groups {
+        for (place, group) in events.iter().enumerate() {
+            if let Err(message) = qmp.input_send_event(group) {
+                return Err(Failure::invalid(format!(
+                    "pointer action {} was rejected: {message}",
+                    index + 1
+                ))
+                .with_sent(*index));
+            }
+            if place + 1 < events.len() {
+                std::thread::sleep(gap);
+            }
+        }
+        if index + 1 < groups.len() {
+            std::thread::sleep(gap);
+        }
+    }
+    Ok(json!({"sent": groups.len(), "width": width, "height": height}))
 }
 
 fn serial_write(state_dir: &Path, instance: &str, from: &Path) -> Result<Value, Failure> {
