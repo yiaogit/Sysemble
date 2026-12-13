@@ -43,9 +43,11 @@ ENTITLEMENTS="$REPO_ROOT/engine/vm/macos/sysemble-vm.entitlements"
 SKILL="$REPO_ROOT/skills/sysemble/SKILL.md"
 BASELINES="$REPO_ROOT/apps/desktop/baselines"
 BUNDLE_DIR="$SCRIPT_DIR/build"
+RUNTIME_LIB="$REPO_ROOT/crates/sysemble-runtime/src/lib.rs"
 OUT_DIR="$REPO_ROOT/apps/desktop/dist"
 IDENTITY="${SYSEMBLE_CODESIGN_IDENTITY:--}"
 DO_BUILD=0
+CHECK_BUNDLE_ONLY=0
 VERIFY_APP=""
 
 APP_NAME="Sysemble.app"
@@ -70,6 +72,8 @@ Options:
                          or "-" for ad-hoc)
   --build                build the desktop and command-line release binaries
   --verify APP           verify an existing Sysemble.app instead of building
+  --check-bundle         only check that the bundle carries the image the
+                         runtime uses by default, then exit (0 it does, 1 not)
   -h, --help             show this help and exit 0
 
 Signing: the command line and helper are signed first; the helper receives
@@ -270,6 +274,42 @@ check_inputs() {
   [ -f "$ENTITLEMENTS" ] || die "missing helper entitlements: $ENTITLEMENTS"
 }
 
+# The image named in the runtime's source as its default.
+default_image_ref() {
+  sed -n 's/^pub const DEFAULT_IMAGE_REF: &str = "\(.*\)";$/\1/p' "$RUNTIME_LIB" 2>/dev/null | head -n 1
+}
+
+# The image a bundle carries, from its bundle.json.
+bundle_image_ref() {
+  python3 - "$1/bundle.json" <<'PY'
+import json
+import sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as handle:
+        bundle = json.load(handle)
+except (OSError, ValueError):
+    sys.exit(0)
+ref = bundle.get("image_ref")
+if not ref and bundle.get("vm_version"):
+    ref = "sysemble-vm:%s" % bundle["vm_version"]
+print(ref or "")
+PY
+}
+
+# An app whose bundle carries another image than the one the runtime asks for
+# by default builds and signs without complaint and then does not work: the
+# bundle is a separate build product and is easy to leave behind when the
+# image version moves. Refuse here.
+check_bundle_matches_runtime() {
+  want=$(default_image_ref)
+  [ -n "$want" ] || die "cannot read DEFAULT_IMAGE_REF from $RUNTIME_LIB"
+  have=$(bundle_image_ref "$BUNDLE_DIR")
+  [ -n "$have" ] || die "cannot read the image of the bundle from $BUNDLE_DIR/bundle.json"
+  [ "$have" = "$want" ] ||
+    die "the bundle in $BUNDLE_DIR carries $have but the runtime's default image is $want: rebuild the bundle with engine/vm/bundle/build-bundle.sh"
+  note "bundle image $have is the runtime's default image"
+}
+
 build_binaries() {
   ensure_cargo
   note "cargo build --release for the desktop app"
@@ -279,6 +319,9 @@ build_binaries() {
 }
 
 build_app() {
+  # First of all: the cheapest check, and the one whose failure is the least
+  # visible afterwards.
+  check_bundle_matches_runtime
   check_inputs
   note "verifying source bundle: $BUNDLE_DIR"
   bash "$SCRIPT_DIR/build-bundle.sh" --verify "$BUNDLE_DIR"
@@ -520,6 +563,10 @@ while [ "$#" -gt 0 ]; do
       DO_BUILD=1
       shift
       ;;
+    --check-bundle)
+      CHECK_BUNDLE_ONLY=1
+      shift
+      ;;
     --verify)
       [ "$#" -ge 2 ] || usage_error "--verify requires a value"
       VERIFY_APP=$2
@@ -539,6 +586,11 @@ done
 
 BUNDLE_DIR=$(abspath "$BUNDLE_DIR")
 OUT_DIR=$(abspath "$OUT_DIR")
+
+if [ "$CHECK_BUNDLE_ONLY" -eq 1 ]; then
+  check_bundle_matches_runtime
+  exit 0
+fi
 
 if [ -n "$VERIFY_APP" ]; then
   VERIFY_APP=$(abspath "$VERIFY_APP")

@@ -251,6 +251,50 @@ expect_exit "package-macos.sh --verify requires a value" 2 bash "$PACKAGE" --ver
 expect_exit "package-macos.sh --verify rejects a missing app" 1 \
   bash "$PACKAGE" --verify "$TMP/Missing.app"
 
+# The bundle is a separate build product: it must carry the image the runtime
+# asks for by default, or the packaged app does not work. These run the check
+# itself on stand-in bundles.
+WANT_REF=$(sed -n 's/^pub const DEFAULT_IMAGE_REF: &str = "\(.*\)";$/\1/p' \
+  "$REPO_ROOT/crates/sysemble-runtime/src/lib.rs" | head -n 1)
+if [ -n "$WANT_REF" ]; then
+  pass "the runtime's default image can be read from its source ($WANT_REF)"
+else
+  fail "the runtime's default image can be read from its source" "no DEFAULT_IMAGE_REF line"
+fi
+mkdir -p "$TMP/ref-same" "$TMP/ref-version-only" "$TMP/ref-other" "$TMP/ref-none"
+printf '{"schema":1,"vm_version":"%s","image_ref":"%s"}\n' "${WANT_REF#sysemble-vm:}" "$WANT_REF" \
+  >"$TMP/ref-same/bundle.json"
+printf '{"schema":1,"vm_version":"%s"}\n' "${WANT_REF#sysemble-vm:}" >"$TMP/ref-version-only/bundle.json"
+printf '{"schema":1,"vm_version":"0.0.0","image_ref":"sysemble-vm:0.0.0"}\n' >"$TMP/ref-other/bundle.json"
+expect_exit "package-macos.sh --check-bundle accepts a bundle with the runtime's default image" 0 \
+  bash "$PACKAGE" --bundle "$TMP/ref-same" --check-bundle
+expect_exit "package-macos.sh --check-bundle accepts a bundle that only gives the version" 0 \
+  bash "$PACKAGE" --bundle "$TMP/ref-version-only" --check-bundle
+expect_exit "package-macos.sh --check-bundle refuses a bundle with another image" 1 \
+  bash "$PACKAGE" --bundle "$TMP/ref-other" --check-bundle
+expect_output "the refusal names the bundle's image" "carries sysemble-vm:0.0.0" \
+  bash "$PACKAGE" --bundle "$TMP/ref-other" --check-bundle
+expect_output "the refusal names the runtime's default image" "default image is $WANT_REF" \
+  bash "$PACKAGE" --bundle "$TMP/ref-other" --check-bundle
+expect_exit "package-macos.sh --check-bundle refuses a bundle without bundle.json" 1 \
+  bash "$PACKAGE" --bundle "$TMP/ref-none" --check-bundle
+# The same on the way that assembles the app (no --check-bundle): the stand-in
+# bundles have nothing but bundle.json, so a run that gets past the image check
+# stops at "bundle is incomplete", and one that does not names the two images.
+expect_exit "assembling refuses a bundle with another image" 1 \
+  bash "$PACKAGE" --bundle "$TMP/ref-other" --out "$TMP/no-app"
+expect_output "assembling refuses it for the image, before anything else" "carries sysemble-vm:0.0.0" \
+  bash "$PACKAGE" --bundle "$TMP/ref-other" --out "$TMP/no-app"
+expect_output "assembling gets past the image check with the runtime's default image" \
+  "is the runtime's default image" bash "$PACKAGE" --bundle "$TMP/ref-same" --out "$TMP/no-app"
+expect_output "and then stops at the stand-in's missing files" "bundle is incomplete" \
+  bash "$PACKAGE" --bundle "$TMP/ref-same" --out "$TMP/no-app"
+if [ ! -e "$TMP/no-app" ]; then
+  pass "none of these runs made an app"
+else
+  fail "none of these runs made an app" "$TMP/no-app exists"
+fi
+
 if grep -q '^/build/$' "$GITIGNORE" 2>/dev/null && grep -q '^/dist/$' "$GITIGNORE" 2>/dev/null; then
   pass ".gitignore ignores bundle build/ and dist/"
 else
