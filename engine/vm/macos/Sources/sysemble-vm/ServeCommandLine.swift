@@ -18,10 +18,12 @@
 // in env mode: a runner never has a display (the option is refused before
 // this is reached; the fragment is left out here all the same).
 
-/// `serve --mode`.
+/// `serve --mode`. `target` is a peer target (Target.swift): no kernel
+/// command line of ours at all, so nothing here applies to it.
 enum ServeMode: String {
     case env
     case runner
+    case target
 }
 
 /// `serve --egress`.

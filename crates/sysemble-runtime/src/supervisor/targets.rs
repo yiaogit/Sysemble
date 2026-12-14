@@ -7,7 +7,7 @@
 //! retry rather than made to wait behind a start that can take many seconds.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -255,6 +255,8 @@ impl Supervisor {
     /// be the disk they were made on. A state directory the disk may still
     /// carry is cleared by the driver the next time one is created.
     pub(crate) fn forget_target(&self, name: &str) {
+        // A peer target's disk is in there: its machine goes first.
+        self.stop_peers(name);
         let _ = TargetStore::new(&self.targets_root(), name).remove();
         self.machine_gone(name);
     }
@@ -266,6 +268,9 @@ impl Supervisor {
     /// directories are on that disk; the bridges and taps went with the
     /// machine and are made again before a target that needs them starts.
     pub(crate) fn stop_targets(&self, name: &str) {
+        // Its peer targets run on the host, not in it, and stop with it all
+        // the same (MP contract item 8).
+        self.stop_peers(name);
         if let Ok(roster) = Roster::open(&self.targets_root(), name) {
             for (target, record) in roster.records().unwrap_or_default() {
                 let Some(mut record) = record else { continue };
@@ -359,7 +364,13 @@ impl Supervisor {
             beside.push(Beside {
                 name: other,
                 running,
-                memory_mb: record.memory_mb,
+                // A peer target runs on the host: it takes none of the
+                // workspace's memory.
+                memory_mb: if record.is_peer() {
+                    0
+                } else {
+                    record.memory_mb
+                },
                 nics: record.nics,
             });
         }
@@ -677,6 +688,10 @@ impl Supervisor {
         target: &str,
         access: &WorkspaceAccess,
     ) -> Result<Arc<dyn TargetDriver>, ApiError> {
+        // A peer target is not in the workspace: no tool there is involved.
+        if self.is_peer_target(name, target) {
+            return Ok(self.peer_driver(name, target, None));
+        }
         if let Some(driver) = &self.config.target_driver {
             return Ok(if target == DEFAULT_TARGET_NAME {
                 Arc::clone(driver)
@@ -795,6 +810,7 @@ impl Supervisor {
         action: impl FnOnce(&Target<'_>, &super::WorkspaceRecord) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
         let (name, which) = self.addressed(env, session, asked)?;
+        self.refuse_on_peer(&name, &which, kind)?;
         let (record, access) = self.ready_access(&name)?;
         // Keeps the workspace from being stopped or replaced underneath.
         let _reservation = self.reserve_shared(&name, kind)?;
@@ -840,7 +856,26 @@ impl Supervisor {
                 .resolve(asked)?
                 .unwrap_or_else(|| DEFAULT_TARGET_NAME.to_string()),
         };
-        let driver = self.target_driver(&name, &which, &access)?;
+        // Which driver: the one of the target that is there, whatever the
+        // new definition says (it is asked whether that one still runs);
+        // otherwise the new definition's (design 0025).
+        let text = match &params.file {
+            Some(file) => Some(self.read_definition(&record.repo.host, file)?),
+            None => None,
+        };
+        let existing = roster.store(&which).load().ok().flatten();
+        let peer = match (&existing, &text) {
+            (Some(record), _) => record.is_peer(),
+            (None, Some(text)) => crate::target::service::parse_definition(text)
+                .is_ok_and(|definition| definition.is_peer()),
+            (None, None) => false,
+        };
+        let driver = if peer {
+            let repo = (!record.repo.host.is_empty()).then(|| PathBuf::from(&record.repo.host));
+            self.peer_driver(&name, &which, repo)
+        } else {
+            self.target_driver(&name, &which, &access)?
+        };
         let target = Target {
             name: &name,
             store: roster.store(&which),
@@ -849,14 +884,21 @@ impl Supervisor {
         // What design 0008 §8.6 answers first is answered before the other
         // targets and the networks are looked at: a list that cannot be
         // read must not hide a definition that is wrong.
-        let text = match &params.file {
-            Some(file) => {
-                let text = self.read_definition(&record.repo.host, file)?;
-                target.before_placing(&text, record.memory_mb)?;
-                Some(text)
-            }
+        let definition = match &text {
+            Some(text) => Some(target.before_placing(text, record.memory_mb)?),
             None => None,
         };
+        // A peer target takes room in the host's budget, not the
+        // workspace's (MP contract item 6).
+        match (&definition, &existing) {
+            (Some(definition), _) if definition.is_peer() => {
+                self.peer_room(&name, &which, definition.memory_mb(), true, &roster)?;
+            }
+            (None, Some(existing)) if existing.is_peer() => {
+                self.peer_room(&name, &which, existing.memory_mb, false, &roster)?;
+            }
+            _ => {}
+        }
         let networks = roster.networks().map_err(|error| {
             ApiError::internal(format!(
                 "the networks of workspace `{name}` cannot be read: {error}"
@@ -1240,6 +1282,7 @@ impl Supervisor {
     ) -> Result<TargetDisplayResult, ApiError> {
         let (name, which) =
             self.addressed(params.env.as_deref(), session, params.name.as_deref())?;
+        self.refuse_on_peer(&name, &which, "target.display")?;
         let owner = self.paths(&name).read_ownership().owner();
         if !super::user_controls(owner) {
             return Err(ApiError::invalid(format!(
@@ -1354,6 +1397,7 @@ impl Supervisor {
     ) -> Result<T, (ApiError, About)> {
         let plain = |error: ApiError| (error, About::Other);
         let (name, which) = self.addressed(env, session, asked).map_err(plain)?;
+        self.refuse_on_peer(&name, &which, kind).map_err(plain)?;
         let (_record, access) = self.ready_access(&name).map_err(plain)?;
         let _reservation = self.reserve_shared(&name, kind).map_err(plain)?;
         let store = self.store_of(&name, &which).map_err(plain)?;
@@ -1525,6 +1569,7 @@ impl Supervisor {
         run: impl FnOnce(&Target<'_>, &Instance) -> Result<T, DriverError>,
     ) -> Result<T, ApiError> {
         let (name, which) = self.addressed(env, session, asked)?;
+        self.refuse_on_peer(&name, &which, kind)?;
         let _reservation = self.reserve_shared(&name, kind)?;
         let (driver, instance) =
             self.kept_target(&name, &which, |target| target.saves_prepare())?;
@@ -1588,6 +1633,7 @@ impl Supervisor {
         }
         let (name, which) =
             self.addressed(params.env.as_deref(), session, params.name.as_deref())?;
+        self.refuse_on_peer(&name, &which, "target.diff")?;
         {
             let _reservation = self.reserve_shared(&name, "target.diff")?;
             let (from, to) = (params.from.as_str(), params.to.as_deref());

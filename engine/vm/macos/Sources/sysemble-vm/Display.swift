@@ -114,6 +114,35 @@ final class WorkspaceDisplay {
         }
     }
 
+    /// The number of the window that is never shown, for the events made
+    /// for the view (a peer target's keys and pointer).
+    var windowNumber: Int {
+        window?.windowNumber ?? 0
+    }
+
+    /// Hand an input event to the machine's view, as the window would hand
+    /// it a real one (a peer target's keys and pointer; MP contract item 4).
+    func deliver(_ event: NSEvent) {
+        guard let view else { return }
+        switch event.type {
+        case .keyDown: view.keyDown(with: event)
+        case .keyUp: view.keyUp(with: event)
+        case .flagsChanged: view.flagsChanged(with: event)
+        case .mouseMoved: view.mouseMoved(with: event)
+        case .leftMouseDown: view.mouseDown(with: event)
+        case .leftMouseUp: view.mouseUp(with: event)
+        case .leftMouseDragged: view.mouseDragged(with: event)
+        case .rightMouseDown: view.rightMouseDown(with: event)
+        case .rightMouseUp: view.rightMouseUp(with: event)
+        case .rightMouseDragged: view.rightMouseDragged(with: event)
+        case .otherMouseDown: view.otherMouseDown(with: event)
+        case .otherMouseUp: view.otherMouseUp(with: event)
+        case .otherMouseDragged: view.otherMouseDragged(with: event)
+        case .scrollWheel: view.scrollWheel(with: event)
+        default: writeStderr("sysemble-vm: warning: an input event of an unexpected type \(event.type.rawValue)")
+        }
+    }
+
     /// Whether the window is on screen, key, or the process active: none of
     /// these may ever be true (the picture is read, never shown).
     var shown: Bool {

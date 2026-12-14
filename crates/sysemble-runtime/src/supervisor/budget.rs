@@ -25,10 +25,24 @@ pub fn check(
     active: &[(&str, u64)],
     adding_memory_mb: u64,
 ) -> Result<(), ApiError> {
-    let count = active.len();
+    check_with(limits, active, &[], adding_memory_mb, true)
+}
+
+/// [`check`], with `uncounted` taking memory but not counted (peer
+/// targets: MP contract item 6), and `adds_one` saying whether what is added
+/// is counted.
+pub fn check_with(
+    limits: BudgetLimits,
+    counted: &[(&str, u64)],
+    uncounted: &[(&str, u64)],
+    adding_memory_mb: u64,
+    adds_one: bool,
+) -> Result<(), ApiError> {
+    let count = counted.len();
+    let active: Vec<(&str, u64)> = counted.iter().chain(uncounted).copied().collect();
     let memory: u64 = active.iter().map(|(_, memory)| *memory).sum();
     let mut problems = Vec::new();
-    if count + 1 > limits.max_count {
+    if adds_one && count + 1 > limits.max_count {
         problems.push(format!(
             "count {} would become {} (limit {})",
             count,

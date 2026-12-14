@@ -13,7 +13,7 @@ def main() -> int:
     path, method, params_text, session = sys.argv[1:5]
     actor = sys.argv[5] if len(sys.argv) > 5 else None
     request = {
-        "v": 5,
+        "v": 6,
         "id": "e2e",
         "method": method,
         "params": json.loads(params_text),

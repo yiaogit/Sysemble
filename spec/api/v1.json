@@ -12638,6 +12638,25 @@
               "null"
             ]
           },
+          "backend": {
+            "description": "被测机在哪里运行：`emulated`（工位里模拟）或 `peer`（宿主上与工位平级的虚拟机）。",
+            "oneOf": [
+              {
+                "description": "Emulated inside the workspace: anything boots, slowly.",
+                "enum": [
+                  "emulated"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "On the host, beside the workspace, by the host's virtualization: arm64 images only, near native speed.",
+                "enum": [
+                  "peer"
+                ],
+                "type": "string"
+              }
+            ]
+          },
           "balloon": {
             "additionalProperties": false,
             "description": "气球的目标与实际大小（M3 N7.3）；没有动过气球时是 `null`。",
@@ -12840,6 +12859,75 @@
             ],
             "description": "`state` 是 `paused` 时停住的原因（M3 N4、N7.2）：`io_error`——被测机所在的存储满了，模拟器把它停住。"
           },
+          "peer": {
+            "additionalProperties": false,
+            "description": "只有 `backend` 是 `peer` 时才有：宿主上那台虚拟机的情况。",
+            "properties": {
+              "helper_running": {
+                "description": "宿主上运行这台虚拟机的辅助进程是否在运行。",
+                "type": "boolean"
+              },
+              "hint": {
+                "description": "串口上一直没有输出、离这次启动的 `started_at` 已过 30 秒时，说明可能的原因与办法；否则是 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "network": {
+                "additionalProperties": false,
+                "description": "A peer target's network (MP contract items 7 and 10).",
+                "properties": {
+                  "address": {
+                    "description": "被测机经 DHCP 拿到的地址；还没拿到，或 `mode` 是 `none` 时是 `null`。",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "dropped_outbound": {
+                    "description": "丢掉的、发往网关以外地址的帧数。",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "dropped_to_gateway": {
+                    "description": "丢掉的、发给网关但不属于任何连接的帧数（不含地址解析与 DHCP）。",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "mode": {
+                    "description": "`ssh`：只放宿主经 SSH 进来，被测机出不去；`none`：没有网卡。",
+                    "enum": [
+                      "ssh",
+                      "none"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "dropped_outbound",
+                  "dropped_to_gateway",
+                  "mode"
+                ],
+                "type": "object"
+              },
+              "serial_seen": {
+                "description": "这次启动串口上是否有过输出。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "helper_running",
+              "network",
+              "serial_seen"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "stages": {
             "description": "这次启动已到的阶段，按阶段的先后；没有观察到的阶段不在里面。每一条的 `at` 是宿主注意到它的时刻， 所以靠后的阶段的时刻可以早于靠前的（先看到了画面上的登录提示，后来才读串口）。",
             "items": {
@@ -12940,6 +13028,7 @@
           }
         },
         "required": [
+          "backend",
           "checkpoints",
           "display_mode",
           "stages",
@@ -13281,9 +13370,37 @@
             ],
             "type": "string"
           },
+          "backend": {
+            "description": "被测机在哪里运行：`emulated` 或 `peer`。",
+            "oneOf": [
+              {
+                "description": "Emulated inside the workspace: anything boots, slowly.",
+                "enum": [
+                  "emulated"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "On the host, beside the workspace, by the host's virtualization: arm64 images only, near native speed.",
+                "enum": [
+                  "peer"
+                ],
+                "type": "string"
+              }
+            ]
+          },
           "created": {
             "description": "`true`：按定义新建的；`false`：已停止的那一台再次启动。",
             "type": "boolean"
+          },
+          "disk_copied_bytes": {
+            "description": "平级被测机新建时，宿主的文件系统不能克隆镜像而整份拷贝了它：多占的字节数。克隆了、或不是新建时没有。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "display": {
             "type": "boolean"
@@ -13296,6 +13413,7 @@
         },
         "required": [
           "arch",
+          "backend",
           "created",
           "display",
           "memory_mb"
@@ -13673,5 +13791,5 @@
       "target_param": "env"
     }
   },
-  "protocol_version": 5
+  "protocol_version": 6
 }

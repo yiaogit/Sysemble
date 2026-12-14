@@ -172,7 +172,9 @@ impl Supervisor {
         job: &HostJobContext,
     ) -> Result<Judged, ApiError> {
         // A verifier that can never fit beside this workspace would be
-        // waited for for ever (design 0015 §5.3).
+        // waited for for ever (design 0015 §5.3). Only the workspace itself
+        // counts here: other workspaces and peer targets can be stopped, and
+        // whether there is room now is asked before each step.
         let verifier_mb = self.bisect_verifier_mb(fixed);
         let own_mb = self
             .record(&fixed.workspace)
@@ -618,20 +620,7 @@ impl Supervisor {
                     None => "a verdict is just starting".to_string(),
                 },
                 Ok(place) => {
-                    let active: Vec<(String, u64)> = self
-                        .records()
-                        .values()
-                        .filter(|record| record.is_active())
-                        .map(|record| (record.name.clone(), record.memory_mb))
-                        .collect();
-                    let fits = super::budget::check(
-                        self.config.limits,
-                        &active
-                            .iter()
-                            .map(|(name, memory)| (name.as_str(), *memory))
-                            .collect::<Vec<_>>(),
-                        memory_mb,
-                    );
+                    let fits = self.budget_fits(None, memory_mb);
                     if crate::runner::active_count(self.home()) > 0 {
                         "a comparison (`env diff`) is using the verifier".to_string()
                     } else if let Err(error) = fits {

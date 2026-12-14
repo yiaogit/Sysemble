@@ -19,6 +19,8 @@
 //!   suspicion.
 //! * [`guest`] — the real driver: the tool run inside the virtual machine.
 //! * [`fake`] — a stand-in driver that keeps one target in memory, for tests.
+//! * [`peer`] — the driver of a target that runs on the host beside the
+//!   workspace (design 0025).
 
 pub mod change;
 pub mod cp437;
@@ -31,6 +33,7 @@ pub mod input;
 pub mod keys;
 pub mod launch;
 pub mod look;
+pub mod peer;
 pub mod picture;
 pub mod progress;
 pub mod reach;

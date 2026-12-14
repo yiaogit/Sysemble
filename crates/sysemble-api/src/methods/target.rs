@@ -87,6 +87,37 @@ pub enum Firmware {
     Bios,
 }
 
+/// Where a target runs (design 0025; MP contract item 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetBackend {
+    /// Emulated inside the workspace: anything boots, slowly.
+    #[default]
+    Emulated,
+    /// On the host, beside the workspace, by the host's virtualization:
+    /// arm64 images only, near native speed.
+    Peer,
+}
+
+impl TargetBackend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TargetBackend::Emulated => "emulated",
+            TargetBackend::Peer => "peer",
+        }
+    }
+}
+
+/// `backend` as it is read: `emulated` is the same definition as none, so it
+/// becomes none (MP contract item 1).
+fn backend_normalized<'de, D>(deserializer: D) -> Result<Option<TargetBackend>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let written: Option<TargetBackend> = Option::deserialize(deserializer)?;
+    Ok(written.filter(|backend| *backend != TargetBackend::Emulated))
+}
+
 /// One extra disk, attached after the main one in the order written.
 ///
 /// Exactly one form: `{size_gb}` for an empty disk, or `{image, readonly:
@@ -200,8 +231,17 @@ pub struct TargetDefinition {
     #[serde(rename = "apiVersion")]
     pub api_version: String,
     /// 磁盘镜像（raw 或 qcow2）或 iso；路径相对于工位的 `/work`。是 iso 时从光驱启动。
+    /// `backend: peer` 时只能是带 EFI 分区的 arm64 裸盘。
     pub image: String,
     pub arch: Arch,
+    /// 默认 `emulated`：在工位里模拟。`peer`：在宿主上作为与工位平级的虚拟机运行，只接受 arm64 裸盘，
+    /// 总有画面与指点设备，没有额外的盘、具名网络与时钟；判定还不能用它。写了 `emulated` 与不写相同。
+    #[serde(
+        default,
+        deserialize_with = "backend_normalized",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub backend: Option<TargetBackend>,
     /// 默认 `uefi`；`aarch64` 只能是 `uefi`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firmware: Option<Firmware>,
@@ -209,15 +249,16 @@ pub struct TargetDefinition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 8))]
     pub cpus: Option<u32>,
-    /// 内存，单位 MiB，默认 2048。不能超过所在虚拟机的内存减 512。
+    /// 内存，单位 MiB，默认 2048。`emulated`：不能超过所在虚拟机的内存减 512。
+    /// `peer`：不受工位的内存限制，与工位一起计入宿主的内存预算。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 128))]
     pub memory_mb: Option<u64>,
-    /// 默认 `true`；`false` 时没有画面，也没有模拟键盘。
+    /// 默认 `true`；`false` 时没有画面，也没有模拟键盘。`peer` 总有画面。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<bool>,
     /// 默认 `false`；`true` 时被测机多一个绝对定位的指点设备（virtio），`target.input` 的指点动作才送得进去。
-    /// 它改变被测机的硬件，所以要写在定义里；需要有画面。
+    /// 它改变被测机的硬件，所以要写在定义里；需要有画面。`peer` 总有指点设备（默认 `true`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<bool>,
     /// 额外的盘，按顺序接在主盘后面。
@@ -395,8 +436,17 @@ impl TargetDefinition {
         self.display.unwrap_or(true)
     }
 
+    /// A peer target always has one.
     pub fn pointer(&self) -> bool {
-        self.pointer.unwrap_or(false)
+        self.pointer.unwrap_or(self.is_peer())
+    }
+
+    pub fn backend(&self) -> TargetBackend {
+        self.backend.unwrap_or_default()
+    }
+
+    pub fn is_peer(&self) -> bool {
+        self.backend() == TargetBackend::Peer
     }
 
     pub fn boot_timeout_s(&self) -> u64 {
@@ -534,6 +584,9 @@ impl TargetDefinition {
         if self.arch == Arch::Aarch64 && self.firmware() == Firmware::Bios {
             problems.push("firmware: aarch64 targets can only use `uefi`".to_string());
         }
+        if self.is_peer() {
+            problems.extend(self.peer_problems());
+        }
         if !(1..=8).contains(&self.cpus()) {
             problems.push(format!("cpus: {} is outside 1–8", self.cpus()));
         }
@@ -616,10 +669,70 @@ impl TargetDefinition {
         problems
     }
 
+    /// What a `backend: peer` target cannot have (MP contract item 2), each
+    /// naming its field, why, and what to do. Whether the image is a raw
+    /// disk is looked at where the file can be read.
+    fn peer_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.arch != Arch::Aarch64 {
+            problems.push(
+                "arch: a `backend: peer` target runs on the host's own processor, so it must be `aarch64`; write `arch: aarch64`, or leave out `backend` to emulate it"
+                    .to_string(),
+            );
+            if self.firmware() == Firmware::Bios {
+                problems.push(
+                    "firmware: a `backend: peer` target starts from `uefi`; write `firmware: uefi` or leave it out"
+                        .to_string(),
+                );
+            }
+        }
+        if self.main_is_cdrom() {
+            problems.push(
+                "image: a `backend: peer` target starts from a raw disk image, not an ISO; install to a raw disk in the workspace first, or leave out `backend`"
+                    .to_string(),
+            );
+        }
+        if !self.disks.is_empty() {
+            problems.push(
+                "disks: a `backend: peer` target has only its main disk; remove `disks`"
+                    .to_string(),
+            );
+        }
+        if !self.networks.is_empty() {
+            problems.push(
+                "networks: a `backend: peer` target is on no named network; remove `networks`"
+                    .to_string(),
+            );
+        }
+        if self.clock.is_some() {
+            problems.push(
+                "clock: the clock of a `backend: peer` target cannot be moved; remove `clock`"
+                    .to_string(),
+            );
+        }
+        if self.display == Some(false) {
+            problems.push(
+                "display: a `backend: peer` target always has a display; remove `display: false`"
+                    .to_string(),
+            );
+        }
+        if self.pointer == Some(false) {
+            problems.push(
+                "pointer: a `backend: peer` target always has a pointing device; remove `pointer: false`"
+                    .to_string(),
+            );
+        }
+        problems
+    }
+
     /// The memory rule of L4: a target may use at most the hosting virtual
     /// machine's memory minus [`HOST_MEMORY_RESERVE_MB`]. Returns the message
-    /// to refuse with, giving both numbers.
+    /// to refuse with, giving both numbers. A peer target is not in the
+    /// workspace and is not held to it: the host's memory budget is.
     pub fn memory_problem(&self, host_memory_mb: u64) -> Option<String> {
+        if self.is_peer() {
+            return None;
+        }
         let limit = host_memory_mb.saturating_sub(HOST_MEMORY_RESERVE_MB);
         (self.memory_mb() > limit).then(|| {
             format!(
@@ -1045,6 +1158,11 @@ pub struct TargetUpResult {
     pub display: bool,
     /// 定义里写的通道；没有 `access` 时是 `null`。
     pub access: Option<AccessChannel>,
+    /// 被测机在哪里运行：`emulated` 或 `peer`。
+    pub backend: TargetBackend,
+    /// 平级被测机新建时，宿主的文件系统不能克隆镜像而整份拷贝了它：多占的字节数。克隆了、或不是新建时没有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_copied_bytes: Option<u64>,
 }
 
 /// Parameters of `target.down`.
@@ -1145,7 +1263,67 @@ pub struct TargetStatusResult {
     /// 硬件时钟比真实时间快多少毫秒（M3 N7.4）；与真实时间相同（没有设过时钟，或偏移是 0）时是 `null`，这时启动的命令行里也没有 `-rtc base`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_offset_ms: Option<i64>,
+    /// 被测机在哪里运行：`emulated`（工位里模拟）或 `peer`（宿主上与工位平级的虚拟机）。
+    pub backend: TargetBackend,
+    /// 只有 `backend` 是 `peer` 时才有：宿主上那台虚拟机的情况。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<PeerTargetStatus>,
 }
+
+/// What `target.status` says of a peer target besides the rest (MP contract
+/// item 7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PeerTargetStatus {
+    /// 宿主上运行这台虚拟机的辅助进程是否在运行。
+    pub helper_running: bool,
+    /// 这次启动串口上是否有过输出。
+    pub serial_seen: bool,
+    /// 串口上一直没有输出、离这次启动的 `started_at` 已过 30 秒时，说明可能的原因与办法；否则是 `null`。
+    pub hint: Option<String>,
+    pub network: PeerNetworkStatus,
+}
+
+/// A peer target's network (MP contract items 7 and 10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PeerNetworkStatus {
+    /// `ssh`：只放宿主经 SSH 进来，被测机出不去；`none`：没有网卡。
+    pub mode: PeerNetworkMode,
+    /// 被测机经 DHCP 拿到的地址；还没拿到，或 `mode` 是 `none` 时是 `null`。
+    pub address: Option<String>,
+    /// 丢掉的、发往网关以外地址的帧数。
+    pub dropped_outbound: u64,
+    /// 丢掉的、发给网关但不属于任何连接的帧数（不含地址解析与 DHCP）。
+    pub dropped_to_gateway: u64,
+}
+
+impl PeerNetworkStatus {
+    /// A target without a network card.
+    pub fn none() -> Self {
+        Self {
+            mode: PeerNetworkMode::None,
+            address: None,
+            dropped_outbound: 0,
+            dropped_to_gateway: 0,
+        }
+    }
+}
+
+/// How a peer target is networked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerNetworkMode {
+    Ssh,
+    None,
+}
+
+/// The hint `target.status` gives for a peer target whose serial port has
+/// said nothing 30 seconds after it started (MP contract item 7).
+pub const PEER_SILENT_SERIAL_HINT: &str = "this image may not write to the kind of serial port the host's virtualization gives; for a serial console add `console=hvc0` to the kernel command line";
+
+/// How long after `started_at` a silent serial port earns the hint.
+pub const PEER_SILENT_SERIAL_AFTER_S: u64 = 30;
 
 /// Why a target is paused (M3 contract N4, N7.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1985,6 +2163,158 @@ mod tests {
         assert!(error.to_string().contains("machine"), "{error}");
     }
 
+    #[test]
+    fn backend_emulated_is_the_same_definition_as_none_and_is_never_written() {
+        // MP contract item 1: reading `backend: emulated` gives exactly what
+        // reading nothing gives, and writing either out is the same bytes.
+        // (The runtime reads YAML through the same derive; its tests read
+        // the YAML form.)
+        let base = json!({
+            "apiVersion": TARGET_API_VERSION,
+            "image": "out/disk.img",
+            "arch": "x86_64",
+            "memory_mb": 1024,
+        });
+        let mut with = base.clone();
+        with["backend"] = json!("emulated");
+        let plain: TargetDefinition = serde_json::from_value(base).unwrap();
+        let written: TargetDefinition = serde_json::from_value(with).unwrap();
+        assert_eq!(plain, written);
+        assert_eq!(plain.backend, None);
+        assert_eq!(
+            serde_json::to_vec(&plain).unwrap(),
+            serde_json::to_vec(&written).unwrap()
+        );
+        assert!(!serde_json::to_string(&written).unwrap().contains("backend"));
+        assert_eq!(written.backend(), TargetBackend::Emulated);
+
+        let peer = peer();
+        assert!(peer.is_peer());
+        assert_eq!(
+            serde_json::to_value(&peer).unwrap()["backend"],
+            json!("peer")
+        );
+        assert!(serde_json::from_value::<TargetDefinition>(json!({
+            "apiVersion": TARGET_API_VERSION,
+            "image": "a.img",
+            "arch": "aarch64",
+            "backend": "native",
+        }))
+        .is_err());
+    }
+
+    fn peer() -> TargetDefinition {
+        serde_json::from_value(json!({
+            "apiVersion": TARGET_API_VERSION,
+            "image": "out/disk.img",
+            "arch": "aarch64",
+            "backend": "peer",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_peer_target_always_has_a_display_and_a_pointer_and_no_workspace_memory_limit() {
+        let target = peer();
+        assert_eq!(target.problems(), Vec::<String>::new());
+        assert!(target.display());
+        assert!(target.pointer());
+        // Not held to the workspace's memory: the host's budget is.
+        let mut large = peer();
+        large.memory_mb = Some(12_288);
+        assert_eq!(large.memory_problem(4096), None);
+        assert!(minimal().memory_problem(1024).is_some());
+        // `pointer: true` is the same as not writing it.
+        let mut pointer = peer();
+        pointer.pointer = Some(true);
+        assert_eq!(pointer.problems(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_a_peer_target_cannot_have_is_named_with_what_to_do() {
+        let of = |change: &dyn Fn(&mut TargetDefinition)| {
+            let mut target = peer();
+            change(&mut target);
+            target.problems()
+        };
+        let cases: Vec<(Vec<String>, &str, &str)> = vec![
+            (
+                of(&|t| t.arch = Arch::X86_64),
+                "arch:",
+                "write `arch: aarch64`",
+            ),
+            (
+                of(&|t| t.image = "out/install.ISO".to_string()),
+                "image:",
+                "raw disk",
+            ),
+            (
+                of(&|t| {
+                    t.disks = vec![TargetDisk {
+                        size_gb: Some(1),
+                        image: None,
+                        readonly: None,
+                    }]
+                }),
+                "disks:",
+                "remove `disks`",
+            ),
+            (
+                of(&|t| {
+                    t.api_version = TARGET_API_VERSION_V2.to_string();
+                    t.networks = vec![TargetNic {
+                        name: "lan".to_string(),
+                        mac: None,
+                    }]
+                }),
+                "networks:",
+                "remove `networks`",
+            ),
+            (
+                of(&|t| {
+                    t.api_version = TARGET_API_VERSION_V2.to_string();
+                    t.clock = Some(TargetClock {
+                        start: None,
+                        offset_s: Some(60),
+                    })
+                }),
+                "clock:",
+                "remove `clock`",
+            ),
+            (
+                of(&|t| t.display = Some(false)),
+                "display:",
+                "remove `display: false`",
+            ),
+            (
+                of(&|t| t.pointer = Some(false)),
+                "pointer:",
+                "remove `pointer: false`",
+            ),
+        ];
+        for (problems, field, next) in cases {
+            let ours: Vec<&String> = problems
+                .iter()
+                .filter(|problem| problem.contains("backend: peer"))
+                .collect();
+            assert_eq!(ours.len(), 1, "{field}: {problems:?}");
+            assert!(ours[0].starts_with(field), "{field}: {problems:?}");
+            assert!(ours[0].contains(next), "{field}: {problems:?}");
+        }
+        // An x86_64 one with `bios`: both named, once each.
+        let both = of(&|t| {
+            t.arch = Arch::X86_64;
+            t.firmware = Some(Firmware::Bios);
+        });
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert!(both[1].starts_with("firmware:"), "{both:?}");
+        // The same definition without `backend: peer` has none of them.
+        let mut emulated = peer();
+        emulated.backend = None;
+        emulated.display = Some(false);
+        assert_eq!(emulated.problems(), Vec::<String>::new());
+    }
+
     fn problems_of(change: impl FnOnce(&mut TargetDefinition)) -> Vec<String> {
         let mut target = minimal();
         change(&mut target);
@@ -2308,14 +2638,47 @@ mod tests {
             disk_errors: Vec::new(),
             balloon: None,
             clock_offset_ms: None,
+            backend: TargetBackend::Emulated,
+            peer: None,
         };
         let value = serde_json::to_value(&status).unwrap();
         assert_eq!(value["state"], json!("stopped"));
         assert_eq!(value["stages"][0]["stage"], json!("kernel"));
         assert_eq!(value["display_mode"], json!("text"));
+        // The backend is always there; what only a peer target has is not.
+        assert_eq!(value["backend"], json!("emulated"));
+        assert!(value.get("peer").is_none(), "{value}");
         assert_eq!(
             serde_json::from_value::<TargetStatusResult>(value).unwrap(),
             status
+        );
+
+        // A peer target's: every field there, the ones that are not known
+        // as `null` (MP contract item 7).
+        let peer = TargetStatusResult {
+            backend: TargetBackend::Peer,
+            peer: Some(PeerTargetStatus {
+                helper_running: true,
+                serial_seen: false,
+                hint: None,
+                network: PeerNetworkStatus::none(),
+            }),
+            ..status.clone()
+        };
+        let value = serde_json::to_value(&peer).unwrap();
+        assert_eq!(value["backend"], json!("peer"));
+        assert_eq!(
+            value["peer"],
+            json!({
+                "helper_running": true,
+                "serial_seen": false,
+                "hint": null,
+                "network": {"mode": "none", "address": null, "dropped_outbound": 0, "dropped_to_gateway": 0}
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<TargetStatusResult>(value).unwrap(),
+            peer
         );
 
         let exec = TargetExecResult {

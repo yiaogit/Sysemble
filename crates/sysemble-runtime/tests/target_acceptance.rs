@@ -73,7 +73,7 @@ fn a_target_is_started_watched_stopped_started_again_and_removed() {
     let up = up_new(&client);
     assert_eq!(
         ok(&up),
-        &json!({"created": true, "arch": "x86_64", "memory_mb": 256, "display": true, "access": "ssh"})
+        &json!({"created": true, "arch": "x86_64", "memory_mb": 256, "display": true, "access": "ssh", "backend": "emulated"})
     );
     // The definition reached the driver translated, without the password.
     let launch = bench.driver.launch().unwrap();

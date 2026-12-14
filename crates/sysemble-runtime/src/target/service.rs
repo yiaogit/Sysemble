@@ -13,8 +13,8 @@
 use sha2::{Digest, Sha256};
 use sysemble_api::{
     ApiError, BalloonStatus, DisplayMode, ErrorCode, InterfaceStatus, PausedReason,
-    TargetDefinition, TargetDownResult, TargetSerialResult, TargetState, TargetStatusResult,
-    TargetUpResult, CLOCK_OFFSET_MAX_S,
+    PeerNetworkStatus, PeerTargetStatus, TargetDefinition, TargetDownResult, TargetSerialResult,
+    TargetState, TargetStatusResult, TargetUpResult, CLOCK_OFFSET_MAX_S,
 };
 
 use super::change::{ClockChange, LinkChange};
@@ -411,6 +411,8 @@ impl Target<'_> {
             memory_mb: record.memory_mb,
             display: record.display,
             access: record.access,
+            backend: record.backend(),
+            disk_copied_bytes: None,
         }
     }
 
@@ -559,7 +561,13 @@ impl Target<'_> {
         made_by: MadeBy,
     ) -> Result<TargetUpResult, ApiError> {
         let definition = self.before_placing(text, placement.hosting_memory_mb)?;
-        placement.room_for(definition.memory_mb())?;
+        // A peer target is not in the workspace: it takes none of its
+        // memory (the host's budget is checked before this), and its image
+        // is taken from the shared directory by the path written.
+        let peer = definition.is_peer();
+        if !peer {
+            placement.room_for(definition.memory_mb())?;
+        }
         let slot = match &placement.slot {
             SlotChoice::Known(slot) => *slot,
             SlotChoice::Next(next) => next()?,
@@ -585,7 +593,9 @@ impl Target<'_> {
             nics,
             clock_offset_ms,
         };
-        let launch = translate(&definition, &instance, placement.place, &seat);
+        let as_written = |path: &str| path.to_string();
+        let place: &dyn Fn(&str) -> String = if peer { &as_written } else { placement.place };
+        let launch = translate(&definition, &instance, place, &seat);
         let report = self.driver.up(&launch).map_err(|error| match error.kind {
             DriverErrorKind::Invalid => ApiError::invalid(error.message),
             DriverErrorKind::NotFound => ApiError::new(ErrorCode::SysembleNotFound, error.message),
@@ -643,6 +653,7 @@ impl Target<'_> {
                 boot: report.boot,
                 ..Applied::default()
             },
+            backend: definition.backend,
         };
         let saved = self
             .store
@@ -669,7 +680,10 @@ impl Target<'_> {
                 )),
             });
         }
-        Ok(Self::up_result(&record, true))
+        Ok(TargetUpResult {
+            disk_copied_bytes: report.disk_copied_bytes,
+            ..Self::up_result(&record, true)
+        })
     }
 
     /// `target.up` without `--file`: start the stopped target again on the
@@ -702,7 +716,9 @@ impl Target<'_> {
         if status.running {
             return Err(self.busy_with_one("running"));
         }
-        placement.room_for(record.memory_mb)?;
+        if !record.is_peer() {
+            placement.room_for(record.memory_mb)?;
+        }
         self.networks_up(
             record.nics.iter().map(|nic| nic.net.as_str()),
             placement.networks,
@@ -838,6 +854,17 @@ impl Target<'_> {
                 }),
             clock_offset_ms: (record.launch_version >= 2 && record.clock_offset_ms != 0)
                 .then_some(record.clock_offset_ms),
+            backend: record.backend(),
+            peer: record.is_peer().then(|| {
+                self.driver
+                    .peer_status(&record.instance)
+                    .unwrap_or_else(|| PeerTargetStatus {
+                        helper_running: false,
+                        serial_seen: false,
+                        hint: None,
+                        network: PeerNetworkStatus::none(),
+                    })
+            }),
         })
     }
 

@@ -26,8 +26,9 @@ while [ $# -gt 0 ]; do
         --repo-ro|--repo-rw) ;;
         --extra-disk) shift ;;
         --egress) shift ;;
-        --mode) shift ;;
+        --mode) mode_arg=$2; shift ;;
         --display) display=$2; shift ;;
+        --disk) disk=$2; shift ;;
         --no-repo|--control-stdin) ;;
     esac
     shift
@@ -118,7 +119,23 @@ while IFS= read -r line; do
             if [ "$mode" = "status-delay" ]; then
                 sleep 5
             fi
-            printf '{"ok":true,"cmd":"status","ms":1,"state":"running","paused":%s,"ready":true}\n' "$paused"
+            if [ "${mode_arg:-}" = "target" ]; then
+                printf '{"ok":true,"cmd":"status","state":"running","paused":%s,"display":{"width":1280,"height":800,"shown":false}}\n' "$paused"
+            else
+                printf '{"ok":true,"cmd":"status","ms":1,"state":"running","paused":%s,"ready":true}\n' "$paused"
+            fi
+            ;;
+        keys)
+            sent=$(printf '%s' "$line" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("presses", [])))')
+            printf '{"ok":true,"cmd":"keys","sent":%s}\n' "$sent"
+            ;;
+        pointer)
+            sent=$(printf '%s' "$line" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("actions", [])))')
+            printf '{"ok":true,"cmd":"pointer","sent":%s,"width":1280,"height":800}\n' "$sent"
+            ;;
+        serial)
+            sent=$(printf '%s' "$line" | python3 -c 'import base64,json,sys; print(len(base64.b64decode(json.load(sys.stdin).get("data", ""))))')
+            printf '{"ok":true,"cmd":"serial","sent":%s}\n' "$sent"
             ;;
         pause)
             if [ "$mode" = "pause-fail" ]; then
@@ -148,6 +165,8 @@ while IFS= read -r line; do
             printf '%s\n' "$line" >> "$state_dir/frame-questions.txt"
             if [ -z "$display" ]; then
                 printf '{"ok":false,"cmd":"frame","error":"this workspace has no display"}\n'
+            elif [ "${mode_arg:-}" = "target" ]; then
+                printf '{"ok":false,"cmd":"frame","error":"no picture yet","kind":"no_picture"}\n'
             elif [ -z "$repo_dir" ] || [ ! -r "$repo_dir/fake-frame.png" ]; then
                 printf '{"ok":false,"cmd":"frame","error":"no picture yet"}\n'
             else

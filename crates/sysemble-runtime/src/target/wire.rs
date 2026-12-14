@@ -282,6 +282,7 @@ pub fn up_report(value: Value) -> Result<UpReport, DriverError> {
                 .collect(),
         },
         ssh_port: ssh_port(wire.ssh_port)?,
+        disk_copied_bytes: None,
     })
 }
 

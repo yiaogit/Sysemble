@@ -14,6 +14,9 @@
 //                     [--mac <addr>] [--mode env|runner]
 //                     [--extra-disk <path>[:ro]]... [--control-stdin]
 //                     [--shutdown-timeout 10] [--json]
+//   sysemble-vm serve --mode target --state-dir <dir> --name <target>
+//                     --disk <raw image> [--cpus 2] [--memory-mb 2048]
+//                     [--display 1280x800] --control-stdin
 //
 // No third-party argument parser is used; unknown options, missing values, and
 // invalid numbers all exit 2 before any filesystem or VM work happens.
@@ -38,6 +41,9 @@ enum CLI {
                     [--display <width>x<height>]
                     [--extra-disk <path>[:ro]]... [--control-stdin]
                     [--shutdown-timeout 10] [--json]
+      sysemble-vm serve --mode target --state-dir <dir> --name <target>
+                    --disk <raw image> [--cpus 2] [--memory-mb 2048]
+                    [--display 1280x800] --control-stdin
       sysemble-vm --help
 
     recognize:
@@ -118,6 +124,18 @@ enum CLI {
       Teardown (stdin EOF, `stop`, SIGTERM/SIGINT): resume if paused, request a
       graceful guest shutdown, wait --shutdown-timeout seconds (default 10),
       force stop, write state.json, exit 0.
+      --mode target runs a peer target instead (design 0025): it boots the raw
+      disk image --disk through EFI (variables in <state-dir>/efi-vars.fd),
+      with a display (default 1280x800), a USB keyboard and a USB pointer, the
+      serial console in <state-dir>/serial.log, no network card, no shared
+      directory, no control directory and no readiness handshake. It needs
+      --control-stdin and refuses --image-dir, --repo, --repo-ro, --no-repo,
+      --mac, --egress, --extra-disk, --ready-timeout, --shutdown-timeout and
+      --json. Its control channel adds keys, pointer and serial to status,
+      pause, resume, stop and frame; keys and the pointer are refused while
+      the machine is paused. "ready" is sent once the machine has started;
+      stopping cuts its power. Exit 0 when told to stop or when the guest
+      powers off, 1 on a machine error, 4 when it cannot start.
       <state-dir>/state.json is written atomically with the fixed fields state,
       pid, boot_id, ready, paused, stop_reason, shutdown_graceful, shutdown_ms
       (plus the M0 guest_ip/ssh_port/serial_log/started_at/error fields).
@@ -406,7 +424,7 @@ enum CLI {
                 }
             case "--image-dir", "--repo", "--state-dir", "--name",
                  "--cpus", "--memory-mb", "--ready-timeout", "--mac",
-                 "--shutdown-timeout", "--mode", "--egress", "--display":
+                 "--shutdown-timeout", "--mode", "--egress", "--display", "--disk":
                 if let inlineValue {
                     guard !inlineValue.isEmpty else {
                         throw HelperError.usage("\(name) requires a non-empty value")
@@ -430,6 +448,24 @@ enum CLI {
                 }
                 throw HelperError.usage("unexpected argument for serve: \(raw)")
             }
+        }
+
+        let modeValue = values["--mode"] ?? ServeMode.env.rawValue
+        guard let mode = ServeMode(rawValue: modeValue) else {
+            throw HelperError.usage(
+                "--mode must be 'env', 'runner' or 'target', got '\(modeValue)'"
+            )
+        }
+        if mode == .target {
+            var given = Set(values.keys)
+            if json { given.insert("--json") }
+            if noRepo { given.insert("--no-repo") }
+            if repoReadOnly { given.insert("--repo-ro") }
+            if !extraDiskValues.isEmpty { given.insert("--extra-disk") }
+            return try runTarget(values, given: given, controlStdin: controlStdin)
+        }
+        if values["--disk"] != nil {
+            throw HelperError.usage("--disk is only for --mode target")
         }
 
         for required in ["--image-dir", "--state-dir", "--name"]
@@ -464,13 +500,6 @@ enum CLI {
         if let mac = values["--mac"], !isMACAddress(mac) {
             throw HelperError.usage(
                 "--mac '\(mac)' is not a valid MAC address (expected xx:xx:xx:xx:xx:xx)"
-            )
-        }
-
-        let modeValue = values["--mode"] ?? ServeMode.env.rawValue
-        guard let mode = ServeMode(rawValue: modeValue) else {
-            throw HelperError.usage(
-                "--mode must be 'env' or 'runner', got '\(modeValue)'"
             )
         }
 
@@ -528,6 +557,66 @@ enum CLI {
         // capture the runner weakly and must outlive this call.
         let runner = VMServeRunner(options: options)
         return runner.execute()
+    }
+
+    /// `serve --mode target` (Target.swift): a peer target. What a workspace
+    /// has and a target does not — an image directory, a repository, a
+    /// network, more disks, a handshake to wait for — is refused by name.
+    private static func runTarget(
+        _ values: [String: String],
+        given: Set<String>,
+        controlStdin: Bool
+    ) throws -> Int32 {
+        let refused: [(String, String)] = [
+            ("--image-dir", "a target boots its own disk, not an image directory"),
+            ("--repo", "a target shares no directory"),
+            ("--repo-ro", "a target shares no directory"),
+            ("--no-repo", "a target shares no directory anyway"),
+            ("--mac", "a target has no network card"),
+            ("--egress", "a target has no network card"),
+            ("--extra-disk", "a target has one disk, --disk"),
+            ("--ready-timeout", "a target is not waited for"),
+            ("--shutdown-timeout", "stopping a target cuts its power"),
+            ("--json", "a target answers on the control channel only"),
+        ]
+        for (option, why) in refused where given.contains(option) {
+            throw HelperError.usage("\(option) is not available with --mode target: \(why)")
+        }
+        for required in ["--state-dir", "--name", "--disk"] where values[required] == nil {
+            throw HelperError.usage("missing required option \(required) for --mode target")
+        }
+        guard controlStdin else {
+            throw HelperError.usage("--mode target needs --control-stdin")
+        }
+        let name = values["--name"]!
+        guard !name.contains("/"), !name.isEmpty else {
+            throw HelperError.usage("--name must be a non-empty name without '/': '\(name)'")
+        }
+        let stateDir = absolutePath(values["--state-dir"]!)
+        if stateDir == "/" {
+            throw HelperError.usage("--state-dir must not resolve to the filesystem root")
+        }
+        let displayValue = values["--display"] ?? "1280x800"
+        guard let display = DisplaySize.parse(displayValue) else {
+            throw HelperError.usage(
+                "--display must be <width>x<height> with an even width from "
+                    + "\(DisplaySize.widthRange.lowerBound) to \(DisplaySize.widthRange.upperBound) "
+                    + "and an even height from \(DisplaySize.heightRange.lowerBound) to "
+                    + "\(DisplaySize.heightRange.upperBound), got '\(displayValue)'"
+            )
+        }
+        let options = TargetOptions(
+            stateDir: URL(fileURLWithPath: stateDir),
+            name: name,
+            disk: URL(fileURLWithPath: absolutePath(values["--disk"]!)),
+            cpus: try positiveInt(values, "--cpus", default: 2),
+            memoryMB: try positiveInt(values, "--memory-mb", default: 2048),
+            display: display
+        )
+        // Kept for the whole run: the machine's completion handlers hold it
+        // weakly.
+        let server = TargetServer(options: options)
+        return server.execute()
     }
 
     /// Parse one `--extra-disk <path>[:ro]`. Only an exact trailing `:ro` is a

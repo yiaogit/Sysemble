@@ -19,6 +19,7 @@ mod keys;
 mod leases;
 mod locks;
 mod nets;
+mod peers;
 mod record;
 mod slots;
 mod targets;
@@ -135,6 +136,9 @@ pub struct SupervisorConfig {
     /// What does a bisection's work in the workspace instead of the
     /// workspace itself. Tests put a stand-in here.
     pub bisect_workbench: Option<Arc<dyn crate::bisect::workbench::MakeWorkbench>>,
+    /// What starts the helpers of peer targets instead of the real helper
+    /// program (design 0025). Tests put a stand-in here.
+    pub peer_host: Option<Arc<dyn crate::target::peer::PeerHost>>,
 }
 
 impl SupervisorConfig {
@@ -179,7 +183,13 @@ impl SupervisorConfig {
             target_driver: None,
             recognizer: None,
             bisect_workbench: None,
+            peer_host: None,
         }
+    }
+
+    pub fn with_peer_host(mut self, host: Arc<dyn crate::target::peer::PeerHost>) -> Self {
+        self.peer_host = Some(host);
+        self
     }
 
     pub fn with_target_driver(mut self, driver: Arc<dyn crate::target::TargetDriver>) -> Self {
@@ -417,6 +427,9 @@ pub struct Supervisor {
     credentials: crate::credential::store::Store,
     /// The key agents and credential servers of the workspaces (Q7).
     channels: crate::credential::channel::Channels,
+    /// The machines of peer targets this runtime started (design 0025).
+    /// None outlives the supervisor: dropping it stops them.
+    peers: Arc<crate::target::peer::PeerMachines>,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -497,7 +510,7 @@ impl Supervisor {
             crate::credential::store::Store::open(&config.home, Arc::clone(&config.vault));
         jobs.set_masker(credentials.masker());
         evidence.set_masker(credentials.masker());
-        Ok(Arc::new(Self {
+        let supervisor = Arc::new(Self {
             workspaces: std::sync::Mutex::new(workspaces),
             helpers: std::sync::Mutex::new(BTreeMap::new()),
             locks: Arc::new(WorkspaceLocks::default()),
@@ -528,8 +541,13 @@ impl Supervisor {
                 crate::exec::ssh::control_dir(),
                 &config.home,
             ),
+            peers: Arc::new(crate::target::peer::PeerMachines::new()),
             config,
-        }))
+        });
+        // No peer target runs yet: what one left behind that no record
+        // names is removed (MP contract item 3).
+        supervisor.sweep_peers();
+        Ok(supervisor)
     }
 
     /// Give the supervisor the operation log. Called once by the runtime
@@ -2086,20 +2104,7 @@ impl Supervisor {
             }
         }
         // Budget is checked synchronously so `env up` can answer immediately.
-        let active: Vec<(String, u64)> = self
-            .records()
-            .values()
-            .filter(|record| record.is_active() && record.name != spec.name)
-            .map(|record| (record.name.clone(), record.memory_mb))
-            .collect();
-        budget::check(
-            self.config.limits,
-            &active
-                .iter()
-                .map(|(name, memory)| (name.as_str(), *memory))
-                .collect::<Vec<_>>(),
-            spec.memory_mb,
-        )?;
+        self.budget_fits(Some(&spec.name), spec.memory_mb)?;
         Ok(spec)
     }
 
@@ -3956,6 +3961,9 @@ impl Supervisor {
         for name in names {
             let _ = self.stop_workspace(&name);
         }
+        // Whatever peer target is still running stops with the runtime
+        // (MP contract item 8).
+        self.peers.stop_all();
     }
 }
 

@@ -543,6 +543,76 @@ The v2 (0.2.0) image has no `dev` section and is rejected by
 validates the boot artifacts it is given and the `sysemble.mode=env` contract
 that the v3 guest bootstrap implements.
 
+## serve --mode target (design 0025, MP contract)
+
+```sh
+sysemble-vm serve --mode target --state-dir <dir> --name <target> \
+    --disk <raw image> [--cpus 2] [--memory-mb 2048] [--display 1280x800] \
+    --control-stdin
+```
+
+A peer target: a target under test that runs on the host beside the
+workspace instead of inside it. The runtime has already put a clone of the
+image in the state directory; the helper boots it through EFI, with the
+firmware's variables in `<state-dir>/efi-vars.fd` and the machine identifier
+in `<state-dir>/machine-id` (both kept between starts). Devices: the disk
+(virtio block), entropy, the serial console (written afresh to
+`<state-dir>/serial.log` at every start; input through a pipe), a display of
+the given size, a USB keyboard and a USB pointer. No network card, no shared
+directory, no control directory, no kernel command line of ours (the image's
+own boot loader decides), and no readiness handshake: `{"event":"ready",…}`
+(`state`, `name`, `pid`, `boot_id`, `started_at`) is sent once the machine has
+started. The picture is read from a window that is never shown, as for a
+workspace with a display.
+
+Refused with exit 2 before anything is touched: `--image-dir`, `--repo`,
+`--repo-ro`, `--no-repo`, `--mac`, `--egress`, `--extra-disk`,
+`--ready-timeout`, `--shutdown-timeout`, `--json`; a missing `--state-dir`,
+`--name`, `--disk` or `--control-stdin`. `--disk` is refused in the other
+modes.
+
+Its control channel has `status`, `pause`, `resume`, `stop` and `frame` as
+above, and three more:
+
+```json
+{"cmd":"keys","presses":[{"mods":["shift"],"keys":[{"code":0,"chars":"A","plain":"a","fn":false}]}],"hold_ms":50,"gap_ms":50}
+{"cmd":"pointer","actions":[{"action":"click","x":10,"y":20,"button":"left"}],"gap_ms":10}
+{"cmd":"serial","data":"<base64>"}
+```
+
+- `keys`: each press holds its modifiers (`shift`, `control`, `option`) while
+  its keys go down and up. A modifier is sent as a "flags changed" event with
+  the device bits a real keyboard sets as well (S33-K); `code` is the host's
+  key code, `fn` marks a key that gives no character. The answer carries
+  `"sent"`, after the last event.
+- `pointer`: `move`, `click` (with `x`, `y`, `button`), `press`, `release`
+  (with `button`: `left`, `right`, `middle`), `scroll` (with `lines`, positive
+  scrolls down). Positions are pixels of the screen from its top left; one
+  outside it refuses the whole command before anything is sent. The answer
+  carries `"sent"`, `"width"`, `"height"`.
+- `serial`: the bytes are written to the console eight at a time, about a
+  kilobyte a second (a console drops or doubles what comes in one burst). The
+  answer carries `"sent"`.
+
+A refusal may carry `"kind"`: `invalid` (a bad command or position),
+`paused` (keys, the pointer and the serial port are refused while the
+machine is paused: what is sent then would only arrive after it resumes,
+S33-P), `no_picture`. While one `keys`, `pointer` or `serial` is being sent,
+the next command waits for it.
+
+Stopping a target is cutting its power: `stop`, stdin EOF, SIGTERM and SIGINT
+all stop the machine at once, without asking the guest to shut down, and
+`{"event":"teardown","reason":…,"state":"stopped","paused":false}` follows.
+The last lines of its log (stderr) say `sysemble-vm: display: never shown`
+(or `was shown`, with a warning at the moment it was), for a test to read.
+Exit codes: `0` when told to stop or when the guest powered off by itself
+(reason `guest-stopped`), `1` when the machine stopped with an error, `2`
+usage, `3` a missing state directory or disk, `4` when the machine could not
+start. One line of `scroll` is one step of the guest's wheel: the helper
+sends twelve of the host's scroll lines for it (measured on a Linux guest: a
+host line arrives as a high-resolution wheel movement of 10, a step is 120).
+The middle button has not been tried on a real guest yet.
+
 ## Tests
 
 ```bash

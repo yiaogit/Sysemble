@@ -513,6 +513,7 @@ impl FakeTarget {
                 .launch
                 .ssh_guest_port
                 .map(|_| machine.launch.ssh_host_port.unwrap_or(HOST_SSH_PORT)),
+            disk_copied_bytes: None,
         }
     }
 }

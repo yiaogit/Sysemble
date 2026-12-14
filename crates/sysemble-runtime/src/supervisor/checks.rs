@@ -121,6 +121,10 @@ impl Supervisor {
         }
         let target_text = self.read_definition(&record.repo.host, target_path)?;
         let target = parse_definition(&target_text)?;
+        // Not yet on a peer target (MP contract item 9).
+        if target.is_peer() {
+            return Err(crate::target::peer::verdict_refusal());
+        }
         if let Some(problem) = target.memory_problem(record.memory_mb) {
             return Err(ApiError::invalid(problem));
         }
@@ -406,6 +410,9 @@ impl Supervisor {
             let parsed = parse_definition(&text).map_err(|error| {
                 ApiError::new(error.code, format!("targets.{target}: {}", error.message))
             })?;
+            if parsed.is_peer() {
+                return Err(crate::target::peer::verdict_refusal());
+            }
             if let Some(problem) = parsed.memory_problem(record.memory_mb) {
                 return Err(ApiError::invalid(format!("targets.{target}: {problem}")));
             }

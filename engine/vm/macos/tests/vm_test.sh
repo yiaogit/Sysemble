@@ -1158,6 +1158,30 @@ if [ "$CONTROL" -eq 1 ]; then
   fi
 fi
 
+
+# MARK: - P1a peer target mode: options that do not belong there
+PEER_T="${TMP}/peer-target"
+check_peer_bad() {
+  label=$1; want=$2; shift 2
+  out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" --control-stdin "$@" 2>&1)
+  rc=$?
+  if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- "$want"; then
+    pass "serve --mode target: $label is a usage error (exit 2)"
+  else
+    fail "serve --mode target: $label (exit $rc): $out"
+  fi
+}
+check_peer_bad "--repo" "--repo is not available with --mode target" --repo "$REPO"
+check_peer_bad "--mac" "--mac is not available" --mac 02:00:00:00:00:01
+check_peer_bad "--image-dir" "--image-dir is not available" --image-dir "$IMAGE_DIR"
+out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'needs --control-stdin'; then pass "serve --mode target without --control-stdin is a usage error (exit 2)"; else fail "serve --mode target without --control-stdin (exit $rc): $out"; fi
+out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --control-stdin 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'missing required option --disk'; then pass "serve --mode target without --disk is a usage error (exit 2)"; else fail "serve --mode target without --disk (exit $rc): $out"; fi
+out=$("$BIN" serve --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --disk "$PEER_T/d.img" 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--disk is only for --mode target'; then pass "serve env mode with --disk is a usage error (exit 2)"; else fail "serve env mode with --disk (exit $rc): $out"; fi
+
+
 # MARK: - Summary
 
 printf '\nVM helper tests: %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"

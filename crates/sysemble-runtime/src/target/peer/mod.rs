@@ -1,0 +1,1495 @@
+//! Peer targets: a target that runs on the host beside the workspace, in a
+//! virtual machine of the host's own virtualization (design 0025; MP
+//! contract, first package).
+//!
+//! The workspace is not involved once the image has been taken from its
+//! shared directory: the runtime starts the helper in its target mode
+//! (`sysemble-vm serve --mode target`) and talks to it over its control
+//! channel. Everything a peer target has lives in one directory of the
+//! runtime's, inside the target's own store (`<store>/peer`): the clone of
+//! the image, the firmware's variables, the serial log, the last frame.
+//!
+//! * [`clone`] — taking the image without trusting the directory it is in.
+//! * [`keymap`] — the emulator's key names as the host's keys.
+//! * [`PeerDriver`] — the driver interface for a peer target.
+
+pub mod clone;
+pub mod fake;
+pub mod keymap;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sysemble_api::{
+    PeerNetworkStatus, PeerTargetStatus, PointerAction, PEER_SILENT_SERIAL_AFTER_S,
+    PEER_SILENT_SERIAL_HINT, POINTER_ACTIONS_MAX,
+};
+
+use super::driver::{
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExitBy, ExitInfo, Frame,
+    PointerReceipt, PresentStatus, SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer,
+    UpReport, Was, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS, POINTER_GAP_MS, SERIAL_WRITE_MAX,
+};
+use super::launch::{Instance, LaunchSpec};
+
+/// The name of a peer target's directory inside its store.
+pub const PEER_DIR: &str = "peer";
+
+/// The size of a peer target's screen (MP contract item 4).
+pub const PEER_DISPLAY: (u32, u32) = (1280, 800);
+
+/// How long the helper may take to have the machine running.
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long an ordinary question to the helper may take.
+const ASK_TIMEOUT: Duration = Duration::from_secs(20);
+
+const STATE_FILE: &str = "peer.json";
+const SERIAL_LOG: &str = "serial.log";
+const HELPER_LOG: &str = "helper.log";
+const FRAME_FILE: &str = "frame.png";
+
+/// What the helper needs to start a peer target's machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerSpec {
+    /// The target's directory: the helper's state directory.
+    pub dir: PathBuf,
+    /// The target's name, for the helper's log.
+    pub name: String,
+    pub disk: PathBuf,
+    pub cpus: u32,
+    pub memory_mb: u64,
+    pub display: (u32, u32),
+    /// Where the helper's own log goes.
+    pub log: PathBuf,
+}
+
+/// An answer the helper gave that was not `ok`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub message: String,
+    /// What kind of refusal, when the helper says: `invalid`, `paused`.
+    pub kind: Option<String>,
+}
+
+/// Starts helpers. The real one runs `sysemble-vm`; tests put a stand-in.
+pub trait PeerHost: Send + Sync {
+    fn launch(&self, spec: &PeerSpec) -> Result<Box<dyn PeerProcess>, String>;
+}
+
+/// One running helper.
+pub trait PeerProcess: Send {
+    /// Wait until the machine runs; its start time (RFC 3339, UTC).
+    fn wait_started(&mut self, timeout: Duration) -> Result<String, String>;
+    /// One question, one answer. `Err(Ok(refused))` is an answer that is not
+    /// `ok`; `Err(Err(message))` no answer at all.
+    fn ask(
+        &mut self,
+        question: &Value,
+        timeout: Duration,
+    ) -> Result<Value, Result<Refused, String>>;
+    /// `None` while it runs; its exit code once it has ended (`None` inside
+    /// when a signal ended it).
+    fn exited(&mut self) -> Option<Option<i32>>;
+    /// Cut the power: the machine stops at once and the helper ends. Its
+    /// exit code, when it ended by itself in time.
+    fn stop(&mut self) -> Option<i32>;
+    fn pid(&self) -> u32;
+    /// The end of its log, for a message.
+    fn log_tail(&self) -> String;
+}
+
+/// What is kept in a peer target's directory about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PeerState {
+    instance: String,
+    boot: u32,
+    /// What the definition gave it, for starting it again.
+    cpus: u32,
+    memory_mb: u64,
+    started_at: String,
+    #[serde(default)]
+    stopped_at: Option<String>,
+    #[serde(default)]
+    exit_code: Option<i32>,
+    /// `itself`, `down`, `cut` or `unknown`.
+    #[serde(default)]
+    ended_by: Option<String>,
+    /// Bytes copied instead of cloned when the image was put in place.
+    #[serde(default)]
+    copied_bytes: Option<u64>,
+}
+
+fn by_name(by: ExitBy) -> &'static str {
+    match by {
+        ExitBy::Itself => "itself",
+        ExitBy::Down => "down",
+        ExitBy::Cut => "cut",
+        ExitBy::Unknown => "unknown",
+    }
+}
+
+fn by_of(name: Option<&str>) -> ExitBy {
+    match name {
+        Some("itself") => ExitBy::Itself,
+        Some("down") => ExitBy::Down,
+        Some("cut") => ExitBy::Cut,
+        _ => ExitBy::Unknown,
+    }
+}
+
+/// A helper the runtime started, with what it needs to answer for it.
+struct Machine {
+    process: Box<dyn PeerProcess>,
+    boot: u32,
+    /// `workspace/target`, for the budget's list of who takes memory.
+    label: String,
+    memory_mb: u64,
+}
+
+/// The helpers of every peer target this runtime has started, by the
+/// target's identity. Owned by the supervisor: they live as long as it.
+#[derive(Default)]
+pub struct PeerMachines {
+    machines: Mutex<BTreeMap<String, Arc<Mutex<Machine>>>>,
+}
+
+impl PeerMachines {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn get(&self, instance: &Instance) -> Option<Arc<Mutex<Machine>>> {
+        self.machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(instance.as_str())
+            .cloned()
+    }
+
+    fn insert(&self, instance: &Instance, machine: Machine) {
+        self.machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(instance.as_str().to_string(), Arc::new(Mutex::new(machine)));
+    }
+
+    fn remove(&self, instance: &Instance) -> Option<Arc<Mutex<Machine>>> {
+        self.machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(instance.as_str())
+    }
+
+    /// The running ones and the memory each was given, by
+    /// `workspace/target`, in that order.
+    pub fn occupants(&self) -> Vec<(String, u64)> {
+        let machines: Vec<_> = self
+            .machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        let mut occupants: Vec<(String, u64)> = machines
+            .iter()
+            .filter_map(|machine| {
+                let mut machine = machine
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                machine
+                    .process
+                    .exited()
+                    .is_none()
+                    .then(|| (machine.label.clone(), machine.memory_mb))
+            })
+            .collect();
+        occupants.sort();
+        occupants
+    }
+
+    /// How many are running now.
+    pub fn running(&self) -> usize {
+        let machines: Vec<_> = self
+            .machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        machines
+            .iter()
+            .filter(|machine| {
+                machine
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .process
+                    .exited()
+                    .is_none()
+            })
+            .count()
+    }
+
+    /// Stop every one (the runtime is going away: no machine is left
+    /// running without it). Their directories stay, so they can be started
+    /// again; what they were is recorded as cut.
+    pub fn stop_all(&self) {
+        let machines: Vec<_> = std::mem::take(
+            &mut *self
+                .machines
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+        .into_values()
+        .collect();
+        for machine in machines {
+            let mut machine = machine
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if machine.process.exited().is_none() {
+                machine.process.stop();
+            }
+        }
+    }
+}
+
+impl Drop for PeerMachines {
+    fn drop(&mut self) {
+        self.stop_all();
+    }
+}
+
+fn driver_error(kind: DriverErrorKind, message: impl Into<String>) -> DriverError {
+    DriverError::new(kind, message)
+}
+
+fn io_error(what: &str, error: io::Error) -> DriverError {
+    if error.raw_os_error() == Some(libc::ENOSPC) {
+        return driver_error(
+            DriverErrorKind::NoSpace,
+            format!("{what}: the host's disk is full"),
+        );
+    }
+    driver_error(DriverErrorKind::Internal, format!("{what}: {error}"))
+}
+
+/// The driver of one peer target.
+pub struct PeerDriver {
+    /// `<store>/peer`.
+    dir: PathBuf,
+    /// The workspace's shared directory on the host, where the image is
+    /// taken from; `None` when the workspace shares none.
+    repo: Option<PathBuf>,
+    /// `workspace/target`: for messages and the budget.
+    name: String,
+    machines: Arc<PeerMachines>,
+    host: Arc<dyn PeerHost>,
+    /// Copy the image even where it could be cloned (tests).
+    force_copy: bool,
+}
+
+impl PeerDriver {
+    pub fn new(
+        store_dir: &Path,
+        repo: Option<PathBuf>,
+        name: &str,
+        machines: Arc<PeerMachines>,
+        host: Arc<dyn PeerHost>,
+    ) -> Self {
+        Self {
+            dir: store_dir.join(PEER_DIR),
+            repo,
+            name: name.to_string(),
+            machines,
+            host,
+            force_copy: false,
+        }
+    }
+
+    pub fn copying(mut self) -> Self {
+        self.force_copy = true;
+        self
+    }
+
+    fn state_path(&self) -> PathBuf {
+        self.dir.join(STATE_FILE)
+    }
+
+    fn load(&self) -> Option<PeerState> {
+        let text = fs::read(self.state_path()).ok()?;
+        serde_json::from_slice(&text).ok()
+    }
+
+    fn save(&self, state: &PeerState) -> Result<(), DriverError> {
+        let text = serde_json::to_vec_pretty(state)
+            .map_err(|error| driver_error(DriverErrorKind::Internal, error.to_string()))?;
+        let temporary = self.dir.join(format!("{STATE_FILE}.tmp"));
+        fs::write(&temporary, text)
+            .and_then(|()| fs::rename(&temporary, self.state_path()))
+            .map_err(|error| io_error("the peer target's state cannot be written", error))
+    }
+
+    /// What is kept about `instance`; `None` when the directory is not
+    /// that target's (or there is none).
+    fn state_of(&self, instance: &Instance) -> Option<PeerState> {
+        self.load()
+            .filter(|state| state.instance == instance.as_str())
+    }
+
+    fn not_found(&self) -> DriverError {
+        driver_error(
+            DriverErrorKind::NotFound,
+            format!("there is no peer target `{}`", self.name),
+        )
+    }
+
+    fn spec(&self, cpus: u32, memory_mb: u64) -> PeerSpec {
+        PeerSpec {
+            dir: self.dir.clone(),
+            // The helper takes a name without `/`: `workspace.target`.
+            name: self.name.replace('/', "."),
+            disk: self.dir.join(clone::DISK_NAME),
+            cpus,
+            memory_mb,
+            display: PEER_DISPLAY,
+            log: self.dir.join(HELPER_LOG),
+        }
+    }
+
+    /// Start the helper for `state` (a new boot already counted in it) and
+    /// wait until its machine runs.
+    fn start(&self, instance: &Instance, mut state: PeerState) -> Result<UpReport, DriverError> {
+        // Every boot has its own serial output: what the last one said is
+        // not this one's.
+        let _ = fs::remove_file(self.dir.join(SERIAL_LOG));
+        let _ = fs::remove_file(self.dir.join(FRAME_FILE));
+        let spec = self.spec(state.cpus, state.memory_mb);
+        let mut process = self
+            .host
+            .launch(&spec)
+            .map_err(|message| driver_error(DriverErrorKind::StartFailed, message))?;
+        let started_at = match process.wait_started(START_TIMEOUT) {
+            Ok(started_at) => started_at,
+            Err(message) => {
+                process.stop();
+                let tail = process.log_tail();
+                let mut error = driver_error(
+                    DriverErrorKind::StartFailed,
+                    format!("the peer target's machine did not start: {message}"),
+                );
+                error.stderr_tail = tail.lines().map(str::to_string).collect();
+                return Err(error);
+            }
+        };
+        state.started_at = started_at.clone();
+        state.stopped_at = None;
+        state.exit_code = None;
+        state.ended_by = None;
+        if let Err(error) = self.save(&state) {
+            process.stop();
+            return Err(error);
+        }
+        let pid = process.pid();
+        self.machines.insert(
+            instance,
+            Machine {
+                process,
+                boot: state.boot,
+                label: self.name.clone(),
+                memory_mb: state.memory_mb,
+            },
+        );
+        Ok(UpReport {
+            boot: state.boot,
+            pid,
+            started_at,
+            emulator: EmulatorInfo {
+                binary: "sysemble-vm".to_string(),
+                version: String::new(),
+                machine: "peer".to_string(),
+                accel: "host".to_string(),
+                argv: Vec::new(),
+            },
+            ssh_port: None,
+            disk_copied_bytes: state.copied_bytes,
+        })
+    }
+
+    /// The running machine of `instance`, or why there is none: not found
+    /// when the directory is not that target's, not running otherwise.
+    fn running(&self, instance: &Instance) -> Result<Arc<Mutex<Machine>>, DriverError> {
+        if self.state_of(instance).is_none() {
+            return Err(self.not_found());
+        }
+        let machine = self
+            .machines
+            .get(instance)
+            .ok_or_else(|| self.not_running())?;
+        let ended = machine
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .process
+            .exited();
+        if let Some(code) = ended {
+            self.ended(instance, code, ExitBy::Itself);
+            return Err(self.not_running());
+        }
+        Ok(machine)
+    }
+
+    fn not_running(&self) -> DriverError {
+        driver_error(
+            DriverErrorKind::NotRunning,
+            format!("the peer target `{}` is not running", self.name),
+        )
+    }
+
+    /// Its helper is seen to have ended: record how, once.
+    fn ended(&self, instance: &Instance, code: Option<i32>, by: ExitBy) {
+        self.machines.remove(instance);
+        if let Some(mut state) = self.state_of(instance) {
+            if state.stopped_at.is_none() {
+                state.stopped_at = Some(crate::oplog::now_timestamp());
+                state.exit_code = code;
+                state.ended_by = Some(by_name(by).to_string());
+                let _ = self.save(&state);
+            }
+        }
+    }
+
+    /// Ask the running machine of `instance`.
+    fn ask(
+        &self,
+        instance: &Instance,
+        question: &Value,
+        timeout: Duration,
+    ) -> Result<Value, DriverError> {
+        let machine = self.running(instance)?;
+        let answer = machine
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .process
+            .ask(question, timeout);
+        answer.map_err(|failure| match failure {
+            Ok(refused) => match refused.kind.as_deref() {
+                Some("invalid") => driver_error(DriverErrorKind::Invalid, refused.message),
+                Some("paused") => driver_error(
+                    DriverErrorKind::Invalid,
+                    format!(
+                        "the peer target `{}` is paused, and what is sent to it now would only arrive once it runs again",
+                        self.name
+                    ),
+                ),
+                Some("no_picture") => driver_error(DriverErrorKind::NotReady, refused.message),
+                _ => driver_error(
+                    DriverErrorKind::Internal,
+                    format!("the peer target's helper refused: {}", refused.message),
+                ),
+            },
+            Err(message) => {
+                if machine
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .process
+                    .exited()
+                    .is_some()
+                {
+                    return self.not_running();
+                }
+                driver_error(
+                    DriverErrorKind::Timeout,
+                    format!("the peer target's helper did not answer: {message}"),
+                )
+            }
+        })
+    }
+
+    fn serial_bytes(&self) -> u64 {
+        fs::metadata(self.dir.join(SERIAL_LOG))
+            .map(|metadata| metadata.len())
+            .unwrap_or(0)
+    }
+
+    fn present(
+        &self,
+        state: &PeerState,
+        running: bool,
+        paused: bool,
+        pid: Option<u32>,
+    ) -> PresentStatus {
+        PresentStatus {
+            running,
+            boot: state.boot,
+            pid,
+            started_at: state.started_at.clone(),
+            stopped_at: if running {
+                None
+            } else {
+                state.stopped_at.clone()
+            },
+            exit: (!running).then(|| ExitInfo {
+                code: state.exit_code,
+                signal: None,
+                by: by_of(state.ended_by.as_deref()),
+            }),
+            serial_bytes: self.serial_bytes(),
+            ssh_port: None,
+            saves: Vec::new(),
+            paused,
+            balloon_mb: None,
+            disk_errors: Vec::new(),
+            links: Vec::new(),
+        }
+    }
+}
+
+/// The time now, in the record's format.
+fn now() -> String {
+    crate::oplog::now_timestamp()
+}
+
+/// The lowercase hexadecimal SHA-256 of `bytes`.
+fn hex_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn pointer_action_on_the_wire(action: &PointerAction) -> Value {
+    match *action {
+        PointerAction::Move { x, y } => json!({"action": "move", "x": x, "y": y}),
+        PointerAction::Press(button) => json!({"action": "press", "button": button.as_str()}),
+        PointerAction::Release(button) => {
+            json!({"action": "release", "button": button.as_str()})
+        }
+        PointerAction::Click { x, y, button } => {
+            json!({"action": "click", "x": x, "y": y, "button": button.as_str()})
+        }
+        PointerAction::Scroll { lines } => json!({"action": "scroll", "lines": lines}),
+    }
+}
+
+impl TargetDriver for PeerDriver {
+    fn up(&self, launch: &LaunchSpec) -> Result<UpReport, DriverError> {
+        if self.machines.get(&launch.instance).is_some() {
+            return Err(driver_error(
+                DriverErrorKind::Running,
+                format!("the peer target `{}` is running", self.name),
+            ));
+        }
+        let repo = self.repo.as_deref().ok_or_else(|| {
+            driver_error(
+                DriverErrorKind::Invalid,
+                "image: this workspace shares no directory, so there is no image to take",
+            )
+        })?;
+        // Checked before anything is made (MP contract item 2).
+        let image = clone::open_image(repo, &launch.main.path)
+            .map_err(|refusal| driver_error(DriverErrorKind::Invalid, refusal.0))?;
+        // Whatever an earlier target left here is not this one's.
+        match fs::remove_dir_all(&self.dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(io_error(
+                    "the old peer target's directory cannot be removed",
+                    error,
+                ));
+            }
+            _ => {}
+        }
+        if let Some(parent) = self.dir.parent() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)
+                .map_err(|error| io_error("the target's directory cannot be made", error))?;
+        }
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&self.dir)
+            .map_err(|error| io_error("the peer target's directory cannot be made", error))?;
+        let made = (|| {
+            let placed = clone::place(&image, &self.dir, self.force_copy)
+                .map_err(|error| io_error("the image cannot be put in place", error))?;
+            let state = PeerState {
+                instance: launch.instance.as_str().to_string(),
+                boot: 1,
+                cpus: launch.cpus,
+                memory_mb: launch.memory_mb,
+                started_at: now(),
+                stopped_at: None,
+                exit_code: None,
+                ended_by: None,
+                copied_bytes: match placed {
+                    clone::Placed::Cloned => None,
+                    clone::Placed::Copied(bytes) => Some(bytes),
+                },
+            };
+            self.save(&state)?;
+            self.start(&launch.instance, state)
+        })();
+        if made.is_err() {
+            // A target that did not start leaves nothing (the clone least
+            // of all: it can be large).
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+        made
+    }
+
+    fn resume(&self, instance: &Instance) -> Result<UpReport, DriverError> {
+        let Some(mut state) = self.state_of(instance) else {
+            return Err(self.not_found());
+        };
+        if let Some(machine) = self.machines.get(instance) {
+            let ended = machine
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .process
+                .exited();
+            match ended {
+                None => {
+                    return Err(driver_error(
+                        DriverErrorKind::Running,
+                        format!("the peer target `{}` is running", self.name),
+                    ))
+                }
+                Some(code) => {
+                    self.ended(instance, code, ExitBy::Itself);
+                    state = self.state_of(instance).unwrap_or(state);
+                }
+            }
+        }
+        if !self.dir.join(clone::DISK_NAME).is_file() {
+            return Err(driver_error(
+                DriverErrorKind::Invalid,
+                "its disk is gone from the runtime's directory",
+            ));
+        }
+        state.boot += 1;
+        self.start(instance, state)
+    }
+
+    fn status(&self, instance: &Instance) -> Result<StatusReport, DriverError> {
+        let Some(state) = self.state_of(instance) else {
+            return Ok(StatusReport::Absent);
+        };
+        if let Some(machine) = self.machines.get(instance) {
+            let mut machine = machine
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match machine.process.exited() {
+                None => {
+                    let paused = machine
+                        .process
+                        .ask(&json!({"cmd": "status"}), ASK_TIMEOUT)
+                        .ok()
+                        .and_then(|answer| answer.get("paused").and_then(Value::as_bool))
+                        .unwrap_or(false);
+                    let pid = Some(machine.process.pid());
+                    let boot = machine.boot;
+                    drop(machine);
+                    let mut present = self.present(&state, true, paused, pid);
+                    present.boot = boot;
+                    return Ok(StatusReport::Present(present));
+                }
+                Some(code) => {
+                    drop(machine);
+                    self.ended(instance, code, ExitBy::Itself);
+                }
+            }
+        }
+        let state = self.state_of(instance).unwrap_or(state);
+        Ok(StatusReport::Present(
+            self.present(&state, false, false, None),
+        ))
+    }
+
+    fn down(
+        &self,
+        instance: &Instance,
+        keep: bool,
+        reason: StopReason,
+    ) -> Result<DownReport, DriverError> {
+        let Some(state) = self.state_of(instance) else {
+            return Ok(DownReport {
+                now_absent: true,
+                was: Was::Absent,
+                exit: None,
+            });
+        };
+        let by = match reason {
+            StopReason::Down => ExitBy::Down,
+            StopReason::Cut => ExitBy::Cut,
+        };
+        let mut was = Was::Stopped;
+        let mut exit = (state.stopped_at.is_some()).then(|| ExitInfo {
+            code: state.exit_code,
+            signal: None,
+            by: by_of(state.ended_by.as_deref()),
+        });
+        if let Some(machine) = self.machines.remove(instance) {
+            let mut machine = machine
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match machine.process.exited() {
+                None => {
+                    let code = machine.process.stop();
+                    was = Was::Running;
+                    exit = Some(ExitInfo {
+                        code,
+                        signal: None,
+                        by,
+                    });
+                    drop(machine);
+                    let mut state = state.clone();
+                    state.stopped_at = Some(now());
+                    state.exit_code = code;
+                    state.ended_by = Some(by_name(by).to_string());
+                    let _ = self.save(&state);
+                }
+                Some(code) => {
+                    exit = Some(ExitInfo {
+                        code,
+                        signal: None,
+                        by: ExitBy::Itself,
+                    });
+                    drop(machine);
+                    self.ended(instance, code, ExitBy::Itself);
+                }
+            }
+        }
+        if keep {
+            return Ok(DownReport {
+                now_absent: false,
+                was,
+                exit,
+            });
+        }
+        fs::remove_dir_all(&self.dir)
+            .or_else(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|error| io_error("the peer target's directory cannot be removed", error))?;
+        Ok(DownReport {
+            now_absent: true,
+            was,
+            exit,
+        })
+    }
+
+    fn serial(
+        &self,
+        instance: &Instance,
+        since: u64,
+        max_bytes: u64,
+    ) -> Result<SerialChunk, DriverError> {
+        let Some(state) = self.state_of(instance) else {
+            return Err(self.not_found());
+        };
+        let bytes = match fs::read(self.dir.join(SERIAL_LOG)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(io_error("the serial log cannot be read", error)),
+        };
+        let size = bytes.len() as u64;
+        let start = since.min(size);
+        let end = start.saturating_add(max_bytes).min(size);
+        Ok(SerialChunk {
+            boot: state.boot,
+            since: start,
+            next: end,
+            size,
+            bytes: bytes[start as usize..end as usize].to_vec(),
+        })
+    }
+
+    fn frame(&self, instance: &Instance) -> Result<Frame, DriverError> {
+        let path = self.dir.join(FRAME_FILE);
+        let answer = self.ask(
+            instance,
+            &json!({"cmd": "frame", "path": path.to_string_lossy()}),
+            ASK_TIMEOUT,
+        )?;
+        let dimension = |name: &str| {
+            answer
+                .get(name)
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value > 0)
+                .ok_or_else(|| DriverError::malformed(format!("a frame without `{name}`")))
+        };
+        let (width, height) = (dimension("width")?, dimension("height")?);
+        let png = fs::read(&path).map_err(|error| io_error("the frame cannot be read", error))?;
+        Ok(Frame {
+            width,
+            height,
+            sha256: hex_sha256(&png),
+            taken_at: now(),
+            png,
+        })
+    }
+
+    fn textbuf(&self, _instance: &Instance) -> Result<TextBuffer, DriverError> {
+        Err(driver_error(
+            DriverErrorKind::Unsupported,
+            "a peer target has no text buffer",
+        ))
+    }
+
+    fn keys(&self, instance: &Instance, keys: &[Vec<String>]) -> Result<u32, DriverError> {
+        if keys.len() > KEYS_PER_CALL {
+            return Err(driver_error(
+                DriverErrorKind::Usage,
+                format!("at most {KEYS_PER_CALL} presses go in one call"),
+            ));
+        }
+        let presses = keys
+            .iter()
+            .map(|press| keymap::press_on_the_wire(press))
+            .collect::<Result<Vec<Value>, _>>()
+            .map_err(|keymap::NoKey(code)| {
+                driver_error(
+                    DriverErrorKind::Invalid,
+                    format!("a peer target has no key `{code}`"),
+                )
+            })?;
+        let each = u64::from(KEY_HOLD_MS + KEY_GAP_MS);
+        let timeout = ASK_TIMEOUT + Duration::from_millis(each * keys.len() as u64);
+        let answer = self.ask(
+            instance,
+            &json!({"cmd": "keys", "presses": presses, "hold_ms": KEY_HOLD_MS, "gap_ms": KEY_GAP_MS}),
+            timeout,
+        )?;
+        answer
+            .get("sent")
+            .and_then(Value::as_u64)
+            .and_then(|sent| u32::try_from(sent).ok())
+            .filter(|sent| *sent as usize <= keys.len())
+            .ok_or_else(|| DriverError::malformed("`keys` without how many were sent"))
+    }
+
+    fn pointer(
+        &self,
+        instance: &Instance,
+        actions: &[PointerAction],
+    ) -> Result<PointerReceipt, DriverError> {
+        if actions.len() > POINTER_ACTIONS_MAX {
+            return Err(driver_error(
+                DriverErrorKind::Usage,
+                format!("at most {POINTER_ACTIONS_MAX} pointer actions go in one call"),
+            ));
+        }
+        let wire: Vec<Value> = actions.iter().map(pointer_action_on_the_wire).collect();
+        let timeout =
+            ASK_TIMEOUT + Duration::from_millis(POINTER_GAP_MS * actions.len() as u64 * 3);
+        let answer = self.ask(
+            instance,
+            &json!({"cmd": "pointer", "actions": wire, "gap_ms": POINTER_GAP_MS}),
+            timeout,
+        )?;
+        let number = |name: &str| {
+            answer
+                .get(name)
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(|| DriverError::malformed(format!("`pointer` without `{name}`")))
+        };
+        Ok(PointerReceipt {
+            sent: number("sent")?,
+            width: number("width")?,
+            height: number("height")?,
+        })
+    }
+
+    fn serial_write(&self, instance: &Instance, bytes: &[u8]) -> Result<u64, DriverError> {
+        if bytes.len() > SERIAL_WRITE_MAX {
+            return Err(driver_error(
+                DriverErrorKind::Usage,
+                format!("at most {SERIAL_WRITE_MAX} bytes go in one write"),
+            ));
+        }
+        // The helper writes a few bytes at a time (a console drops what comes
+        // in one burst): about a kilobyte a second.
+        let timeout = ASK_TIMEOUT + Duration::from_millis(bytes.len() as u64 + 1000);
+        let answer = self.ask(
+            instance,
+            &json!({"cmd": "serial", "data": sysemble_api::base64_encode(bytes)}),
+            timeout,
+        )?;
+        answer
+            .get("sent")
+            .and_then(Value::as_u64)
+            .filter(|sent| *sent <= bytes.len() as u64)
+            .ok_or_else(|| DriverError::malformed("`serial` without how many bytes were sent"))
+    }
+
+    fn peer_status(&self, instance: &Instance) -> Option<PeerTargetStatus> {
+        let state = self.state_of(instance)?;
+        let helper_running = self.machines.get(instance).is_some_and(|machine| {
+            machine
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .process
+                .exited()
+                .is_none()
+        });
+        let serial_seen = self.serial_bytes() > 0;
+        let silent_for = crate::oplog::parse_timestamp(&state.started_at)
+            .zip(crate::oplog::parse_timestamp(&now()))
+            .map(|(started, now)| now - started)
+            .unwrap_or(0);
+        let hint = (!serial_seen && silent_for >= PEER_SILENT_SERIAL_AFTER_S as i64 * 1000)
+            .then(|| PEER_SILENT_SERIAL_HINT.to_string());
+        Some(PeerTargetStatus {
+            helper_running,
+            serial_seen,
+            hint,
+            network: PeerNetworkStatus::none(),
+        })
+    }
+}
+
+/// Remove what peer targets left behind that no record names (MP contract
+/// item 3): under `targets_root`, every `<workspace>/<target>/peer` whose
+/// record is gone, is not a peer target's, or names another target. Each
+/// removal is reported by its path.
+pub fn sweep(targets_root: &Path, is_known: &dyn Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let Ok(workspaces) = fs::read_dir(targets_root) else {
+        return removed;
+    };
+    for workspace in workspaces.flatten() {
+        let Ok(targets) = fs::read_dir(workspace.path()) else {
+            continue;
+        };
+        for target in targets.flatten() {
+            let dir = target.path().join(PEER_DIR);
+            if !dir.is_dir() {
+                continue;
+            }
+            let instance = fs::read(dir.join(STATE_FILE))
+                .ok()
+                .and_then(|text| serde_json::from_slice::<PeerState>(&text).ok())
+                .map(|state| state.instance);
+            let known = instance
+                .as_deref()
+                .is_some_and(|instance| is_known(&target.path(), instance));
+            if !known && fs::remove_dir_all(&dir).is_ok() {
+                removed.push(dir);
+            }
+        }
+    }
+    removed
+}
+
+/// Whether a method that a peer target does not have is ever going to be
+/// there (MP contract item 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    /// This backend will not have it.
+    Never,
+    /// Not yet; the package that brings it, when that is settled.
+    Later(Option<&'static str>),
+}
+
+/// The methods a peer target does not have, what each is called in a
+/// message, and the way round it.
+const GATED: &[(&str, &str, Availability, &str)] = &[
+    (
+        "target.checkpoint",
+        "save points",
+        Availability::Later(None),
+        "use an `emulated` target to keep save points",
+    ),
+    (
+        "target.restore",
+        "save points",
+        Availability::Later(None),
+        "use an `emulated` target to keep save points",
+    ),
+    (
+        "target.diff",
+        "save points to compare",
+        Availability::Later(None),
+        "use an `emulated` target to keep and compare save points",
+    ),
+    (
+        "target.fault",
+        "fault injection",
+        Availability::Later(None),
+        "use an `emulated` target to inject faults",
+    ),
+    (
+        "target.link",
+        "named networks",
+        Availability::Never,
+        "a peer target is on no named network; use `emulated` targets to try networks",
+    ),
+    (
+        "target.display",
+        "a remote display",
+        Availability::Never,
+        "watch it frame by frame: `target frame`, or `target ui` to read the screen",
+    ),
+    (
+        "target.exec",
+        "a way to run commands",
+        Availability::Later(Some("P1b")),
+        "type at its console: `target input --text`, and read it with `target ui` or `target serial`",
+    ),
+    (
+        "target.copy",
+        "a way to copy files",
+        Availability::Later(Some("P1b")),
+        "type at its console: `target input --text`, and read it with `target ui` or `target serial`",
+    ),
+];
+
+/// The refusal of `method` on a peer target, before anything is reserved or
+/// started: `SYSEMBLE_INVALID_ARGUMENT`, with what is missing, whether it is
+/// coming, and the way round it (MP contract item 5). `None` for a method a
+/// peer target has.
+pub fn refusal(method: &str) -> Option<sysemble_api::ApiError> {
+    let (_, what, availability, next) = GATED.iter().find(|(name, ..)| *name == method)?;
+    let (message, available, package) = match availability {
+        Availability::Never => (format!("a peer target has no {what}"), "never", None),
+        Availability::Later(package) => (
+            match package {
+                Some(package) => format!("a peer target does not have {what} yet ({package})"),
+                None => format!("a peer target does not have {what} yet"),
+            },
+            "later",
+            *package,
+        ),
+    };
+    Some(
+        sysemble_api::ApiError::invalid(message)
+            .with_next(*next)
+            .with_details(json!({
+                "backend": "peer",
+                "method": method,
+                "available": available,
+                "package": package,
+            })),
+    )
+}
+
+/// The refusal of a verdict whose definition has a peer target (MP contract
+/// item 9).
+pub fn verdict_refusal() -> sysemble_api::ApiError {
+    sysemble_api::ApiError::invalid("verdicts on a `backend: peer` target are not there yet")
+        .with_next("make the verdict with an `emulated` target, or wait for a later version")
+        .with_details(json!({"backend": "peer", "available": "later", "package": null}))
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use sysemble_api::ErrorCode;
+
+    #[test]
+    fn each_method_a_peer_target_lacks_is_refused_as_the_contract_lists_it() {
+        let expected = [
+            ("target.checkpoint", "later", Value::Null),
+            ("target.restore", "later", Value::Null),
+            ("target.diff", "later", Value::Null),
+            ("target.fault", "later", Value::Null),
+            ("target.link", "never", Value::Null),
+            ("target.display", "never", Value::Null),
+            ("target.exec", "later", json!("P1b")),
+            ("target.copy", "later", json!("P1b")),
+        ];
+        let count = expected.len();
+        for (method, available, package) in expected {
+            let error = refusal(method).unwrap_or_else(|| panic!("{method} is not refused"));
+            assert_eq!(error.code, ErrorCode::SysembleInvalidArgument, "{method}");
+            assert_eq!(
+                error.details,
+                Some(
+                    json!({"backend": "peer", "method": method, "available": available, "package": package})
+                ),
+                "{method}"
+            );
+            assert!(
+                error.message.starts_with("a peer target "),
+                "{}",
+                error.message
+            );
+            assert!(error.next.is_some(), "{method}");
+        }
+        assert_eq!(GATED.len(), count);
+        for method in [
+            "target.status",
+            "target.frame",
+            "target.input",
+            "target.wait",
+            "target.ui",
+        ] {
+            assert!(refusal(method).is_none(), "{method}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::FakePeerHost;
+    use super::*;
+    use crate::target::launch::{MainImage, Media};
+    use std::os::unix::fs::PermissionsExt;
+    use sysemble_api::{Arch, Firmware, PointerButton};
+
+    struct Bench {
+        root: PathBuf,
+        host: FakePeerHost,
+        machines: Arc<PeerMachines>,
+    }
+
+    impl Bench {
+        fn new(tag: &str) -> Bench {
+            let root = std::env::temp_dir().join(format!(
+                "sysemble-peer-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(root.join("repo/images")).unwrap();
+            fs::create_dir_all(root.join("targets/dev")).unwrap();
+            fs::write(root.join("repo/images/a.img"), vec![5u8; 8192]).unwrap();
+            Bench {
+                root,
+                host: FakePeerHost::new(),
+                machines: Arc::new(PeerMachines::new()),
+            }
+        }
+
+        fn store(&self) -> PathBuf {
+            self.root.join("targets/dev/main")
+        }
+
+        fn driver(&self) -> PeerDriver {
+            PeerDriver::new(
+                &self.store(),
+                Some(self.root.join("repo")),
+                "dev/main",
+                Arc::clone(&self.machines),
+                Arc::new(self.host.clone()),
+            )
+            .copying()
+        }
+
+        fn launch(&self, image: &str) -> LaunchSpec {
+            let definition: sysemble_api::TargetDefinition = serde_json::from_value(json!({
+                "apiVersion": "sysemble.dev/target/v1",
+                "image": image,
+                "arch": "aarch64",
+                "backend": "peer",
+                "cpus": 3,
+                "memory_mb": 1536,
+            }))
+            .unwrap();
+            let mut launch = crate::target::launch::translate(
+                &definition,
+                &Instance::generate(),
+                &|path| path.to_string(),
+                &crate::target::launch::Seat {
+                    slot: 1,
+                    nics: Vec::new(),
+                    clock_offset_ms: 0,
+                },
+            );
+            assert_eq!(launch.arch, Arch::Aarch64);
+            assert_eq!(launch.firmware, Firmware::Uefi);
+            launch.main = MainImage {
+                path: image.to_string(),
+                media: Media::Disk,
+            };
+            launch
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            self.machines.stop_all();
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn present(report: StatusReport) -> PresentStatus {
+        match report {
+            StatusReport::Present(status) => status,
+            StatusReport::Absent => panic!("absent"),
+        }
+    }
+
+    #[test]
+    fn up_takes_a_copy_into_a_directory_of_its_own_and_starts_the_helper_on_it() {
+        let bench = Bench::new("up");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        let report = driver.up(&launch).unwrap();
+        assert_eq!(report.boot, 1);
+        assert_eq!(report.disk_copied_bytes, Some(8192));
+        let dir = bench.store().join(PEER_DIR);
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::read(dir.join(clone::DISK_NAME)).unwrap(),
+            vec![5u8; 8192]
+        );
+        let spec = bench.host.with(|state| state.launched.clone());
+        assert_eq!(spec.len(), 1);
+        assert_eq!(spec[0].disk, dir.join(clone::DISK_NAME));
+        // The helper refuses a name with `/` in it.
+        assert_eq!(spec[0].name, "dev.main");
+        assert_eq!((spec[0].cpus, spec[0].memory_mb), (3, 1536));
+        assert_eq!(spec[0].display, PEER_DISPLAY);
+        let status = present(driver.status(&launch.instance).unwrap());
+        assert!(status.running);
+        assert_eq!(status.boot, 1);
+        assert_eq!(
+            bench.machines.occupants(),
+            vec![("dev/main".to_string(), 1536)]
+        );
+        // A second `up` of the same one: running.
+        assert_eq!(
+            driver.up(&launch).unwrap_err().kind,
+            DriverErrorKind::Running
+        );
+    }
+
+    #[test]
+    fn a_refused_image_or_a_failed_start_leaves_nothing_behind() {
+        let bench = Bench::new("refused");
+        let driver = bench.driver();
+        let mut qcow = vec![0u8; 1024];
+        qcow[..4].copy_from_slice(b"QFI\xfb");
+        fs::write(bench.root.join("repo/images/b.qcow2"), qcow).unwrap();
+        let error = driver.up(&bench.launch("images/b.qcow2")).unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Invalid);
+        assert!(error.message.starts_with("image: "), "{}", error.message);
+        assert!(!bench.store().join(PEER_DIR).exists());
+        assert!(bench.host.with(|state| state.launched.is_empty()));
+
+        bench
+            .host
+            .with(|state| state.fail_start = Some("no virtualization".to_string()));
+        let error = driver.up(&bench.launch("images/a.img")).unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::StartFailed);
+        assert!(!bench.store().join(PEER_DIR).exists());
+    }
+
+    #[test]
+    fn down_keeping_it_then_starting_it_again_counts_boots_and_down_removes_the_clone() {
+        let bench = Bench::new("again");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        driver.up(&launch).unwrap();
+        let down = driver
+            .down(&launch.instance, true, StopReason::Down)
+            .unwrap();
+        assert_eq!(down.was, Was::Running);
+        assert!(!down.now_absent);
+        assert_eq!(down.exit.unwrap().by, ExitBy::Down);
+        let stopped = present(driver.status(&launch.instance).unwrap());
+        assert!(!stopped.running);
+        assert_eq!(stopped.exit.unwrap().by, ExitBy::Down);
+        assert!(stopped.stopped_at.is_some());
+        assert!(bench.machines.occupants().is_empty());
+
+        let again = driver.resume(&launch.instance).unwrap();
+        assert_eq!(again.boot, 2);
+        assert_eq!(present(driver.status(&launch.instance).unwrap()).boot, 2);
+        // What it was given stays.
+        let specs = bench.host.with(|state| state.launched.clone());
+        assert_eq!((specs[1].cpus, specs[1].memory_mb), (3, 1536));
+
+        let down = driver
+            .down(&launch.instance, false, StopReason::Down)
+            .unwrap();
+        assert!(down.now_absent);
+        assert!(!bench.store().join(PEER_DIR).exists());
+        assert!(matches!(
+            driver.status(&launch.instance).unwrap(),
+            StatusReport::Absent
+        ));
+        assert_eq!(
+            driver.resume(&launch.instance).unwrap_err().kind,
+            DriverErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn a_machine_that_stopped_by_itself_is_seen_stopped_by_itself() {
+        let bench = Bench::new("itself");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        driver.up(&launch).unwrap();
+        bench.host.with(|state| state.guest_stops = true);
+        let status = present(driver.status(&launch.instance).unwrap());
+        assert!(!status.running);
+        let exit = status.exit.unwrap();
+        assert_eq!((exit.code, exit.by), (Some(0), ExitBy::Itself));
+        assert_eq!(
+            driver
+                .keys(&launch.instance, &[vec!["a".to_string()]])
+                .unwrap_err()
+                .kind,
+            DriverErrorKind::NotRunning
+        );
+    }
+
+    #[test]
+    fn keys_pointer_and_serial_go_to_the_helper_and_a_paused_machine_takes_none() {
+        let bench = Bench::new("input");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        driver.up(&launch).unwrap();
+        let presses = crate::target::keys::presses_for_text("A!").unwrap();
+        assert_eq!(driver.keys(&launch.instance, &presses).unwrap(), 2);
+        let sent = bench.host.with(|state| state.presses.clone());
+        assert_eq!(sent[0]["mods"], json!(["shift"]));
+        assert_eq!(sent[0]["keys"][0]["chars"], json!("A"));
+        assert_eq!(sent[1]["keys"][0]["chars"], json!("!"));
+        assert_eq!(
+            driver
+                .keys(&launch.instance, &[vec!["sysrq".to_string()]])
+                .unwrap_err()
+                .kind,
+            DriverErrorKind::Invalid
+        );
+
+        let receipt = driver
+            .pointer(
+                &launch.instance,
+                &[PointerAction::Click {
+                    x: 10,
+                    y: 20,
+                    button: PointerButton::Left,
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            (receipt.sent, receipt.width, receipt.height),
+            (1, 1280, 800)
+        );
+        let outside = driver
+            .pointer(&launch.instance, &[PointerAction::Move { x: 1280, y: 0 }])
+            .unwrap_err();
+        assert_eq!(outside.kind, DriverErrorKind::Invalid);
+
+        assert_eq!(driver.serial_write(&launch.instance, b"root\n").unwrap(), 5);
+        assert_eq!(bench.host.with(|state| state.serial_in.clone()), b"root\n");
+
+        bench.host.with(|state| state.paused = true);
+        let error = driver.keys(&launch.instance, &presses).unwrap_err();
+        assert_eq!(error.kind, DriverErrorKind::Invalid);
+        assert!(error.message.contains("paused"), "{}", error.message);
+        assert!(present(driver.status(&launch.instance).unwrap()).paused);
+    }
+
+    #[test]
+    fn frames_serial_and_what_status_says_of_a_peer_target() {
+        let bench = Bench::new("look");
+        bench
+            .host
+            .with(|state| state.serial_on_start = b"Booting\n".to_vec());
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        driver.up(&launch).unwrap();
+        assert_eq!(
+            driver.frame(&launch.instance).unwrap_err().kind,
+            DriverErrorKind::NotReady
+        );
+        bench
+            .host
+            .with(|state| state.picture = Some((b"png!".to_vec(), 1280, 800)));
+        let frame = driver.frame(&launch.instance).unwrap();
+        assert_eq!((frame.width, frame.height), (1280, 800));
+        assert_eq!(frame.png, b"png!");
+        assert_eq!(frame.sha256, hex_sha256(b"png!"));
+        assert_eq!(
+            driver.textbuf(&launch.instance).unwrap_err().kind,
+            DriverErrorKind::Unsupported
+        );
+
+        let chunk = driver.serial(&launch.instance, 0, 4).unwrap();
+        assert_eq!(
+            (chunk.bytes.as_slice(), chunk.next, chunk.size),
+            (&b"Boot"[..], 4, 8)
+        );
+        let rest = driver.serial(&launch.instance, 4, 100).unwrap();
+        assert_eq!(rest.bytes, b"ing\n");
+
+        let peer = driver.peer_status(&launch.instance).unwrap();
+        assert!(peer.helper_running);
+        assert!(peer.serial_seen);
+        assert_eq!(peer.hint, None);
+        assert_eq!(peer.network, PeerNetworkStatus::none());
+        assert!(driver.peer_status(&Instance::generate()).is_none());
+    }
+
+    #[test]
+    fn a_silent_serial_port_earns_the_hint_after_thirty_seconds() {
+        let bench = Bench::new("silent");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        driver.up(&launch).unwrap();
+        assert_eq!(driver.peer_status(&launch.instance).unwrap().hint, None);
+        // As if it had started a minute ago.
+        let mut state = driver.load().unwrap();
+        let minute_ago =
+            crate::oplog::format_timestamp(std::time::SystemTime::now() - Duration::from_secs(60));
+        state.started_at = minute_ago;
+        driver.save(&state).unwrap();
+        let peer = driver.peer_status(&launch.instance).unwrap();
+        assert!(!peer.serial_seen);
+        assert_eq!(peer.hint.as_deref(), Some(PEER_SILENT_SERIAL_HINT));
+    }
+
+    #[test]
+    fn the_sweep_removes_what_no_record_names_and_keeps_what_one_does() {
+        let bench = Bench::new("sweep");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        driver.up(&launch).unwrap();
+        driver
+            .down(&launch.instance, true, StopReason::Down)
+            .unwrap();
+        let orphan = bench.root.join("targets/dev/gone/peer");
+        fs::create_dir_all(&orphan).unwrap();
+        fs::write(orphan.join(clone::DISK_NAME), b"x").unwrap();
+        let instance = launch.instance.as_str().to_string();
+        let removed = sweep(&bench.root.join("targets"), &|_, seen| seen == instance);
+        assert_eq!(removed, vec![orphan.clone()]);
+        assert!(!orphan.exists());
+        assert!(bench.store().join(PEER_DIR).join(clone::DISK_NAME).exists());
+        // Once no record names it either, it goes too.
+        let removed = sweep(&bench.root.join("targets"), &|_, _| false);
+        assert_eq!(removed, vec![bench.store().join(PEER_DIR)]);
+    }
+
+    #[test]
+    fn stopping_every_machine_leaves_none_running() {
+        let bench = Bench::new("all");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        driver.up(&launch).unwrap();
+        assert_eq!(bench.machines.running(), 1);
+        bench.machines.stop_all();
+        assert_eq!(bench.machines.running(), 0);
+        assert_eq!(bench.host.with(|state| state.stopped), 1);
+    }
+}

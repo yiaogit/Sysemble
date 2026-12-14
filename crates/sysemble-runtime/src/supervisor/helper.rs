@@ -109,9 +109,6 @@ impl Helper {
     pub fn launch(spec: &HelperSpec) -> Result<Self, HelperError> {
         let log = fs::File::create(&spec.log_path)
             .map_err(|error| HelperError::Spawn(format!("{}: {error}", spec.log_path.display())))?;
-        let log_err = log
-            .try_clone()
-            .map_err(|error| HelperError::Spawn(error.to_string()))?;
         let mut command = Command::new(&spec.program);
         command
             .arg("serve")
@@ -150,13 +147,63 @@ impl Helper {
         if let Some((width, height)) = spec.display {
             command.arg("--display").arg(format!("{width}x{height}"));
         }
+        Self::spawn(
+            command,
+            log,
+            &spec.program,
+            &spec.log_path,
+            &spec.control_dir,
+        )
+    }
+
+    /// Start the helper in its target mode for a peer target (MP contract
+    /// item 4): no image directory, no repository, no control directory,
+    /// no network; the clone as its one disk, a display, a keyboard and a
+    /// pointer. Its "ready" event says the machine has started.
+    pub fn launch_target(
+        program: &Path,
+        spec: &crate::target::peer::PeerSpec,
+    ) -> Result<Self, HelperError> {
+        let log = fs::File::create(&spec.log)
+            .map_err(|error| HelperError::Spawn(format!("{}: {error}", spec.log.display())))?;
+        let mut command = Command::new(program);
+        command
+            .arg("serve")
+            .arg("--mode")
+            .arg("target")
+            .arg("--state-dir")
+            .arg(&spec.dir)
+            .arg("--name")
+            .arg(&spec.name)
+            .arg("--disk")
+            .arg(&spec.disk)
+            .arg("--cpus")
+            .arg(spec.cpus.to_string())
+            .arg("--memory-mb")
+            .arg(spec.memory_mb.to_string())
+            .arg("--display")
+            .arg(format!("{}x{}", spec.display.0, spec.display.1))
+            .arg("--control-stdin");
+        Self::spawn(command, log, program, &spec.log, &spec.dir)
+    }
+
+    fn spawn(
+        mut command: Command,
+        log: fs::File,
+        program: &Path,
+        log_path: &Path,
+        control_dir: &Path,
+    ) -> Result<Self, HelperError> {
+        let log_err = log
+            .try_clone()
+            .map_err(|error| HelperError::Spawn(error.to_string()))?;
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(log_err));
         let mut child = command
             .spawn()
-            .map_err(|error| HelperError::Spawn(format!("{}: {error}", spec.program.display())))?;
+            .map_err(|error| HelperError::Spawn(format!("{}: {error}", program.display())))?;
         let _ = log.sync_all();
         let stdin = child.stdin.take();
         let stdout = child
@@ -181,8 +228,8 @@ impl Helper {
             started_at: String::new(),
             state: "starting".to_string(),
             paused: false,
-            log_path: spec.log_path.clone(),
-            control_dir: spec.control_dir.clone(),
+            log_path: log_path.to_path_buf(),
+            control_dir: control_dir.to_path_buf(),
         })
     }
 
@@ -280,6 +327,45 @@ impl Helper {
                                 .unwrap_or("helper rejected the command")
                                 .to_string(),
                         ));
+                    }
+                    self.remember(value);
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(HelperError::Control("helper closed its stdout".to_string()))
+                }
+            }
+        }
+    }
+
+    /// [`ask`](Self::ask), with an answer that is not `ok` handed back as
+    /// it is: the caller reads what kind of refusal it was.
+    pub fn ask_raw(&mut self, question: &Value, timeout: Duration) -> Result<Value, HelperError> {
+        let command = question
+            .get("cmd")
+            .and_then(Value::as_str)
+            .ok_or_else(|| HelperError::Control("a question without `cmd`".to_string()))?
+            .to_string();
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| HelperError::Control("stdin is closed".to_string()))?;
+        writeln!(stdin, "{question}")
+            .and_then(|_| stdin.flush())
+            .map_err(|error| HelperError::Control(error.to_string()))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(HelperError::Timeout(timeout));
+            }
+            match self
+                .lines
+                .recv_timeout((deadline - now).min(Duration::from_millis(50)))
+            {
+                Ok(value) => {
+                    if value.get("cmd").and_then(Value::as_str) == Some(command.as_str()) {
+                        return Ok(value);
                     }
                     self.remember(value);
                 }
@@ -455,6 +541,104 @@ impl Helper {
         while self.pending.len() > 64 {
             self.pending.pop_front();
         }
+    }
+}
+
+/// The helpers of peer targets (design 0025): the real `sysemble-vm`.
+pub struct HelperPeerHost {
+    pub program: PathBuf,
+}
+
+impl crate::target::peer::PeerHost for HelperPeerHost {
+    fn launch(
+        &self,
+        spec: &crate::target::peer::PeerSpec,
+    ) -> Result<Box<dyn crate::target::peer::PeerProcess>, String> {
+        Helper::launch_target(&self.program, spec)
+            .map(|helper| Box::new(helper) as Box<dyn crate::target::peer::PeerProcess>)
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl crate::target::peer::PeerProcess for Helper {
+    fn wait_started(&mut self, timeout: Duration) -> Result<String, String> {
+        self.wait_ready(timeout)
+            .map(|ready| ready.started_at)
+            .map_err(|error| {
+                // What the helper said was wrong, rather than the end of its
+                // log: a usage error is followed by the whole usage text.
+                let said: Vec<String> = fs::read_to_string(&self.log_path)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter(|line| line.starts_with("sysemble-vm: error:"))
+                    .map(str::to_string)
+                    .collect();
+                match (&error, said.is_empty()) {
+                    (HelperError::Exited { code, .. }, false) => {
+                        format!("helper exited (code {code:?}): {}", said.join("; "))
+                    }
+                    _ => error.to_string(),
+                }
+            })
+    }
+
+    fn ask(
+        &mut self,
+        question: &Value,
+        timeout: Duration,
+    ) -> Result<Value, Result<crate::target::peer::Refused, String>> {
+        let answer = self
+            .ask_raw(question, timeout)
+            .map_err(|error| Err(error.to_string()))?;
+        if answer.get("ok").and_then(Value::as_bool) == Some(true) {
+            return Ok(answer);
+        }
+        Err(Ok(crate::target::peer::Refused {
+            message: answer
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("the helper refused")
+                .to_string(),
+            kind: answer
+                .get("kind")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        }))
+    }
+
+    fn exited(&mut self) -> Option<Option<i32>> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(status.code()),
+            Ok(None) => None,
+            // It cannot be asked: as good as gone.
+            Err(_) => Some(None),
+        }
+    }
+
+    fn stop(&mut self) -> Option<i32> {
+        // A target's helper cuts the power when told to stop: there is no
+        // shutdown to wait for, only the helper's own end.
+        let _ = self.send("stop", Duration::from_secs(2));
+        self.close_control();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return status.code(),
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+                _ => break,
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        None
+    }
+
+    fn pid(&self) -> u32 {
+        self.pid as u32
+    }
+
+    fn log_tail(&self) -> String {
+        Helper::log_tail(self)
     }
 }
 

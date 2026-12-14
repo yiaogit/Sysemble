@@ -151,6 +151,20 @@ pub struct TargetRecord {
     /// What was set on it while it runs, for `target.status` to report.
     #[serde(default)]
     pub applied: Applied,
+    /// Where it runs; none is `emulated` (a record written before there
+    /// was a choice, too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<sysemble_api::TargetBackend>,
+}
+
+impl TargetRecord {
+    pub fn backend(&self) -> sysemble_api::TargetBackend {
+        self.backend.unwrap_or_default()
+    }
+
+    pub fn is_peer(&self) -> bool {
+        self.backend() == sysemble_api::TargetBackend::Peer
+    }
 }
 
 /// One interface of a target on a named network.
@@ -464,6 +478,7 @@ mod tests {
             nics: Vec::new(),
             clock_offset_ms: 0,
             applied: Applied::default(),
+            backend: None,
         }
     }
 

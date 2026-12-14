@@ -267,6 +267,9 @@ pub struct UpReport {
     pub emulator: EmulatorInfo,
     /// The forwarded SSH port inside the hosting machine, if one was opened.
     pub ssh_port: Option<u16>,
+    /// A peer target whose image could not be cloned: the bytes it was
+    /// copied with instead (MP contract item 3). `None` otherwise.
+    pub disk_copied_bytes: Option<u64>,
 }
 
 /// What `status` found.
@@ -650,6 +653,13 @@ pub trait TargetDriver: Send + Sync {
     /// serves its remote display while it runs (design 0023 §2). `None`: it
     /// serves none.
     fn display_socket(&self) -> Option<String> {
+        None
+    }
+
+    /// What `target.status` says of a peer target besides the rest (MP
+    /// contract item 7). `None` from every driver but a peer target's, and
+    /// from that one when it has no such target.
+    fn peer_status(&self, _instance: &Instance) -> Option<sysemble_api::PeerTargetStatus> {
         None
     }
 

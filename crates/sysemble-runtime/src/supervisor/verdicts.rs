@@ -313,6 +313,11 @@ impl Supervisor {
                     error
                 }
             })?;
+            // Verdicts on a peer target come in a later package (MP
+            // contract item 9): refused before anything is made.
+            if parsed.is_peer() {
+                return Err(crate::target::peer::verdict_refusal());
+            }
             targets.insert(target, (text, parsed));
         }
         let parsed: BTreeMap<String, TargetDefinition> = targets
@@ -398,21 +403,8 @@ impl Supervisor {
         // Room for the verifier. With a matrix each cell is a verifier of
         // its own, and one that does not fit is recorded as such (N10).
         let memory_mb = verifier_memory_mb(parsed.values().map(TargetDefinition::memory_mb).sum());
-        let active: Vec<(String, u64)> = self
-            .records()
-            .values()
-            .filter(|record| record.is_active())
-            .map(|record| (record.name.clone(), record.memory_mb))
-            .collect();
         if definition.matrix.is_empty() {
-            super::budget::check(
-                self.config.limits,
-                &active
-                    .iter()
-                    .map(|(name, memory)| (name.as_str(), *memory))
-                    .collect::<Vec<_>>(),
-                memory_mb,
-            )?;
+            self.budget_fits(None, memory_mb)?;
         }
 
         // One verdict at a time; and the one validation machine there may
@@ -863,20 +855,7 @@ impl Supervisor {
             let memory_mb =
                 verifier_memory_mb(definitions.values().map(TargetDefinition::memory_mb).sum());
             if matrix {
-                let active: Vec<(String, u64)> = self
-                    .records()
-                    .values()
-                    .filter(|record| record.is_active())
-                    .map(|record| (record.name.clone(), record.memory_mb))
-                    .collect();
-                let fits = super::budget::check(
-                    self.config.limits,
-                    &active
-                        .iter()
-                        .map(|(name, memory)| (name.as_str(), *memory))
-                        .collect::<Vec<_>>(),
-                    memory_mb,
-                );
+                let fits = self.budget_fits(None, memory_mb);
                 if let Err(error) = fits {
                     say(&format!("cell {cell}/{count}: no room: {}", error.message));
                     done.push((not_started("budget"), None));

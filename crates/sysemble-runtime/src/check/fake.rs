@@ -261,6 +261,8 @@ impl Bench for FakeBench {
             disk_errors: Vec::new(),
             balloon: None,
             clock_offset_ms: None,
+            backend: sysemble_api::TargetBackend::Emulated,
+            peer: None,
         }))
     }
 
