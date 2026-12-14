@@ -3,7 +3,8 @@
 # M2 segment (R100-R124, tools/e2e/lib/m2_segment.sh) and the M3 segment
 # (R200-R224, tools/e2e/lib/m3_segment.sh) and the M4 segment
 # (R300-R322, tools/e2e/lib/m4_segment.sh) and the MH segment
-# (R400-R406, tools/e2e/lib/mh_segment.sh).
+# (R400-R406, tools/e2e/lib/mh_segment.sh) and the MP segment
+# (R500-R508, tools/e2e/lib/mp_segment.sh).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -36,6 +37,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/m4_segment.sh"
 # shellcheck source=tools/e2e/lib/mh_segment.sh
 . "$ROOT/tools/e2e/lib/mh_segment.sh"
+# shellcheck source=tools/e2e/lib/mp_segment.sh
+. "$ROOT/tools/e2e/lib/mp_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -123,6 +126,8 @@ check() { # id description function
     elif [[ ",$ONLY," == *",MH,"* && "$1" =~ ^R4[0-9][0-9]$ ]]; then
       :
     elif [[ ",$ONLY," == *",R44x,"* && "$1" =~ ^R44[0-9]$ ]]; then
+      :
+    elif [[ ",$ONLY," == *",MP,"* && "$1" =~ ^R5[0-9][0-9]$ ]]; then
       :
     else
       case "$1" in
@@ -2755,6 +2760,7 @@ if [ "$NO_M2" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m2_s
 if [ "$NO_M3" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m3_segment_run; fi
 if [ "$NO_M4" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ]; then m4_segment_run; fi
 if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mh_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mp_segment_run; fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ -n "$FAILED_IDS" ] && printf 'FAILED:%s\n' "$FAILED_IDS"

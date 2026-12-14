@@ -302,5 +302,35 @@ for n in 200 $(seq 201 211) $(seq 220 224); do
 done
 [ -z "$missing" ] && pass "M3 segment: R200 to R211 and R220 to R224 each have their function and are run once" || fail "M3 segment:$missing"
 
+# MP segment: it parses, each check is run once, and the judge of R504 tells
+# the pointer events it should see from ones it should not.
+segp="$ROOT/tools/e2e/lib/mp_segment.sh"
+bash -n "$segp" 2>/dev/null && python3 -m py_compile "$ROOT/tools/e2e/fixtures/mp/mp-events.py" 2>/dev/null \
+  && pass "MP segment and its reader parse" || fail "MP segment or its reader does not parse"
+missing=""
+for n in $(seq 501 508); do
+  grep -q "^r$n() {" "$segp" || missing="$missing r$n()"
+  [ "$(grep -c "mp_check R$n \"[^\"]*\" r$n\$" "$segp")" = "1" ] || missing="$missing R$n-not-listed-once"
+done
+grep -q '^r500() {' "$segp" || missing="$missing r500()"
+[ -z "$missing" ] && pass "MP segment: R500 to R508 each have their function and are run once" || fail "MP segment:$missing"
+python3 - "$TMP/mp-ok.txt" "$TMP/mp-bad.txt" <<'PY'
+import sys
+w, h = 1280, 800
+def at(px, size): return int((px + 0.5) * 32768 / size)
+lines = ["MP-EV-READY /dev/input/event3 0 32767 0 32767"]
+for px, py in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w // 2, h // 2)]:
+    lines += ["E 3 0 %d" % at(px, w), "E 3 1 %d" % at(py, h), "E 0 0 0"]
+good = lines + ["E 1 272 1", "E 0 0 0", "E 1 272 0", "E 0 0 0", "E 2 8 -1", "E 2 11 -120", "E 0 0 0", "E 2 8 -1", "E 2 11 -120", "E 0 0 0", "MP-EV-END"]
+open(sys.argv[1], "w").write("\n".join(good) + "\n")
+# Off by twenty pixels at the far corner, and no release.
+bad = [l.replace("E 3 0 %d" % at(w - 1, w), "E 3 0 %d" % at(w - 21, w)) for l in lines] + ["E 1 272 1", "E 0 0 0", "MP-EV-END"]
+open(sys.argv[2], "w").write("\n".join(bad) + "\n")
+PY
+ok=$(python3 "$ROOT/tools/e2e/fixtures/mp/mp-events-check.py" "$TMP/mp-ok.txt" 1280 800)
+bad=$(python3 "$ROOT/tools/e2e/fixtures/mp/mp-events-check.py" "$TMP/mp-bad.txt" 1280 800)
+case "$ok" in OK*) pass "MP pointer judge accepts the expected events" ;; *) fail "MP pointer judge: $ok" ;; esac
+case "$bad" in BAD*"(1279,0)"*"no left release"*) pass "MP pointer judge names a wrong corner and a missing release" ;; *) fail "MP pointer judge: $bad" ;; esac
+
 printf '\nSUMMARY %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
