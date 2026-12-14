@@ -816,10 +816,17 @@ final class Spike: NSObject, NSApplicationDelegate {
                             let lines = self.readScreen()
                             self.saveFrame("resumed")
                             self.result["screen_after_resume"] = lines
-                            self.result["typed_after_resume_seen"] =
-                                lines.contains { $0.contains(probe + "Z9") }
-                            self.result["paused_keys_seen"] =
-                                lines.contains { $0.contains(probe + "lost") }
+                            // What follows the probe on its line. Keys sent while the
+                            // machine was paused may arrive in between ("lost"), and
+                            // the recognizer reads this font's Z as 2: allow both.
+                            let tails = lines.compactMap { line -> String? in
+                                guard let r = line.range(of: probe) else { return nil }
+                                return String(line[r.upperBound...])
+                            }
+                            self.result["typed_after_resume_seen"] = tails.contains {
+                                $0.replacingOccurrences(of: "2", with: "Z").contains("Z9")
+                            }
+                            self.result["paused_keys_seen"] = tails.contains { $0.hasPrefix("lost") }
                             self.result["serial_bytes_at_end"] = self.serialText().utf8.count
                             self.finish(0)
                         }
