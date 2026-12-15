@@ -55,6 +55,7 @@
     healthOpen: false,
     pending: null, // { env, action } while a station action runs
     fastWanted: true, // the fast path to a target's screen opens when it can
+    backend: null, // { env, name, backend, at } from target.status
     desk: null, // the last picture of the workspace's own display (design 0024)
     stopArmed: null, // station name whose Stop awaits a second click
     discardArmed: null, // station name whose "back to before takeover" awaits a second click
@@ -995,6 +996,11 @@
     return logic.liveTarget(targets, shown);
   }
 
+  function screenBackend(env, name) {
+    const known = ui.backend;
+    return known && known.env === env && known.name === name ? known.backend : null;
+  }
+
   function screenCaption(view, target) {
     const shown = ui.screen && ui.screen.env === view.list.name && ui.screen.name === target.name ? ui.screen : null;
     const parts = [t("screen.source", { name: target.name })];
@@ -1008,6 +1014,9 @@
     if (target.state !== "running") return t("screen.stopped.hint");
     if (!userControls(view)) return t("screen.watch");
     if (fastOn(view.list.name, target.name)) return t(target.pointer ? "screen.fast.pointer" : "screen.fast.keys");
+    if (screenBackend(view.list.name, target.name) === "peer") {
+      return t(target.pointer ? "screen.frames.pointer" : "screen.operate.keys");
+    }
     return t(target.pointer ? "screen.operate.pointer" : "screen.operate.keys");
   }
 
@@ -1015,6 +1024,8 @@
   function screenFastLine(view, target) {
     if (!userControls(view) || target.state !== "running") return null;
     const name = view.list.name;
+    // A peer target has no fast path at all: no switch, no failure, no retry.
+    if (screenBackend(name, target.name) === "peer") return null;
     const failed = fast.failed && fast.failed.env === name && fast.failed.name === target.name;
     const parts = [];
     if (failed) parts.push(h("span", { class: "muted", text: t("screen.fast.failed") }));
@@ -1079,16 +1090,19 @@
           if (document.contains(event.currentTarget)) {
             ui.screenFocused = false;
             fastRelease();
+            screenDragRelease();
           }
         },
         onkeydown: (event) => (live ? fastKey(event, true) : screenKey(event, name, target)),
         onkeyup: (event) => (live ? fastKey(event, false) : null),
-        onclick: (event) => (live ? null : screenPoint(event, name, target, "left")),
-        oncontextmenu: (event) => (live ? event.preventDefault() : screenPoint(event, name, target, "right")),
+        oncontextmenu: (event) => {
+          if (live || target.pointer) event.preventDefault();
+        },
         onwheel: (event) => (live ? fastWheel(event, target) : screenWheel(event, name, target)),
-        onpointerdown: (event) => (live ? fastPoint(event, target, "down") : null),
-        onpointermove: (event) => (live ? fastPoint(event, target, "move") : null),
-        onpointerup: (event) => (live ? fastPoint(event, target, "up") : null),
+        onpointerdown: (event) => (live ? fastPoint(event, target, "down") : screenPointerDown(event, name, target)),
+        onpointermove: (event) => (live ? fastPoint(event, target, "move") : screenPointerMove(event, name, target)),
+        onpointerup: (event) => (live ? fastPoint(event, target, "up") : screenPointerUp(event, name, target)),
+        onpointercancel: (event) => (live ? fastPoint(event, target, "up") : screenPointerCancel(event, name, target)),
       },
       live ? fast.canvas : img,
       live || (shown && shown.src) ? null : h("div", { class: "screen-empty", text: t("screen.waiting") }),
@@ -1191,9 +1205,27 @@
       // The fast path is open while the person controls a running target
       // that is on the page, and wants it; whatever ends that closes it.
       const mine = Boolean(invoke && shownTarget && shownTarget.state === "running" && userControls(shownView));
-      if (!mine) fast.failed = null;
+      const sameDrag = Boolean(
+        screenDrag &&
+          shownView &&
+          shownTarget &&
+          screenDrag.env === shownView.list.name &&
+          screenDrag.name === shownTarget.name,
+      );
+      if (screenDrag && (!mine || !sameDrag)) screenDragRelease();
+      const shownEnv = shownView ? shownView.list.name : null;
+      const shownName = shownTarget ? shownTarget.name : null;
+      if (logic.liveFastFailure(fast.failed, shownEnv, shownName) === null) {
+        fast.failed = null;
+      }
+      if (!mine) {
+        fast.failed = null;
+        fast.nextCheck = 0;
+      }
       if (fast.id !== null && !(mine && ui.fastWanted && fastOn(shownView.list.name, shownTarget.name))) await fastClose();
-      if (mine && ui.fastWanted && fast.id === null && !fast.failed) await fastOpen(shownView.list.name, shownTarget);
+      if (mine && ui.fastWanted && fast.id === null && !fast.failed && Date.now() >= fast.nextCheck) {
+        await fastOpen(shownView.list.name, shownTarget);
+      }
       const view = shownView && document.hasFocus() ? shownView : null;
       const target = view ? shownTarget : null;
       // A stopped target keeps its last picture on the page; none is read.
@@ -1283,15 +1315,124 @@
     return logic.livePoint(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height, ui.screen.width, ui.screen.height);
   }
 
-  function screenPoint(event, env, target, button) {
+  // The slow way's pointer: press, moves and release become pointer actions
+  // in `logic.js`. A drag ends at the picture's edge, the same as the fast
+  // path; the coordinates go through the same conversion.
+  let screenDrag = null; // { env, name, pointerId, state }
+  let screenDragTimer = null;
+
+  function screenDragStop() {
+    if (screenDragTimer !== null) {
+      clearTimeout(screenDragTimer);
+      screenDragTimer = null;
+    }
+    screenDrag = null;
+  }
+
+  function screenDragRelease(spot) {
+    if (!screenDrag) {
+      screenDragStop();
+      return;
+    }
+    const { env, name, state } = screenDrag;
+    screenDragStop();
+    const step = logic.liveDragAbort(state, spot || null);
+    if (step.sends.length > 0) screenDragQueue(step.sends, env, name);
+  }
+
+  function screenDragAlive(env, name) {
+    const view = currentStation();
+    const target = view && screenTarget(view.list.name);
+    return Boolean(
+      screenMine() &&
+        view &&
+        view.list.name === env &&
+        target &&
+        target.name === name,
+    );
+  }
+
+  function screenDragQueue(sends, env, name) {
+    if (!sends || sends.length === 0) return;
+    for (const batch of sends) screenQueue.push({ pointers: batch });
+    screenFlush(env, name);
+  }
+
+  function screenDragSchedule(waitMs) {
+    if (screenDragTimer !== null) {
+      clearTimeout(screenDragTimer);
+      screenDragTimer = null;
+    }
+    if (waitMs === null || waitMs === undefined) return;
+    screenDragTimer = setTimeout(screenDragFlush, Math.max(0, waitMs));
+  }
+
+  function screenDragFlush() {
+    screenDragTimer = null;
+    if (!screenDrag) return;
+    const { env, name, state } = screenDrag;
+    if (!screenDragAlive(env, name)) {
+      screenDragRelease();
+      return;
+    }
+    const step = logic.liveDragFlush(state, Date.now());
+    screenDrag.state = step.state;
+    screenDragQueue(step.sends, env, name);
+    screenDragSchedule(step.waitMs);
+  }
+
+  function screenPointerDown(event, env, target) {
     const box = $("screen-box");
     if (box) box.focus({ preventScroll: true });
-    if (button === "right") event.preventDefault();
     if (!screenMine() || !target.pointer) return;
     const spot = screenSpot(event);
     if (!spot) return;
-    screenQueue.push({ pointer: `click:${spot.x},${spot.y}${button === "right" ? ",right" : ""}` });
-    screenFlush(env, target.name);
+    event.preventDefault();
+    // A drag that leaves the picture still ends at the picture.
+    if (box && box.setPointerCapture) {
+      try {
+        box.setPointerCapture(event.pointerId);
+      } catch {
+        // Not a pointer that can be held; the drag ends at the edge.
+      }
+    }
+    if (screenDrag) screenDragRelease();
+    const state = logic.liveDragStart(spot, event.button);
+    if (!state) return;
+    screenDrag = { env, name: target.name, pointerId: event.pointerId, state };
+  }
+
+  function screenPointerMove(event, env, target) {
+    if (!screenDrag || screenDrag.env !== env || screenDrag.name !== target.name || screenDrag.pointerId !== event.pointerId) return;
+    if (!screenDragAlive(env, target.name) || !target.pointer) {
+      screenDragRelease();
+      return;
+    }
+    const spot = screenSpot(event);
+    if (!spot) return;
+    const step = logic.liveDragMove(screenDrag.state, spot, Date.now());
+    screenDrag.state = step.state;
+    screenDragQueue(step.sends, env, target.name);
+    screenDragSchedule(step.waitMs);
+  }
+
+  function screenPointerUp(event, env, target) {
+    if (!screenDrag || screenDrag.env !== env || screenDrag.name !== target.name || screenDrag.pointerId !== event.pointerId) return;
+    const drag = screenDrag;
+    screenDragStop();
+    const spot = screenSpot(event) || drag.state.last;
+    if (!screenDragAlive(env, target.name) || !target.pointer) {
+      const step = logic.liveDragAbort(drag.state, spot);
+      if (step.sends.length > 0) screenDragQueue(step.sends, env, target.name);
+      return;
+    }
+    const step = logic.liveDragEnd(drag.state, spot);
+    screenDragQueue(step.sends, env, target.name);
+  }
+
+  function screenPointerCancel(event, env, target) {
+    if (!screenDrag || screenDrag.env !== env || screenDrag.name !== target.name || screenDrag.pointerId !== event.pointerId) return;
+    screenDragRelease(screenSpot(event));
   }
 
   function screenWheel(event, env, target) {
@@ -1310,6 +1451,7 @@
   // which the picture comes piece by piece and the keys and the pointer go
   // as they happen. The canvas is kept across drawings of the page.
   const FAST_WAIT_MS = 250;
+  const FAST_CHECK_GAP_MS = 2000;
   const fast = {
     id: null,
     env: null,
@@ -1318,6 +1460,7 @@
     ctx: null,
     serial: null,
     failed: null, // { env, name } when the last opening did not work
+    nextCheck: 0, // when to ask target.status again before trying to open
     held: new Set(), // the keys that are down in the target
     queue: [],
     sending: false,
@@ -1328,6 +1471,36 @@
   }
 
   async function fastOpen(env, target) {
+    const cached = screenBackend(env, target.name);
+    let status = null;
+    try {
+      status = await invoke("read_method", {
+        method: "target.status",
+        params: { env, name: target.name },
+      });
+    } catch {
+      status = null;
+    }
+    const live =
+      status && status.ok === true && status.data && typeof status.data.backend === "string"
+        ? status.data.backend
+        : null;
+    if (!logic.liveFastOpen(cached, live)) {
+      // Not an emulated target (or the answer could not be had): do not
+      // call target.display and do not report a failure.
+      fast.failed = null;
+      fast.nextCheck = Date.now() + FAST_CHECK_GAP_MS;
+      if (typeof live === "string" && live !== cached) {
+        ui.backend = { env, name: target.name, backend: live, at: Date.now() };
+        render(true);
+      }
+      return;
+    }
+    if (live !== cached) {
+      ui.backend = { env, name: target.name, backend: live, at: Date.now() };
+    }
+    fast.nextCheck = 0;
+    if (screenDrag && screenDrag.env === env && screenDrag.name === target.name) screenDragRelease();
     let answer = null;
     try {
       answer = await invoke("display_open", { env, name: target.name });
@@ -1411,7 +1584,7 @@
         // The picture could not be kept; the slow way reads its own.
       }
     }
-    Object.assign(fast, { id: null, env: null, name: null, canvas: null, ctx: null, serial: null });
+    Object.assign(fast, { id: null, env: null, name: null, canvas: null, ctx: null, serial: null, nextCheck: 0 });
     fast.held.clear();
     fast.queue.length = 0;
     render(true);
@@ -1536,17 +1709,46 @@
 
   async function readLive() {
     if (ui.view !== "stations" || !snapshot || !ui.selected) return;
-    const view = list(snapshot.stations).find((item) => item.list.name === ui.selected);
+    const env = ui.selected;
+    const view = list(snapshot.stations).find((item) => item.list.name === env);
     if (!view) return;
     try {
-      const answer = await invoke("read_method", { method: "target.list", params: { env: ui.selected } });
+      const answer = await invoke("read_method", { method: "target.list", params: { env } });
       const before = JSON.stringify(ui.targets);
-      ui.targets = { env: ui.selected, list: answer.ok ? list(answer.data.targets) : null };
+      ui.targets = { env, list: answer.ok ? list(answer.data.targets) : null };
       if (JSON.stringify(ui.targets) !== before) render(true);
     } catch {
       // Keep what was read last.
     }
-    const job = list(snapshot.jobs).find((item) => item.env === ui.selected && ACTIVE_JOB.has(item.state));
+    if (ui.selected === env && ui.targets && ui.targets.env === env) {
+      const shown = ui.screen && ui.screen.env === env && ui.screen.src ? ui.screen.name : null;
+      const target = logic.liveTarget(ui.targets.list, shown);
+      const shownBackend = (known) =>
+        known ? JSON.stringify({ env: known.env, name: known.name, backend: known.backend }) : "null";
+      const before = shownBackend(ui.backend);
+      if (!target || target.state !== "running" || !target.display) {
+        if (ui.backend && ui.backend.env === env) ui.backend = null;
+      } else {
+        const known = ui.backend;
+        const fresh =
+          known && known.env === env && known.name === target.name && Date.now() - known.at < 10000;
+        if (!fresh) {
+          try {
+            const status = await invoke("read_method", {
+              method: "target.status",
+              params: { env, name: target.name },
+            });
+            if (status && status.ok === true && status.data && typeof status.data.backend === "string") {
+              ui.backend = { env, name: target.name, backend: status.data.backend, at: Date.now() };
+            }
+          } catch {
+            // The next poll tries again; do not open the fast path meanwhile.
+          }
+        }
+      }
+      if (ui.selected === env && shownBackend(ui.backend) !== before) render(true);
+    }
+    const job = list(snapshot.jobs).find((item) => item.env === env && ACTIVE_JOB.has(item.state));
     if (!job) {
       ui.live = null;
       return;
@@ -3388,6 +3590,7 @@
 
   function go(view) {
     if (!VIEWS.includes(view)) return;
+    if (view !== "stations" && screenDrag) screenDragRelease();
     // The chain is checked again on each visit to Records; the evidence
     // list is read again on each visit to Evidence.
     if (view === "log" && ui.view !== "log") ui.chain = null;
@@ -3401,6 +3604,7 @@
   }
 
   function openStation(name) {
+    if (ui.selected && ui.selected !== name && screenDrag) screenDragRelease();
     ui.selected = name;
     go("stations");
   }

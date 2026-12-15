@@ -578,6 +578,9 @@
       if (command === "read_method" && args.method === "target.list") {
         return { ok: true, data: { targets: [{ name: "main", state: "running", memory_mb: 1024, networks: [], made_by: "agent", display: true, pointer: true }] }, error: null };
       }
+      if (command === "read_method" && args.method === "target.status") {
+        return { ok: true, data: { backend: "emulated" }, error: null };
+      }
       if (command === "read_method" && args.method === "job.logs") {
         const lines = Array.from({ length: 30 }, (_, n) => `[${String(n).padStart(2, "0")}] compiling unit ${n} of 30`);
         return { ok: true, data: { job: args.job, stdout: lines.join("\n") + "\n", stderr: "" }, error: null };

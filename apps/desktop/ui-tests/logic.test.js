@@ -980,3 +980,140 @@ test("the fast path: what the host's answer holds, which keys go, how the pointe
   logic.fastQueue(queue, move(4, 0));
   assert.deepEqual(queue, [move(2, 0), move(3, 1), { kind: "key", code: "KeyA", down: true }, move(4, 1), move(4, 0)]);
 });
+
+test("only an emulated target has a fast path to its screen", () => {
+  const logic = require("../ui/logic.js");
+  assert.equal(logic.liveFastPath("emulated"), true);
+  assert.equal(logic.liveFastPath("peer"), false);
+  assert.equal(logic.liveFastPath(null), false);
+  assert.equal(logic.liveFastPath(undefined), false);
+});
+
+test("the fast path opens only when the live answer is emulated", () => {
+  const logic = require("../ui/logic.js");
+  // The cached backend only feeds the hint line.
+  assert.equal(logic.liveFastOpen("emulated", "emulated"), true);
+  assert.equal(logic.liveFastOpen("emulated", "peer"), false);
+  assert.equal(logic.liveFastOpen("peer", "emulated"), true);
+  assert.equal(logic.liveFastOpen(null, "emulated"), true);
+  assert.equal(logic.liveFastOpen("emulated", null), false);
+});
+
+test("a fast path failure belongs to one workspace and target", () => {
+  const logic = require("../ui/logic.js");
+  const failed = { env: "dev", name: "main" };
+  assert.deepEqual(logic.liveFastFailure(failed, "dev", "main"), failed);
+  assert.equal(logic.liveFastFailure(failed, "dev", "other"), null);
+  assert.equal(logic.liveFastFailure(failed, "test", "main"), null);
+  assert.equal(logic.liveFastFailure(failed, null, "main"), null);
+  assert.equal(logic.liveFastFailure(null, "dev", "main"), null);
+});
+
+test("the slow path's pointer: a press and release that stays near is a click", () => {
+  const logic = require("../ui/logic.js");
+  let state = logic.liveDragStart({ x: 10, y: 20 }, 0);
+  let step = logic.liveDragMove(state, { x: 12, y: 21 }, 0);
+  assert.deepEqual(step.sends, []);
+  state = step.state;
+  const end = logic.liveDragEnd(state, { x: 12, y: 21 });
+  assert.deepEqual(end.sends, [["click:12,21"]]);
+  assert.equal(end.state, null);
+
+  const right = logic.liveDragEnd(logic.liveDragStart({ x: 5, y: 6 }, 2), { x: 5, y: 6 });
+  assert.deepEqual(right.sends, [["click:5,6,right"]]);
+  const middle = logic.liveDragEnd(logic.liveDragStart({ x: 5, y: 6 }, 1), { x: 5, y: 6 });
+  assert.deepEqual(middle.sends, [["click:5,6,middle"]]);
+  // A press that never moves is still a click at the press point.
+  const still = logic.liveDragEnd(logic.liveDragStart({ x: 3, y: 4 }, 0), null);
+  assert.deepEqual(still.sends, [["click:3,4"]]);
+});
+
+test("the slow path's pointer: a drag sends move+press, moves, then move+release", () => {
+  const logic = require("../ui/logic.js");
+  let state = logic.liveDragStart({ x: 10, y: 10 }, 0);
+  let step = logic.liveDragMove(state, { x: 20, y: 10 }, 100);
+  assert.deepEqual(step.sends, [["move:10,10", "press:left"]]);
+  assert.equal(step.waitMs, 50);
+  state = step.state;
+
+  step = logic.liveDragFlush(state, 150);
+  assert.deepEqual(step.sends, [["move:20,10"]]);
+  state = step.state;
+
+  step = logic.liveDragMove(state, { x: 30, y: 15 }, 180);
+  assert.deepEqual(step.sends, []);
+  assert.equal(step.waitMs, 20);
+  state = step.state;
+
+  const end = logic.liveDragEnd(state, { x: 40, y: 20 });
+  assert.deepEqual(end.sends, [["move:40,20", "release:left"]]);
+  assert.equal(end.state, null);
+});
+
+test("the slow path's pointer: moves wait 50 ms and only the latest one goes", () => {
+  const logic = require("../ui/logic.js");
+  let state = logic.liveDragStart({ x: 0, y: 0 }, 0);
+  let step = logic.liveDragMove(state, { x: 10, y: 0 }, 0);
+  assert.deepEqual(step.sends, [["move:0,0", "press:left"]]);
+  state = step.state;
+
+  for (const [at, x] of [
+    [10, 20],
+    [20, 30],
+    [40, 40],
+  ]) {
+    step = logic.liveDragMove(state, { x, y: 0 }, at);
+    assert.deepEqual(step.sends, []);
+    state = step.state;
+  }
+  step = logic.liveDragFlush(state, 49);
+  assert.deepEqual(step.sends, []);
+  assert.equal(step.waitMs, 1);
+  step = logic.liveDragFlush(step.state, 50);
+  assert.deepEqual(step.sends, [["move:40,0"]]);
+  state = step.state;
+
+  step = logic.liveDragMove(state, { x: 50, y: 0 }, 60);
+  assert.deepEqual(step.sends, []);
+  assert.equal(step.waitMs, 40);
+  state = step.state;
+  step = logic.liveDragMove(state, { x: 60, y: 0 }, 100);
+  assert.deepEqual(step.sends, [["move:60,0"]]);
+
+  // Pointer action batches keep their order in calls.
+  assert.deepEqual(
+    logic.liveBatches([{ pointers: ["move:1,1", "press:left"] }, { pointer: "scroll:1" }]),
+    [{ pointer: ["move:1,1", "press:left"] }, { pointer: ["scroll:1"] }],
+  );
+});
+
+test("the slow path's pointer: a drag leaving the picture ends at the screen edge", () => {
+  const logic = require("../ui/logic.js");
+  const start = logic.livePoint(10, 10, 400, 300, 800, 600);
+  const outside = logic.livePoint(999, 999, 400, 300, 800, 600);
+  assert.deepEqual(outside, { x: 799, y: 599 });
+  let state = logic.liveDragStart(start, 0);
+  let step = logic.liveDragMove(state, outside, 0);
+  assert.deepEqual(step.sends, [["move:20,20", "press:left"]]);
+  state = step.state;
+
+  const leftEdge = logic.livePoint(-50, 999, 400, 300, 800, 600);
+  assert.deepEqual(leftEdge, { x: 0, y: 599 });
+  const end = logic.liveDragEnd(state, leftEdge);
+  assert.deepEqual(end.sends, [["move:0,599", "release:left"]]);
+});
+
+test("the slow path's pointer: cancelling a drag releases a press that went out", () => {
+  const logic = require("../ui/logic.js");
+  let state = logic.liveDragStart({ x: 10, y: 10 }, 0);
+  let step = logic.liveDragMove(state, { x: 20, y: 10 }, 0);
+  state = step.state;
+  assert.deepEqual(logic.liveDragAbort(state).sends, [["move:20,10", "release:left"]]);
+  assert.deepEqual(logic.liveDragAbort(state, { x: 30, y: 40 }).sends, [["move:30,40", "release:left"]]);
+
+  // Before the four-pixel threshold no press was sent, so there is nothing
+  // to release.
+  const idle = logic.liveDragMove(logic.liveDragStart({ x: 1, y: 1 }, 2), { x: 2, y: 1 }, 0).state;
+  assert.deepEqual(logic.liveDragAbort(idle).sends, []);
+  assert.deepEqual(logic.liveDragAbort(null).sends, []);
+});

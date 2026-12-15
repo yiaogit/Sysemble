@@ -746,6 +746,8 @@
         else calls.push({ keys: [press.key] });
       } else if (press.pointer !== undefined) {
         calls.push({ pointer: [press.pointer] });
+      } else if (Array.isArray(press.pointers)) {
+        calls.push({ pointer: press.pointers.slice() });
       }
     }
     return calls;
@@ -763,6 +765,151 @@
     if (!deltaY) return 0;
     const lines = Math.max(1, Math.min(5, Math.round(Math.abs(deltaY) / 40)));
     return deltaY > 0 ? lines : -lines;
+  }
+
+  // Whether a target has a fast path to its screen (design 0023). The
+  // backend comes from `target.status`: only an emulated target, which runs
+  // inside the workspace, has the remote display socket a peer target lacks.
+  function liveFastPath(backend) {
+    return backend === "emulated";
+  }
+
+  // Whether to open the fast path now. The cached backend only chooses what
+  // the hint line says; the answer read right before opening decides.
+  function liveFastOpen(_cachedBackend, liveBackend) {
+    return liveBackend === "emulated";
+  }
+
+  // A failed opening belongs to one workspace and one target: the record
+  // stays only while the page is showing that same target.
+  function liveFastFailure(failure, env, name) {
+    if (!failure || !env || !name) return null;
+    return failure.env === env && failure.name === name ? failure : null;
+  }
+
+  // A drag on the slow path: presses and moves become a sequence of pointer
+  // actions. Until the pointer has moved four screen pixels from where it
+  // went down, nothing is sent and the release is still a click. From then
+  // on the press goes out with the move to where the drag began, moves are
+  // sent at most once every 50 ms with only the latest position waiting, and
+  // the release goes out with the last move.
+  const DRAG_MIN_PIXELS = 4;
+  const DRAG_MIN_GAP_MS = 50;
+
+  function liveDragButton(button) {
+    if (button === 0) return "left";
+    if (button === 1) return "middle";
+    if (button === 2) return "right";
+    return null;
+  }
+
+  function liveClickAction(spot, button) {
+    return `click:${spot.x},${spot.y}${button === "left" ? "" : `,${button}`}`;
+  }
+
+  function liveDragStart(spot, button) {
+    const name = liveDragButton(button);
+    if (!spot || !name) return null;
+    return {
+      button: name,
+      start: { x: spot.x, y: spot.y },
+      last: { x: spot.x, y: spot.y },
+      dragging: false,
+      sentAt: null,
+      pending: null,
+    };
+  }
+
+  function liveDragMove(state, spot, nowMs) {
+    if (!state || !spot) return { state, sends: [], waitMs: null };
+    const moved = { ...state, last: { x: spot.x, y: spot.y } };
+    if (!moved.dragging) {
+      const distance = Math.hypot(spot.x - moved.start.x, spot.y - moved.start.y);
+      if (distance < DRAG_MIN_PIXELS) {
+        return { state: moved, sends: [], waitMs: null };
+      }
+      const started = {
+        ...moved,
+        dragging: true,
+        sentAt: nowMs,
+        pending: { x: spot.x, y: spot.y },
+      };
+      return {
+        state: started,
+        sends: [[`move:${moved.start.x},${moved.start.y}`, `press:${moved.button}`]],
+        waitMs: DRAG_MIN_GAP_MS,
+      };
+    }
+    const since = nowMs - moved.sentAt;
+    if (since >= DRAG_MIN_GAP_MS) {
+      return {
+        state: { ...moved, sentAt: nowMs, pending: null },
+        sends: [[`move:${spot.x},${spot.y}`]],
+        waitMs: null,
+      };
+    }
+    return {
+      state: { ...moved, pending: { x: spot.x, y: spot.y } },
+      sends: [],
+      waitMs: DRAG_MIN_GAP_MS - since,
+    };
+  }
+
+  function liveDragFlush(state, nowMs) {
+    if (!state || !state.dragging || !state.pending) {
+      return { state, sends: [], waitMs: null };
+    }
+    const since = nowMs - state.sentAt;
+    if (since < DRAG_MIN_GAP_MS) {
+      return { state, sends: [], waitMs: DRAG_MIN_GAP_MS - since };
+    }
+    const spot = state.pending;
+    return {
+      state: { ...state, sentAt: nowMs, pending: null },
+      sends: [[`move:${spot.x},${spot.y}`]],
+      waitMs: null,
+    };
+  }
+
+  function liveDragEnd(state, spot) {
+    if (!state) return { state: null, sends: [], waitMs: null };
+    const at = spot ? { x: spot.x, y: spot.y } : state.last;
+    if (!state.dragging) {
+      const distance = Math.hypot(at.x - state.start.x, at.y - state.start.y);
+      if (distance < DRAG_MIN_PIXELS) {
+        return {
+          state: null,
+          sends: [[liveClickAction(at, state.button)]],
+          waitMs: null,
+        };
+      }
+      return {
+        state: null,
+        sends: [
+          [`move:${state.start.x},${state.start.y}`, `press:${state.button}`],
+          [`move:${at.x},${at.y}`, `release:${state.button}`],
+        ],
+        waitMs: null,
+      };
+    }
+    return {
+      state: null,
+      sends: [[`move:${at.x},${at.y}`, `release:${state.button}`]],
+      waitMs: null,
+    };
+  }
+
+  // End a drag that will not finish normally (the fast path opened, the
+  // page or station changed, the pointer was cancelled): a press that was
+  // sent gets its release, one that was not sent sends nothing.
+  function liveDragAbort(state, spot) {
+    if (!state || !state.dragging) return { state: null, sends: [], waitMs: null };
+    const at = spot ? { x: spot.x, y: spot.y } : state.last;
+    return {
+      state: null,
+      sends: [[`move:${at.x},${at.y}`, `release:${state.button}`]],
+      waitMs: null,
+    };
   }
 
   // The fast path to a target's screen (design 0023 §4).
@@ -840,6 +987,14 @@
     liveBatches,
     livePoint,
     liveScroll,
+    liveFastPath,
+    liveFastOpen,
+    liveFastFailure,
+    liveDragStart,
+    liveDragMove,
+    liveDragFlush,
+    liveDragEnd,
+    liveDragAbort,
     displayPacket,
     fastKeys,
     fastButtons,
