@@ -1,6 +1,6 @@
-# The MP segment of runtime_real.sh: peer targets, first package, P1a
-# (design 0025, docs/plan/MP-contract.md acceptance 8-13), checks
-# R500-R508.  Sourced after the MH segment.
+# The MP segment of runtime_real.sh: peer targets, first package (design
+# 0025, docs/plan/MP-contract.md): P1a acceptance 8-13, checks R500-R508;
+# P1b acceptance 14, checks R509-R513.  Sourced after the MH segment.
 #
 # A peer target runs on the host beside the workspace.  Its image is a
 # distribution's arm64 cloud image: fetched and converted inside the
@@ -8,8 +8,10 @@
 # cache so a later run takes it from there.  A second copy gets, inside the
 # workspace, a root login on the serial console and a small program that
 # prints what the pointer device reports: P1a has no way into a peer target
-# but its screen and its serial port.  A failure says what was actually
-# read; no expectation is relaxed to what the runtime does.
+# but its screen and its serial port.  A third copy gets a key for root, a
+# password account, host keys and DHCP on its network card, for P1b's way
+# in over SSH.  A failure says what was actually read; no expectation is
+# relaxed to what the runtime does.
 
 MP_ENV=""
 MP_DIR=""
@@ -21,6 +23,9 @@ MP_CACHE=""
 MP_RAW_SHA=""
 MP_EV_READY=0
 MP_EV_WHY=""
+MP_SSH_READY=0
+MP_SSH_WHY=""
+MP_PASSWORD=""
 MP_LOGIN_S=""
 # Acceptance 9 (revision 1) has two halves, kept apart: R508 is the
 # evidence that every character arrives, R502 that the screen can be read.
@@ -77,6 +82,7 @@ mp_end() {
     run_cli_timeout 60 target list "$MP_ENV" --json
     local name
     for name in $(jqr '.data.targets[]?.name' "$OUT" 2>/dev/null); do
+      cp "$(mp_peer_dir "$name")/serial.log" "$MP_DIR/out/$name-serial.log" 2>/dev/null || true
       run_cli_timeout 90 target down "$MP_ENV" --name "$name" --json >/dev/null 2>&1 || true
     done
     run_cli_timeout 120 env rm "$MP_ENV" --json >/dev/null 2>&1 || true
@@ -194,6 +200,59 @@ EOF
   return 0
 }
 
+# A third copy for the way in over SSH (P1b): a key for root (made in the
+# workspace, kept in the repository as mp/id), a password account `mp`, host
+# keys, and DHCP on the card the runtime gives it.
+mp_prepare_ssh() {
+  cp -c "$MP_REPO/mp/debian.raw" "$MP_REPO/mp/debian-ssh.raw" 2>/dev/null \
+    || cp "$MP_REPO/mp/debian.raw" "$MP_REPO/mp/debian-ssh.raw" || { MP_SSH_WHY="cannot copy the image"; return 1; }
+  MP_PASSWORD="mp-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+  printf 'mp:%s\n' "$MP_PASSWORD" >"$MP_REPO/mp/chpasswd.txt"
+  cat >"$MP_REPO/mp/inject-ssh.sh" <<'INJECT'
+#!/bin/sh
+# Inside the workspace, as root: the ways in over SSH.
+set -eu
+dev=$(losetup -fP --show /work/mp/debian-ssh.raw)
+trap 'umount /mnt/mp-ssh 2>/dev/null || true; losetup -d "$dev" 2>/dev/null || true' EXIT
+udevadm settle 2>/dev/null || sleep 1
+root=""
+for part in "$dev"p*; do
+  if [ "$(blkid -o value -s TYPE "$part" 2>/dev/null)" = ext4 ]; then root=$part; break; fi
+done
+[ -n "$root" ] || { echo "no ext4 partition"; exit 4; }
+mkdir -p /mnt/mp-ssh
+mount "$root" /mnt/mp-ssh
+r=/mnt/mp-ssh
+[ -x "$r/usr/sbin/sshd" ] || { echo "no sshd in the image"; exit 5; }
+rm -f /work/mp/id /work/mp/id.pub
+ssh-keygen -q -t ed25519 -N '' -C mp -f /work/mp/id
+install -d -m 0700 "$r/root/.ssh"
+install -m 0600 /work/mp/id.pub "$r/root/.ssh/authorized_keys"
+for type in ed25519 ecdsa rsa; do
+  [ -f "$r/etc/ssh/ssh_host_${type}_key" ] || ssh-keygen -q -t "$type" -N '' -f "$r/etc/ssh/ssh_host_${type}_key"
+done
+mkdir -p "$r/etc/ssh/sshd_config.d"
+printf 'PermitRootLogin prohibit-password\nPasswordAuthentication yes\n' > "$r/etc/ssh/sshd_config.d/01-mp.conf"
+chroot "$r" /usr/sbin/useradd -m -s /bin/sh mp
+chroot "$r" /usr/sbin/chpasswd < /work/mp/chpasswd.txt
+mkdir -p "$r/etc/systemd/network" "$r/etc/systemd/system/multi-user.target.wants"
+printf '[Match]\nMACAddress=02:33:00:00:00:02\n\n[Network]\nDHCP=ipv4\n' > "$r/etc/systemd/network/05-mp.network"
+ln -sf /lib/systemd/system/systemd-networkd.service "$r/etc/systemd/system/multi-user.target.wants/systemd-networkd.service"
+ln -sf /lib/systemd/system/ssh.service "$r/etc/systemd/system/multi-user.target.wants/ssh.service"
+sync
+echo injected
+INJECT
+  run_cli_timeout 180 env exec "$MP_ENV" --json -- sudo -n sh /work/mp/inject-ssh.sh
+  rm -f "$MP_REPO/mp/chpasswd.txt"
+  if [ "$RC" -ne 0 ] || ! jqr '.data.stdout // empty' "$OUT" | grep -q injected; then
+    MP_SSH_WHY="preparing the copy in the workspace rc=$RC: $(mp_show "$OUT" 400)"
+    rm -f "$MP_REPO/mp/debian-ssh.raw"
+    return 1
+  fi
+  rm -f "$MP_REPO/mp/inject-ssh.sh"
+  return 0
+}
+
 mp_definitions() {
   cat >"$MP_REPO/mp/peer.yaml" <<'EOF'
 apiVersion: sysemble.dev/target/v1
@@ -219,17 +278,26 @@ steps:
   - wait: {stage: login}
   - assert: {exec: "true"}
 EOF
+  # P1b: in over SSH with the key, with the password; and with no card.
+  sed 's#mp/debian.raw#mp/debian-ssh.raw#' "$MP_REPO/mp/peer.yaml" >"$MP_REPO/mp/peer-ssh.yaml"
+  printf 'access:\n  ssh:\n    user: root\n    key: mp/id\n' >>"$MP_REPO/mp/peer-ssh.yaml"
+  sed 's#mp/debian.raw#mp/debian-ssh.raw#' "$MP_REPO/mp/peer.yaml" >"$MP_REPO/mp/peer-pw.yaml"
+  printf 'access:\n  ssh:\n    user: mp\n    password: "%s"\n' "$MP_PASSWORD" >>"$MP_REPO/mp/peer-pw.yaml"
+  sed "s#password: \"$MP_PASSWORD\"#password: \"not-$MP_PASSWORD\"#" "$MP_REPO/mp/peer-pw.yaml" >"$MP_REPO/mp/peer-pw-wrong.yaml"
+  { cat "$MP_REPO/mp/peer-ssh.yaml"; printf 'network: none\n'; } >"$MP_REPO/mp/peer-none.yaml"
 }
 
 r500() {
   ID=R500
   if ! mp_begin; then fail "a workspace for the MP segment did not start: $(mp_show "$HOST_LOG" 300)"; return 0; fi
   if ! mp_material; then fail "the arm64 image: ${MP_WHY:-unknown}"; return 0; fi
-  mp_definitions
   if mp_prepare_ev; then MP_EV_READY=1; fi
+  if mp_prepare_ssh; then MP_SSH_READY=1; fi
+  mp_definitions
   MP_READY=1
   local ev="ready"; [ "$MP_EV_READY" -eq 1 ] || ev="not ready ($MP_EV_WHY)"
-  pass "image $MP_IMAGE_NAME ($MP_HOW, raw sha256 ${MP_RAW_SHA:0:12}); $MP_ENV ready; reader copy $ev"
+  local ssh="ready"; [ "$MP_SSH_READY" -eq 1 ] || ssh="not ready ($MP_SSH_WHY)"
+  pass "image $MP_IMAGE_NAME ($MP_HOW, raw sha256 ${MP_RAW_SHA:0:12}); $MP_ENV ready; reader copy $ev; SSH copy $ssh"
 }
 
 # Acceptance 8: up, the login prompt on the screen, and what status says.
@@ -246,13 +314,15 @@ r501() {
   run_cli_timeout 60 target status "$MP_ENV" --name pa --json
   [ "$(mp_value '.data.backend')" = peer ] || mp_add "status backend=$(mp_value '.data.backend')"
   [ "$(mp_value '.data.peer.helper_running')" = true ] || mp_add "helper_running=$(mp_value '.data.peer.helper_running')"
-  [ "$(jq -cS '.data.peer.network' "$OUT" 2>/dev/null)" = "$(printf '%s' '{"mode":"none","address":null,"dropped_outbound":0,"dropped_to_gateway":0}' | jq -cS .)" ] \
-    || mp_add "network=$(jq -cS '.data.peer.network' "$OUT" 2>/dev/null)"
+  # P1b: a card unless `network: none`; the address is the guest's to ask
+  # for, so it is either not there yet or the one address.
+  [ "$(mp_value '.data.peer.network.mode')" = ssh ] || mp_add "network=$(jq -cS '.data.peer.network' "$OUT" 2>/dev/null)"
+  case "$(mp_value '.data.peer.network.address')" in null|192.168.127.2) ;; *) mp_add "address=$(mp_value '.data.peer.network.address')" ;; esac
   [ "$(mp_value '.data.display_mode')" = graphics ] || mp_add "display_mode=$(mp_value '.data.display_mode')"
   [ -f "$(mp_peer_dir pa)/disk.img" ] || mp_add "no clone at $(mp_peer_dir pa)/disk.img"
   local mode; mode=$(stat -f %Lp "$(mp_peer_dir pa)" 2>/dev/null)
   [ "$mode" = 700 ] || mp_add "the peer directory has mode $mode, expected 700"
-  mp_done "login prompt on the screen ${MP_LOGIN_S}s after up; status backend=peer, helper running, no network, graphics"
+  mp_done "login prompt on the screen ${MP_LOGIN_S}s after up; status backend=peer, helper running, network ssh, graphics"
 }
 
 # Acceptance 9: a line typed at the login prompt is read back from the
@@ -388,6 +458,7 @@ r506() {
     run_cli_timeout 150 target wait "$MP_ENV" --name pa --text "login:" --timeout 120 --json
     [ "$RC" -eq 0 ] || mp_add "no login prompt after starting again"
   fi
+  cp "$(mp_peer_dir "$name")/serial.log" "$MP_DIR/out/$name-serial.log" 2>/dev/null || true
   run_cli_timeout 90 target down "$MP_ENV" --name "$name" --json
   [ "$RC" -eq 0 ] || mp_add "down rc=$RC $(mp_code)"
   [ ! -e "$(mp_peer_dir "$name")" ] || mp_add "the peer directory is still there after down"
@@ -410,12 +481,196 @@ r507() {
   jqr '.error.message // empty' "$OUT" | grep -q 'backend: peer' || mp_add "check run message: $(jqr '.error.message' "$OUT")"
   run_cli_timeout 60 target exec "$MP_ENV" --name pa --json -- true
   [ "$(mp_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mp_add "target exec code=$(mp_code)"
-  [ "$(jq -c '.error.details' "$OUT" 2>/dev/null)" = '{"available":"later","backend":"peer","method":"target.exec","package":"P1b"}' ] \
-    || mp_add "target exec details=$(jq -c '.error.details' "$OUT" 2>/dev/null)"
+  # P1b: pa has no `access.ssh`, so no way in.
+  [ "$(jq -cS '.error.details' "$OUT" 2>/dev/null)" = '{"available":"never","backend":"peer","method":"target.exec","package":null}' ] \
+    || mp_add "target exec details=$(jq -cS '.error.details' "$OUT" 2>/dev/null)"
   run_cli_timeout 60 job list --json
   [ "$(jq '.data.jobs | length' "$OUT" 2>/dev/null)" = "$jobs_before" ] || mp_add "a job was made: $(mp_show "$OUT" 300)"
   [ "$(find "$SYSEMBLE_HOME/evidence" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')" = "$evidence_before" ] || mp_add "evidence was made"
   mp_done "verify, check run and target exec refused at the parameter stage; no job, no evidence"
+}
+
+# P1b (acceptance 14): until the guest has its address from the runtime's
+# DHCP, as status says it.
+mp_wait_address() { # name seconds
+  local deadline=$(( $(date +%s) + $2 ))
+  while :; do
+    run_cli_timeout 30 target status "$MP_ENV" --name "$1" --json
+    [ "$(mp_value '.data.peer.network.address')" = 192.168.127.2 ] && return 0
+    [ "$(date +%s)" -ge "$deadline" ] && return 1
+    sleep 2
+  done
+}
+
+mp_need_ssh() {
+  mp_need || return 1
+  [ "$MP_SSH_READY" -eq 1 ] && return 0
+  skip "the SSH copy of R500 is not ready: $MP_SSH_WHY"
+  return 1
+}
+
+mp_sockets() { find "$SYSEMBLE_HOME/run" -maxdepth 1 -name 'peer-*.sock' 2>/dev/null; }
+
+# A peer target removed, its serial log kept first in out/ for whoever reads
+# a failure.
+mp_drop() {
+  cp "$(mp_peer_dir "$1")/serial.log" "$MP_DIR/out/$1-serial.log" 2>/dev/null || true
+  run_cli_timeout 90 target down "$MP_ENV" --name "$1" --json >/dev/null 2>&1 || true
+}
+
+# The end of a peer target's serial log, for a failure line.
+mp_serial_tail() {
+  printf '[serial of %s: %s]' "$1" "$(tail -n 8 "$(mp_peer_dir "$1")/serial.log" 2>/dev/null | tr -d '\r' | tr '\n' '|' | head -c 400)"
+}
+
+# Acceptance 14: with a key, the address from DHCP, a command.
+r509() {
+  mp_need_ssh || return 0
+  MP_PROBLEMS=""
+  # Room for two: pa goes (pe went in R506).
+  mp_drop pa
+  local started; started=$(now_ms)
+  run_cli_timeout 150 target up "$MP_ENV" --name ps --file mp/peer-ssh.yaml --json
+  [ "$RC" -eq 0 ] || { fail "target up ps rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  mp_wait_address ps 120 || { fail "no address from DHCP in 120 s: $(jq -cS '.data.peer' "$OUT" 2>/dev/null) $(mp_serial_tail ps)"; return 0; }
+  local address_s; address_s=$(python3 -c "print(round(($(now_ms) - $started) / 1000, 1))")
+  # One socket file in run/, for this running peer target, the user's alone.
+  local sockets; sockets=$(mp_sockets)
+  [ "$(printf '%s\n' "$sockets" | grep -c .)" = 1 ] || mp_add "socket files in run/: $(printf '%s' "$sockets" | tr '\n' ' ')"
+  [ "$(stat -f %Lp "$sockets" 2>/dev/null)" = 600 ] || mp_add "the socket file has mode $(stat -f %Lp "$sockets" 2>/dev/null)"
+  local deadline=$(( $(date +%s) + 90 )) got=""
+  while :; do
+    run_cli_timeout 90 target exec "$MP_ENV" --name ps --json -- uname -sm
+    [ "$RC" -eq 0 ] && [ "$(mp_value '.data.exit_code')" = 0 ] && break
+    [ "$(date +%s)" -ge "$deadline" ] && break
+    sleep 3
+  done
+  [ "$RC" -eq 0 ] || { fail "target exec rc=$RC $(mp_code): $(mp_show "$OUT" 400) $(mp_serial_tail ps)"; return 0; }
+  got=$(mp_value '.data.stdout' | tr -d '\n')
+  [ "$got" = "Linux aarch64" ] || mp_add "stdout=[$got]"
+  # The socket file forwarded into the workspace, in a directory that is the
+  # workspace user's alone.
+  run_cli_timeout 60 env exec "$MP_ENV" --json -- sh -c 'stat -c %a /tmp/sysemble; ls /tmp/sysemble | grep -c "^peer-.*\.sock$"'
+  local seen; seen=$(jqr '.data.stdout // empty' "$OUT" | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')
+  [ "$seen" = "700 1" ] || mp_add "the workspace's side: [$seen] (expected the directory 700 and one socket file)"
+  mp_done "address 192.168.127.2 ${address_s}s after up; target exec: [$got]"
+}
+
+# Acceptance 14: 32 MiB each way, the digests the same on both sides.
+r510() {
+  mp_need_ssh || return 0
+  MP_PROBLEMS=""
+  head -c 33554432 /dev/urandom >"$MP_REPO/mp/big.bin"
+  local want; want=$(shasum -a 256 "$MP_REPO/mp/big.bin" | awk '{print $1}')
+  local started; started=$(now_ms)
+  run_cli_timeout 300 target copy "$MP_ENV" --name ps --src mp/big.bin --to /root/big.bin --timeout 240 --json
+  [ "$RC" -eq 0 ] || { fail "copy in rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  local in_s; in_s=$(python3 -c "print(round(($(now_ms) - $started) / 1000, 1))")
+  [ "$(mp_value '.data.bytes')" = 33554432 ] || mp_add "copy in bytes=$(mp_value '.data.bytes')"
+  [ "$(mp_value '.data.sha256')" = "$want" ] || mp_add "copy in sha256=$(mp_value '.data.sha256')"
+  run_cli_timeout 90 target exec "$MP_ENV" --name ps --json -- sha256sum /root/big.bin
+  [ "$(mp_value '.data.stdout' | awk '{print $1}')" = "$want" ] || mp_add "in the target: $(mp_value '.data.stdout')"
+  rm -f "$MP_REPO/mp/back.bin"
+  started=$(now_ms)
+  run_cli_timeout 300 target copy "$MP_ENV" --name ps --from /root/big.bin --dst mp/back.bin --timeout 240 --json
+  [ "$RC" -eq 0 ] || { fail "copy out rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  local out_s; out_s=$(python3 -c "print(round(($(now_ms) - $started) / 1000, 1))")
+  [ "$(mp_value '.data.sha256')" = "$want" ] || mp_add "copy out sha256=$(mp_value '.data.sha256')"
+  [ "$(shasum -a 256 "$MP_REPO/mp/back.bin" 2>/dev/null | awk '{print $1}')" = "$want" ] || mp_add "the file in the workspace differs"
+  rm -f "$MP_REPO/mp/big.bin" "$MP_REPO/mp/back.bin"
+  mp_done "32 MiB in ${in_s}s and out ${out_s}s, sha256 ${want:0:12} on both sides"
+}
+
+# Acceptance 14: from the guest nothing gets out, and status counts it.
+r511() {
+  mp_need_ssh || return 0
+  MP_PROBLEMS=""
+  run_cli_timeout 30 target status "$MP_ENV" --name ps --json
+  local out0 gw0; out0=$(mp_value '.data.peer.network.dropped_outbound'); gw0=$(mp_value '.data.peer.network.dropped_to_gateway')
+  local tries='for t in 192.168.127.1/80 192.168.127.1/53 1.1.1.1/443 10.0.2.2/22; do timeout 4 bash -c "exec 3<>/dev/tcp/${t}" 2>/dev/null && echo "OPEN $t" || echo "closed $t"; done; getent hosts deb.debian.org >/dev/null && echo "OPEN dns" || echo "closed dns"'
+  run_cli_timeout 120 target exec "$MP_ENV" --name ps --timeout 60 --json -- sh -c "$tries"
+  [ "$RC" -eq 0 ] || { fail "target exec rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  local said; said=$(mp_value '.data.stdout')
+  printf '%s' "$said" | grep -q OPEN && mp_add "got out: $(printf '%s' "$said" | grep OPEN | tr '\n' ' ')"
+  [ "$(printf '%s\n' "$said" | grep -c '^closed')" = 5 ] || mp_add "answers: $(printf '%s' "$said" | tr '\n' '|')"
+  run_cli_timeout 30 target status "$MP_ENV" --name ps --json
+  local out1 gw1; out1=$(mp_value '.data.peer.network.dropped_outbound'); gw1=$(mp_value '.data.peer.network.dropped_to_gateway')
+  [ "$out1" -gt "$out0" ] 2>/dev/null || mp_add "dropped_outbound $out0 -> $out1"
+  [ "$gw1" -gt "$gw0" ] 2>/dev/null || mp_add "dropped_to_gateway $gw0 -> $gw1"
+  mp_done "gateway ports, an address elsewhere and a name all closed; dropped_outbound $out0->$out1, dropped_to_gateway $gw0->$gw1"
+}
+
+# Acceptance 14 (revision 2): in with a password, the same image.
+r512() {
+  mp_need_ssh || return 0
+  MP_PROBLEMS=""
+  run_cli_timeout 150 target up "$MP_ENV" --name pw --file mp/peer-pw.yaml --json
+  [ "$RC" -eq 0 ] || { fail "target up pw rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  # Whatever happens below, pw goes again: R513 needs the room.
+  mp_wait_address pw 120 || { fail "no address from DHCP in 120 s"; mp_drop pw; return 0; }
+  local deadline=$(( $(date +%s) + 90 ))
+  while :; do
+    run_cli_timeout 90 target exec "$MP_ENV" --name pw --json -- id -un
+    [ "$RC" -eq 0 ] && break
+    [ "$(date +%s)" -ge "$deadline" ] && break
+    sleep 3
+  done
+  [ "$RC" -eq 0 ] || { fail "target exec rc=$RC $(mp_code): $(mp_show "$OUT" 400) $(mp_serial_tail pw)"; mp_drop pw; return 0; }
+  [ "$(mp_value '.data.stdout' | tr -d '\n')" = mp ] || mp_add "id -un=[$(mp_value '.data.stdout')]"
+  # A file each way, as the account with the password.
+  head -c 1048576 /dev/urandom >"$MP_REPO/mp/pw.bin"
+  local want; want=$(shasum -a 256 "$MP_REPO/mp/pw.bin" | awk '{print $1}')
+  run_cli_timeout 120 target copy "$MP_ENV" --name pw --src mp/pw.bin --to /home/mp/pw.bin --json
+  [ "$RC" -eq 0 ] && [ "$(mp_value '.data.sha256')" = "$want" ] || mp_add "copy in rc=$RC $(mp_code) sha256=$(mp_value '.data.sha256')"
+  rm -f "$MP_REPO/mp/pw-back.bin"
+  run_cli_timeout 120 target copy "$MP_ENV" --name pw --from /home/mp/pw.bin --dst mp/pw-back.bin --json
+  [ "$RC" -eq 0 ] && [ "$(shasum -a 256 "$MP_REPO/mp/pw-back.bin" 2>/dev/null | awk '{print $1}')" = "$want" ] \
+    || mp_add "copy out rc=$RC $(mp_code)"
+  rm -f "$MP_REPO/mp/pw.bin" "$MP_REPO/mp/pw-back.bin"
+  # The password is in no record or log of the runtime's (the definition it
+  # keeps, `target.yaml`, owner-only, is where it is read from, as for an
+  # emulated target; the disk is the guest's).
+  local found
+  found=$(grep -rlF --exclude=target.yaml --exclude=disk.img --exclude='*.fd' --exclude='*.png' -- "$MP_PASSWORD" \
+    "$SYSEMBLE_HOME/oplog" "$SYSEMBLE_HOME/targets" "$SYSEMBLE_HOME/run" "$HOST_LOG" 2>/dev/null | head -n 3 | tr '\n' ' ')
+  [ -z "$found" ] || mp_add "the password is in: $found"
+  cp "$(mp_peer_dir pw)/serial.log" "$MP_DIR/out/pw-serial.log" 2>/dev/null || true
+  run_cli_timeout 90 target down "$MP_ENV" --name pw --json >/dev/null 2>&1 || mp_add "down pw rc=$RC"
+  # A wrong password does not get in.
+  run_cli_timeout 150 target up "$MP_ENV" --name pw --file mp/peer-pw-wrong.yaml --json
+  if [ "$RC" -eq 0 ] && mp_wait_address pw 120; then
+    sleep 10
+    run_cli_timeout 90 target exec "$MP_ENV" --name pw --json -- id -un
+    [ "$RC" -ne 0 ] || mp_add "a wrong password got in: $(mp_show "$OUT" 200)"
+    local refused; refused=$(mp_code)
+  else
+    mp_add "up with the wrong password rc=$RC"
+  fi
+  cp "$(mp_peer_dir pw)/serial.log" "$MP_DIR/out/pw-wrong-serial.log" 2>/dev/null || true
+  run_cli_timeout 90 target down "$MP_ENV" --name pw --json >/dev/null 2>&1 || true
+  mp_done "as mp with the password: a command, 1 MiB each way; the password in no record; a wrong one refused (${refused:-?})"
+}
+
+# Acceptance 14: `network: none` has no way in, and no socket file.
+r513() {
+  mp_need_ssh || return 0
+  MP_PROBLEMS=""
+  run_cli_timeout 150 target up "$MP_ENV" --name pn --file mp/peer-none.yaml --json
+  [ "$RC" -eq 0 ] || { fail "target up pn rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  run_cli_timeout 30 target status "$MP_ENV" --name pn --json
+  [ "$(jq -cS '.data.peer.network' "$OUT" 2>/dev/null)" = "$(printf '%s' '{"mode":"none","address":null,"dropped_outbound":0,"dropped_to_gateway":0}' | jq -cS .)" ] \
+    || mp_add "network=$(jq -cS '.data.peer.network' "$OUT" 2>/dev/null)"
+  run_cli_timeout 60 target exec "$MP_ENV" --name pn --json -- true
+  [ "$(mp_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mp_add "exec code=$(mp_code)"
+  [ "$(jqr '.error.message // empty' "$OUT")" = "this target has no way in or out" ] || mp_add "message=$(jqr '.error.message' "$OUT")"
+  [ "$(jq -cS '.error.details' "$OUT" 2>/dev/null)" = '{"available":"never","backend":"peer","method":"target.exec","package":null}' ] \
+    || mp_add "details=$(jq -cS '.error.details' "$OUT" 2>/dev/null)"
+  # ps still has its socket file; pn has none.
+  [ "$(mp_sockets | grep -c .)" = 1 ] || mp_add "socket files: $(mp_sockets | tr '\n' ' ')"
+  mp_drop pn
+  mp_drop ps
+  [ -z "$(mp_sockets)" ] || mp_add "a socket file is left after both went down: $(mp_sockets | tr '\n' ' ')"
+  mp_done "network none: no card, exec refused for good, no socket file; none left at the end"
 }
 
 mp_check() {
@@ -436,7 +691,7 @@ mp_wanted() {
 
 mp_segment_run() {
   mp_wanted || return 0
-  printf '\n--- MP segment (peer targets 0025, first package P1a) ---\n'
+  printf '\n--- MP segment (peer targets 0025, first package P1a and P1b) ---\n'
   # The setup runs whenever the segment does, whatever --only names.
   local started; started=$(now_ms)
   r500
@@ -449,5 +704,10 @@ mp_segment_run() {
   mp_check R505 "third peer target refused" r505
   mp_check R506 "stop, start again, remove" r506
   mp_check R507 "verdicts and exec refused" r507
+  mp_check R509 "in over SSH with a key" r509
+  mp_check R510 "32 MiB each way" r510
+  mp_check R511 "nothing gets out" r511
+  mp_check R512 "in over SSH with a password" r512
+  mp_check R513 "network none" r513
   mp_end
 }
