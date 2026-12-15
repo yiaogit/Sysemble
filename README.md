@@ -67,6 +67,8 @@ Inside its workspace the agent boots the disk image it built as a **target**: an
 
 Reading the screen as text took a median of 96 ms in text mode and 280 ms in graphical mode ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
 
+**Peer targets.** A target defined with `backend: peer` is not emulated: the helper runs it as an arm64 virtual machine beside the workspace, booting a raw disk image through EFI (a distribution's arm64 cloud image, for example). Starting and stopping it, following its boot, its screen and serial console, typing and pointing all work with the same commands. With `network: ssh`, the default, it gets one network card on which only SSH from the runtime comes in: `target exec` and `target copy` work with a key or a password, and nothing the target sends out gets anywhere; with `network: none` it has no card. On one Mac a Debian 13 cloud image showed its login prompt about 6 s after `target up`, and 32 MiB went in and out in 0.4 s each way ([contract and implementation notes](docs/plan/MP-contract.md)).
+
 ### Checks, verdicts and evidence
 
 A **check** is a short YAML file of steps: boot, wait for a stage or a line of text, assert on a command's output, the serial log or the screen, cut the power. It always ends in one of three results: pass, fail, or *no conclusion* — the last when the tool could not find out, so that a check never passes by accident.
@@ -147,7 +149,8 @@ To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](exa
 - **A self-test leaves no evidence.** `check run` reports its result in the job only; evidence comes from `verify`, and from the matrices and bisections built on it.
 - **Evidence shows changes; it does not prevent them.** Evidence and the record are chained by digest, so a change is detected, but someone with access to your user account can still delete or rewrite them. Stronger protection is planned.
 - **A checkpoint covers the workspace disk, not the mounted repository.**
-- **Targets are emulated.** A target is an x86_64 or arm64 machine emulated in software inside the workspace (or the closed machine), so it is much slower than the host: the test cloud image took about 30 s to reach its login prompt ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
+- **Targets are emulated, except peer targets.** A target is an x86_64 or arm64 machine emulated in software inside the workspace (or the closed machine), so it is much slower than the host: the test cloud image took about 30 s to reach its login prompt ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
+- **Peer targets are a first package.** arm64 only, booted from a raw disk image with an EFI partition; at most two per workspace, inside the same memory budget. No verdicts on them yet (`check`, `verify`, `bisect` and baselines refuse them), no checkpoints, no faults, and no text buffer: their screen is read by recognition. SSH into one needs the image to take its address by DHCP and the workspace to be running, and its host key is not checked (as for emulated targets). Verified on one Mac with one Debian cloud image.
 - **Stopping a workspace cuts the power of its targets.** They and their networks stay registered and start again with `sysemble target up`, but what they had not written to disk is lost.
 - **The tool does not configure targets.** Named networks have no DHCP and no route out; the system under test sets its own addresses.
 - **Bisection follows the first parent only**, at most 64 verdicts and 10 000 candidates; the cells of a matrix run one after another.
@@ -169,7 +172,7 @@ To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](exa
 Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md); the architectural choices are in [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md).
 
 - **Trust.** Formal signing and notarization; a release gate that signs a declaration for an artifact once its checks and `minimal` pass and you approve; signatures over the record and the evidence; baselines protected by the same signature.
-- **More targets.** The reference build moved into the workspace, arm64 targets that run beside the workspace instead of emulated inside it, Android, virtual hardware profiles, and a Linux host.
+- **More targets.** The reference build moved into the workspace, verdicts, checkpoints and faults on peer targets, Android, virtual hardware profiles, and a Linux host.
 - **Evaluation** on complex scenarios.
 
 ## Repository layout

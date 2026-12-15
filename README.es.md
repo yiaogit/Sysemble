@@ -67,6 +67,8 @@ Dentro de su puesto, el agente arranca la imagen de disco que ha construido en u
 
 Leer la pantalla como texto tardó una mediana de 96 ms en modo texto y de 280 ms en modo gráfico ([aceptación de M2](docs/acceptance/M2-9-acceptance.md)).
 
+**Máquinas de prueba `peer`.** Una máquina de prueba definida con `backend: peer` no es emulada: el proceso auxiliar la ejecuta como una máquina virtual arm64 junto al puesto y arranca una imagen de disco en bruto mediante EFI (por ejemplo, la imagen de nube arm64 de una distribución). Arrancarla y detenerla, seguir su arranque, su pantalla y su consola serie, el teclado y el puntero funcionan con las mismas órdenes. Con `network: ssh`, el valor por defecto, tiene una tarjeta de red por la que solo entra el SSH del entorno de ejecución: `target exec` y `target copy` funcionan con clave o con contraseña, y nada de lo que la máquina envía llega a ninguna parte; con `network: none` no tiene tarjeta. En un Mac, una imagen de nube de Debian 13 mostró el inicio de sesión unos 6 s después de `target up`, y 32 MiB entraron y salieron en 0,4 s en cada sentido ([contrato y notas de implementación](docs/plan/MP-contract.md)).
+
 ### Comprobaciones, veredictos y evidencias
 
 Una **comprobación** es un archivo YAML corto de pasos: arrancar, esperar a una etapa o a una línea de texto, afirmar sobre la salida de un comando, el registro serie o la pantalla, cortar la corriente. Siempre termina en uno de tres resultados: aprobada, suspendida o *sin conclusión*; este último cuando la herramienta no pudo averiguarlo, para que una comprobación nunca apruebe por casualidad.
@@ -147,7 +149,8 @@ Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/
 - **Una autoprueba no deja evidencias.** `check run` da su resultado solo en la tarea; las evidencias salen de `verify` y de las matrices y bisecciones que se apoyan en él.
 - **Las evidencias muestran los cambios; no los impiden.** Las evidencias y el registro se encadenan por su resumen, así que un cambio se detecta, pero alguien con acceso a tu cuenta de usuario puede borrarlos o reescribirlos. Una protección más fuerte está planificada.
 - **Un punto de control cubre el disco del puesto, no el repositorio montado.**
-- **Las máquinas de prueba son emuladas.** Una máquina de prueba es una máquina x86_64 o arm64 emulada por software dentro del puesto (o de la máquina cerrada), así que es mucho más lenta que el anfitrión: la imagen de nube de las pruebas tardó unos 30 s en llegar al inicio de sesión ([aceptación de M2](docs/acceptance/M2-9-acceptance.md)).
+- **Las máquinas de prueba son emuladas, salvo las `peer`.** Una máquina de prueba es una máquina x86_64 o arm64 emulada por software dentro del puesto (o de la máquina cerrada), así que es mucho más lenta que el anfitrión: la imagen de nube de las pruebas tardó unos 30 s en llegar al inicio de sesión ([aceptación de M2](docs/acceptance/M2-9-acceptance.md)).
+- **Las máquinas `peer` son un primer paquete.** Solo arm64, arrancadas desde una imagen de disco en bruto con partición EFI; como mucho dos por puesto, dentro del mismo presupuesto de memoria. Todavía no admiten veredictos (`check`, `verify`, `bisect` y las líneas base las rechazan), ni puntos de control, ni fallos inyectados, ni búfer de texto: su pantalla se lee por reconocimiento. Entrar por SSH exige que la imagen tome su dirección por DHCP y que el puesto esté en marcha, y su clave de anfitrión no se comprueba (igual que en las emuladas). Verificado en un solo Mac con una sola imagen de nube de Debian.
 - **Detener un puesto corta la corriente de sus máquinas de prueba.** Ellas y sus redes siguen registradas y vuelven a arrancar con `sysemble target up`, pero lo que no habían escrito en disco se pierde.
 - **La herramienta no configura las máquinas de prueba.** Las redes con nombre no tienen DHCP ni salida; el sistema bajo prueba se asigna sus propias direcciones.
 - **La bisección solo sigue el primer padre**, con un máximo de 64 veredictos y 10 000 candidatos; las celdas de una matriz se ejecutan una tras otra.
@@ -169,7 +172,7 @@ Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/
 Aún no implementado. El plan vigente está en [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md); las decisiones de arquitectura, en [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md).
 
 - **Confianza.** Firma formal y notarización; una puerta de publicación que firma una declaración para un artefacto cuando sus comprobaciones y `minimal` pasan y tú lo apruebas; firmas sobre el registro y las evidencias; líneas base protegidas por la misma firma.
-- **Más máquinas de prueba.** La compilación de referencia trasladada al puesto, máquinas arm64 que funcionan junto al puesto en vez de emuladas dentro de él, Android, perfiles de hardware virtual y un anfitrión Linux.
+- **Más máquinas de prueba.** La compilación de referencia trasladada al puesto, veredictos, puntos de control y fallos en las máquinas `peer`, Android, perfiles de hardware virtual y un anfitrión Linux.
 - **Evaluación** en escenarios complejos.
 
 ## Estructura del repositorio
