@@ -2,24 +2,89 @@
 
 [English](README.md) · **Español** · [简体中文](README.zh-CN.md)
 
-Un banco de trabajo Linux para agentes de IA: máquinas virtuales reales que un agente puede arrancar en segundos, guardar en un punto de control, revertir y cederte a ti; y un banco de pruebas donde lo que el agente construye se arranca, se rompe a propósito y se juzga en una máquina en la que el agente no puede entrar.
+**Tu agente dice que funciona. Sysemble lo verifica.**
+
+Un banco de trabajo Linux para agentes de programación, en tu Mac. Los sandboxes le dan al agente una caja donde ejecutar código; Sysemble le da un banco de trabajo: construir un sistema Linux, arrancarlo en máquinas separadas, cortar la corriente a mitad de una escritura, desenchufar el cable de red, rebobinar en segundos y, al final, recibir el veredicto de una máquina sellada en la que el agente no puede entrar.
+
+Para el desarrollo, las pruebas y la verificación que necesitan una máquina entera —con su propio kernel, sus discos y su red—, no solo un proceso. Por ahora, solo invitados Linux y solo Macs con Apple silicon.
+
+![Licencia: MIT](https://img.shields.io/badge/license-MIT-blue) ![Funciona en Macs con Apple silicon](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs-555) ![Local: sin cuenta, sin nube](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![Estado: proyecto en fase inicial](https://img.shields.io/badge/status-early%20project-orange)
 
 > **Proyecto en fase inicial.** Esta página solo recoge lo que está implementado y respaldado por evidencias en este repositorio. Todo lo planificado se indica como tal.
 
-## La idea
+## Por qué
 
-Un agente puede diseñar y construir un sistema Linux por su cuenta. Lo que le falta es un lugar seguro donde hacerlo: una máquina que pueda romper y rebobinar, una forma de arrancar lo que ha construido y ver el resultado, un juez al que no pueda convencer y un registro de lo ocurrido. Sysemble ofrece eso y deja la arquitectura en manos del agente.
+Un agente de programación puede escribir por su cuenta un sistema Linux, un servicio o una migración de datos. Lo que le falta es un lugar donde averiguar si el resultado funciona de verdad: una máquina que pueda romper y rebobinar, una forma de arrancar lo que ha construido y romperlo a propósito, un juez al que no pueda convencer y un registro de lo ocurrido. Sysemble ofrece eso en tu propio Mac y deja la arquitectura en manos del agente.
+
+## Qué puede hacer un agente
+
+| | El agente puede | Para empezar |
+| --- | --- | --- |
+| **Trabajar** | Tener su propia máquina virtual Linux en unos 8 s, con tu repositorio en `/work`; ejecutar órdenes y scripts, seguir tareas en segundo plano | `sysemble env up`, `env exec`, `job wait` |
+| **Rebobinar** | Guardar un punto de control en menos de medio segundo, volver a él en unos 7 s y ver qué cambió desde entonces | `env checkpoint`, `env restore`, `env diff` |
+| **Arrancar** | Arrancar la imagen de disco que ha construido —x86_64 o arm64—, seguir sus etapas de arranque, leer su consola serie y su pantalla, teclear en ella, ejecutar órdenes dentro y copiar archivos de ida y vuelta | `target up`, `target wait`, `target ui`, `target exec` |
+| **Romper** | Poner hasta 8 máquinas de prueba en redes sin salida; cortar la corriente de una, desenchufar su cable, añadir retardo y pérdida, hacer que su disco falle al escribir, apretarle la memoria, cambiarle la hora | `net create`, `target link`, `target fault`, comprobaciones |
+| **Demostrar** | Escribir una comprobación, ejecutarla como autoprueba y después hacer que la juzgue una máquina sellada que deja evidencias en las que cualquier cambio posterior se detecta; ejecutarla sobre una matriz de ajustes o usarla para biseccionar commits | `check run`, `verify`, `evidence verify`, `bisect` |
+| **Ceder el control** | Esperar tu aprobación donde la hayas pedido, pedirte que revises un punto de control, detenerse cuando tomas el control | `job wait`, `review request` |
+
+## Para qué sirve
+
+Cada uso indica si se ha aceptado como escenario en una máquina real en este repositorio, o si la capacidad existe pero el escenario no se ha aceptado como tal.
+
+| Uso | Estado |
+| --- | --- |
+| Comprobar que la migración de datos de un servidor sobrevive a un corte de corriente a mitad de una actualización, mientras se desenchufa el cable de un cliente | Aceptado ([M3](docs/acceptance/A-m3-milestone.md), punto 9) |
+| Encontrar el commit que rompió un sistema: cada commit se compila en el puesto y se juzga en una máquina sellada | Aceptado ([M3](docs/acceptance/A-m3-milestone.md), punto 11) |
+| Demostrar que un programa conserva lo que llevó al disco cuando se corta la corriente | Aceptado, 20 veces de 20 ([M2](docs/acceptance/M2-9-acceptance.md)) |
+| Ver cómo se comportan dos máquinas con retardo, pérdida de paquetes y un cable desenchufado | Aceptado ([M3](docs/acceptance/A-m3-milestone.md), puntos 3–4) |
+| Ver cómo se las arregla el software con errores de escritura en disco, presión de memoria y un reloj que salta | Aceptado ([M3](docs/acceptance/A-m3-milestone.md), puntos 5–7) |
+| Ejecutar una comprobación sobre combinaciones de ajustes, como memoria × firmware | Aceptado ([M3](docs/acceptance/A-m3-milestone.md), punto 10) |
+| Arrancar la imagen de nube de una distribución, seguirla hasta el inicio de sesión y leer su pantalla con exactitud | Aceptado ([M2](docs/acceptance/M2-9-acceptance.md)) |
+| Comprobar un sistema construido contra una línea base mínima: inicio de sesión, puertos a la escucha, directorios con escritura para todos | Aceptado ([M4a](docs/acceptance/A-m4a-milestone.md), punto 9) |
+| Probar un cambio arriesgado y rebobinar la máquina entera en segundos | Aceptado ([M1](docs/acceptance/M1.md)) |
+| Pedir a una persona que revise un punto de control, con los dos veredictos y las últimas pantallas lado a lado | Aceptado ([M4a](docs/acceptance/A-m4a-milestone.md), puntos 6–7) |
+| Arrancar una imagen de nube arm64 como máquina virtual junto al puesto y trabajar en ella por SSH | Aceptado en un solo Mac con una sola imagen de Debian ([MP](docs/plan/MP-contract.md)) |
+| Compilar un proyecto y pasar sus pruebas en una máquina Linux limpia y desechable | Posible, no aceptado como escenario |
+| Arrancar y depurar kernels, sistemas init, cargadores de arranque o instaladores construidos por el agente | Posible, no aceptado como escenario |
+| Reproducir un informe de error en una máquina nueva y entregar evidencias de lo ocurrido | Posible, no aceptado como escenario |
+
+## Conecta tu agente
+
+Los agentes manejan Sysemble con el comando `sysemble`; todas las órdenes que hablan con el entorno de ejecución aceptan `--json`, y también `validate`, `plan`, `version`, `skill`, `config` y `doctor`; `stages` y `help` no producen JSON. Habla inglés por defecto; `sysemble config set language zh` (o `--lang zh`, o `SYSEMBLE_LANG=zh`) cambia la guía, la ayuda y los mensajes al chino; las órdenes, los campos y los códigos no cambian. `sysemble skill` imprime una guía que corresponde a la versión instalada: qué órdenes usar en cada situación, cómo llamarlas con economía, y cada método con sus parámetros, resultados y códigos de error.
+
+La aplicación de escritorio enlaza `sysemble` en `~/.local/bin` e instala una skill de entrada ([skills/sysemble/SKILL.md](skills/sysemble/SKILL.md)) para un agente cuya carpeta de ajustes encuentra. Para cualquier otro agente, añade estas líneas a sus instrucciones:
+
+```text
+Para el trabajo que necesita una máquina Linux entera y no solo un proceso
+(construir o arrancar un sistema, probarlo con cortes de corriente, fallos de
+red o errores de disco, volver atrás o emitir un veredicto con evidencias),
+usa Sysemble. Antes de la primera orden de Sysemble en una tarea, ejecuta
+`sysemble skill` y sigue lo que indique.
+```
+
+## Pruébalo
+
+Todavía no hay una descarga precompilada. Necesitas las herramientas de Rust y `jq` o `python3`. Este flujo local termina en una ejecución de prueba; las compilaciones reales y las comprobaciones de arranque se hacen en la CI.
+
+```bash
+cargo test --workspace
+cargo run -q -p sysemble-cli -- validate examples/debian-kde-dev.yaml
+cargo run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > /tmp/sysemble-plan.json
+bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble-out --dry-run
+```
+
+Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/env-basic](examples/env-basic/README.md) (en inglés).
 
 ## Cómo encajan las piezas
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture.es.dark.svg">
-  <img src="docs/assets/readme/architecture.es.light.svg" alt="Diagrama: el comando sysemble del agente y tu aplicación de escritorio llegan a un mismo entorno de ejecución alojado en la aplicación; el entorno arranca un proceso auxiliar por máquina virtual; el puesto de trabajo es una máquina virtual Linux donde el agente construye y arranca sus sistemas en máquinas de prueba; una máquina cerrada en la que el agente no puede entrar repite las mismas comprobaciones y guarda las evidencias.">
+  <img src="docs/assets/readme/architecture.es.light.svg" alt="Diagrama: el comando sysemble del agente y tu aplicación de escritorio llegan a un mismo entorno de ejecución alojado en la aplicación; el entorno arranca un proceso auxiliar por máquina virtual; el puesto de trabajo es una máquina virtual Linux donde el agente construye y arranca sus sistemas en máquinas de prueba; una máquina sellada en la que el agente no puede entrar repite las mismas comprobaciones y guarda las evidencias.">
 </picture>
 
-El comando `sysemble` del agente y tu aplicación de escritorio llegan al mismo entorno de ejecución, de modo que ambos ven los mismos puestos, tareas y registro. Cada máquina virtual la sostiene su propio proceso auxiliar. En su puesto, el agente construye un sistema y lo arranca en una *máquina de prueba*; una máquina cerrada, en la que el agente no puede entrar, vuelve a ejecutar las mismas comprobaciones y guarda las evidencias de lo que vio.
+El comando `sysemble` del agente y tu aplicación de escritorio llegan al mismo entorno de ejecución, de modo que ambos ven los mismos puestos, tareas y registro. Cada máquina virtual la sostiene su propio proceso auxiliar. En su puesto, el agente construye un sistema y lo arranca en una *máquina de prueba*; una máquina sellada, en la que el agente no puede entrar, vuelve a ejecutar las mismas comprobaciones y guarda las evidencias de lo que vio.
 
-## Qué funciona hoy
+## En detalle
 
 *Se ejecuta en macOS con Apple silicon, mediante Virtualization.framework.*
 
@@ -74,9 +139,11 @@ Leer la pantalla como texto tardó una mediana de 96 ms en modo texto y de 280 m
 Una **comprobación** es un archivo YAML corto de pasos: arrancar, esperar a una etapa o a una línea de texto, afirmar sobre la salida de un comando, el registro serie o la pantalla, cortar la corriente. Siempre termina en uno de tres resultados: aprobada, suspendida o *sin conclusión*; este último cuando la herramienta no pudo averiguarlo, para que una comprobación nunca apruebe por casualidad.
 
 - `sysemble check run` la ejecuta en el puesto, como una autoprueba que el agente puede observar.
-- `sysemble verify` ejecuta el mismo archivo en una **máquina cerrada** en la que el agente no puede entrar: el anfitrión copia él mismo las entradas de la carpeta compartida y anota su resumen, arranca una máquina solo para esa tarea, ejecuta los pasos y la destruye. El agente solo ve el estado de la tarea y el resultado de los pasos terminados.
+- `sysemble verify` ejecuta el mismo archivo en una **máquina sellada** en la que el agente no puede entrar: el anfitrión copia él mismo las entradas de la carpeta compartida y anota su resumen, arranca una máquina solo para esa tarea, ejecuta los pasos y la destruye. El agente solo ve el estado de la tarea y el resultado de los pasos terminados.
 - Cada veredicto de `verify` deja un directorio de **evidencias** (las definiciones de la comprobación y de la máquina de prueba, el resumen de cada entrada, el resultado de cada paso, los registros serie y las capturas de pantalla) cuyo resumen se escribe en el registro de operaciones. `sysemble evidence verify` detecta cualquier cambio posterior. (Es una protección que detecta, no que impide; ver las limitaciones).
 - `sysemble env tree` muestra sobre qué punto de control se emitió cada uno de estos veredictos.
+
+Un veredicto vale lo que vale su comprobación. Dos cosas impiden que una comprobación debilitada apruebe sin que se note: `--baseline minimal` añade comprobaciones que el agente no ha escrito (ver más abajo), y cuando el agente te pide revisar un punto de control, la comparación señala una comprobación que ha cambiado o que tiene menos afirmaciones que antes.
 
 Al cortar la corriente de una máquina de prueba mientras escribía y volver a arrancarla, se conservó cada escritura que había llevado al disco, 20 veces de 20; el coste fijo de un veredicto, además de la propia comprobación, es de unos 23 s ([aceptación de M2](docs/acceptance/M2-9-acceptance.md)).
 
@@ -84,12 +151,12 @@ Al cortar la corriente de una máquina de prueba mientras escribía y volver a a
 
 Una comprobación puede describir un sistema pequeño en vez de una sola máquina.
 
-- **Varias máquinas de prueba** —hasta 8 en un puesto o en una máquina cerrada—, con nombre, en **redes con nombre** que no tienen salida al exterior. En una autoprueba, el propio puesto puede unirse a una red.
+- **Varias máquinas de prueba** —hasta 8 en un puesto o en una máquina sellada—, con nombre, en **redes con nombre** que no tienen salida al exterior. En una autoprueba, el propio puesto puede unirse a una red.
 - **Fallos de enlace** en una interfaz de una máquina: retardo, variación y pérdida, en un sentido o en ambos; desenchufar el cable (el sistema ve caer el enlace) frente a perder todos los paquetes (no lo ve). En un Mac, un retardo de 100 ms añadió unos 100 ms al tiempo de ida y vuelta en un sentido y unos 200 ms en ambos; aplicarlo llevó unos 0,1 s.
 - **Errores de escritura** en el disco de una máquina, **presión de memoria** mediante el balón y un **reloj** que avanza como uno con pila y se puede ajustar con la máquina apagada. Si un fallo no se pudo provocar, el paso queda *sin conclusión* en lugar de dejar que la comprobación apruebe.
 - **Afirmaciones sobre puertos** (abiertos o cerrados) y **cortes de corriente** de una máquina mientras las demás siguen en marcha.
 - **Una matriz**: una comprobación sobre combinaciones de ajustes de las máquinas (por ejemplo, memoria × firmware); con `verify` cada celda es un veredicto con sus propias evidencias (con `check run` las celdas son autopruebas), y una celda que no cabe en el presupuesto de memoria queda registrada como tal.
-- **Bisección**: `sysemble bisect` toma un commit bueno y otro malo del repositorio, una orden de compilación y una comprobación, y recorre la línea de primeros padres entre ambos. Cada paso se extrae limpio y se compila en el puesto, y después se juzga en una máquina cerrada, con sus propias evidencias; el resultado nombra el primer commit malo o explica por qué no puede.
+- **Bisección**: `sysemble bisect` toma un commit bueno y otro malo del repositorio, una orden de compilación y una comprobación, y recorre la línea de primeros padres entre ambos. Cada paso se extrae limpio y se compila en el puesto, y después se juzga en una máquina sellada, con sus propias evidencias; el resultado nombra el primer commit malo o explica por qué no puede.
 - **Historial**: las evidencias se pueden listar por puesto, imagen, comprobación, resultado, fecha y tarea; el índice que lo permite es derivado y se reconstruye a partir del registro cuando falta o está dañado.
 
 El escenario de aceptación de este hito: dos máquinas, un cliente que escribe sin parar y un servidor que se actualiza; el servidor pierde la corriente en mitad de la migración de sus datos mientras al cliente se le desenchufa el cable; ambos vuelven y la comprobación afirma la versión nueva y que sobrevivió cada escritura confirmada. Aprueba con la migración correcta y suspende con una rota; la bisección sobre ocho commits encuentra el que la rompió.
@@ -130,18 +197,15 @@ Evidencias: [docs/design/0007-app-interface.md](docs/design/0007-app-interface.m
 
 Evidencias: [.github/workflows/ci.yml](.github/workflows/ci.yml) (`boot-smoke`, `desktop-smoke`, `live-smoke`, `install-smoke`, `tui-install-smoke`), [docs/acceptance/](docs/acceptance/) (`P0*.md`).
 
-## Pruébalo
+## Cuándo encaja mejor otra cosa
 
-Necesitas las herramientas de Rust y `jq` o `python3`. Este flujo local termina en una ejecución de prueba; las compilaciones reales y las comprobaciones de arranque se hacen en la CI.
+Sysemble es una máquina virtual entera en un Mac. Para cierto trabajo no tiene la forma adecuada:
 
-```bash
-cargo test --workspace
-cargo run -q -p sysemble-cli -- validate examples/debian-kde-dev.yaml
-cargo run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > /tmp/sysemble-plan.json
-bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble-out --dry-run
-```
+- **El código solo necesita un proceso y un sistema de archivos**: una batería de pruebas, un linter, una aplicación web. Un contenedor o un sandbox en la nube arranca antes y necesita menos memoria.
+- **Los agentes deben ejecutarse fuera de tu Mac**, muchos a la vez o para otras personas. Usa un sandbox en la nube: Sysemble solo funciona en tu Mac, y el número de sus puestos lo limita un presupuesto de memoria.
+- **Necesitas invitados macOS, Windows o Android.** Los invitados de Sysemble son Linux; un gestor de máquinas virtuales general encaja mejor.
 
-Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/env-basic](examples/env-basic/README.md) (en inglés).
+Sysemble es para el trabajo intermedio: lo que hace el agente es un sistema, o funciona sobre uno, y la pregunta es si sobrevive al arranque, a las caídas y a una mala red, con una respuesta respaldada por evidencias que puedes comprobar.
 
 ## Limitaciones conocidas
 
@@ -149,7 +213,7 @@ Para arrancar un puesto de trabajo en un Mac con Apple silicon, sigue [examples/
 - **Una autoprueba no deja evidencias.** `check run` da su resultado solo en la tarea; las evidencias salen de `verify` y de las matrices y bisecciones que se apoyan en él.
 - **Las evidencias muestran los cambios; no los impiden.** Las evidencias y el registro se encadenan por su resumen, así que un cambio se detecta, pero alguien con acceso a tu cuenta de usuario puede borrarlos o reescribirlos. Una protección más fuerte está planificada.
 - **Un punto de control cubre el disco del puesto, no el repositorio montado.**
-- **Las máquinas de prueba son emuladas, salvo las `peer`.** Una máquina de prueba es una máquina x86_64 o arm64 emulada por software dentro del puesto (o de la máquina cerrada), así que es mucho más lenta que el anfitrión: la imagen de nube de las pruebas tardó unos 30 s en llegar al inicio de sesión ([aceptación de M2](docs/acceptance/M2-9-acceptance.md)).
+- **Las máquinas de prueba son emuladas, salvo las `peer`.** Una máquina de prueba es una máquina x86_64 o arm64 emulada por software dentro del puesto (o de la máquina sellada), así que es mucho más lenta que el anfitrión: la imagen de nube de las pruebas tardó unos 30 s en llegar al inicio de sesión ([aceptación de M2](docs/acceptance/M2-9-acceptance.md)).
 - **Las máquinas `peer` son un primer paquete.** Solo arm64, arrancadas desde una imagen de disco en bruto con partición EFI; como mucho dos por puesto, dentro del mismo presupuesto de memoria. Todavía no admiten veredictos (`check`, `verify`, `bisect` y las líneas base las rechazan), ni puntos de control, ni fallos inyectados, ni búfer de texto: su pantalla se lee por reconocimiento. Entrar por SSH exige que la imagen tome su dirección por DHCP y que el puesto esté en marcha, y su clave de anfitrión no se comprueba (igual que en las emuladas). Verificado en un solo Mac con una sola imagen de nube de Debian.
 - **Detener un puesto corta la corriente de sus máquinas de prueba.** Ellas y sus redes siguen registradas y vuelven a arrancar con `sysemble target up`, pero lo que no habían escrito en disco se pierde.
 - **La herramienta no configura las máquinas de prueba.** Las redes con nombre no tienen DHCP ni salida; el sistema bajo prueba se asigna sus propias direcciones.
@@ -188,6 +252,7 @@ Aún no implementado. El plan vigente está en [docs/plan/M-task-plan.md](docs/p
 | `apps/desktop/` | Aplicación de escritorio |
 | `tools/` | Validación, comprobaciones de arranque e instalación, batería de extremo a extremo y sus materiales |
 | `tests/` | Batería de aceptación de caja negra |
+| `skills/` | La skill de entrada que la aplicación instala para un agente |
 
 ## Licencia
 

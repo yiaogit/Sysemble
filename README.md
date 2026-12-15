@@ -2,24 +2,88 @@
 
 **English** · [Español](README.es.md) · [简体中文](README.zh-CN.md)
 
-A Linux workbench for AI agents: real virtual machines an agent can start in seconds, checkpoint, roll back, and hand over to you — and a proving ground where what the agent built is booted, broken on purpose, and judged in a machine the agent cannot enter.
+**Your agent says it works. Sysemble verifies.**
+
+A Linux workbench for coding agents, on your Mac. Sandboxes give an agent a box to run code in; Sysemble gives it a bench: build a Linux system, boot it as separate machines, cut the power mid-write, pull the network cable, rewind in seconds — then get a verdict from a sealed machine the agent can't enter.
+
+For development, testing and verification that needs a whole machine — its own kernel, disks and network — not just a process. Linux guests only, Apple-silicon Macs only, for now.
+
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Runs on: Apple-silicon Macs](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs-555) ![Local: no account, no cloud](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![Status: early project](https://img.shields.io/badge/status-early%20project-orange)
 
 > **Early project.** This page lists only what is implemented and backed by evidence in this repository. Anything planned is marked as planned.
 
-## The idea
+## Why
 
-An agent can design and build a Linux system on its own. What it lacks is a safe place to do it: a machine it can break and rewind, a way to boot what it built and look at the result, a judge it cannot talk round, and a record of what happened. Sysemble supplies those, and leaves the architecture to the agent.
+A coding agent can write a Linux system, a service or a data migration on its own. What it lacks is a place to find out whether the result really works: a machine it can break and rewind, a way to boot what it built and break that on purpose, a judge it cannot talk round, and a record of what happened. Sysemble supplies those on your own Mac, and leaves the architecture to the agent.
+
+## What an agent can do
+
+| | The agent can | Starting with |
+| --- | --- | --- |
+| **Work** | Get a Linux virtual machine of its own in about 8 s, with your repository at `/work`; run commands and scripts, follow background jobs | `sysemble env up`, `env exec`, `job wait` |
+| **Rewind** | Save a checkpoint in under half a second, go back to it in about 7 s, and see what changed since | `env checkpoint`, `env restore`, `env diff` |
+| **Boot** | Boot the disk image it built — x86_64 or arm64 — follow its boot stages, read its serial console and screen, type into it, run commands in it, copy files in and out | `target up`, `target wait`, `target ui`, `target exec` |
+| **Break** | Put up to 8 targets on networks with no route out; cut a target's power, pull its cable, add delay and loss, make its disk fail writes, squeeze its memory, set its clock | `net create`, `target link`, `target fault`, checks |
+| **Prove** | Write a check, run it as a self-test, then have it judged in a sealed machine that leaves tamper-evident evidence; run it over a matrix of settings, or bisect commits with it | `check run`, `verify`, `evidence verify`, `bisect` |
+| **Hand over** | Wait for your approval where you asked for one, ask you to review a checkpoint, stop when you take over | `job wait`, `review request` |
+
+## What it is for
+
+Each use says whether it has been accepted as a scenario on a real machine in this repository, or whether the capability is there but the scenario has not been accepted as such.
+
+| Use | Status |
+| --- | --- |
+| Check that a server's data migration survives losing power halfway through an upgrade, while a client's cable is pulled | Accepted ([M3](docs/acceptance/A-m3-milestone.md), item 9) |
+| Find the commit that broke a system: each commit is built in the workspace and judged in a sealed machine | Accepted ([M3](docs/acceptance/A-m3-milestone.md), item 11) |
+| Show that a program keeps what it flushed to disk when the power is cut | Accepted, 20 times out of 20 ([M2](docs/acceptance/M2-9-acceptance.md)) |
+| See how two machines behave under delay, packet loss and a pulled cable | Accepted ([M3](docs/acceptance/A-m3-milestone.md), items 3–4) |
+| See how software copes with disk write errors, memory pressure and a clock that jumps | Accepted ([M3](docs/acceptance/A-m3-milestone.md), items 5–7) |
+| Run one check over combinations of settings, such as memory × firmware | Accepted ([M3](docs/acceptance/A-m3-milestone.md), item 10) |
+| Boot a distribution's cloud image, follow it to the login prompt and read its screen exactly | Accepted ([M2](docs/acceptance/M2-9-acceptance.md)) |
+| Check a built system against a minimal baseline: login prompt, listening ports, world-writable directories | Accepted ([M4a](docs/acceptance/A-m4a-milestone.md), item 9) |
+| Try a risky change and roll the whole machine back in seconds | Accepted ([M1](docs/acceptance/M1.md)) |
+| Ask a person to review a checkpoint, with both verdicts and the last screens side by side | Accepted ([M4a](docs/acceptance/A-m4a-milestone.md), items 6–7) |
+| Boot an arm64 cloud image as a virtual machine beside the workspace and work in it over SSH | Accepted on one Mac with one Debian image ([MP](docs/plan/MP-contract.md)) |
+| Run a project's build and tests in a clean Linux machine that can be thrown away | Possible, not accepted as a scenario |
+| Boot and debug kernels, init systems, bootloaders or installers the agent built | Possible, not accepted as a scenario |
+| Reproduce a bug report on a fresh machine and hand over evidence of what happened | Possible, not accepted as a scenario |
+
+## Connect your agent
+
+Agents drive Sysemble through the `sysemble` command; every command that talks to the runtime takes `--json`, as do `validate`, `plan`, `version`, `skill`, `config` and `doctor`; `stages` and `help` do not output JSON. It speaks English by default; `sysemble config set language zh` (or `--lang zh`, or `SYSEMBLE_LANG=zh`) switches the guide, the help and the messages to Chinese, while commands, fields and codes stay the same. `sysemble skill` prints a guide that matches the installed version: which commands to reach for in which situation, how to call them economically, and every method with its parameters, results and error codes.
+
+The desktop app links `sysemble` into `~/.local/bin` and installs an entry skill ([skills/sysemble/SKILL.md](skills/sysemble/SKILL.md)) for an agent whose settings folder it finds. For any other agent, add these lines to its instructions:
+
+```text
+For work that needs a whole Linux machine rather than a process (building or
+booting a system, testing it through power cuts, network faults or disk errors,
+rolling back, or producing a verdict with evidence), use Sysemble. Before the
+first Sysemble command in a task, run `sysemble skill` and follow its output.
+```
+
+## Try it
+
+There is no prebuilt download yet. You need a Rust toolchain and either `jq` or `python3`. This local flow stops at a dry run; real builds and boot checks run in CI.
+
+```bash
+cargo test --workspace
+cargo run -q -p sysemble-cli -- validate examples/debian-kde-dev.yaml
+cargo run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > /tmp/sysemble-plan.json
+bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble-out --dry-run
+```
+
+To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](examples/env-basic/README.md).
 
 ## How it fits together
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture.en.dark.svg">
-  <img src="docs/assets/readme/architecture.en.light.svg" alt="Diagram: the agent's sysemble command and your desktop app reach one runtime hosted inside the app; the runtime starts one helper process per virtual machine; the workspace is a Linux virtual machine where the agent builds and boots its systems as targets; a closed machine the agent cannot enter runs the same checks and keeps the evidence.">
+  <img src="docs/assets/readme/architecture.en.light.svg" alt="Diagram: the agent's sysemble command and your desktop app reach one runtime hosted inside the app; the runtime starts one helper process per virtual machine; the workspace is a Linux virtual machine where the agent builds and boots its systems as targets; a sealed machine the agent cannot enter runs the same checks and keeps the evidence.">
 </picture>
 
-The agent's `sysemble` command and your desktop app reach the same runtime, so both see the same workspaces, jobs and record. Each virtual machine is held by its own helper process. In its workspace the agent builds a system and boots it as a *target*; a closed machine that the agent cannot enter runs the same checks again and keeps the evidence of what it saw.
+The agent's `sysemble` command and your desktop app reach the same runtime, so both see the same workspaces, jobs and record. Each virtual machine is held by its own helper process. In its workspace the agent builds a system and boots it as a *target*; a sealed machine that the agent cannot enter runs the same checks again and keeps the evidence of what it saw.
 
-## What works today
+## In detail
 
 *Runs on Apple-silicon macOS, using Virtualization.framework.*
 
@@ -74,9 +138,11 @@ Reading the screen as text took a median of 96 ms in text mode and 280 ms in gra
 A **check** is a short YAML file of steps: boot, wait for a stage or a line of text, assert on a command's output, the serial log or the screen, cut the power. It always ends in one of three results: pass, fail, or *no conclusion* — the last when the tool could not find out, so that a check never passes by accident.
 
 - `sysemble check run` runs it in the workspace, as a self-test the agent can watch.
-- `sysemble verify` runs the same file in a **closed machine** that the agent cannot enter: the host copies the inputs from the shared folder itself and records their digests, starts a machine for this one job, runs the steps, and destroys the machine. The agent sees only the job's status and the results of finished steps.
+- `sysemble verify` runs the same file in a **sealed machine** that the agent cannot enter: the host copies the inputs from the shared folder itself and records their digests, starts a machine for this one job, runs the steps, and destroys the machine. The agent sees only the job's status and the results of finished steps.
 - Each verdict of `verify` leaves an **evidence** directory — the check and target definitions, the digests of every input, each step's result, serial logs and screen frames — whose digest is written into the operation record. `sysemble evidence verify` finds any later change to it. (This is protection by detection, not prevention; see the limits below.)
 - `sysemble env tree` shows which checkpoint each of these verdicts was taken on.
+
+A verdict is only as strong as its check. Two things keep a weakened check from passing unnoticed: `--baseline minimal` adds checks the agent did not write (see below), and when the agent asks you to review a checkpoint, the comparison flags a check that changed or has fewer assertions than before.
 
 Cutting the power of a target while it was writing and booting it again kept every write it had flushed to disk, 20 times out of 20; the fixed cost of a verdict, on top of the check itself, is about 23 s ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
 
@@ -84,12 +150,12 @@ Cutting the power of a target while it was writing and booting it again kept eve
 
 A check can describe a small system rather than one machine.
 
-- **Several targets** — up to 8 in a workspace or a closed machine — addressed by name, on **named networks** that have no route out. In a self-test the workspace itself can join a network.
+- **Several targets** — up to 8 in a workspace or a sealed machine — addressed by name, on **named networks** that have no route out. In a self-test the workspace itself can join a network.
 - **Link faults** on one interface of one target: delay, jitter and loss, in either direction or both; pulling the cable (the system sees the link go down) versus dropping every packet (it does not). On one Mac a 100 ms delay added about 100 ms to a round trip one way and about 200 ms both ways; setting it took about 0.1 s.
 - **Write errors** on a target's disk, **memory pressure** through the balloon, and a **clock** that runs like a battery-backed one and can be set while the target is off. A fault that could not be brought about makes the step *no conclusion* rather than letting the check pass.
 - **Port assertions** (open or closed), and **power cuts** of one target while the others keep running.
 - **A matrix**: one check over combinations of target settings (for example memory × firmware); with `verify` every cell is a verdict with its own evidence (with `check run` the cells are self-tests), and a cell that does not fit the memory budget is recorded as such.
-- **Bisection**: `sysemble bisect` takes a good and a bad commit of the repository, a build command and a check, and walks the first-parent line between them. Each step is checked out cleanly and built in the workspace, then judged in a closed machine, with its own evidence; the result names the first bad commit, or says why it cannot.
+- **Bisection**: `sysemble bisect` takes a good and a bad commit of the repository, a build command and a check, and walks the first-parent line between them. Each step is checked out cleanly and built in the workspace, then judged in a sealed machine, with its own evidence; the result names the first bad commit, or says why it cannot.
 - **History**: evidence can be listed by workspace, image, check, result, time and job; the index behind it is derived and rebuilt from the record when it is missing or damaged.
 
 The acceptance scenario of this milestone: two targets, a client that keeps writing and a server that is upgraded; the server loses power in the middle of its data migration while the client's cable is pulled; both come back and the check asserts the new version and that every acknowledged write survived. It passes with the right migration and fails with a broken one; bisection over eight commits finds the commit that broke it.
@@ -130,18 +196,15 @@ Evidence: [docs/design/0007-app-interface.md](docs/design/0007-app-interface.md)
 
 Evidence: [.github/workflows/ci.yml](.github/workflows/ci.yml) (`boot-smoke`, `desktop-smoke`, `live-smoke`, `install-smoke`, `tui-install-smoke`), [docs/acceptance/](docs/acceptance/) (`P0*.md`).
 
-## Try it
+## When something else fits better
 
-You need a Rust toolchain and either `jq` or `python3`. This local flow stops at a dry run; real builds and boot checks run in CI.
+Sysemble is a whole virtual machine on one Mac. That is the wrong shape for some work:
 
-```bash
-cargo test --workspace
-cargo run -q -p sysemble-cli -- validate examples/debian-kde-dev.yaml
-cargo run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > /tmp/sysemble-plan.json
-bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble-out --dry-run
-```
+- **The code only needs a process and a filesystem** — a test suite, a linter, a web app. A container or a cloud sandbox starts faster and needs less memory.
+- **Agents should run away from your Mac**, many at once, or for other people. Use a cloud sandbox: Sysemble runs only on your Mac, and the number of its workspaces is capped by a memory budget.
+- **You need macOS, Windows or Android guests.** Sysemble's guests are Linux; a general virtual-machine manager fits better.
 
-To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](examples/env-basic/README.md).
+Sysemble is for the work in between: what the agent makes is a system, or runs on one, and the question is whether it survives booting, crashing and a bad network — answered with evidence you can check.
 
 ## Known limits
 
@@ -149,7 +212,7 @@ To bring up a workspace on an Apple-silicon Mac, follow [examples/env-basic](exa
 - **A self-test leaves no evidence.** `check run` reports its result in the job only; evidence comes from `verify`, and from the matrices and bisections built on it.
 - **Evidence shows changes; it does not prevent them.** Evidence and the record are chained by digest, so a change is detected, but someone with access to your user account can still delete or rewrite them. Stronger protection is planned.
 - **A checkpoint covers the workspace disk, not the mounted repository.**
-- **Targets are emulated, except peer targets.** A target is an x86_64 or arm64 machine emulated in software inside the workspace (or the closed machine), so it is much slower than the host: the test cloud image took about 30 s to reach its login prompt ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
+- **Targets are emulated, except peer targets.** A target is an x86_64 or arm64 machine emulated in software inside the workspace (or the sealed machine), so it is much slower than the host: the test cloud image took about 30 s to reach its login prompt ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
 - **Peer targets are a first package.** arm64 only, booted from a raw disk image with an EFI partition; at most two per workspace, inside the same memory budget. No verdicts on them yet (`check`, `verify`, `bisect` and baselines refuse them), no checkpoints, no faults, and no text buffer: their screen is read by recognition. SSH into one needs the image to take its address by DHCP and the workspace to be running, and its host key is not checked (as for emulated targets). Verified on one Mac with one Debian cloud image.
 - **Stopping a workspace cuts the power of its targets.** They and their networks stay registered and start again with `sysemble target up`, but what they had not written to disk is lost.
 - **The tool does not configure targets.** Named networks have no DHCP and no route out; the system under test sets its own addresses.
@@ -188,6 +251,7 @@ Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/
 | `apps/desktop/` | Desktop app |
 | `tools/` | Validation, boot and install checks, end-to-end suite and its fixtures |
 | `tests/` | Black-box acceptance suite |
+| `skills/` | The entry skill the app installs for an agent |
 
 ## License
 

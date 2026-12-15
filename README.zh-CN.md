@@ -2,13 +2,76 @@
 
 [English](README.md) · [Español](README.es.md) · **简体中文**
 
-给 AI agent 用的 Linux 工位：真正的虚拟机，agent 可以在几秒内启动、打检查点、回退，也可以交给你接管；还有一座检验台，agent 造出的系统在这里被启动、被故意弄坏，再由一台 agent 进不去的机器下判定。
+**你的 agent 说做好了。Sysemble 来验。**
+
+在你的 Mac 上，给 coding agent 用的 Linux 工作台。沙箱给 agent 一个跑代码的盒子；Sysemble 给它一张工作台：构建 Linux 系统，把它当成独立的机器启动，写到一半断电，拔掉网线，几秒倒回——最后由一台它进不去的封闭检验机下判定。
+
+适合那些需要一整台机器（自己的内核、磁盘和网络），而不只是一个进程的开发、测试与验证。目前只支持 Linux 客体，只支持 Apple 芯片的 Mac。
+
+![许可证：MIT](https://img.shields.io/badge/license-MIT-blue) ![运行在 Apple 芯片的 Mac 上](https://img.shields.io/badge/runs%20on-Apple--silicon%20Macs-555) ![本地运行：不要账号，不上云](https://img.shields.io/badge/local-no%20account%2C%20no%20cloud-555) ![状态：早期项目](https://img.shields.io/badge/status-early%20project-orange)
 
 > **早期项目。** 本页只列已经实现、并且能在仓库里找到证据的能力；计划中的内容都标明是计划。
 
-## 想法
+## 为什么
 
-agent 自己就能设计和构筑一套 Linux 系统。它缺的是一个放心干活的地方：一台弄坏了可以倒回去的机器，一种把造出来的东西启动起来看结果的办法，一个它说服不了的裁判，以及一份发生过什么的记录。Sysemble 提供这些，架构留给 agent。
+coding agent 自己就能写出一套 Linux 系统、一个服务或一次数据迁移。它缺的是一个弄清结果到底行不行的地方：一台弄坏了可以倒回去的机器，一种把造出来的东西启动起来、再故意弄坏的办法，一个它说服不了的裁判，以及一份发生过什么的记录。Sysemble 在你自己的 Mac 上提供这些，架构留给 agent。
+
+## agent 能做什么
+
+| | agent 可以 | 起手命令 |
+| --- | --- | --- |
+| **干活** | 约 8 秒拿到一台自己的 Linux 虚拟机，仓库挂在 `/work`；执行命令和脚本，跟踪后台任务 | `sysemble env up`、`env exec`、`job wait` |
+| **倒回** | 半秒内打一个检查点，约 7 秒回到它，并查看之后改了什么 | `env checkpoint`、`env restore`、`env diff` |
+| **启动** | 把自己构建的磁盘镜像（x86_64 或 arm64）启动起来，跟踪启动阶段，读串口和屏幕，往里敲键，在里面执行命令，把文件拷进拷出 | `target up`、`target wait`、`target ui`、`target exec` |
+| **弄坏** | 把最多 8 台被测机接到不通外网的网络上；给一台断电、拔网线、加延迟和丢包、让磁盘写失败、挤占内存、拨表 | `net create`、`target link`、`target fault`、检验 |
+| **证明** | 写一份检验，先自测，再交给封闭检验机判定，留下事后改动查得出的证据；在多组设置上跑矩阵，或者用它对提交做二分 | `check run`、`verify`、`evidence verify`、`bisect` |
+| **交给你** | 在你要求审批的地方等你批准，请你审查一个检查点，你接管时停下 | `job wait`、`review request` |
+
+## 用来做什么
+
+每一条都标明：是已经在这个仓库里作为场景在真机上验收过，还是能力具备、但没有作为场景专门验收。
+
+| 用途 | 状态 |
+| --- | --- |
+| 检验服务端升级到一半断电、同时拔掉客户端网线时，数据迁移能不能挺过去 | 已验收（[M3](docs/acceptance/A-m3-milestone.md) 第 9 条） |
+| 找出是哪个提交弄坏了系统：每个提交在工位里构建，再到封闭检验机里判定 | 已验收（[M3](docs/acceptance/A-m3-milestone.md) 第 11 条） |
+| 证明一个程序在断电时保住了已经落盘的内容 | 已验收，20 次里 20 次（[M2](docs/acceptance/M2-9-acceptance.md)） |
+| 观察两台机器在延迟、丢包和拔网线下的表现 | 已验收（[M3](docs/acceptance/A-m3-milestone.md) 第 3–4 条） |
+| 观察软件怎么应对磁盘写错误、内存压力和跳变的时钟 | 已验收（[M3](docs/acceptance/A-m3-milestone.md) 第 5–7 条） |
+| 一份检验在多组设置上各跑一遍，例如内存 × 固件 | 已验收（[M3](docs/acceptance/A-m3-milestone.md) 第 10 条） |
+| 启动一份发行版云镜像，跟到登录提示，逐字读出屏幕 | 已验收（[M2](docs/acceptance/M2-9-acceptance.md)） |
+| 按最小基线检查造出来的系统：登录提示、监听的端口、全局可写目录 | 已验收（[M4a](docs/acceptance/A-m4a-milestone.md) 第 9 条） |
+| 试一个有风险的改动，几秒内把整台机器倒回去 | 已验收（[M1](docs/acceptance/M1.md)） |
+| 请人审查一个检查点，两边的判定和最后的画面并排摆着 | 已验收（[M4a](docs/acceptance/A-m4a-milestone.md) 第 6–7 条） |
+| 把 arm64 云镜像作为工位旁边的一台虚拟机启动，经 SSH 在里面干活 | 在一台 Mac、一份 Debian 镜像上验收过（[MP](docs/plan/MP-contract.md)） |
+| 在一台用完就扔的干净 Linux 机器里构建项目、跑测试 | 能力具备，未作为场景验收 |
+| 启动和调试 agent 自己造的内核、init 系统、引导器或安装器 | 能力具备，未作为场景验收 |
+| 在一台新机器上复现一份缺陷报告，交出发生了什么的证据 | 能力具备，未作为场景验收 |
+
+## 接上你的 agent
+
+agent 通过 `sysemble` 命令使用 Sysemble，会发给运行时的命令都接受 `--json`，`validate`、`plan`、`version`、`skill`、`config`、`doctor` 也接受；`stages`、`help` 不输出 JSON。命令行默认用英文；`sysemble config set language zh`（或 `--lang zh`、`SYSEMBLE_LANG=zh`）把指南、帮助和提示换成中文，命令、字段和错误码不变。`sysemble skill` 打印一份与已装版本相符的指南：什么情况下用哪些命令、怎么省着调用，以及每个方法的参数、结果和错误码。
+
+桌面 App 会把 `sysemble` 链接到 `~/.local/bin`，并给它能找到设置目录的 agent 装上入口技能（[skills/sysemble/SKILL.md](skills/sysemble/SKILL.md)）。别的 agent，把下面几行加进它的说明里：
+
+```text
+需要一整台 Linux 机器、而不只是一个进程的活（构建或启动一套系统，在断电、
+网络故障或磁盘错误下测试它，回退，或者给出带证据的结论），用 Sysemble。
+一个任务里第一次用 Sysemble 之前，先运行 `sysemble skill`，按它的输出做。
+```
+
+## 试一试
+
+还没有预先构建好的下载。需要 Rust 工具链，以及 `jq` 或 `python3` 之一。下面的本地流程到试运行为止；真正的构建与启动检查在 CI 上执行。
+
+```bash
+cargo test --workspace
+cargo run -q -p sysemble-cli -- validate examples/debian-kde-dev.yaml
+cargo run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > /tmp/sysemble-plan.json
+bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble-out --dry-run
+```
+
+要在 Apple 芯片的 Mac 上启动一台工位，照着 [examples/env-basic](examples/env-basic/README.md) 做。
 
 ## 各部件怎么配合
 
@@ -19,7 +82,7 @@ agent 自己就能设计和构筑一套 Linux 系统。它缺的是一个放心�
 
 agent 调用的 `sysemble` 命令和你用的桌面 App 连到同一个运行时，所以两边看到的是同一批工位、任务和记录。每台虚拟机由一个独立的辅助进程持有。agent 在工位里构建系统，并把它作为**被测机**起来；封闭检验机是一台 agent 进不去的机器，在里面把同样的检验再做一遍，并留下它看到的证据。
 
-## 现在能做什么
+## 详细说明
 
 *运行在 Apple 芯片的 macOS 上，使用 Virtualization.framework。*
 
@@ -78,6 +141,8 @@ agent 在工位里把自己构建的磁盘镜像作为**被测机**起来：一�
 - `verify` 的每次判定都留下一个**证据**目录——检验与被测机的定义、每个输入的摘要、每一步的结果、串口记录和屏幕画面——它的摘要写进操作记录。`sysemble evidence verify` 能发现之后对它的任何改动。（这是“能发现”，不是“能阻止”；见下面的限制。）
 - `sysemble env tree` 显示这些判定各是在哪个检查点上做的。
 
+判定的分量取决于检验写了什么。有两样东西让被削弱的检验不会悄悄通过：`--baseline minimal` 会加上不是 agent 写的检验（见下文）；agent 请你审查检查点时，对比会标出检验被改过、断言比上次少。
+
 被测机写入过程中断电再起，之前已经落盘的写入全部还在，20 次里 20 次如此；一次判定在检验本身之外的固定开销约 23 秒（[M2 验收](docs/acceptance/M2-9-acceptance.md)）。
 
 ### 规模与故障
@@ -130,18 +195,15 @@ agent 在工位里把自己构建的磁盘镜像作为**被测机**起来：一�
 
 证据：[.github/workflows/ci.yml](.github/workflows/ci.yml)（`boot-smoke`、`desktop-smoke`、`live-smoke`、`install-smoke`、`tui-install-smoke`）、[docs/acceptance/](docs/acceptance/)（`P0*.md`）。
 
-## 试一试
+## 什么时候别的东西更合适
 
-需要 Rust 工具链，以及 `jq` 或 `python3` 之一。下面的本地流程到试运行为止；真正的构建与启动检查在 CI 上执行。
+Sysemble 是一台 Mac 上的一整台虚拟机。有些活用它不合适：
 
-```bash
-cargo test --workspace
-cargo run -q -p sysemble-cli -- validate examples/debian-kde-dev.yaml
-cargo run -q -p sysemble-cli -- plan examples/minimal-debian.yaml > /tmp/sysemble-plan.json
-bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble-out --dry-run
-```
+- **代码只需要一个进程和一个文件系统**——一套测试、一个代码检查器、一个网页应用。容器或云沙箱起得更快，用的内存更少。
+- **agent 应该离开你的 Mac 运行**，同时很多个，或者给别人用。用云沙箱：Sysemble 只在你的 Mac 上运行，工位的数量受内存预算限制。
+- **你需要 macOS、Windows 或 Android 客体。** Sysemble 的客体是 Linux；通用的虚拟机管理器更合适。
 
-要在 Apple 芯片的 Mac 上启动一台工位，照着 [examples/env-basic](examples/env-basic/README.md) 做。
+Sysemble 适合夹在中间的那些活：agent 造出来的是一套系统，或者跑在系统上的东西，要回答的问题是它能不能挺过启动、崩溃和糟糕的网络——并且用你能核对的证据来回答。
 
 ## 已知限制
 
@@ -188,6 +250,7 @@ bash builders/debian/build.sh --plan /tmp/sysemble-plan.json --out /tmp/sysemble
 | `apps/desktop/` | 桌面 App |
 | `tools/` | 校验、启动与安装检查、端到端套件及其材料 |
 | `tests/` | 黑盒验收套件 |
+| `skills/` | App 给 agent 装的入口技能 |
 
 ## 许可证
 

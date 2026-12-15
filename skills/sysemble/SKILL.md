@@ -1,6 +1,6 @@
 ---
 name: sysemble
-description: Use when the user needs a Linux development VM on this Mac, or asks to run, build, test, or inspect a project inside a disposable Linux environment.
+description: Use when work needs a whole Linux machine on this Mac rather than a process - running, building, testing or inspecting a project in a disposable Linux VM; booting a disk image or system the agent built and reading its boot, serial console and screen; testing software through power cuts, pulled network cables, packet loss, disk write errors, memory pressure or clock changes; rolling a machine back to a checkpoint; finding the commit that broke a system; or producing a verdict with evidence that a change works.
 metadata:
   version: "0.0.1"
 ---

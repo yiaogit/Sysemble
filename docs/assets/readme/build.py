@@ -192,7 +192,7 @@ ARCH = {
         "title": "How Sysemble fits together",
         "desc": "The agent's sysemble command and your desktop app both reach one runtime hosted inside "
         "the app. The runtime starts one helper process per virtual machine. The workspace is a Linux "
-        "virtual machine where the agent has root and boots what it built as targets. A closed machine "
+        "virtual machine where the agent has root and boots what it built as targets. A sealed machine "
         "that the agent cannot enter runs the same checks again and keeps the evidence.",
         "agent": ("AI agent", "calls the `sysemble` command"),
         "you": ("You", "desktop app and menu bar"),
@@ -203,15 +203,15 @@ ARCH = {
         "helper": ("`sysemble-vm` helper", "one process per machine"),
         "ws": ("Workspace", "a Linux virtual machine"),
         "ws_points": ["the agent has root", "your repository at `/work`", "its disk can be saved and rewound", "boots what the agent built as targets"],
-        "closed": ("Closed machine", "created for one job, then destroyed"),
-        "closed_points": ["closed to the agent", "inputs copied in by the host", "runs the same checks again", "keeps the evidence"],
+        "closed": ("Sealed machine", "created for one job, then destroyed"),
+        "closed_points": ["sealed to the agent", "inputs copied in by the host", "runs the same checks again", "keeps the evidence"],
     },
     "es": {
         "title": "Cómo encajan las piezas de Sysemble",
         "desc": "El comando sysemble del agente y tu aplicación de escritorio llegan al mismo entorno de "
         "ejecución, alojado dentro de la aplicación. El entorno arranca un proceso auxiliar por máquina "
         "virtual. El puesto de trabajo es una máquina virtual Linux donde el agente tiene root y arranca "
-        "en máquinas de prueba lo que ha construido. Una máquina cerrada, en la que el agente no puede entrar, "
+        "en máquinas de prueba lo que ha construido. Una máquina sellada, en la que el agente no puede entrar, "
         "vuelve a ejecutar las mismas comprobaciones y guarda las evidencias.",
         "agent": ("Agente de IA", "usa el comando `sysemble`"),
         "you": ("Tú", "aplicación de escritorio y barra de menús"),
@@ -222,8 +222,8 @@ ARCH = {
         "helper": ("auxiliar `sysemble-vm`", "un proceso por máquina"),
         "ws": ("Puesto de trabajo", "una máquina virtual Linux"),
         "ws_points": ["el agente tiene root", "tu repositorio en `/work`", "su disco se puede guardar y rebobinar", "arranca lo construido en máquinas de prueba"],
-        "closed": ("Máquina cerrada", "se crea para una tarea y luego se destruye"),
-        "closed_points": ["cerrada al agente", "el anfitrión copia las entradas", "repite las mismas comprobaciones", "guarda las evidencias"],
+        "closed": ("Máquina sellada", "se crea para una tarea y luego se destruye"),
+        "closed_points": ["sellada al agente", "el anfitrión copia las entradas", "repite las mismas comprobaciones", "guarda las evidencias"],
     },
     "zh": {
         "title": "Sysemble 的各个部件",
