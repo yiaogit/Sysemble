@@ -58,12 +58,90 @@ struct Reach {
     port: u16,
     target: String,
     auth_args: Vec<String>,
+    /// For a peer target: the `ProxyCommand` that reaches it.
+    proxy: Option<String>,
     master: Option<Child>,
     master_pid: i64,
     master_stderr: PathBuf,
     path: OsString,
     deadline: Instant,
     closed: bool,
+}
+
+/// Which target a call reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way<'a> {
+    /// A target of this workspace, by its instance: through the port its
+    /// emulator forwards.
+    Instance(&'a str),
+    /// A peer target, through this socket file in the workspace (the
+    /// runtime forwards the target's own socket file here; MP contract item
+    /// 11, revision 2).
+    Via(&'a str),
+}
+
+/// Whether `path` may stand in an SSH `ProxyCommand` as it is: an absolute
+/// path of plain characters, no `..`, short enough for a socket.
+pub fn plain_socket_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path.len() <= 100
+        && !path.contains("..")
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))
+}
+
+/// The `ProxyCommand` that reaches a peer target through `socket`: this
+/// tool's own `target connect`.
+fn proxy_command(socket: &str) -> Result<String, Failure> {
+    if !plain_socket_path(socket) {
+        return Err(Failure::invalid(format!(
+            "`{socket}` is not a socket path this tool connects through"
+        )));
+    }
+    let exe = std::env::current_exe()
+        .map_err(|error| Failure::internal(format!("this tool cannot find itself: {error}")))?;
+    // The command goes through a shell, and ssh reads `%` in it: only a
+    // path of plain characters is put there.
+    let exe = exe
+        .to_str()
+        .filter(|exe| {
+            exe.starts_with('/')
+                && exe
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))
+        })
+        .ok_or_else(|| Failure::internal("this tool's own path cannot stand in a command line"))?;
+    Ok(format!("{exe} target connect --socket {socket}"))
+}
+
+/// Carry standard input to the socket file `socket` and what comes back to
+/// standard output (`target connect`, the `ProxyCommand` of a call into a
+/// peer target). Ends when the far end closes; standard input ending only
+/// closes the way there.
+pub fn connect(socket: &Path) -> std::io::Result<()> {
+    use std::os::unix::net::UnixStream;
+    let stream = UnixStream::connect(socket)?;
+    let mut outward = stream.try_clone()?;
+    std::thread::spawn(move || {
+        let mut input = std::io::stdin().lock();
+        let _ = std::io::copy(&mut input, &mut outward);
+        let _ = outward.shutdown(std::net::Shutdown::Write);
+    });
+    let mut inward = stream;
+    let mut output = std::io::stdout().lock();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let n = match inward.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        output.write_all(&buffer[..n])?;
+        output.flush()?;
+    }
+    Ok(())
 }
 
 pub struct ExecOptions<'a> {
@@ -74,7 +152,7 @@ pub struct ExecOptions<'a> {
 
 pub fn exec(
     state_dir: &Path,
-    instance: &str,
+    way: Way<'_>,
     login_path: &Path,
     timeout_s: u64,
     options: &ExecOptions<'_>,
@@ -82,7 +160,7 @@ pub fn exec(
     cleanup_stale(state_dir);
     let login = read_login(login_path)?;
     let command = read_command(options.command_file)?;
-    let mut reach = Reach::start(state_dir, instance, login, timeout_s)?;
+    let mut reach = Reach::start(state_dir, way, login, timeout_s)?;
     let started = Instant::now();
     let mut child = reach.spawn_session(&command, Stdio::null(), Stdio::piped(), Stdio::piped())?;
     let stdout = match child.stdout.take() {
@@ -151,7 +229,7 @@ pub struct PutOptions<'a> {
 
 pub fn put(
     state_dir: &Path,
-    instance: &str,
+    way: Way<'_>,
     login_path: &Path,
     timeout_s: u64,
     options: &PutOptions<'_>,
@@ -160,7 +238,7 @@ pub fn put(
     let login = read_login(login_path)?;
     let to = remote_path(options.to)?;
     let source = open_put_source(options.from)?;
-    let mut reach = Reach::start(state_dir, instance, login, timeout_s)?;
+    let mut reach = Reach::start(state_dir, way, login, timeout_s)?;
     let command = format!("cat > {}", quote(&to));
     let mut child = reach.spawn_session(&command, Stdio::piped(), Stdio::null(), Stdio::piped())?;
     let (stdin, stderr) = match (child.stdin.take(), child.stderr.take()) {
@@ -249,7 +327,7 @@ pub struct GetOptions<'a> {
 
 pub fn get(
     state_dir: &Path,
-    instance: &str,
+    way: Way<'_>,
     login_path: &Path,
     timeout_s: u64,
     options: &GetOptions<'_>,
@@ -269,7 +347,7 @@ pub fn get(
             parent.display()
         )));
     }
-    let mut reach = Reach::start(state_dir, instance, login, timeout_s)?;
+    let mut reach = Reach::start(state_dir, way, login, timeout_s)?;
     let temporary = destination_parent(options.to).join(format!(
         ".tmp-get-{}-{}",
         std::process::id(),
@@ -444,7 +522,7 @@ pub fn get(
 
 pub fn sha256_command(
     state_dir: &Path,
-    instance: &str,
+    way: Way<'_>,
     login_path: &Path,
     timeout_s: u64,
     path: &str,
@@ -452,7 +530,7 @@ pub fn sha256_command(
     cleanup_stale(state_dir);
     let login = read_login(login_path)?;
     let path = remote_path(path)?;
-    let mut reach = Reach::start(state_dir, instance, login, timeout_s)?;
+    let mut reach = Reach::start(state_dir, way, login, timeout_s)?;
     let command = format!("cat -- {}", quote(&path));
     let mut child = reach.spawn_session(&command, Stdio::null(), Stdio::piped(), Stdio::piped())?;
     let stdout = match child.stdout.take() {
@@ -564,19 +642,27 @@ pub fn sha256_command(
 impl Reach {
     fn start(
         state_dir: &Path,
-        instance: &str,
+        way: Way<'_>,
         login: Login,
         timeout_s: u64,
     ) -> Result<Reach, Failure> {
-        let state = state::requiring(state_dir, instance)?;
-        if !state::running(&state) {
-            return Err(Failure::not_running("the target is not running"));
-        }
-        let port = state
-            .get("ssh_port")
-            .and_then(Value::as_u64)
-            .filter(|port| (1..=65_535).contains(port))
-            .ok_or_else(|| Failure::invalid("the target has no SSH port forwarding"))?;
+        let (instance, port, proxy) = match way {
+            Way::Instance(instance) => {
+                let state = state::requiring(state_dir, instance)?;
+                if !state::running(&state) {
+                    return Err(Failure::not_running("the target is not running"));
+                }
+                let port = state
+                    .get("ssh_port")
+                    .and_then(Value::as_u64)
+                    .filter(|port| (1..=65_535).contains(port))
+                    .ok_or_else(|| Failure::invalid("the target has no SSH port forwarding"))?;
+                (instance, port, None)
+            }
+            // Whether a peer target runs is the runtime's to know: it asked
+            // just before, and asks again when this call fails.
+            Way::Via(socket) => ("", 22, Some(proxy_command(socket)?)),
+        };
         let ssh = std::env::var_os("SYSEMBLE_TARGET_SSH")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("ssh"));
@@ -602,7 +688,11 @@ impl Reach {
             call_id,
             ssh,
             port: port as u16,
-            target: format!("{}@127.0.0.1", login.user),
+            target: match proxy {
+                Some(_) => format!("{}@sysemble-peer", login.user),
+                None => format!("{}@127.0.0.1", login.user),
+            },
+            proxy,
             auth_args: Vec::new(),
             master: None,
             master_pid: 0,
@@ -622,11 +712,13 @@ impl Reach {
 
     fn common(&self) -> Vec<String> {
         let control = self.dir.join("ctl");
-        let mut args = vec![
-            "-F".to_string(),
-            "/dev/null".to_string(),
-            "-p".to_string(),
-            self.port.to_string(),
+        let mut args = vec!["-F".to_string(), "/dev/null".to_string()];
+        // A peer target is reached by its `ProxyCommand`: no port of the
+        // workspace's is involved.
+        if self.proxy.is_none() {
+            args.extend(["-p".to_string(), self.port.to_string()]);
+        }
+        args.extend([
             "-o".to_string(),
             format!("ControlPath={}", control.display()),
             "-o".to_string(),
@@ -650,7 +742,10 @@ impl Reach {
             "-o".to_string(),
             "ServerAliveCountMax=3".to_string(),
             "-o".to_string(),
-            "ProxyCommand=none".to_string(),
+            match &self.proxy {
+                Some(proxy) => format!("ProxyCommand={proxy}"),
+                None => "ProxyCommand=none".to_string(),
+            },
             "-o".to_string(),
             "ProxyJump=none".to_string(),
             "-o".to_string(),
@@ -668,7 +763,7 @@ impl Reach {
             "-o".to_string(),
             "RequestTTY=no".to_string(),
             "-T".to_string(),
-        ];
+        ]);
         args.push(self.target.clone());
         args
     }
@@ -901,6 +996,11 @@ impl Reach {
     }
 
     fn connection_failure(&mut self) -> Failure {
+        if self.proxy.is_some() {
+            // A peer target: whether it is still there is the runtime's to
+            // settle; to this tool it is only a connection that failed.
+            return self.unreachable_from_master();
+        }
         let Some(state) = state::read_state(&self.state_dir) else {
             // The call began with a running target. If its record disappeared
             // during the call, the target stopped or was removed; that is the

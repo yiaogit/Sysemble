@@ -424,7 +424,8 @@ enum CLI {
                 }
             case "--image-dir", "--repo", "--state-dir", "--name",
                  "--cpus", "--memory-mb", "--ready-timeout", "--mac",
-                 "--shutdown-timeout", "--mode", "--egress", "--display", "--disk":
+                 "--shutdown-timeout", "--mode", "--egress", "--display", "--disk",
+                 "--net-fd":
                 if let inlineValue {
                     guard !inlineValue.isEmpty else {
                         throw HelperError.usage("\(name) requires a non-empty value")
@@ -466,6 +467,9 @@ enum CLI {
         }
         if values["--disk"] != nil {
             throw HelperError.usage("--disk is only for --mode target")
+        }
+        if values["--net-fd"] != nil {
+            throw HelperError.usage("--net-fd is only for --mode target")
         }
 
         for required in ["--image-dir", "--state-dir", "--name"]
@@ -572,8 +576,7 @@ enum CLI {
             ("--repo", "a target shares no directory"),
             ("--repo-ro", "a target shares no directory"),
             ("--no-repo", "a target shares no directory anyway"),
-            ("--mac", "a target has no network card"),
-            ("--egress", "a target has no network card"),
+            ("--egress", "a target's network card lets SSH in and nothing out"),
             ("--extra-disk", "a target has one disk, --disk"),
             ("--ready-timeout", "a target is not waited for"),
             ("--shutdown-timeout", "stopping a target cuts its power"),
@@ -605,13 +608,37 @@ enum CLI {
                     + "\(DisplaySize.heightRange.upperBound), got '\(displayValue)'"
             )
         }
+        // A network card (MP contract item 10): its other end is a datagram
+        // socket the runtime hands over as this descriptor, with the card's
+        // address. Both or neither.
+        let network: TargetNetwork?
+        switch (values["--net-fd"], values["--mac"]) {
+        case (nil, nil):
+            network = nil
+        case let (fdText?, mac?):
+            guard let fd = Int32(fdText), fd > 2 else {
+                throw HelperError.usage("--net-fd must be a descriptor number above 2, got '\(fdText)'")
+            }
+            guard isMACAddress(mac) else {
+                throw HelperError.usage("--mac must be six two-digit hexadecimal groups, got '\(mac)'")
+            }
+            var type: Int32 = 0
+            var length = socklen_t(MemoryLayout<Int32>.size)
+            guard getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &length) == 0, type == SOCK_DGRAM else {
+                throw HelperError.usage("--net-fd \(fd) is not a datagram socket")
+            }
+            network = TargetNetwork(descriptor: fd, mac: mac)
+        default:
+            throw HelperError.usage("--net-fd and --mac go together")
+        }
         let options = TargetOptions(
             stateDir: URL(fileURLWithPath: stateDir),
             name: name,
             disk: URL(fileURLWithPath: absolutePath(values["--disk"]!)),
             cpus: try positiveInt(values, "--cpus", default: 2),
             memoryMB: try positiveInt(values, "--memory-mb", default: 2048),
-            display: display
+            display: display,
+            network: network
         )
         // Kept for the whole run: the machine's completion handlers hold it
         // weakly.

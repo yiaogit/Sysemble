@@ -30,6 +30,7 @@ while [ $# -gt 0 ]; do
         --display) display=$2; shift ;;
         --disk) disk=$2; shift ;;
         --no-repo|--control-stdin) ;;
+        --net-fd) net_fd=$2; shift ;;
     esac
     shift
 done
@@ -41,6 +42,18 @@ control="$state_dir/control"
 mkdir -p "$control" "$state_dir/logs"
 printf '%s\n' "$original_args" > "$state_dir/helper-args.txt"
 printf '%s\n' "state-dir=$state_dir" "name=$name" "image-dir=$image_dir" "mac=$mac" "cpus=$cpus" "memory=$memory" "shutdown-timeout=$shutdown_timeout" >> "$state_dir/helper-args.txt"
+# The network card's other end: what descriptor 3 is (a socket, or not
+# there at all).
+if [ -S /dev/fd/3 ]; then
+    echo "fd3=socket" >> "$state_dir/helper-args.txt"
+elif [ -e /dev/fd/3 ]; then
+    echo "fd3=other" >> "$state_dir/helper-args.txt"
+else
+    echo "fd3=none" >> "$state_dir/helper-args.txt"
+fi
+# The environment, for the check that nothing written to the serial port
+# is ever in it.
+env > "$state_dir/helper-env.txt"
 boot_id="$$-$(date +%s)"
 paused=false
 ip=""

@@ -47,6 +47,16 @@ struct TargetOptions {
     let cpus: Int
     let memoryMB: Int
     let display: DisplaySize
+    /// `nil`: no network card (`network: none`).
+    let network: TargetNetwork?
+}
+
+/// A target's network card: a datagram socket handed over by the runtime,
+/// whose other end lets SSH in and nothing out (MP contract item 10).
+struct TargetNetwork {
+    let descriptor: Int32
+    /// Six two-digit hexadecimal groups (checked when it was read).
+    let mac: String
 }
 
 /// A modifier key: its key code, and the flags a real keyboard sets while it
@@ -172,7 +182,16 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         }
         configuration.bootLoader = loader
 
-        let disk = try VZDiskImageStorageDeviceAttachment(url: options.disk, readOnly: false)
+        // Cached, as for an environment's disks: with the framework's
+        // default caching mode a Linux guest under the host's memory
+        // pressure read pages back as zeros (S34: library and kernel pages
+        // zeroed in the guest's memory; none in 24 boots once cached).
+        let disk = try VZDiskImageStorageDeviceAttachment(
+            url: options.disk,
+            readOnly: false,
+            cachingMode: .cached,
+            synchronizationMode: .fsync
+        )
         configuration.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: disk)]
         configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 
@@ -202,8 +221,22 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         configuration.graphicsDevices = [graphics]
         configuration.keyboards = [VZUSBKeyboardConfiguration()]
         configuration.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
-        // No network card in this package (MP contract item 4).
-        configuration.networkDevices = []
+        // A network card only when the runtime handed over its other end
+        // (MP contract item 10).
+        if let network = options.network {
+            let attachment = VZFileHandleNetworkDeviceAttachment(
+                fileHandle: FileHandle(fileDescriptor: network.descriptor, closeOnDealloc: true)
+            )
+            guard let mac = VZMACAddress(string: network.mac) else {
+                throw HelperError.usage("--mac is not a network card address: '\(network.mac)'")
+            }
+            let card = VZVirtioNetworkDeviceConfiguration()
+            card.macAddress = mac
+            card.attachment = attachment
+            configuration.networkDevices = [card]
+        } else {
+            configuration.networkDevices = []
+        }
         try configuration.validate()
         return configuration
     }

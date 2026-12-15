@@ -163,6 +163,7 @@ impl Helper {
     pub fn launch_target(
         program: &Path,
         spec: &crate::target::peer::PeerSpec,
+        net: Option<std::os::fd::OwnedFd>,
     ) -> Result<Self, HelperError> {
         let log = fs::File::create(&spec.log)
             .map_err(|error| HelperError::Spawn(format!("{}: {error}", spec.log.display())))?;
@@ -184,7 +185,38 @@ impl Helper {
             .arg("--display")
             .arg(format!("{}x{}", spec.display.0, spec.display.1))
             .arg("--control-stdin");
-        Self::spawn(command, log, program, &spec.log, &spec.dir)
+        if let Some(net) = &net {
+            // The card's other end is the helper's descriptor 3 (MP
+            // contract item 10).
+            use std::os::fd::AsRawFd;
+            use std::os::unix::process::CommandExt;
+            command
+                .arg("--net-fd")
+                .arg(NET_FD.to_string())
+                .arg("--mac")
+                .arg(crate::target::peer::net::GUEST_MAC);
+            let raw = net.as_raw_fd();
+            // SAFETY: only `dup2` and `fcntl` run between fork and exec,
+            // both async-signal-safe; `raw` stays open until the spawn has
+            // returned (`net` is dropped after it).
+            unsafe {
+                command.pre_exec(move || {
+                    let result = if raw == NET_FD {
+                        // Already in place: only let it through the exec.
+                        libc::fcntl(raw, libc::F_SETFD, 0)
+                    } else {
+                        libc::dup2(raw, NET_FD)
+                    };
+                    if result < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let helper = Self::spawn(command, log, program, &spec.log, &spec.dir);
+        drop(net);
+        helper
     }
 
     fn spawn(
@@ -549,12 +581,16 @@ pub struct HelperPeerHost {
     pub program: PathBuf,
 }
 
+/// The helper's descriptor for its network card's other end.
+const NET_FD: i32 = 3;
+
 impl crate::target::peer::PeerHost for HelperPeerHost {
     fn launch(
         &self,
         spec: &crate::target::peer::PeerSpec,
+        net: Option<std::os::fd::OwnedFd>,
     ) -> Result<Box<dyn crate::target::peer::PeerProcess>, String> {
-        Helper::launch_target(&self.program, spec)
+        Helper::launch_target(&self.program, spec, net)
             .map(|helper| Box::new(helper) as Box<dyn crate::target::peer::PeerProcess>)
             .map_err(|error| error.to_string())
     }

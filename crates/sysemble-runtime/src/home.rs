@@ -105,6 +105,55 @@ impl HomeLayout {
         short_socket_root().join(format!("display-{}-", &digest[..8]))
     }
 
+    /// Where the socket files of peer targets' networks are made (MP
+    /// contract item 10, revision 2), without their last part, the same way
+    /// as [`display_socket_stem`](Self::display_socket_stem): `run/peer-`,
+    /// which the caller ends with 16 characters of the target's identity
+    /// and `.sock`; or, when that would be at least 100 bytes,
+    /// `/tmp/sysemble-<uid>/peer-<digest>-`.
+    pub fn peer_socket_stem(&self) -> PathBuf {
+        const OWN_PART: usize = 16 + ".sock".len();
+        let normal = self.run_dir().join("peer-");
+        if normal.as_os_str().as_bytes().len() + OWN_PART < 100 {
+            return normal;
+        }
+        let normalized = std::fs::canonicalize(&self.root)
+            .or_else(|_| std::path::absolute(&self.root))
+            .unwrap_or_else(|_| self.root.clone());
+        let digest = crate::oplog::sha256_hex(normalized.as_os_str().as_bytes());
+        short_socket_root().join(format!("peer-{}-", &digest[..8]))
+    }
+
+    /// Remove the socket files of peer targets' networks left by an earlier
+    /// run (none of their machines is running now). The files removed, by
+    /// path.
+    pub fn sweep_peer_sockets(&self) -> Vec<PathBuf> {
+        let stem = self.peer_socket_stem();
+        let (Some(dir), Some(prefix)) = (stem.parent(), stem.file_name()) else {
+            return Vec::new();
+        };
+        let prefix = prefix.as_bytes();
+        let mut removed = Vec::new();
+        let Ok(entries) = fs::read_dir(dir) else {
+            return removed;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.as_bytes();
+            // `<prefix><16 hexadecimal>.sock` and nothing else.
+            let ours = name.len() == prefix.len() + 16 + 5
+                && name.starts_with(prefix)
+                && name.ends_with(b".sock")
+                && name[prefix.len()..prefix.len() + 16]
+                    .iter()
+                    .all(u8::is_ascii_hexdigit);
+            if ours && fs::remove_file(entry.path()).is_ok() {
+                removed.push(entry.path());
+            }
+        }
+        removed
+    }
+
     /// Diagnostic record of the actual API socket location (written by
     /// [`HomeLayout::ensure`]); only present for the short form.
     pub fn socket_location_file(&self) -> PathBuf {
@@ -181,6 +230,50 @@ mod tests {
         assert_ne!(stem, other);
         assert!(edge.starts_with("/tmp/"), "{}", edge.display());
         assert!(edge.ends_with("run/display-"), "{}", edge.display());
+    }
+
+    #[test]
+    fn peer_sockets_are_under_run_or_short_and_only_theirs_are_swept() {
+        let near = HomeLayout::new("/tmp/h");
+        assert_eq!(near.peer_socket_stem(), PathBuf::from("/tmp/h/run/peer-"));
+        let _env_lock = SHORT_ENV_LOCK.lock().unwrap();
+        let previous = std::env::var_os(SHORT_SOCKET_ROOT_ENV);
+        std::env::set_var(SHORT_SOCKET_ROOT_ENV, "/tmp/sys-short");
+        // With `/run/peer-`, 16 characters and `.sock`: 100 bytes.
+        let far = HomeLayout::new(format!("/tmp/{}", "h".repeat(64))).peer_socket_stem();
+        let edge = HomeLayout::new(format!("/tmp/{}", "h".repeat(63))).peer_socket_stem();
+        match previous {
+            Some(value) => std::env::set_var(SHORT_SOCKET_ROOT_ENV, value),
+            None => std::env::remove_var(SHORT_SOCKET_ROOT_ENV),
+        }
+        let text = far.to_string_lossy().into_owned();
+        assert!(text.starts_with("/tmp/sys-short/peer-"), "{text}");
+        assert_eq!(text.len(), "/tmp/sys-short/peer-".len() + 9, "{text}");
+        assert!(edge.ends_with("run/peer-"), "{}", edge.display());
+
+        let root = PathBuf::from(format!("/tmp/sx-ps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let layout = HomeLayout::new(&root);
+        std::fs::create_dir_all(layout.run_dir()).unwrap();
+        let run = layout.run_dir();
+        let theirs = run.join("peer-0123456789abcdef.sock");
+        let others = [
+            run.join("api.sock"),
+            run.join("peer-0123456789abcdef.sock.keep"),
+            run.join("peer-0123.sock"),
+            run.join("peer-0123456789abcdeg.sock"),
+            run.join("display-0123456789abcdef.sock"),
+        ];
+        std::fs::write(&theirs, b"").unwrap();
+        for other in &others {
+            std::fs::write(other, b"").unwrap();
+        }
+        assert_eq!(layout.sweep_peer_sockets(), vec![theirs.clone()]);
+        assert!(!theirs.exists());
+        for other in &others {
+            assert!(other.exists(), "{}", other.display());
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

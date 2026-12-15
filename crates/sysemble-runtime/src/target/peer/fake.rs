@@ -4,6 +4,8 @@
 
 use std::fs;
 use std::io::Write;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixDatagram;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,6 +39,9 @@ pub struct FakePeerState {
     pub serial_on_start: Vec<u8>,
     /// How many helpers were stopped.
     pub stopped: usize,
+    /// The network card's other end of the last machine started with one:
+    /// a test plays the guest on it.
+    pub wire: Option<UnixDatagram>,
 }
 
 /// The stand-in host. Clones share one state.
@@ -60,9 +65,19 @@ impl FakePeerHost {
 }
 
 impl PeerHost for FakePeerHost {
-    fn launch(&self, spec: &PeerSpec) -> Result<Box<dyn PeerProcess>, String> {
+    fn launch(
+        &self,
+        spec: &PeerSpec,
+        net: Option<OwnedFd>,
+    ) -> Result<Box<dyn PeerProcess>, String> {
+        if spec.network != net.is_some() {
+            return Err("a network card without its other end, or the other way round".to_string());
+        }
         let failure = self.with(|state| {
             state.launched.push(spec.clone());
+            if let Some(net) = net {
+                state.wire = Some(UnixDatagram::from(net));
+            }
             state.fail_start.take()
         });
         if let Some(failure) = failure {

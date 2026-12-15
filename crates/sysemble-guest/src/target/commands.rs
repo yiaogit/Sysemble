@@ -74,7 +74,7 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             stderr,
         } => reach::exec(
             state_dir,
-            &common.instance,
+            common.way(),
             login,
             *timeout_s,
             &reach::ExecOptions {
@@ -90,7 +90,7 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             to,
         } => reach::put(
             state_dir,
-            &common.instance,
+            common.way(),
             login,
             *timeout_s,
             &reach::PutOptions { from, to },
@@ -103,7 +103,7 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             max_bytes,
         } => reach::get(
             state_dir,
-            &common.instance,
+            common.way(),
             login,
             *timeout_s,
             &reach::GetOptions {
@@ -116,7 +116,7 @@ pub fn run(common: &Common, action: &Action) -> Result<Value, Failure> {
             login,
             timeout_s,
             path,
-        } => reach::sha256_command(state_dir, &common.instance, login, *timeout_s, path),
+        } => reach::sha256_command(state_dir, common.way(), login, *timeout_s, path),
         Action::Probe { work_root, files } => probe::run(work_root, files),
         Action::Link { nic, action } => m3::link(state_dir, &common.instance, *nic, action),
         Action::DiskError { disk, on } => m3::disk_error(state_dir, &common.instance, *disk, *on),

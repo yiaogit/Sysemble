@@ -277,6 +277,16 @@ pub struct TargetDefinition {
     /// `target/v2`：硬件时钟的起点（N4、N7.4）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<TargetClock>,
+    /// 只对 `backend: peer`：默认 `ssh`，一块只放运行时经 SSH 进来、被测机什么都出不去的网卡（端口是 `access.ssh.port`）；
+    /// `none` 时没有网卡，进出只有串口。写了 `ssh` 与不写相同；`emulated` 的被测机不能写。
+    #[serde(default, skip_serializing_if = "network_unwritten")]
+    pub network: Option<PeerNetworkMode>,
+}
+
+/// `network: ssh` is the same definition as none: it is not written out
+/// (MP contract item 10).
+fn network_unwritten(network: &Option<PeerNetworkMode>) -> bool {
+    !matches!(network, Some(PeerNetworkMode::None))
 }
 
 /// One network interface on a named network (N4).
@@ -449,6 +459,22 @@ impl TargetDefinition {
         self.backend() == TargetBackend::Peer
     }
 
+    /// A peer target's network: `ssh` unless `none` is written. `None` for
+    /// an emulated target, which has the emulator's own.
+    pub fn network(&self) -> Option<PeerNetworkMode> {
+        self.is_peer()
+            .then(|| self.network.unwrap_or(PeerNetworkMode::Ssh))
+    }
+
+    /// The same definition with `network: ssh` taken as unwritten (MP
+    /// contract item 10): the two are one definition.
+    pub fn normalized(mut self) -> Self {
+        if self.network == Some(PeerNetworkMode::Ssh) {
+            self.network = None;
+        }
+        self
+    }
+
     pub fn boot_timeout_s(&self) -> u64 {
         self.boot_timeout_s.unwrap_or(DEFAULT_BOOT_TIMEOUT_S)
     }
@@ -586,6 +612,11 @@ impl TargetDefinition {
         }
         if self.is_peer() {
             problems.extend(self.peer_problems());
+        } else if self.network.is_some() {
+            problems.push(
+                "network: only a `backend: peer` target has `network`; remove it (an emulated target has the emulator's own network)"
+                    .to_string(),
+            );
         }
         if !(1..=8).contains(&self.cpus()) {
             problems.push(format!("cpus: {} is outside 1–8", self.cpus()));
@@ -2313,6 +2344,61 @@ mod tests {
         emulated.backend = None;
         emulated.display = Some(false);
         assert_eq!(emulated.problems(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn network_is_a_peer_targets_and_ssh_is_the_same_as_not_writing_it() {
+        let of = |network: Option<&str>, backend: Option<&str>| -> TargetDefinition {
+            let mut value = json!({
+                "apiVersion": "sysemble.dev/target/v1",
+                "image": "out/disk.img",
+                "arch": "aarch64",
+            });
+            if let Some(backend) = backend {
+                value["backend"] = json!(backend);
+            }
+            if let Some(network) = network {
+                value["network"] = json!(network);
+            }
+            serde_json::from_value(value).unwrap()
+        };
+        let unwritten = of(None, Some("peer"));
+        let ssh = of(Some("ssh"), Some("peer"));
+        let none = of(Some("none"), Some("peer"));
+        assert_eq!(unwritten.network(), Some(PeerNetworkMode::Ssh));
+        assert_eq!(ssh.network(), Some(PeerNetworkMode::Ssh));
+        assert_eq!(none.network(), Some(PeerNetworkMode::None));
+        for target in [&unwritten, &ssh, &none] {
+            assert_eq!(target.problems(), Vec::<String>::new());
+        }
+        // `ssh` is not written out: the same bytes, and once normalized the
+        // same definition.
+        assert_eq!(
+            serde_json::to_vec(&ssh).unwrap(),
+            serde_json::to_vec(&unwritten).unwrap()
+        );
+        assert_eq!(ssh.clone().normalized(), unwritten);
+        assert_eq!(none.clone().normalized(), none);
+        assert_eq!(
+            serde_json::to_value(&none).unwrap()["network"],
+            json!("none")
+        );
+        // An emulated target may not have it, written either way.
+        for written in ["ssh", "none"] {
+            for backend in [None, Some("emulated")] {
+                let target = of(Some(written), backend);
+                assert_eq!(target.network(), None);
+                let problems = target.problems();
+                assert_eq!(problems.len(), 1, "{problems:?}");
+                assert!(problems[0].starts_with("network:"), "{problems:?}");
+                assert!(problems[0].contains("remove it"), "{problems:?}");
+            }
+        }
+        assert_eq!(of(None, None).network(), None);
+        // Anything else is not a network.
+        let mut nat = serde_json::to_value(&unwritten).unwrap();
+        nat["network"] = json!("nat");
+        assert!(serde_json::from_value::<TargetDefinition>(nat).is_err());
     }
 
     fn problems_of(change: impl FnOnce(&mut TargetDefinition)) -> Vec<String> {

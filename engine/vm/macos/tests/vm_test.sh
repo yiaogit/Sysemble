@@ -687,6 +687,20 @@ else
   fail "VZVM is missing the --extra-disk block-device wiring"
 fi
 
+# Every disk a guest boots with is attached cached: with the default
+# caching mode a Linux guest under the host's memory pressure reads zeros
+# (S34). (The probe's only validates a configuration; nothing boots it.)
+attachments=$(cat "$DIR/Sources/sysemble-vm/VZVM.swift" "$DIR/Sources/sysemble-vm/Target.swift" |
+  grep -c 'try VZDiskImageStorageDeviceAttachment(')
+cached=$(cat "$DIR/Sources/sysemble-vm/VZVM.swift" "$DIR/Sources/sysemble-vm/Target.swift" |
+  grep -c 'cachingMode: .cached,')
+if [ "$attachments" -ge 4 ] && [ "$attachments" = "$cached" ] &&
+    grep -q 'cachingMode: .cached,' "$DIR/Sources/sysemble-vm/Target.swift"; then
+  pass "every disk attachment ($attachments) is cached, a peer target's too"
+else
+  fail "a disk attachment is not cached ($cached of $attachments)"
+fi
+
 if grep -q 'isRegularFileStrict' "$DIR/Sources/sysemble-vm/Serve.swift"; then
   pass "serve rejects non-regular --extra-disk files (FIFOs, devices)"
 else
@@ -1172,7 +1186,16 @@ check_peer_bad() {
   fi
 }
 check_peer_bad "--repo" "--repo is not available with --mode target" --repo "$REPO"
-check_peer_bad "--mac" "--mac is not available" --mac 02:00:00:00:00:01
+# P1b: a network card is --net-fd with --mac, both or neither; the
+# descriptor must be a datagram socket.
+check_peer_bad "--mac alone" "--net-fd and --mac go together" --mac 02:33:00:00:00:02
+check_peer_bad "--net-fd alone" "--net-fd and --mac go together" --net-fd 3
+check_peer_bad "--net-fd 1" "descriptor number above 2" --net-fd 1 --mac 02:33:00:00:00:02
+check_peer_bad "a closed --net-fd" "is not a datagram socket" --net-fd 9 --mac 02:33:00:00:00:02
+check_peer_bad "a bad --mac" "--mac must be six" --net-fd 3 --mac 02:33:00:00:00
+check_peer_bad "--egress" "--egress is not available" --egress off
+out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" --control-stdin --net-fd 3 --mac 02:33:00:00:00:02 3<"$0" 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'is not a datagram socket'; then pass "serve --mode target: a file as --net-fd is a usage error (exit 2)"; else fail "serve --mode target: a file as --net-fd (exit $rc): $out"; fi
 check_peer_bad "--image-dir" "--image-dir is not available" --image-dir "$IMAGE_DIR"
 out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" 2>&1); rc=$?
 if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'needs --control-stdin'; then pass "serve --mode target without --control-stdin is a usage error (exit 2)"; else fail "serve --mode target without --control-stdin (exit $rc): $out"; fi
@@ -1180,6 +1203,8 @@ out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --control-stdin 
 if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'missing required option --disk'; then pass "serve --mode target without --disk is a usage error (exit 2)"; else fail "serve --mode target without --disk (exit $rc): $out"; fi
 out=$("$BIN" serve --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --disk "$PEER_T/d.img" 2>&1); rc=$?
 if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--disk is only for --mode target'; then pass "serve env mode with --disk is a usage error (exit 2)"; else fail "serve env mode with --disk (exit $rc): $out"; fi
+out=$("$BIN" serve --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --net-fd 3 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--net-fd is only for --mode target'; then pass "serve env mode with --net-fd is a usage error (exit 2)"; else fail "serve env mode with --net-fd (exit $rc): $out"; fi
 
 
 # MARK: - Summary

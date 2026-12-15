@@ -396,7 +396,7 @@ pub struct Supervisor {
     /// Workspaces whose delivered tool has been checked since they last
     /// started: `target.*` calls come often, and checking it again each time
     /// would cost two more round trips into the workspace per call.
-    target_tool_ready: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    target_tool_ready: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
     /// Per workspace, the text read off the frame of its target seen last.
     target_readings: std::sync::Mutex<BTreeMap<String, Arc<crate::target::screen::LastReading>>>,
     /// Workspaces with a self-test (`check.run`) in progress, and its job.
@@ -525,7 +525,7 @@ impl Supervisor {
             frame_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
-            target_tool_ready: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            target_tool_ready: Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new())),
             target_readings: std::sync::Mutex::new(BTreeMap::new()),
             checks: slots::Slots::new(),
             bisects: slots::Slots::new(),

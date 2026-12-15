@@ -66,7 +66,7 @@ pub fn parse_definition(text: &[u8]) -> Result<TargetDefinition, ApiError> {
     })?;
     let problems = definition.problems();
     if problems.is_empty() {
-        Ok(definition)
+        Ok(definition.normalized())
     } else {
         Err(ApiError::invalid(format!(
             "the target definition has problems: {}",

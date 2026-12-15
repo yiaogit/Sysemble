@@ -77,8 +77,14 @@ usage:
   sysemble-guest target disk-error --state-dir <DIR> --instance <ID> --disk <k> (--on | --off)
   sysemble-guest target balloon --state-dir <DIR> --instance <ID> (--mb <N> | --query)
   sysemble-guest target clock --state-dir <DIR> --instance <ID> --offset-ms <N>
+  sysemble-guest target connect --socket <PATH>
 
-Every subcommand prints exactly one JSON object on success or failure.
+A peer target is reached with `--via <SOCKET>` instead of `--instance <ID>`
+(exec, put, get, sha256 only); its SSH client's ProxyCommand is `target
+connect`, which carries standard input and output to the socket file and
+prints nothing of its own.
+
+Every other subcommand prints exactly one JSON object on success or failure.
 See docs/design/0008-target-driver.md section 4 for the fields and exit codes.",
         version = env!("CARGO_PKG_VERSION")
     )

@@ -548,7 +548,7 @@ that the v3 guest bootstrap implements.
 ```sh
 sysemble-vm serve --mode target --state-dir <dir> --name <target> \
     --disk <raw image> [--cpus 2] [--memory-mb 2048] [--display 1280x800] \
-    --control-stdin
+    --control-stdin [--net-fd 3 --mac 02:33:00:00:00:02]
 ```
 
 A peer target: a target under test that runs on the host beside the
@@ -558,7 +558,10 @@ firmware's variables in `<state-dir>/efi-vars.fd` and the machine identifier
 in `<state-dir>/machine-id` (both kept between starts). Devices: the disk
 (virtio block), entropy, the serial console (written afresh to
 `<state-dir>/serial.log` at every start; input through a pipe), a display of
-the given size, a USB keyboard and a USB pointer. No network card, no shared
+the given size, a USB keyboard and a USB pointer, and with `--net-fd <n>
+--mac <address>` a virtio network card whose other end is the datagram socket
+the runtime hands over as descriptor `<n>` (its forwarder lets SSH in and
+nothing out; without the two options there is no card). No shared
 directory, no control directory, no kernel command line of ours (the image's
 own boot loader decides), and no readiness handshake: `{"event":"ready",…}`
 (`state`, `name`, `pid`, `boot_id`, `started_at`) is sent once the machine has
@@ -566,10 +569,12 @@ started. The picture is read from a window that is never shown, as for a
 workspace with a display.
 
 Refused with exit 2 before anything is touched: `--image-dir`, `--repo`,
-`--repo-ro`, `--no-repo`, `--mac`, `--egress`, `--extra-disk`,
+`--repo-ro`, `--no-repo`, `--egress`, `--extra-disk`,
 `--ready-timeout`, `--shutdown-timeout`, `--json`; a missing `--state-dir`,
-`--name`, `--disk` or `--control-stdin`. `--disk` is refused in the other
-modes.
+`--name`, `--disk` or `--control-stdin`; `--net-fd` without `--mac` or the
+other way round, a descriptor of 2 or below, one that is not a datagram
+socket, an address that is not six two-digit hexadecimal groups. `--disk` and
+`--net-fd` are refused in the other modes.
 
 Its control channel has `status`, `pause`, `resume`, `stop` and `frame` as
 above, and three more:

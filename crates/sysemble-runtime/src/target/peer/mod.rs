@@ -11,15 +11,18 @@
 //!
 //! * [`clone`] — taking the image without trusting the directory it is in.
 //! * [`keymap`] — the emulator's key names as the host's keys.
+//! * [`net`] — the network card's other end: SSH in, nothing out (P1b).
 //! * [`PeerDriver`] — the driver interface for a peer target.
 
 pub mod clone;
 pub mod fake;
 pub mod keymap;
+pub mod net;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -29,14 +32,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sysemble_api::{
-    PeerNetworkStatus, PeerTargetStatus, PointerAction, PEER_SILENT_SERIAL_AFTER_S,
-    PEER_SILENT_SERIAL_HINT, POINTER_ACTIONS_MAX,
+    PeerNetworkMode, PeerNetworkStatus, PeerTargetStatus, PointerAction,
+    PEER_SILENT_SERIAL_AFTER_S, PEER_SILENT_SERIAL_HINT, POINTER_ACTIONS_MAX,
 };
 
 use super::driver::{
-    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExitBy, ExitInfo, Frame,
-    PointerReceipt, PresentStatus, SerialChunk, StatusReport, StopReason, TargetDriver, TextBuffer,
-    UpReport, Was, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS, POINTER_GAP_MS, SERIAL_WRITE_MAX,
+    DownReport, DriverError, DriverErrorKind, EmulatorInfo, ExecReport, ExitBy, ExitInfo, Frame,
+    Login, Moved, PointerReceipt, PresentStatus, SerialChunk, StatusReport, StopReason,
+    TargetDriver, TextBuffer, UpReport, Was, KEYS_PER_CALL, KEY_GAP_MS, KEY_HOLD_MS,
+    POINTER_GAP_MS, SERIAL_WRITE_MAX,
 };
 use super::launch::{Instance, LaunchSpec};
 
@@ -69,6 +73,9 @@ pub struct PeerSpec {
     pub display: (u32, u32),
     /// Where the helper's own log goes.
     pub log: PathBuf,
+    /// A network card, its other end handed over with the launch (MP
+    /// contract item 10); `false`: none.
+    pub network: bool,
 }
 
 /// An answer the helper gave that was not `ok`.
@@ -81,7 +88,27 @@ pub struct Refused {
 
 /// Starts helpers. The real one runs `sysemble-vm`; tests put a stand-in.
 pub trait PeerHost: Send + Sync {
-    fn launch(&self, spec: &PeerSpec) -> Result<Box<dyn PeerProcess>, String>;
+    /// `net`: the helper's end of the network card's frame pair, exactly
+    /// when `spec.network`.
+    fn launch(&self, spec: &PeerSpec, net: Option<OwnedFd>)
+        -> Result<Box<dyn PeerProcess>, String>;
+}
+
+/// How a peer target is reached for a command or a file (MP contract item
+/// 11, revision 2): the workspace's own tool, the same as for an emulated
+/// target, logs in through the target's socket file forwarded into the
+/// workspace. The supervisor provides it; tests put a stand-in.
+pub trait PeerReach: Send + Sync {
+    /// Make the socket file `local` reachable inside the workspace, under
+    /// a name made of `mark`; where it is there, and what keeps it there.
+    fn forward(
+        &self,
+        mark: &str,
+        local: &Path,
+    ) -> Result<(String, crate::exec::Forward), DriverError>;
+    /// The workspace's tool, logging in through `remote` (a path in the
+    /// workspace) instead of a forwarded port.
+    fn tool(&self, remote: &str) -> Result<Arc<dyn TargetDriver>, DriverError>;
 }
 
 /// One running helper.
@@ -125,6 +152,10 @@ struct PeerState {
     /// Bytes copied instead of cloned when the image was put in place.
     #[serde(default)]
     copied_bytes: Option<u64>,
+    /// The guest port connections are forwarded to; `None`: no network
+    /// card (`network: none`, and every target of the first half).
+    #[serde(default)]
+    network_port: Option<u16>,
 }
 
 fn by_name(by: ExitBy) -> &'static str {
@@ -152,6 +183,12 @@ struct Machine {
     /// `workspace/target`, for the budget's list of who takes memory.
     label: String,
     memory_mb: u64,
+    /// The other end of its network card; dropped with the machine, which
+    /// removes the socket file.
+    net: Option<net::Forwarder>,
+    /// Its socket file forwarded into the workspace, once it has been
+    /// reached into: where, and what keeps it there.
+    forward: Option<(String, crate::exec::Forward)>,
 }
 
 /// The helpers of every peer target this runtime has started, by the
@@ -293,6 +330,15 @@ pub struct PeerDriver {
     host: Arc<dyn PeerHost>,
     /// Copy the image even where it could be cloned (tests).
     force_copy: bool,
+    /// For a new target: the guest port of its network, `None` for no
+    /// network card. A target started again keeps what it was made with.
+    network_port: Option<u16>,
+    /// Where socket files are made: this, 16 characters of the target's
+    /// identity and `.sock` (MP contract item 10, revision 2).
+    socket_stem: Option<PathBuf>,
+    /// How commands and files get in; `None` where nothing is to be
+    /// reached (an `up`, a `status`).
+    reach: Option<Arc<dyn PeerReach>>,
 }
 
 impl PeerDriver {
@@ -310,12 +356,51 @@ impl PeerDriver {
             machines,
             host,
             force_copy: false,
+            network_port: None,
+            socket_stem: None,
+            reach: None,
         }
     }
 
     pub fn copying(mut self) -> Self {
         self.force_copy = true;
         self
+    }
+
+    /// A new target gets a network card that lets connections to `port`
+    /// in; `None`: no card.
+    pub fn with_network(mut self, port: Option<u16>) -> Self {
+        self.network_port = port;
+        self
+    }
+
+    pub fn with_socket_stem(mut self, stem: PathBuf) -> Self {
+        self.socket_stem = Some(stem);
+        self
+    }
+
+    pub fn with_reach(mut self, reach: Arc<dyn PeerReach>) -> Self {
+        self.reach = Some(reach);
+        self
+    }
+
+    /// The target's mark in the names of its socket files: 16 hexadecimal
+    /// characters of its identity.
+    pub fn mark(instance: &Instance) -> String {
+        hex_sha256(instance.as_str().as_bytes())[..16].to_string()
+    }
+
+    /// The socket file of `instance`'s forwarder.
+    fn socket_of(&self, instance: &Instance) -> Result<PathBuf, DriverError> {
+        let stem = self.socket_stem.as_ref().ok_or_else(|| {
+            driver_error(
+                DriverErrorKind::Internal,
+                "no place is set for a peer target's socket file",
+            )
+        })?;
+        let mut name = stem.as_os_str().to_owned();
+        name.push(format!("{}.sock", Self::mark(instance)));
+        Ok(PathBuf::from(name))
     }
 
     fn state_path(&self) -> PathBuf {
@@ -360,6 +445,7 @@ impl PeerDriver {
             memory_mb,
             display: PEER_DISPLAY,
             log: self.dir.join(HELPER_LOG),
+            network: false,
         }
     }
 
@@ -370,10 +456,22 @@ impl PeerDriver {
         // not this one's.
         let _ = fs::remove_file(self.dir.join(SERIAL_LOG));
         let _ = fs::remove_file(self.dir.join(FRAME_FILE));
-        let spec = self.spec(state.cpus, state.memory_mb);
+        let mut spec = self.spec(state.cpus, state.memory_mb);
+        // The forwarder is there before the machine: its card is attached
+        // to it from the first frame.
+        let (forwarder, card) = match state.network_port {
+            Some(port) => {
+                let socket = self.socket_of(instance)?;
+                let (forwarder, card) = net::Forwarder::start(&socket, port)
+                    .map_err(|error| io_error("the peer target's network cannot be made", error))?;
+                spec.network = true;
+                (Some(forwarder), Some(card))
+            }
+            None => (None, None),
+        };
         let mut process = self
             .host
-            .launch(&spec)
+            .launch(&spec, card)
             .map_err(|message| driver_error(DriverErrorKind::StartFailed, message))?;
         let started_at = match process.wait_started(START_TIMEOUT) {
             Ok(started_at) => started_at,
@@ -404,6 +502,8 @@ impl PeerDriver {
                 boot: state.boot,
                 label: self.name.clone(),
                 memory_mb: state.memory_mb,
+                net: forwarder,
+                forward: None,
             },
         );
         Ok(UpReport {
@@ -509,6 +609,69 @@ impl PeerDriver {
                 )
             }
         })
+    }
+
+    /// The workspace's tool, reaching the running `instance` through its
+    /// socket file forwarded into the workspace: forwarded the first time,
+    /// and again when the forward has gone (the workspace was started
+    /// again, say).
+    fn reached(&self, instance: &Instance) -> Result<Arc<dyn TargetDriver>, DriverError> {
+        let reach = self.reach.clone().ok_or_else(|| {
+            driver_error(
+                DriverErrorKind::Internal,
+                "nothing is set to reach into a peer target with",
+            )
+        })?;
+        let machine = self.running(instance)?;
+        let standing = {
+            let mut machine = machine
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if machine.net.is_none() {
+                return Err(driver_error(
+                    DriverErrorKind::Invalid,
+                    format!(
+                        "the peer target `{}` has no way in or out: it has no network card",
+                        self.name
+                    ),
+                ));
+            }
+            let alive = machine
+                .forward
+                .as_mut()
+                .is_some_and(|(_, forward)| forward.alive());
+            if alive {
+                machine.forward.as_ref().map(|(remote, _)| remote.clone())
+            } else {
+                machine.forward = None;
+                None
+            }
+        };
+        let remote = match standing {
+            Some(remote) => remote,
+            None => {
+                // Made without holding the machine: it takes a moment, and
+                // the target's status is served meanwhile.
+                let socket = self.socket_of(instance)?;
+                let (remote, forward) = reach.forward(&Self::mark(instance), &socket)?;
+                let mut machine = machine
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let first = match machine.forward.as_mut() {
+                    Some((first, kept)) => kept.alive().then(|| first.clone()),
+                    None => None,
+                };
+                match first {
+                    // Another call made one meanwhile: the first one stays.
+                    Some(first) => first,
+                    None => {
+                        machine.forward = Some((remote.clone(), forward));
+                        remote
+                    }
+                }
+            }
+        };
+        reach.tool(&remote)
     }
 
     fn serial_bytes(&self) -> u64 {
@@ -631,6 +794,7 @@ impl TargetDriver for PeerDriver {
                     clone::Placed::Cloned => None,
                     clone::Placed::Copied(bytes) => Some(bytes),
                 },
+                network_port: self.network_port,
             };
             self.save(&state)?;
             self.start(&launch.instance, state)
@@ -936,13 +1100,20 @@ impl TargetDriver for PeerDriver {
 
     fn peer_status(&self, instance: &Instance) -> Option<PeerTargetStatus> {
         let state = self.state_of(instance)?;
+        // What its forwarder has seen this boot; nothing while it is not
+        // running.
+        let mut seen = net::Stats::default();
         let helper_running = self.machines.get(instance).is_some_and(|machine| {
-            machine
+            let mut machine = machine
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .process
-                .exited()
-                .is_none()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let running = machine.process.exited().is_none();
+            if running {
+                if let Some(forwarder) = &machine.net {
+                    seen = forwarder.stats();
+                }
+            }
+            running
         });
         let serial_seen = self.serial_bytes() > 0;
         let silent_for = crate::oplog::parse_timestamp(&state.started_at)
@@ -951,12 +1122,69 @@ impl TargetDriver for PeerDriver {
             .unwrap_or(0);
         let hint = (!serial_seen && silent_for >= PEER_SILENT_SERIAL_AFTER_S as i64 * 1000)
             .then(|| PEER_SILENT_SERIAL_HINT.to_string());
+        let network = match state.network_port {
+            None => PeerNetworkStatus::none(),
+            Some(_) => PeerNetworkStatus {
+                mode: PeerNetworkMode::Ssh,
+                address: seen
+                    .address_given
+                    .then(|| net::Config::default().guest.to_string()),
+                dropped_outbound: seen.drop_outbound,
+                dropped_to_gateway: seen.drop_to_gateway,
+            },
+        };
         Some(PeerTargetStatus {
             helper_running,
             serial_seen,
             hint,
-            network: PeerNetworkStatus::none(),
+            network,
         })
+    }
+
+    fn exec(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<ExecReport, DriverError> {
+        self.reached(instance)?
+            .exec(instance, login, command, timeout)
+    }
+
+    fn put(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        from_guest_path: &str,
+        to: &str,
+        timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        self.reached(instance)?
+            .put(instance, login, from_guest_path, to, timeout)
+    }
+
+    fn get(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        from: &str,
+        to_guest_path: &str,
+        timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        self.reached(instance)?
+            .get(instance, login, from, to_guest_path, timeout)
+    }
+
+    fn file_sha256(
+        &self,
+        instance: &Instance,
+        login: &Login,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<Moved, DriverError> {
+        self.reached(instance)?
+            .file_sha256(instance, login, path, timeout)
     }
 }
 
@@ -1042,19 +1270,27 @@ const GATED: &[(&str, &str, Availability, &str)] = &[
         Availability::Never,
         "watch it frame by frame: `target frame`, or `target ui` to read the screen",
     ),
-    (
-        "target.exec",
-        "a way to run commands",
-        Availability::Later(Some("P1b")),
-        "type at its console: `target input --text`, and read it with `target ui` or `target serial`",
-    ),
-    (
-        "target.copy",
-        "a way to copy files",
-        Availability::Later(Some("P1b")),
-        "type at its console: `target input --text`, and read it with `target ui` or `target serial`",
-    ),
 ];
+
+/// The methods that need a way into the target (MP contract items 5 and
+/// 11): a network card and `access.ssh`.
+pub const NEED_A_WAY_IN: &[&str] = &["target.exec", "target.copy"];
+
+/// The refusal of `method` on a peer target that has no way in or out —
+/// `network: none`, or no `access.ssh` — before anything is reserved (MP
+/// contract item 5, after P1b).
+pub fn no_way_in(method: &str) -> sysemble_api::ApiError {
+    sysemble_api::ApiError::invalid("this target has no way in or out")
+        .with_next(
+            "log in at its serial console (`target input --to serial`); for SSH, remove `network: none` and write `access.ssh`",
+        )
+        .with_details(json!({
+            "backend": "peer",
+            "method": method,
+            "available": "never",
+            "package": null,
+        }))
+}
 
 /// The refusal of `method` on a peer target, before anything is reserved or
 /// started: `SYSEMBLE_INVALID_ARGUMENT`, with what is missing, whether it is
@@ -1107,8 +1343,6 @@ mod refusal_tests {
             ("target.fault", "later", Value::Null),
             ("target.link", "never", Value::Null),
             ("target.display", "never", Value::Null),
-            ("target.exec", "later", json!("P1b")),
-            ("target.copy", "later", json!("P1b")),
         ];
         let count = expected.len();
         for (method, available, package) in expected {
@@ -1135,8 +1369,30 @@ mod refusal_tests {
             "target.input",
             "target.wait",
             "target.ui",
+            // P1b: there when the target has a way in (`no_way_in` when not).
+            "target.exec",
+            "target.copy",
         ] {
             assert!(refusal(method).is_none(), "{method}");
+        }
+    }
+
+    #[test]
+    fn without_a_way_in_commands_and_files_are_refused_for_good() {
+        for method in NEED_A_WAY_IN {
+            let error = no_way_in(method);
+            assert_eq!(error.code, ErrorCode::SysembleInvalidArgument);
+            assert_eq!(error.message, "this target has no way in or out");
+            assert_eq!(
+                error.details,
+                Some(
+                    json!({"backend": "peer", "method": method, "available": "never", "package": null})
+                )
+            );
+            let next = error.next.unwrap();
+            assert!(next.contains("serial"), "{next}");
+            assert!(next.contains("network: none"), "{next}");
+            assert!(next.contains("access.ssh"), "{next}");
         }
     }
 }

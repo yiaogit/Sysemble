@@ -68,6 +68,17 @@ jobs:
         env:
           SYSEMBLE_REQUIRE_REAL_SSHD: "1"
         timeout-minutes: 10
+      - name: Test the network of a peer target against a real network stack
+        run: |
+          sudo apt-get install -y --no-install-recommends busybox
+          sudo modprobe tun || true
+          cargo build -p sysemble-guest
+          test_binary="$(cargo test -p sysemble-runtime --test peer_net_root --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "peer_net_root" and .executable != null) | .executable' | tail -n 1)"
+          test -x "$test_binary"
+          sudo env SYSEMBLE_REQUIRE_PEER_NET_ROOT=1 SYSEMBLE_GUEST_BIN="$PWD/target/debug/sysemble-guest" \
+            "$test_binary" --ignored --exact the_network_of_a_peer_target_against_a_real_stack --nocapture
+        timeout-minutes: 10
       - name: Test target save points and comparison with real disks
         run: |
           cargo build -p sysemble-guest

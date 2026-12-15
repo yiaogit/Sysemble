@@ -6,11 +6,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sysemble_api::{ApiError, ErrorCode};
+use sysemble_api::{ApiError, ErrorCode, PeerNetworkMode};
 
 use super::Supervisor;
+use crate::home::HomeLayout;
 use crate::target::peer::{self, PeerDriver};
 use crate::target::roster::Roster;
+use crate::target::service::parse_definition;
 use crate::target::store::TargetStore;
 use crate::target::{StopReason, TargetDriver};
 
@@ -46,15 +48,16 @@ impl Supervisor {
         name: &str,
         target: &str,
         repo: Option<PathBuf>,
-    ) -> Arc<dyn TargetDriver> {
+    ) -> PeerDriver {
         let store = TargetStore::new(&self.targets_root().join(name), target);
-        Arc::new(PeerDriver::new(
+        PeerDriver::new(
             store.dir(),
             repo,
             &format!("{name}/{target}"),
             Arc::clone(&self.peers),
             self.peer_host(),
-        ))
+        )
+        .with_socket_stem(HomeLayout::new(&self.config.home).peer_socket_stem())
     }
 
     /// Refuse `method` on target `target` of workspace `name` when that is
@@ -68,6 +71,28 @@ impl Supervisor {
     ) -> Result<(), ApiError> {
         match peer::refusal(method) {
             Some(refusal) if self.is_peer_target(name, target) => Err(refusal),
+            None if peer::NEED_A_WAY_IN.contains(&method) && self.is_peer_target(name, target) => {
+                // A way in is a network card and `access.ssh` (MP contract
+                // item 11). A definition that cannot be read is left to the
+                // call to report.
+                let store = TargetStore::new(&self.targets_root().join(name), target);
+                let no_way_in = store
+                    .definition()
+                    .ok()
+                    .and_then(|text| parse_definition(&text).ok())
+                    .is_some_and(|definition| {
+                        definition.network() != Some(PeerNetworkMode::Ssh)
+                            || !definition
+                                .access
+                                .as_ref()
+                                .is_some_and(|access| access.ssh.is_some())
+                    });
+                if no_way_in {
+                    Err(peer::no_way_in(method))
+                } else {
+                    Ok(())
+                }
+            }
             _ => Ok(()),
         }
     }
@@ -184,19 +209,24 @@ impl Supervisor {
     /// Remove what peer targets left behind that no record names (MP
     /// contract item 3). Called when the supervisor starts: nothing runs yet.
     pub(super) fn sweep_peers(&self) -> Vec<PathBuf> {
-        peer::sweep(&self.targets_root(), &|target_dir, instance| {
-            let (Some(parent), Some(target)) = (
-                target_dir.parent(),
-                target_dir.file_name().and_then(|name| name.to_str()),
-            ) else {
-                return false;
-            };
-            TargetStore::new(parent, target)
-                .load()
-                .ok()
-                .flatten()
-                .is_some_and(|record| record.is_peer() && record.instance.as_str() == instance)
-        })
+        let mut removed = HomeLayout::new(&self.config.home).sweep_peer_sockets();
+        removed.extend(peer::sweep(
+            &self.targets_root(),
+            &|target_dir, instance| {
+                let (Some(parent), Some(target)) = (
+                    target_dir.parent(),
+                    target_dir.file_name().and_then(|name| name.to_str()),
+                ) else {
+                    return false;
+                };
+                TargetStore::new(parent, target)
+                    .load()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|record| record.is_peer() && record.instance.as_str() == instance)
+            },
+        ));
+        removed
     }
 }
 

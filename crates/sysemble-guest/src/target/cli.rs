@@ -13,6 +13,20 @@ use crate::target::m3::{BalloonAction, LinkAction};
 pub struct Common {
     pub state_dir: PathBuf,
     pub instance: String,
+    /// `exec`, `put`, `get`, `sha256` of a peer target: the socket file it
+    /// is reached through, instead of an instance (MP contract item 11,
+    /// revision 2).
+    pub via: Option<String>,
+}
+
+impl Common {
+    /// Which target a call into a target reaches.
+    pub fn way(&self) -> crate::target::reach::Way<'_> {
+        match &self.via {
+            Some(socket) => crate::target::reach::Way::Via(socket),
+            None => crate::target::reach::Way::Instance(&self.instance),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -126,6 +140,11 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         println!("{}", crate::target::global_help());
         return ExitCode::from(exit::OK);
     }
+    // `connect` is the `ProxyCommand` of a call into a peer target: its
+    // standard input and output are the connection, so it answers nothing.
+    if args.first().is_some_and(|first| first == "connect") {
+        return connect_main(&args[1..]);
+    }
     let parsed = match parse(args) {
         Ok(parsed) => parsed,
         Err(failure) => return ExitCode::from(print_failure(&failure)),
@@ -139,6 +158,29 @@ pub fn main(args: Vec<OsString>) -> ExitCode {
         Err(_) => ExitCode::from(print_failure(&Failure::internal(
             "target driver panicked; see standard error",
         ))),
+    }
+}
+
+/// `target connect --socket <path>`: carry standard input to the socket
+/// file and what comes back to standard output, until the far end closes.
+fn connect_main(args: &[OsString]) -> ExitCode {
+    let socket = match args {
+        [flag, path] if flag == "--socket" => path.to_str().map(str::to_string),
+        _ => None,
+    };
+    let Some(socket) = socket.filter(|socket| crate::target::reach::plain_socket_path(socket))
+    else {
+        eprintln!(
+            "sysemble-guest: usage: target connect --socket <absolute path of plain characters>"
+        );
+        return ExitCode::from(exit::USAGE);
+    };
+    match crate::target::reach::connect(std::path::Path::new(&socket)) {
+        Ok(()) => ExitCode::from(exit::OK),
+        Err(error) => {
+            eprintln!("sysemble-guest: cannot connect to {socket}: {error}");
+            ExitCode::from(1)
+        }
     }
 }
 
@@ -173,6 +215,7 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
         .ok_or_else(|| Failure::usage("missing target subcommand"))?;
     let mut state_dir: Option<PathBuf> = None;
     let mut instance: Option<String> = None;
+    let mut via: Option<String> = None;
     let mut launch: Option<PathBuf> = None;
     let mut resume = false;
     let mut display_socket = false;
@@ -256,6 +299,17 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
             "--state-dir" => {
                 seen.push("--state-dir");
                 state_dir = Some(path_value(value("--state-dir")?, "--state-dir")?);
+            }
+            "--via" => {
+                seen.push("--via");
+                let raw = value("--via")?;
+                let text = raw
+                    .to_str()
+                    .filter(|text| crate::target::reach::plain_socket_path(text))
+                    .ok_or_else(|| {
+                        Failure::usage("--via must be an absolute socket path of plain characters")
+                    })?;
+                via = Some(text.to_string());
             }
             "--instance" => {
                 seen.push("--instance");
@@ -409,7 +463,15 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
     } else {
         state_dir.ok_or_else(|| Failure::usage("--state-dir is required"))?
     };
-    let instance = if probe {
+    // A peer target is reached through its socket file, and only for a
+    // command, a file or a digest.
+    let reaching = matches!(subcommand.as_str(), "exec" | "put" | "get" | "sha256");
+    if via.is_some() && (!reaching || instance.is_some()) {
+        return Err(Failure::usage(
+            "--via goes with exec, put, get and sha256 only, and instead of --instance",
+        ));
+    }
+    let instance = if probe || via.is_some() {
         instance.unwrap_or_default()
     } else {
         instance.ok_or_else(|| Failure::usage("--instance is required"))?
@@ -643,6 +705,7 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
         Common {
             state_dir,
             instance,
+            via,
         },
         action,
     ))
@@ -650,7 +713,7 @@ fn parse(args: Vec<OsString>) -> Result<(Common, Action), Failure> {
 
 fn check_options(seen: &[&str], allowed: &[&str], command: &str) -> Result<(), Failure> {
     for option in seen {
-        if *option == "--state-dir" || *option == "--instance" {
+        if *option == "--state-dir" || *option == "--instance" || *option == "--via" {
             continue;
         }
         if !allowed.contains(option) {

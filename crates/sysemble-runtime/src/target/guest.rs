@@ -88,6 +88,10 @@ pub struct GuestDriver {
     exchange: Exchange,
     state_dir: String,
     remote_display: bool,
+    /// Reach a peer target through this socket file in the workspace
+    /// instead of an emulated target of the workspace (MP contract item
+    /// 11, revision 2): the tool is told `--via` and no instance.
+    via: Option<String>,
 }
 
 /// Removes an exchange file when the call is over, however it ends.
@@ -109,7 +113,16 @@ impl GuestDriver {
             exchange,
             state_dir: STATE_DIR.to_string(),
             remote_display: false,
+            via: None,
         }
+    }
+
+    /// Log in through the socket file `remote` in the workspace (a peer
+    /// target's, forwarded there) rather than to a target of the
+    /// workspace. Only `exec`, `put`, `get` and `sha256` are asked of it.
+    pub fn with_via(mut self, remote: &str) -> Self {
+        self.via = Some(remote.to_string());
+        self
     }
 
     /// Have the emulator serve its remote display at a socket file in the
@@ -146,9 +159,11 @@ impl GuestDriver {
             subcommand.to_string(),
             "--state-dir".to_string(),
             self.state_dir.clone(),
-            "--instance".to_string(),
-            instance.as_str().to_string(),
         ];
+        match &self.via {
+            Some(remote) => args.extend(["--via".to_string(), remote.clone()]),
+            None => args.extend(["--instance".to_string(), instance.as_str().to_string()]),
+        }
         args.extend_from_slice(extra);
         self.run_tool(subcommand, &args, timeout)
     }

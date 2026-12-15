@@ -203,6 +203,99 @@ impl ExecutorRunner {
     }
 }
 
+/// The exchange directory inside a workspace's control directory, where
+/// the tool's inputs and outputs are passed.
+fn exchange_of(access: &WorkspaceAccess) -> Result<Exchange, DriverError> {
+    let control = access.control_dir.as_path();
+    match (
+        control.parent(),
+        control.file_name().and_then(|name| name.to_str()),
+    ) {
+        (Some(root), Some(shared)) => {
+            Exchange::open(root, shared, EXCHANGE_NAME, GUEST_EXCHANGE_DIR)
+        }
+        _ => Err(DriverError::malformed(
+            "the workspace has no control directory",
+        )),
+    }
+}
+
+/// Where the tool keeps the files of its calls into peer targets (their
+/// SSH control sockets), in the workspace.
+const PEER_REACH_STATE_DIR: &str = "/var/tmp/sysemble-target/peer";
+
+/// Reaching a peer target from its workspace (MP contract item 11, revision
+/// 2): the target's socket file is forwarded into the workspace, and the
+/// workspace's own tool logs in through it — the same tool, login and
+/// limits as for an emulated target.
+struct WorkspaceReach {
+    executor: Arc<dyn Executor>,
+    access: WorkspaceAccess,
+    /// The tool on the host, or why there is none.
+    tool: Result<PathBuf, String>,
+    /// The workspace, for the record of where the tool is in place.
+    name: String,
+    tool_ready: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+}
+
+impl crate::target::peer::PeerReach for WorkspaceReach {
+    fn forward(
+        &self,
+        mark: &str,
+        local: &Path,
+    ) -> Result<(String, crate::exec::Forward), DriverError> {
+        let remote = format!(
+            "{}/peer-{mark}.sock",
+            self.executor.socket_dir(&self.access)
+        );
+        self.executor
+            .forward_socket(&self.access, &remote, local)
+            .map(|forward| (remote, forward))
+            .map_err(|error| {
+                DriverError::new(
+                    crate::target::DriverErrorKind::Unreachable,
+                    format!("the way into the peer target cannot be brought into the workspace: {error}"),
+                )
+            })
+    }
+
+    fn tool(&self, remote: &str) -> Result<Arc<dyn TargetDriver>, DriverError> {
+        let tool = self.tool.clone().map_err(|message| {
+            DriverError::new(crate::target::DriverErrorKind::Internal, message)
+        })?;
+        let ready = self
+            .tool_ready
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(&self.name);
+        if !ready {
+            self.executor
+                .deliver_tool(&self.access, &tool, checkpoint::GUEST_TOOL)
+                .map_err(|error| {
+                    DriverError::new(
+                        crate::target::DriverErrorKind::Unreachable,
+                        format!("cannot deliver sysemble-guest: {error}"),
+                    )
+                })?;
+            self.tool_ready
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(self.name.clone());
+        }
+        let driver = GuestDriver::new(
+            Box::new(ExecutorRunner {
+                executor: Arc::clone(&self.executor),
+                access: self.access.clone(),
+                tool,
+            }),
+            exchange_of(&self.access)?,
+        )
+        .with_state_dir(PEER_REACH_STATE_DIR)
+        .with_via(remote);
+        Ok(Arc::new(driver))
+    }
+}
+
 /// Put `name` among the workspaces with a call in progress, waiting up to
 /// `patience` for a call that is in progress there to end. `false`: it did
 /// not end in time, and nothing was claimed.
@@ -688,9 +781,21 @@ impl Supervisor {
         target: &str,
         access: &WorkspaceAccess,
     ) -> Result<Arc<dyn TargetDriver>, ApiError> {
-        // A peer target is not in the workspace: no tool there is involved.
+        // A peer target is not in the workspace: the tool there is involved
+        // only to reach into it (MP contract item 11, revision 2), and then
+        // only once it is asked to.
         if self.is_peer_target(name, target) {
-            return Ok(self.peer_driver(name, target, None));
+            let reach = WorkspaceReach {
+                executor: Arc::clone(&self.config.executor),
+                access: access.clone(),
+                tool: self.guest_tool().map_err(|error| error.message),
+                name: name.to_string(),
+                tool_ready: Arc::clone(&self.target_tool_ready),
+            };
+            return Ok(Arc::new(
+                self.peer_driver(name, target, None)
+                    .with_reach(Arc::new(reach)),
+            ));
         }
         if let Some(driver) = &self.config.target_driver {
             return Ok(if target == DEFAULT_TARGET_NAME {
@@ -733,19 +838,7 @@ impl Supervisor {
         state_dir: &str,
         remote_display: bool,
     ) -> Result<Arc<dyn TargetDriver>, ApiError> {
-        let control = access.control_dir.as_path();
-        let opened = match (
-            control.parent(),
-            control.file_name().and_then(|name| name.to_str()),
-        ) {
-            (Some(root), Some(shared)) => {
-                Exchange::open(root, shared, EXCHANGE_NAME, GUEST_EXCHANGE_DIR)
-            }
-            _ => Err(crate::target::DriverError::malformed(
-                "the workspace has no control directory",
-            )),
-        };
-        let exchange = opened.map_err(|error| ApiError::internal(error.message))?;
+        let exchange = exchange_of(access).map_err(|error| ApiError::internal(error.message))?;
         let driver = GuestDriver::new(
             Box::new(ExecutorRunner {
                 executor: Arc::clone(&self.config.executor),
@@ -864,15 +957,31 @@ impl Supervisor {
             None => None,
         };
         let existing = roster.store(&which).load().ok().flatten();
-        let peer = match (&existing, &text) {
+        let written = text
+            .as_ref()
+            .and_then(|text| crate::target::service::parse_definition(text).ok());
+        let peer = match (&existing, &written) {
             (Some(record), _) => record.is_peer(),
-            (None, Some(text)) => crate::target::service::parse_definition(text)
-                .is_ok_and(|definition| definition.is_peer()),
+            (None, Some(definition)) => definition.is_peer(),
             (None, None) => false,
         };
-        let driver = if peer {
+        let driver: Arc<dyn TargetDriver> = if peer {
             let repo = (!record.repo.host.is_empty()).then(|| PathBuf::from(&record.repo.host));
-            self.peer_driver(&name, &which, repo)
+            // A new one gets the network its definition says (MP contract
+            // item 10); one started again keeps the one it was made with.
+            let network_port = written.as_ref().and_then(|definition| {
+                (definition.network() == Some(sysemble_api::PeerNetworkMode::Ssh)).then(|| {
+                    definition
+                        .access
+                        .as_ref()
+                        .and_then(|access| access.ssh.as_ref())
+                        .map_or(22, |ssh| ssh.port())
+                })
+            });
+            Arc::new(
+                self.peer_driver(&name, &which, repo)
+                    .with_network(network_port),
+            )
         } else {
             self.target_driver(&name, &which, &access)?
         };
