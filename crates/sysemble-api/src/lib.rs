@@ -9,7 +9,8 @@
 //! - every method's typed request and result ([`methods`]),
 //! - the method registry ([`registry`]),
 //! - `spec/api/v1.json` ([`export`]),
-//! - the Markdown skill guide ([`guide`]).
+//! - the Markdown skill guide ([`guide`]),
+//! - the language of what people and agents read ([`i18n`]).
 //!
 //! The crate deliberately contains no socket, filesystem or process code. It
 //! is safe to use from the thin command-line client, the runtime, the test
@@ -20,6 +21,7 @@ pub mod envelope;
 pub mod error;
 pub mod export;
 pub mod guide;
+pub mod i18n;
 pub mod methods;
 pub mod registry;
 pub mod validate;
@@ -29,11 +31,12 @@ pub use envelope::{
     Actor, Client, ErrorFrame, EventFrame, EventKind, ReplyFrame, Request, ResultFrame,
 };
 pub use error::{ApiError, ErrorBody, ErrorCode};
+pub use i18n::Lang;
 pub use methods::*;
 pub use registry::{find, possible_errors, MethodSpec, METHODS};
 
 /// Wire protocol version carried in the request's `v` field (design 0005 §4.2).
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// Crate version. The runtime, the test host and the command line all live in
 /// the same app bundle and report this value through `hello`.

@@ -19,9 +19,19 @@ use crate::registry_cli::{self, MethodInvocation, Node, Wait};
 #[derive(Debug)]
 pub enum Invocation {
     Help(String),
-    Version { json: bool },
-    Skill { json: bool },
-    Doctor { json: bool },
+    Version {
+        json: bool,
+    },
+    Skill {
+        json: bool,
+    },
+    Config {
+        action: crate::config::Action,
+        json: bool,
+    },
+    Doctor {
+        json: bool,
+    },
     Method(MethodInvocation),
 }
 
@@ -217,6 +227,12 @@ pub fn parse(args: &[String]) -> Result<Invocation, ParseFailure> {
             reject_wait(wait, "skill", json)?;
             Ok(Invocation::Skill { json })
         }
+        "config" => {
+            reject_wait(wait, "config", json)?;
+            let action = crate::config::parse(&method_tokens[1..])
+                .map_err(|error| ParseFailure::Invalid { error, json })?;
+            Ok(Invocation::Config { action, json })
+        }
         other if other.starts_with('-') => Err(ParseFailure::Invalid {
             error: CliError::invalid(format!("unknown option `{other}`"))
                 .with_next("run `sysemble --help` for the available commands and options"),
@@ -329,6 +345,7 @@ fn local_topic(tokens: &[String]) -> Option<&str> {
     match tokens.first().map(String::as_str) {
         Some("version") | Some("--version") | Some("-V") => Some("version"),
         Some("skill") => Some("skill"),
+        Some("config") => Some("config"),
         _ => None,
     }
 }
@@ -342,6 +359,7 @@ pub fn execute(invocation: Invocation) -> u8 {
         }
         Invocation::Version { json } => local::version(json),
         Invocation::Skill { json } => local::skill(json),
+        Invocation::Config { action, json } => crate::config::run(action, json),
         Invocation::Doctor { json } => local::doctor(json),
         Invocation::Method(invocation) => run_method(invocation),
     }
@@ -834,8 +852,17 @@ fn report_error_with_record(
         }
     } else if error.is_user_in_control() {
         eprintln!("error: SYSEMBLE_USER_IN_CONTROL");
-        eprintln!("用户正在控制这个工位，不要重试、不要绕行。");
-        eprintln!("等用户明确说继续。");
+        eprintln!(
+            "{}",
+            sysemble_api::i18n::tr(
+                crate::lang::current(),
+                "用户正在控制这个工位，不要重试、不要绕行。"
+            )
+        );
+        eprintln!(
+            "{}",
+            sysemble_api::i18n::tr(crate::lang::current(), "等用户明确说继续。")
+        );
     } else {
         if let Some(job) = job.filter(|_| !error.is_user_in_control()) {
             eprintln!("job: {job}");

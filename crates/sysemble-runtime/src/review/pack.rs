@@ -23,6 +23,7 @@ use sysemble_api::{
 use serde_json::json;
 
 use super::rules::{self, ImageFacts, ImageNow, RuleInput, SideFacts, VerdictFacts};
+use crate::i18n::{fill, tr};
 use crate::nodes::{NodeMeta, WorkspaceNodes};
 use crate::oplog::{parse_timestamp, QueryFilters};
 use crate::supervisor::Supervisor;
@@ -311,7 +312,10 @@ fn operations(
         return (
             Vec::new(),
             0,
-            Some("这个节点没有记下当时操作记录的位置（M2 之前打的），列不出中间的操作".to_string()),
+            Some(
+                tr("这个节点没有记下当时操作记录的位置（M2 之前打的），列不出中间的操作")
+                    .to_string(),
+            ),
         );
     };
     let (after, note) = match base {
@@ -320,19 +324,25 @@ fn operations(
             Some(seq) => (seq, None),
             None => (
                 0,
-                Some(format!(
-                    "比较的节点 {} 没有记下操作记录的位置，从记录的开头列起",
-                    base.id()
+                Some(fill(
+                    "比较的节点 {node} 没有记下操作记录的位置，从记录的开头列起",
+                    &[("node", &base.id())],
                 )),
             ),
         },
     };
     let Ok(oplog) = supervisor.oplog() else {
-        return (Vec::new(), 0, Some("操作记录不可用".to_string()));
+        return (Vec::new(), 0, Some(tr("操作记录不可用").to_string()));
     };
     let found = match oplog.query(&QueryFilters::default()) {
         Ok(found) => found,
-        Err(error) => return (Vec::new(), 0, Some(format!("操作记录读不出：{error}"))),
+        Err(error) => {
+            return (
+                Vec::new(),
+                0,
+                Some(fill("操作记录读不出：{error}", &[("error", &error)])),
+            )
+        }
     };
     // Where the log stood is recorded when a checkpoint is made (L12). An
     // `env.checkpoint` is recorded when it has answered, so after that:
@@ -533,15 +543,15 @@ fn images_of(supervisor: &Supervisor, latest: Option<&EvidenceManifest>) -> Vec<
         .map(|file| {
             let now = if manifest.bisect.is_some() {
                 ImageNow::NotCompared(
-                    "二分的证据：输入取自某一步的源目录，不是共享目录本身，不比".to_string(),
+                    tr("二分的证据：输入取自某一步的源目录，不是共享目录本身，不比").to_string(),
                 )
             } else {
                 match (&root, verdict_ms) {
-                    (None, _) => ImageNow::NotCompared(format!(
-                        "工位 {} 的共享目录已不知道在哪里，不比",
-                        manifest.workspace
+                    (None, _) => ImageNow::NotCompared(fill(
+                        "工位 {env} 的共享目录已不知道在哪里，不比",
+                        &[("env", &manifest.workspace)],
                     )),
-                    (_, None) => ImageNow::NotCompared("证据的时刻读不出，不比".to_string()),
+                    (_, None) => ImageNow::NotCompared(tr("证据的时刻读不出，不比").to_string()),
                     (Some(root), Some(verdict_ms)) => {
                         look(Path::new(root), &file.path, file.size, verdict_ms)
                     }
@@ -564,7 +574,7 @@ pub(crate) fn look(root: &Path, path: &str, size_then: u64, verdict_ms: i64) -> 
             .components()
             .any(|component| !matches!(component, Component::Normal(_)))
     {
-        return ImageNow::NotCompared("路径不是共享目录里的相对路径，不比".to_string());
+        return ImageNow::NotCompared(tr("路径不是共享目录里的相对路径，不比").to_string());
     }
     let mut at = PathBuf::from(root);
     let mut components = relative.components().peekable();
@@ -595,7 +605,7 @@ pub(crate) fn look(root: &Path, path: &str, size_then: u64, verdict_ms: i64) -> 
             return match modified_ms {
                 Some(modified) if modified > verdict_ms => ImageNow::ModifiedAfter,
                 Some(_) => ImageNow::Unchanged,
-                None => ImageNow::NotCompared("文件的修改时间读不出，不比".to_string()),
+                None => ImageNow::NotCompared(tr("文件的修改时间读不出，不比").to_string()),
             };
         }
     }

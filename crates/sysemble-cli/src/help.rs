@@ -4,6 +4,7 @@
 //! all come from here. The local spec commands keep their own pages in
 //! `spec_commands.rs`.
 
+use sysemble_api::i18n::{fill, tr, Lang};
 use sysemble_api::registry::MethodSpec;
 use sysemble_api::{ErrorCode, PROTOCOL_VERSION, VERSION};
 
@@ -11,13 +12,15 @@ use crate::registry_cli::{argument_token, tree, usage, Node};
 
 /// The top-level page: registry commands plus the local commands and exit codes.
 pub fn general() -> String {
+    let lang = crate::lang::current();
     let mut text = String::new();
-    text.push_str(&format!(
-        "sysemble {} (protocol v{})\n\n",
-        VERSION, PROTOCOL_VERSION
+    text.push_str(&fill(
+        lang,
+        "sysemble {version}（协议 v{protocol}）\n\n",
+        &[("version", &VERSION), ("protocol", &PROTOCOL_VERSION)],
     ));
-    text.push_str("usage: sysemble <command> [options]\n\n");
-    text.push_str("commands:\n");
+    text.push_str(tr(lang, "用法：sysemble <命令> [选项]\n\n"));
+    text.push_str(tr(lang, "命令：\n"));
     let roots = tree();
     for root in &roots {
         for path in method_paths(root) {
@@ -27,28 +30,39 @@ pub fn general() -> String {
             text.push_str(&format!(
                 "  {:<38} {}\n",
                 format!("sysemble {path}"),
-                one_line(spec.summary)
+                one_line(tr(lang, spec.summary))
             ));
         }
     }
     text.push('\n');
-    text.push_str("local commands (no runtime needed for the local part):\n");
+    text.push_str(tr(lang, "本机命令（本机部分不需要运行时）：\n"));
     for (name, summary) in [
         ("validate <file>", "校验 buildspec.yaml 并报告诊断"),
         ("plan <file>", "把 buildspec.yaml 解析成构建计划"),
         ("version", "命令行、协议和运行时的版本"),
         ("skill", "输出与已安装版本匹配的 agent 使用指南"),
+        ("config", "查看或设置命令行的设置（语言）"),
         ("stages", "列出构建生命周期阶段"),
         ("help [command]", "显示帮助"),
     ] {
-        text.push_str(&format!("  {:<30} {}\n", name, summary));
+        text.push_str(&format!("  {:<30} {}\n", name, tr(lang, summary)));
     }
     text.push('\n');
-    text.push_str("global options:\n");
-    text.push_str("  --json                     输出恰好一个 JSON 对象\n");
-    text.push_str("  --wait[=秒]                耗时方法：拿到任务号后等待它结束\n");
-    text.push_str("  -h, --help                 显示帮助\n");
-    text.push_str("  -V, --version              显示版本\n\n");
+    text.push_str(tr(lang, "全局选项：\n"));
+    text.push_str(&option_line("--json", "输出恰好一个 JSON 对象", 27));
+    text.push_str(&option_line(
+        &format!("--wait[={}]", tr(lang, "秒")),
+        "耗时方法：拿到任务号后等待它结束",
+        27,
+    ));
+    text.push_str(&option_line(
+        "--lang <en|zh>",
+        "这一次用的语言（默认英文；也可以用 SYSEMBLE_LANG 或 sysemble config）",
+        27,
+    ));
+    text.push_str(&option_line("-h, --help", "显示帮助", 27));
+    text.push_str(&option_line("-V, --version", "显示版本", 27));
+    text.push('\n');
     text.push_str(&exit_codes());
     text
 }
@@ -94,63 +108,68 @@ fn collect_methods<'a>(node: &'a Node, methods: &mut Vec<&'a MethodSpec>) {
 }
 
 fn group(node: &Node) -> String {
+    let lang = crate::lang::current();
     let mut text = format!("sysemble {}\n\n", node.path);
-    text.push_str(&format!(
-        "usage: sysemble {} <subcommand> [options]\n\n",
-        node.path
+    text.push_str(&fill(
+        lang,
+        "用法：sysemble {path} <子命令> [选项]\n\n",
+        &[("path", &node.path)],
     ));
-    text.push_str("subcommands:\n");
+    text.push_str(tr(lang, "子命令：\n"));
     let mut methods = Vec::new();
     collect_methods(node, &mut methods);
     for spec in methods {
         text.push_str(&format!(
             "  {:<40} {}\n",
             format!("sysemble {}", spec.cli.unwrap_or(spec.name)),
-            one_line(spec.summary)
+            one_line(tr(lang, spec.summary))
         ));
     }
     text.push('\n');
-    text.push_str("global options:\n");
-    text.push_str("  --json        输出恰好一个 JSON 对象\n");
-    text.push_str("  -h, --help    显示帮助\n");
+    text.push_str(tr(lang, "全局选项：\n"));
+    text.push_str(&option_line("--json", "输出恰好一个 JSON 对象", 13));
+    text.push_str(&option_line("-h, --help", "显示帮助", 13));
     text
 }
 
 /// Help for one registry-backed method.
 pub fn method(spec: &MethodSpec) -> String {
+    let lang = crate::lang::current();
     let mut text = format!("sysemble {}\n\n", spec.cli.unwrap_or(spec.name));
-    text.push_str(&one_line(spec.summary));
+    text.push_str(&one_line(tr(lang, spec.summary)));
     text.push_str("\n\n");
-    text.push_str(spec.description);
+    text.push_str(tr(lang, spec.description));
     text.push_str("\n\n");
     let mut usage_text = usage(spec);
     if crate::command::writes_a_picture(spec.name) {
-        usage_text.push_str(" --out <路径>");
+        usage_text.push_str(&format!(" --out <{}>", tr(lang, "路径")));
     }
     if spec.name == "target.exec" {
-        text.push_str(
+        text.push_str(tr(
+            lang,
             "退出码是被测机里那条命令的退出码；它返回的数恰好等于某个接口错误的退出码时，\
              两者从退出码上分不开，要分清用 `--json` 看回执的 `ok`。被测机里的命令被信号\
              结束时报 255。超时之后被测机里的命令可能还在跑。命令把后台进程留在标准输出或\
-             标准错误上不放时要等到时限才返回：留后台进程就把它的输出重定向走。\n\n",
-        );
+             标准错误上不放时要等到时限才返回：留后台进程就把它的输出重定向走。",
+        ));
+        text.push_str("\n\n");
     }
-    text.push_str(&format!("usage: {usage_text}\n\n"));
-    text.push_str("arguments:\n");
+    text.push_str(&fill(lang, "用法：{usage}\n\n", &[("usage", &usage_text)]));
+    text.push_str(tr(lang, "参数：\n"));
     let mut any = false;
     for arg in spec.cli_args {
         any = true;
         text.push_str(&format!(
             "  {:<28} {}",
             argument_token(arg),
-            one_line(arg.help)
+            one_line(tr(lang, arg.help))
         ));
         let mut notes: Vec<String> = Vec::new();
         if arg.required {
-            notes.push("required".to_string());
+            notes.push(tr(lang, "必填").to_string());
         }
         if arg.repeatable {
-            notes.push("repeatable".to_string());
+            notes.push(tr(lang, "可重复").to_string());
         }
         if arg.key_value {
             notes.push("KEY=VALUE".to_string());
@@ -167,61 +186,86 @@ pub fn method(spec: &MethodSpec) -> String {
         text.push('\n');
     }
     if !any {
-        text.push_str("  （没有参数）\n");
+        text.push_str(&format!("  {}\n", tr(lang, "（没有参数）")));
     }
     if crate::command::writes_a_picture(spec.name) {
-        text.push_str(
-            "  --out <路径>                 必填；PNG 写到这个文件（命令行处理，不发运行时）\n",
-        );
+        text.push_str(&option_line(
+            &format!("--out <{}>", tr(lang, "路径")),
+            "必填；PNG 写到这个文件（命令行处理，不发运行时）",
+            28,
+        ));
     }
     text.push('\n');
-    text.push_str("global options:\n");
-    text.push_str("  --json        输出恰好一个 JSON 对象\n");
+    text.push_str(tr(lang, "全局选项：\n"));
+    text.push_str(&option_line("--json", "输出恰好一个 JSON 对象", 13));
     if spec.long_running {
-        text.push_str("  --wait[=秒]   拿到任务号后用 job.wait 等它结束；超时不取消\n");
+        text.push_str(&option_line(
+            &format!("--wait[={}]", tr(lang, "秒")),
+            "拿到任务号后用 job.wait 等它结束；超时不取消",
+            13,
+        ));
     }
-    text.push_str("  -h, --help    显示帮助\n\n");
-    text.push_str("exit codes:\n");
+    text.push_str(&option_line("-h, --help", "显示帮助", 13));
+    text.push('\n');
+    text.push_str(tr(lang, "退出码：\n"));
     for code in spec.possible_errors() {
         text.push_str(&format!(
             "  {:<3} {:<28} {}\n",
             code.exit_code(),
             code.as_str(),
-            code.description()
+            code.description_in(lang)
         ));
     }
     if spec.name == "doctor" {
-        text.push_str(
-            "\nlocal checks: 系统与芯片、helper 与虚拟化权限、基础镜像、SYSEMBLE_HOME 可写、\
-             磁盘空间、套接字、运行时应答；运行时在的话再合并它的 doctor 结果。\n",
-        );
+        text.push_str(tr(lang, "\n本机检查： "));
+        text.push_str(tr(
+            lang,
+            "系统与芯片、helper 与虚拟化权限、基础镜像、SYSEMBLE_HOME 可写、\
+             磁盘空间、套接字、运行时应答；运行时在的话再合并它的 doctor 结果。",
+        ));
+        text.push('\n');
     }
     text
 }
 
 /// Help for the local commands that are not part of the method tree.
 pub fn local(name: &str) -> String {
+    let lang = crate::lang::current();
     match name {
         "version" => {
-            let mut text = String::from(
+            let mut text = tr(
+                lang,
                 "sysemble version\n\n\
-                 Print the command-line version, the protocol version, and — when the runtime is \
-                 running — its version and readiness. A missing runtime is not an error.\n\n\
-                 usage: sysemble version [--json]\n\n\
-                 options:\n  --json      print the version as one JSON object\n  -h, --help  show this help\n",
-            );
+                 打印命令行的版本、协议版本，以及运行时正在跑时的版本与就绪状态。运行时不在不算错误。\n\n\
+                 用法：sysemble version [--json]\n\n\
+                 选项：\n  --json      打印成一个 JSON 对象\n  -h, --help  显示这份帮助\n",
+            )
+            .to_string();
             text.push('\n');
             text.push_str(&exit_codes());
             text
         }
-        "skill" => String::from(
+        "skill" => tr(
+            lang,
             "sysemble skill\n\n\
-             Print the agent guide generated from the method registry plus the hand-written usage \
-             conventions. The first line is `sysemble skill v<version>`; the last line is \
-             `<!-- sysemble-skill-end -->`.\n\n\
-             usage: sysemble skill\n",
-        ),
-        _ => String::from("usage: sysemble <command> [options]\n"),
+             打印由方法登记表与手写的使用约定生成的 agent 指南。第一行是 `sysemble skill v<version>`，\
+             最后一行是 `<!-- sysemble-skill-end -->`。\n\n\
+             用法：sysemble skill\n",
+        )
+        .to_string(),
+        "config" => tr(
+            lang,
+            "sysemble config\n\n\
+             查看或修改命令行的设置。唯一的设置是 `language`：`en`（默认）或 `zh`。\
+             它决定帮助、指南、错误说明以及运行时交回的文字所用的语言；\
+             命令、选项、字段、错误码与退出码不变。`--lang` 与 SYSEMBLE_LANG 优先于设置。\
+             设置保存在 $SYSEMBLE_HOME/settings.json。\n\n\
+             用法：sysemble config [get [language]] [--json]\n\
+             \x20      sysemble config set language <en|zh> [--json]\n\
+             \x20      sysemble config unset language [--json]\n",
+        )
+        .to_string(),
+        _ => tr(lang, "用法：sysemble <命令> [选项]\n").to_string(),
     }
 }
 
@@ -229,18 +273,41 @@ fn one_line(text: &str) -> String {
     text.lines().next().unwrap_or("").trim().to_string()
 }
 
+/// `  <option padded to width> <description in the current language>`.
+fn option_line(option: &str, description: &str, width: usize) -> String {
+    format!(
+        "  {:<width$} {}\n",
+        option,
+        tr(crate::lang::current(), description)
+    )
+}
+
 fn exit_codes() -> String {
-    let mut text = String::from("exit codes:\n");
+    let lang: Lang = crate::lang::current();
+    let mut text = String::from(tr(lang, "退出码：\n"));
     for code in ErrorCode::ALL {
+        let retryable = if code.retryable() {
+            tr(lang, "是")
+        } else {
+            tr(lang, "否")
+        };
+        let suffix = fill(lang, "（可重试：{value}）", &[("value", &retryable)]);
         text.push_str(&format!(
-            "  {:<3} {:<28} {} (retryable: {})\n",
+            "  {:<3} {:<28} {} {}\n",
             code.exit_code(),
             code.as_str(),
-            code.description(),
-            if code.retryable() { "yes" } else { "no" }
+            code.description_in(lang),
+            suffix
         ));
     }
-    text.push_str("  remote  `env exec`、`target exec` 成功送达时是远端命令的退出码\n");
+    text.push_str(&format!(
+        "  {}  {}\n",
+        tr(lang, "远端"),
+        tr(
+            lang,
+            "`env exec`、`target exec` 成功送达时是远端命令的退出码"
+        )
+    ));
     text
 }
 
@@ -289,9 +356,75 @@ mod tests {
     }
 
     #[test]
+    fn every_help_page_reads_in_english_without_chinese() {
+        let _en = crate::lang::scoped(sysemble_api::Lang::En);
+        let mut pages = vec![
+            general(),
+            local("version"),
+            local("skill"),
+            local("config"),
+            crate::spec_commands::help_page(crate::args::HelpTopic::General),
+            crate::spec_commands::help_page(crate::args::HelpTopic::Validate),
+            crate::spec_commands::help_page(crate::args::HelpTopic::Plan),
+        ];
+        fn walk(node: &Node, pages: &mut Vec<String>) {
+            pages.push(super::node(node));
+            for child in &node.children {
+                walk(child, pages);
+            }
+        }
+        for root in tree() {
+            walk(&root, &mut pages);
+        }
+        for spec in METHODS.iter().filter(|spec| spec.cli.is_some()) {
+            pages.push(method(spec));
+        }
+        for page in pages {
+            assert!(
+                !sysemble_api::i18n::has_chinese(&page),
+                "a help page still has Chinese:\n{page}"
+            );
+        }
+    }
+
+    #[test]
+    fn help_pages_read_in_chinese_when_asked() {
+        let _zh = crate::lang::scoped(sysemble_api::Lang::Zh);
+        let env_list = method(sysemble_api::find("env.list").unwrap());
+        assert!(env_list.contains("用法：sysemble env list"), "{env_list}");
+        assert!(env_list.contains("全局选项："), "{env_list}");
+        assert!(env_list.contains("退出码："), "{env_list}");
+        let general_page = general();
+        assert!(
+            general_page.contains("用法：sysemble <命令>"),
+            "{general_page}"
+        );
+        for page in [
+            general_page,
+            local("version"),
+            local("skill"),
+            local("config"),
+            env_list,
+            crate::spec_commands::help_page(crate::args::HelpTopic::General),
+            crate::spec_commands::help_page(crate::args::HelpTopic::Validate),
+            crate::spec_commands::help_page(crate::args::HelpTopic::Plan),
+        ] {
+            assert!(
+                sysemble_api::i18n::has_chinese(&page),
+                "a Chinese help page has no Chinese:\n{page}"
+            );
+        }
+    }
+
+    #[test]
     fn long_running_methods_document_wait() {
         let text = method(sysemble_api::find("env.diff").unwrap());
-        assert!(text.contains("--wait[=秒]"), "{text}");
+        assert!(text.contains("--wait[=seconds]"), "{text}");
+        {
+            let _zh = crate::lang::scoped(sysemble_api::Lang::Zh);
+            let text = method(sysemble_api::find("env.diff").unwrap());
+            assert!(text.contains("--wait[=秒]"), "{text}");
+        }
         let text = method(sysemble_api::find("env.list").unwrap());
         assert!(!text.contains("--wait"), "{text}");
     }

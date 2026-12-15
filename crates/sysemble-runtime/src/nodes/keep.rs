@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use sysemble_api::NodeRef;
 
 use super::{checkpoint_order, EvidenceLink, WorkspaceNodes};
+use crate::i18n::fill;
 
 /// Why a checkpoint is kept.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,9 +30,9 @@ impl KeepReason {
     /// One short phrase, for `gc --dry-run` and messages.
     pub fn describe(&self) -> String {
         match self {
-            KeepReason::Evidence(id) => format!("被证据 {id} 引用"),
-            KeepReason::OriginOf(name) => format!("是工位 {name} 的来源"),
-            KeepReason::Reviewed(id) => format!("在确认事项 {id} 里被确认或驳回过"),
+            KeepReason::Evidence(id) => fill("被证据 {id} 引用", &[("id", id)]),
+            KeepReason::OriginOf(name) => fill("是工位 {name} 的来源", &[("name", name)]),
+            KeepReason::Reviewed(id) => fill("在确认事项 {id} 里被确认或驳回过", &[("id", id)]),
         }
     }
 }

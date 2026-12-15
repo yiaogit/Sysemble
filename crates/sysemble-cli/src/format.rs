@@ -483,6 +483,7 @@ fn target_status(data: &Value) -> Vec<String> {
     if !saves.is_empty() {
         lines.push(format!("checkpoints: {}", saves.join(", ")));
     }
+    lines.extend(warnings_lines(data));
     lines
 }
 
@@ -1932,7 +1933,11 @@ pub fn diff_lines(result: &Value, max_lines: usize) -> Vec<String> {
             .filter(|line| line.starts_with("    "))
             .count();
         lines.truncate(keep);
-        lines.push(format!("（已省略 {omitted} 项；--json 给全量）"));
+        lines.push(sysemble_api::i18n::fill(
+            crate::lang::current(),
+            "（已省略 {omitted} 项；--json 给全量）",
+            &[("omitted", &omitted)],
+        ));
     }
     lines
 }
@@ -2565,8 +2570,18 @@ mod tests {
             lines.len()
         );
         assert!(
-            lines.last().unwrap().contains("已省略"),
+            lines
+                .last()
+                .unwrap()
+                .contains("more not shown; --json gives everything"),
             "last line must report omissions: {:?}",
+            lines.last()
+        );
+        let _zh = crate::lang::scoped(sysemble_api::Lang::Zh);
+        let lines = diff_lines(&result, DIFF_TEXT_MAX_LINES);
+        assert!(
+            lines.last().unwrap().contains("已省略"),
+            "the same in Chinese: {:?}",
             lines.last()
         );
     }
@@ -2879,7 +2894,11 @@ mod tests {
         let data = json!({"job": "j1", "state": "succeeded", "exit_code": 0, "result": one});
         let lines = method_lines("job.wait", &data);
         assert!(lines.len() <= DIFF_TEXT_MAX_LINES, "{}", lines.len());
-        assert!(lines.last().unwrap().contains("省略"), "{:?}", lines.last());
+        assert!(
+            lines.last().unwrap().contains("not shown"),
+            "{:?}",
+            lines.last()
+        );
 
         let three = target_report(
             (0..3)
@@ -2895,7 +2914,11 @@ mod tests {
         let data = json!({"job": "j2", "state": "succeeded", "exit_code": 0, "result": three});
         let lines = method_lines("job.wait", &data);
         assert!(lines.len() <= DIFF_TEXT_MAX_LINES, "{}", lines.len());
-        assert!(lines.last().unwrap().contains("省略"), "{:?}", lines.last());
+        assert!(
+            lines.last().unwrap().contains("not shown"),
+            "{:?}",
+            lines.last()
+        );
 
         let skipped: Vec<Value> = (0..40)
             .map(|i| json!({"disk": "main", "partition": i, "reason": format!("reason {i}")}))

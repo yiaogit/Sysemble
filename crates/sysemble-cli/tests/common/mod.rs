@@ -245,7 +245,8 @@ pub fn cli_command(home: &Path, args: &[&str], envs: &[(&str, &str)]) -> Command
         .env_remove("SYSEMBLE_SESSION")
         .env_remove("SYSEMBLE_AGENT")
         .env_remove("SYSEMBLE_APP")
-        .env_remove("SYSEMBLE_CONNECT_TIMEOUT");
+        .env_remove("SYSEMBLE_CONNECT_TIMEOUT")
+        .env_remove("SYSEMBLE_LANG");
     for (key, value) in envs {
         command.env(key, value);
     }

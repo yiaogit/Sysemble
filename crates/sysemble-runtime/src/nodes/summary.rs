@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use sysemble_api::{CheckpointKind, EnvState, NodeRef, Verdict, SUMMARY_MAX_LINES};
 
 use super::WorkspaceNodes;
+use crate::i18n::{fill, tr};
 
 /// Live workspaces listed before the rest is only counted.
 pub const WORKSPACE_LINES: usize = 12;
@@ -120,15 +121,20 @@ pub fn summary_text(input: &SummaryInput) -> String {
         .iter()
         .filter(|workspace| workspace.state == EnvState::Archived)
         .count();
-    let mut head = format!(
-        "工位：{} 台占着预算（上限 {} 台），内存 {} / {} MiB",
-        input.budget.count,
-        input.budget.max_count,
-        input.budget.memory_mb,
-        input.budget.max_memory_mb
+    let mut head = fill(
+        "工位：{count} 台占着预算（上限 {max} 台），内存 {memory} / {max_memory} MiB",
+        &[
+            ("count", &input.budget.count),
+            ("max", &input.budget.max_count),
+            ("memory", &input.budget.memory_mb),
+            ("max_memory", &input.budget.max_memory_mb),
+        ],
     );
     if archived > 0 {
-        head.push_str(&format!("；另有 {archived} 台已归档"));
+        head.push_str(&fill(
+            "；另有 {archived} 台已归档",
+            &[("archived", &archived)],
+        ));
     }
     lines.push(head);
 
@@ -149,89 +155,107 @@ pub fn summary_text(input: &SummaryInput) -> String {
         .filter(|workspace| workspace.state != EnvState::Archived)
         .collect();
     if shown.is_empty() {
-        lines.push("  （没有工位）".to_string());
+        lines.push(tr("  （没有工位）").to_string());
     }
     for workspace in shown.iter().take(WORKSPACE_LINES) {
         let position = position_of(workspace, &by_name);
         let place = match &position {
-            Some(node) => format!("位置 {node}"),
-            None => "还没有节点".to_string(),
+            Some(node) => fill("位置 {node}", &[("node", node)]),
+            None => tr("还没有节点").to_string(),
         };
         let milestone = match position
             .as_ref()
             .and_then(|node| last_milestone(node, &by_name))
         {
-            Some((node, stage)) => format!("最近的里程碑 {stage}（{node}）"),
-            None => "还没有里程碑".to_string(),
+            Some((node, stage)) => fill(
+                "最近的里程碑 {stage}（{node}）",
+                &[("stage", &stage), ("node", &node)],
+            ),
+            None => tr("还没有里程碑").to_string(),
         };
         let memory = match memory.get(workspace.name.as_str()) {
             Some(mb) => format!("{mb} MiB"),
-            None => "不占内存".to_string(),
+            None => tr("不占内存").to_string(),
         };
-        lines.push(format!(
-            "  {}  {}  {}  {}；{}",
-            workspace.name,
-            workspace.state.as_str(),
-            memory,
-            place,
-            milestone
+        lines.push(fill(
+            "  {name}  {state}  {memory}  {place}；{milestone}",
+            &[
+                ("name", &workspace.name),
+                ("state", &workspace.state.as_str()),
+                ("memory", &memory),
+                ("place", &place),
+                ("milestone", &milestone),
+            ],
         ));
     }
     if shown.len() > WORKSPACE_LINES {
-        lines.push(format!(
-            "  另有 {} 台没有列出",
-            shown.len() - WORKSPACE_LINES
+        lines.push(fill(
+            "  另有 {n} 台没有列出",
+            &[("n", &(shown.len() - WORKSPACE_LINES))],
         ));
     }
 
     // 3. Running jobs.
     if input.jobs.is_empty() {
-        lines.push("任务：没有正在运行的".to_string());
+        lines.push(tr("任务：没有正在运行的").to_string());
     } else {
-        lines.push(format!("任务：{} 个正在运行", input.jobs.len()));
+        lines.push(fill("任务：{n} 个正在运行", &[("n", &input.jobs.len())]));
         for job in input.jobs.iter().take(JOB_LINES) {
             let env = job.env.as_deref().unwrap_or("-");
-            lines.push(format!(
-                "  {}  {}  {}  已运行 {} 秒",
-                job.id, job.kind, env, job.running_s
+            lines.push(fill(
+                "  {id}  {kind}  {env}  已运行 {seconds} 秒",
+                &[
+                    ("id", &job.id),
+                    ("kind", &job.kind),
+                    ("env", &env),
+                    ("seconds", &job.running_s),
+                ],
             ));
         }
         if input.jobs.len() > JOB_LINES {
-            lines.push(format!(
-                "  另有 {} 个没有列出",
-                input.jobs.len() - JOB_LINES
+            lines.push(fill(
+                "  另有 {n} 个没有列出",
+                &[("n", &(input.jobs.len() - JOB_LINES))],
             ));
         }
     }
 
     // 4. The last verdict that was not `pass`.
     match &input.last_not_pass {
-        None => lines.push("判定：没有不是 pass 的".to_string()),
+        None => lines.push(tr("判定：没有不是 pass 的").to_string()),
         Some(last) => {
-            let mut line = format!(
-                "判定：最近一次不是 pass 的是 {}（工位 {}，{}",
-                last.evidence,
-                last.workspace,
-                verdict_text(last.verdict)
+            let mut line = fill(
+                "判定：最近一次不是 pass 的是 {evidence}（工位 {workspace}，{verdict}",
+                &[
+                    ("evidence", &last.evidence),
+                    ("workspace", &last.workspace),
+                    ("verdict", &verdict_text(last.verdict)),
+                ],
             );
             if let Some(reason) = &last.reason {
-                line.push_str(&format!("，reason={reason}"));
+                line.push_str(&fill("，reason={reason}", &[("reason", reason)]));
             }
-            line.push('）');
+            line.push_str(tr("）"));
             lines.push(line);
             match (&last.step, &last.detail) {
                 (Some((index, kind)), Some(detail)) => {
-                    lines.push(format!("  第 {index} 步 {kind}：{detail}"));
+                    lines.push(fill(
+                        "  第 {index} 步 {kind}：{detail}",
+                        &[("index", index), ("kind", kind), ("detail", detail)],
+                    ));
                 }
-                (Some((index, kind)), None) => lines.push(format!("  第 {index} 步 {kind}")),
+                (Some((index, kind)), None) => lines.push(fill(
+                    "  第 {index} 步 {kind}",
+                    &[("index", index), ("kind", kind)],
+                )),
                 (None, Some(detail)) => lines.push(format!("  {detail}")),
                 (None, None) => {}
             }
             if last.serial_tail.is_empty() {
-                lines.push("  串口：没有输出".to_string());
+                lines.push(tr("  串口：没有输出").to_string());
             } else {
                 let tail = &last.serial_tail[last.serial_tail.len().saturating_sub(SERIAL_LINES)..];
-                lines.push(format!("  串口最后 {} 行：", tail.len()));
+                lines.push(fill("  串口最后 {n} 行：", &[("n", &tail.len())]));
                 for text in tail {
                     lines.push(format!("    {}", one_line(text)));
                 }
@@ -242,12 +266,15 @@ pub fn summary_text(input: &SummaryInput) -> String {
     // 5. Requests for confirmation (M4 contract Q5 item 3).
     let reviews = &input.reviews;
     match (reviews.waiting, reviews.decided.is_empty()) {
-        (0, true) => lines.push("确认：没有确认事项".to_string()),
-        (waiting, true) => lines.push(format!("确认：{waiting} 项等人确认；还没有决定过的")),
+        (0, true) => lines.push(tr("确认：没有确认事项").to_string()),
+        (waiting, true) => lines.push(fill(
+            "确认：{waiting} 项等人确认；还没有决定过的",
+            &[("waiting", &waiting)],
+        )),
         (waiting, false) => {
-            lines.push(format!(
-                "确认：{waiting} 项等人确认；最近的确认与驳回（共 {} 项决定过）：",
-                reviews.decided.len()
+            lines.push(fill(
+                "确认：{waiting} 项等人确认；最近的确认与驳回（共 {decided} 项决定过）：",
+                &[("waiting", &waiting), ("decided", &reviews.decided.len())],
             ));
             for decided in reviews.decided.iter().take(REVIEW_LINES) {
                 let mut line = format!(
@@ -255,14 +282,14 @@ pub fn summary_text(input: &SummaryInput) -> String {
                     decided.review,
                     decided.node,
                     if decided.confirmed {
-                        "确认"
+                        tr("确认")
                     } else {
-                        "驳回"
+                        tr("驳回")
                     },
                     decided.decided_at
                 );
                 if let Some(note) = &decided.note {
-                    line.push_str(&format!("  人写的：{}", one_line(note)));
+                    line.push_str(&fill("  人写的：{note}", &[("note", &one_line(note))]));
                 }
                 lines.push(line);
             }
@@ -447,9 +474,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_full_picture() {
-        let input = SummaryInput {
+    fn full_input() -> SummaryInput {
+        SummaryInput {
             workspaces: vec![
                 workspace(
                     "dev",
@@ -506,8 +532,12 @@ mod tests {
                 serial_tail: vec!["[ OK ] Reached target".into(), "login: ".into()],
             }),
             reviews: ReviewDigest::default(),
-        };
-        let text = summary_text(&input);
+        }
+    }
+
+    #[test]
+    fn a_full_picture() {
+        let text = summary_text(&full_input());
         let expected = [
             "工位：2 台占着预算（上限 4 台），内存 6144 / 9830 MiB；另有 1 台已归档",
             "  dev  ready  4096 MiB  位置 dev:c3；最近的里程碑 kernel（dev:c2）",
@@ -523,6 +553,32 @@ mod tests {
             "确认：没有确认事项",
         ];
         assert_eq!(text.lines().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn the_same_picture_in_english() {
+        let _en = crate::i18n::answer_in(sysemble_api::Lang::En);
+        let mut input = full_input();
+        input.last_not_pass.as_mut().unwrap().detail =
+            Some("exec exited with 1, expected 0".into());
+        input.reviews.waiting = 1;
+        let text = summary_text(&input);
+        let expected = [
+            "Workspaces: 2 taking budget (at most 4), memory 6144 / 9830 MiB; 1 more archived",
+            "  dev  ready  4096 MiB  at dev:c3; last milestone kernel (dev:c2)",
+            "  exp  stopped  no memory taken  at dev:c1; last milestone rootfs (dev:c1)",
+            "  fresh  starting  2048 MiB  no node yet; no milestone yet",
+            "Jobs: 1 running",
+            "  j0123456789  verify.run  dev  running for 42 s",
+            "Verdicts: the last that was not a pass is e7 (workspace dev, fail)",
+            "  step 3 assert: exec exited with 1, expected 0",
+            "  last 2 serial lines:",
+            "    [ OK ] Reached target",
+            "    login: ",
+            "Reviews: 1 waiting for a person; none decided yet",
+        ];
+        assert_eq!(text.lines().collect::<Vec<_>>(), expected);
+        assert!(!sysemble_api::i18n::has_chinese(&text));
     }
 
     #[test]

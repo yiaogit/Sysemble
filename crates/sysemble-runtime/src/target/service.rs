@@ -273,28 +273,105 @@ pub(crate) fn common(error: DriverError) -> ApiError {
     }
 }
 
+/// The answer for a workspace that has no such target.
+pub(crate) fn no_target_error(workspace: &str, store: &TargetStore) -> ApiError {
+    let named = store.name_option();
+    ApiError::new(
+        ErrorCode::SysembleNotFound,
+        if named.is_empty() {
+            format!("workspace `{workspace}` has no target")
+        } else {
+            format!(
+                "workspace `{workspace}` has no target called `{}`",
+                store.target_name()
+            )
+        },
+    )
+    .with_next(format!(
+        "start one: sysemble target up {workspace}{named} --file target.yaml"
+    ))
+}
+
+/// What `target.status` says from the record alone while the workspace is
+/// stopped: what the record holds is given, what would have to be asked of
+/// the target is empty, and the answer says why.
+pub(crate) fn status_from_record(workspace: &str, record: &TargetRecord) -> TargetStatusResult {
+    TargetStatusResult {
+        state: TargetState::Stopped,
+        exit_code: record.exit_code,
+        stopped_at: record.stopped_at.clone(),
+        started_at: record.started_at.clone(),
+        stages: Vec::new(),
+        display_mode: if !record.display {
+            DisplayMode::None
+        } else {
+            record
+                .last_frame
+                .as_ref()
+                .map(|frame| frame.mode)
+                .unwrap_or(DisplayMode::Graphics)
+        },
+        last_frame_at: None,
+        access: None,
+        checkpoints: Vec::new(),
+        paused_reason: None,
+        interfaces: record
+            .nics
+            .iter()
+            .map(|nic| InterfaceStatus {
+                net: nic.net.clone(),
+                mac: nic.mac.clone(),
+                unplugged: false,
+                conditions: None,
+            })
+            .collect(),
+        disk_errors: Vec::new(),
+        balloon: None,
+        clock_offset_ms: (record.launch_version >= 2 && record.clock_offset_ms != 0)
+            .then_some(record.clock_offset_ms),
+        backend: record.backend(),
+        peer: None,
+        warnings: vec![crate::i18n::fill(
+            "工位停着，这是记录里最后的状态（`{name}`）",
+            &[("name", &workspace)],
+        )],
+    }
+}
+
 impl Target<'_> {
     pub(crate) fn no_target(&self) -> ApiError {
-        let named = self.store.name_option();
-        ApiError::new(
-            ErrorCode::SysembleNotFound,
-            if named.is_empty() {
-                format!("workspace `{}` has no target", self.name)
-            } else {
-                format!(
-                    "workspace `{}` has no target called `{}`",
-                    self.name,
-                    self.store.target_name()
-                )
-            },
-        )
-        .with_next(format!(
-            "start one: sysemble target up {}{named} --file target.yaml",
-            self.name
-        ))
+        no_target_error(self.name, &self.store)
     }
 
     fn busy_with_one(&self, state: &str) -> ApiError {
+        if state == "stopped" {
+            let named = self.store.name_option();
+            let env = self.name;
+            let name = self.store.target_name();
+            let message = if named.is_empty() {
+                crate::i18n::fill(
+                    "工位 `{env}` 里已经有一台停着的被测机：要原样再启动，用不带 `file` 的 `target up`；要按新定义换掉，先 `target down`。",
+                    &[("env", &env)],
+                )
+            } else {
+                crate::i18n::fill(
+                    "工位 `{env}` 里已经有一台停着的被测机 `{name}`：要原样再启动，用不带 `file` 的 `target up`；要按新定义换掉，先 `target down`。",
+                    &[("env", &env), ("name", &name)],
+                )
+            };
+            let next = if named.is_empty() {
+                crate::i18n::fill(
+                    "原样再启动：sysemble target up {env}（不带 `file`）；按新定义换掉：先 sysemble target down {env}，再 sysemble target up {env} --file target.yaml",
+                    &[("env", &env)],
+                )
+            } else {
+                crate::i18n::fill(
+                    "原样再启动：sysemble target up {env} --name {name}（不带 `file`）；按新定义换掉：先 sysemble target down {env} --name {name}，再 sysemble target up {env} --name {name} --file target.yaml",
+                    &[("env", &env), ("name", &name)],
+                )
+            };
+            return ApiError::new(ErrorCode::SysembleBusy, message).with_next(next);
+        }
         let named = self.store.name_option();
         ApiError::new(
             ErrorCode::SysembleBusy,
@@ -865,6 +942,7 @@ impl Target<'_> {
                         network: PeerNetworkStatus::none(),
                     })
             }),
+            warnings: Vec::new(),
         })
     }
 
@@ -1514,7 +1592,7 @@ mod tests {
             .up_new(DEFINITION.as_bytes(), 4096, &in_workspace)
             .unwrap_err();
         assert_eq!(code(&stopped), ErrorCode::SysembleBusy);
-        assert!(stopped.message.contains("stopped"), "{}", stopped.message);
+        assert!(stopped.message.contains("停着"), "{}", stopped.message);
     }
 
     #[test]

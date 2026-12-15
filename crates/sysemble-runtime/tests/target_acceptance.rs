@@ -182,7 +182,6 @@ fn the_workspace_is_checked_before_the_target() {
     // A stopped workspace: the answer M1 gives a command, not "not ready".
     for (method, params) in [
         ("target.up", json!({"env": "dev", "file": "target.yaml"})),
-        ("target.status", json!({"env": "dev"})),
         ("target.down", json!({"env": "dev"})),
         ("target.serial", json!({"env": "dev"})),
     ] {
@@ -194,6 +193,142 @@ fn the_workspace_is_checked_before_the_target() {
         "{:?}",
         bench.driver.calls()
     );
+}
+
+#[test]
+fn target_status_answers_from_the_record_while_the_workspace_is_stopped() {
+    let (bench, client) = Bench::with_workspace("tg-stopped-status");
+    ok(&client.call("env.down", json!({"env": "dev"})));
+    // No target is still not found, stopped workspace or not.
+    let missing = client.call("target.status", json!({"env": "dev"}));
+    assert_eq!(error_code(&missing), "SYSEMBLE_NOT_FOUND", "{missing}");
+    let waited = client.up("dev", &bench.fixture.repo, json!({}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    ok(&up_new(&client));
+    ok(&client.call("env.down", json!({"env": "dev"})));
+    bench.driver.lose_the_emulator();
+    let no_frame = client.call("target.status", json!({"env": "dev"}));
+    assert_eq!(ok(&no_frame)["display_mode"], "graphics", "{no_frame}");
+
+    // Take a text-mode frame while the target runs, then stop the
+    // workspace: the record's last mode is still the one to report.
+    let waited = client.up("dev", &bench.fixture.repo, json!({}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    ok(&client.call("target.up", json!({"env": "dev"})));
+    bench.driver.show(720, 400, b"text-screen-picture");
+    bench.driver.show_text(&["host login:"]);
+    let running = client.call("target.status", json!({"env": "dev"}));
+    assert_eq!(ok(&running)["display_mode"], "text", "{running}");
+    ok(&client.call("env.down", json!({"env": "dev"})));
+    for (lang, warning) in [
+        ("zh", "工位停着，这是记录里最后的状态（`dev`）"),
+        (
+            "en",
+            "the workspace is stopped; this is the last state on record (`dev`)",
+        ),
+    ] {
+        let status = client.call_in_lang("target.status", json!({"env": "dev"}), lang);
+        let status = ok(&status);
+        assert_eq!(status["state"], "stopped", "{status}");
+        assert_eq!(status["stages"], json!([]), "{status}");
+        assert_eq!(status["display_mode"], "text", "{status}");
+        assert_eq!(status["access"], Value::Null, "{status}");
+        assert_eq!(status["last_frame_at"], Value::Null, "{status}");
+        assert_eq!(status["warnings"], json!([warning]), "{status}");
+    }
+}
+
+#[test]
+fn target_status_is_busy_while_the_workspace_is_starting_or_stopping() {
+    let fixture = Fixture::new("tg-status-transition");
+    let driver = Arc::new(FakeTarget::new());
+    let runtime = fixture.start_with(
+        fixture.config().with_target_driver(driver.clone()),
+        true,
+        false,
+        None,
+    );
+    let client = Client::new(runtime.socket_path());
+    let waited = client.up("dev", &fixture.repo, json!({}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    fs::write(fixture.repo.join("target.yaml"), DEFINITION).unwrap();
+    ok(&up_new(&client));
+    drop(runtime);
+
+    let record_path = fixture.home.path().join("workspaces/dev/workspace.json");
+    for state in ["starting", "stopping"] {
+        let mut record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+        record["state"] = json!(state);
+        fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let runtime = fixture.start_with(
+            fixture.config().with_target_driver(driver.clone()),
+            true,
+            false,
+            None,
+        );
+        let client = Client::new(runtime.socket_path());
+        let frame = client.call("target.status", json!({"env": "dev"}));
+        assert_eq!(error_code(&frame), "SYSEMBLE_BUSY", "{state}: {frame}");
+        assert!(
+            frame["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(&format!("state {state}"))),
+            "{state}: {frame}"
+        );
+        drop(runtime);
+    }
+}
+
+#[test]
+fn target_up_file_with_a_stopped_target_names_both_ways() {
+    let (_bench, client) = Bench::with_workspace("tg-up-file-stopped");
+    ok(&up_new(&client));
+    let running = up_new(&client);
+    assert_eq!(error_code(&running), "SYSEMBLE_BUSY", "{running}");
+    assert!(
+        running["error"]["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("already has a target") && text.contains("(running)")),
+        "{running}"
+    );
+    assert!(
+        running["error"]["next"]
+            .as_str()
+            .is_some_and(|text| text.contains("stop and remove it first: sysemble target down dev")),
+        "{running}"
+    );
+    ok(&client.call("target.down", json!({"env": "dev", "keep": true})));
+    for (lang, again, replace, without_file) in [
+        ("zh", "原样再启动", "按新定义换掉", "不带 `file`"),
+        (
+            "en",
+            "start it again as it is",
+            "replace it",
+            "without `file`",
+        ),
+    ] {
+        let busy = client.call_in_lang(
+            "target.up",
+            json!({"env": "dev", "file": "target.yaml"}),
+            lang,
+        );
+        assert_eq!(error_code(&busy), "SYSEMBLE_BUSY", "{busy}");
+        let message = busy["error"]["message"].as_str().unwrap_or("");
+        let next = busy["error"]["next"].as_str().unwrap_or("");
+        for text in [message, next] {
+            assert!(text.contains(again), "{busy}");
+            assert!(text.contains(replace), "{busy}");
+            assert!(text.contains(without_file), "{busy}");
+            assert!(
+                text.contains("target up") && text.contains("target down"),
+                "{busy}"
+            );
+        }
+        assert!(
+            next.contains("sysemble target up dev") && next.contains("sysemble target down dev"),
+            "{busy}"
+        );
+    }
 }
 
 #[test]

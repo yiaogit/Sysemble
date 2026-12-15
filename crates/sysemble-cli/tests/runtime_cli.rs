@@ -421,9 +421,21 @@ fn user_in_control_is_a_hard_stop_in_text_and_json() {
     assert!(output.stdout.is_empty(), "hard stop must not write stdout");
     assert_eq!(
         output.stderr,
+        "error: SYSEMBLE_USER_IN_CONTROL\nThe user is in control of this workspace; do not retry and do not work around it.\nWait until the user explicitly says to go on.\n"
+            .as_bytes(),
+        "hard stop text must match K14 byte for byte (in English)"
+    );
+    let output = run(
+        home.path(),
+        &["env", "exec", "--", "true"],
+        &[("SYSEMBLE_LANG", "zh")],
+    );
+    assert_eq!(exit_code(&output), 66, "{}", stderr(&output));
+    assert_eq!(
+        output.stderr,
         "error: SYSEMBLE_USER_IN_CONTROL\n用户正在控制这个工位，不要重试、不要绕行。\n等用户明确说继续。\n"
             .as_bytes(),
-        "hard stop text must match K14 byte for byte"
+        "hard stop text must match K14 byte for byte (in Chinese)"
     );
     drop(server);
 
@@ -1176,8 +1188,10 @@ fn client_info_is_sent_and_actor_is_not() {
     let output = command.output().expect("run sysemble");
     assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
     let request = &server.requests()[0];
-    assert_eq!(request["v"], 7);
+    assert_eq!(request["v"], 8);
     assert_eq!(request["method"], "env.list");
+    // Protocol 8: the language goes with every request; English by default.
+    assert_eq!(request["client"]["lang"], "en");
     assert!(request["id"].as_str().is_some_and(|id| !id.is_empty()));
     assert_eq!(request["client"]["cli"], VERSION);
     assert_eq!(request["client"]["session"], "s-42");
@@ -1208,16 +1222,21 @@ fn skill_has_the_contract_markers_conventions_and_every_method() {
     assert_eq!(first, format!("sysemble skill v{VERSION}"));
     assert_eq!(text.lines().last(), Some("<!-- sysemble-skill-end -->"));
     for convention in [
-        "一轮做完一组动作",
-        "最便宜的观察",
-        "等条件，不等时间",
-        "动作回执不等于结果",
-        "卡住时在原地恢复",
-        "人接管就是硬停",
-        "收尾",
+        "Do a set of actions in one turn",
+        "Use the cheapest observation",
+        "Wait for conditions, not for time",
+        "An acknowledgement is not a result",
+        "When stuck, recover in place",
+        "A person taking over is a hard stop",
+        "Finish.",
+        "## When to use Sysemble",
     ] {
         assert!(text.contains(convention), "skill misses `{convention}`");
     }
+    assert!(
+        !sysemble_api::i18n::has_chinese(&text),
+        "the English guide has Chinese in it"
+    );
     for spec in METHODS.iter().filter(|spec| spec.cli.is_some()) {
         assert!(
             text.contains(&format!("## `{}`", spec.name)),
@@ -1225,6 +1244,72 @@ fn skill_has_the_contract_markers_conventions_and_every_method() {
             spec.name
         );
     }
+
+    // The same guide in Chinese, by the environment.
+    let output = run(home.path(), &["skill"], &[("SYSEMBLE_LANG", "zh")]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let text = stdout(&output);
+    assert_eq!(
+        text.lines().next().unwrap_or_default(),
+        format!("sysemble skill v{VERSION}")
+    );
+    assert_eq!(text.lines().last(), Some("<!-- sysemble-skill-end -->"));
+    for convention in [
+        "一轮做完一组动作",
+        "最便宜的观察",
+        "等条件，不等时间",
+        "动作回执不等于结果",
+        "卡住时在原地恢复",
+        "人接管就是硬停",
+        "收尾",
+        "## 什么时候用 Sysemble",
+    ] {
+        assert!(text.contains(convention), "skill misses `{convention}`");
+    }
+}
+
+#[test]
+fn the_language_comes_from_the_flag_the_environment_the_setting_then_english() {
+    let home = TempHome::new("language-order");
+    let server = common::FakeServer::start(home.path(), |_, request, stream| {
+        let id = request_id(request).to_string();
+        send_frame(stream, &result_frame(&id, &empty_env_list()));
+    });
+    let lang_of = |args: &[&str], envs: &[(&str, &str)]| {
+        let output = run(home.path(), args, envs);
+        assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+        server.requests().last().unwrap()["client"]["lang"].clone()
+    };
+    assert_eq!(lang_of(&["env", "list"], &[]), "en");
+    let set = run(home.path(), &["config", "set", "language", "zh"], &[]);
+    assert_eq!(exit_code(&set), 0, "{}", stderr(&set));
+    assert_eq!(lang_of(&["env", "list"], &[]), "zh");
+    assert_eq!(lang_of(&["env", "list"], &[("SYSEMBLE_LANG", "en")]), "en");
+    assert_eq!(
+        lang_of(&["env", "list", "--lang", "en"], &[("SYSEMBLE_LANG", "zh")]),
+        "en"
+    );
+    // A value that is not a language is ignored where it was found.
+    assert_eq!(lang_of(&["env", "list"], &[("SYSEMBLE_LANG", "fr")]), "zh");
+    let unset = run(home.path(), &["config", "unset", "language"], &[]);
+    assert_eq!(exit_code(&unset), 0, "{}", stderr(&unset));
+    assert_eq!(lang_of(&["env", "list"], &[]), "en");
+
+    // `--lang` after `--` belongs to the remote command.
+    let output = run(
+        home.path(),
+        &["env", "exec", "--json", "--", "tool", "--lang", "zh"],
+        &[],
+    );
+    let request = server.requests().last().unwrap().clone();
+    assert_eq!(request["client"]["lang"], "en", "{}", stderr(&output));
+    assert_eq!(request["params"]["argv"], json!(["tool", "--lang", "zh"]));
+
+    // A language the tool does not know is a usage error, before any request.
+    let before = server.request_count();
+    let output = run(home.path(), &["--lang", "es", "env", "list"], &[]);
+    assert_eq!(exit_code(&output), 2, "{}", stderr(&output));
+    assert_eq!(server.request_count(), before);
 }
 
 // ---------------------------------------------------------------------------
@@ -1276,7 +1361,7 @@ fn version_reports_the_runtime_when_it_is_running() {
             stream,
             &result_frame(
                 &id,
-                &json!({"protocol": 7, "app_version": "9.9.9", "ready": true}),
+                &json!({"protocol": 8, "app_version": "9.9.9", "ready": true}),
             ),
         );
     });
@@ -1677,6 +1762,102 @@ fn help_works_for_new_commands_and_keeps_old_topics() {
 }
 
 #[test]
+fn help_and_config_outputs_switch_to_chinese_with_the_language_flag() {
+    let home = TempHome::new("help-config-zh");
+    for (args, expected) in [
+        (
+            vec!["--lang", "zh", "--help"],
+            "用法：sysemble <命令> [选项]",
+        ),
+        (
+            vec!["--lang", "zh", "env", "--help"],
+            "用法：sysemble env <子命令>",
+        ),
+        (vec!["--lang", "zh", "env", "up", "--help"], "参数："),
+        (
+            vec!["--lang", "zh", "version", "--help"],
+            "打印命令行的版本",
+        ),
+        (vec!["--lang", "zh", "skill", "--help"], "打印由方法登记表"),
+        (
+            vec!["--lang", "zh", "config", "--help"],
+            "查看或修改命令行的设置",
+        ),
+        (
+            vec!["--lang", "zh", "validate", "--help"],
+            "解析一个构建规格",
+        ),
+        (
+            vec!["--lang", "zh", "plan", "--help"],
+            "把构建规格解析成构建计划",
+        ),
+        (
+            vec!["--lang", "zh", "stages", "--help"],
+            "用法：sysemble <命令> [参数]",
+        ),
+    ] {
+        let output = run(home.path(), &args, &[]);
+        assert_eq!(exit_code(&output), 0, "{args:?}: {}", stderr(&output));
+        let text = stdout(&output);
+        assert!(text.contains(expected), "{args:?}:\n{text}");
+        for english in [
+            "usage: sysemble",
+            "global options:",
+            "arguments:",
+            "exit codes:",
+            "retryable:",
+        ] {
+            assert!(!text.contains(english), "{args:?} has `{english}`:\n{text}");
+        }
+    }
+
+    let show = run(home.path(), &["--lang", "zh", "config"], &[]);
+    assert_eq!(exit_code(&show), 0, "{}", stderr(&show));
+    let text = stdout(&show);
+    assert!(text.contains("语言："), "{text}");
+    assert!(text.contains("设置："), "{text}");
+    assert!(text.contains("没有设置；英文是默认"), "{text}");
+    assert!(text.contains("文件："), "{text}");
+    for english in ["language:", "setting:", "file:"] {
+        assert!(!text.contains(english), "{text}");
+    }
+
+    let set = run(
+        home.path(),
+        &["--lang", "zh", "config", "set", "language", "zh"],
+        &[],
+    );
+    assert_eq!(exit_code(&set), 0, "{}", stderr(&set));
+    let text = stdout(&set);
+    assert!(text.contains("写入了"), "{text}");
+    assert!(!text.contains("wrote"), "{text}");
+    assert!(text.contains("来自设置"), "{text}");
+
+    let env = run(
+        home.path(),
+        &["--lang", "zh", "config"],
+        &[("SYSEMBLE_LANG", "en")],
+    );
+    assert_eq!(exit_code(&env), 0, "{}", stderr(&env));
+    let text = stdout(&env);
+    assert!(text.contains("来自环境变量"), "{text}");
+    assert!(text.contains("提示："), "{text}");
+    assert!(text.contains("SYSEMBLE_LANG 已设置"), "{text}");
+    assert!(!text.contains("note:"), "{text}");
+
+    let ignored = run(
+        home.path(),
+        &["--lang", "zh", "config"],
+        &[("SYSEMBLE_LANG", "fr")],
+    );
+    assert_eq!(exit_code(&ignored), 0, "{}", stderr(&ignored));
+    let text = stdout(&ignored);
+    assert!(text.contains("忽略："), "{text}");
+    assert!(text.contains("不是已知语言"), "{text}");
+    assert!(!text.contains("ignored:"), "{text}");
+}
+
+#[test]
 fn retryable_is_derived_from_the_error_code_only() {
     let home = TempHome::new("retryable-code");
     let _server = common::FakeServer::start(home.path(), |_, request, stream| {
@@ -1959,7 +2140,7 @@ fn doctor_merges_local_and_runtime_checks_without_duplicates() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 7, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 8, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -2014,7 +2195,7 @@ fn doctor_merges_local_and_runtime_checks_without_duplicates() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 7, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 8, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -2306,7 +2487,7 @@ fn cli_doctor_passes_on_a_fresh_home_with_all_components() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 7, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 8, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -3141,15 +3322,14 @@ fn env_help_lists_every_env_method_from_the_registry() {
 #[test]
 fn skill_guide_only_mentions_commands_that_exist() {
     let home = TempHome::new("skill-commands");
-    let output = run(home.path(), &["skill"], &[]);
-    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
-    let text = stdout(&output);
     let mut known: Vec<Vec<String>> = METHODS
         .iter()
         .filter_map(|spec| spec.cli)
         .map(|cli| cli.split_whitespace().map(str::to_string).collect())
         .collect();
-    for local in ["validate", "plan", "stages", "version", "skill", "help"] {
+    for local in [
+        "validate", "plan", "stages", "version", "skill", "config", "help",
+    ] {
         known.push(vec![local.to_string()]);
     }
     known.sort_by_key(|path| std::cmp::Reverse(path.len()));
@@ -3197,52 +3377,61 @@ fn skill_guide_only_mentions_commands_that_exist() {
         }
     };
 
-    let mut rest = text.as_str();
-    let mut checked = 0;
-    while let Some(index) = rest.find("sysemble ") {
-        rest = &rest[index + "sysemble ".len()..];
-        check_command(rest, false);
-        checked += 1;
-    }
-    assert!(checked >= 5, "guide has too few commands: {checked}");
-
-    // The hand-written conventions are what an agent follows. Every code span
-    // there must be a full command, an option, or one of the few explicitly
-    // non-command words. This catches a bare `wait --text` style instruction
-    // that the whole-guide `sysemble ` scan above cannot see.
-    let conventions = text
-        .split("## 使用约定")
-        .nth(1)
-        .expect("conventions section")
-        .split("## 本机协议")
-        .next()
-        .expect("conventions end");
-    // Non-command nouns used in prose, with the reason they are not commands.
-    const NON_COMMANDS: &[&str] = &[
-        "sleep", // a shell/OS operation, not a Sysemble command
-    ];
-    for (index, span) in conventions.split('`').enumerate() {
-        if index % 2 == 0 {
-            continue; // text outside backticks
+    // Both languages: the English guide (the default) and the Chinese one.
+    for (envs, conventions_heading, protocol_heading) in [
+        (&[][..], "## Usage conventions", "## Local protocol"),
+        (&[("SYSEMBLE_LANG", "zh")][..], "## 使用约定", "## 本机协议"),
+    ] {
+        let output = run(home.path(), &["skill"], envs);
+        assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+        let text = stdout(&output);
+        let mut rest = text.as_str();
+        let mut checked = 0;
+        while let Some(index) = rest.find("sysemble ") {
+            rest = &rest[index + "sysemble ".len()..];
+            check_command(rest, false);
+            checked += 1;
         }
-        let span = span.trim();
-        if let Some(command) = span.strip_prefix("sysemble ") {
-            check_command(command, true);
-        } else if span.starts_with('-') {
-            // A CLI option, e.g. --json / --wait / --detach.
-        } else {
-            assert!(
-                NON_COMMANDS.contains(&span),
-                "non-command backtick in conventions: `{span}`"
-            );
-        }
-    }
+        assert!(checked >= 5, "guide has too few commands: {checked}");
 
-    for stale in ["wait --text", "wait --serial"] {
-        assert!(!text.contains(stale), "stale guide command `{stale}`");
-    }
-    for stale in ["`input`", "`ui`"] {
-        assert!(!text.contains(stale), "stale guide command {stale}");
+        // The hand-written conventions are what an agent follows. Every code span
+        // there must be a full command, an option, or one of the few explicitly
+        // non-command words. This catches a bare `wait --text` style instruction
+        // that the whole-guide `sysemble ` scan above cannot see.
+        let conventions = text
+            .split(conventions_heading)
+            .nth(1)
+            .expect("conventions section")
+            .split(protocol_heading)
+            .next()
+            .expect("conventions end");
+        // Non-command nouns used in prose, with the reason they are not commands.
+        const NON_COMMANDS: &[&str] = &[
+            "sleep", // a shell/OS operation, not a Sysemble command
+        ];
+        for (index, span) in conventions.split('`').enumerate() {
+            if index % 2 == 0 {
+                continue; // text outside backticks
+            }
+            let span = span.trim();
+            if let Some(command) = span.strip_prefix("sysemble ") {
+                check_command(command, true);
+            } else if span.starts_with('-') {
+                // A CLI option, e.g. --json / --wait / --detach.
+            } else {
+                assert!(
+                    NON_COMMANDS.contains(&span),
+                    "non-command backtick in conventions: `{span}`"
+                );
+            }
+        }
+
+        for stale in ["wait --text", "wait --serial"] {
+            assert!(!text.contains(stale), "stale guide command `{stale}`");
+        }
+        for stale in ["`input`", "`ui`"] {
+            assert!(!text.contains(stale), "stale guide command {stale}");
+        }
     }
 }
 
@@ -3711,6 +3900,127 @@ fn target_status_prints_stages_with_rule_and_line() {
     assert_eq!(server.request_count(), 2);
 }
 
+#[test]
+fn target_up_file_with_a_stopped_target_prints_both_paths_in_both_languages() {
+    let home = TempHome::new("target-up-file-stopped");
+    const MESSAGE: &str = "工位 `{env}` 里已经有一台停着的被测机：要原样再启动，用不带 `file` 的 `target up`；要按新定义换掉，先 `target down`。";
+    const NEXT: &str = "原样再启动：sysemble target up {env}（不带 `file`）；按新定义换掉：先 sysemble target down {env}，再 sysemble target up {env} --file target.yaml";
+    let server = common::FakeServer::start(home.path(), move |_, request, stream| {
+        let id = request_id(request).to_string();
+        let lang = if request["client"]["lang"] == "zh" {
+            sysemble_api::Lang::Zh
+        } else {
+            sysemble_api::Lang::En
+        };
+        let message = sysemble_api::i18n::fill(lang, MESSAGE, &[("env", &"dev")]);
+        let next = sysemble_api::i18n::fill(lang, NEXT, &[("env", &"dev")]);
+        send_frame(
+            stream,
+            &error_frame(&id, "SYSEMBLE_BUSY", &message, Some(&next)),
+        );
+    });
+    for (lang, again, replace, without_file) in [
+        ("zh", "原样再启动", "按新定义换掉", "不带 `file`"),
+        (
+            "en",
+            "start it again as it is",
+            "replace it",
+            "without `file`",
+        ),
+    ] {
+        let output = run(
+            home.path(),
+            &[
+                "--lang",
+                lang,
+                "target",
+                "up",
+                "dev",
+                "--file",
+                "target.yaml",
+            ],
+            &[],
+        );
+        assert_eq!(exit_code(&output), 75, "{}", stderr(&output));
+        let text = stderr(&output);
+        let catalog = if lang == "zh" {
+            sysemble_api::Lang::Zh
+        } else {
+            sysemble_api::Lang::En
+        };
+        let message = sysemble_api::i18n::fill(catalog, MESSAGE, &[("env", &"dev")]);
+        let next = sysemble_api::i18n::fill(catalog, NEXT, &[("env", &"dev")]);
+        assert!(
+            text.contains(&format!("error: SYSEMBLE_BUSY: {message}")),
+            "{text}"
+        );
+        assert!(text.contains(&format!("next: {next}")), "{text}");
+        assert!(text.contains(again), "{text}");
+        assert!(text.contains(replace), "{text}");
+        assert!(text.contains(without_file), "{text}");
+    }
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["client"]["lang"], "zh");
+    assert_eq!(requests[1]["client"]["lang"], "en");
+}
+
+#[test]
+fn target_status_for_a_stopped_workspace_prints_the_warning_in_both_languages() {
+    let home = TempHome::new("target-status-stopped-warning");
+    const WARNING: &str = "工位停着，这是记录里最后的状态（`{name}`）";
+    let server = common::FakeServer::start(home.path(), move |_, request, stream| {
+        let id = request_id(request).to_string();
+        let lang = if request["client"]["lang"] == "zh" {
+            sysemble_api::Lang::Zh
+        } else {
+            sysemble_api::Lang::En
+        };
+        let warning = sysemble_api::i18n::fill(lang, WARNING, &[("name", &"dev")]);
+        send_frame(
+            stream,
+            &result_frame(
+                &id,
+                &json!({
+                    "state": "stopped",
+                    "exit_code": null,
+                    "stopped_at": "2026-12-04T06:00:09.000Z",
+                    "started_at": "2026-12-04T06:00:00.000Z",
+                    "stages": [],
+                    "display_mode": "graphics",
+                    "last_frame_at": null,
+                    "access": null,
+                    "checkpoints": [],
+                    "backend": "emulated",
+                    "warnings": [warning]
+                }),
+            ),
+        );
+    });
+    for lang in ["zh", "en"] {
+        let output = run(
+            home.path(),
+            &["--lang", lang, "target", "status", "dev"],
+            &[],
+        );
+        assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+        let catalog = if lang == "zh" {
+            sysemble_api::Lang::Zh
+        } else {
+            sysemble_api::Lang::En
+        };
+        let warning = sysemble_api::i18n::fill(catalog, WARNING, &[("name", &"dev")]);
+        let text = stdout(&output);
+        assert!(text.contains("state"), "{text}");
+        assert!(text.contains("stopped"), "{text}");
+        assert!(text.contains(&format!("warning: {warning}")), "{text}");
+    }
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["client"]["lang"], "zh");
+    assert_eq!(requests[1]["client"]["lang"], "en");
+}
+
 // ---------------------------------------------------------------------------
 // M2-7: target exec / target copy
 // ---------------------------------------------------------------------------
@@ -3926,6 +4236,16 @@ fn target_copy_rejects_bad_pairs_before_sending() {
 fn target_exec_help_documents_exit_code_caveats() {
     let home = TempHome::new("target-exec-help");
     let output = run(home.path(), &["target", "exec", "--help"], &[]);
+    assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
+    let help = stdout(&output);
+    for expected in ["exit code", "--json", "`ok`", "255", "timeout", "redirect"] {
+        assert!(help.contains(expected), "missing {expected}:\n{help}");
+    }
+    let output = run(
+        home.path(),
+        &["--lang", "zh", "target", "exec", "--help"],
+        &[],
+    );
     assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
     let help = stdout(&output);
     for expected in ["退出码", "--json", "`ok`", "255", "超时", "重定向"] {

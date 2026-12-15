@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sysemble_api::{ApiError, ErrorCode, GcItem, GcKind, GcParams, GcResult, GcSkipped};
 
+use crate::i18n::{fill, tr};
 use crate::oplog::parse_timestamp;
 use crate::supervisor::write_json_atomic;
 use crate::supervisor::Supervisor;
@@ -649,7 +650,7 @@ fn plan_kept_checkpoints(home: &Path, supervisor: Option<&Arc<Supervisor>>, plan
         let why: Vec<String> = reasons.iter().map(|reason| reason.describe()).collect();
         plan.skip(
             format!("{}/checkpoints/{}", node.workspace, node.checkpoint),
-            format!("保留：{}", why.join("；")),
+            fill("保留：{why}", &[("why", &why.join(tr("；")))]),
         );
     }
 }
@@ -663,9 +664,13 @@ fn plan_artifacts(home: &Path, plan: &mut Plan) {
     }
     plan.skip(
         "artifacts",
-        format!(
-            "保留：判定取出的输入 {} 个文件，共 {} 字节（占用磁盘 {} 字节）；不自动回收。要清，手工删 artifacts/sha256/ 下的文件，不影响已有证据的核对",
-            usage.files, usage.bytes, usage.on_disk
+        fill(
+            "保留：判定取出的输入 {files} 个文件，共 {bytes} 字节（占用磁盘 {on_disk} 字节）；不自动回收。要清，手工删 artifacts/sha256/ 下的文件，不影响已有证据的核对",
+            &[
+                ("files", &usage.files),
+                ("bytes", &usage.bytes),
+                ("on_disk", &usage.on_disk),
+            ],
         ),
     );
 }

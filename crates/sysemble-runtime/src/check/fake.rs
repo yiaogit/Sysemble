@@ -263,6 +263,7 @@ impl Bench for FakeBench {
             clock_offset_ms: None,
             backend: sysemble_api::TargetBackend::Emulated,
             peer: None,
+            warnings: Vec::new(),
         }))
     }
 

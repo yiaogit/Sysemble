@@ -883,6 +883,9 @@ pub(crate) fn dispatch_request(
     let started = Instant::now();
     let params = request.params.clone();
     let spec = find(&request.method);
+    // Everything written for people while this request is handled is in the
+    // caller's language (protocol 8; unstated means Chinese).
+    let _answer = crate::i18n::answer_in(request.client.answer_lang());
 
     let outcome: Result<Value, ApiError> = (|| {
         let Some(spec) = spec else {

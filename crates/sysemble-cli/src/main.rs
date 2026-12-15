@@ -9,9 +9,11 @@
 mod args;
 mod client;
 mod command;
+mod config;
 mod error;
 mod format;
 mod help;
+mod lang;
 mod launcher;
 mod local;
 mod output;
@@ -27,6 +29,16 @@ fn main() -> ExitCode {
 
 fn run() -> u8 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The language comes first: every page, message and request uses it.
+    let (args, flag) = match lang::take_flag(&args) {
+        Ok(taken) => taken,
+        Err(message) => {
+            eprintln!("error: {message}");
+            eprintln!("run `sysemble --help` for details");
+            return 2;
+        }
+    };
+    lang::init(lang::resolve(flag).lang);
     if args.is_empty() {
         // Preserve the pre-M1 "missing command" usage error (exit 2).
         return spec_commands::run(&args);

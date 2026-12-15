@@ -274,6 +274,33 @@
               "description": "Caller's working directory (a host path, for diagnostics).",
               "type": "string"
             },
+            "lang": {
+              "anyOf": [
+                {
+                  "description": "A language Sysemble can speak.",
+                  "oneOf": [
+                    {
+                      "description": "English: the default.",
+                      "enum": [
+                        "en"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Chinese: the language the source is written in.",
+                      "enum": [
+                        "zh"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The language to answer in (protocol 8): `en` or `zh`. Absent means [`Lang::UNSTATED`], Chinese, which is what every caller saw before. Only human-readable text changes with it; codes and fields do not."
+            },
             "session": {
               "description": "Task identifier from `SYSEMBLE_SESSION`, or `default`.",
               "type": "string"
@@ -12589,7 +12616,7 @@
           "value_name": "被测机"
         }
       ],
-      "description": "`running` 或 `stopped`（附退出码与时间）、这次启动已到的阶段（按阶段的先后）、显示模式、最后一帧的时间、通道、保存点。每次都当场去问，不凭上次记的。阶段是有人看的时候才认出来的：每一条带着依据的来源（`serial`、`textbuf` 是精确的，`ocr` 是近似的）、命中的规则与那一行、宿主注意到它的时刻；没有列出的阶段是没有观察到，不是没有经过。这个方法只看串口输出与文本模式的画面，不为阶段做文字识别：只有靠识别才看得出的阶段（图形画面、串口又不说话）不会因为问了状态而出现，要它们用 `target.wait` 等阶段或 `target.ui`。被测系统自己重启（模拟器没有退出）时阶段不回退。没有被测机时返回 `SYSEMBLE_NOT_FOUND`。只读；不记操作记录。",
+      "description": "`running` 或 `stopped`（附退出码与时间）、这次启动已到的阶段（按阶段的先后）、显示模式、最后一帧的时间、通道、保存点。工位 ready 时当场去问；工位停着时用记录里最后的状态，阶段为空，通道与最后一帧等问不到的给空，并在 `warnings` 里说明。阶段是有人看的时候才认出来的：每一条带着依据的来源（`serial`、`textbuf` 是精确的，`ocr` 是近似的）、命中的规则与那一行、宿主注意到它的时刻；没有列出的阶段是没有观察到，不是没有经过。这个方法只看串口输出与文本模式的画面，不为阶段做文字识别：只有靠识别才看得出的阶段（图形画面、串口又不说话）不会因为问了状态而出现，要它们用 `target.wait` 等阶段或 `target.ui`。被测系统自己重启（模拟器没有退出）时阶段不回退。没有被测机时返回 `SYSEMBLE_NOT_FOUND`。只读；不记操作记录。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -13025,6 +13052,13 @@
               "string",
               "null"
             ]
+          },
+          "warnings": {
+            "description": "工位停着、用记录回答时的说明；其他时候没有。",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -13303,7 +13337,7 @@
           "value_name": "target.yaml"
         }
       ],
-      "description": "同一台工位里同时只有一台被测机。带 `file`：按这份定义新建一台（`file` 是工位 `/work` 下的路径）；已经有一台——在运行或停着——时返回 `SYSEMBLE_BUSY`，先 `target.down`。不带：把已停止的那一台在原来的盘上再启动一次。模拟器跑在工位里，纯软件模拟，定义之外的东西不影响被测系统看到的机器。模拟器起不来时返回 `SYSEMBLE_TARGET_EXITED` 并附它标准错误的最后 20 行：新建的什么都不留，再次启动的回到调用之前的样子。",
+      "description": "同一台工位里同时只有一台被测机。带 `file`：按这份定义新建一台（`file` 是工位 `/work` 下的路径）；已经有一台时返回 `SYSEMBLE_BUSY`：那一台停着时，要原样再启动用不带 `file` 的 `target.up`，要按新定义换掉才先 `target.down`；那一台在运行时先 `target.down`。不带：把已停止的那一台在原来的盘上再启动一次。模拟器跑在工位里，纯软件模拟，定义之外的东西不影响被测系统看到的机器。模拟器起不来时返回 `SYSEMBLE_TARGET_EXITED` 并附它标准错误的最后 20 行：新建的什么都不留，再次启动的回到调用之前的样子。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -13791,5 +13825,5 @@
       "target_param": "env"
     }
   },
-  "protocol_version": 7
+  "protocol_version": 8
 }

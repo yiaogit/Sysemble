@@ -23,6 +23,7 @@ pub mod evidence;
 pub mod exec;
 pub mod gc;
 pub mod home;
+pub mod i18n;
 pub mod inspect;
 pub mod jobs;
 pub mod names;

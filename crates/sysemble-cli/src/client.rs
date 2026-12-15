@@ -68,6 +68,7 @@ pub fn client_info() -> Client {
         environment_string("SYSEMBLE_AGENT", "unknown"),
         cwd,
     )
+    .with_lang(crate::lang::current())
 }
 
 /// A connected runtime client with the retry and launch policy attached.

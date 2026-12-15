@@ -170,76 +170,69 @@ fn report_usage_error(error: &args::UsageError) {
 }
 
 fn print_help(topic: HelpTopic) {
+    print!("{}", help_page(topic));
+}
+
+/// The text of a local help page, in the language chosen for this run.
+pub fn help_page(topic: HelpTopic) -> String {
+    let lang = crate::lang::current();
     match topic {
-        HelpTopic::General => {
-            println!("sysemble {VERSION} (spec {API_VERSION})");
-            println!();
-            println!("usage: sysemble <command> [args]");
-            println!();
-            println!("commands:");
-            println!("  validate <file> [--json]  validate a build spec");
-            println!("  plan <file> [--json]      resolve a build plan and print it as JSON");
-            println!("  env <subcommand>          manage a development environment (runtime)");
-            println!("  version                   print version and spec revision");
-            println!("  stages                    print the build lifecycle");
-            println!("  help [command]            print this help");
-            println!();
-            println!("options:");
-            println!("  -h, --help     print help");
-            println!("  -V, --version  print version");
-            println!();
-            println!("exit codes:");
-            println!("  0  success");
-            println!("  1  invalid or unplannable spec");
-            println!("  2  usage error or unreadable spec file");
-            println!();
-            println!("`env` and the other runtime commands use the API error exit codes;");
-            println!("see `sysemble env --help` and `sysemble --help`.");
-        }
-        HelpTopic::Validate => {
-            println!("sysemble validate");
-            println!();
-            println!("Parse a build spec and report validation diagnostics.");
-            println!();
-            println!("usage: sysemble validate <file> [--json]");
-            println!();
-            println!("arguments:");
-            println!("  <file>      path to a buildspec.yaml (JSON is also accepted)");
-            println!();
-            println!("options:");
-            println!("  --json      print diagnostics as a pretty JSON array to stdout");
-            println!("  -h, --help  print this help");
-            println!();
-            println!("Diagnostics go to stderr as `error[code] /path: message`.");
-            println!();
-            println!("exit codes:");
-            println!("  0  no validation errors (warnings may still be printed)");
-            println!("  1  validation errors, or the spec could not be parsed");
-            println!("  2  usage error or unreadable spec file");
-        }
-        HelpTopic::Plan => {
-            println!("sysemble plan");
-            println!();
-            println!("Resolve a build spec into a build plan.");
-            println!();
-            println!("usage: sysemble plan <file> [--json]");
-            println!();
-            println!("arguments:");
-            println!("  <file>      path to a buildspec.yaml (JSON is also accepted)");
-            println!();
-            println!("options:");
-            println!(
-                "  --json      accepted for compatibility; the plan is always printed as JSON"
-            );
-            println!("  -h, --help  print this help");
-            println!();
-            println!("The pretty-printed plan JSON goes to stdout; a one-line summary goes to");
-            println!("stderr. Diagnostics for an unplannable spec go to stderr.");
-            println!();
-            println!("exit codes:");
-            println!("  0  plan resolved");
-            println!("  1  spec is invalid, or its base is not supported by the P0 planner");
-            println!("  2  usage error or unreadable spec file");
-        }
+        HelpTopic::General => sysemble_api::i18n::fill(
+            lang,
+            "sysemble {version}（规格 {api}）\n\n\
+             用法：sysemble <命令> [参数]\n\n\
+             命令：\n\
+             \x20 validate <file> [--json]  校验一个构建规格\n\
+             \x20 plan <file> [--json]      解析构建计划并打印成 JSON\n\
+             \x20 env <子命令>              管理开发工位（运行时）\n\
+             \x20 version                   打印版本与规格修订\n\
+             \x20 stages                    打印构建生命周期\n\
+             \x20 help [命令]               显示这份帮助\n\n\
+             选项：\n\
+             \x20 -h, --help     显示帮助\n\
+             \x20 -V, --version  显示版本\n\n\
+             退出码：\n\
+             \x20 0  成功\n\
+             \x20 1  规格不合法或无法生成计划\n\
+             \x20 2  用法错误或规格文件读不了\n\n\
+             `env` 与其他运行时命令使用接口错误的退出码；\n\
+             见 `sysemble env --help` 与 `sysemble --help`。\n",
+            &[("version", &VERSION), ("api", &API_VERSION)],
+        ),
+        HelpTopic::Validate => sysemble_api::i18n::tr(
+            lang,
+            "sysemble validate\n\n\
+             解析一个构建规格并报告校验诊断。\n\n\
+             用法：sysemble validate <file> [--json]\n\n\
+             参数：\n\
+             \x20 <file>      构建规格文件的路径（buildspec.yaml，也接受 JSON）\n\n\
+             选项：\n\
+             \x20 --json      把诊断作为格式化的 JSON 数组打印到标准输出\n\
+             \x20 -h, --help  显示这份帮助\n\n\
+             诊断写到标准错误，格式是 `error[code] /path: message`。\n\n\
+             退出码：\n\
+             \x20 0  没有校验错误（仍可能打印警告）\n\
+             \x20 1  有校验错误，或规格解析不了\n\
+             \x20 2  用法错误或规格文件读不了\n",
+        )
+        .to_string(),
+        HelpTopic::Plan => sysemble_api::i18n::tr(
+            lang,
+            "sysemble plan\n\n\
+             把构建规格解析成构建计划。\n\n\
+             用法：sysemble plan <file> [--json]\n\n\
+             参数：\n\
+             \x20 <file>      构建规格文件的路径（buildspec.yaml，也接受 JSON）\n\n\
+             选项：\n\
+             \x20 --json      为了兼容而接受；计划总是打印成 JSON\n\
+             \x20 -h, --help  显示这份帮助\n\n\
+             格式化的计划 JSON 写到标准输出；一行摘要写到标准错误。\n\
+             无法生成计划的规格，诊断写到标准错误。\n\n\
+             退出码：\n\
+             \x20 0  计划已解析\n\
+             \x20 1  规格不合法，或它的基础不被 P0 计划器支持\n\
+             \x20 2  用法错误或规格文件读不了\n",
+        )
+        .to_string(),
     }
 }

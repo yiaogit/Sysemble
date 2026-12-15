@@ -10,7 +10,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use sysemble_api::{DoctorCheck, DoctorResult, ErrorCode, HelloResult, VERSION};
+use sysemble_api::{DoctorCheck, DoctorResult, ErrorCode, HelloResult, Lang, VERSION};
 use sysemble_core::API_VERSION;
 
 use crate::client;
@@ -66,7 +66,7 @@ pub fn version(json: bool) -> u8 {
 
 /// `sysemble skill`: the generated guide with the hand-written conventions.
 pub fn skill(json: bool) -> u8 {
-    let text = guide_text();
+    let text = guide_text(crate::lang::current());
     if json {
         let data = json!({"guide": text});
         println!(
@@ -78,6 +78,40 @@ pub fn skill(json: bool) -> u8 {
     }
     0
 }
+
+/// When to reach for Sysemble, and which commands start each kind of work.
+/// It comes before the conventions, so that an agent reading the guide once
+/// sees the whole range of the tool and not only how to call it.
+pub const WHEN_TO_USE: &str = "\
+## 什么时候用 Sysemble
+
+需要一整台 Linux 机器（自己的内核、磁盘和网络），而不只是一个进程时，用 Sysemble。\
+下面每一类后面是起手的命令；参数、结果和错误码见后面的方法部分。
+
+1. **在干净的 Linux 里构建和运行。** 用 `sysemble env up` 加 `--wait` 起一个工位，\
+仓库挂在 `/work`；再用 `sysemble env exec` 跑命令，或用 `sysemble env run` 逐步跑脚本。
+2. **先存档，再冒险。** 改系统、装软件、跑迁移之前先 `sysemble env checkpoint`；\
+弄坏了就 `sysemble env restore`，要知道改了什么用 `sysemble env diff`。存档不包括挂进来的仓库。
+3. **把造出来的系统当成机器启动。** 写一份被测机定义（镜像、磁盘、内存、怎么登录），\
+用 `sysemble target up` 启动，用 `sysemble target wait` 等到某个启动阶段或某行文字；\
+看串口用 `sysemble target serial`，看屏幕用 `sysemble target ui` 或 `sysemble target frame`，\
+打字用 `sysemble target input`，登录后用 `sysemble target exec` 和 `sysemble target copy`。\
+arm64 云镜像要接近原生速度时，定义里写 `backend: peer`；这种被测机目前没有判定、存档和故障。
+4. **故意弄坏它。** 多台被测机放进没有出口的命名网络（`sysemble net create`）；\
+拔网线、加延迟和丢包用 `sysemble target link`；磁盘写错误、内存压力和拨表用 `sysemble target fault`；\
+检验文件里还能写断电。故障没能造成时，那一步的结果是“没有结论”，不会算作通过。
+5. **出结论。** 把要证明的事写成检验文件，结果只有通过、不通过、没有结论三种。\
+先用 `sysemble check run` 自测（不留证据）；要交给人的结论用 `sysemble verify`：\
+它在你进不去的封闭机器里重跑，并留下证据，`sysemble evidence verify` 能查出事后的改动。\
+同一份检验要跑多组设置时在检验文件里写矩阵；要找出是哪个提交弄坏的，用 `sysemble bisect`；\
+加 `--baseline minimal` 会同时跑 App 自带、不是你写的基线检查。
+6. **交给人。** 删工位、开网络、挂凭据可能要等人批准：请求会变成一个等待中的任务，\
+用 `sysemble job wait` 等结果，不要绕开。想请人看某个存档时用 `sysemble review request`。
+
+结论的分量取决于检验写了什么：断言要覆盖你声称做到的事。不要为了通过而删断言或改检验；\
+请人审查时，对比会标出检验被改过、断言比上次少。
+
+";
 
 /// The seven usage conventions from design 0004 §5.1, rewritten as imperative
 /// instructions for an agent (contract K10 / M1-7 item 8).
@@ -100,17 +134,90 @@ pub const CONVENTIONS: &str = "\
 
 ";
 
-/// Replace the generated guide's placeholder section with [`CONVENTIONS`].
-pub fn guide_text() -> String {
-    let raw = sysemble_api::guide::render();
-    let start = raw.find("## 使用约定（占位）");
-    let end = raw.find("## 本机协议");
-    match (start, end) {
-        (Some(start), Some(end)) if start < end => {
-            format!("{}{}{}", &raw[..start], CONVENTIONS, &raw[end..])
-        }
-        _ => raw,
+/// [`WHEN_TO_USE`] in English.
+pub const WHEN_TO_USE_EN: &str = "\
+## When to use Sysemble
+
+Use Sysemble when the work needs a whole Linux machine (its own kernel, disks and network) \
+rather than a process. Each kind of work below names the commands to start with; parameters, \
+results and error codes are in the method sections further down.
+
+1. **Build and run in a clean Linux.** Start a workspace with `sysemble env up` plus `--wait`; \
+the repository is mounted at `/work`. Then run commands with `sysemble env exec`, or a script \
+step by step with `sysemble env run`.
+2. **Save before you take a risk.** Before changing the system, installing software or running \
+a migration, take a checkpoint with `sysemble env checkpoint`; if it breaks, go back with \
+`sysemble env restore`; to see what changed, use `sysemble env diff`. A checkpoint does not \
+include the mounted repository.
+3. **Boot what you built as a machine.** Write a target definition (image, disks, memory, how to \
+log in), start it with `sysemble target up`, and wait for a boot stage or a line of text with \
+`sysemble target wait`. Read the serial console with `sysemble target serial` and the screen \
+with `sysemble target ui` or `sysemble target frame`, type with `sysemble target input`, and \
+once it is up use `sysemble target exec` and `sysemble target copy`. For an arm64 cloud image \
+at near-native speed, write `backend: peer` in the definition; such targets have no verdicts, \
+checkpoints or faults yet.
+4. **Break it on purpose.** Put several targets on named networks with no way out \
+(`sysemble net create`); pull a cable, or add delay and loss, with `sysemble target link`; \
+cause disk write errors, memory pressure or a clock change with `sysemble target fault`; a check \
+file can also cut the power. When a fault could not be brought about, that step ends in \
+\"no conclusion\", never in a pass.
+5. **Reach a verdict.** Write what you need to prove as a check file; it only ever ends in pass, \
+fail or no conclusion. Self-test first with `sysemble check run` (no evidence). For a verdict to \
+hand to a person, use `sysemble verify`: it runs the check again in a sealed machine you cannot \
+enter and leaves evidence, in which `sysemble evidence verify` finds any later change. To run one \
+check over several settings, write a matrix in the check file; to find the commit that broke \
+something, use `sysemble bisect`; `--baseline minimal` also runs the app's own baseline checks, \
+which you did not write.
+6. **Hand over to a person.** Removing a workspace, enabling the network and attaching a \
+credential may wait for approval: the request becomes a waiting job. Wait for its outcome with \
+`sysemble job wait`, and do not work around it. To ask a person to look at a checkpoint, use \
+`sysemble review request`.
+
+A verdict is only as strong as what the check asserts: the assertions must cover what you claim \
+to have done. Do not remove assertions or change the check to make it pass; when a person \
+reviews, the comparison flags a changed check and fewer assertions than before.
+
+";
+
+/// [`CONVENTIONS`] in English.
+pub const CONVENTIONS_EN: &str = "\
+## Usage conventions
+
+1. **Do a set of actions in one turn and print one observation at the end.** Put the actions, \
+the wait for the expected result and the observation in the same call; with the observation \
+last, the next turn decides on it directly and saves a call.
+2. **Use the cheapest observation.** Take only the part you need from `--json` results, \
+`sysemble env status`, `sysemble job status` and `sysemble job logs --tail <lines>`; do not pull \
+back a whole log or a whole directory tree.
+3. **Wait for conditions, not for time.** Wait for a job to end with `sysemble job wait`, or for \
+a workspace to be ready with `sysemble env up` and `--wait`; do not guess with a fixed `sleep`.
+4. **An acknowledgement is not a result.** A job id from `sysemble env exec --detach` only means \
+that the job exists; wait for it to end with `sysemble job wait`, then confirm the result with \
+`sysemble job status`/`sysemble job logs --tail <lines>`.
+5. **When stuck, recover in place.** Do not start a new workspace to get around a broken one; \
+reset it, or stop and ask the person.
+6. **A person taking over is a hard stop.** On the \"user in control\" error code, do not retry \
+and do not work around it; wait until the person explicitly says to go on. After they hand back, \
+first read the last handover (handover) with `sysemble env status`: if its discarded is true, the \
+workspace is as you left it; if false, the person changed it, and to know what changed run the \
+command its next gives. The repository directory is outside freezing and undoing.
+7. **Finish.** At the end of the task call `sysemble env finish` once, keeping only what the \
+person needs to see.
+
+";
+
+/// The hand-written sections of the guide in `lang`.
+pub fn conventions(lang: Lang) -> String {
+    match lang {
+        Lang::Zh => format!("{WHEN_TO_USE}{CONVENTIONS}"),
+        Lang::En => format!("{WHEN_TO_USE_EN}{CONVENTIONS_EN}"),
     }
+}
+
+/// The guide in `lang`, with the hand-written sections in place of the
+/// generated guide's placeholder.
+pub fn guide_text(lang: Lang) -> String {
+    sysemble_api::guide::render_with_conventions(lang, &conventions(lang))
 }
 
 /// One doctor check.
@@ -297,7 +404,13 @@ pub fn doctor(json: bool) -> u8 {
                 println!("{}", check_line(check));
             }
             if !runtime.ready {
-                println!("  note: 运行时还没就绪，doctor 部分暂不可用");
+                println!(
+                    "  note: {}",
+                    sysemble_api::i18n::tr(
+                        crate::lang::current(),
+                        "运行时还没就绪，doctor 部分暂不可用"
+                    )
+                );
             }
         } else {
             println!("  unavailable (runtime is not answering)");
@@ -566,7 +679,13 @@ impl DoctorProbe for SystemProbe {
                 available: true,
                 ready: false,
                 checks: Vec::new(),
-                note: Some("运行时还没就绪；doctor 部分暂不可用".to_string()),
+                note: Some(
+                    sysemble_api::i18n::tr(
+                        crate::lang::current(),
+                        "运行时还没就绪；doctor 部分暂不可用",
+                    )
+                    .to_string(),
+                ),
             };
         }
         match client::call_once("doctor", json!({})) {
@@ -596,7 +715,11 @@ impl DoctorProbe for SystemProbe {
                 available: true,
                 ready: true,
                 checks: Vec::new(),
-                note: Some(format!("运行时部分不可用：{}", error.message())),
+                note: Some(sysemble_api::i18n::fill(
+                    crate::lang::current(),
+                    "运行时部分不可用：{message}",
+                    &[("message", &error.message())],
+                )),
             },
             Err(error) => RuntimeHalf {
                 available: true,
@@ -700,7 +823,7 @@ mod tests {
 
     #[test]
     fn skill_starts_and_ends_with_the_contract_markers() {
-        let text = guide_text();
+        let text = guide_text(Lang::Zh);
         assert_eq!(
             text.lines().next(),
             Some(format!("sysemble skill v{}", VERSION).as_str())
@@ -739,8 +862,46 @@ mod tests {
     }
 
     #[test]
+    fn skill_says_when_to_use_sysemble_before_the_conventions() {
+        let text = guide_text(Lang::Zh);
+        let when = text
+            .find("## 什么时候用 Sysemble")
+            .expect("when-to-use section");
+        let conventions = text.find("## 使用约定").expect("conventions section");
+        assert!(when < conventions, "when-to-use must come first");
+        let section = &text[when..conventions];
+        for number in 1..=6 {
+            assert!(
+                section.contains(&format!("\n{number}. **")),
+                "item {number} is missing"
+            );
+        }
+        for command in [
+            "sysemble env up",
+            "sysemble env checkpoint",
+            "sysemble env restore",
+            "sysemble target up",
+            "sysemble target wait",
+            "sysemble net create",
+            "sysemble target link",
+            "sysemble target fault",
+            "sysemble check run",
+            "sysemble verify",
+            "sysemble evidence verify",
+            "sysemble bisect",
+            "sysemble job wait",
+            "sysemble review request",
+        ] {
+            assert!(
+                section.contains(&format!("`{command}`")),
+                "`{command}` is missing"
+            );
+        }
+    }
+
+    #[test]
     fn skill_lists_every_cli_method() {
-        let text = guide_text();
+        let text = guide_text(Lang::Zh);
         for spec in sysemble_api::METHODS {
             if spec.cli.is_some() {
                 assert!(

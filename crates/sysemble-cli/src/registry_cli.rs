@@ -145,7 +145,10 @@ pub fn usage(spec: &MethodSpec) -> String {
         }
     }
     if spec.long_running {
-        usage.push_str(" [--wait[=秒]]");
+        usage.push_str(&format!(
+            " [--wait[={}]]",
+            sysemble_api::i18n::tr(crate::lang::current(), "秒")
+        ));
     }
     usage
 }
@@ -167,7 +170,7 @@ fn append_usage_argument(usage: &mut String, arg: &CliArg) {
 
 /// `--name <N>` / `--full` / `<N>`, used by usage lines and help.
 pub fn argument_token(arg: &CliArg) -> String {
-    let value = arg.value_name.unwrap_or("VALUE");
+    let value = sysemble_api::i18n::tr(crate::lang::current(), arg.value_name.unwrap_or("VALUE"));
     match (arg.option, arg.kind) {
         (Some(option), CliValueKind::Bool) => option.to_string(),
         (Some(option), _) => format!("{option} <{value}>"),
@@ -1247,6 +1250,8 @@ mod tests {
             }
         }
         assert!(usage(sysemble_api::find("env.exec").unwrap()).contains(" -- <ARG>…"));
+        assert!(usage(sysemble_api::find("env.diff").unwrap()).contains("[--wait[=seconds]]"));
+        let _zh = crate::lang::scoped(sysemble_api::Lang::Zh);
         assert!(usage(sysemble_api::find("env.diff").unwrap()).contains("[--wait[=秒]]"));
     }
 }

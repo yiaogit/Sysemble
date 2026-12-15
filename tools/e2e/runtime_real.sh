@@ -4,7 +4,7 @@
 # (R200-R224, tools/e2e/lib/m3_segment.sh) and the M4 segment
 # (R300-R322, tools/e2e/lib/m4_segment.sh) and the MH segment
 # (R400-R406, tools/e2e/lib/mh_segment.sh) and the MP segment
-# (R500-R508, tools/e2e/lib/mp_segment.sh).
+# (R500-R515, tools/e2e/lib/mp_segment.sh).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -255,6 +255,10 @@ git -C "$TMP/repo" -c user.name=e2e -c user.email=e2e@example.invalid commit -qm
 export SYSEMBLE_HOME="$TMP/home"
 export SYSEMBLE_NO_AUTOSTART=1
 export SYSEMBLE_SESSION="m1"
+# The suite's text checks were written against the Chinese output; English,
+# the default since protocol 8, is checked where it matters (R26) with
+# `--lang en`.
+export SYSEMBLE_LANG=zh
 export SYSEMBLE_TEST_HELPER="$HELPER"
 export SYSEMBLE_TEST_IMAGE_ROOT="$TMP/image-root"
 export SYSEMBLE_TEST_DEFAULT_IMAGE="$IMAGE_REF"
@@ -2136,6 +2140,11 @@ r26() {
   printf '%s' "$text_err" | grep -q '^error: SYSEMBLE_USER_IN_CONTROL$' || problems="$problems text-error-line"
   printf '%s' "$text_err" | grep -q '用户正在控制这个工位，不要重试、不要绕行。' || problems="$problems text-control-line"
   printf '%s' "$text_err" | grep -q '等用户明确说继续。' || problems="$problems text-wait-line"
+  # The same three lines in English, the default when nothing chooses.
+  run_cli --lang en env exec dev -- sh -c "touch /home/dev/$marker"
+  [ "$RC" -eq 66 ] || problems="$problems en-text-rc:$RC"
+  grep -q '^The user is in control of this workspace; do not retry and do not work around it\.$' "$ERR" || problems="$problems en-control-line"
+  grep -q '^Wait until the user explicitly says to go on\.$' "$ERR" || problems="$problems en-wait-line"
   # JSON mode: exactly ok and error, no data/job/warnings.
   run_cli env exec dev --json -- sh -c "touch /home/dev/$marker"
   [ "$RC" -eq 66 ] || problems="$problems json-rc:$RC"

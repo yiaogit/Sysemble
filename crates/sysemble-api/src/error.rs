@@ -138,7 +138,13 @@ impl ErrorCode {
         }
     }
 
-    /// Short human description used by the generated guide.
+    /// Short human description in `lang`, as the guide and the help show it.
+    pub fn description_in(self, lang: crate::i18n::Lang) -> &'static str {
+        crate::i18n::tr(lang, self.description())
+    }
+
+    /// Short human description in the source language (Chinese); the key of
+    /// its translations.
     pub fn description(self) -> &'static str {
         match self {
             ErrorCode::SysembleInvalidArgument => "参数不对",

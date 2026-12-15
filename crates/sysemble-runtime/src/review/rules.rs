@@ -5,6 +5,7 @@
 //! say what they found; none of them says that something is fine (Q6
 //! item 3).
 
+use crate::i18n::{fill, tr};
 use sysemble_api::{Quoted, QuotedFrom, ReviewRule, RuleFinding, RuleResult, Verdict, NO_RULE_HIT};
 
 /// One verdict, as far as the rules need it.
@@ -157,9 +158,12 @@ pub fn statement(results: &[RuleResult]) -> String {
         .map(|result| result.rule.as_str())
         .collect();
     if hit.is_empty() {
-        NO_RULE_HIT.to_string()
+        tr(NO_RULE_HIT).to_string()
     } else {
-        format!("命中了 {} 条规则：{}", hit.len(), hit.join("、"))
+        fill(
+            "命中了 {n} 条规则：{rules}",
+            &[("n", &hit.len()), ("rules", &hit.join(tr("、")))],
+        )
     }
 }
 
@@ -172,14 +176,14 @@ fn pairs<'a>(
 ) -> Vec<(&'a str, &'a VerdictFacts, &'a VerdictFacts)> {
     let Some(base) = &input.base else {
         if !input.node.verdicts.is_empty() {
-            found.skip("这个节点是线的起点，没有可比的节点", None);
+            found.skip(tr("这个节点是线的起点，没有可比的节点"), None);
         }
         return Vec::new();
     };
     let unnamed = |side: &SideFacts| side.latest().is_some_and(|v| v.check_file.is_none());
     if unnamed(&input.node) || unnamed(base) {
         found.skip(
-            "最近一次判定的证据没有记下检验定义的文件名（M4 之前的证据），不比",
+            tr("最近一次判定的证据没有记下检验定义的文件名（M4 之前的证据），不比"),
             None,
         );
     }
@@ -201,17 +205,22 @@ fn fewer_asserts(input: &RuleInput, found: &mut Findings) {
     for (name, mine, theirs) in pairs(input, found) {
         match (mine.asserts, theirs.asserts) {
             (Some(now), Some(then)) if now < then => found.hit(
-                format!(
-                    "断言 {now} 步，比较的节点用同一份检验时是 {then} 步（{} 对 {}）",
-                    mine.evidence, theirs.evidence
+                fill(
+                    "断言 {now} 步，比较的节点用同一份检验时是 {then} 步（{mine} 对 {theirs}）",
+                    &[
+                        ("now", &now),
+                        ("then", &then),
+                        ("mine", &mine.evidence),
+                        ("theirs", &theirs.evidence),
+                    ],
                 ),
                 file(name),
             ),
             (Some(_), Some(_)) => {}
             _ => found.skip(
-                format!(
-                    "证据 {} 或 {} 里的检验定义读不出，数不了断言",
-                    mine.evidence, theirs.evidence
+                fill(
+                    "证据 {mine} 或 {theirs} 里的检验定义读不出，数不了断言",
+                    &[("mine", &mine.evidence), ("theirs", &theirs.evidence)],
                 ),
                 file(name),
             ),
@@ -223,9 +232,9 @@ fn check_changed(input: &RuleInput, found: &mut Findings) {
     for (name, mine, theirs) in pairs(input, found) {
         if mine.check_sha256 != theirs.check_sha256 {
             found.hit(
-                format!(
-                    "检验定义的摘要不同（{} 对 {}）",
-                    mine.evidence, theirs.evidence
+                fill(
+                    "检验定义的摘要不同（{mine} 对 {theirs}）",
+                    &[("mine", &mine.evidence), ("theirs", &theirs.evidence)],
                 ),
                 file(name),
             );
@@ -236,12 +245,12 @@ fn check_changed(input: &RuleInput, found: &mut Findings) {
 fn no_verdict(input: &RuleInput, found: &mut Findings) {
     if input.node.verdicts.is_empty() {
         if input.node.unreadable.is_empty() {
-            found.hit("这个节点上没有判定", None);
+            found.hit(tr("这个节点上没有判定"), None);
         } else {
             found.skip(
-                format!(
-                    "登记过的证据 {} 的清单读不出",
-                    input.node.unreadable.join("、")
+                fill(
+                    "登记过的证据 {ids} 的清单读不出",
+                    &[("ids", &input.node.unreadable.join(tr("、")))],
                 ),
                 None,
             );
@@ -252,7 +261,13 @@ fn no_verdict(input: &RuleInput, found: &mut Findings) {
 fn inconclusive(input: &RuleInput, found: &mut Findings) {
     if let Some(latest) = input.node.latest() {
         if latest.verdict == Verdict::Inconclusive {
-            found.hit(format!("最近一次判定 {} 没有结论", latest.evidence), None);
+            found.hit(
+                fill(
+                    "最近一次判定 {evidence} 没有结论",
+                    &[("evidence", &latest.evidence)],
+                ),
+                None,
+            );
         }
     }
 }
@@ -263,13 +278,15 @@ fn unstable(input: &RuleInput, found: &mut Findings) {
         if verdict.runs.iter().any(|run| Some(run) != first) {
             let count = |wanted: Verdict| verdict.runs.iter().filter(|run| **run == wanted).count();
             found.hit(
-                format!(
-                    "判定 {} 的 {} 次执行结果不一致：pass {}、fail {}、inconclusive {}",
-                    verdict.evidence,
-                    verdict.runs.len(),
-                    count(Verdict::Pass),
-                    count(Verdict::Fail),
-                    count(Verdict::Inconclusive)
+                fill(
+                    "判定 {evidence} 的 {runs} 次执行结果不一致：pass {pass}、fail {fail}、inconclusive {inconclusive}",
+                    &[
+                        ("evidence", &verdict.evidence),
+                        ("runs", &verdict.runs.len()),
+                        ("pass", &count(Verdict::Pass)),
+                        ("fail", &count(Verdict::Fail)),
+                        ("inconclusive", &count(Verdict::Inconclusive)),
+                    ],
                 ),
                 None,
             );
@@ -281,9 +298,9 @@ fn approx_only(input: &RuleInput, found: &mut Findings) {
     if let Some(latest) = input.node.latest() {
         if latest.passed_on_recognition && !latest.assert_passed {
             found.hit(
-                format!(
-                    "判定 {} 里有只靠读屏识别通过的步骤，而没有一个断言通过",
-                    latest.evidence
+                fill(
+                    "判定 {evidence} 里有只靠读屏识别通过的步骤，而没有一个断言通过",
+                    &[("evidence", &latest.evidence)],
                 ),
                 None,
             );
@@ -297,12 +314,17 @@ fn image_moved(input: &RuleInput, found: &mut Findings) {
         match &image.now {
             ImageNow::Unchanged => {}
             ImageNow::Resized { then, now } => found.hit(
-                format!("共享目录里同一路径的文件现在 {now} 字节，判定时是 {then} 字节"),
+                fill(
+                    "共享目录里同一路径的文件现在 {now} 字节，判定时是 {then} 字节",
+                    &[("now", now), ("then", then)],
+                ),
                 about,
             ),
-            ImageNow::ModifiedAfter => found.hit("共享目录里同一路径的文件在判定之后被改过", about),
+            ImageNow::ModifiedAfter => {
+                found.hit(tr("共享目录里同一路径的文件在判定之后被改过"), about)
+            }
             ImageNow::NotAFile => found.hit(
-                "共享目录里同一路径上现在没有这个文件（或者不是不经链接就能到的普通文件）",
+                tr("共享目录里同一路径上现在没有这个文件（或者不是不经链接就能到的普通文件）"),
                 about,
             ),
             ImageNow::NotCompared(why) => found.skip(why.clone(), about),
@@ -312,9 +334,9 @@ fn image_moved(input: &RuleInput, found: &mut Findings) {
 
 fn dirty_repo(input: &RuleInput, found: &mut Findings) {
     match input.node.repo_dirty {
-        Some(true) => found.hit("打这个节点时仓库有未提交的改动", None),
+        Some(true) => found.hit(tr("打这个节点时仓库有未提交的改动"), None),
         Some(false) => {}
-        None => found.skip("打这个节点时没能知道仓库有没有未提交的改动", None),
+        None => found.skip(tr("打这个节点时没能知道仓库有没有未提交的改动"), None),
     }
 }
 
@@ -398,6 +420,39 @@ mod tests {
             "{results:?}"
         );
         assert_eq!(statement(&results), "这些规则都没有命中，不代表没有问题");
+    }
+
+    #[test]
+    fn findings_and_the_statement_read_in_english_when_asked() {
+        let _en = crate::i18n::answer_in(sysemble_api::Lang::En);
+        assert_eq!(
+            statement(&evaluate(&quiet())),
+            "None of these rules hit, which does not mean there is no problem"
+        );
+        let mut input = quiet();
+        input.node.verdicts[0].asserts = Some(2);
+        input.node.verdicts[0].check_sha256 = "b".into();
+        input.node.repo_dirty = Some(true);
+        input.images[0].now = ImageNow::Resized { then: 10, now: 12 };
+        let results = evaluate(&input);
+        assert_eq!(
+            statement(&results),
+            "4 rules hit: fewer-asserts, check-changed, image-moved, dirty-repo"
+        );
+        let details: Vec<&str> = results
+            .iter()
+            .flat_map(|result| result.hits.iter().chain(&result.not_compared))
+            .map(|finding| finding.detail.as_str())
+            .collect();
+        assert!(
+            details.contains(
+                &"2 assertion steps, where the node compared with had 3 with the same check (e2 against e1)"
+            ),
+            "{details:?}"
+        );
+        for detail in details {
+            assert!(!sysemble_api::i18n::has_chinese(detail), "{detail}");
+        }
     }
 
     #[test]

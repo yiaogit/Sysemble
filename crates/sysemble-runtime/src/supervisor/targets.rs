@@ -1261,6 +1261,28 @@ impl Supervisor {
         params: &TargetQueryParams,
         session: &str,
     ) -> Result<TargetStatusResult, ApiError> {
+        let name = self.resolve_for_operation(params.env.as_deref(), session)?;
+        let stopped = self
+            .record(&name)
+            .is_some_and(|record| record.state == "stopped");
+        if stopped {
+            // A stopped workspace cannot be asked: answer from what the host
+            // kept, and say so.
+            let roster = self.roster(&name)?;
+            let which = roster
+                .resolve(params.name.as_deref())?
+                .unwrap_or_else(|| DEFAULT_TARGET_NAME.to_string());
+            let store = roster.store(&which);
+            let record = store.load().map_err(|error| {
+                ApiError::internal(format!(
+                    "the record of target `{which}` in workspace `{name}` cannot be read: {error}"
+                ))
+            })?;
+            let Some(record) = record else {
+                return Err(crate::target::service::no_target_error(&name, &store));
+            };
+            return Ok(crate::target::service::status_from_record(&name, &record));
+        }
         self.with_target(
             params.env.as_deref(),
             params.name.as_deref(),

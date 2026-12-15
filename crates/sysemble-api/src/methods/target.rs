@@ -1299,6 +1299,9 @@ pub struct TargetStatusResult {
     /// 只有 `backend` 是 `peer` 时才有：宿主上那台虚拟机的情况。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<PeerTargetStatus>,
+    /// 工位停着、用记录回答时的说明；其他时候没有。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// What `target.status` says of a peer target besides the rest (MP contract
@@ -2726,6 +2729,7 @@ mod tests {
             clock_offset_ms: None,
             backend: TargetBackend::Emulated,
             peer: None,
+            warnings: Vec::new(),
         };
         let value = serde_json::to_value(&status).unwrap();
         assert_eq!(value["state"], json!("stopped"));

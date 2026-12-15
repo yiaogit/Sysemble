@@ -3761,13 +3761,13 @@ impl Supervisor {
             },
             memory_preserved: false,
             note: if was_ready {
-                "内存状态不保留，工位已重启。".to_string()
+                crate::i18n::tr("内存状态不保留，工位已重启。").to_string()
             } else {
-                "内存状态不保留，工位原本已停止，只替换了磁盘。".to_string()
+                crate::i18n::tr("内存状态不保留，工位原本已停止，只替换了磁盘。").to_string()
             },
             repo_commit: restored_repo.commit,
             repo_dirty: restored_repo.dirty,
-            repo_note: RESTORE_REPO_NOTE.to_string(),
+            repo_note: crate::i18n::tr(RESTORE_REPO_NOTE).to_string(),
         })
     }
 
@@ -4264,7 +4264,7 @@ fn resolve_image_with_config(
         }) {
             return Err(ApiError::new(
                 ErrorCode::SysembleBusy,
-                "基础镜像正在安装，通常一分钟内完成，稍后重试",
+                crate::i18n::tr("基础镜像正在安装，通常一分钟内完成，稍后重试"),
             )
             .with_next("retry the same command shortly (for example `sysemble env up --wait`)"));
         }

@@ -265,6 +265,17 @@ impl Client {
     }
 
     pub fn frames(&self, method: &str, params: Value, session: &str, actor: &str) -> Vec<Value> {
+        self.frames_in_lang(method, params, session, actor, None)
+    }
+
+    pub fn frames_in_lang(
+        &self,
+        method: &str,
+        params: Value,
+        session: &str,
+        actor: &str,
+        lang: Option<&str>,
+    ) -> Vec<Value> {
         // The user's own decisions go through the app's in-process entry.
         let user_only = sysemble_api::find(method).is_some_and(|spec| spec.requires_user);
         let socket = if actor == "user" && user_only {
@@ -277,10 +288,13 @@ impl Client {
             .set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let request = json!({
-            "v": 7,"id":format!("r{id}"),"method":method,"params":params,
+        let mut request = json!({
+            "v": 8,"id":format!("r{id}"),"method":method,"params":params,
             "client":{"cli":"test","session":session,"agent":"test","cwd":"/tmp","actor":actor}
         });
+        if let Some(lang) = lang {
+            request["client"]["lang"] = json!(lang);
+        }
         stream
             .write_all(serde_json::to_string(&request).unwrap().as_bytes())
             .unwrap();
@@ -304,6 +318,13 @@ impl Client {
 
     pub fn call(&self, method: &str, params: Value) -> Value {
         self.frames(method, params, "s-test", "user")
+            .last()
+            .unwrap()
+            .clone()
+    }
+
+    pub fn call_in_lang(&self, method: &str, params: Value, lang: &str) -> Value {
+        self.frames_in_lang(method, params, "s-test", "user", Some(lang))
             .last()
             .unwrap()
             .clone()

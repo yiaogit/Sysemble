@@ -1,6 +1,7 @@
 # The MP segment of runtime_real.sh: peer targets, first package (design
 # 0025, docs/plan/MP-contract.md): P1a acceptance 8-13, checks R500-R508;
-# P1b acceptance 14, checks R509-R513.  Sourced after the MH segment.
+# P1b acceptance 14, checks R509-R513; field test 1 checks R514-R515.
+# Sourced after the MH segment.
 #
 # A peer target runs on the host beside the workspace.  Its image is a
 # distribution's arm64 cloud image: fetched and converted inside the
@@ -673,6 +674,61 @@ r513() {
   mp_done "network none: no card, exec refused for good, no socket file; none left at the end"
 }
 
+# Field test 1 (FT1-4): a stopped workspace still answers target.status from
+# the record, and says that the answer is the record's last state.
+r514() {
+  mp_need_ssh || return 0
+  MP_PROBLEMS=""
+  run_cli_timeout 150 target up "$MP_ENV" --name pk --file mp/peer-none.yaml --json
+  [ "$RC" -eq 0 ] || { fail "target up pk rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  run_cli_timeout 90 target down "$MP_ENV" --name pk --keep --json
+  [ "$RC" -eq 0 ] || { fail "target down --keep pk rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  run_cli_timeout 120 env down "$MP_ENV" --json
+  [ "$RC" -eq 0 ] || { fail "env down rc=$RC: $(mp_show "$OUT" 400)"; return 0; }
+  run_cli_timeout 30 target status "$MP_ENV" --name pk --json
+  [ "$RC" -eq 0 ] || { fail "target status in a stopped workspace rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  [ "$(mp_value '.data.state')" = stopped ] || mp_add "state=$(mp_value '.data.state')"
+  [ "$(jq -c '.data.stages' "$OUT" 2>/dev/null)" = "[]" ] || mp_add "stages=$(jq -c '.data.stages' "$OUT" 2>/dev/null)"
+  [ "$(mp_value '.data.access')" = null ] || mp_add "access=$(mp_value '.data.access')"
+  [ "$(mp_value '.data.last_frame_at')" = null ] || mp_add "last_frame_at=$(mp_value '.data.last_frame_at')"
+  [ "$(jq -r '.data.warnings | length' "$OUT" 2>/dev/null)" = 1 ] || mp_add "warnings=$(jq -c '.data.warnings' "$OUT" 2>/dev/null)"
+  # The workspace is needed again for R515.
+  run_cli_timeout 330 env up --name "$MP_ENV" --repo "$MP_REPO" --wait=300 --json
+  [ "$RC" -eq 0 ] || mp_add "env up again rc=$RC: $(mp_show "$OUT" 200)"
+  mp_done "target.status in a stopped workspace: stopped, no stages, access and last frame empty, with a warning"
+}
+
+# Field test 1 (FT1-3): target.up --file on a stopped target names both ways.
+r515() {
+  mp_need_ssh || return 0
+  MP_PROBLEMS=""
+  run_cli_timeout 60 target list "$MP_ENV" --json
+  local state
+  state=$(jq -r '.data.targets[]? | select(.name == "pk") | .state' "$OUT" 2>/dev/null | head -n 1)
+  if [ "$state" != "stopped" ]; then
+    if [ -n "$state" ]; then
+      run_cli_timeout 90 target down "$MP_ENV" --name pk --json >/dev/null 2>&1 || true
+    fi
+    run_cli_timeout 150 target up "$MP_ENV" --name pk --file mp/peer-none.yaml --json
+    [ "$RC" -eq 0 ] || { fail "target up pk rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+    run_cli_timeout 90 target down "$MP_ENV" --name pk --keep --json
+    [ "$RC" -eq 0 ] || { fail "target down --keep pk rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  fi
+  run_cli_timeout 60 target up "$MP_ENV" --name pk --file mp/peer-none.yaml --json
+  [ "$(mp_code)" = SYSEMBLE_BUSY ] || { fail "target up --file on a stopped target: code=$(mp_code) $(mp_show "$OUT" 300)"; return 0; }
+  local message next
+  message=$(jqr '.error.message // empty' "$OUT")
+  next=$(jqr '.error.next // empty' "$OUT")
+  printf '%s' "$message" | grep -qF 'target up' || mp_add "message has no target up: $message"
+  printf '%s' "$message" | grep -qF 'target down' || mp_add "message has no target down: $message"
+  printf '%s' "$message" | grep -qF '不带 `file`' || mp_add "message does not say without file: $message"
+  printf '%s' "$next" | grep -qF 'target up' || mp_add "next has no target up: $next"
+  printf '%s' "$next" | grep -qF 'target down' || mp_add "next has no target down: $next"
+  printf '%s' "$next" | grep -qF '不带 `file`' || mp_add "next does not say without file: $next"
+  printf '%s' "$next" | grep -qF "sysemble target up $MP_ENV --name pk" || mp_add "next has no plain target up command: $next"
+  mp_done "target up --file on a stopped target: BUSY names target up without file and target down to replace it"
+}
+
 mp_check() {
   local started; started=$(now_ms)
   local before=$((PASS + FAIL + SKIP))
@@ -709,5 +765,7 @@ mp_segment_run() {
   mp_check R511 "nothing gets out" r511
   mp_check R512 "in over SSH with a password" r512
   mp_check R513 "network none" r513
+  mp_check R514 "target status for a stopped workspace" r514
+  mp_check R515 "target up --file on a stopped target" r515
   mp_end
 }

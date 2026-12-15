@@ -35,7 +35,7 @@ fn acceptance_15_export_is_deterministic_and_matches_spec_file() {
 /// section for every method that exposes a command-line path.
 #[test]
 fn acceptance_16_guide_markers_and_cli_methods() {
-    let text = guide::render();
+    let text = guide::render(sysemble_api::Lang::Zh);
     assert_eq!(
         text.lines().next(),
         Some(format!("sysemble skill v{}", sysemble_api::VERSION).as_str())
