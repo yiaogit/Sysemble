@@ -1,0 +1,25 @@
+#!/bin/sh
+# S35 boot service: report the last complete count line, then run the writer.
+set -u
+
+count=/var/lib/s35/count
+console=/dev/hvc0
+n=0
+
+if [ -f "$count" ] && [ -s "$count" ]; then
+    # Only a line that ends in a newline is a whole line.  If the last byte
+    # is not one, leave the partial last line out.
+    if [ "$(tail -c 1 "$count" | od -An -tu1 | tr -d ' \n')" = 10 ]; then
+        last=$(tail -n 1 "$count")
+    else
+        last=$(head -n -1 "$count" | tail -n 1)
+    fi
+    case "$last" in
+        ''|*[!0-9]*) n=0 ;;
+        *) n=$last ;;
+    esac
+    tail -n 8 "$count" > /run/s35-count-tail.txt 2>/dev/null || true
+fi
+
+printf 'SEQ-LAST %s\n' "$n" > "$console"
+exec /opt/s35/seq-writer.sh "$count" "$console"

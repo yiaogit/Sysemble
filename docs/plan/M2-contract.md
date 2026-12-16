@@ -256,6 +256,8 @@ access:                      # 可选；serial 与 ssh 只能写一种
 
 `check.run`（自测）走同样的执行器，区别只有三处：模拟器跑在工位里；不登记产物库、不产生进链的证据，结果只放在任务的结果里；保护级别标为“自测”。
 
+- **平级被测机（`backend: peer`）的判定见 MP2 契约（`docs/plan/MP2-contract.md`）**：它没有检验机，内存只按被测机的 `memory_mb` 算，不加 1024、也不取 2048 的下限；`environment` 与三个输入字段的例外见 L10。
+
 ---
 
 ## L9 检验定义与三值判定（`check/v1`）
@@ -369,6 +371,7 @@ steps/              每一步的输出片段（命令的标准输出与标准错
 
 - **输入**：登记进产物库的每个文件的摘要与大小；检验定义、被测机定义原文各自的摘要；基础镜像的摘要；运行时的版本；模拟器的版本、机型、加速方式（一次都没有启动成功时这三项写 `unknown`，并在“限制”里记一条，修订 10）。
 - **环境标注**：`simulated`（目前只有这一种）。
+- **平级被测机（`backend: peer`）的判定见 MP2 契约（`docs/plan/MP2-contract.md`）**：`environment` 是 `virtualized`，`machine` 记判定的机器；`inputs` 里没有 `base_image`、`base_image_sha256`、`emulator` 三个字段。
 - **保护级别**：`sealed`。
 - **来源**（可选，0006 §3）：`{"workspace": …, "checkpoint": …, "stage": …}`。
 - **每一步**：种类、参数、结果、`reason`、起止时间、依据的来源级别、相关的帧序号和日志的字节范围。

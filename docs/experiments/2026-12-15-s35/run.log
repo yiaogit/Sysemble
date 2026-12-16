@@ -1,0 +1,34 @@
+S35 23:34:11 building sysemble-cli and sysemble-testhost from source
+S35 23:34:11 starting the temporary runtime and its workspace
+S35 23:34:20 workspace mp-e3c7fb is ready; taking the cached image
+S35 23:34:27 booting the SSH copy for the first time (booting with --file)
+S35 23:34:33 installing the sequence writer and its boot service
+S35 23:34:34 powering the guest off cleanly, then keeping its disk
+S35 23:34:39 preparation done: the disk and the service are in place
+S35 23:35:05 round 01: wait 20s r=190 n=190 (n-r=0) down=81ms stop=stop-command
+S35 23:35:15 round 02: wait 6s r=50 n=50 (n-r=0) down=123ms stop=stop-command
+S35 23:35:29 round 03: wait 11s r=100 n=100 (n-r=0) down=107ms stop=stop-command
+S35 23:35:42 round 04: wait 10s r=90 n=90 (n-r=0) down=135ms stop=stop-command
+S35 23:35:55 round 05: wait 9s r=80 n=80 (n-r=0) down=107ms stop=stop-command
+S35 23:36:04 round 06: wait 6s r=50 n=50 (n-r=0) down=111ms stop=stop-command
+S35 23:36:13 round 07: wait 6s r=50 n=50 (n-r=0) down=127ms stop=stop-command
+S35 23:36:24 round 08: wait 7s r=60 n=60 (n-r=0) down=109ms stop=stop-command
+S35 23:36:47 round 09: wait 20s r=180 n=180 (n-r=0) down=115ms stop=stop-command
+S35 23:37:09 round 10: wait 19s r=170 n=170 (n-r=0) down=122ms stop=stop-command
+S35 23:37:33 round 11: wait 20s r=180 n=180 (n-r=0) down=148ms stop=stop-command
+S35 23:37:55 round 12: wait 19s r=170 n=170 (n-r=0) down=108ms stop=stop-command
+S35 23:38:03 round 13: wait 5s r=40 n=40 (n-r=0) down=135ms stop=stop-command
+S35 23:38:23 round 14: wait 16s r=150 n=150 (n-r=0) down=113ms stop=stop-command
+S35 23:38:32 round 15: wait 6s r=50 n=50 (n-r=0) down=114ms stop=stop-command
+S35 23:38:45 round 16: wait 10s r=90 n=90 (n-r=0) down=98ms stop=stop-command
+S35 23:39:01 round 17: wait 12s r=110 n=110 (n-r=0) down=97ms stop=stop-command
+S35 23:39:22 round 18: wait 18s r=160 n=160 (n-r=0) down=88ms stop=stop-command
+S35 23:39:37 round 19: wait 12s r=110 n=110 (n-r=0) down=142ms stop=stop-command
+S35 23:39:50 round 20: wait 9s r=80 n=80 (n-r=0) down=115ms stop=stop-command
+S35 23:39:50 S35-1: all 20 rounds met r <= n <= r + 10
+S35 23:39:51 S35-2: up --file run 1 211ms, down run 1 110ms
+S35 23:39:51 S35-2: up --file run 2 196ms, down run 2 132ms
+S35 23:39:52 S35-2: up --file run 3 196ms, down run 3 116ms
+S35 23:39:52 removing the workspace and stopping the runtime
+S35 23:39:53 S35-2: sparse block-copy cost (2 GiB and 6 GiB, three runs each)
+S35 23:39:56 done; record in /Users/yiao/Documents/linux软件设计框架/sysemble/docs/experiments/2026-12-15-s35

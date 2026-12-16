@@ -1,0 +1,13 @@
+started_utc=2026-12-15T23:34:11Z
+rounds=20
+ProductName:		macOS
+ProductVersion:		26.6.2
+BuildVersion:		25G83
+Darwin YiaodeMacBook-Air.local 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:11:03 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T8132 arm64
+ncpu=10
+memory_bytes=17179869184
+cli_sha256=8e64548351bd963d5ba6df22748e7a2cd5d61b5aa0db8c9e7118c4baddd8f87c
+testhost_sha256=6c4c6cc49bc9892f6e40099faeed23afee8b3f49e587495cdc66a097a6d2205e
+helper_sha256=7e4b673a64c1ad736eeab7df052b11e3e01ad426bd579c3206fd3ecfe76dd3f6
+seq_writer_sha256=d0e0e199a2f2f912bcd8b3f072294a50ab3c4c239ffc8653c6bd5e50e9230032
+image_manifest={"schema":1,"name":"sysemble-vm","version":"0.5.0","ref":"sysemble-vm:0.5.0","arch":"arm64","kernel":{"path":"vmlinuz","release":"6.12.121+deb13-arm64","sha256":"ddd2a4452628ae4d8dd5e67c7817c5c326a1e582d118504c3980d14e3814b60c"},"initrd":{"path":"initrd.img","sha256":"9710f8f2f9373039af654e13cbb4e27c0f0daed798ebd95130ef064e39fcf429"},"disk":{"path":"disk.img","sha256":"f2dfd23051ea5a94692c760270855a176917c25258c66299590e50e5b4b435be","size_bytes":12884901888},"guest":{"agent_unit":"sysemble-vm-agent.service","minimal_build":"engine/vm/guest/minimal-build.sh","engine_build":"engine/vm/guest/engine-build.sh","build_mode":"engine-in-vm"},"dev":{"modes":["env"],"cmdline":"sysemble.mode=env","bootstrap_unit":"sysemble-bootstrap.service","repo_tag":"sysemble-repo","control_tag":"sysemble-control","ssh":{"port":22,"user":"dev"},"sudo":true,"runner":true,"net_static":true,"norepo":true,"egress":true,"rules_version":2,"display":true},"tools":{"qemu-system-x86_64":"10.0.13","qemu-system-aarch64":"10.0.13","qemu-img":"10.0.13","firmware":{"x86_64":{"code":"/usr/share/OVMF/OVMF_CODE_4M.fd","vars":"/usr/share/OVMF/OVMF_VARS_4M.fd"},"aarch64":{"code":"/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd","vars":"/usr/share/AAVMF/AAVMF_VARS.fd"}}},"engine":{"image":"sysemble-engine:0.1.0","archive":"engine-image.tar"},"packages":464,"mmdebstrap":"1.5.7","created":"2026-12-12T21:04:46Z"}

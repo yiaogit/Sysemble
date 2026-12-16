@@ -1,0 +1,13 @@
+[Unit]
+Description=S35 peer power-cut sequence writer
+ConditionPathExists=/opt/s35/seq-writer.sh
+After=local-fs.target dev-hvc0.device
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /opt/s35/s35-boot.sh
+Restart=no
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

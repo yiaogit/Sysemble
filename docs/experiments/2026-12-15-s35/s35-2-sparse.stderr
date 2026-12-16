@@ -1,0 +1,2 @@
+2GiB: runs [197.7, 160.1, 161.4] ms, median 161.4 ms, 33554432 bytes allocated
+6GiB: runs [802.3, 754.7, 807.5] ms, median 802.3 ms, 100663296 bytes allocated

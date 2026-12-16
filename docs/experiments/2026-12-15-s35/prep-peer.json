@@ -1,0 +1,12 @@
+{
+  "instance": "4e23fdc2d01a15c41193102849cfb1d0",
+  "boot": 1,
+  "cpus": 2,
+  "memory_mb": 2048,
+  "started_at": "2026-12-15T23:34:27Z",
+  "stopped_at": "2026-12-15T23:34:38.976Z",
+  "exit_code": 0,
+  "ended_by": "itself",
+  "copied_bytes": null,
+  "network_port": 22
+}

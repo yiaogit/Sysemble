@@ -1,0 +1,87 @@
+{
+  "up_file": {
+    "runs_ms": [
+      211,
+      196,
+      196
+    ],
+    "median_ms": 196,
+    "clone_ms": [
+      "18",
+      "20",
+      "24"
+    ],
+    "post_clone_ms": [
+      "193",
+      "176",
+      "172"
+    ],
+    "helper_log_after_disk_ms": [
+      "3",
+      "4",
+      "3"
+    ],
+    "helper_ready_ms": [
+      "191",
+      "173",
+      "169"
+    ]
+  },
+  "down": {
+    "runs_ms": [
+      110,
+      132,
+      116
+    ],
+    "median_ms": 116
+  },
+  "sparse_copy": {
+    "block_bytes": 1048576,
+    "stride_blocks": 64,
+    "repeats": 3,
+    "sizes": {
+      "2GiB": {
+        "logical_bytes": 2147483648,
+        "nonzero_blocks": 32,
+        "source_allocated_bytes": 33554432,
+        "runs_ms": [
+          197.7,
+          160.1,
+          161.4
+        ],
+        "median_ms": 161.4,
+        "written_blocks": [
+          32,
+          32,
+          32
+        ],
+        "destination_allocated_bytes": [
+          33554432,
+          33554432,
+          33554432
+        ]
+      },
+      "6GiB": {
+        "logical_bytes": 6442450944,
+        "nonzero_blocks": 96,
+        "source_allocated_bytes": 100663296,
+        "runs_ms": [
+          802.3,
+          754.7,
+          807.5
+        ],
+        "median_ms": 802.3,
+        "written_blocks": [
+          96,
+          96,
+          96
+        ],
+        "destination_allocated_bytes": [
+          100663296,
+          100663296,
+          100663296
+        ]
+      }
+    }
+  }
+}

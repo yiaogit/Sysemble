@@ -1,0 +1,3 @@
+vm: target mp-e3c7fb.ps: 2 vCPU, 2048 MiB, disk /tmp/sysemble-s35.WyYpBj/mp/home/targets/mp-e3c7fb/ps/peer/disk.img, display 1280x800, serial /tmp/sysemble-s35.WyYpBj/mp/home/targets/mp-e3c7fb/ps/peer/serial.log
+sysemble-vm: display: never shown
+sysemble-vm: teardown: stop-command

@@ -16,6 +16,11 @@ sysemble skill
 and follow its output. It prints the guide that matches the installed Sysemble
 version.
 
+The guide covers `backend: peer` targets: a `check/v1` check can be
+self-tested and given a sealed verdict on one. `check/v2`, matrices,
+bisection, baselines, `assert text`, and the sealed verdict's `copy`,
+`assert exec` and `assert file_sha256` (P2b) are not there yet.
+
 If the command is missing, or its output does not start with
 `sysemble skill v<version>` and end with `<!-- sysemble-skill-end -->`, stop and
 tell the user that Sysemble needs to be installed or upgraded. Ask for the
