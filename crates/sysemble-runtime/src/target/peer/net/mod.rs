@@ -129,18 +129,20 @@ pub trait FrameOut: Send {
     fn send(&mut self, frame: &[u8]) -> Sent;
 }
 
+/// What the card's datagram socket says when the other end is no longer
+/// there: a send fails, or a read gets the error the kernel kept for it.
+fn peer_gone(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::ECONNREFUSED | libc::ENOTCONN | libc::EPIPE | libc::ECONNRESET)
+    )
+}
+
 impl FrameOut for UnixDatagram {
     fn send(&mut self, frame: &[u8]) -> Sent {
         match UnixDatagram::send(self, frame) {
             Ok(_) => Sent::Sent,
-            Err(error)
-                if matches!(
-                    error.raw_os_error(),
-                    Some(libc::ECONNREFUSED | libc::ENOTCONN | libc::EPIPE | libc::ECONNRESET)
-                ) =>
-            {
-                Sent::Gone
-            }
+            Err(error) if peer_gone(&error) => Sent::Gone,
             Err(_) => Sent::Busy,
         }
     }
@@ -1500,10 +1502,27 @@ pub fn run(
                 for _ in 0..512 {
                     // SAFETY: a valid descriptor and a buffer of its length.
                     let n = unsafe { libc::read(frames, buffer.as_mut_ptr().cast(), buffer.len()) };
-                    if n <= 0 {
+                    if n < 0 {
+                        let error = io::Error::last_os_error();
+                        if error.kind() == io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        // The kernel reports a peer that has gone once: as
+                        // ECONNRESET here on macOS.
+                        if peer_gone(&error) {
+                            stack.gone = true;
+                        }
+                        break;
+                    }
+                    if n == 0 {
+                        // A zero-length datagram is a valid datagram, not the
+                        // end of the card; the poll flags tell a gone peer apart.
                         break;
                     }
                     stack.frame_in(&buffer[..n as usize]);
+                }
+                if fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                    stack.gone = true;
                 }
             }
             if fds[1].revents != 0 {

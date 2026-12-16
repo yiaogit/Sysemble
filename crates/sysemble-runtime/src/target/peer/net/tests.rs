@@ -927,6 +927,135 @@ fn the_loop_ends_when_the_other_end_of_the_card_has_gone() {
     std::fs::remove_dir(&dir).unwrap();
 }
 
+/// The loop has already asked for the guest (its first send went out), then
+/// the other end of the card goes away. The socket reports the close only
+/// once, as an error on the next read; the loop must end on it.
+#[test]
+fn the_loop_ends_when_the_other_end_goes_after_the_first_question() {
+    let dir = std::env::temp_dir().join(format!(
+        "sy-gone-late-{}-{}",
+        std::process::id(),
+        random_u32()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("net.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let (ours, guest_end) = frame_pair().unwrap();
+    guest_end
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let stats = Arc::new(Mutex::new(Stats::default()));
+    let stack = Stack::new(
+        Config::default(),
+        Box::new(ours.try_clone().unwrap()),
+        stats,
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            use std::os::fd::AsFd;
+            let result = run(stack, ours.as_fd(), &listener, &stop);
+            let _ = done.send(result.map_err(|error| error.to_string()));
+        })
+    };
+
+    // The opening question reaches the guest: the card was alive and the
+    // first send did not, and could not, learn that the end would go.
+    let mut question = [0u8; 2048];
+    let n = guest_end.recv(&mut question).unwrap();
+    assert_eq!(be16(&question[..n], 12), 0x0806);
+    drop(guest_end);
+
+    match finished.recv_timeout(Duration::from_secs(2)) {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            worker.join().unwrap();
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(&dir);
+            panic!("the loop failed: {error}");
+        }
+        Err(_) => {
+            stop.store(true, Ordering::Relaxed);
+            worker.join().unwrap();
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(&dir);
+            panic!("the loop waited after the other end of the card had gone");
+        }
+    }
+    worker.join().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+}
+
+/// A zero-length datagram is a frame, not the close of the card. The loop
+/// leaves it to the short-frame path and goes on to the next frame; only
+/// the other end really going ends it.
+#[test]
+fn an_empty_datagram_is_not_the_other_end_gone() {
+    let dir =
+        std::env::temp_dir().join(format!("sy-empty-{}-{}", std::process::id(), random_u32()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("net.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let (ours, guest_end) = frame_pair().unwrap();
+    guest_end
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let stats = Arc::new(Mutex::new(Stats::default()));
+    let stack = Stack::new(
+        Config::default(),
+        Box::new(ours.try_clone().unwrap()),
+        stats,
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            use std::os::fd::AsFd;
+            let result = run(stack, ours.as_fd(), &listener, &stop);
+            let _ = done.send(result.map_err(|error| error.to_string()));
+        })
+    };
+
+    let mut got = [0u8; 2048];
+    let n = guest_end.recv(&mut got).unwrap();
+    assert_eq!(be16(&got[..n], 12), 0x0806, "the opening question");
+
+    guest_end.send(&[]).unwrap();
+    guest_end.send(&arp(1, GUEST_MAC, GUEST, GW)).unwrap();
+    let n = guest_end.recv(&mut got).unwrap();
+    assert_eq!(be16(&got[..n], 12), 0x0806);
+    assert_eq!(be16(&got[..n], 20), 2, "the gateway's answer");
+    match finished.try_recv() {
+        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        other => panic!("the loop ended after an empty datagram: {other:?}"),
+    }
+
+    drop(guest_end);
+    match finished.recv_timeout(Duration::from_secs(2)) {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            worker.join().unwrap();
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(&dir);
+            panic!("the loop failed: {error}");
+        }
+        Err(_) => {
+            stop.store(true, Ordering::Relaxed);
+            worker.join().unwrap();
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(&dir);
+            panic!("the loop waited after the other end of the card had gone");
+        }
+    }
+    worker.join().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+}
+
 /// Bytes both ways at once with frames lost in both directions: every byte
 /// arrives, in order, and both ends see the other's end.
 #[test]
