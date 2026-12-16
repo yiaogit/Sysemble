@@ -139,7 +139,23 @@ pub struct SupervisorConfig {
     /// What starts the helpers of peer targets instead of the real helper
     /// program (design 0025). Tests put a stand-in here.
     pub peer_host: Option<Arc<dyn crate::target::peer::PeerHost>>,
+    /// Test hook: after the method stage of a peer verdict, before its
+    /// inputs are taken.
+    pub peer_verdict_before_take: Option<PeerVerdictHook>,
+    /// Test hook: copy a verdict's disk even where it could be cloned.
+    pub peer_verdict_force_copy: bool,
+    /// Test hook: pause before each 64 MiB boundary of a verdict's copy.
+    pub peer_verdict_copy_pause: Option<Duration>,
+    /// Test hook: called with the disk after each execution put it in place.
+    pub peer_verdict_disk_placed: Option<PeerDiskHook>,
+    /// Test hook: after `verdict machine ready`, before the executor starts.
+    pub peer_verdict_after_ready: Option<PeerVerdictHook>,
 }
+
+/// A test hook that runs between the stages of a peer verdict.
+pub type PeerVerdictHook = Arc<dyn Fn() + Send + Sync>;
+/// A test hook that sees the disk put in place for a peer verdict.
+pub type PeerDiskHook = Arc<dyn Fn(&Path) + Send + Sync>;
 
 impl SupervisorConfig {
     pub fn new(home: impl Into<PathBuf>) -> Self {
@@ -184,6 +200,11 @@ impl SupervisorConfig {
             recognizer: None,
             bisect_workbench: None,
             peer_host: None,
+            peer_verdict_before_take: None,
+            peer_verdict_force_copy: false,
+            peer_verdict_copy_pause: None,
+            peer_verdict_disk_placed: None,
+            peer_verdict_after_ready: None,
         }
     }
 

@@ -118,7 +118,7 @@ pub struct RunnerOutput {
     pub stderr: String,
 }
 
-struct ConcurrencySlot {
+pub(crate) struct ConcurrencySlot {
     home: PathBuf,
 }
 
@@ -141,7 +141,7 @@ fn active_table() -> Option<&'static Mutex<BTreeMap<PathBuf, usize>>> {
     Some(TABLE.get_or_init(|| Mutex::new(BTreeMap::new())))
 }
 
-fn acquire_slot(home: &Path, limit: usize) -> Result<ConcurrencySlot, ApiError> {
+pub(crate) fn acquire_slot(home: &Path, limit: usize) -> Result<ConcurrencySlot, ApiError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let _ = NEXT.fetch_add(1, Ordering::Relaxed);
     let mut table = active_table()
@@ -645,7 +645,7 @@ fn parse_address(text: &str) -> Result<std::net::Ipv4Addr, ApiError> {
     })
 }
 
-fn new_runner_id() -> String {
+pub(crate) fn new_runner_id() -> String {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -845,7 +845,7 @@ fn cleanup_entries(entries: Vec<AtExitEntry>) {
     }
 }
 
-fn remove_dir_eventually(dir: &Path, timeout: Duration) {
+pub(crate) fn remove_dir_eventually(dir: &Path, timeout: Duration) {
     let deadline = Instant::now() + timeout;
     loop {
         match fs::remove_dir_all(dir) {

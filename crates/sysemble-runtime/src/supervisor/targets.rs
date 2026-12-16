@@ -13,14 +13,15 @@ use std::time::Duration;
 
 use sysemble_api::{
     is_env_name, About, AccessChannel, ApiError, CopyDirection, ErrorCode, InputSink, LinkAction,
-    TargetCheckpointResult, TargetCopyParams, TargetCopyResult, TargetDiffParams, TargetDiffResult,
-    TargetDisplayParams, TargetDisplayResult, TargetDownParams, TargetDownResult, TargetExecParams,
-    TargetExecResult, TargetFaultParams, TargetFaultResult, TargetFrameParams, TargetFrameResult,
-    TargetInputParams, TargetInputResult, TargetLinkParams, TargetLinkResult, TargetListParams,
-    TargetListResult, TargetQueryParams, TargetRestoreParams, TargetRestoreResult,
-    TargetSerialParams, TargetSerialResult, TargetState, TargetStatusResult, TargetSummary,
-    TargetUiResult, TargetUpParams, TargetUpResult, TargetWaitParams, TargetWaitResult,
-    BALLOON_DEFAULT_TIMEOUT_S, BALLOON_TOLERANCE_MB, DEFAULT_TARGET_NAME, MAX_TIMEOUT_S,
+    TargetCheckpointResult, TargetCopyParams, TargetCopyResult, TargetDefinition, TargetDiffParams,
+    TargetDiffResult, TargetDisplayParams, TargetDisplayResult, TargetDownParams, TargetDownResult,
+    TargetExecParams, TargetExecResult, TargetFaultParams, TargetFaultResult, TargetFrameParams,
+    TargetFrameResult, TargetInputParams, TargetInputResult, TargetLinkParams, TargetLinkResult,
+    TargetListParams, TargetListResult, TargetQueryParams, TargetRestoreParams,
+    TargetRestoreResult, TargetSerialParams, TargetSerialResult, TargetState, TargetStatusResult,
+    TargetSummary, TargetUiResult, TargetUpParams, TargetUpResult, TargetWaitParams,
+    TargetWaitResult, BALLOON_DEFAULT_TIMEOUT_S, BALLOON_TOLERANCE_MB, DEFAULT_TARGET_NAME,
+    MAX_TIMEOUT_S,
 };
 
 use super::{checkpoint, Supervisor};
@@ -36,10 +37,24 @@ use crate::target::recognize::{HelperRecognizer, Recognizer};
 use crate::target::roster::{state_dir_of, NetworkEntry, Roster};
 use crate::target::saves::Keeping;
 use crate::target::screen::LastReading;
-use crate::target::service::{Beside, Placement, SlotChoice, Target, DEFINITION_MAX_BYTES};
+use crate::target::service::{
+    parse_definition, Beside, Placement, SlotChoice, Target, DEFINITION_MAX_BYTES,
+};
 use crate::target::store::{MadeBy, TargetStore};
 use crate::target::wait::{timed_out_without_scene, wait_loop, Condition, WaitEnd, WaitState};
 use crate::target::{DriverError, Instance, StatusReport, TargetDriver};
+
+/// The guest port of a peer target's network card: a card when its
+/// effective network is `ssh` (the default), none when it is `none`.
+fn peer_network_port(definition: &TargetDefinition) -> Option<u16> {
+    (definition.network() == Some(sysemble_api::PeerNetworkMode::Ssh)).then(|| {
+        definition
+            .access
+            .as_ref()
+            .and_then(|access| access.ssh.as_ref())
+            .map_or(22, |ssh| ssh.port())
+    })
+}
 
 /// What a failed call into the target was about, for a check to judge it by.
 pub(super) fn about_of(outcome: &Outcome, reaching: Reaching<'_>) -> About {
@@ -483,7 +498,7 @@ impl Supervisor {
         text: &[u8],
         clocks: Vec<ClockChange>,
     ) -> Result<(), ApiError> {
-        let (_record, access) = self.ready_access(name)?;
+        let (record, access) = self.ready_access(name)?;
         let roster = self.roster(name)?;
         let which = target.store.target_name().to_string();
         let networks = roster.networks().map_err(|error| {
@@ -504,9 +519,33 @@ impl Supervisor {
             beside,
             clocks,
         };
-        target
-            .up_placed(text, &placement, MadeBy::Check)
-            .map(|_| ())
+        let definition = parse_definition(text).ok();
+        match definition
+            .as_ref()
+            .filter(|definition| definition.is_peer())
+        {
+            Some(definition) => {
+                let repo = (!record.repo.host.is_empty()).then(|| PathBuf::from(&record.repo.host));
+                let driver = self.peer_driver_for(
+                    name,
+                    &which,
+                    &access,
+                    peer_network_port(definition),
+                    repo,
+                );
+                let target = Target {
+                    name: target.name,
+                    store: target.store.clone(),
+                    driver: driver.as_ref(),
+                };
+                target
+                    .up_placed(text, &placement, MadeBy::Check)
+                    .map(|_| ())
+            }
+            None => target
+                .up_placed(text, &placement, MadeBy::Check)
+                .map(|_| ()),
+        }
     }
 
     /// Start the stopped target of a self-test again, on its own disks (a
@@ -785,18 +824,30 @@ impl Supervisor {
         // only to reach into it (MP contract item 11, revision 2), and then
         // only once it is asked to.
         if self.is_peer_target(name, target) {
-            let reach = WorkspaceReach {
-                executor: Arc::clone(&self.config.executor),
-                access: access.clone(),
-                tool: self.guest_tool().map_err(|error| error.message),
-                name: name.to_string(),
-                tool_ready: Arc::clone(&self.target_tool_ready),
-            };
-            return Ok(Arc::new(
-                self.peer_driver(name, target, None)
-                    .with_reach(Arc::new(reach)),
+            let definition = TargetStore::new(&self.targets_root().join(name), target)
+                .definition()
+                .ok()
+                .and_then(|text| parse_definition(&text).ok());
+            return Ok(self.peer_driver_for(
+                name,
+                target,
+                access,
+                definition.as_ref().and_then(peer_network_port),
+                None,
             ));
         }
+        self.workspace_target_driver(name, target, access)
+    }
+
+    /// The driver that works in the workspace itself: the emulated target's,
+    /// and the one a peer target's file check asks directly (MP2 contract
+    /// item 4).
+    pub(super) fn workspace_target_driver(
+        &self,
+        name: &str,
+        target: &str,
+        access: &WorkspaceAccess,
+    ) -> Result<Arc<dyn TargetDriver>, ApiError> {
         if let Some(driver) = &self.config.target_driver {
             return Ok(if target == DEFAULT_TARGET_NAME {
                 Arc::clone(driver)
@@ -817,6 +868,32 @@ impl Supervisor {
                 .insert(name.to_string());
         }
         self.driver_with(access, &state_dir_of(target), true)
+    }
+
+    /// The driver of one peer target: the card its definition's effective
+    /// network gives it (MP contract item 10), and the way into its
+    /// workspace's tool (MP contract item 11, revision 2). Every driver
+    /// handed out for a peer target comes from here (MP2 contract item 3).
+    fn peer_driver_for(
+        &self,
+        name: &str,
+        target: &str,
+        access: &WorkspaceAccess,
+        network_port: Option<u16>,
+        repo: Option<PathBuf>,
+    ) -> Arc<dyn TargetDriver> {
+        let reach = WorkspaceReach {
+            executor: Arc::clone(&self.config.executor),
+            access: access.clone(),
+            tool: self.guest_tool().map_err(|error| error.message),
+            name: name.to_string(),
+            tool_ready: Arc::clone(&self.target_tool_ready),
+        };
+        Arc::new(
+            self.peer_driver(name, target, repo)
+                .with_network(network_port)
+                .with_reach(Arc::new(reach)),
+        )
     }
 
     /// The driver itself: the delivered tool run through the executor, and
@@ -968,20 +1045,18 @@ impl Supervisor {
         let driver: Arc<dyn TargetDriver> = if peer {
             let repo = (!record.repo.host.is_empty()).then(|| PathBuf::from(&record.repo.host));
             // A new one gets the network its definition says (MP contract
-            // item 10); one started again keeps the one it was made with.
-            let network_port = written.as_ref().and_then(|definition| {
-                (definition.network() == Some(sysemble_api::PeerNetworkMode::Ssh)).then(|| {
-                    definition
-                        .access
-                        .as_ref()
-                        .and_then(|access| access.ssh.as_ref())
-                        .map_or(22, |ssh| ssh.port())
-                })
-            });
-            Arc::new(
-                self.peer_driver(&name, &which, repo)
-                    .with_network(network_port),
-            )
+            // item 10); one started again gets the definition it has on
+            // disk.
+            let stored_definition = roster
+                .store(&which)
+                .definition()
+                .ok()
+                .and_then(|text| parse_definition(&text).ok());
+            let network_port = written
+                .as_ref()
+                .or(stored_definition.as_ref())
+                .and_then(peer_network_port);
+            self.peer_driver_for(&name, &which, &access, network_port, repo)
         } else {
             self.target_driver(&name, &which, &access)?
         };

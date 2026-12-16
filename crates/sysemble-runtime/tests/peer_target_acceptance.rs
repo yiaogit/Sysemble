@@ -5,12 +5,17 @@
 mod support;
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use support::*;
+use sysemble_runtime::exec::{CapturedOutput, ExecError, ExecRequest, WorkspaceAccess};
 use sysemble_runtime::supervisor::BudgetLimits;
 use sysemble_runtime::target::peer::fake::FakePeerHost;
+use sysemble_runtime::target::picture::Picture;
+use sysemble_runtime::target::recognize::{FakeRecognizer, Found};
 use sysemble_runtime::target::FakeTarget;
 
 const PEER: &str = "apiVersion: sysemble.dev/target/v1\nimage: images/a.img\narch: aarch64\nbackend: peer\nmemory_mb: 512\n";
@@ -22,16 +27,22 @@ struct Bench {
     fixture: Fixture,
     runtime: sysemble_runtime::RuntimeHandle,
     host: FakePeerHost,
+    driver: Arc<FakeTarget>,
+    recognizer: Arc<FakeRecognizer>,
 }
 
 impl Bench {
     fn new(tag: &str, memory_limit: Option<u64>) -> Bench {
         let fixture = Fixture::new(tag);
         let host = FakePeerHost::new();
+        let driver = Arc::new(FakeTarget::new());
+        let recognizer = Arc::new(FakeRecognizer::new());
         let mut config = fixture
             .config()
             .with_peer_host(Arc::new(host.clone()))
-            .with_target_driver(Arc::new(FakeTarget::new()));
+            .with_target_driver(driver.clone())
+            .with_recognizer(recognizer.clone());
+        config.baselines = Some(fixture.home.path().join("app-baselines"));
         if let Some(limit) = memory_limit {
             config.limits = BudgetLimits {
                 max_count: 4,
@@ -43,6 +54,8 @@ impl Bench {
             fixture,
             runtime,
             host,
+            driver,
+            recognizer,
         }
     }
     fn client(&self) -> Client {
@@ -64,6 +77,12 @@ impl Bench {
     }
     fn status(&self) -> Value {
         self.client().call("target.status", json!({"env":"dev"}))
+    }
+    fn write_check(&self, text: &str) {
+        fs::write(self.fixture.repo.join("check.yaml"), text).unwrap();
+    }
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.fixture.repo.join(name), text).unwrap();
     }
 }
 
@@ -251,7 +270,7 @@ fn a_peer_target_over_the_memory_budget_is_refused() {
 }
 
 #[test]
-fn verdict_entrypoints_refuse_peer_targets() {
+fn verdict_entrypoints_are_gated_by_entry_for_peer_targets() {
     let bench = Bench::new("peer-verdict", None);
     let c = bench.workspace();
     ok(&bench.up("peer.yaml"));
@@ -265,28 +284,32 @@ fn verdict_entrypoints_refuse_peer_targets() {
     let evidence = bench.fixture.home.path().join("evidence");
     let before = fs::read_dir(&evidence).map(|d| d.count()).unwrap_or(0);
     let jobs = c.call("job.list", json!({}));
-    for (method, params) in [
-        ("verify.run", json!({"env":"dev","file":"check.yaml"})),
-        ("check.run", json!({"env":"dev","file":"check.yaml"})),
-        (
-            "bisect.run",
-            json!({"env":"dev","good":"a","bad":"b","build":"true","file":"check.yaml"}),
-        ),
-    ] {
-        let frame = c.call(method, params);
-        assert_eq!(
-            err(&frame)["code"],
-            "SYSEMBLE_INVALID_ARGUMENT",
-            "{method}: {frame}"
-        );
-        assert!(
-            err(&frame)["message"]
-                .as_str()
-                .unwrap()
-                .contains("verdicts on a `backend: peer` target"),
-            "{method}: {frame}"
-        );
-    }
+    // check.run goes on to the made-by check: the target an agent started
+    // is BUSY (the same answer as for an emulated target).
+    let frame = c.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+    assert_eq!(error_code(&frame), "SYSEMBLE_BUSY", "{frame}");
+    assert!(
+        err(&frame)["message"]
+            .as_str()
+            .unwrap()
+            .contains("a self-test did not leave there"),
+        "{frame}"
+    );
+
+    // bisect.run keeps the first package's refusal, word for word.
+    let frame = c.call(
+        "bisect.run",
+        json!({"env": "dev", "good": "a", "bad": "b", "build": "true", "file": "check.yaml"}),
+    );
+    assert_eq!(error_code(&frame), "SYSEMBLE_INVALID_ARGUMENT", "{frame}");
+    assert_eq!(
+        error_message(&frame),
+        "verdicts on a `backend: peer` target are not there yet"
+    );
+    assert_eq!(
+        frame["error"]["details"],
+        json!({"backend": "peer", "available": "later", "package": null})
+    );
     let after = fs::read_dir(&evidence).map(|d| d.count()).unwrap_or(0);
     assert_eq!(after, before);
     assert_eq!(
@@ -781,4 +804,852 @@ fn commands_and_files_need_a_card_and_access_ssh() {
         .filter(|call| !call.starts_with("forward ") && call.contains(&host_socket))
         .collect();
     assert!(told.is_empty(), "{told:?}");
+}
+
+// ---- P2a: the two gates and the refusal table (MP2 contract items 1-2) ----
+
+fn peer_details(method: &str, available: &str, package: Option<&str>, step: Option<u32>) -> Value {
+    let mut details = json!({
+        "backend": "peer",
+        "method": method,
+        "available": available,
+        "package": package,
+    });
+    if let Some(step) = step {
+        details["step"] = json!(step);
+    }
+    details
+}
+
+fn assert_peer_refusal(
+    frame: &Value,
+    method: &str,
+    available: &str,
+    package: Option<&str>,
+    step: Option<u32>,
+    message: &str,
+) {
+    assert_eq!(
+        error_code(frame),
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "{method}: {frame}"
+    );
+    assert_eq!(error_message(frame), message, "{method}: {frame}");
+    assert_eq!(
+        frame["error"]["details"],
+        peer_details(method, available, package, step),
+        "{method}: {frame}"
+    );
+}
+
+/// Read the budget's occupant list by asking for a peer target that cannot
+/// fit. The refusal happens before any target is made.
+fn budget_occupants(bench: &Bench, c: &Client) -> String {
+    bench.write(
+        "budget-probe.yaml",
+        &PEER.replace("memory_mb: 512", "memory_mb: 100000"),
+    );
+    let frame = c.call(
+        "target.up",
+        json!({"env": "dev", "file": "budget-probe.yaml"}),
+    );
+    assert_eq!(error_code(&frame), "SYSEMBLE_BUDGET_EXCEEDED", "{frame}");
+    let message = error_message(&frame);
+    message
+        .split_once("occupied by: ")
+        .expect("a budget refusal with its occupants")
+        .1
+        .to_string()
+}
+
+fn evidence_count(bench: &Bench) -> usize {
+    fs::read_dir(bench.fixture.home.path().join("evidence"))
+        .map(|entries| entries.count())
+        .unwrap_or(0)
+}
+
+/// A check/v1 whose target is `target` and whose steps are `steps`.
+fn check_v1(target: &str, steps: &str) -> String {
+    format!("apiVersion: sysemble.dev/check/v1\ntarget: {target}\nsteps:\n{steps}")
+}
+
+const CHECK_V2_PEER: &str = "apiVersion: sysemble.dev/check/v2\ntargets:\n  main: peer.yaml\nsteps:\n  - boot: {}\n  - assert: {serial: \"booted\"}\n";
+
+#[test]
+fn the_peer_refusal_table_answers_every_row_for_both_entries() {
+    let bench = Bench::new("peer-gate", None);
+    let c = bench.workspace();
+    let budget_before = budget_occupants(&bench, &c);
+    let jobs = c.call("job.list", json!({}))["result"]["jobs"].clone();
+    let evidence = evidence_count(&bench);
+    let calls = bench.driver.calls().len();
+    let target_dir = bench.fixture.home.path().join("targets/dev/main");
+    let ssh = "access:\n  ssh:\n    user: dev\n    password: test-only-password\n";
+
+    // Row 1, definition level: check/v2 with a peer target. It is the same
+    // for both entries, and it wins over every step-level row.
+    bench.write("check-v2.yaml", CHECK_V2_PEER);
+    for method in ["check.run", "verify.run"] {
+        let frame = c.call(method, json!({"env": "dev", "file": "check-v2.yaml"}));
+        assert_peer_refusal(
+            &frame,
+            method,
+            "later",
+            None,
+            None,
+            "平级被测机还不能用在 `check/v2` 里",
+        );
+        assert_eq!(
+            frame["error"]["next"], "改用 `check/v1`，只写一台被测机",
+            "{method}: {frame}"
+        );
+    }
+    let with_text = "apiVersion: sysemble.dev/check/v2\ntargets:\n  main: peer.yaml\nsteps:\n  - boot: {}\n  - assert: {text: \"on screen\"}\n";
+    bench.write("check-v2-text.yaml", with_text);
+    for method in ["check.run", "verify.run"] {
+        let frame = c.call(method, json!({"env": "dev", "file": "check-v2-text.yaml"}));
+        assert_peer_refusal(
+            &frame,
+            method,
+            "later",
+            None,
+            None,
+            "平级被测机还不能用在 `check/v2` 里",
+        );
+    }
+
+    // Row 2: `assert text` in both entries, at step 2.
+    let text_check = check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {text: \"on screen\"}\n",
+    );
+    bench.write_check(&text_check);
+    for method in ["check.run", "verify.run"] {
+        let frame = c.call(method, json!({"env": "dev", "file": "check.yaml"}));
+        assert_peer_refusal(
+            &frame,
+            method,
+            "never",
+            None,
+            Some(2),
+            "平级被测机没有文本缓冲区，画面上的字只能识别，这一步得不到“通过”",
+        );
+        assert_eq!(
+            frame["error"]["next"], "改用 `assert serial`，或用 `emulated` 判定画面上的字",
+            "{method}: {frame}"
+        );
+    }
+
+    // Row 3: the three steps that enter the target, refused by verify.run
+    // until P2b, each at the step number it is written at.
+    let sha = "0".repeat(64);
+    let verify_steps = [
+        (
+            "  - boot: {}\n  - copy: {to: /tmp/tool.sh, src: tool.sh}\n".to_string(),
+            2,
+        ),
+        (
+            "  - boot: {}\n  - wait: {serial: \"booted\"}\n  - assert: {exec: \"true\"}\n"
+                .to_string(),
+            3,
+        ),
+        (
+            format!(
+                "  - boot: {{}}\n  - wait: {{serial: \"booted\"}}\n  - wait: {{serial: \"again\"}}\n  - assert: {{file_sha256: {{path: /etc/x, sha256: \"{sha}\"}}}}\n"
+            ),
+            4,
+        ),
+    ];
+    for (steps, step) in &verify_steps {
+        bench.write_check(&check_v1("peer.yaml", steps));
+        let frame = c.call("verify.run", json!({"env": "dev", "file": "check.yaml"}));
+        assert_peer_refusal(
+            &frame,
+            "verify.run",
+            "later",
+            Some("P2b"),
+            Some(*step),
+            "平级被测机的封闭判定还不能进被测系统（P2b）",
+        );
+        assert_eq!(
+            frame["error"]["next"], "先在自测里做这一步，或改用 `emulated` 判定",
+            "{frame}"
+        );
+    }
+
+    // Row 4: check.run with no way in (network: none, or no access.ssh),
+    // for each of the three steps.
+    bench.write("peer-none.yaml", &format!("{PEER}network: none\n{ssh}"));
+    bench.write(
+        "peer-serial.yaml",
+        &format!("{PEER}access:\n  serial:\n    user: root\n    password: \"\"\n"),
+    );
+    let step_kinds = [
+        ("copy", "  - boot: {}\n  - copy: {to: /tmp/tool.sh, src: tool.sh}\n", 2),
+        (
+            "exec",
+            "  - boot: {}\n  - wait: {serial: \"booted\"}\n  - assert: {exec: \"true\"}\n",
+            3,
+        ),
+        (
+            "file_sha256",
+            "  - boot: {}\n  - wait: {serial: \"booted\"}\n  - wait: {serial: \"again\"}\n  - assert: {file_sha256: {path: /etc/x, sha256: \"0000000000000000000000000000000000000000000000000000000000000000\"}}\n",
+            4,
+        ),
+    ];
+    for (target, _name) in [("peer-none.yaml", "none"), ("peer-serial.yaml", "no-ssh")] {
+        for (label, steps, step) in &step_kinds {
+            bench.write_check(&check_v1(target, steps));
+            let frame = c.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+            assert_peer_refusal(
+                &frame,
+                "check.run",
+                "never",
+                None,
+                Some(*step),
+                "这台被测机没有进出的通道",
+            );
+            assert_eq!(
+                frame["error"]["next"],
+                "log in at its serial console (`target input --to serial`); for SSH, remove `network: none` and write `access.ssh`",
+                "{target}: {label}: {frame}"
+            );
+        }
+    }
+
+    // None of the refusals made a job, evidence, a target record, or
+    // started a machine; the driver was not woken for any of them.
+    assert_eq!(c.call("job.list", json!({}))["result"]["jobs"], jobs);
+    assert_eq!(evidence_count(&bench), evidence);
+    assert_eq!(bench.driver.calls().len(), calls);
+    assert_eq!(bench.host.with(|state| state.launched.len()), 0);
+    assert!(!target_dir.exists());
+    assert_eq!(
+        budget_occupants(&bench, &c),
+        budget_before,
+        "the refused calls changed the budget's occupants"
+    );
+}
+
+#[test]
+fn the_peer_refusal_table_reports_only_the_first_hit_in_step_order() {
+    let bench = Bench::new("peer-gate-first", None);
+    let c = bench.workspace();
+
+    // Step 2 is `assert text`; step 4 is `assert exec` that verify.run
+    // would refuse as well. The first is what is reported.
+    let check = check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {text: \"on screen\"}\n  - assert: {serial: \"booted\"}\n  - assert: {exec: \"true\"}\n",
+    );
+    bench.write_check(&check);
+    let frame = c.call("verify.run", json!({"env": "dev", "file": "check.yaml"}));
+    assert_peer_refusal(
+        &frame,
+        "verify.run",
+        "never",
+        None,
+        Some(2),
+        "平级被测机没有文本缓冲区，画面上的字只能识别，这一步得不到“通过”",
+    );
+
+    // And a check.run for which the later step would be row 4: still the
+    // first step's row.
+    bench.write("peer-none.yaml", &format!("{PEER}network: none\n"));
+    let check = check_v1(
+        "peer-none.yaml",
+        "  - boot: {}\n  - assert: {text: \"on screen\"}\n  - copy: {to: /tmp/tool.sh, src: tool.sh}\n",
+    );
+    bench.write_check(&check);
+    let frame = c.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+    assert_peer_refusal(
+        &frame,
+        "check.run",
+        "never",
+        None,
+        Some(2),
+        "平级被测机没有文本缓冲区，画面上的字只能识别，这一步得不到“通过”",
+    );
+}
+
+#[test]
+fn bisect_run_and_baseline_verify_run_keep_the_first_packages_peer_refusal() {
+    let bench = Bench::new("peer-gate-old", None);
+    let c = bench.workspace();
+    let check = check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {serial: \"booted\"}\n",
+    );
+    bench.write_check(&check);
+
+    // A bisection keeps the first package's refusal, word for word.
+    fs::create_dir_all(bench.fixture.repo.join(".git")).unwrap();
+    fs::write(
+        bench.fixture.repo.join(".git/HEAD"),
+        "ref: refs/heads/main\n",
+    )
+    .unwrap();
+    let frame = c.call(
+        "bisect.run",
+        json!({"env": "dev", "good": "a", "bad": "b", "build": "true", "file": "check.yaml"}),
+    );
+    assert_eq!(error_code(&frame), "SYSEMBLE_INVALID_ARGUMENT", "{frame}");
+    assert_eq!(
+        error_message(&frame),
+        "verdicts on a `backend: peer` target are not there yet"
+    );
+    assert_eq!(
+        frame["error"]["details"],
+        json!({"backend": "peer", "available": "later", "package": null})
+    );
+    assert_eq!(
+        frame["error"]["next"],
+        "make the verdict with an `emulated` target, or wait for a later version"
+    );
+
+    // So does a verdict with a baseline (which needs a baseline on disk).
+    let baselines = bench.fixture.home.path().join("app-baselines/mini");
+    fs::create_dir_all(baselines.join("checks")).unwrap();
+    fs::write(
+        baselines.join("baseline.yaml"),
+        "apiVersion: sysemble.dev/baseline/v1\nname: mini\ndescription: a test baseline\nchecks: [one]\n",
+    )
+    .unwrap();
+    fs::write(
+        baselines.join("checks/one.yaml"),
+        "apiVersion: sysemble.dev/check/v2\ntargets: [main]\nsteps:\n  - boot: {}\n",
+    )
+    .unwrap();
+    let frame = c.call(
+        "verify.run",
+        json!({"env": "dev", "file": "check.yaml", "baseline": "mini"}),
+    );
+    assert_eq!(error_code(&frame), "SYSEMBLE_INVALID_ARGUMENT", "{frame}");
+    assert_eq!(
+        error_message(&frame),
+        "verdicts on a `backend: peer` target are not there yet"
+    );
+    assert_eq!(
+        frame["error"]["details"],
+        json!({"backend": "peer", "available": "later", "package": null})
+    );
+    assert_eq!(
+        frame["error"]["next"],
+        "make the verdict with an `emulated` target, or wait for a later version"
+    );
+}
+
+// ---- P2a: the peer target's self-test (MP2 contract items 3-6) ------------
+
+const SSH: &str = "access:\n  ssh:\n    user: dev\n    password: test-only-password\n";
+const SSH_LOGIN: &[u8] = b"1.0\n";
+const TOOL: &[u8] = b"#!/bin/sh\n";
+
+fn scripted_bench(tag: &str) -> (Bench, Arc<ScriptedExecutor>) {
+    let fixture = Fixture::new(tag);
+    let host = FakePeerHost::new();
+    let driver = Arc::new(FakeTarget::new());
+    let recognizer = Arc::new(FakeRecognizer::new());
+    let executor = Arc::new(ScriptedExecutor::new());
+    let mut config = fixture
+        .config()
+        .with_peer_host(Arc::new(host.clone()))
+        .with_target_driver(driver.clone())
+        .with_recognizer(recognizer.clone());
+    config.baselines = Some(fixture.home.path().join("app-baselines"));
+    config.executor = executor.clone();
+    let runtime = fixture.start_with(config, true, false, None);
+    (
+        Bench {
+            fixture,
+            runtime,
+            host,
+            driver,
+            recognizer,
+        },
+        executor,
+    )
+}
+
+fn argument_after<'a>(request: &'a ExecRequest, option: &str) -> Option<&'a str> {
+    request
+        .argv
+        .iter()
+        .position(|argument| argument == option)
+        .and_then(|at| request.argv.get(at + 1))
+        .map(String::as_str)
+}
+
+fn guest_subcommand(request: &ExecRequest) -> Option<&str> {
+    let group = request
+        .argv
+        .iter()
+        .position(|argument| argument == "target")?;
+    request.argv.get(group + 1).map(String::as_str)
+}
+
+fn host_exchange_path(access: &WorkspaceAccess, guest: &str) -> Option<PathBuf> {
+    let name = guest.strip_prefix("/run/sysemble/target/")?;
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    Some(access.control_dir.join("target").join(name))
+}
+
+/// Answer the workspace tool's own subcommands, the way the real
+/// `sysemble-guest target …` answers over the forwarded socket: one line of
+/// JSON and, for `exec`, the two files it names.
+fn install_guest_tool_answers(executor: &ScriptedExecutor) {
+    executor.set_capture_hook(|access, request| {
+        let subcommand = guest_subcommand(request)?;
+        let reply = |value: Value| -> Result<CapturedOutput, ExecError> {
+            Ok(CapturedOutput {
+                exit_code: 0,
+                stdout: format!("{value}\n").into_bytes(),
+            })
+        };
+        match subcommand {
+            "exec" => {
+                let stdout = host_exchange_path(access, argument_after(request, "--stdout")?)?;
+                let stderr = host_exchange_path(access, argument_after(request, "--stderr")?)?;
+                std::fs::write(stdout, SSH_LOGIN).ok()?;
+                std::fs::write(stderr, b"").ok()?;
+                Some(reply(json!({
+                    "exit_code": 0,
+                    "stdout_bytes": SSH_LOGIN.len(),
+                    "stdout_sha256": sysemble_runtime::oplog::sha256_hex(SSH_LOGIN),
+                    "stdout_dropped": 0,
+                    "stderr_bytes": 0,
+                    "stderr_sha256": sysemble_runtime::oplog::sha256_hex(b""),
+                    "stderr_dropped": 0,
+                    "duration_ms": 1,
+                })))
+            }
+            "put" => Some(reply(json!({
+                "bytes": TOOL.len(),
+                "sha256": sysemble_runtime::oplog::sha256_hex(TOOL),
+            }))),
+            "get" | "sha256" => Some(reply(json!({
+                "bytes": SSH_LOGIN.len(),
+                "sha256": sysemble_runtime::oplog::sha256_hex(SSH_LOGIN),
+            }))),
+            "probe" => {
+                let files: Vec<Value> = request
+                    .argv
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, argument)| argument.as_str() == "--file")
+                    .filter_map(|(at, _)| request.argv.get(at + 1))
+                    .map(|path| json!({"path": path, "kind": "file", "bytes": 1, "readable": true}))
+                    .collect();
+                Some(reply(json!({"files": files})))
+            }
+            _ => None,
+        }
+    });
+}
+
+fn run_check(client: &Client) -> Value {
+    let started = client.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+    let job = started["result"]["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no job in {started}"))
+        .to_string();
+    let waited = client.wait_job(&job, 60);
+    waited["result"].clone()
+}
+
+fn check_step_verdicts(job: &Value) -> Vec<String> {
+    job["result"]["runs"][0]["steps"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no steps in {job}"))
+        .iter()
+        .map(|step| match step["reason"].as_str() {
+            Some(reason) => format!("{}/{reason}", step["verdict"].as_str().unwrap()),
+            None => step["verdict"].as_str().unwrap().to_string(),
+        })
+        .collect()
+}
+
+const SERIAL_WITH_LOGIN: &[u8] =
+    b"BdsDxe: loading Boot0001\n[    0.000000] Linux version 6.1.0\nhost login: \n";
+
+#[test]
+fn a_first_self_test_of_a_peer_target_uses_its_driver_and_serial_and_stage_steps_pass() {
+    let bench = Bench::new("peer-check-first", None);
+    let c = bench.workspace();
+    bench.host.with(|state| {
+        state.serial_on_start = SERIAL_WITH_LOGIN.to_vec();
+    });
+    let check = check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - wait: {serial: \"Linux version 6.1.0\"}\n  - wait: {stage: login}\n  - assert: {serial: \"host login:\"}\n  - assert: {stage: login}\n",
+    );
+    bench.write_check(&check);
+
+    let job = run_check(&c);
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert_eq!(job["exit_code"], 0, "{job}");
+    assert_eq!(job["result"]["verdict"], "pass", "{job}");
+    assert_eq!(
+        check_step_verdicts(&job),
+        vec!["pass", "pass", "pass", "pass", "pass"]
+    );
+    // The first self-test had no record to pick a driver by; it still
+    // started the peer target, and not the workspace's stand-in.
+    assert_eq!(bench.host.with(|state| state.launched.len()), 1);
+    assert!(
+        !bench.driver.calls().iter().any(|call| call == "up"),
+        "{:?}",
+        bench.driver.calls()
+    );
+
+    // The same definition with a serial text that was never printed does
+    // not pass.
+    bench.write_check(&check.replace("host login:", "never printed:"));
+    let job = run_check(&c);
+    assert_eq!(job["result"]["verdict"], "fail", "{job}");
+}
+
+#[test]
+fn a_self_test_replaces_what_the_last_one_left_even_an_emulated_main() {
+    let bench = Bench::new("peer-check-replace", None);
+    let c = bench.workspace();
+    bench.host.with(|state| {
+        state.serial_on_start = SERIAL_WITH_LOGIN.to_vec();
+    });
+
+    // A first self-test on an emulated main leaves its record behind.
+    bench
+        .driver
+        .set_command("cat /etc/version", b"1.0\n", b"", 0, Duration::ZERO);
+    bench.write(
+        "emulated-ssh.yaml",
+        &format!("{EMULATED}access:\n  ssh:\n    user: root\n    password: test-only-password\n"),
+    );
+    let emulated_check = check_v1(
+        "emulated-ssh.yaml",
+        "  - boot: {}\n  - assert: {exec: \"cat /etc/version\", expect_stdout: \"1.0\"}\n",
+    );
+    bench.write_check(&emulated_check);
+    let job = run_check(&c);
+    assert_eq!(job["result"]["verdict"], "pass", "{job}");
+    assert!(bench.driver.calls().contains(&"up".to_string()));
+    assert_eq!(bench.host.with(|state| state.launched.len()), 0);
+
+    // The next self-test names a peer target. The emulated main is stopped
+    // by the driver of its old record, and the peer starts on its own.
+    let before = bench.driver.calls().len();
+    let check = check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {serial: \"host login:\"}\n",
+    );
+    bench.write_check(&check);
+    let job = run_check(&c);
+    assert_eq!(job["result"]["verdict"], "pass", "{job}");
+    assert_eq!(bench.host.with(|state| state.launched.len()), 1);
+    assert!(
+        bench.driver.calls()[before..]
+            .iter()
+            .any(|call| call == "down"),
+        "{:?}",
+        &bench.driver.calls()[before..]
+    );
+    assert_eq!(bench.host.with(|state| state.stopped), 0);
+
+    // And a second peer self-test clears the peer one too.
+    let job = run_check(&c);
+    assert_eq!(job["result"]["verdict"], "pass", "{job}");
+    assert_eq!(bench.host.with(|state| state.launched.len()), 2);
+    assert_eq!(bench.host.with(|state| state.stopped), 1);
+}
+
+#[test]
+fn a_peer_target_an_agent_started_is_busy_before_the_peer_room_is_asked() {
+    let bench = Bench::new("peer-check-busy", None);
+    let c = bench.workspace();
+    bench.write_check(&check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {serial: \"host login:\"}\n",
+    ));
+    ok(&bench.up("peer.yaml"));
+    let before = bench.host.with(|state| state.launched.len());
+    let frame = c.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+    assert_eq!(error_code(&frame), "SYSEMBLE_BUSY", "{frame}");
+    assert!(
+        error_message(&frame).contains("a self-test did not leave there"),
+        "{frame}"
+    );
+    assert_eq!(bench.host.with(|state| state.launched.len()), before);
+}
+
+#[test]
+fn the_peer_room_counts_other_peer_targets_before_a_self_test_starts() {
+    let bench = Bench::new("peer-check-room", None);
+    let c = bench.workspace();
+    ok(&c.call(
+        "target.up",
+        json!({"env": "dev", "file": "peer.yaml", "name": "a"}),
+    ));
+    ok(&c.call(
+        "target.up",
+        json!({"env": "dev", "file": "peer.yaml", "name": "b"}),
+    ));
+    bench.write_check(&check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {serial: \"host login:\"}\n",
+    ));
+    let jobs = c.call("job.list", json!({}))["result"]["jobs"].clone();
+    let launched = bench.host.with(|state| state.launched.len());
+    let frame = c.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+    assert_eq!(error_code(&frame), "SYSEMBLE_BUDGET_EXCEEDED", "{frame}");
+    assert!(
+        error_message(&frame).contains("already has 2 peer targets (a, b)"),
+        "{frame}"
+    );
+    assert_eq!(bench.host.with(|state| state.launched.len()), launched);
+    assert_eq!(c.call("job.list", json!({}))["result"]["jobs"], jobs);
+}
+
+#[test]
+fn a_peer_self_test_is_in_the_memory_budget_with_the_same_words_as_peer_room() {
+    // The workspace (4096 MiB by default) leaves 504 MiB of 4600: the
+    // peer target's 512 MiB does not fit.
+    let bench = Bench::new("peer-check-mem", Some(4600));
+    let c = bench.workspace();
+    bench.write_check(&check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {serial: \"host login:\"}\n",
+    ));
+    let frame = c.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+    assert_eq!(error_code(&frame), "SYSEMBLE_BUDGET_EXCEEDED", "{frame}");
+    let message = error_message(&frame);
+    assert!(message.contains("would become 4608 MiB"), "{message}");
+    assert!(message.contains("occupied by: dev (4096 MiB)"), "{message}");
+    assert!(
+        message.contains("virtual machines of other programs on this host take memory too"),
+        "{message}"
+    );
+    assert_eq!(bench.host.with(|state| state.launched.len()), 0);
+}
+
+#[test]
+fn a_peer_target_the_agent_made_is_busy_even_when_two_other_peers_fill_the_room() {
+    let bench = Bench::new("peer-check-busy-first", None);
+    let c = bench.workspace();
+    // The agent's main is emulated, so two other peers fit beside it; the
+    // check names a peer definition and must answer BUSY, not the budget.
+    ok(&c.call("target.up", json!({"env": "dev", "file": "emulated.yaml"})));
+    ok(&c.call(
+        "target.up",
+        json!({"env": "dev", "file": "peer.yaml", "name": "a"}),
+    ));
+    ok(&c.call(
+        "target.up",
+        json!({"env": "dev", "file": "peer.yaml", "name": "b"}),
+    ));
+    bench.write_check(&check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {serial: \"host login:\"}\n",
+    ));
+    let frame = c.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
+    assert_eq!(error_code(&frame), "SYSEMBLE_BUSY", "{frame}");
+    assert!(
+        error_message(&frame).contains("a self-test did not leave there"),
+        "{frame}"
+    );
+}
+
+#[test]
+fn copy_exec_and_file_sha256_go_through_ssh_on_a_peer_self_test() {
+    let (bench, executor) = scripted_bench("peer-check-ssh");
+    let c = bench.workspace();
+    install_guest_tool_answers(&executor);
+    fs::create_dir_all(bench.fixture.repo.join("tools")).unwrap();
+    fs::write(bench.fixture.repo.join("tools/tool.sh"), TOOL).unwrap();
+    bench.write("peer-ssh.yaml", &format!("{PEER}network: ssh\n{SSH}"));
+
+    let check = format!(
+        "apiVersion: sysemble.dev/check/v1\ntarget: peer-ssh.yaml\nsteps:\n  - boot: {{}}\n  - copy: {{to: /tmp/tool.sh, src: tools/tool.sh}}\n  - assert: {{exec: \"cat /etc/version\", expect_stdout: \"1.0\"}}\n  - assert: {{file_sha256: {{path: /etc/version, sha256: \"{}\"}}}}\n  - copy: {{from: /etc/version, dst: out/version}}\n",
+        sysemble_runtime::oplog::sha256_hex(SSH_LOGIN)
+    );
+    bench.write_check(&check);
+    let job = run_check(&c);
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert_eq!(job["exit_code"], 0, "{job}");
+    assert_eq!(job["result"]["verdict"], "pass", "{job}");
+    assert_eq!(
+        check_step_verdicts(&job),
+        vec!["pass", "pass", "pass", "pass", "pass"]
+    );
+
+    let subcommands: Vec<String> = executor
+        .capture_requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|request| guest_subcommand(request).map(str::to_string))
+        .collect();
+    for wanted in ["put", "exec", "sha256", "get"] {
+        assert!(
+            subcommands.iter().any(|subcommand| subcommand == wanted),
+            "{wanted} not asked: {subcommands:?}"
+        );
+    }
+}
+
+#[test]
+fn a_boot_after_a_power_cut_has_a_network_card_again() {
+    let (bench, executor) = scripted_bench("peer-check-cut");
+    let c = bench.workspace();
+    install_guest_tool_answers(&executor);
+    bench.write("peer-ssh.yaml", &format!("{PEER}network: ssh\n{SSH}"));
+    bench.host.with(|state| {
+        state.serial_on_start = SERIAL_WITH_LOGIN.to_vec();
+    });
+    let check = "apiVersion: sysemble.dev/check/v1\ntarget: peer-ssh.yaml\nsteps:\n  - boot: {}\n  - fault: {power_cut: {when_serial: \"host login:\"}}\n  - boot: {}\n  - assert: {exec: \"true\"}\n";
+    bench.write_check(check);
+    let job = run_check(&c);
+    assert_eq!(job["result"]["verdict"], "pass", "{job}");
+    assert_eq!(
+        check_step_verdicts(&job),
+        vec!["pass", "pass", "pass", "pass"]
+    );
+    assert_eq!(bench.host.with(|state| state.launched.len()), 2);
+    assert!(
+        bench.host.with(|state| state.launched[1].network),
+        "the machine started after the cut has no network card"
+    );
+}
+
+#[test]
+fn waiting_for_text_on_a_peer_target_is_only_recognition_and_says_so() {
+    let bench = Bench::new("peer-check-text", None);
+    let c = bench.workspace();
+    let picture = Picture::from_rgb(1280, 800, vec![90u8; 1280 * 800 * 3]).unwrap();
+    let png = picture.encode();
+    let digest = sysemble_runtime::oplog::sha256_hex(&png);
+    bench
+        .host
+        .with(|state| state.picture = Some((png.clone(), 1280, 800)));
+    bench.recognizer.answer(
+        &digest,
+        Ok(vec![Found {
+            text: "host login:".to_string(),
+            x: 10,
+            y: 10,
+            width: 200,
+            height: 24,
+        }]),
+    );
+    bench.write_check(&check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - wait: {text: \"host login:\"}\n  - assert: {stage: login}\n",
+    ));
+    let job = run_check(&c);
+    assert_eq!(job["result"]["verdict"], "inconclusive", "{job}");
+    assert_eq!(job["result"]["reason"], "approximate_only", "{job}");
+    assert_eq!(
+        check_step_verdicts(&job),
+        vec!["pass", "pass", "inconclusive/approximate_only"]
+    );
+    assert_eq!(job["result"]["runs"][0]["steps"][1]["source"], "ocr");
+    let limitations = job["result"]["limitations"].as_array().unwrap();
+    assert!(
+        limitations.iter().any(|text| text
+            .as_str()
+            .unwrap_or("")
+            .contains("text recognition, which is approximate")),
+        "{limitations:?}"
+    );
+}
+
+#[test]
+fn the_peer_refusal_table_answers_in_english_after_translation() {
+    let bench = Bench::new("peer-gate-i18n", None);
+    let c = bench.workspace();
+    let catalog: Value = serde_json::from_str(
+        &fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .join("sysemble-api/i18n/en/runtime.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let en = |source: &str| catalog[source].as_str().unwrap().to_string();
+
+    bench.write("check-v2.yaml", CHECK_V2_PEER);
+    let frame = c.call_in_lang(
+        "check.run",
+        json!({"env": "dev", "file": "check-v2.yaml"}),
+        "en",
+    );
+    assert_eq!(error_code(&frame), "SYSEMBLE_INVALID_ARGUMENT", "{frame}");
+    assert_eq!(
+        error_message(&frame),
+        en("平级被测机还不能用在 `check/v2` 里"),
+        "{frame}"
+    );
+    assert_eq!(
+        frame["error"]["next"],
+        en("改用 `check/v1`，只写一台被测机"),
+        "{frame}"
+    );
+
+    bench.write_check(&check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - assert: {text: \"on screen\"}\n",
+    ));
+    let frame = c.call_in_lang(
+        "check.run",
+        json!({"env": "dev", "file": "check.yaml"}),
+        "en",
+    );
+    assert_eq!(
+        error_message(&frame),
+        en("平级被测机没有文本缓冲区，画面上的字只能识别，这一步得不到“通过”"),
+        "{frame}"
+    );
+    assert_eq!(
+        frame["error"]["next"],
+        en("改用 `assert serial`，或用 `emulated` 判定画面上的字"),
+        "{frame}"
+    );
+
+    bench.write_check(&check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - copy: {to: /tmp/tool.sh, src: tool.sh}\n",
+    ));
+    let frame = c.call_in_lang(
+        "verify.run",
+        json!({"env": "dev", "file": "check.yaml"}),
+        "en",
+    );
+    assert_eq!(
+        error_message(&frame),
+        en("平级被测机的封闭判定还不能进被测系统（P2b）"),
+        "{frame}"
+    );
+    assert_eq!(
+        frame["error"]["next"],
+        en("先在自测里做这一步，或改用 `emulated` 判定"),
+        "{frame}"
+    );
+
+    bench.write_check(&check_v1(
+        "peer.yaml",
+        "  - boot: {}\n  - copy: {to: /tmp/tool.sh, src: tool.sh}\n",
+    ));
+    let frame = c.call_in_lang(
+        "check.run",
+        json!({"env": "dev", "file": "check.yaml"}),
+        "en",
+    );
+    assert_eq!(
+        error_message(&frame),
+        "this target has no way in or out",
+        "{frame}"
+    );
 }

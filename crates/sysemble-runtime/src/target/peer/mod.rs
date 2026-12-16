@@ -339,6 +339,10 @@ pub struct PeerDriver {
     /// How commands and files get in; `None` where nothing is to be
     /// reached (an `up`, a `status`).
     reach: Option<Arc<dyn PeerReach>>,
+    /// The disk of a verdict's peer target is put in place before the
+    /// target is started: `up` starts it as it is instead of taking the
+    /// image from a workspace again.
+    preloaded: bool,
 }
 
 impl PeerDriver {
@@ -359,6 +363,7 @@ impl PeerDriver {
             network_port: None,
             socket_stem: None,
             reach: None,
+            preloaded: false,
         }
     }
 
@@ -382,6 +387,50 @@ impl PeerDriver {
     pub fn with_reach(mut self, reach: Arc<dyn PeerReach>) -> Self {
         self.reach = Some(reach);
         self
+    }
+
+    /// The disk is already in `self.dir` (a verdict's own clone from the
+    /// artifact store): do not clear the directory or clone again.
+    pub fn preloaded(mut self) -> Self {
+        self.preloaded = true;
+        self
+    }
+
+    /// Start a peer target whose disk was put in place beforehand (a
+    /// verdict's clone of the artifact store's copy).
+    fn up_preloaded(&self, launch: &LaunchSpec) -> Result<UpReport, DriverError> {
+        if self.machines.get(&launch.instance).is_some() {
+            return Err(driver_error(
+                DriverErrorKind::Running,
+                format!("the peer target `{}` is running", self.name),
+            ));
+        }
+        if !self.dir.join(clone::DISK_NAME).is_file() {
+            return Err(driver_error(
+                DriverErrorKind::Invalid,
+                "the verdict's disk is not in place",
+            ));
+        }
+        let state = PeerState {
+            instance: launch.instance.as_str().to_string(),
+            boot: 1,
+            cpus: launch.cpus,
+            memory_mb: launch.memory_mb,
+            started_at: now(),
+            stopped_at: None,
+            exit_code: None,
+            ended_by: None,
+            copied_bytes: None,
+            network_port: self.network_port,
+        };
+        let made = (|| {
+            self.save(&state)?;
+            self.start(&launch.instance, state)
+        })();
+        if made.is_err() {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+        made
     }
 
     /// The target's mark in the names of its socket files: 16 hexadecimal
@@ -742,6 +791,9 @@ fn pointer_action_on_the_wire(action: &PointerAction) -> Value {
 
 impl TargetDriver for PeerDriver {
     fn up(&self, launch: &LaunchSpec) -> Result<UpReport, DriverError> {
+        if self.preloaded {
+            return self.up_preloaded(launch);
+        }
         if self.machines.get(&launch.instance).is_some() {
             return Err(driver_error(
                 DriverErrorKind::Running,

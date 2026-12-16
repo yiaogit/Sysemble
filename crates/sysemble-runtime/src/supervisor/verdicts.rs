@@ -23,6 +23,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,11 +32,13 @@ use sha2::{Digest, Sha256};
 use sysemble_api::{
     definitions_of_cell, matrix_verdict, About, ApiError, Arch, CheckDefinition, CheckResult,
     CheckRunStarted, EmulatorInfo, ErrorCode, EvidenceEnvironment, EvidenceInputs,
-    EvidenceManifest, EvidenceOrigin, InputFile, InputRole, MatrixCellResult, Outcome, Protection,
-    Reason, Sealed, TargetDefinition, Verdict, VerifyRunParams, COPY_MAX_BYTES,
+    EvidenceManifest, EvidenceOrigin, InputFile, InputRole, MachineDevices, MachineDisplay,
+    MachineHelper, MachineHost, MachineRecord, MatrixCellResult, Outcome, PeerNetworkMode,
+    Protection, Reason, Sealed, TargetDefinition, Verdict, VerifyRunParams, COPY_MAX_BYTES,
 };
 
 use super::checks::parse_check;
+use super::peers::{check_v2_peer_refusal, peer_step_refusal, PeerGate};
 use super::targets::about_of;
 use super::Supervisor;
 use crate::artifacts::{self, TakeError};
@@ -46,8 +49,9 @@ use crate::evidence::Staging;
 use crate::jobs::{HostJobContext, Judged};
 use crate::runner::{Runner, RunnerConfig, RunnerSpec};
 use crate::target::change::{ClockChange, Probe};
-use crate::target::driver::{ExecReport, Moved, ProbedKind, TargetDriver};
+use crate::target::driver::{ExecReport, Moved, ProbedKind, StopReason, TargetDriver};
 use crate::target::launch::in_workspace;
+use crate::target::peer::{clone, PeerDriver};
 use crate::target::reach::{self, Reach, Reaching};
 use crate::target::recognize::Recognizer;
 use crate::target::roster::{NetworkBook, NetworkEntry};
@@ -126,17 +130,19 @@ pub(super) fn wanted<'t>(
                 limit: IMAGE_MAX_BYTES,
             });
         }
-        if let Some(key) = target
-            .access
-            .as_ref()
-            .and_then(|access| access.ssh.as_ref())
-            .and_then(|ssh| ssh.key.as_deref())
-        {
-            all.push(Wanted {
-                role: InputRole::Key,
-                path: key.to_string(),
-                limit: KEY_MAX_BYTES,
-            });
+        if !target.is_peer() {
+            if let Some(key) = target
+                .access
+                .as_ref()
+                .and_then(|access| access.ssh.as_ref())
+                .and_then(|ssh| ssh.key.as_deref())
+            {
+                all.push(Wanted {
+                    role: InputRole::Key,
+                    path: key.to_string(),
+                    limit: KEY_MAX_BYTES,
+                });
+            }
         }
     }
     for source in check.referenced_files() {
@@ -283,11 +289,25 @@ pub(super) struct Definitions {
     pub(super) targets: BTreeMap<String, (Vec<u8>, TargetDefinition)>,
 }
 
+/// Which entry is reading a definition: the peer gate differs by entry
+/// (MP2 contract item 1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DefinitionsEntry {
+    VerifyRun,
+    VerifyRunWithBaseline,
+    BisectRun,
+}
+
 impl Supervisor {
     /// The check definition `file` and the target definitions it names, read
     /// from the shared root at `host` and checked, as `verify.run` reads
     /// them (M2 L8 step 2). The answers are `verify.run`'s.
-    pub(super) fn read_definitions(&self, host: &str, file: &str) -> Result<Definitions, ApiError> {
+    pub(super) fn read_definitions(
+        &self,
+        host: &str,
+        file: &str,
+        entry: DefinitionsEntry,
+    ) -> Result<Definitions, ApiError> {
         let check_text = self.read_definition(host, file)?;
         let definition = parse_check(&check_text)?;
         if !definition.is_v2() && definition.v1_target().is_none() {
@@ -313,9 +333,15 @@ impl Supervisor {
                     error
                 }
             })?;
-            // Verdicts on a peer target come in a later package (MP
-            // contract item 9): refused before anything is made.
-            if parsed.is_peer() {
+            // A bisection or a verdict with a baseline keeps the first
+            // package's refusal for a peer target (MP2 contract item 1);
+            // a plain `verify.run` goes on to the MP2 refusal table below.
+            if parsed.is_peer()
+                && matches!(
+                    entry,
+                    DefinitionsEntry::VerifyRunWithBaseline | DefinitionsEntry::BisectRun
+                )
+            {
                 return Err(crate::target::peer::verdict_refusal());
             }
             targets.insert(target, (text, parsed));
@@ -333,6 +359,18 @@ impl Supervisor {
                 "the check definition `{file}` cannot be run: {}",
                 problems.join("; ")
             )));
+        }
+        if entry == DefinitionsEntry::VerifyRun {
+            if definition.is_v2() {
+                if targets.values().any(|(_, target)| target.is_peer()) {
+                    return Err(check_v2_peer_refusal(PeerGate::VerifyRun));
+                }
+            } else if let Some((_, target)) = targets.values().find(|(_, target)| target.is_peer())
+            {
+                if let Some(error) = peer_step_refusal(PeerGate::VerifyRun, &definition, target) {
+                    return Err(error);
+                }
+            }
         }
         Ok(Definitions {
             check_text,
@@ -377,12 +415,21 @@ impl Supervisor {
             check_text,
             definition,
             targets,
-        } = self.read_definitions(&record.repo.host, &params.file)?;
+        } = self.read_definitions(
+            &record.repo.host,
+            &params.file,
+            if baseline.is_some() {
+                DefinitionsEntry::VerifyRunWithBaseline
+            } else {
+                DefinitionsEntry::VerifyRun
+            },
+        )?;
         let parsed: BTreeMap<String, TargetDefinition> = targets
             .iter()
             .map(|(name, (_, target))| (name.clone(), target.clone()))
             .collect();
         let repeat = params.repeat.unwrap_or_else(|| definition.repeat());
+        let peer = parsed.values().any(TargetDefinition::is_peer);
 
         // The files they name: opened the careful way, looked at, closed.
         let wanted = wanted(parsed.values(), &definition);
@@ -398,13 +445,24 @@ impl Supervisor {
                     },
                 ));
             }
+            if peer && one.role == InputRole::Image {
+                let file = artifacts::open_plain(&shared_root, &one.path)
+                    .map_err(|error| not_an_input(one, &error))?;
+                clone::check_image_file(&file, &one.path)
+                    .map_err(|refusal| ApiError::invalid(refusal.0))?;
+            }
         }
 
         // Room for the verifier. With a matrix each cell is a verifier of
         // its own, and one that does not fit is recorded as such (N10).
-        let memory_mb = verifier_memory_mb(parsed.values().map(TargetDefinition::memory_mb).sum());
+        let targets_memory_mb: u64 = parsed.values().map(TargetDefinition::memory_mb).sum();
+        let memory_mb = verifier_memory_mb(targets_memory_mb);
         if definition.matrix.is_empty() {
-            self.budget_fits(None, memory_mb)?;
+            if peer {
+                self.peer_verdict_room(targets_memory_mb)?;
+            } else {
+                self.budget_fits(None, memory_mb)?;
+            }
         }
 
         // One verdict at a time; and the one validation machine there may
@@ -429,6 +487,17 @@ impl Supervisor {
             )
             .with_next("try again when it has finished: sysemble job list"));
         }
+        // The verdict's own peer target takes the one validation-machine
+        // slot too (MP2 contract item 8), after the active-count check so
+        // that it does not see its own slot as a comparison.
+        let verdict_slot = if peer {
+            Some(crate::runner::acquire_slot(
+                self.home(),
+                crate::runner::RunnerConfig::default().max_concurrent.max(1),
+            )?)
+        } else {
+            None
+        };
 
         let plan = Plan {
             workspace: name.clone(),
@@ -451,6 +520,7 @@ impl Supervisor {
             .jobs
             .spawn_host_judged(KIND, Some(name), session, move |job| {
                 let _held = held;
+                let _verdict_slot = verdict_slot;
                 supervisor.run_verdict(&plan, after.as_ref(), &job)
             })?;
         place.named(&job);
@@ -713,6 +783,11 @@ impl Supervisor {
         let mut limitations: Vec<String> = Vec::new();
 
         // ---- Until the verifier is up: a failure ends the job, no evidence.
+        if plan.targets.values().any(|(_, target)| target.is_peer()) {
+            if let Some(hook) = &self.config.peer_verdict_before_take {
+                hook();
+            }
+        }
 
         // The inputs, each taken once; from here on only these copies count.
         let store = self.artifacts();
@@ -791,19 +866,21 @@ impl Supervisor {
         // Exactly these inputs, as every verifier's read-only /work.
         let layout = store.layout_of(&tag.name);
         let _laid_out = RemovedOnDrop(layout.clone());
-        store
-            .lay_out(
-                &layout,
-                &inputs
-                    .iter()
-                    .map(|input| (input.path.clone(), input.sha256.clone()))
-                    .collect::<Vec<_>>(),
-            )
-            .map_err(|error| {
-                ApiError::internal(format!(
-                    "the inputs could not be laid out for the verifier: {error}"
-                ))
-            })?;
+        if !plan.targets.values().any(|(_, target)| target.is_peer()) {
+            store
+                .lay_out(
+                    &layout,
+                    &inputs
+                        .iter()
+                        .map(|input| (input.path.clone(), input.sha256.clone()))
+                        .collect::<Vec<_>>(),
+                )
+                .map_err(|error| {
+                    ApiError::internal(format!(
+                        "the inputs could not be laid out for the verifier: {error}"
+                    ))
+                })?;
+        }
 
         let matrix = !plan.definition.matrix.is_empty();
         let cells = if plan.definition.is_v2() {
@@ -989,6 +1066,22 @@ impl Supervisor {
                 "cancelled before the verifier was up; there is no evidence",
             )
         };
+        if definitions
+            .values()
+            .next()
+            .is_some_and(TargetDefinition::is_peer)
+        {
+            return self.judge_one_peer(
+                plan,
+                job,
+                inputs,
+                origin,
+                limitations_before,
+                definitions,
+                texts,
+                staging_name,
+            );
+        }
         let v2 = plan.definition.is_v2();
         let targets_memory_mb: u64 = definitions.values().map(TargetDefinition::memory_mb).sum();
         let mut limitations: Vec<String> = limitations_before.to_vec();
@@ -1240,10 +1333,10 @@ impl Supervisor {
             check_sha256: hex(Sha256::digest(&plan.check_text)),
             check_file: plan.check_file.clone(),
             target_sha256,
-            base_image,
-            base_image_sha256,
+            base_image: Some(base_image),
+            base_image_sha256: Some(base_image_sha256),
             runtime_version: env!("CARGO_PKG_VERSION").to_string(),
-            emulator,
+            emulator: Some(emulator),
         };
         let networks: Vec<sysemble_api::NetworkRecord> = book
             .networks
@@ -1274,11 +1367,283 @@ impl Supervisor {
                 matrix,
                 bisect,
                 baseline: plan.after.as_ref().map(|after| after.label.clone()),
+                machine: None,
             }
         })?;
         say(&format!("evidence {} registered", seal.id));
         result.evidence = Some(seal.id);
         Ok(result)
+    }
+
+    /// One verdict on a peer target: no verifier, a clone of the artifact
+    /// store's image under `runners/<id>/peer/`, and the same executor over
+    /// the same evidence entry (MP2 contract items 7-9).
+    #[allow(clippy::too_many_arguments)]
+    fn judge_one_peer(
+        self: &Arc<Self>,
+        plan: &Plan,
+        job: &HostJobContext,
+        inputs: &[InputFile],
+        origin: &EvidenceOrigin,
+        limitations_before: &[String],
+        definitions: &BTreeMap<String, TargetDefinition>,
+        texts: &BTreeMap<String, Vec<u8>>,
+        staging_name: String,
+    ) -> Result<CheckResult, ApiError> {
+        let say = |line: &str| {
+            let _ = job.progress(line);
+        };
+        let cancelled = || {
+            ApiError::new(
+                ErrorCode::SysembleCancelled,
+                "cancelled before the verdict machine was ready; there is no evidence",
+            )
+        };
+        let definition = definitions
+            .values()
+            .next()
+            .ok_or_else(|| ApiError::internal("a peer verdict without its target"))?;
+        let memory_mb = definition.memory_mb();
+        let mut limitations: Vec<String> = limitations_before.to_vec();
+        limitations.push("这次判定没有检验机，被测机是平级虚拟机".to_string());
+        if definition.network() == Some(PeerNetworkMode::Ssh) {
+            limitations.push("判定时被测机没有网卡（定义的网络是 ssh）".to_string());
+        }
+
+        // The image the verdict took: the artifact store's own copy is
+        // checked again, on the descriptor the clone is made from.
+        let image = inputs
+            .iter()
+            .find(|input| input.role == InputRole::Image && input.path == definition.image)
+            .or_else(|| inputs.iter().find(|input| input.role == InputRole::Image))
+            .ok_or_else(|| {
+                ApiError::internal(format!(
+                    "the image `{}` is not among the inputs of the verdict",
+                    definition.image
+                ))
+            })?;
+        let artifact_store = self.artifacts();
+        let image_file =
+            std::fs::File::open(artifact_store.path_of(&image.sha256)).map_err(|error| {
+                ApiError::internal(format!(
+                    "the verdict's image cannot be opened from the artifact store: {error}"
+                ))
+            })?;
+        let checked = clone::check_image_file(&image_file, &image.path)
+            .map_err(|refusal| ApiError::invalid(refusal.0))?;
+        if checked != image.size {
+            return Err(ApiError::invalid(format!(
+                "image: `{}` is {checked} bytes in the artifact store, not the {} bytes the verdict took",
+                image.path, image.size
+            )));
+        }
+        let on_disk = image_file
+            .metadata()
+            .map(|metadata| metadata.blocks().saturating_mul(512))
+            .unwrap_or(0);
+        // The helper is read once, before the first start: what is in the
+        // evidence is the program that was there then, not what the path
+        // says after the executor has run.
+        let helper_sha256 = std::fs::read(&self.config.helper_program)
+            .map(|bytes| hex(Sha256::digest(&bytes)))
+            .unwrap_or_else(|_| "unknown".to_string());
+
+        let id = crate::runner::new_runner_id();
+        let runner_dir = self.runner_paths(&id).dir;
+        let peer_dir = runner_dir.join("peer");
+        let store = TargetStore::new(&peer_dir, "target");
+        let mut cleanup = PeerVerdictCleanup {
+            dir: runner_dir.clone(),
+            store: store.clone(),
+            driver: None,
+        };
+        make_private_dir(&runner_dir)?;
+        make_private_dir(&peer_dir)?;
+        let state = super::HelperStateRecord {
+            state: "running".to_string(),
+            pid: std::process::id() as i32,
+            ..Default::default()
+        };
+        super::write_json_atomic(&runner_dir.join("state.json"), &state).map_err(|error| {
+            ApiError::internal(format!(
+                "the verdict machine's state cannot be written: {error}"
+            ))
+        })?;
+
+        let keep_going = || !job.cancelled();
+        place_verdict_disk(
+            &image_file,
+            image.size,
+            on_disk,
+            &peer_dir,
+            &keep_going,
+            self.config.peer_verdict_force_copy,
+            self.config.peer_verdict_copy_pause,
+        )?;
+        if let Some(hook) = &self.config.peer_verdict_disk_placed {
+            hook(&peer_dir.join(clone::DISK_NAME));
+        }
+        if job.cancelled() {
+            return Err(cancelled());
+        }
+
+        let staging = self.evidence().staging(&staging_name).map_err(|error| {
+            ApiError::internal(format!("the evidence could not be begun: {error}"))
+        })?;
+        for sub in ["frames", "serial"] {
+            std::fs::create_dir_all(staging.dir().join(sub)).map_err(|error| {
+                ApiError::internal(format!(
+                    "the verdict's {sub} directory could not be made: {error}"
+                ))
+            })?;
+        }
+        say("verdict machine ready");
+        if let Some(hook) = &self.config.peer_verdict_after_ready {
+            hook();
+        }
+
+        let label = format!("verdict:{}", job.job);
+        let driver = Arc::new(self.peer_verdict_driver(&runner_dir, &label));
+        cleanup.driver = Some(Arc::clone(&driver) as Arc<dyn TargetDriver>);
+        let shared = RefCell::new(SharedKept::default());
+        let site = PeerVerdictSite {
+            supervisor: self,
+            driver: Arc::clone(&driver),
+            store: store.clone(),
+            memory_mb,
+            reading: Arc::new(LastReading::new()),
+            staging: &staging,
+            repeated: plan.repeat > 1,
+            prefix: String::new(),
+            slot: 1,
+            shared: &shared,
+            kept: RefCell::new(Kept::default()),
+            peer_dir: peer_dir.clone(),
+            image: &image_file,
+            image_bytes: image.size,
+            image_on_disk: on_disk,
+            keep_going: &keep_going,
+        };
+        let target_text = texts
+            .values()
+            .next()
+            .ok_or_else(|| ApiError::internal("a peer verdict without its target definition"))?;
+        let bench = SiteBench::new(&site, target_text);
+        let clock = WallClock::new();
+        let mut result = {
+            let rig = Lone(&bench);
+            RigExecutor {
+                rig: &rig,
+                clock: &clock,
+                cancelled: &|| job.cancelled(),
+                progress: &say,
+            }
+            .run_all(&plan.definition, plan.repeat, Protection::Sealed)
+        };
+
+        limitations.extend(result.limitations.iter().cloned());
+        limitations.extend(shared.borrow().limitations.iter().cloned());
+        result.limitations = limitations.clone();
+
+        // The evidence: the same writer, with `virtualized` and the
+        // machine record instead of the verifier's three fields.
+        let mut written = staging.write("check.yaml", &plan.check_text);
+        let redacted = serde_yaml::to_string(&definition.redacted()).map_err(std::io::Error::other);
+        written = written.and_then(|()| staging.write("target.yaml", redacted?.as_bytes()));
+        if let Err(error) = written {
+            return Err(ApiError::internal(format!(
+                "the evidence could not be written, so none was registered: {error}"
+            )));
+        }
+        let target_sha256 = texts
+            .values()
+            .next()
+            .map(|text| hex(Sha256::digest(text)))
+            .unwrap_or_default();
+        let manifest_inputs = EvidenceInputs {
+            files: inputs.to_vec(),
+            check_sha256: hex(Sha256::digest(&plan.check_text)),
+            check_file: plan.check_file.clone(),
+            target_sha256,
+            base_image: None,
+            base_image_sha256: None,
+            runtime_version: env!("CARGO_PKG_VERSION").to_string(),
+            emulator: None,
+        };
+        let machine = self.peer_machine_record(definition, &helper_sha256);
+        let seal = staging.seal(self.evidence(), self.oplog()?, |id, previous| {
+            EvidenceManifest {
+                id,
+                created_at: super::now_timestamp(),
+                job: job.job.clone(),
+                workspace: plan.workspace.clone(),
+                inputs: manifest_inputs,
+                environment: EvidenceEnvironment::Virtualized,
+                protection: Sealed::Sealed,
+                origin: Some(origin.clone()),
+                verdict: result.verdict,
+                reason: result.reason,
+                tally: result.tally,
+                runs: result.runs.clone(),
+                limitations,
+                previous,
+                targets: Vec::new(),
+                networks: Vec::new(),
+                matrix: None,
+                bisect: None,
+                baseline: plan.after.as_ref().map(|after| after.label.clone()),
+                machine: Some(machine),
+            }
+        })?;
+        say(&format!("evidence {} registered", seal.id));
+        result.evidence = Some(seal.id);
+        Ok(result)
+    }
+
+    /// The machine record of a peer verdict (MP2 contract item 9): what
+    /// the runtime gave the helper and what the host can say about itself,
+    /// never what was observed of a target that may not have started.
+    fn peer_machine_record(
+        &self,
+        definition: &TargetDefinition,
+        helper_sha256: &str,
+    ) -> MachineRecord {
+        let (host_version, host_build) = host_os_version();
+        let (default, origin) = super::helper::default_helper_program_with_origin(None);
+        let helper_version = peer_helper_version(
+            &self.config.helper_program,
+            self.config.helper_from_development_override,
+            &default,
+            origin,
+        );
+        let display = crate::target::peer::PEER_DISPLAY;
+        MachineRecord {
+            helper: MachineHelper {
+                version: helper_version,
+                sha256: helper_sha256.to_string(),
+            },
+            host: MachineHost {
+                os: "macOS".to_string(),
+                version: host_version.clone(),
+                build: host_build.clone(),
+            },
+            arch: definition.arch,
+            cpus: definition.cpus(),
+            memory_mb: definition.memory_mb(),
+            display: MachineDisplay {
+                width: display.0,
+                height: display.1,
+            },
+            devices: MachineDevices {
+                disk: "virtio-blk cached+fsync".to_string(),
+                keyboard: "usb".to_string(),
+                pointer: "usb".to_string(),
+                serial: "virtio-console".to_string(),
+                network: None,
+            },
+            boot: "efi, new variable store".to_string(),
+            recognizer: format!("host text recognition, macOS {host_version} ({host_build})"),
+        }
     }
 
     /// The base image a verifier runs, by name and by the digest of its
@@ -1297,6 +1662,23 @@ impl Supervisor {
             }
             Err(_) => ("unknown".to_string(), "unknown".to_string()),
         }
+    }
+}
+
+/// The version to record for the helper a peer verdict used. The helper
+/// shipped with the app carries the runtime's version; a helper chosen by
+/// an override (the development path, a test stand-in) has no version to
+/// speak of, so it is `unknown`.
+fn peer_helper_version(
+    program: &std::path::Path,
+    from_development_override: bool,
+    default_program: &std::path::Path,
+    default_from_origin: bool,
+) -> String {
+    if !from_development_override && !default_from_origin && program == default_program {
+        env!("CARGO_PKG_VERSION").to_string()
+    } else {
+        "unknown".to_string()
     }
 }
 
@@ -1490,6 +1872,101 @@ fn unknown_emulator(arch: Arch) -> EmulatorInfo {
         machine: "unknown".to_string(),
         accel: "unknown".to_string(),
         arch,
+    }
+}
+
+/// The host's product version and build, from the kernel's own names on
+/// macOS; `unknown` elsewhere and when the call fails.
+#[cfg(target_os = "macos")]
+fn sysctl_string(name: &str) -> Option<String> {
+    let name = std::ffi::CString::new(name).ok()?;
+    let mut buffer = [0u8; 256];
+    let mut length = buffer.len() as libc::size_t;
+    // SAFETY: the name is a C string, the buffer has `length` bytes and
+    // `sysctlbyname` only writes into them and `length`.
+    let result = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            buffer.as_mut_ptr() as *mut libc::c_void,
+            &mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if result != 0 || length == 0 || length > buffer.len() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&buffer[..length])
+        .trim_end_matches('\0')
+        .trim()
+        .to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sysctl_string(_name: &str) -> Option<String> {
+    None
+}
+
+fn host_os_version() -> (String, String) {
+    let read = |name: &str| sysctl_string(name).unwrap_or_else(|| "unknown".to_string());
+    (read("kern.osproductversion"), read("kern.osversion"))
+}
+
+fn make_private_dir(dir: &std::path::Path) -> Result<(), ApiError> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|error| ApiError::internal(format!("cannot create {}: {error}", dir.display())))?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|error| {
+        ApiError::internal(format!("cannot set 0700 on {}: {error}", dir.display()))
+    })?;
+    Ok(())
+}
+
+fn place_verdict_disk(
+    file: &std::fs::File,
+    bytes: u64,
+    on_disk: u64,
+    dir: &std::path::Path,
+    keep_going: &dyn Fn() -> bool,
+    force_copy: bool,
+    pause: Option<Duration>,
+) -> Result<(), ApiError> {
+    match clone::place_verdict(file, bytes, on_disk, dir, keep_going, force_copy, pause) {
+        Ok(_) => Ok(()),
+        Err(clone::VerdictPlaceError::Stopped) => Err(ApiError::new(
+            ErrorCode::SysembleCancelled,
+            "cancelled while the verdict's disk was being copied",
+        )),
+        Err(clone::VerdictPlaceError::NoSpace { needed, free }) => {
+            Err(ApiError::internal(format!(
+                "the verdict's disk needs {needed} bytes free where verdicts keep it, and there are {free} free"
+            )))
+        }
+        Err(clone::VerdictPlaceError::Failed(message)) => Err(ApiError::internal(format!(
+            "the verdict's disk cannot be put in place: {message}"
+        ))),
+    }
+}
+
+/// Stops the verdict's peer target and removes its runner directory when
+/// the job is over, however it ended (MP2 contract item 8).
+struct PeerVerdictCleanup {
+    dir: PathBuf,
+    store: TargetStore,
+    driver: Option<Arc<dyn TargetDriver>>,
+}
+
+impl Drop for PeerVerdictCleanup {
+    fn drop(&mut self) {
+        if let Some(driver) = self.driver.take() {
+            if let Ok(Some(record)) = self.store.load() {
+                let _ = driver.down(&record.instance, false, StopReason::Down);
+            }
+        }
+        crate::runner::remove_dir_eventually(&self.dir, Duration::from_secs(2));
     }
 }
 
@@ -2088,6 +2565,495 @@ impl Site for VerifierSite<'_> {
     }
 }
 
+/// Where a target of a virtualized verdict is: a peer target of the
+/// runtime's own, under `runners/<id>/peer/`, in no workspace's roster.
+struct PeerVerdictSite<'a> {
+    supervisor: &'a Supervisor,
+    driver: Arc<PeerDriver>,
+    store: TargetStore,
+    memory_mb: u64,
+    reading: Arc<LastReading>,
+    staging: &'a Staging,
+    /// Whether the definition is executed more than once.
+    repeated: bool,
+    /// Where this target's frames and serial logs go in the evidence
+    /// (nothing for `check/v1`).
+    prefix: String,
+    /// Its number in the (virtualized) verdict.
+    slot: u8,
+    shared: &'a RefCell<SharedKept>,
+    kept: RefCell<Kept>,
+    peer_dir: PathBuf,
+    image: &'a std::fs::File,
+    image_bytes: u64,
+    image_on_disk: u64,
+    keep_going: &'a dyn Fn() -> bool,
+}
+
+impl PeerVerdictSite<'_> {
+    fn target(&self) -> Target<'_> {
+        Target {
+            name: LABEL,
+            store: self.store.clone(),
+            driver: self.driver.as_ref(),
+        }
+    }
+
+    /// The disk of this execution is in place, or is cloned from the
+    /// checked descriptor in the artifact store (a later execution of
+    /// `repeat`).
+    fn ensure_disk(&self) -> Result<(), ApiError> {
+        if self.peer_dir.join(clone::DISK_NAME).is_file() {
+            return Ok(());
+        }
+        make_private_dir(&self.peer_dir)?;
+        place_verdict_disk(
+            self.image,
+            self.image_bytes,
+            self.image_on_disk,
+            &self.peer_dir,
+            self.keep_going,
+            self.supervisor.config.peer_verdict_force_copy,
+            self.supervisor.config.peer_verdict_copy_pause,
+        )?;
+        if let Some(hook) = &self.supervisor.config.peer_verdict_disk_placed {
+            hook(&self.peer_dir.join(clone::DISK_NAME));
+        }
+        Ok(())
+    }
+
+    /// There is no verifier whose kernel log could say a target was killed
+    /// for lack of memory.
+    fn shortage(&self) -> Option<String> {
+        None
+    }
+
+    fn under(&self, top: &str, run: u32) -> String {
+        if self.repeated {
+            format!("{}{top}/run-{run}", self.prefix)
+        } else {
+            format!("{}{top}", self.prefix)
+        }
+    }
+
+    fn steps_under(&self, run: u32) -> String {
+        if self.repeated {
+            format!("steps/run-{run}")
+        } else {
+            "steps".to_string()
+        }
+    }
+
+    fn limitation(&self, text: String) {
+        self.shared.borrow_mut().limitations.push(text);
+    }
+
+    fn limitation_once(&self, key: &'static str, text: String) {
+        let mut shared = self.shared.borrow_mut();
+        if shared.said.insert(key) {
+            shared.limitations.push(text);
+        }
+    }
+
+    fn step_label(&self) -> String {
+        let shared = self.shared.borrow();
+        format!("run {} step {}", shared.run, shared.index)
+    }
+
+    fn enter_run(&self, run: u32) -> bool {
+        let mut kept = self.kept.borrow_mut();
+        let same_execution = kept.run == run;
+        if !same_execution {
+            kept.frames_in_run = 0;
+            kept.frames_seen.clear();
+            kept.serial.clear();
+            kept.run = run;
+        }
+        kept.looked = false;
+        kept.frames_of_step.clear();
+        same_execution
+    }
+
+    fn keep_serial(&self) {
+        let cursor = match self.target().serial_to_the_end() {
+            Ok(Some(cursor)) => cursor,
+            Ok(None) => return,
+            Err(error) => {
+                self.limitation(format!(
+                    "{}: the serial log{} could not be fetched to its end: {}",
+                    self.step_label(),
+                    self.whose(),
+                    error.message
+                ));
+                return;
+            }
+        };
+        let run = self.shared.borrow().run;
+        let have = self
+            .kept
+            .borrow()
+            .serial
+            .get(&cursor.boot)
+            .copied()
+            .unwrap_or(0);
+        let on_host = self.store.serial_len(cursor.boot);
+        if on_host > have {
+            let appended = self.store.read_serial(cursor.boot, have).and_then(|bytes| {
+                self.staging.append(
+                    &format!("{}/boot-{}.raw", self.under("serial", run), cursor.boot),
+                    &bytes,
+                )
+            });
+            match appended {
+                Ok(()) => {
+                    self.kept.borrow_mut().serial.insert(cursor.boot, on_host);
+                }
+                Err(error) => self.limitation(format!(
+                    "{}: the serial log{} of boot {} could not be kept: {error}",
+                    self.step_label(),
+                    self.whose(),
+                    cursor.boot
+                )),
+            }
+        }
+        if cursor.truncated {
+            self.limitation_once(
+                "serial-truncated",
+                format!(
+                    "the serial log of a boot (run {run}, boot {}{}) is longer than is kept; its end is missing",
+                    cursor.boot,
+                    self.whose()
+                ),
+            );
+        }
+    }
+
+    fn whose(&self) -> String {
+        if self.prefix.is_empty() {
+            String::new()
+        } else {
+            format!(" of target {}", self.store.target_name())
+        }
+    }
+
+    fn keep_frames(&self) {
+        let frames = self.target().frames_stored();
+        let run = self.shared.borrow().run;
+        let there: BTreeSet<String> = frames
+            .iter()
+            .map(|frame| format!("{}-{}", frame.sequence, frame.digest_start))
+            .collect();
+        self.kept
+            .borrow_mut()
+            .frames_seen
+            .retain(|name, _| there.contains(name));
+        for frame in frames {
+            let name = format!("{}-{}", frame.sequence, frame.digest_start);
+            if self.kept.borrow().frames_seen.contains_key(&name) {
+                continue;
+            }
+            self.kept
+                .borrow_mut()
+                .frames_seen
+                .insert(name.clone(), None);
+            let size = std::fs::metadata(&frame.path).map(|m| m.len()).unwrap_or(0);
+            let full = {
+                let shared = self.shared.borrow();
+                shared.frames >= FRAMES_MAX || shared.frame_bytes + size > FRAMES_MAX_BYTES
+            };
+            if full {
+                self.limitation_once(
+                    "frames-full",
+                    format!(
+                        "more frames were seen than a verdict keeps ({FRAMES_MAX} frames, {FRAMES_MAX_BYTES} bytes); the later ones are missing"
+                    ),
+                );
+                continue;
+            }
+            let number = self.kept.borrow().frames_in_run + 1;
+            let copied = self
+                .staging
+                .place(&format!("{}/{number}.png", self.under("frames", run)))
+                .and_then(|place| std::fs::copy(&frame.path, place));
+            match copied {
+                Ok(_) => {
+                    {
+                        let mut shared = self.shared.borrow_mut();
+                        shared.frames += 1;
+                        shared.frame_bytes += size;
+                    }
+                    let mut kept = self.kept.borrow_mut();
+                    kept.frames_in_run = number;
+                    kept.frames_of_step.push(number);
+                    kept.frames_seen.insert(name, Some(number));
+                }
+                Err(error) => self.limitation(format!(
+                    "{}: a frame{} could not be kept: {error}",
+                    self.step_label(),
+                    self.whose()
+                )),
+            }
+        }
+    }
+
+    fn look_once_more(&self, when: &str) -> bool {
+        let target = self.target();
+        if !target.has_display() {
+            return false;
+        }
+        match target.frame(None, None) {
+            Ok(_) => true,
+            Err(error)
+                if matches!(
+                    error.code,
+                    ErrorCode::SysembleTargetExited | ErrorCode::SysembleNotFound
+                ) =>
+            {
+                false
+            }
+            Err(error) => {
+                self.limitation(format!(
+                    "{when}: the screen{} could not be looked at once more: {}",
+                    self.whose(),
+                    error.message
+                ));
+                false
+            }
+        }
+    }
+
+    fn name_the_latest_frame(&self) {
+        let Some(latest) = self.target().frames_stored().pop() else {
+            return;
+        };
+        let name = format!("{}-{}", latest.sequence, latest.digest_start);
+        let mut kept = self.kept.borrow_mut();
+        if let Some(Some(number)) = kept.frames_seen.get(&name).copied() {
+            if !kept.frames_of_step.contains(&number) {
+                kept.frames_of_step.push(number);
+            }
+        }
+    }
+
+    fn note_emulator(&self) {
+        if self.kept.borrow().emulator.is_some() {
+            return;
+        }
+        if let Ok(Some(record)) = self.store.load() {
+            self.kept.borrow_mut().emulator = record.emulator;
+        }
+    }
+
+    fn began(&self, run: u32, kind: sysemble_api::StepKind, acting: bool) {
+        let same_execution = self.enter_run(run);
+        if acting && same_execution && kind == sysemble_api::StepKind::Boot {
+            self.keep_serial();
+        }
+    }
+
+    fn ended(&self, outcome: Outcome, acting: bool) -> Vec<u32> {
+        self.note_emulator();
+        let mut seen = false;
+        if acting {
+            if outcome.verdict != Verdict::Pass {
+                seen = self.look_once_more(&self.step_label());
+                self.kept.borrow_mut().looked = seen;
+            }
+            self.keep_frames();
+            if seen {
+                self.name_the_latest_frame();
+            }
+        }
+        self.keep_serial();
+        std::mem::take(&mut self.kept.borrow_mut().frames_of_step)
+    }
+
+    fn finished(&self, run: u32) {
+        let looked = {
+            let mut kept = self.kept.borrow_mut();
+            if kept.run != run {
+                return;
+            }
+            kept.frames_of_step.clear();
+            kept.looked
+        };
+        if !looked {
+            let _ = self.look_once_more(&format!("run {run}, at its end"));
+        }
+        self.keep_frames();
+        self.keep_serial();
+        self.note_emulator();
+        let boots: Vec<u32> = self.kept.borrow().serial.keys().copied().collect();
+        for boot in boots {
+            let stem = format!("{}/boot-{boot}", self.under("serial", run));
+            let plain =
+                std::fs::read(self.staging.dir().join(format!("{stem}.raw"))).and_then(|raw| {
+                    self.staging
+                        .write(&format!("{stem}.log"), serial_text(&raw).as_bytes())
+                });
+            if let Err(error) = plain {
+                self.limitation(format!(
+                    "run {run}: the readable copy of the serial log of boot {boot}{} could not be written: {error}",
+                    self.whose()
+                ));
+            }
+        }
+    }
+}
+
+impl Site for PeerVerdictSite<'_> {
+    fn with<T>(
+        &self,
+        action: impl FnOnce(&Target<'_>, u64) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        action(&self.target(), self.memory_mb)
+    }
+
+    fn reach<T>(
+        &self,
+        reaching: Reaching<'_>,
+        run: impl FnOnce(&Target<'_>, &Reach) -> Result<T, reach::Outcome>,
+    ) -> Result<T, (ApiError, About)> {
+        let target = self.target();
+        let told = |outcome: reach::Outcome| {
+            let about = about_of(&outcome, reaching);
+            (target.reach_error(outcome, reaching), about)
+        };
+        let prepared = target.reach_prepare().map_err(&told)?;
+        run(&target, &prepared).map_err(|outcome| told(target.reach_settle(&prepared, outcome)))
+    }
+
+    fn recognizer(&self) -> Arc<dyn Recognizer> {
+        self.supervisor.recognizer()
+    }
+
+    fn reading(&self) -> Arc<LastReading> {
+        Arc::clone(&self.reading)
+    }
+
+    fn store(&self) -> TargetStore {
+        self.store.clone()
+    }
+
+    fn out_path(&self, dst: &str) -> Result<String, reach::Outcome> {
+        let (name, path) = self
+            .driver
+            .outbox()
+            .map_err(|error| reach::Outcome::Tool(error.message))?;
+        self.shared
+            .borrow_mut()
+            .coming_out
+            .insert(dst.to_string(), name);
+        Ok(path)
+    }
+
+    fn start(
+        &self,
+        target: &Target<'_>,
+        hosting_memory_mb: u64,
+        text: &[u8],
+        clocks: Vec<ClockChange>,
+    ) -> Result<(), ApiError> {
+        self.ensure_disk()?;
+        let mut placement = Placement::alone(hosting_memory_mb, &in_workspace);
+        placement.clocks = clocks;
+        placement.slot = SlotChoice::Known(self.slot);
+        target.up_placed(text, &placement, MadeBy::Check)?;
+        self.note_emulator();
+        Ok(())
+    }
+
+    fn start_again(&self, target: &Target<'_>, hosting_memory_mb: u64) -> Result<(), ApiError> {
+        let mut placement = Placement::alone(hosting_memory_mb, &in_workspace);
+        placement.slot = SlotChoice::Known(self.slot);
+        target.up_again_placed(None, &placement).map(|_| ())
+    }
+
+    fn out_of_memory(&self) -> Option<String> {
+        self.shortage()
+    }
+
+    fn ran(&self, report: &ExecReport) {
+        let (run, index) = {
+            let shared = self.shared.borrow();
+            (shared.run, shared.index)
+        };
+        let dir = format!("{}/{index}", self.steps_under(run));
+        let mut written = self
+            .staging
+            .write(&format!("{dir}/stdout"), &report.stdout)
+            .and_then(|()| self.staging.write(&format!("{dir}/stderr"), &report.stderr));
+        if report.stdout_dropped > 0 || report.stderr_dropped > 0 {
+            written = written.and_then(|()| {
+                self.staging.write(
+                    &format!("{dir}/truncated"),
+                    format!(
+                        "stdout {}\nstderr {}\n",
+                        report.stdout_dropped, report.stderr_dropped
+                    )
+                    .as_bytes(),
+                )
+            });
+        }
+        if let Err(error) = written {
+            self.limitation(format!(
+                "{}: the command's output could not be kept: {error}",
+                self.step_label()
+            ));
+        }
+    }
+
+    fn brought_out(&self, dst: &str, _path: &str, moved: &Moved) {
+        let Some(name) = self.shared.borrow_mut().coming_out.remove(dst) else {
+            return;
+        };
+        let (run, index) = {
+            let shared = self.shared.borrow();
+            (shared.run, shared.index)
+        };
+        let kept = self
+            .driver
+            .take_out(&name, COPY_MAX_BYTES)
+            .map_err(|error| error.message)
+            .and_then(|bytes| {
+                if bytes.len() as u64 != moved.bytes || hex(Sha256::digest(&bytes)) != moved.sha256
+                {
+                    return Err("what arrived is not what the target sent".to_string());
+                }
+                self.staging
+                    .write(
+                        &format!("{}/{index}/files/{dst}", self.steps_under(run)),
+                        &bytes,
+                    )
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = kept {
+            self.limitation(format!(
+                "{}: the file brought out as `{dst}` could not be kept: {error}",
+                self.step_label()
+            ));
+        }
+    }
+
+    fn step_began(&self, run: u32, index: u32, kind: sysemble_api::StepKind) {
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.run = run;
+            shared.index = index;
+            shared.coming_out.clear();
+        }
+        self.began(run, kind, true);
+    }
+
+    fn step_ended(&self, _run: u32, _index: u32, outcome: Outcome) -> Vec<u32> {
+        self.ended(outcome, true)
+    }
+
+    fn run_ended(&self, run: u32) {
+        self.finished(run);
+    }
+}
+
 /// The targets of a `check/v2` verdict and the networks between them, in
 /// the verifier (design 0014 §11.2).
 struct VerifierRig<'a> {
@@ -2215,6 +3181,33 @@ pub fn emulator_killed_for_memory(kernel_log: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bundled_helper_has_the_runtime_version_and_an_overridden_one_is_unknown() {
+        let bundled =
+            std::path::Path::new("/Applications/Sysemble.app/Contents/Helpers/sysemble-vm");
+        let overridden = std::path::Path::new("/tmp/a-test-helper");
+        assert_eq!(
+            peer_helper_version(bundled, false, bundled, false),
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(
+            peer_helper_version(overridden, false, bundled, false),
+            "unknown"
+        );
+        assert_eq!(
+            peer_helper_version(bundled, true, bundled, false),
+            "unknown"
+        );
+        assert_eq!(
+            peer_helper_version(bundled, false, bundled, true),
+            "unknown"
+        );
+        assert_eq!(
+            peer_helper_version(overridden, true, bundled, true),
+            "unknown"
+        );
+    }
 
     #[test]
     fn the_digest_of_several_targets_is_that_of_their_lines_in_name_order() {

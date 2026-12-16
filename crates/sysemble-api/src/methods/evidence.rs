@@ -103,6 +103,82 @@ pub struct EmulatorInfo {
     pub arch: Arch,
 }
 
+/// The helper a peer target of a verdict ran in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MachineHelper {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub sha256: String,
+}
+
+/// The host a verdict's peer target ran on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MachineHost {
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub build: String,
+}
+
+/// The display a verdict's peer target was given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MachineDisplay {
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+}
+
+/// The devices a verdict's peer target was given.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MachineDevices {
+    #[serde(default)]
+    pub disk: String,
+    #[serde(default)]
+    pub keyboard: String,
+    #[serde(default)]
+    pub pointer: String,
+    #[serde(default)]
+    pub serial: String,
+    #[serde(default)]
+    pub network: Option<String>,
+}
+
+/// The machine a `virtualized` verdict ran in (MP2 contract item 9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MachineRecord {
+    #[serde(default)]
+    pub helper: MachineHelper,
+    #[serde(default)]
+    pub host: MachineHost,
+    #[serde(default = "machine_arch_default")]
+    pub arch: Arch,
+    #[serde(default)]
+    pub cpus: u32,
+    #[serde(default)]
+    pub memory_mb: u64,
+    #[serde(default)]
+    pub display: MachineDisplay,
+    #[serde(default)]
+    pub devices: MachineDevices,
+    #[serde(default)]
+    pub boot: String,
+    #[serde(default)]
+    pub recognizer: String,
+}
+
+fn machine_arch_default() -> Arch {
+    Arch::Aarch64
+}
+
 /// Everything the verdict rests on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -118,18 +194,23 @@ pub struct EvidenceInputs {
     /// copy stored next to the manifest has passwords replaced.
     pub target_sha256: String,
     /// The base image the verifier ran, as `name:version`, and its digest.
-    pub base_image: String,
-    pub base_image_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_image_sha256: Option<String>,
     pub runtime_version: String,
-    pub emulator: EmulatorInfo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emulator: Option<EmulatorInfo>,
 }
 
 /// What kind of environment the target ran in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceEnvironment {
-    /// An emulated machine. The only kind there is so far.
+    /// An emulated machine.
     Simulated,
+    /// A peer target on the host, without a verifier.
+    Virtualized,
 }
 
 /// Where the checked image came from, when the verdict is tied to a node
@@ -202,6 +283,9 @@ pub struct EvidenceManifest {
     /// contract Q8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline: Option<super::BaselineLabel>,
+    /// The machine a `virtualized` verdict ran in (MP2 contract item 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachineRecord>,
 }
 
 /// One target of a `check/v2` verdict (N11).
@@ -485,15 +569,15 @@ mod tests {
                 check_file: Some("checks/boot.yaml".to_string()),
                 check_sha256: "1".repeat(64),
                 target_sha256: "2".repeat(64),
-                base_image: "sysemble-vm:0.5.0".to_string(),
-                base_image_sha256: "3".repeat(64),
+                base_image: Some("sysemble-vm:0.5.0".to_string()),
+                base_image_sha256: Some("3".repeat(64)),
                 runtime_version: "0.0.1".to_string(),
-                emulator: EmulatorInfo {
+                emulator: Some(EmulatorInfo {
                     version: "10.0.13".to_string(),
                     machine: "q35".to_string(),
                     accel: "tcg".to_string(),
                     arch: Arch::X86_64,
-                },
+                }),
             },
             environment: EvidenceEnvironment::Simulated,
             protection: Sealed::Sealed,
@@ -517,6 +601,7 @@ mod tests {
             matrix: None,
             bisect: None,
             baseline: None,
+            machine: None,
         };
         let value = serde_json::to_value(&manifest).unwrap();
         assert_eq!(value["environment"], json!("simulated"));
@@ -595,5 +680,215 @@ mod tests {
         serde_json::from_value::<EvidenceListParams>(EvidenceListParams::example()).unwrap();
         serde_json::from_value::<EvidenceGetParams>(EvidenceGetParams::example()).unwrap();
         serde_json::from_value::<EvidenceVerifyParams>(EvidenceVerifyParams::example()).unwrap();
+    }
+
+    const FULL_EMULATED_MANIFEST: &str = r#"{
+  "id": "e7",
+  "created_at": "2026-12-04T03:00:00.000Z",
+  "job": "jabcdefghij",
+  "workspace": "dev",
+  "inputs": {
+    "files": [
+      {
+        "role": "image",
+        "path": "out/disk.img",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1024
+      },
+      {
+        "role": "disk",
+        "path": "out/data.img",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "size": 2048
+      },
+      {
+        "role": "key",
+        "path": "id_ed25519",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "size": 32
+      },
+      {
+        "role": "copy_src",
+        "path": "tools/run.sh",
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "size": 10
+      }
+    ],
+    "check_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+    "check_file": "checks/boot.yaml",
+    "target_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+    "base_image": "sysemble-vm:0.5.0",
+    "base_image_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+    "runtime_version": "0.0.1",
+    "emulator": {
+      "version": "9",
+      "machine": "q35",
+      "accel": "tcg",
+      "arch": "x86_64"
+    }
+  },
+  "environment": "simulated",
+  "protection": "sealed",
+  "origin": {
+    "workspace": "dev",
+    "checkpoint": "c2",
+    "stage": "login"
+  },
+  "verdict": "inconclusive",
+  "reason": "cancelled",
+  "tally": {
+    "pass": 1,
+    "fail": 0,
+    "inconclusive": 1
+  },
+  "runs": [
+    {
+      "run": 1,
+      "verdict": "inconclusive",
+      "reason": "cancelled",
+      "steps": [
+        {
+          "index": 2,
+          "kind": "assert",
+          "params": {
+            "exec": "true"
+          },
+          "verdict": "inconclusive",
+          "reason": "approximate_only",
+          "detail": "a detail",
+          "started_at": "2026-12-04T03:00:01.000Z",
+          "finished_at": "2026-12-04T03:00:02.000Z",
+          "source": "ocr",
+          "frames": [
+            1,
+            2
+          ],
+          "serial_range": {
+            "start": 0,
+            "end": 12
+          },
+          "exit_code": 0,
+          "target": "main",
+          "fault": {
+            "kind": "memory",
+            "readback": [
+              "512 MiB"
+            ],
+            "released": {
+              "at": "2026-12-04T03:00:03.000Z",
+              "before_mb": 256,
+              "after_mb": 512
+            }
+          },
+          "probe": {
+            "net": "lan",
+            "address": "10.0.0.2",
+            "port": 22,
+            "outcome": "open",
+            "elapsed_ms": 5
+          }
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "one limitation",
+    "another limitation"
+  ],
+  "previous": {
+    "id": "e6",
+    "digest": "7777777777777777777777777777777777777777777777777777777777777777"
+  },
+  "targets": [
+    {
+      "name": "main",
+      "definition_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+      "emulator": {
+        "version": "9",
+        "machine": "q35",
+        "accel": "tcg",
+        "arch": "x86_64"
+      },
+      "argv": [
+        "qemu-system-aarch64",
+        "-m",
+        "512"
+      ],
+      "clock_offset_ms": 0,
+      "interfaces": [
+        {
+          "net": "lan",
+          "mac": "02:00:00:00:00:02"
+        }
+      ]
+    }
+  ],
+  "networks": [
+    {
+      "name": "lan",
+      "subnet": "10.0.0.0/24"
+    }
+  ],
+  "matrix": {
+    "job": "jabcdefghij",
+    "cell": 2,
+    "cells": 4,
+    "values": {
+      "main.cpus": 2,
+      "main.memory_mb": 512
+    }
+  },
+  "bisect": {
+    "job": "jabcdefghij",
+    "commit": "abc123",
+    "commit_source": "workspace"
+  },
+  "baseline": {
+    "job": "jabcdefghij",
+    "name": "mini",
+    "check": "ok"
+  }
+}"#;
+
+    #[test]
+    fn an_emulated_manifest_serializes_to_the_same_bytes_as_before() {
+        let manifest: EvidenceManifest = serde_json::from_str(FULL_EMULATED_MANIFEST).unwrap();
+        assert_eq!(manifest.environment, EvidenceEnvironment::Simulated);
+        assert!(manifest.machine.is_none());
+        assert!(manifest.inputs.base_image.is_some());
+        assert!(manifest.inputs.base_image_sha256.is_some());
+        assert!(manifest.inputs.emulator.is_some());
+        assert_eq!(manifest.targets.len(), 1);
+        assert_eq!(manifest.networks.len(), 1);
+        assert!(manifest.matrix.is_some());
+        assert!(manifest.bisect.is_some());
+        assert!(manifest.baseline.is_some());
+        assert_eq!(
+            serde_json::to_string_pretty(&manifest).unwrap().as_bytes(),
+            FULL_EMULATED_MANIFEST.as_bytes()
+        );
+    }
+
+    #[test]
+    fn an_old_manifest_without_the_new_fields_still_reads() {
+        let old = include_str!(
+            "../../../../apps/desktop/src-tauri/tests/fixtures/evidence-manifest.json"
+        );
+        let manifest: EvidenceManifest = serde_json::from_str(old).unwrap();
+        assert_eq!(manifest.id, "e3");
+        assert_eq!(manifest.environment, EvidenceEnvironment::Simulated);
+        assert_eq!(
+            manifest.inputs.base_image.as_deref(),
+            Some("sysemble-vm:0.5.0")
+        );
+        assert!(manifest.inputs.emulator.is_some());
+        assert!(manifest.machine.is_none());
+        assert!(manifest.targets.is_empty());
+        assert!(manifest.networks.is_empty());
+        assert!(manifest.matrix.is_none());
+        assert!(serde_json::to_value(&manifest)
+            .unwrap()
+            .get("machine")
+            .is_none());
     }
 }

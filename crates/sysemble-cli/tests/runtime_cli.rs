@@ -1188,7 +1188,7 @@ fn client_info_is_sent_and_actor_is_not() {
     let output = command.output().expect("run sysemble");
     assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
     let request = &server.requests()[0];
-    assert_eq!(request["v"], 8);
+    assert_eq!(request["v"], 9);
     assert_eq!(request["method"], "env.list");
     // Protocol 8: the language goes with every request; English by default.
     assert_eq!(request["client"]["lang"], "en");
@@ -1361,7 +1361,7 @@ fn version_reports_the_runtime_when_it_is_running() {
             stream,
             &result_frame(
                 &id,
-                &json!({"protocol": 8, "app_version": "9.9.9", "ready": true}),
+                &json!({"protocol": 9, "app_version": "9.9.9", "ready": true}),
             ),
         );
     });
@@ -2140,7 +2140,7 @@ fn doctor_merges_local_and_runtime_checks_without_duplicates() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 8, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 9, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -2195,7 +2195,7 @@ fn doctor_merges_local_and_runtime_checks_without_duplicates() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 8, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 9, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -2487,7 +2487,7 @@ fn cli_doctor_passes_on_a_fresh_home_with_all_components() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 8, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 9, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {

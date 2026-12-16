@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sysemble_runtime::exec::local::LocalExecutor;
 use sysemble_runtime::exec::{
-    CapturedOutput, ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step, StepResult,
-    UnitLogs, UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
+    CapturedOutput, ExecError, ExecRequest, ExecResult, Executor, Forward, FreezeSession, Step,
+    StepResult, UnitLogs, UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
 };
 use sysemble_runtime::server::event::EventSink;
 use sysemble_runtime::supervisor::{
@@ -65,6 +65,22 @@ impl Fixture {
         let helper = helper(home.path());
         Self {
             home,
+            repo,
+            image_root,
+            helper,
+            executor: Arc::new(LocalExecutor::new()),
+        }
+    }
+
+    /// A fixture over a home made by another fixture (a child test process
+    /// that a test killed): the files are there already; only the paths are
+    /// put back in place. It owns the home and removes it when dropped.
+    pub fn adopt(home: PathBuf) -> Self {
+        let repo = home.join("repo");
+        let image_root = home.join("images");
+        let helper = helper(&home);
+        Self {
+            home: TempHome(home),
             repo,
             image_root,
             helper,
@@ -289,7 +305,7 @@ impl Client {
             .unwrap();
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
         let mut request = json!({
-            "v": 8,"id":format!("r{id}"),"method":method,"params":params,
+            "v": 9,"id":format!("r{id}"),"method":method,"params":params,
             "client":{"cli":"test","session":session,"agent":"test","cwd":"/tmp","actor":actor}
         });
         if let Some(lang) = lang {
@@ -513,7 +529,16 @@ pub struct ScriptedExecutor {
     pub capture_answers: Mutex<VecDeque<Result<CapturedOutput, ExecError>>>,
     /// Every request `capture` was called with, in order.
     pub capture_requests: Mutex<Vec<ExecRequest>>,
+    /// A last look at a `capture` request before the queued answers. It
+    /// answers (`Some(..)`) when the request is one it knows how to answer.
+    pub capture_hook: Mutex<Option<CaptureHook>>,
 }
+
+pub type CaptureHook = Arc<
+    dyn Fn(&WorkspaceAccess, &ExecRequest) -> Option<Result<CapturedOutput, ExecError>>
+        + Send
+        + Sync,
+>;
 
 impl ScriptedExecutor {
     pub fn new() -> Self {
@@ -533,6 +558,7 @@ impl ScriptedExecutor {
             unit_result_delay_ms: std::sync::atomic::AtomicU64::new(0),
             capture_answers: Mutex::new(VecDeque::new()),
             capture_requests: Mutex::new(Vec::new()),
+            capture_hook: Mutex::new(None),
         }
     }
 
@@ -553,6 +579,17 @@ impl ScriptedExecutor {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .push_back(Err(error));
+    }
+
+    /// Answer `capture` requests with this, before the queued answers.
+    pub fn set_capture_hook(
+        &self,
+        hook: impl Fn(&WorkspaceAccess, &ExecRequest) -> Option<Result<CapturedOutput, ExecError>>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        *self.capture_hook.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(hook));
     }
 }
 
@@ -609,6 +646,16 @@ impl Executor for ScriptedExecutor {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .push(request.clone());
+        let hook = self
+            .capture_hook
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            if let Some(answer) = hook(access, request) {
+                return answer;
+            }
+        }
         let answer = self
             .capture_answers
             .lock()
@@ -719,6 +766,25 @@ impl Executor for ScriptedExecutor {
         guest_path: &str,
     ) -> Result<bool, ExecError> {
         self.inner.deliver_tool(access, local_tool, guest_path)
+    }
+    fn socket_dir(&self, access: &WorkspaceAccess) -> String {
+        self.inner.socket_dir(access)
+    }
+    fn forward_socket(
+        &self,
+        access: &WorkspaceAccess,
+        remote: &str,
+        local: &Path,
+    ) -> Result<Forward, ExecError> {
+        self.inner.forward_socket(access, remote, local)
+    }
+    fn cancel_socket(
+        &self,
+        access: &WorkspaceAccess,
+        remote: &str,
+        local: &Path,
+    ) -> Result<(), ExecError> {
+        self.inner.cancel_socket(access, remote, local)
     }
     fn start_freeze(
         &self,

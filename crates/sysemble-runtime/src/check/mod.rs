@@ -367,10 +367,18 @@ impl RigExecutor<'_> {
         let mut limitations = Vec::new();
         for run in 1..=repeat {
             if (self.cancelled)() {
+                // The first execution was cancelled before any of its
+                // steps; the executions after one that had begun are
+                // simply not run.
+                let reason = if runs.is_empty() {
+                    Reason::Cancelled
+                } else {
+                    Reason::NotRun
+                };
                 runs.push(RunRecord {
                     run,
                     verdict: Verdict::Inconclusive,
-                    reason: Some(Reason::NotRun),
+                    reason: Some(reason),
                     steps: Vec::new(),
                 });
                 continue;

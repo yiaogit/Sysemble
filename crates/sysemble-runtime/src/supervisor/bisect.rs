@@ -20,7 +20,9 @@ use sysemble_api::{
     BISECT_BUILD_TIMEOUT_DEFAULT_S, BISECT_CANDIDATES_MAX,
 };
 
-use super::verdicts::{not_an_input, verifier_memory_mb, wanted, Definitions, Plan, Tag};
+use super::verdicts::{
+    not_an_input, verifier_memory_mb, wanted, Definitions, DefinitionsEntry, Plan, Tag,
+};
 use super::Supervisor;
 use crate::artifacts::{self, TakeError};
 use crate::bisect::workbench::{source_below, tail_of, tail_with, BisectOf, WorkError, Workbench};
@@ -86,7 +88,7 @@ impl Supervisor {
             check_text,
             definition,
             targets,
-        } = self.read_definitions(&record.repo.host, &params.file)?;
+        } = self.read_definitions(&record.repo.host, &params.file, DefinitionsEntry::BisectRun)?;
         if !definition.matrix.is_empty() {
             return Err(ApiError::invalid(format!(
                 "the check definition `{}` cannot be used for a bisection: it has a matrix, and each step of a bisection is one verdict with one piece of evidence; write the values of the one cell into the definition instead",

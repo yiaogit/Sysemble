@@ -155,7 +155,7 @@ fn components(relative: &str) -> Result<Vec<&str>, TakeError> {
 /// Open `relative` below `shared_root` without following a link at any step
 /// and without waiting on a pipe; only a regular file with one name comes
 /// back.
-fn open_plain(shared_root: &Path, relative: &str) -> Result<File, TakeError> {
+pub(crate) fn open_plain(shared_root: &Path, relative: &str) -> Result<File, TakeError> {
     let parts = components(relative)?;
     let (last, parents) = parts.split_last().ok_or(TakeError::BadPath)?;
     let root = open_root(shared_root).ok_or(TakeError::NotPlain)?;
@@ -444,7 +444,7 @@ fn clone_into(_source: &File, _dir: &Path, _name: &str) -> bool {
 }
 
 /// Bytes an unprivileged process may still write on the volume of `path`.
-fn free_bytes(path: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(path: &Path) -> Option<u64> {
     let c_path = CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     // SAFETY: `c_path` is a valid C string and `stats` is written only by
     // the call, whose result is checked.

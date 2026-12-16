@@ -496,15 +496,15 @@ impl Bench {
                 check_sha256: made.sha.to_string(),
                 check_file: Some(made.file.to_string()),
                 target_sha256: "2".repeat(64),
-                base_image: "sysemble-vm:0.5.0".to_string(),
-                base_image_sha256: "3".repeat(64),
+                base_image: Some("sysemble-vm:0.5.0".to_string()),
+                base_image_sha256: Some("3".repeat(64)),
                 runtime_version: "0.0.1".to_string(),
-                emulator: EmulatorInfo {
+                emulator: Some(EmulatorInfo {
                     version: "9".to_string(),
                     machine: "q35".to_string(),
                     accel: "tcg".to_string(),
                     arch: Arch::X86_64,
-                },
+                }),
             },
             environment: EvidenceEnvironment::Simulated,
             protection: Sealed::Sealed,
@@ -524,6 +524,7 @@ impl Bench {
             matrix: None,
             bisect: None,
             baseline: None,
+            machine: None,
         };
         fs::write(
             dir.join("manifest.json"),

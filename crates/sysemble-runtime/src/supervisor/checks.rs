@@ -15,7 +15,9 @@ use sysemble_api::{
     Reason, Tally, TargetDefinition, Verdict, COPY_MAX_BYTES,
 };
 
+use super::peers::{check_v2_peer_refusal, peer_step_refusal, PeerGate};
 use super::Supervisor;
+use crate::artifacts;
 use crate::check::bench::{Bench, Rig};
 use crate::check::site::{Site, SiteBench};
 use crate::check::{exit_code_of, Executor, RigExecutor, WallClock};
@@ -121,10 +123,6 @@ impl Supervisor {
         }
         let target_text = self.read_definition(&record.repo.host, target_path)?;
         let target = parse_definition(&target_text)?;
-        // Not yet on a peer target (MP contract item 9).
-        if target.is_peer() {
-            return Err(crate::target::peer::verdict_refusal());
-        }
         if let Some(problem) = target.memory_problem(record.memory_mb) {
             return Err(ApiError::invalid(problem));
         }
@@ -136,6 +134,11 @@ impl Supervisor {
                 problems.join("; ")
             )));
         }
+        if target.is_peer() {
+            if let Some(error) = peer_step_refusal(PeerGate::CheckRun, &definition, &target) {
+                return Err(error);
+            }
+        }
         let repeat = params.repeat.unwrap_or_else(|| definition.repeat());
 
         // The files the two definitions refer to, as the workspace sees them.
@@ -146,7 +149,19 @@ impl Supervisor {
             .chain(sources.iter().copied())
             .map(str::to_string)
             .collect();
-        self.probe_check_files(&name, session, files, &sources)?;
+        self.probe_check_files(&name, session, files, &sources, target.is_peer())?;
+        if target.is_peer() {
+            let file =
+                artifacts::open_plain(std::path::Path::new(&record.repo.host), &target.image)
+                    .map_err(|error| {
+                        ApiError::new(
+                            ErrorCode::SysembleNotFound,
+                            format!("`{}` (under /work) cannot be read: {error}", target.image),
+                        )
+                    })?;
+            crate::target::peer::clone::check_image_file(&file, &target.image)
+                .map_err(|refusal| ApiError::invalid(refusal.0))?;
+        }
 
         // A target an agent made, or has put work into, is not replaced.
         let made_by = self.with_target(Some(&name), Some(MAIN), session, KIND, |target, _| {
@@ -160,6 +175,22 @@ impl Supervisor {
                 ),
             )
             .with_next(format!("remove it first: sysemble target down {name}")));
+        }
+
+        // A peer target is in the host's memory budget and counts against
+        // the two peer targets a workspace may have (MP2 contract item 5).
+        // After the agent's BUSY check above, so that a target the agent
+        // made answers that first, and before the one self-test slot is
+        // taken.
+        if target.is_peer() {
+            let roster = self.roster(&name)?;
+            let new = roster
+                .store(MAIN)
+                .load()
+                .ok()
+                .flatten()
+                .is_none_or(|existing| existing.made_by == MadeBy::Check);
+            self.peer_room(&name, MAIN, target.memory_mb(), new, &roster)?;
         }
 
         // One self-test at a time in a workspace. The place is taken here
@@ -204,10 +235,30 @@ impl Supervisor {
         session: &str,
         mut files: Vec<String>,
         sources: &[&str],
+        peer: bool,
     ) -> Result<(), ApiError> {
         files.sort();
         files.dedup();
-        let probed = {
+        let probed = if peer {
+            // A peer target has no workspace tool of its own to ask; the
+            // check asks the workspace directly, with the same tool call an
+            // emulated target's file check makes (MP2 contract item 4).
+            let (_record, access) = self.ready_access(name)?;
+            let mut probed = Vec::with_capacity(files.len());
+            for some in asked_together(&files) {
+                probed.extend(self.with_target(
+                    Some(name),
+                    Some(MAIN),
+                    session,
+                    KIND,
+                    |_target, _| {
+                        let driver = self.workspace_target_driver(name, MAIN, &access)?;
+                        driver.probe(some).map_err(crate::target::service::common)
+                    },
+                )?);
+            }
+            probed
+        } else {
             let mut probed = Vec::with_capacity(files.len());
             for some in asked_together(&files) {
                 probed.extend(self.with_target(
@@ -410,9 +461,6 @@ impl Supervisor {
             let parsed = parse_definition(&text).map_err(|error| {
                 ApiError::new(error.code, format!("targets.{target}: {}", error.message))
             })?;
-            if parsed.is_peer() {
-                return Err(crate::target::peer::verdict_refusal());
-            }
             if let Some(problem) = parsed.memory_problem(record.memory_mb) {
                 return Err(ApiError::invalid(format!("targets.{target}: {problem}")));
             }
@@ -426,6 +474,9 @@ impl Supervisor {
                 params.file,
                 problems.join("; ")
             )));
+        }
+        if targets.values().any(TargetDefinition::is_peer) {
+            return Err(check_v2_peer_refusal(PeerGate::CheckRun));
         }
         let repeat = params.repeat.unwrap_or_else(|| definition.repeat());
         // Without a matrix there is one cell, and it must fit (contract N4);
@@ -453,7 +504,7 @@ impl Supervisor {
             .chain(definition.matrix_images())
             .map(str::to_string)
             .collect();
-        self.probe_check_files(name, session, files, &sources)?;
+        self.probe_check_files(name, session, files, &sources, false)?;
 
         // What is in the workspace already (contract N9): a target or a
         // network of the same name that is not a self-test's is not

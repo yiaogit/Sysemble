@@ -15,6 +15,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::time::Duration;
 
 use crate::nodes::repo::{open_dir_at, open_root};
 
@@ -117,7 +118,22 @@ pub fn open_image(root: &Path, relative: &str) -> Result<OpenedImage, Refusal> {
             "has more than one name (a hard link); copy the image to a file of its own",
         ));
     }
-    let bytes = metadata.len();
+    let bytes = check_image_file(&file, relative)?;
+    if bytes != metadata.len() {
+        return Err(refuse(relative, "changed while it was being checked"));
+    }
+    Ok(OpenedImage { file, bytes })
+}
+
+/// Check the contents of an already opened image: not empty, a whole
+/// number of 512-byte sectors, at most [`IMAGE_MAX_BYTES`], and not one of
+/// the known non-raw formats. Returns its length. Whether the path is
+/// plain, a link or a hard link is the caller's to have checked.
+pub fn check_image_file(file: &File, relative: &str) -> Result<u64, Refusal> {
+    let bytes = file
+        .metadata()
+        .map_err(|error| Refusal(format!("image: cannot be read: {error}")))?
+        .len();
     if bytes == 0 {
         return Err(refuse(relative, "is empty"));
     }
@@ -136,7 +152,7 @@ pub fn open_image(root: &Path, relative: &str) -> Result<OpenedImage, Refusal> {
         ));
     }
     let mut head = [0u8; 72];
-    let read = read_at_most(&file, &mut head)?;
+    let read = read_at_most(file, &mut head)?;
     let head = &head[..read];
     let format = NOT_RAW
         .iter()
@@ -152,7 +168,7 @@ pub fn open_image(root: &Path, relative: &str) -> Result<OpenedImage, Refusal> {
             ),
         ));
     }
-    Ok(OpenedImage { file, bytes })
+    Ok(bytes)
 }
 
 /// A name to suggest for the converted image.
@@ -215,6 +231,163 @@ pub fn place(image: &OpenedImage, dir: &Path, force_copy: bool) -> io::Result<Pl
         let _ = std::fs::remove_file(&target);
     }
     copied
+}
+
+/// Why a verdict's disk could not be put in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerdictPlaceError {
+    NoSpace { needed: u64, free: u64 },
+    Stopped,
+    Failed(String),
+}
+
+/// Put the image in place for a sealed verdict: a clone when the file
+/// system can, a sparse copy otherwise. A copy needs the image's
+/// occupied-space size plus the artifact store's margin free, and asks
+/// `keep_going` at most once every 64 MiB.
+pub fn place_verdict(
+    file: &File,
+    bytes: u64,
+    on_disk: u64,
+    dir: &Path,
+    keep_going: &dyn Fn() -> bool,
+    force_copy: bool,
+    pause: Option<Duration>,
+) -> Result<Placed, VerdictPlaceError> {
+    if !keep_going() {
+        return Err(VerdictPlaceError::Stopped);
+    }
+    let cloned = if force_copy {
+        false
+    } else {
+        clone_from(file, dir).map_err(|error| VerdictPlaceError::Failed(error.to_string()))?
+    };
+    if cloned {
+        let target = dir.join(DISK_NAME);
+        let cloned = std::fs::symlink_metadata(&target)
+            .map(|metadata| metadata.len())
+            .map_err(|error| VerdictPlaceError::Failed(error.to_string()))?;
+        if cloned != bytes {
+            let _ = std::fs::remove_file(&target);
+            return Err(VerdictPlaceError::Failed(format!(
+                "the image changed while it was taken ({bytes} bytes when checked, {cloned} when cloned)"
+            )));
+        }
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| VerdictPlaceError::Failed(error.to_string()))?;
+        return Ok(Placed::Cloned);
+    }
+    let needed = on_disk.saturating_add(crate::artifacts::SPACE_MARGIN);
+    if let Some(free) = crate::artifacts::free_bytes(dir) {
+        if free < needed {
+            return Err(VerdictPlaceError::NoSpace { needed, free });
+        }
+    }
+    let target = dir.join(DISK_NAME);
+    match sparse_copy(file, &target, bytes, keep_going, pause) {
+        Ok(Some(copied)) if copied == bytes => Ok(Placed::Copied(copied)),
+        Ok(Some(copied)) => {
+            let _ = std::fs::remove_file(&target);
+            Err(VerdictPlaceError::Failed(format!(
+                "the image changed while it was taken ({bytes} bytes when checked, {copied} when copied)"
+            )))
+        }
+        Ok(None) => {
+            let _ = std::fs::remove_file(&target);
+            Err(VerdictPlaceError::Stopped)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&target);
+            Err(VerdictPlaceError::Failed(error.to_string()))
+        }
+    }
+}
+
+/// Copy `file` into `target` keeping holes, at most `length` bytes. Asks
+/// `keep_going` before work starts and after every 64 MiB; `None` when it
+/// said no.
+fn sparse_copy(
+    file: &File,
+    target: &Path,
+    length: u64,
+    keep_going: &dyn Fn() -> bool,
+    pause: Option<Duration>,
+) -> io::Result<Option<u64>> {
+    const CHUNK: u64 = 1024 * 1024;
+    const CHECK: u64 = 64 * 1024 * 1024;
+    let out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(target)?;
+    let mut done = 0u64;
+    let mut checked = 0u64;
+    let mut buffer = vec![0u8; CHUNK as usize];
+    if let Some(pause) = pause {
+        std::thread::sleep(pause);
+        if !keep_going() {
+            return Ok(None);
+        }
+    }
+    while done < length {
+        if done - checked >= CHECK {
+            if let Some(pause) = pause {
+                std::thread::sleep(pause);
+            }
+            if !keep_going() {
+                return Ok(None);
+            }
+            checked = done;
+        }
+        let (start, stop) = match next_data(file, done, length) {
+            Some(Some((start, stop))) => (start, stop),
+            Some(None) => break,
+            None => (done, length),
+        };
+        if start > done {
+            done = start;
+            continue;
+        }
+        let mut at = done;
+        while at < stop {
+            let want = (stop - at).min(CHUNK) as usize;
+            let read = file.read_at(&mut buffer[..want], at)?;
+            if read == 0 {
+                out.set_len(at)?;
+                out.sync_all()?;
+                return Ok(Some(at));
+            }
+            out.write_at(&buffer[..read], at)?;
+            at += read as u64;
+            if at - checked >= CHECK {
+                if !keep_going() {
+                    return Ok(None);
+                }
+                checked = at;
+            }
+        }
+        done = stop;
+    }
+    out.set_len(length)?;
+    out.sync_all()?;
+    Ok(Some(length))
+}
+
+/// The next stretch with data at or after `from`: `None` when the file
+/// system cannot say, so the caller reads everything.
+fn next_data(file: &File, from: u64, end: u64) -> Option<Option<(u64, u64)>> {
+    let data = unsafe { libc::lseek(file.as_raw_fd(), from as libc::off_t, libc::SEEK_DATA) };
+    if data < 0 {
+        return (io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO)).then_some(None);
+    }
+    let hole = unsafe { libc::lseek(file.as_raw_fd(), data, libc::SEEK_HOLE) };
+    if hole < 0 {
+        return None;
+    }
+    let start = (data as u64).min(end);
+    let stop = (hole as u64).min(end);
+    Some((start < stop).then_some((start, stop)))
 }
 
 /// A clone of `file` named [`DISK_NAME`] in `dir`. `false` when the file
