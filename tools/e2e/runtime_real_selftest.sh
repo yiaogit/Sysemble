@@ -308,12 +308,12 @@ segp="$ROOT/tools/e2e/lib/mp_segment.sh"
 bash -n "$segp" 2>/dev/null && python3 -m py_compile "$ROOT/tools/e2e/fixtures/mp/mp-events.py" 2>/dev/null \
   && pass "MP segment and its reader parse" || fail "MP segment or its reader does not parse"
 missing=""
-for n in $(seq 501 513); do
+for n in $(seq 501 524); do
   grep -q "^r$n() {" "$segp" || missing="$missing r$n()"
   [ "$(grep -c "mp_check R$n \"[^\"]*\" r$n\$" "$segp")" = "1" ] || missing="$missing R$n-not-listed-once"
 done
 grep -q '^r500() {' "$segp" || missing="$missing r500()"
-[ -z "$missing" ] && pass "MP segment: R500 to R513 each have their function and are run once" || fail "MP segment:$missing"
+[ -z "$missing" ] && pass "MP segment: R500 to R524 each have their function and are run once" || fail "MP segment:$missing"
 python3 - "$TMP/mp-ok.txt" "$TMP/mp-bad.txt" <<'PY'
 import sys
 w, h = 1280, 800

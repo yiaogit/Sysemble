@@ -3,8 +3,9 @@
 # M2 segment (R100-R124, tools/e2e/lib/m2_segment.sh) and the M3 segment
 # (R200-R224, tools/e2e/lib/m3_segment.sh) and the M4 segment
 # (R300-R322, tools/e2e/lib/m4_segment.sh) and the MH segment
-# (R400-R406, tools/e2e/lib/mh_segment.sh) and the MP segment
-# (R500-R515, tools/e2e/lib/mp_segment.sh).
+# (R400-R406, tools/e2e/lib/mh_segment.sh) and the MP segment: peer targets,
+# first and second package (R500-R524, tools/e2e/lib/mp_segment.sh;
+# docs/plan/MP-contract.md, docs/plan/MP2-contract.md).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
