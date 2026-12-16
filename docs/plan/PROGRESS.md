@@ -1967,3 +1967,18 @@ Push 37（`5809a0f`）推上去了，推送前的钩子 0 项失败。CI 里新�
 - **检查**：`cargo fmt --all -- --check`；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo test --workspace` 1652 通过、0 失败、5 忽略；桌面宿主 `cargo test` 208 通过、0 失败、2 忽略；`runtime_real_selftest.sh` 59 通过、0 失败；源码构建的 CLI 在临时 `SYSEMBLE_HOME` 对 35 条新命令（含各 `--wait`、`--baseline`、`--keep`、`--dry-run`、`job`/`evidence`/`gc` 与 `target copy` 等参数形态）全部先通过参数解析、到连接一步得到 `SYSEMBLE_APP_NOT_RUNNING`；三份 README 的本地链接无缺失；新增行查禁用名字为空。按任务要求没有跑真机套件，也没有起虚拟机；未提交。
 - **后来单独跑 MP 段**：`runtime_real.sh --only MP` 27 项全部通过（0 失败，0 跳过）。R522 量到固定开销 0.5 秒（去掉取输入与克隆后的首段 0.4 秒 + 末段 0.1 秒）；取输入 114.5 秒，是调试构建下对 3 GiB 镜像算 SHA-256 慢，正式构建会快得多；保存点 0.6 秒，克隆 0.0 秒（观测值）。未提交。
 - **独立验收补测**：第 5 节第 5 条最后一项用真子进程跑——`a_runtime_killed_during_a_peer_verdict_is_recovered_at_the_next_start` 与它的 `..._child` 把运行时用 SIGKILL 杀掉，再于同一 home 起运行时，核 runner 目录与 `interrupted`（假辅助进程是子进程里的内存对象，随 SIGKILL 一起消失，测试不再拿新建 `FakePeerHost` 的 `launched` 作证明；真的辅助进程不在由真机 R523 的 `pgrep` 证明）；真机加 R523（`kill -9` testhost 后恢复并 `env up` 回可继续的工位）。第 5 节第 6 条真机加 R524（`verdict machine ready` 后 `job cancel`：`cancelled`、`inconclusive`/`cancelled`、证据与 `evidence verify`、runner 与辅助进程都不在）。另：`helper.sha256` 起机前算好并传入清单；repeat 钩子核上一份克隆 `nlink == 0`；补就绪后首步 `boot` 失败有证据（`tool_error`/`target_exited`）；拒绝表前后比预算占用者；`helper.version` 默认分支抽成有单测的纯函数；`stop_peers` 的 `peer_driver` 直调写明例外；设计 0025 §4.2 的旧话按拒绝表改写。检查：`cargo fmt` 与 clippy 通过；`cargo test --workspace` 1657 通过、0 失败、5 忽略；桌面 208 通过、0 失败、2 忽略；Node 52 通过；`runtime_real_selftest.sh` 59 通过；`--only R500,R523`、`--only R500,R524` 均通过；整段 `--only MP` 29 通过、0 失败、0 跳过（R522 固定开销 0.3 秒）。未提交。
+
+### 2026-12-15 23:13 UTC —— Push 56 完成：语言与 FT1、App 的两处、文档
+
+- **推送 56**：`9d9575f..35c0c40`，三个提交（语言与 FT1、App 的两处、文档）。钩子 0 失败、9 跳过（全是 `--long` 才跑的 R108、R118、R220–R224、R226、R322），约 65 分钟。CI 12 个任务全部通过。
+
+### 2026-12-16 06:35 UTC —— Push 57 完成：P2a 平级被测机判定、真机段与文档
+
+- **推送 57**：`35c0c40..3d9e274`，三个提交（P2a 代码与协议 9、真机段 R516–R524 与 S35 脚本、文档）。钩子 180 通过、0 失败、9 跳过（同上），83 分钟。CI 12 个任务全部通过。
+
+### 2026-12-16 09:15 UTC —— 任务 Q：SHA-256 依赖链开优化、网卡循环卡死修复与 README 补数
+
+- **调试构建优化**：`Cargo.toml` 给 `sha2`、`digest`、`block-buffer`、`cpufeatures`、`generic-array` 加 `[profile.dev.package.<名字>]` 的 `opt-level = 3`（照 `Cargo.lock` 是 SHA-256 的实际依赖链）；自己的 crate 不变。R522 的取输入从 114.5 秒降到 6.0 秒，固定开销三次 0.5 / 0.3 / 0.2 秒；`cargo test --workspace` 总用时基本不变（改前 268 秒；改后首次含重编译 322 秒、复跑 260 秒，通过 1657 → 1658 条）。
+- **网卡循环卡死**：根因是 `run` 只在发送得到 `Sent::Gone` 时置 `gone`；对端走后 macOS 的 `poll` 报 `POLLIN`，唯一一次 `read` 的 `ECONNRESET` 被 `n <= 0` 吞掉，之后 `poll` 再无事件，循环永远等。改为用共享的 `peer_gone` 认读错误，并认 `POLLHUP` / `POLLERR` / `POLLNVAL`；新增 `the_loop_ends_when_the_other_end_goes_after_the_first_question`。验收指出第一版把 `read` 返回 0 当成对端已走是误判——`SOCK_DGRAM` 的零长度数据报合法；删掉该判定，只留 errno 与 poll 标志两条判断，新增 `an_empty_datagram_is_not_the_other_end_gone`（空数据报后正常 ARP 仍被回答，再丢对端才结束）。两条 `the_loop_ends…` 与这条新测试在 4 路负载下连跑 200 次全部通过；新测试的失败分支在 `panic!` 前清理临时套接字目录。
+- **README 补数**：三份的平级被测机判定段把固定开销改为约 0.2–0.5 秒（R522 三次 0.5、0.3、0.2），3 GiB 判定镜像取进产物库 6.0 秒、随镜像大小而定，链接指向 MP2 契约第 4 节。`docs/plan/MP2-contract.md` 第 4 节第 2 项的数是验收方补的，没动。
+- **检查**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通过；`cargo test --workspace` 1659 通过、0 失败、5 忽略；三份 README 本地链接无缺失；新增行查禁用名字为空。未提交。
