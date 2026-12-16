@@ -15,3 +15,20 @@ version = "0.0.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/yiaogit/Sysemble"
+
+# A sealed verdict hashes its input image (3 GiB) in a debug build. Optimize
+# the SHA-256 chain, and only it: the workspace's own crates stay at 0.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.block-buffer]
+opt-level = 3
+
+[profile.dev.package.cpufeatures]
+opt-level = 3
+
+[profile.dev.package.generic-array]
+opt-level = 3
