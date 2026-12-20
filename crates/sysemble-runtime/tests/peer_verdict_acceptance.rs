@@ -7,7 +7,7 @@ mod val_support;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -442,11 +442,31 @@ fn env_diff_running_makes_a_peer_verdict_busy() {
     assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
 }
 
-const CUT_HOLD_CHECK: &str = "apiVersion: sysemble.dev/check/v1\ntarget: peer.yaml\nsteps:\n  - boot: {}\n  - fault: {power_cut: {when_serial: \"host login:\"}}\n  - wait: {serial: \"never-printed\", timeout: 30}\n  - boot: {}\n";
+const CUT_HOLD_CHECK: &str = "apiVersion: sysemble.dev/check/v1\ntarget: peer.yaml\nrepeat: 2\nsteps:\n  - boot: {}\n  - fault: {power_cut: {when_serial: \"host login:\"}}\n";
 
 #[test]
 fn a_verdict_peer_keeps_gc_off_while_powered_off_for_seventy_seconds() {
-    let (bench, client) = Bench::new("peer-verify-cut-gc");
+    // After the cut the next step would see a stopped target (`target_exited`
+    // ends the run at once, it does not wait out a timeout). The second
+    // execution of a repeated definition puts its disk in place before its
+    // boot; the disk-placed hook holds it there, after the cut and before
+    // the next boot.
+    let reached = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(AtomicBool::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let told = Arc::clone(&reached);
+    let go = Arc::clone(&release);
+    let count = Arc::clone(&calls);
+    let (bench, client) = Bench::with("peer-verify-cut-gc", move |config| {
+        config.peer_verdict_disk_placed = Some(Arc::new(move |_| {
+            if count.fetch_add(1, Ordering::SeqCst) == 1 {
+                told.store(true, Ordering::SeqCst);
+                while !go.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }));
+    });
     fs::write(bench.fixture.repo.join("check.yaml"), CUT_HOLD_CHECK).unwrap();
     let job = start_verify(&client);
     let runner = wait_for_peer_started(bench.fixture.home.path());
@@ -472,6 +492,12 @@ fn a_verdict_peer_keeps_gc_off_while_powered_off_for_seventy_seconds() {
         }),
         "the power cut did not happen"
     );
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            reached.load(Ordering::SeqCst)
+        }),
+        "the next execution did not get to its boot"
+    );
     // After the cut, before the next boot.
     let state: Value =
         serde_json::from_slice(&fs::read(runner.join("state.json")).unwrap()).unwrap();
@@ -495,11 +521,70 @@ fn a_verdict_peer_keeps_gc_off_while_powered_off_for_seventy_seconds() {
         "gc removed the powered-off verdict machine"
     );
 
+    release.store(true, Ordering::SeqCst);
     cancel_and_wait(&client, &job);
     assert!(wait_until(Duration::from_secs(20), || runner_dirs(
         bench.fixture.home.path()
     )
     .is_empty()));
+}
+
+#[test]
+fn a_verdict_runner_directory_is_live_from_the_moment_it_is_installed() {
+    let checked = Arc::new(AtomicUsize::new(0));
+    let problem = Arc::new(std::sync::Mutex::new(None::<String>));
+    let checked_hook = Arc::clone(&checked);
+    let problem_hook = Arc::clone(&problem);
+    let (bench, client) = Bench::with("peer-verify-runner-installed", move |config| {
+        let home = config.home.clone();
+        config.peer_verdict_runner_dir_installed = Some(Arc::new(move |dir| {
+            checked_hook.fetch_add(1, Ordering::SeqCst);
+            let state = fs::read(dir.join("state.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            if !state.as_ref().is_some_and(|state| {
+                state["state"] == "running" && state["pid"] == std::process::id() as i32
+            }) {
+                *problem_hook.lock().unwrap() = Some(format!(
+                    "state.json when the runner directory is first seen: {state:?}"
+                ));
+                return;
+            }
+            let id = dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let options = GcOptions {
+                now: SystemTime::now() + Duration::from_secs(70),
+                creation_grace: Duration::ZERO,
+                dry_run: true,
+                ssh_socket_root: Some(PathBuf::from("/tmp/sysemble-p2a2-never-touch")),
+                ..GcOptions::default()
+            };
+            match gc::run_with(&home, None, options) {
+                Ok(result) if gc_names(&result, "runner").contains(&id) => {
+                    *problem_hook.lock().unwrap() =
+                        Some(format!("gc would remove the live runner: {result:?}"));
+                }
+                Err(error) => {
+                    *problem_hook.lock().unwrap() = Some(format!("gc failed: {error}"));
+                }
+                Ok(_) => {}
+            }
+        }));
+    });
+    let job = start_verify(&client);
+    wait_for_peer_started(bench.fixture.home.path());
+    assert!(
+        checked.load(Ordering::SeqCst) >= 1,
+        "the runner directory was never installed"
+    );
+    assert_eq!(*problem.lock().unwrap(), None);
+    cancel_and_wait(&client, &job);
+    assert!(wait_until(Duration::from_secs(20), || {
+        runner_dirs(bench.fixture.home.path()).is_empty()
+    }));
 }
 
 #[test]

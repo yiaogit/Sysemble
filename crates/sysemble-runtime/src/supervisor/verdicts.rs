@@ -1457,18 +1457,15 @@ impl Supervisor {
             store: store.clone(),
             driver: None,
         };
-        make_private_dir(&runner_dir)?;
-        make_private_dir(&peer_dir)?;
         let state = super::HelperStateRecord {
             state: "running".to_string(),
             pid: std::process::id() as i32,
             ..Default::default()
         };
-        super::write_json_atomic(&runner_dir.join("state.json"), &state).map_err(|error| {
-            ApiError::internal(format!(
-                "the verdict machine's state cannot be written: {error}"
-            ))
-        })?;
+        install_runner_dir(&runner_dir, &state)?;
+        if let Some(hook) = &self.config.peer_verdict_runner_dir_installed {
+            hook(&runner_dir);
+        }
 
         let keep_going = || !job.cancelled();
         place_verdict_disk(
@@ -1923,6 +1920,60 @@ fn make_private_dir(dir: &std::path::Path) -> Result<(), ApiError> {
         ApiError::internal(format!("cannot set 0700 on {}: {error}", dir.display()))
     })?;
     Ok(())
+}
+
+/// Prefix of a runner directory being built in the home before its rename
+/// into `runners/`.
+pub(super) const RUNNER_STAGING_PREFIX: &str = ".runner-staging-";
+
+/// Put the verdict's runner directory in place with its state already in it.
+///
+/// The directory is built in the home, where `gc` and `doctor` look for no
+/// runner directories, with `peer/` and `state.json` in it, and only then
+/// renamed to `runners/<id>`. From the first moment that directory is
+/// visible its state names this runtime's pid as its owner (MP2 contract
+/// item 8); no directory that `gc` or `doctor` could take for an abandoned
+/// runner is ever seen.
+fn install_runner_dir(
+    runner_dir: &std::path::Path,
+    state: &super::HelperStateRecord,
+) -> Result<(), ApiError> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let home = runner_dir
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| {
+            ApiError::internal(format!(
+                "the verdict machine's directory {} has no home",
+                runner_dir.display()
+            ))
+        })?;
+    let staging = home.join(format!(
+        "{RUNNER_STAGING_PREFIX}{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    let built = (|| -> Result<(), ApiError> {
+        if staging.exists() {
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+        make_private_dir(&staging)?;
+        make_private_dir(&staging.join("peer"))?;
+        super::write_json_atomic(&staging.join("state.json"), state).map_err(|error| {
+            ApiError::internal(format!(
+                "the verdict machine's state cannot be written: {error}"
+            ))
+        })?;
+        std::fs::rename(&staging, runner_dir).map_err(|error| {
+            ApiError::internal(format!(
+                "the verdict machine's directory cannot be put in place: {error}"
+            ))
+        })
+    })();
+    if built.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    built
 }
 
 fn place_verdict_disk(

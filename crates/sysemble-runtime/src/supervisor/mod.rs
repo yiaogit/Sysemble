@@ -150,6 +150,9 @@ pub struct SupervisorConfig {
     pub peer_verdict_disk_placed: Option<PeerDiskHook>,
     /// Test hook: after `verdict machine ready`, before the executor starts.
     pub peer_verdict_after_ready: Option<PeerVerdictHook>,
+    /// Test hook: called with the runner directory once its state file is in
+    /// it.
+    pub peer_verdict_runner_dir_installed: Option<PeerDiskHook>,
 }
 
 /// A test hook that runs between the stages of a peer verdict.
@@ -205,6 +208,7 @@ impl SupervisorConfig {
             peer_verdict_copy_pause: None,
             peer_verdict_disk_placed: None,
             peer_verdict_after_ready: None,
+            peer_verdict_runner_dir_installed: None,
         }
     }
 
@@ -3471,7 +3475,15 @@ impl Supervisor {
                 pause_ms = pause_started.elapsed().as_millis() as u64;
                 self.trace("pause");
                 if let Some((hold, marker)) = &self.config.checkpoint_hold {
-                    let _ = fs::write(marker, name.as_bytes());
+                    // Write the marker whole under a temporary name first so
+                    // that it exists with its full contents the moment it is
+                    // seen. A failure is ignored, as before: this is only a
+                    // test hook, not part of the checkpoint.
+                    let mut temporary = marker.as_os_str().to_os_string();
+                    temporary.push(".tmp");
+                    let temporary = std::path::PathBuf::from(temporary);
+                    let _ = fs::write(&temporary, name.as_bytes())
+                        .and_then(|()| fs::rename(&temporary, marker));
                     std::thread::sleep(*hold);
                 }
             }
@@ -3907,6 +3919,20 @@ impl Supervisor {
         if let Ok(entries) = fs::read_dir(self.config.home.join("runners")) {
             for entry in entries.flatten() {
                 let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        // Runner directories being built for a peer verdict before their
+        // rename into `runners/`: what is left here is from an interrupted
+        // setup.
+        if let Ok(entries) = fs::read_dir(&self.config.home) {
+            for entry in entries.flatten() {
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(verdicts::RUNNER_STAGING_PREFIX)
+                {
+                    let _ = fs::remove_dir_all(entry.path());
+                }
             }
         }
         let names: Vec<String> = self.records().keys().cloned().collect();
