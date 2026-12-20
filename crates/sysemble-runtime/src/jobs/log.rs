@@ -5,6 +5,18 @@ use std::collections::VecDeque;
 pub const HEAD_BYTES: usize = 256 * 1024;
 pub const TAIL_BYTES: usize = 1024 * 1024;
 
+/// The text `tail_lines` of a log's bytes show, the same way the in-memory
+/// capture renders it.
+pub fn view_bytes(bytes: &[u8], tail_lines: Option<u32>) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let Some(lines) = tail_lines else {
+        return text.into_owned();
+    };
+    let all: Vec<&str> = text.lines().collect();
+    let start = all.len().saturating_sub(lines as usize);
+    all[start..].join("\n")
+}
+
 #[derive(Debug, Default)]
 pub struct CappedLog {
     head: Vec<u8>,
@@ -42,13 +54,7 @@ impl CappedLog {
     pub fn view(&self, tail_lines: Option<u32>) -> (String, u64) {
         let bytes = self.bytes();
         let dropped = self.dropped();
-        let Some(lines) = tail_lines else {
-            return (String::from_utf8_lossy(&bytes).into_owned(), dropped);
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let all: Vec<&str> = text.lines().collect();
-        let start = all.len().saturating_sub(lines as usize);
-        (all[start..].join("\n"), dropped)
+        (view_bytes(&bytes, tail_lines), dropped)
     }
 }
 

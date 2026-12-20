@@ -4,6 +4,7 @@ mod log;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -18,12 +19,74 @@ use sysemble_api::{
 
 use crate::exec::{Executor, UnitResult, UnitSpec, WorkspaceAccess};
 use crate::oplog::now_timestamp;
-use crate::supervisor::write_json_atomic;
 use crate::supervisor::{access_for, Supervisor};
+use crate::supervisor::{write_bytes_atomic, write_json_atomic};
 
 use log::CapturedLogs;
 
 pub use log::CappedLog;
+
+/// How many bytes the cap had dropped when the logs were written; a runtime
+/// started on the same directory answers `job.logs` with the same count.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PersistedLogCounts {
+    #[serde(default)]
+    stdout_dropped_bytes: u64,
+    #[serde(default)]
+    stderr_dropped_bytes: u64,
+}
+
+/// The largest persisted log file `logs_from_disk` reads whole. Masking
+/// replaces a credential value with the longer `[credential:<name>]` text,
+/// so a normal file written after masking can be much larger than the
+/// in-memory head plus tail and has no fixed upper bound. This is only a
+/// guard against a file somebody put in the directory: it is 64 capture
+/// windows (about 80 MiB); larger files are read by their head and tail.
+const LOG_FILE_READ_GUARD_BYTES: u64 = 64 * (log::HEAD_BYTES as u64 + log::TAIL_BYTES as u64);
+
+fn log_write_failure_message(job: &str, dir: &Path, error: &std::io::Error) -> String {
+    format!(
+        "job `{job}`: its logs could not be written in {}: {error}",
+        dir.display()
+    )
+}
+
+/// Read at most the head and tail the in-memory capture would keep. A file
+/// no larger than the guard is read whole; above it the skipped middle is
+/// not read and counts as dropped on top of the recorded count.
+fn read_persisted_log(
+    path: &Path,
+    tail_lines: Option<u32>,
+    counted_dropped: u64,
+    guard_bytes: u64,
+) -> (String, u64) {
+    fn read(
+        path: &Path,
+        counted_dropped: u64,
+        guard_bytes: u64,
+    ) -> std::io::Result<(Vec<u8>, u64)> {
+        let mut file = fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        let window = (log::HEAD_BYTES + log::TAIL_BYTES) as u64;
+        if length <= guard_bytes.max(window) {
+            let mut bytes = Vec::with_capacity(length as usize);
+            file.read_to_end(&mut bytes)?;
+            Ok((bytes, counted_dropped))
+        } else {
+            let mut bytes = vec![0u8; log::HEAD_BYTES];
+            file.read_exact(&mut bytes)?;
+            file.seek(SeekFrom::End(-(log::TAIL_BYTES as i64)))?;
+            let start = bytes.len();
+            bytes.resize(start + log::TAIL_BYTES, 0);
+            file.read_exact(&mut bytes[start..])?;
+            Ok((bytes, counted_dropped.saturating_add(length - window)))
+        }
+    }
+    match read(path, counted_dropped, guard_bytes) {
+        Ok((bytes, dropped)) => (log::view_bytes(&bytes, tail_lines), dropped),
+        Err(_) => (String::new(), 0),
+    }
+}
 
 fn finish_with_unit_result(manager: &JobManager, origin: Origin, job: &str, result: UnitResult) {
     let success = result.exit_code == 0;
@@ -69,6 +132,9 @@ pub struct JobRecord {
     /// A request held for the user's approval (design 0017 §3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<crate::approval::Held>,
+    /// A failure to write this job's logs: the state and result still stand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_error: Option<String>,
 }
 
 impl JobRecord {
@@ -98,6 +164,7 @@ impl JobRecord {
             guest: false,
             session: session.to_string(),
             approval,
+            log_error: None,
         }
     }
 
@@ -146,6 +213,11 @@ const OUTLIVES_ITS_WORKSPACE: &[&str] = &["verify.run"];
 
 /// Starts the thread a host job runs on, under the given name.
 type StartThread = fn(String, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>;
+
+/// Test hook: called at a point around a terminal change with the job id,
+/// the point's name, and the record's state there.
+#[cfg(test)]
+type TerminalHook = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
 fn start_thread(name: String, body: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
     std::thread::Builder::new()
@@ -201,6 +273,8 @@ pub struct JobManager {
     /// The file exit of the masking of credential values (M4 contract Q7
     /// item 4): job records and job logs pass it on their way to disk.
     masker: std::sync::OnceLock<Arc<crate::credential::mask::Masker>>,
+    #[cfg(test)]
+    terminal_hook: Mutex<Option<TerminalHook>>,
 }
 
 impl JobManager {
@@ -235,6 +309,8 @@ impl JobManager {
             awake_jobs: Mutex::new(BTreeSet::new()),
             watch_stopped: std::sync::atomic::AtomicBool::new(false),
             masker: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            terminal_hook: Mutex::new(None),
         }))
     }
 
@@ -247,6 +323,18 @@ impl JobManager {
         match self.masker.get() {
             Some(masker) => masker.mask_bytes(bytes),
             None => std::borrow::Cow::Borrowed(bytes),
+        }
+    }
+
+    #[cfg(test)]
+    fn terminal_point(&self, job: &str, point: &str, state: &str) {
+        let hook = self
+            .terminal_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(job, point, state);
         }
     }
 
@@ -299,6 +387,12 @@ impl JobManager {
         self.finish_from(Origin::Request, job, change)
     }
 
+    /// (a) When a job is shown as terminal, the logs it had written up to
+    /// that moment are already on disk.
+    /// (b) A cancelled or interrupted host job may keep printing while its
+    /// thread winds down; those bytes are written when the thread ends, so
+    /// after the thread ends the file and the in-memory log agree.
+    ///
     /// `finish`, on behalf of either a request or the watcher. A watcher
     /// write is dropped once `stop_watching` has been called; the check and
     /// the write to disk happen under the records lock, which is what lets
@@ -312,23 +406,33 @@ impl JobManager {
             return false;
         };
         if record.terminal() {
+            // The thread's final finish lands here after `cancel` or
+            // `interrupt_env` already closed a host job: write the tail it
+            // printed since then, without touching the terminal record.
+            if !record.guest && self.persist_logs_or_note(record) {
+                let record = record.clone();
+                self.write(&record);
+            }
             return false;
         }
+        if !record.guest {
+            self.persist_logs_or_note(record);
+        }
+        #[cfg(test)]
+        self.terminal_point(job, "logs-persisted", &record.state);
         change(record);
         let record = record.clone();
-        if origin == Origin::Watcher {
-            // On disk before the lock is released: this is what makes
-            // `stop_watching` a barrier. Requests do not pay for it.
-            self.write(&record);
-            drop(records);
-        } else {
-            drop(records);
-            self.write(&record);
-        }
+        // On disk before the lock is released: once anyone can see the
+        // terminal state, its record and its logs are both there. This is
+        // also what makes `stop_watching` a barrier.
+        self.write(&record);
+        drop(records);
         self.changed.notify_all();
         if record.guest {
             self.release_awake(job);
         }
+        #[cfg(test)]
+        self.terminal_point(job, "terminal-written", &record.state);
         true
     }
 
@@ -351,10 +455,12 @@ impl JobManager {
                 let _ = write_json_atomic(&dir.join("job.json"), record);
             }
         }
-        let _ = write_json_atomic(
-            &dir.join("log"),
-            &serde_json::json!({"note": "see stdout.log / stderr.log"}),
-        );
+        if !record.terminal() {
+            let _ = write_json_atomic(
+                &dir.join("log"),
+                &serde_json::json!({"note": "see stdout.log / stderr.log"}),
+            );
+        }
     }
 
     fn update(&self, job: &str, change: impl FnOnce(&mut JobRecord)) {
@@ -718,7 +824,6 @@ impl JobManager {
                     }),
                 };
                 manager.release_awake(&thread_job);
-                manager.persist_logs(&thread_job);
                 manager
                     .cancels
                     .lock()
@@ -777,6 +882,7 @@ impl JobManager {
             guest: true,
             session: String::new(),
             approval: None,
+            log_error: None,
         };
         self.records().insert(job.clone(), record.clone());
         self.write(&record);
@@ -980,22 +1086,81 @@ impl JobManager {
             });
         }
         let logs = self.logs.lock().unwrap_or_else(|p| p.into_inner());
-        let entry = logs.get(job);
-        let (stdout, stdout_dropped) = entry
-            .map(|logs| logs.stdout_view(tail))
-            .unwrap_or_else(|| (String::new(), 0));
-        let (stderr, stderr_dropped) = entry
-            .map(|logs| logs.stderr_view(tail))
-            .unwrap_or_else(|| (String::new(), 0));
+        if let Some(entry) = logs.get(job) {
+            let (stdout, stdout_dropped) = entry.stdout_view(tail);
+            let (stderr, stderr_dropped) = entry.stderr_view(tail);
+            return Ok(JobLogsResult {
+                job: record.job,
+                stdout,
+                stderr,
+                stdout_b64: None,
+                stderr_b64: None,
+                stdout_dropped_bytes: stdout_dropped,
+                stderr_dropped_bytes: stderr_dropped,
+            });
+        }
+        drop(logs);
+        if record.terminal() {
+            return Ok(self.logs_from_disk(&record.job, tail));
+        }
         Ok(JobLogsResult {
             job: record.job,
+            stdout: String::new(),
+            stderr: String::new(),
+            stdout_b64: None,
+            stderr_b64: None,
+            stdout_dropped_bytes: 0,
+            stderr_dropped_bytes: 0,
+        })
+    }
+
+    /// Logs of a terminal host job with no in-memory capture (a runtime
+    /// started on this home after the job's own runtime went away): read
+    /// what `persist_logs` wrote, with the same tail and dropped semantics.
+    ///
+    /// The text on disk was already masked when it was written. The
+    /// response exit masks it once more, which changes nothing in text that
+    /// was already masked unless a token's value is itself part of a
+    /// placeholder; such a value does the same to any text the runtime
+    /// hands out. `tail` takes lines, and a token is one word on one line,
+    /// so taking lines before masking and masking before taking lines yield
+    /// the same text.
+    fn logs_from_disk(&self, job: &str, tail: Option<u32>) -> JobLogsResult {
+        self.logs_from_disk_with_guard(job, tail, LOG_FILE_READ_GUARD_BYTES)
+    }
+
+    fn logs_from_disk_with_guard(
+        &self,
+        job: &str,
+        tail: Option<u32>,
+        guard_bytes: u64,
+    ) -> JobLogsResult {
+        let dir = self.dir.join(job);
+        let counts: PersistedLogCounts = fs::read(dir.join("log-counts.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let (stdout, stdout_dropped) = read_persisted_log(
+            &dir.join("stdout.log"),
+            tail,
+            counts.stdout_dropped_bytes,
+            guard_bytes,
+        );
+        let (stderr, stderr_dropped) = read_persisted_log(
+            &dir.join("stderr.log"),
+            tail,
+            counts.stderr_dropped_bytes,
+            guard_bytes,
+        );
+        JobLogsResult {
+            job: job.to_string(),
             stdout,
             stderr,
             stdout_b64: None,
             stderr_b64: None,
             stdout_dropped_bytes: stdout_dropped,
             stderr_dropped_bytes: stderr_dropped,
-        })
+        }
     }
 
     pub fn wait(
@@ -1366,26 +1531,59 @@ impl JobManager {
         Ok(())
     }
 
-    fn persist_logs(&self, job: &str) {
-        let logs = self.logs.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(entry) = logs.get(job) else {
-            return;
+    /// Write a host job's logs; a failure is noted on stderr and in the
+    /// record, not allowed to change the job's outcome. Returns whether the
+    /// write failed.
+    fn persist_logs_or_note(&self, record: &mut JobRecord) -> bool {
+        let Err(error) = self.persist_logs(&record.job) else {
+            return false;
         };
+        let message = log_write_failure_message(&record.job, &self.dir.join(&record.job), &error);
+        eprintln!("sysemble-runtime: {message}");
+        record.log_error = Some(message);
+        true
+    }
+
+    fn persist_logs(&self, job: &str) -> std::io::Result<()> {
+        let (stdout, stderr, stdout_dropped, stderr_dropped) = {
+            let logs = self.logs.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(entry) = logs.get(job) else {
+                return Ok(());
+            };
+            (
+                entry.stdout_bytes(),
+                entry.stderr_bytes(),
+                entry.stdout.dropped(),
+                entry.stderr.dropped(),
+            )
+        };
+        let stdout = self.masked_bytes(&stdout).into_owned();
+        let stderr = self.masked_bytes(&stderr).into_owned();
         let dir = self.dir.join(job);
-        let _ = fs::create_dir_all(&dir);
-        let stdout = entry.stdout_bytes();
-        let stderr = entry.stderr_bytes();
-        let (stdout, stderr) = (self.masked_bytes(&stdout), self.masked_bytes(&stderr));
-        let _ = fs::write(dir.join("stdout.log"), &stdout);
-        let _ = fs::write(dir.join("stderr.log"), &stderr);
-        let _ = fs::write(
-            dir.join("log"),
-            format!(
-                "== stdout ==\n{}\n== stderr ==\n{}\n",
-                String::from_utf8_lossy(&stdout),
-                String::from_utf8_lossy(&stderr)
-            ),
+        let path_error = |name: &str, error: std::io::Error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("{}: {error}", dir.join(name).display()),
+            )
+        };
+        write_bytes_atomic(&dir.join("stdout.log"), &stdout)
+            .map_err(|error| path_error("stdout.log", error))?;
+        write_bytes_atomic(&dir.join("stderr.log"), &stderr)
+            .map_err(|error| path_error("stderr.log", error))?;
+        let counts = PersistedLogCounts {
+            stdout_dropped_bytes: stdout_dropped,
+            stderr_dropped_bytes: stderr_dropped,
+        };
+        write_json_atomic(&dir.join("log-counts.json"), &counts)
+            .map_err(|error| path_error("log-counts.json", error))?;
+        let summary = format!(
+            "== stdout ==\n{}\n== stderr ==\n{}\n",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
         );
+        write_bytes_atomic(&dir.join("log"), summary.as_bytes())
+            .map_err(|error| path_error("log", error))?;
+        Ok(())
     }
 
     fn new_id(&self) -> Result<String, ApiError> {
@@ -1463,6 +1661,13 @@ mod tests {
         .unwrap()
     }
 
+    fn supervisor(dir: &TempDir) -> Arc<Supervisor> {
+        Supervisor::new(crate::supervisor::SupervisorConfig::new(
+            dir.0.join("supervisor"),
+        ))
+        .unwrap()
+    }
+
     /// Stands in for `start_thread`, the one call that asks the system for
     /// a thread. What the tests below see is everything `spawn_host_job_on`
     /// does around that call; that the system can refuse a thread at all is
@@ -1477,6 +1682,14 @@ mod tests {
             exit_code: 0,
             stopped_on_request: false,
         })
+    }
+
+    fn eventually(mut look: impl FnMut() -> bool, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !look() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Runs the job's body at once, on the calling thread.
@@ -1592,13 +1805,445 @@ mod tests {
             assert!(Instant::now() < deadline, "still {state:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
-        // The state is written before the thread persists its logs and takes
-        // itself out of `cancels`: wait for that, so the directory outlives
-        // every write the thread makes in it.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !jobs.cancels.lock().unwrap().is_empty() {
-            assert!(Instant::now() < deadline, "the job thread did not finish");
-            std::thread::sleep(Duration::from_millis(10));
+    }
+
+    #[test]
+    fn a_host_job_writes_its_logs_before_the_terminal_state() {
+        let dir = TempDir::new("log-order");
+        let jobs = manager(&dir);
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let gate = Arc::new(Mutex::new(gate_rx));
+        let points = Arc::new(Mutex::new(Vec::<(String, String, String)>::new()));
+        let hook_gate = Arc::clone(&gate);
+        let hook_points = Arc::clone(&points);
+        *jobs.terminal_hook.lock().unwrap() = Some(Arc::new(move |job, point, state| {
+            hook_points.lock().unwrap().push((
+                job.to_string(),
+                point.to_string(),
+                state.to_string(),
+            ));
+            if point == "logs-persisted" || point == "terminal-written" {
+                let _ = hook_gate
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10));
+            }
+        }));
+        let job = jobs
+            .spawn_host_job_on(
+                "check.run",
+                None,
+                "s",
+                true,
+                |context| {
+                    context.progress("first line")?;
+                    context.progress("second line")?;
+                    Ok(Judged {
+                        result: Value::Null,
+                        exit_code: 0,
+                        stopped_on_request: false,
+                    })
+                },
+                start_thread,
+            )
+            .unwrap();
+        let seen = |needle: &str| {
+            points
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(_, point, _)| point == needle)
+                .map(|(_, _, state)| state.clone())
+        };
+        eventually(
+            || seen("logs-persisted").is_some(),
+            "the logs were never persisted",
+        );
+        assert_eq!(seen("logs-persisted").as_deref(), Some("running"));
+        let job_dir = dir.0.join("jobs").join(&job);
+        assert_eq!(
+            fs::read(job_dir.join("stdout.log")).unwrap(),
+            b"first line\nsecond line\n"
+        );
+        assert_eq!(fs::read(job_dir.join("stderr.log")).unwrap(), b"");
+        assert!(fs::read_to_string(job_dir.join("log"))
+            .unwrap()
+            .contains("first line\nsecond line\n"));
+        let running: Value =
+            serde_json::from_slice(&fs::read(job_dir.join("job.json")).unwrap()).unwrap();
+        assert_eq!(running["state"], "running", "{running}");
+
+        gate_tx.send(()).unwrap();
+        eventually(
+            || seen("terminal-written").is_some(),
+            "the terminal state was never written",
+        );
+        assert_eq!(seen("terminal-written").as_deref(), Some("succeeded"));
+        assert_eq!(jobs.record_of(&job).unwrap().state, "succeeded");
+        assert_eq!(
+            fs::read(job_dir.join("stdout.log")).unwrap(),
+            b"first line\nsecond line\n"
+        );
+        gate_tx.send(()).unwrap();
+    }
+
+    #[test]
+    fn logs_that_cannot_be_written_do_not_change_the_jobs_outcome() {
+        let dir = TempDir::new("log-failure");
+        let jobs = manager(&dir);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let outcome = serde_json::json!({"kept": "value"});
+        let expected_outcome = outcome.clone();
+        let job = jobs
+            .spawn_host_job_on(
+                "check.run",
+                None,
+                "s",
+                true,
+                move |context| {
+                    context.progress("a line that cannot be saved")?;
+                    entered_tx.send(()).unwrap();
+                    go_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    Ok(Judged {
+                        result: outcome,
+                        exit_code: 0,
+                        stopped_on_request: false,
+                    })
+                },
+                start_thread,
+            )
+            .unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let job_dir = dir.0.join("jobs").join(&job);
+        fs::create_dir(job_dir.join("stdout.log")).unwrap();
+        go_tx.send(()).unwrap();
+        eventually(
+            || jobs.record_of(&job).is_some_and(|record| record.terminal()),
+            "the job never became terminal",
+        );
+        let record = jobs.record_of(&job).unwrap();
+        assert_eq!(record.state, "succeeded");
+        assert_eq!(record.exit_code, Some(0));
+        assert_eq!(record.result, Some(expected_outcome));
+        assert!(record.error.is_none(), "{:?}", record.error);
+        let warning = record
+            .log_error
+            .as_deref()
+            .expect("the failed log write left a trace");
+        assert!(warning.contains("stdout.log"), "{warning}");
+        let line = format!("sysemble-runtime: {warning}");
+        assert!(!line.contains("a line that cannot be saved"), "{line}");
+        assert!(job_dir.join("stdout.log").is_dir());
+        let on_disk: Value =
+            serde_json::from_slice(&fs::read(job_dir.join("job.json")).unwrap()).unwrap();
+        assert_eq!(on_disk["log_error"], warning);
+    }
+
+    #[test]
+    fn a_log_write_failure_message_does_not_include_log_bytes() {
+        let error = std::io::Error::other("the log file could not be renamed");
+        let message =
+            log_write_failure_message("j0123456789", Path::new("/tmp/jobs/j0123456789"), &error);
+        assert!(message.contains("j0123456789"), "{message}");
+        assert!(
+            !message.contains("a line that cannot be saved"),
+            "{message}"
+        );
+    }
+
+    fn forced_end_writes_the_thread_tail(tag: &str, interrupt: bool) {
+        let dir = TempDir::new(tag);
+        let jobs = manager(&dir);
+        let supervisor = supervisor(&dir);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (saw_cancel_tx, saw_cancel_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let job = jobs
+            .spawn_host_job_on(
+                "test.forced-end",
+                Some("dev".to_string()),
+                "s",
+                false,
+                move |context| {
+                    context.progress("before")?;
+                    started_tx.send(()).unwrap();
+                    while !context.cancelled() {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    saw_cancel_tx.send(()).unwrap();
+                    go_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    context.progress("after cancel")?;
+                    Ok(Judged {
+                        result: Value::Null,
+                        exit_code: 0,
+                        stopped_on_request: false,
+                    })
+                },
+                start_thread,
+            )
+            .unwrap();
+        started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if interrupt {
+            jobs.interrupt_env("dev", "test").unwrap();
+        } else {
+            let cancelled = jobs.cancel(&job, &supervisor).unwrap();
+            assert_eq!(cancelled.state, JobState::Cancelled);
         }
+        let terminal_state = if interrupt {
+            "interrupted"
+        } else {
+            "cancelled"
+        };
+        assert_eq!(jobs.record_of(&job).unwrap().state, terminal_state);
+        let job_dir = dir.0.join("jobs").join(&job);
+        assert_eq!(fs::read(job_dir.join("stdout.log")).unwrap(), b"before\n");
+        saw_cancel_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        // Let the thread print its last line and return. Its final finish
+        // finds the terminal record and must still write the tail to disk.
+        go_tx.send(()).unwrap();
+        eventually(
+            || jobs.cancels.lock().unwrap().is_empty(),
+            "the job thread did not finish",
+        );
+        let record = jobs.record_of(&job).unwrap();
+        assert_eq!(record.state, terminal_state);
+        assert!(record.result.is_none());
+        assert_eq!(
+            fs::read(job_dir.join("stdout.log")).unwrap(),
+            b"before\nafter cancel\n"
+        );
+        let live = jobs.logs(&job, None, &supervisor).unwrap();
+        assert_eq!(live.stdout, "before\nafter cancel\n");
+        assert_eq!(live.stderr, "");
+
+        drop(jobs);
+        let restarted = manager(&dir);
+        let read_back = restarted.logs(&job, None, &supervisor).unwrap();
+        assert_eq!(read_back, live);
+    }
+
+    #[test]
+    fn a_cancelled_host_jobs_thread_tail_is_written_when_the_thread_ends() {
+        forced_end_writes_the_thread_tail("cancel-tail", false);
+    }
+
+    #[test]
+    fn an_interrupted_host_jobs_thread_tail_is_written_when_the_thread_ends() {
+        forced_end_writes_the_thread_tail("interrupt-tail", true);
+    }
+
+    #[test]
+    fn a_capped_host_job_logs_the_same_before_and_after_a_restart() {
+        let dir = TempDir::new("capped-restart");
+        let jobs = manager(&dir);
+        let blob = "x".repeat(300_000);
+        let job = jobs
+            .spawn_host_job_on(
+                "check.run",
+                None,
+                "s",
+                true,
+                move |context| {
+                    for _ in 0..5 {
+                        context.progress(&blob)?;
+                    }
+                    judged()
+                },
+                same_thread,
+            )
+            .unwrap();
+        let supervisor = supervisor(&dir);
+        let before = jobs.logs(&job, None, &supervisor).unwrap();
+        assert!(before.stdout_dropped_bytes > 0);
+        assert_eq!(
+            before.stdout.len(),
+            log::HEAD_BYTES + log::TAIL_BYTES,
+            "the in-memory answer is the capped capture"
+        );
+        let before_tail = jobs.logs(&job, Some(2), &supervisor).unwrap();
+
+        drop(jobs);
+        let restarted = manager(&dir);
+        let after = restarted.logs(&job, None, &supervisor).unwrap();
+        assert_eq!(after, before);
+        assert_eq!(
+            restarted.logs(&job, Some(2), &supervisor).unwrap(),
+            before_tail
+        );
+    }
+
+    #[test]
+    fn masked_log_growth_over_the_capture_window_survives_a_restart() {
+        let dir = TempDir::new("masked-restart");
+        let jobs = manager(&dir);
+        let token = "tok_ABCDEFGH";
+        let name = "credential-name-abcdefghijklmnop";
+        assert_eq!(token.len(), 12);
+        assert_eq!(name.len(), 32);
+        crate::credential::store::check_value(
+            sysemble_api::CredentialKind::Token,
+            token.as_bytes(),
+        )
+        .unwrap();
+        let placeholder = crate::credential::mask::placeholder(name);
+        assert_eq!(placeholder.len(), 45);
+        let masker = Arc::new(crate::credential::mask::Masker::new());
+        masker.set(&[(name.to_string(), token.as_bytes().to_vec())]);
+        jobs.set_masker(Arc::clone(&masker));
+        let line = token.repeat(30_000);
+        assert_eq!(line.len(), 360_000);
+        assert!(line.len() <= log::HEAD_BYTES + log::TAIL_BYTES);
+        let job = jobs
+            .spawn_host_job_on(
+                "check.run",
+                None,
+                "s",
+                true,
+                move |context| {
+                    context.progress(&line)?;
+                    Ok(Judged {
+                        result: Value::Null,
+                        exit_code: 0,
+                        stopped_on_request: false,
+                    })
+                },
+                same_thread,
+            )
+            .unwrap();
+        let supervisor = supervisor(&dir);
+        let before = jobs.logs(&job, None, &supervisor).unwrap();
+        assert_eq!(before.stdout.len(), 360_001);
+        let before_stdout = masker.mask_str(&before.stdout).into_owned();
+        assert_eq!(before_stdout.len(), 1_350_001);
+        assert_eq!(before_stdout.matches(&placeholder).count(), 30_000);
+        assert!(!before_stdout.contains(token));
+        assert_eq!(
+            fs::read(dir.0.join("jobs").join(&job).join("stdout.log"))
+                .unwrap()
+                .len(),
+            1_350_001
+        );
+        assert_eq!(before.stdout_dropped_bytes, 0);
+        let before_tail = jobs.logs(&job, Some(1), &supervisor).unwrap();
+        let before_tail_stdout = masker.mask_str(&before_tail.stdout).into_owned();
+        assert_eq!(before_tail_stdout.len(), 1_350_000);
+        assert_eq!(before_tail_stdout.matches(&placeholder).count(), 30_000);
+        assert!(!before_tail_stdout.contains(token));
+
+        drop(jobs);
+        let restarted = manager(&dir);
+        let after = restarted.logs(&job, None, &supervisor).unwrap();
+        let after_stdout = after.stdout.as_str();
+        assert!(!after_stdout.contains(token));
+        assert_eq!(after_stdout.matches(&placeholder).count(), 30_000);
+        assert!(!after_stdout.contains("[credential:[credential:"));
+        let mut before_value = serde_json::to_value(&before).unwrap();
+        before_value["stdout"] = Value::String(before_stdout);
+        assert_eq!(serde_json::to_value(&after).unwrap(), before_value);
+        let after_tail = restarted.logs(&job, Some(1), &supervisor).unwrap();
+        let mut before_tail_value = serde_json::to_value(&before_tail).unwrap();
+        before_tail_value["stdout"] = Value::String(before_tail_stdout);
+        assert_eq!(
+            serde_json::to_value(&after_tail).unwrap(),
+            before_tail_value
+        );
+    }
+
+    #[test]
+    fn reading_an_oversized_log_file_keeps_only_its_head_and_tail() {
+        let dir = TempDir::new("oversized-log");
+        let jobs = manager(&dir);
+        let job = jobs.new_id().unwrap();
+        let place = dir.0.join("jobs").join(&job);
+        fs::create_dir_all(&place).unwrap();
+        let window = (log::HEAD_BYTES + log::TAIL_BYTES) as u64;
+        let gap = 64 * 1024usize;
+        let guard = window + gap as u64;
+        let middle = 2 * gap;
+        let mut bytes = vec![b'h'; log::HEAD_BYTES];
+        bytes.extend(std::iter::repeat_n(b'm', middle));
+        bytes.extend(std::iter::repeat_n(b't', log::TAIL_BYTES));
+        assert!(bytes.len() as u64 > guard);
+        fs::write(place.join("stdout.log"), &bytes).unwrap();
+        fs::write(
+            place.join("log-counts.json"),
+            serde_json::json!({"stdout_dropped_bytes": 7, "stderr_dropped_bytes": 0}).to_string(),
+        )
+        .unwrap();
+
+        let logs = jobs.logs_from_disk_with_guard(&job, None, guard);
+        assert_eq!(logs.stdout_dropped_bytes, 7 + middle as u64);
+        assert_eq!(logs.stdout.len(), window as usize);
+        assert!(logs.stdout.bytes().all(|byte| byte == b'h' || byte == b't'));
+        assert!(logs.stdout.starts_with("hhhh"));
+        assert!(logs.stdout.ends_with("tttt"));
+        assert_eq!(logs.stderr, "");
+        assert_eq!(logs.stderr_dropped_bytes, 0);
+    }
+
+    #[test]
+    fn log_read_guard_boundaries_keep_the_counts_semantics() {
+        let dir = TempDir::new("log-guard-boundaries");
+        let jobs = manager(&dir);
+        let job = jobs.new_id().unwrap();
+        let place = dir.0.join("jobs").join(&job);
+        fs::create_dir_all(&place).unwrap();
+        let window = (log::HEAD_BYTES + log::TAIL_BYTES) as u64;
+        let guard = window + 64 * 1024;
+        let counted = 41u64;
+        fs::write(
+            place.join("log-counts.json"),
+            serde_json::json!({"stdout_dropped_bytes": counted, "stderr_dropped_bytes": 0})
+                .to_string(),
+        )
+        .unwrap();
+        let at_guard = vec![b'a'; guard as usize];
+        fs::write(place.join("stdout.log"), &at_guard).unwrap();
+        let exact = jobs.logs_from_disk_with_guard(&job, None, guard);
+        assert_eq!(exact.stdout.len(), guard as usize);
+        assert_eq!(exact.stdout.as_bytes(), at_guard.as_slice());
+        assert_eq!(exact.stdout_dropped_bytes, counted);
+
+        let mut over = at_guard;
+        over.push(b'z');
+        fs::write(place.join("stdout.log"), &over).unwrap();
+        let plus_one = jobs.logs_from_disk_with_guard(&job, None, guard);
+        assert_eq!(plus_one.stdout.len(), window as usize);
+        assert_eq!(plus_one.stdout.as_bytes()[0], b'a');
+        assert_eq!(*plus_one.stdout.as_bytes().last().unwrap(), b'z');
+        assert_eq!(plus_one.stdout_dropped_bytes, counted + guard + 1 - window);
+
+        fs::remove_file(place.join("log-counts.json")).unwrap();
+        fs::write(place.join("stdout.log"), b"").unwrap();
+        let empty = jobs.logs_from_disk_with_guard(&job, None, guard);
+        assert_eq!(empty.stdout, "");
+        assert_eq!(empty.stderr, "");
+        assert_eq!(empty.stdout_dropped_bytes, 0);
+        assert_eq!(empty.stderr_dropped_bytes, 0);
+    }
+
+    #[test]
+    fn logs_from_disk_tolerates_bad_counts_and_truncated_invalid_utf8() {
+        let dir = TempDir::new("bad-counts");
+        let jobs = manager(&dir);
+        let job = jobs.new_id().unwrap();
+        let place = dir.0.join("jobs").join(&job);
+        fs::create_dir_all(&place).unwrap();
+        let broken = b"ok\n\xe2\x82";
+        fs::write(place.join("stdout.log"), broken).unwrap();
+
+        let missing = jobs.logs_from_disk(&job, None);
+        assert_eq!(missing.stdout, String::from_utf8_lossy(broken));
+        assert!(missing.stdout.contains('\u{fffd}'));
+        assert_eq!(missing.stdout_dropped_bytes, 0);
+        assert_eq!(missing.stderr, "");
+
+        fs::write(place.join("log-counts.json"), b"{not json").unwrap();
+        let corrupt = jobs.logs_from_disk(&job, None);
+        assert_eq!(corrupt.stdout, missing.stdout);
+        assert_eq!(corrupt.stdout_dropped_bytes, 0);
+        assert_eq!(corrupt.stderr_dropped_bytes, 0);
     }
 }
