@@ -1,0 +1,406 @@
+{
+  "constants" : {
+    "fullscreen_bar_height" : 22,
+    "max_height" : 1080,
+    "max_width" : 1920,
+    "min_height" : 480,
+    "min_width" : 640
+  },
+  "failed" : 0,
+  "generated_at" : "2026-12-20T08:48:12Z",
+  "host" : "Version 26.6.2 (Build 25G83)",
+  "ok" : true,
+  "passed" : 13,
+  "tests" : [
+    {
+      "actual" : {
+        "height" : 480,
+        "scale" : 1,
+        "usable_height" : 480,
+        "usable_width" : 640,
+        "view_height" : 480,
+        "view_width" : 640,
+        "width" : 640,
+        "x" : 0,
+        "y" : 0
+      },
+      "expected" : {
+        "height" : 480,
+        "scale" : 1,
+        "view_height" : 480,
+        "view_width" : 640,
+        "width" : 640,
+        "x" : 0,
+        "y" : 0
+      },
+      "input" : {
+        "content_height" : 480,
+        "content_width" : 640,
+        "fullscreen" : false
+      },
+      "name" : "minimum",
+      "note" : "the 640 x 480 minimum is already even",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 1080,
+        "scale" : 1,
+        "usable_height" : 1080,
+        "usable_width" : 1920,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 1920,
+        "x" : 0,
+        "y" : 0
+      },
+      "expected" : {
+        "height" : 1080,
+        "scale" : 1,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 1920,
+        "x" : 0,
+        "y" : 0
+      },
+      "input" : {
+        "content_height" : 1080,
+        "content_width" : 1920,
+        "fullscreen" : false
+      },
+      "name" : "maximum",
+      "note" : "the 1920 x 1080 maximum is already even",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 700.69999999999993,
+        "scale" : 1.0009999999999999,
+        "usable_height" : 701,
+        "usable_width" : 1001,
+        "view_height" : 700,
+        "view_width" : 1000,
+        "width" : 1000.9999999999999,
+        "x" : 5.6843418860808015e-14,
+        "y" : 0.15000000000003411
+      },
+      "expected" : {
+        "height" : 700.70000000000005,
+        "scale" : 1.0009999999999999,
+        "view_height" : 700,
+        "view_width" : 1000,
+        "width" : 1001,
+        "x" : 0,
+        "y" : 0.14999999999997726
+      },
+      "input" : {
+        "content_height" : 701,
+        "content_width" : 1001,
+        "fullscreen" : false
+      },
+      "name" : "odd-both",
+      "note" : "both dimensions round down by one point; the content is then 1.001 times the view, so the fit scale is 1.001",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 1080.5625,
+        "scale" : 1.0005208333333333,
+        "usable_height" : 1081,
+        "usable_width" : 1921,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 1921,
+        "x" : 0,
+        "y" : 0.21875
+      },
+      "expected" : {
+        "height" : 1080.5625,
+        "scale" : 1.0005208333333333,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 1921,
+        "x" : 0,
+        "y" : 0.21875
+      },
+      "input" : {
+        "content_height" : 1081,
+        "content_width" : 1921,
+        "fullscreen" : false
+      },
+      "name" : "odd-near-max",
+      "note" : "even floor then clamp to the maximum; the one extra width point makes a fit scale of 1921\/1920",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 960,
+        "scale" : 1,
+        "usable_height" : 960,
+        "usable_width" : 1512,
+        "view_height" : 960,
+        "view_width" : 1512,
+        "width" : 1512,
+        "x" : 0,
+        "y" : 22
+      },
+      "expected" : {
+        "height" : 960,
+        "scale" : 1,
+        "view_height" : 960,
+        "view_width" : 1512,
+        "width" : 1512,
+        "x" : 0,
+        "y" : 22
+      },
+      "input" : {
+        "content_height" : 982,
+        "content_width" : 1512,
+        "fullscreen" : true
+      },
+      "name" : "fullscreen-1512x982",
+      "note" : "982 - 22 = 960, below the 1080 cap; the bar occupies the top 22 points",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 982,
+        "scale" : 1,
+        "usable_height" : 982,
+        "usable_width" : 1512,
+        "view_height" : 982,
+        "view_width" : 1512,
+        "width" : 1512,
+        "x" : 0,
+        "y" : 0
+      },
+      "expected" : {
+        "height" : 982,
+        "scale" : 1,
+        "view_height" : 982,
+        "view_width" : 1512,
+        "width" : 1512,
+        "x" : 0,
+        "y" : 0
+      },
+      "input" : {
+        "content_height" : 982,
+        "content_width" : 1512,
+        "fullscreen" : false
+      },
+      "name" : "windowed-1512x982",
+      "note" : "without fullscreen the same screen keeps all 982 points",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 1080,
+        "scale" : 1,
+        "usable_height" : 1095,
+        "usable_width" : 1728,
+        "view_height" : 1080,
+        "view_width" : 1728,
+        "width" : 1728,
+        "x" : 0,
+        "y" : 29.5
+      },
+      "expected" : {
+        "height" : 1080,
+        "scale" : 1,
+        "view_height" : 1080,
+        "view_width" : 1728,
+        "width" : 1728,
+        "x" : 0,
+        "y" : 29.5
+      },
+      "input" : {
+        "content_height" : 1117,
+        "content_width" : 1728,
+        "fullscreen" : true
+      },
+      "name" : "fullscreen-height-capped",
+      "note" : "1117 - 22 = 1095; view clamps to 1080 and is centred below the bar",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 1600,
+        "scale" : 1.4814814814814814,
+        "usable_height" : 1600,
+        "usable_width" : 3840,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 2844.4444444444443,
+        "x" : 497.77777777777783,
+        "y" : 0
+      },
+      "expected" : {
+        "height" : 1600,
+        "scale" : 1.4814814814814814,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 2844.4444444444443,
+        "x" : 497.77777777777783,
+        "y" : 0
+      },
+      "input" : {
+        "content_height" : 1600,
+        "content_width" : 3840,
+        "fullscreen" : false
+      },
+      "name" : "aspect-limited-by-height",
+      "note" : "width fits, height limits; equal bars left and right",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 2812.5,
+        "scale" : 2.6041666666666665,
+        "usable_height" : 4000,
+        "usable_width" : 5000,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 5000,
+        "x" : 0,
+        "y" : 593.75
+      },
+      "expected" : {
+        "height" : 2812.5,
+        "scale" : 2.6041666666666665,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 5000,
+        "x" : 0,
+        "y" : 593.75
+      },
+      "input" : {
+        "content_height" : 4000,
+        "content_width" : 5000,
+        "fullscreen" : false
+      },
+      "name" : "aspect-limited-by-width",
+      "note" : "width limits, with equal bars above and below",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 800,
+        "scale" : 1,
+        "usable_height" : 800,
+        "usable_width" : 3000,
+        "view_height" : 800,
+        "view_width" : 1920,
+        "width" : 1920,
+        "x" : 540,
+        "y" : 0
+      },
+      "expected" : {
+        "height" : 800,
+        "scale" : 1,
+        "view_height" : 800,
+        "view_width" : 1920,
+        "width" : 1920,
+        "x" : 540,
+        "y" : 0
+      },
+      "input" : {
+        "content_height" : 800,
+        "content_width" : 3000,
+        "fullscreen" : false
+      },
+      "name" : "wide-content-no-up-enlargement",
+      "note" : "height equals the view height, so the uniform fit is 1:1 and centred horizontally",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 2160,
+        "scale" : 2,
+        "usable_height" : 2160,
+        "usable_width" : 3840,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 3840,
+        "x" : 0,
+        "y" : 0
+      },
+      "expected" : {
+        "height" : 2160,
+        "scale" : 2,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 3840,
+        "x" : 0,
+        "y" : 0
+      },
+      "input" : {
+        "content_height" : 2160,
+        "content_width" : 3840,
+        "fullscreen" : false
+      },
+      "name" : "full-screen-exact-double",
+      "note" : "exactly twice the cap, so the view is enlarged twice and fills the content",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 1418,
+        "scale" : 1.3129629629629629,
+        "usable_height" : 1418,
+        "usable_width" : 3440,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 2520.8888888888887,
+        "x" : 459.55555555555566,
+        "y" : 22
+      },
+      "expected" : {
+        "height" : 1418,
+        "scale" : 1.3129629629629629,
+        "view_height" : 1080,
+        "view_width" : 1920,
+        "width" : 2520.8888888888887,
+        "x" : 459.55555555555566,
+        "y" : 22
+      },
+      "input" : {
+        "content_height" : 1440,
+        "content_width" : 3440,
+        "fullscreen" : true
+      },
+      "name" : "full-screen-wide-bars",
+      "note" : "3440 x 1418 usable is wider and taller than the cap; height limits the uniform enlargement and the rest is side bars",
+      "passed" : true
+    },
+    {
+      "actual" : {
+        "height" : 1080,
+        "scale" : 1,
+        "usable_height" : 1200,
+        "usable_width" : 1000,
+        "view_height" : 1080,
+        "view_width" : 1000,
+        "width" : 1000,
+        "x" : 0,
+        "y" : 60
+      },
+      "expected" : {
+        "height" : 1080,
+        "scale" : 1,
+        "view_height" : 1080,
+        "view_width" : 1000,
+        "width" : 1000,
+        "x" : 0,
+        "y" : 60
+      },
+      "input" : {
+        "content_height" : 1200,
+        "content_width" : 1000,
+        "fullscreen" : false
+      },
+      "name" : "window-slightly-over-height",
+      "note" : "one dimension over the cap is clamped independently; 1:1 is centred",
+      "passed" : true
+    }
+  ]
+}

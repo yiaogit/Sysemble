@@ -1,0 +1,128 @@
+{
+  "candidate_conditions" : [
+    {
+      "expression" : "NSScreen.screens.isEmpty",
+      "id" : "no_screen_object",
+      "means_no_usable_screen" : "no AppKit screen object at all",
+      "value" : false
+    },
+    {
+      "expression" : "NSScreen.main == nil",
+      "id" : "no_main_screen",
+      "means_no_usable_screen" : "AppKit has no main screen",
+      "value" : false
+    },
+    {
+      "expression" : "!NSScreen.screens.contains { $0.frame.width > 0 && $0.frame.height > 0 }",
+      "id" : "no_screen_with_positive_frame",
+      "means_no_usable_screen" : "no screen object has a non-empty frame",
+      "value" : false
+    },
+    {
+      "expression" : "CGGetOnlineDisplayList gives count == 0",
+      "id" : "no_online_display",
+      "means_no_usable_screen" : "Core Graphics reports no online display",
+      "value" : false
+    },
+    {
+      "expression" : "CGGetActiveDisplayList gives count == 0",
+      "id" : "no_active_display",
+      "means_no_usable_screen" : "Core Graphics reports no active display",
+      "value" : false
+    },
+    {
+      "expression" : "CGMainDisplayID() == 0",
+      "id" : "main_display_zero",
+      "means_no_usable_screen" : "there is no main display ID",
+      "value" : false
+    },
+    {
+      "expression" : "!CGDisplayIsOnline(CGMainDisplayID())",
+      "id" : "main_display_offline",
+      "means_no_usable_screen" : "the main display is not online",
+      "value" : false
+    },
+    {
+      "expression" : "CGDisplayCopyAllDisplayModes(main, nil) is nil or empty",
+      "id" : "no_display_modes",
+      "means_no_usable_screen" : "the main display offers no display mode",
+      "value" : false
+    },
+    {
+      "expression" : "CGDisplayCopyDisplayMode(main) == nil",
+      "id" : "no_current_mode",
+      "means_no_usable_screen" : "the main display has no current mode",
+      "value" : false
+    },
+    {
+      "expression" : "CGSessionCopyCurrentDictionary() is nil or kCGSSessionOnConsoleKey is false",
+      "id" : "not_console_session",
+      "means_no_usable_screen" : "this process is not in the console graphical session",
+      "value" : false
+    }
+  ],
+  "operating_system" : "Version 26.6.2 (Build 25G83)",
+  "process" : "a fresh accessory-policy, not activated, no window",
+  "sampled_at" : "2026-12-20T08:49:47Z",
+  "values" : {
+    "cg_active_display_count" : 1,
+    "cg_current_mode" : {
+      "height" : 956,
+      "pixel_height" : 1912,
+      "pixel_width" : 2940,
+      "refresh_rate" : 60,
+      "width" : 1470
+    },
+    "cg_display_active" : true,
+    "cg_display_asleep" : false,
+    "cg_display_bounds" : {
+      "height" : 956,
+      "width" : 1470
+    },
+    "cg_display_online" : true,
+    "cg_main_display_id" : 1,
+    "cg_mode_count" : 5,
+    "cg_online_display_count" : 1,
+    "cg_session_keys" : [
+      "CGSSessionScreenIsLocked",
+      "CGSSessionScreenLockedTime",
+      "CGSSessionUniqueSessionUUID",
+      "kCGSSessionAuditIDKey",
+      "kCGSSessionGroupIDKey",
+      "kCGSSessionLoginwindowSafeLogin",
+      "kCGSSessionOnConsoleKey",
+      "kCGSSessionSystemSafeBoot",
+      "kCGSSessionUserIDKey",
+      "kCGSSessionUserNameKey",
+      "kCGSessionLoginDoneKey",
+      "kCGSessionLongUserNameKey",
+      "kSCSecuritySessionID"
+    ],
+    "console_session_on_console" : true,
+    "console_session_present" : true,
+    "nsscreen_count" : 1,
+    "nsscreen_main_frame_points" : {
+      "height" : 956,
+      "width" : 1470
+    },
+    "nsscreen_main_present" : true,
+    "screens" : [
+      {
+        "backing_scale_factor" : 2,
+        "frame_points" : {
+          "height" : 956,
+          "width" : 1470,
+          "x" : 0,
+          "y" : 0
+        },
+        "screen_number" : 1,
+        "visible_frame_points" : {
+          "height" : 842,
+          "width" : 1470,
+          "x" : 0,
+          "y" : 81
+        }
+      }
+    ]
+  }
+}

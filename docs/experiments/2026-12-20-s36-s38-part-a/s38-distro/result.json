@@ -1,0 +1,26 @@
+{
+  "app_activation_policy" : "accessory",
+  "boot" : "efi",
+  "exit" : 0,
+  "finished_at" : "2026-12-20T09:55:24.764Z",
+  "g" : {
+    "available" : false,
+    "loadkeys_output" : "for c in loadkeys dumpkeys kbd_mode localectl setxkbmap setupcon; do printf '%s=' \"$c\"; command -v \"$c\" || true; done; echo keymaps_dir=$(ls -ld \/usr\/share\/keymaps 2>&1); echo kbd_pkg=$(dpkg-query -W -f='${Status}' kbd 2>&1); echo console_setup_pkg=$(dpkg-query -W -f='${Status}' console-setup 2>&1); loadkeys -C \/dev\/tty1 de 2>&1; echo loadkeys_rc=$?; echo __S38_DONE_4_$?__\r\n\u001b[?2004l\rloadkeys=dumpkeys=kbd_mode=localectl=\/usr\/bin\/localectl\r\nsetxkbmap=setupcon=keymaps_dir=ls: cannot access '\/usr\/share\/keymaps': No such file or directory\r\nkbd_pkg=unknown ok not-installed\r\nconsole_setup_pkg=unknown ok not-installed\r\n-bash: loadkeys: command not found\r\nloadkeys_rc=127\r\n__S38_DONE_4_0__\r\n\u001b[?2004hroot@localhost:~# ",
+    "localectl_output" : "localectl set-keymap de 2>&1; echo localectl_set_rc=$?; localectl status 2>&1 | head -20; echo __S38_DONE_5_$?__\r\n\u001b[?2004l\r\u001b[0;1;31mFailed to set keymap: Keymap de is not installed.\u001b[0m\r\r\nlocalectl_set_rc=1\r\nSystem Locale: LANG=C.UTF-8\r\n    VC Keymap: (unset)\r\n   X11 Layout: (unset)\r\n__S38_DONE_5_0__\r\n\u001b[?2004hroot@localhost:~# ",
+    "reason" : "loadkeys and localectl could not set a console layout"
+  },
+  "height" : 768,
+  "hidden_all_along" : true,
+  "memory_mib" : 2048,
+  "mode" : "g",
+  "notes" : [
+
+  ],
+  "reader_processes" : "echo getty_while_reader=$(pgrep -a agetty | tr '\\n' '|'); echo getty_unit_while_reader=$(systemctl is-active getty@tty1.service 2>&1); echo __S38_DONE_3_$?__\r\n\u001b[?2004l\rgetty_while_reader=\r\ngetty_unit_while_reader=inactive\r\n__S38_DONE_3_0__\r\n\u001b[?2004hroot@localhost:~# ",
+  "share" : "modprobe virtiofs 2>\/dev\/null || true; mkdir -p \/mnt\/s38; mount -t virtiofs s38 \/mnt\/s38 2>&1; echo mount_rc=$?; ls \/mnt\/s38\/rawio.py >\/dev\/null 2>&1; echo rawio_rc=$?; ls \/sys\/class\/graphics\/fb0 >\/dev\/null 2>&1; echo fb_rc=$?; cat \/sys\/class\/graphics\/fb0\/virtual_size 2>&1; echo __S38_DONE_1_$?__\r\n\u001b[?2004l\rmount_rc=0\r\nrawio_rc=0\r\nfb_rc=0\r\n1024,768\r\n__S38_DONE_1_0__\r\n\u001b[?2004hroot@localhost:~# ",
+  "shell_prompt_s" : 4.3656497910000001,
+  "started_after_s" : 0.063508707999999997,
+  "started_at" : "2026-12-20T09:55:17.369Z",
+  "total_s" : 7.3949195000000003,
+  "width" : 1024
+}

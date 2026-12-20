@@ -1,0 +1,6 @@
+{
+  "available" : false,
+  "loadkeys_output" : "for c in loadkeys dumpkeys kbd_mode localectl setxkbmap setupcon; do printf '%s=' \"$c\"; command -v \"$c\" || true; done; echo keymaps_dir=$(ls -ld \/usr\/share\/keymaps 2>&1); echo kbd_pkg=$(dpkg-query -W -f='${Status}' kbd 2>&1); echo console_setup_pkg=$(dpkg-query -W -f='${Status}' console-setup 2>&1); loadkeys -C \/dev\/tty1 de 2>&1; echo loadkeys_rc=$?; echo __S38_DONE_4_$?__\r\n\u001b[?2004l\rloadkeys=dumpkeys=kbd_mode=localectl=\/usr\/bin\/localectl\r\nsetxkbmap=setupcon=keymaps_dir=ls: cannot access '\/usr\/share\/keymaps': No such file or directory\r\nkbd_pkg=unknown ok not-installed\r\nconsole_setup_pkg=unknown ok not-installed\r\n-bash: loadkeys: command not found\r\nloadkeys_rc=127\r\n__S38_DONE_4_0__\r\n\u001b[?2004hroot@localhost:~# ",
+  "localectl_output" : "localectl set-keymap de 2>&1; echo localectl_set_rc=$?; localectl status 2>&1 | head -20; echo __S38_DONE_5_$?__\r\n\u001b[?2004l\r\u001b[0;1;31mFailed to set keymap: Keymap de is not installed.\u001b[0m\r\r\nlocalectl_set_rc=1\r\nSystem Locale: LANG=C.UTF-8\r\n    VC Keymap: (unset)\r\n   X11 Layout: (unset)\r\n__S38_DONE_5_0__\r\n\u001b[?2004hroot@localhost:~# ",
+  "reason" : "loadkeys and localectl could not set a console layout"
+}

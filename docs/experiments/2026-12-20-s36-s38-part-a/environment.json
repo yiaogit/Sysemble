@@ -1,0 +1,36 @@
+{
+ "arch": "arm64",
+ "cpu_count": 2,
+ "date": "2026-12-20",
+ "images": {
+  "distribution": {
+   "bytes": 3221225472,
+   "manifest": "target/e2e-cache/mp/debian-13-generic-arm64.json",
+   "raw_sha256": "f11ae47952a67e2187855906ce3b76d64869d74b6fd63f99f1183ffc76e5b2c1",
+   "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-arm64.qcow2"
+  },
+  "workspace_0.5.0": {
+   "dev_display": true,
+   "logical_bytes": 12884901888,
+   "manifest": "engine/vm/image/build/sysemble-vm.json",
+   "packages": 464,
+   "sha256": "f2dfd23051ea5a94692c760270855a176917c25258c66299590e50e5b4b435be",
+   "version": "0.5.0"
+  }
+ },
+ "memory_mib": 2048,
+ "os": "macOS 26.6.2 (25G83)",
+ "screen": {
+  "backing_scale_factor": 2,
+  "pixel_mode": [
+   2940,
+   1912
+  ],
+  "points": [
+   1470,
+   956
+  ],
+  "refresh_hz": 60,
+  "screen_count": 1
+ }
+}

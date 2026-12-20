@@ -1,0 +1,1149 @@
+{
+  "app_activation_policy" : "accessory",
+  "boot" : "efi",
+  "exit" : 0,
+  "final_frame" : {
+    "height" : 768,
+    "width" : 1024
+  },
+  "finished_at" : "2026-12-20T08:59:38.836Z",
+  "g_cases" : [
+    {
+      "at_s" : 6.7853414169999997,
+      "auto_after" : true,
+      "auto_before" : false,
+      "before" : {
+        "height" : 768,
+        "seed" : 15,
+        "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 1200,
+        "width" : 1600
+      },
+      "display_size_before" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 21,
+        "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "name" : "auto-on-view-800x600",
+      "points" : [
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 165.38808299999999,
+          "height" : 768,
+          "seed" : 15,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 165.38808299999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 361.643125,
+          "height" : 768,
+          "seed" : 1,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 48,
+          "t_ms" : 361.643125,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 578.62699999999995,
+          "height" : 768,
+          "seed" : 16,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 578.62699999999995,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 781.78949999999998,
+          "height" : 768,
+          "seed" : 2,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 48,
+          "t_ms" : 781.78949999999998,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 996.13625000000002,
+          "height" : 768,
+          "seed" : 16,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 19,
+          "t_ms" : 996.13625000000002,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1207.610625,
+          "height" : 768,
+          "seed" : 17,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 47,
+          "t_ms" : 1207.610625,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1416.7245829999999,
+          "height" : 768,
+          "seed" : 17,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 19,
+          "t_ms" : 1416.7245829999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1622.490916,
+          "height" : 768,
+          "seed" : 18,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 47,
+          "t_ms" : 1622.490916,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1830.2787499999999,
+          "height" : 768,
+          "seed" : 18,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 19,
+          "t_ms" : 1830.2787499999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2038.3153749999999,
+          "height" : 768,
+          "seed" : 19,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 47,
+          "t_ms" : 2038.3153749999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2250.5132910000002,
+          "height" : 768,
+          "seed" : 19,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 19,
+          "t_ms" : 2250.5132910000002,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2465.4688329999999,
+          "height" : 768,
+          "seed" : 20,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 47,
+          "t_ms" : 2465.4688329999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2665.1967909999998,
+          "height" : 768,
+          "seed" : 20,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 19,
+          "t_ms" : 2665.1967909999998,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2879.4717500000002,
+          "height" : 768,
+          "seed" : 21,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 47,
+          "t_ms" : 2879.4717500000002,
+          "width" : 1024
+        }
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 10.10344525,
+      "auto_after" : true,
+      "auto_before" : true,
+      "before" : {
+        "height" : 768,
+        "seed" : 22,
+        "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 1536,
+        "width" : 2048
+      },
+      "display_size_before" : {
+        "height" : 1200,
+        "width" : 1600
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 29,
+        "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "name" : "auto-on-view-back-1024x768",
+      "points" : [
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 42.105958000000001,
+          "height" : 768,
+          "seed" : 22,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 42.105958000000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 188.423417,
+          "height" : 768,
+          "seed" : 3,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 48,
+          "t_ms" : 188.423417,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 397.866083,
+          "height" : 768,
+          "seed" : 23,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 397.866083,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 606.18866700000001,
+          "height" : 768,
+          "seed" : 4,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 48,
+          "t_ms" : 606.18866700000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 814.17274999999995,
+          "height" : 768,
+          "seed" : 24,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 814.17274999999995,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1023.297,
+          "height" : 768,
+          "seed" : 23,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1023.297,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1232.6411250000001,
+          "height" : 768,
+          "seed" : 25,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1232.6411250000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1443.324292,
+          "height" : 768,
+          "seed" : 24,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1443.324292,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1655.034167,
+          "height" : 768,
+          "seed" : 26,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1655.034167,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1866.9344579999999,
+          "height" : 768,
+          "seed" : 25,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1866.9344579999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2073.0741250000001,
+          "height" : 768,
+          "seed" : 27,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 2073.0741250000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2282.082167,
+          "height" : 768,
+          "seed" : 26,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 2282.082167,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2493.9380420000002,
+          "height" : 768,
+          "seed" : 28,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 2493.9380420000002,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2699.2618750000001,
+          "height" : 768,
+          "seed" : 27,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 2699.2618750000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2913.4372499999999,
+          "height" : 768,
+          "seed" : 29,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 2913.4372499999999,
+          "width" : 1024
+        }
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 13.427425875000001,
+      "auto_after" : true,
+      "auto_before" : true,
+      "before" : {
+        "height" : 768,
+        "seed" : 28,
+        "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "display_size_before" : {
+        "height" : 1536,
+        "width" : 2048
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 33,
+        "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "name" : "auto-on-view-back-to-baseline-explicit",
+      "points" : [
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 13.712208,
+          "height" : 768,
+          "seed" : 30,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 13.712208,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 364.232125,
+          "height" : 768,
+          "seed" : 29,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 364.232125,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 429.744958,
+          "height" : 768,
+          "seed" : 5,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 48,
+          "t_ms" : 429.744958,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 639.16137500000002,
+          "height" : 768,
+          "seed" : 30,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 639.16137500000002,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 849.49962500000004,
+          "height" : 768,
+          "seed" : 6,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 48,
+          "t_ms" : 849.49962500000004,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1047.174792,
+          "height" : 768,
+          "seed" : 31,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1047.174792,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1254.517625,
+          "height" : 768,
+          "seed" : 31,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1254.517625,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1458.0800830000001,
+          "height" : 768,
+          "seed" : 32,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1458.0800830000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1673.0291669999999,
+          "height" : 768,
+          "seed" : 32,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1673.0291669999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1891.473792,
+          "height" : 768,
+          "seed" : 33,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1891.473792,
+          "width" : 1024
+        }
+      ],
+      "wait_s" : 2,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 15.743549458,
+      "auto_after" : false,
+      "auto_before" : true,
+      "before" : {
+        "height" : 768,
+        "seed" : 34,
+        "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "display_size_before" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 41,
+        "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "name" : "auto-off-view-800x600",
+      "points" : [
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 188.430792,
+          "height" : 768,
+          "seed" : 34,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 188.430792,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 402.110209,
+          "height" : 768,
+          "seed" : 35,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 402.110209,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 613.78870900000004,
+          "height" : 768,
+          "seed" : 35,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 613.78870900000004,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 820.73870899999997,
+          "height" : 768,
+          "seed" : 36,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 820.73870899999997,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1030.456042,
+          "height" : 768,
+          "seed" : 36,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1030.456042,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1246.0517090000001,
+          "height" : 768,
+          "seed" : 37,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1246.0517090000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1451.9090000000001,
+          "height" : 768,
+          "seed" : 37,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1451.9090000000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1660.2138749999999,
+          "height" : 768,
+          "seed" : 38,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1660.2138749999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1864.9074169999999,
+          "height" : 768,
+          "seed" : 38,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1864.9074169999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2073.636,
+          "height" : 768,
+          "seed" : 39,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 2073.636,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2277.8128750000001,
+          "height" : 768,
+          "seed" : 39,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 2277.8128750000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2493.3110419999998,
+          "height" : 768,
+          "seed" : 40,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 2493.3110419999998,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2699.8066250000002,
+          "height" : 768,
+          "seed" : 40,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 2699.8066250000002,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2906.4913750000001,
+          "height" : 768,
+          "seed" : 41,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 2906.4913750000001,
+          "width" : 1024
+        }
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 19.059311417,
+      "auto_after" : false,
+      "auto_before" : false,
+      "before" : {
+        "height" : 768,
+        "seed" : 41,
+        "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "display_size_before" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 46,
+        "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "name" : "auto-off-view-back-1024x768",
+      "points" : [
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 13.588082999999999,
+          "height" : 768,
+          "seed" : 42,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 13.588082999999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 212.42441600000001,
+          "height" : 768,
+          "seed" : 42,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 212.42441600000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 423.757541,
+          "height" : 768,
+          "seed" : 43,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 423.757541,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 626.66954099999998,
+          "height" : 768,
+          "seed" : 43,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 626.66954099999998,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 841.60016599999994,
+          "height" : 768,
+          "seed" : 44,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 841.60016599999994,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1051.7684159999999,
+          "height" : 768,
+          "seed" : 44,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1051.7684159999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1265.5065830000001,
+          "height" : 768,
+          "seed" : 45,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1265.5065830000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1474.3753750000001,
+          "height" : 768,
+          "seed" : 45,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1474.3753750000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1679.333333,
+          "height" : 768,
+          "seed" : 46,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 47,
+          "t_ms" : 1679.333333,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1885.5050409999999,
+          "height" : 768,
+          "seed" : 46,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1885.5050409999999,
+          "width" : 1024
+        }
+      ],
+      "wait_s" : 2,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 21.377479292,
+      "auto_after" : false,
+      "auto_before" : false,
+      "before" : {
+        "height" : 768,
+        "seed" : 47,
+        "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 600,
+        "width" : 800
+      },
+      "display_size_before" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "height_after" : 600,
+      "last" : {
+        "height" : 600,
+        "seed" : 8,
+        "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+        "surface_id" : 47,
+        "width" : 800
+      },
+      "name" : "explicit-reconfigure-800x600",
+      "points" : [
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 398.01262500000001,
+          "height" : 600,
+          "seed" : 2,
+          "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+          "surface_id" : 47,
+          "t_ms" : 398.01262500000001,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 599.75862500000005,
+          "height" : 600,
+          "seed" : 2,
+          "sha256" : "caf9cece3ea256ecd9b64ce27e219ce41fcb4d6e8b494a9433d35dde49463540",
+          "surface_id" : 48,
+          "t_ms" : 599.75862500000005,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 805.92475000000002,
+          "height" : 600,
+          "seed" : 3,
+          "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+          "surface_id" : 47,
+          "t_ms" : 805.92475000000002,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 1013.048958,
+          "height" : 600,
+          "seed" : 3,
+          "sha256" : "caf9cece3ea256ecd9b64ce27e219ce41fcb4d6e8b494a9433d35dde49463540",
+          "surface_id" : 48,
+          "t_ms" : 1013.048958,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 1221.951875,
+          "height" : 600,
+          "seed" : 4,
+          "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+          "surface_id" : 47,
+          "t_ms" : 1221.951875,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 1426.2592500000001,
+          "height" : 600,
+          "seed" : 4,
+          "sha256" : "caf9cece3ea256ecd9b64ce27e219ce41fcb4d6e8b494a9433d35dde49463540",
+          "surface_id" : 48,
+          "t_ms" : 1426.2592500000001,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 1643.4435410000001,
+          "height" : 600,
+          "seed" : 5,
+          "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+          "surface_id" : 47,
+          "t_ms" : 1643.4435410000001,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 1846.380375,
+          "height" : 600,
+          "seed" : 5,
+          "sha256" : "caf9cece3ea256ecd9b64ce27e219ce41fcb4d6e8b494a9433d35dde49463540",
+          "surface_id" : 48,
+          "t_ms" : 1846.380375,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 2062.8630830000002,
+          "height" : 600,
+          "seed" : 6,
+          "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+          "surface_id" : 47,
+          "t_ms" : 2062.8630830000002,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 2274.8522079999998,
+          "height" : 600,
+          "seed" : 6,
+          "sha256" : "caf9cece3ea256ecd9b64ce27e219ce41fcb4d6e8b494a9433d35dde49463540",
+          "surface_id" : 48,
+          "t_ms" : 2274.8522079999998,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 2479.205958,
+          "height" : 600,
+          "seed" : 7,
+          "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+          "surface_id" : 47,
+          "t_ms" : 2479.205958,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 2688.8891659999999,
+          "height" : 600,
+          "seed" : 7,
+          "sha256" : "caf9cece3ea256ecd9b64ce27e219ce41fcb4d6e8b494a9433d35dde49463540",
+          "surface_id" : 48,
+          "t_ms" : 2688.8891659999999,
+          "width" : 800
+        },
+        {
+          "bytes" : 1920000,
+          "elapsed_ms" : 2892.4686660000002,
+          "height" : 600,
+          "seed" : 8,
+          "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+          "surface_id" : 47,
+          "t_ms" : 2892.4686660000002,
+          "width" : 800
+        }
+      ],
+      "wait_s" : 3,
+      "width_after" : 800
+    },
+    {
+      "at_s" : 24.691504625,
+      "auto_after" : false,
+      "auto_before" : false,
+      "before" : {
+        "height" : 600,
+        "seed" : 9,
+        "sha256" : "8acf3b9d4b84f679dc1fb9720fddcfb7687184e9f89ba1905f1f93716e9fa8bb",
+        "surface_id" : 47,
+        "width" : 800
+      },
+      "display_size_after" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "display_size_before" : {
+        "height" : 600,
+        "width" : 800
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 8,
+        "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "name" : "explicit-reconfigure-back-1024x768",
+      "points" : [
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 423.58683300000001,
+          "height" : 768,
+          "seed" : 2,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 423.58683300000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 622.75079200000005,
+          "height" : 768,
+          "seed" : 2,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 357,
+          "t_ms" : 622.75079200000005,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 836.10512500000004,
+          "height" : 768,
+          "seed" : 3,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 836.10512500000004,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1038.4196669999999,
+          "height" : 768,
+          "seed" : 3,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 357,
+          "t_ms" : 1038.4196669999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1253.4260830000001,
+          "height" : 768,
+          "seed" : 4,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1253.4260830000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1462.014042,
+          "height" : 768,
+          "seed" : 4,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 357,
+          "t_ms" : 1462.014042,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1666.4530830000001,
+          "height" : 768,
+          "seed" : 5,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 1666.4530830000001,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1874.233958,
+          "height" : 768,
+          "seed" : 5,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 357,
+          "t_ms" : 1874.233958,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2086.6614169999998,
+          "height" : 768,
+          "seed" : 6,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 2086.6614169999998,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2294.7019169999999,
+          "height" : 768,
+          "seed" : 6,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 357,
+          "t_ms" : 2294.7019169999999,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2505.341375,
+          "height" : 768,
+          "seed" : 7,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 2505.341375,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2707.7974170000002,
+          "height" : 768,
+          "seed" : 7,
+          "sha256" : "7a0e2447b33a67b24bb8b3b5400f1514078298ccaa072c1199d515112abe7e7e",
+          "surface_id" : 357,
+          "t_ms" : 2707.7974170000002,
+          "width" : 1024
+        },
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2914.6931669999999,
+          "height" : 768,
+          "seed" : 8,
+          "sha256" : "d46b0ee0fd5075038a73f0b2e8e558f9099750f9cf312f8d1ca6bf10655b2ba7",
+          "surface_id" : 19,
+          "t_ms" : 2914.6931669999999,
+          "width" : 1024
+        }
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    }
+  ],
+  "height" : 768,
+  "hidden_all_along" : true,
+  "memory_mib" : 2048,
+  "mode" : "g",
+  "notes" : [
+    "2026-12-20T08:59:24.254Z display.reconfigure(1024x768) returned",
+    "2026-12-20T08:59:32.204Z display.reconfigure(800x600) returned",
+    "2026-12-20T08:59:35.518Z display.reconfigure(1024x768) returned"
+  ],
+  "setup" : "mount -t proc proc \/proc; mount -t sysfs sys \/sys; mount -t devtmpfs dev \/dev; mkdir -p \/dev\/pts; mount -t devpts devpts \/dev\/pts; mount -t tmpfs tmpfs \/run; mkdir -p \/run\/lock; mount -t tmpfs tmpfs \/tmp; modprobe -a virtiofs virtio_gpu hid hid_generic usbhid evdev 2>\/dev\/null; sleep 1; date -u +%s; echo __S36_DONE_1_$?__\r\n\u001b[?2004l\r1797757156\r\n__S36_DONE_1_0__\r\n\u001b[?2004hroot@localhost:~# ",
+  "share" : "mkdir -p \/mnt\/s; mount -t virtiofs s36 \/mnt\/s 2>&1; echo mount_rc=$?; ls \/sys\/class\/graphics\/fb0 >\/dev\/null 2>&1; echo fb_rc=$?; cat \/sys\/class\/graphics\/fb0\/virtual_size 2>&1; echo __S36_DONE_2_$?__\r\n\u001b[?2004l\rmount_rc=0\r\nfb_rc=0\r\n1024,768\r\n__S36_DONE_2_0__\r\n\u001b[?2004hroot@localhost:~# ",
+  "shell_prompt_s" : 4.4311802079999998,
+  "started_after_s" : 0.065956083000000013,
+  "started_at" : "2026-12-20T08:59:10.826Z",
+  "total_s" : 28.009452958000001,
+  "width" : 1024
+}

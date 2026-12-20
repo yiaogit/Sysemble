@@ -1,0 +1,1024 @@
+{
+  "count" : 97,
+  "description" : "95 printable ASCII in codepoint order, then tab and newline",
+  "entries" : [
+    {
+      "characters" : " ",
+      "characters_ignoring_modifiers" : " ",
+      "codepoint" : 32,
+      "mac_key_code" : 49,
+      "press" : [
+        "spc"
+      ],
+      "shown" : " "
+    },
+    {
+      "characters" : "!",
+      "characters_ignoring_modifiers" : "1",
+      "codepoint" : 33,
+      "mac_key_code" : 18,
+      "press" : [
+        "shift",
+        "1"
+      ],
+      "shown" : "!"
+    },
+    {
+      "characters" : "\"",
+      "characters_ignoring_modifiers" : "'",
+      "codepoint" : 34,
+      "mac_key_code" : 39,
+      "press" : [
+        "shift",
+        "apostrophe"
+      ],
+      "shown" : "\""
+    },
+    {
+      "characters" : "#",
+      "characters_ignoring_modifiers" : "3",
+      "codepoint" : 35,
+      "mac_key_code" : 20,
+      "press" : [
+        "shift",
+        "3"
+      ],
+      "shown" : "#"
+    },
+    {
+      "characters" : "$",
+      "characters_ignoring_modifiers" : "4",
+      "codepoint" : 36,
+      "mac_key_code" : 21,
+      "press" : [
+        "shift",
+        "4"
+      ],
+      "shown" : "$"
+    },
+    {
+      "characters" : "%",
+      "characters_ignoring_modifiers" : "5",
+      "codepoint" : 37,
+      "mac_key_code" : 23,
+      "press" : [
+        "shift",
+        "5"
+      ],
+      "shown" : "%"
+    },
+    {
+      "characters" : "&",
+      "characters_ignoring_modifiers" : "7",
+      "codepoint" : 38,
+      "mac_key_code" : 26,
+      "press" : [
+        "shift",
+        "7"
+      ],
+      "shown" : "&"
+    },
+    {
+      "characters" : "'",
+      "characters_ignoring_modifiers" : "'",
+      "codepoint" : 39,
+      "mac_key_code" : 39,
+      "press" : [
+        "apostrophe"
+      ],
+      "shown" : "'"
+    },
+    {
+      "characters" : "(",
+      "characters_ignoring_modifiers" : "9",
+      "codepoint" : 40,
+      "mac_key_code" : 25,
+      "press" : [
+        "shift",
+        "9"
+      ],
+      "shown" : "("
+    },
+    {
+      "characters" : ")",
+      "characters_ignoring_modifiers" : "0",
+      "codepoint" : 41,
+      "mac_key_code" : 29,
+      "press" : [
+        "shift",
+        "0"
+      ],
+      "shown" : ")"
+    },
+    {
+      "characters" : "*",
+      "characters_ignoring_modifiers" : "8",
+      "codepoint" : 42,
+      "mac_key_code" : 28,
+      "press" : [
+        "shift",
+        "8"
+      ],
+      "shown" : "*"
+    },
+    {
+      "characters" : "+",
+      "characters_ignoring_modifiers" : "=",
+      "codepoint" : 43,
+      "mac_key_code" : 24,
+      "press" : [
+        "shift",
+        "equal"
+      ],
+      "shown" : "+"
+    },
+    {
+      "characters" : ",",
+      "characters_ignoring_modifiers" : ",",
+      "codepoint" : 44,
+      "mac_key_code" : 43,
+      "press" : [
+        "comma"
+      ],
+      "shown" : ","
+    },
+    {
+      "characters" : "-",
+      "characters_ignoring_modifiers" : "-",
+      "codepoint" : 45,
+      "mac_key_code" : 27,
+      "press" : [
+        "minus"
+      ],
+      "shown" : "-"
+    },
+    {
+      "characters" : ".",
+      "characters_ignoring_modifiers" : ".",
+      "codepoint" : 46,
+      "mac_key_code" : 47,
+      "press" : [
+        "dot"
+      ],
+      "shown" : "."
+    },
+    {
+      "characters" : "\/",
+      "characters_ignoring_modifiers" : "\/",
+      "codepoint" : 47,
+      "mac_key_code" : 44,
+      "press" : [
+        "slash"
+      ],
+      "shown" : "\/"
+    },
+    {
+      "characters" : "0",
+      "characters_ignoring_modifiers" : "0",
+      "codepoint" : 48,
+      "mac_key_code" : 29,
+      "press" : [
+        "0"
+      ],
+      "shown" : "0"
+    },
+    {
+      "characters" : "1",
+      "characters_ignoring_modifiers" : "1",
+      "codepoint" : 49,
+      "mac_key_code" : 18,
+      "press" : [
+        "1"
+      ],
+      "shown" : "1"
+    },
+    {
+      "characters" : "2",
+      "characters_ignoring_modifiers" : "2",
+      "codepoint" : 50,
+      "mac_key_code" : 19,
+      "press" : [
+        "2"
+      ],
+      "shown" : "2"
+    },
+    {
+      "characters" : "3",
+      "characters_ignoring_modifiers" : "3",
+      "codepoint" : 51,
+      "mac_key_code" : 20,
+      "press" : [
+        "3"
+      ],
+      "shown" : "3"
+    },
+    {
+      "characters" : "4",
+      "characters_ignoring_modifiers" : "4",
+      "codepoint" : 52,
+      "mac_key_code" : 21,
+      "press" : [
+        "4"
+      ],
+      "shown" : "4"
+    },
+    {
+      "characters" : "5",
+      "characters_ignoring_modifiers" : "5",
+      "codepoint" : 53,
+      "mac_key_code" : 23,
+      "press" : [
+        "5"
+      ],
+      "shown" : "5"
+    },
+    {
+      "characters" : "6",
+      "characters_ignoring_modifiers" : "6",
+      "codepoint" : 54,
+      "mac_key_code" : 22,
+      "press" : [
+        "6"
+      ],
+      "shown" : "6"
+    },
+    {
+      "characters" : "7",
+      "characters_ignoring_modifiers" : "7",
+      "codepoint" : 55,
+      "mac_key_code" : 26,
+      "press" : [
+        "7"
+      ],
+      "shown" : "7"
+    },
+    {
+      "characters" : "8",
+      "characters_ignoring_modifiers" : "8",
+      "codepoint" : 56,
+      "mac_key_code" : 28,
+      "press" : [
+        "8"
+      ],
+      "shown" : "8"
+    },
+    {
+      "characters" : "9",
+      "characters_ignoring_modifiers" : "9",
+      "codepoint" : 57,
+      "mac_key_code" : 25,
+      "press" : [
+        "9"
+      ],
+      "shown" : "9"
+    },
+    {
+      "characters" : ":",
+      "characters_ignoring_modifiers" : ";",
+      "codepoint" : 58,
+      "mac_key_code" : 41,
+      "press" : [
+        "shift",
+        "semicolon"
+      ],
+      "shown" : ":"
+    },
+    {
+      "characters" : ";",
+      "characters_ignoring_modifiers" : ";",
+      "codepoint" : 59,
+      "mac_key_code" : 41,
+      "press" : [
+        "semicolon"
+      ],
+      "shown" : ";"
+    },
+    {
+      "characters" : "<",
+      "characters_ignoring_modifiers" : ",",
+      "codepoint" : 60,
+      "mac_key_code" : 43,
+      "press" : [
+        "shift",
+        "comma"
+      ],
+      "shown" : "<"
+    },
+    {
+      "characters" : "=",
+      "characters_ignoring_modifiers" : "=",
+      "codepoint" : 61,
+      "mac_key_code" : 24,
+      "press" : [
+        "equal"
+      ],
+      "shown" : "="
+    },
+    {
+      "characters" : ">",
+      "characters_ignoring_modifiers" : ".",
+      "codepoint" : 62,
+      "mac_key_code" : 47,
+      "press" : [
+        "shift",
+        "dot"
+      ],
+      "shown" : ">"
+    },
+    {
+      "characters" : "?",
+      "characters_ignoring_modifiers" : "\/",
+      "codepoint" : 63,
+      "mac_key_code" : 44,
+      "press" : [
+        "shift",
+        "slash"
+      ],
+      "shown" : "?"
+    },
+    {
+      "characters" : "@",
+      "characters_ignoring_modifiers" : "2",
+      "codepoint" : 64,
+      "mac_key_code" : 19,
+      "press" : [
+        "shift",
+        "2"
+      ],
+      "shown" : "@"
+    },
+    {
+      "characters" : "A",
+      "characters_ignoring_modifiers" : "a",
+      "codepoint" : 65,
+      "mac_key_code" : 0,
+      "press" : [
+        "shift",
+        "a"
+      ],
+      "shown" : "A"
+    },
+    {
+      "characters" : "B",
+      "characters_ignoring_modifiers" : "b",
+      "codepoint" : 66,
+      "mac_key_code" : 11,
+      "press" : [
+        "shift",
+        "b"
+      ],
+      "shown" : "B"
+    },
+    {
+      "characters" : "C",
+      "characters_ignoring_modifiers" : "c",
+      "codepoint" : 67,
+      "mac_key_code" : 8,
+      "press" : [
+        "shift",
+        "c"
+      ],
+      "shown" : "C"
+    },
+    {
+      "characters" : "D",
+      "characters_ignoring_modifiers" : "d",
+      "codepoint" : 68,
+      "mac_key_code" : 2,
+      "press" : [
+        "shift",
+        "d"
+      ],
+      "shown" : "D"
+    },
+    {
+      "characters" : "E",
+      "characters_ignoring_modifiers" : "e",
+      "codepoint" : 69,
+      "mac_key_code" : 14,
+      "press" : [
+        "shift",
+        "e"
+      ],
+      "shown" : "E"
+    },
+    {
+      "characters" : "F",
+      "characters_ignoring_modifiers" : "f",
+      "codepoint" : 70,
+      "mac_key_code" : 3,
+      "press" : [
+        "shift",
+        "f"
+      ],
+      "shown" : "F"
+    },
+    {
+      "characters" : "G",
+      "characters_ignoring_modifiers" : "g",
+      "codepoint" : 71,
+      "mac_key_code" : 5,
+      "press" : [
+        "shift",
+        "g"
+      ],
+      "shown" : "G"
+    },
+    {
+      "characters" : "H",
+      "characters_ignoring_modifiers" : "h",
+      "codepoint" : 72,
+      "mac_key_code" : 4,
+      "press" : [
+        "shift",
+        "h"
+      ],
+      "shown" : "H"
+    },
+    {
+      "characters" : "I",
+      "characters_ignoring_modifiers" : "i",
+      "codepoint" : 73,
+      "mac_key_code" : 34,
+      "press" : [
+        "shift",
+        "i"
+      ],
+      "shown" : "I"
+    },
+    {
+      "characters" : "J",
+      "characters_ignoring_modifiers" : "j",
+      "codepoint" : 74,
+      "mac_key_code" : 38,
+      "press" : [
+        "shift",
+        "j"
+      ],
+      "shown" : "J"
+    },
+    {
+      "characters" : "K",
+      "characters_ignoring_modifiers" : "k",
+      "codepoint" : 75,
+      "mac_key_code" : 40,
+      "press" : [
+        "shift",
+        "k"
+      ],
+      "shown" : "K"
+    },
+    {
+      "characters" : "L",
+      "characters_ignoring_modifiers" : "l",
+      "codepoint" : 76,
+      "mac_key_code" : 37,
+      "press" : [
+        "shift",
+        "l"
+      ],
+      "shown" : "L"
+    },
+    {
+      "characters" : "M",
+      "characters_ignoring_modifiers" : "m",
+      "codepoint" : 77,
+      "mac_key_code" : 46,
+      "press" : [
+        "shift",
+        "m"
+      ],
+      "shown" : "M"
+    },
+    {
+      "characters" : "N",
+      "characters_ignoring_modifiers" : "n",
+      "codepoint" : 78,
+      "mac_key_code" : 45,
+      "press" : [
+        "shift",
+        "n"
+      ],
+      "shown" : "N"
+    },
+    {
+      "characters" : "O",
+      "characters_ignoring_modifiers" : "o",
+      "codepoint" : 79,
+      "mac_key_code" : 31,
+      "press" : [
+        "shift",
+        "o"
+      ],
+      "shown" : "O"
+    },
+    {
+      "characters" : "P",
+      "characters_ignoring_modifiers" : "p",
+      "codepoint" : 80,
+      "mac_key_code" : 35,
+      "press" : [
+        "shift",
+        "p"
+      ],
+      "shown" : "P"
+    },
+    {
+      "characters" : "Q",
+      "characters_ignoring_modifiers" : "q",
+      "codepoint" : 81,
+      "mac_key_code" : 12,
+      "press" : [
+        "shift",
+        "q"
+      ],
+      "shown" : "Q"
+    },
+    {
+      "characters" : "R",
+      "characters_ignoring_modifiers" : "r",
+      "codepoint" : 82,
+      "mac_key_code" : 15,
+      "press" : [
+        "shift",
+        "r"
+      ],
+      "shown" : "R"
+    },
+    {
+      "characters" : "S",
+      "characters_ignoring_modifiers" : "s",
+      "codepoint" : 83,
+      "mac_key_code" : 1,
+      "press" : [
+        "shift",
+        "s"
+      ],
+      "shown" : "S"
+    },
+    {
+      "characters" : "T",
+      "characters_ignoring_modifiers" : "t",
+      "codepoint" : 84,
+      "mac_key_code" : 17,
+      "press" : [
+        "shift",
+        "t"
+      ],
+      "shown" : "T"
+    },
+    {
+      "characters" : "U",
+      "characters_ignoring_modifiers" : "u",
+      "codepoint" : 85,
+      "mac_key_code" : 32,
+      "press" : [
+        "shift",
+        "u"
+      ],
+      "shown" : "U"
+    },
+    {
+      "characters" : "V",
+      "characters_ignoring_modifiers" : "v",
+      "codepoint" : 86,
+      "mac_key_code" : 9,
+      "press" : [
+        "shift",
+        "v"
+      ],
+      "shown" : "V"
+    },
+    {
+      "characters" : "W",
+      "characters_ignoring_modifiers" : "w",
+      "codepoint" : 87,
+      "mac_key_code" : 13,
+      "press" : [
+        "shift",
+        "w"
+      ],
+      "shown" : "W"
+    },
+    {
+      "characters" : "X",
+      "characters_ignoring_modifiers" : "x",
+      "codepoint" : 88,
+      "mac_key_code" : 7,
+      "press" : [
+        "shift",
+        "x"
+      ],
+      "shown" : "X"
+    },
+    {
+      "characters" : "Y",
+      "characters_ignoring_modifiers" : "y",
+      "codepoint" : 89,
+      "mac_key_code" : 16,
+      "press" : [
+        "shift",
+        "y"
+      ],
+      "shown" : "Y"
+    },
+    {
+      "characters" : "Z",
+      "characters_ignoring_modifiers" : "z",
+      "codepoint" : 90,
+      "mac_key_code" : 6,
+      "press" : [
+        "shift",
+        "z"
+      ],
+      "shown" : "Z"
+    },
+    {
+      "characters" : "[",
+      "characters_ignoring_modifiers" : "[",
+      "codepoint" : 91,
+      "mac_key_code" : 33,
+      "press" : [
+        "bracket_left"
+      ],
+      "shown" : "["
+    },
+    {
+      "characters" : "\\",
+      "characters_ignoring_modifiers" : "\\",
+      "codepoint" : 92,
+      "mac_key_code" : 42,
+      "press" : [
+        "backslash"
+      ],
+      "shown" : "\\"
+    },
+    {
+      "characters" : "]",
+      "characters_ignoring_modifiers" : "]",
+      "codepoint" : 93,
+      "mac_key_code" : 30,
+      "press" : [
+        "bracket_right"
+      ],
+      "shown" : "]"
+    },
+    {
+      "characters" : "^",
+      "characters_ignoring_modifiers" : "6",
+      "codepoint" : 94,
+      "mac_key_code" : 22,
+      "press" : [
+        "shift",
+        "6"
+      ],
+      "shown" : "^"
+    },
+    {
+      "characters" : "_",
+      "characters_ignoring_modifiers" : "-",
+      "codepoint" : 95,
+      "mac_key_code" : 27,
+      "press" : [
+        "shift",
+        "minus"
+      ],
+      "shown" : "_"
+    },
+    {
+      "characters" : "`",
+      "characters_ignoring_modifiers" : "`",
+      "codepoint" : 96,
+      "mac_key_code" : 50,
+      "press" : [
+        "grave_accent"
+      ],
+      "shown" : "`"
+    },
+    {
+      "characters" : "a",
+      "characters_ignoring_modifiers" : "a",
+      "codepoint" : 97,
+      "mac_key_code" : 0,
+      "press" : [
+        "a"
+      ],
+      "shown" : "a"
+    },
+    {
+      "characters" : "b",
+      "characters_ignoring_modifiers" : "b",
+      "codepoint" : 98,
+      "mac_key_code" : 11,
+      "press" : [
+        "b"
+      ],
+      "shown" : "b"
+    },
+    {
+      "characters" : "c",
+      "characters_ignoring_modifiers" : "c",
+      "codepoint" : 99,
+      "mac_key_code" : 8,
+      "press" : [
+        "c"
+      ],
+      "shown" : "c"
+    },
+    {
+      "characters" : "d",
+      "characters_ignoring_modifiers" : "d",
+      "codepoint" : 100,
+      "mac_key_code" : 2,
+      "press" : [
+        "d"
+      ],
+      "shown" : "d"
+    },
+    {
+      "characters" : "e",
+      "characters_ignoring_modifiers" : "e",
+      "codepoint" : 101,
+      "mac_key_code" : 14,
+      "press" : [
+        "e"
+      ],
+      "shown" : "e"
+    },
+    {
+      "characters" : "f",
+      "characters_ignoring_modifiers" : "f",
+      "codepoint" : 102,
+      "mac_key_code" : 3,
+      "press" : [
+        "f"
+      ],
+      "shown" : "f"
+    },
+    {
+      "characters" : "g",
+      "characters_ignoring_modifiers" : "g",
+      "codepoint" : 103,
+      "mac_key_code" : 5,
+      "press" : [
+        "g"
+      ],
+      "shown" : "g"
+    },
+    {
+      "characters" : "h",
+      "characters_ignoring_modifiers" : "h",
+      "codepoint" : 104,
+      "mac_key_code" : 4,
+      "press" : [
+        "h"
+      ],
+      "shown" : "h"
+    },
+    {
+      "characters" : "i",
+      "characters_ignoring_modifiers" : "i",
+      "codepoint" : 105,
+      "mac_key_code" : 34,
+      "press" : [
+        "i"
+      ],
+      "shown" : "i"
+    },
+    {
+      "characters" : "j",
+      "characters_ignoring_modifiers" : "j",
+      "codepoint" : 106,
+      "mac_key_code" : 38,
+      "press" : [
+        "j"
+      ],
+      "shown" : "j"
+    },
+    {
+      "characters" : "k",
+      "characters_ignoring_modifiers" : "k",
+      "codepoint" : 107,
+      "mac_key_code" : 40,
+      "press" : [
+        "k"
+      ],
+      "shown" : "k"
+    },
+    {
+      "characters" : "l",
+      "characters_ignoring_modifiers" : "l",
+      "codepoint" : 108,
+      "mac_key_code" : 37,
+      "press" : [
+        "l"
+      ],
+      "shown" : "l"
+    },
+    {
+      "characters" : "m",
+      "characters_ignoring_modifiers" : "m",
+      "codepoint" : 109,
+      "mac_key_code" : 46,
+      "press" : [
+        "m"
+      ],
+      "shown" : "m"
+    },
+    {
+      "characters" : "n",
+      "characters_ignoring_modifiers" : "n",
+      "codepoint" : 110,
+      "mac_key_code" : 45,
+      "press" : [
+        "n"
+      ],
+      "shown" : "n"
+    },
+    {
+      "characters" : "o",
+      "characters_ignoring_modifiers" : "o",
+      "codepoint" : 111,
+      "mac_key_code" : 31,
+      "press" : [
+        "o"
+      ],
+      "shown" : "o"
+    },
+    {
+      "characters" : "p",
+      "characters_ignoring_modifiers" : "p",
+      "codepoint" : 112,
+      "mac_key_code" : 35,
+      "press" : [
+        "p"
+      ],
+      "shown" : "p"
+    },
+    {
+      "characters" : "q",
+      "characters_ignoring_modifiers" : "q",
+      "codepoint" : 113,
+      "mac_key_code" : 12,
+      "press" : [
+        "q"
+      ],
+      "shown" : "q"
+    },
+    {
+      "characters" : "r",
+      "characters_ignoring_modifiers" : "r",
+      "codepoint" : 114,
+      "mac_key_code" : 15,
+      "press" : [
+        "r"
+      ],
+      "shown" : "r"
+    },
+    {
+      "characters" : "s",
+      "characters_ignoring_modifiers" : "s",
+      "codepoint" : 115,
+      "mac_key_code" : 1,
+      "press" : [
+        "s"
+      ],
+      "shown" : "s"
+    },
+    {
+      "characters" : "t",
+      "characters_ignoring_modifiers" : "t",
+      "codepoint" : 116,
+      "mac_key_code" : 17,
+      "press" : [
+        "t"
+      ],
+      "shown" : "t"
+    },
+    {
+      "characters" : "u",
+      "characters_ignoring_modifiers" : "u",
+      "codepoint" : 117,
+      "mac_key_code" : 32,
+      "press" : [
+        "u"
+      ],
+      "shown" : "u"
+    },
+    {
+      "characters" : "v",
+      "characters_ignoring_modifiers" : "v",
+      "codepoint" : 118,
+      "mac_key_code" : 9,
+      "press" : [
+        "v"
+      ],
+      "shown" : "v"
+    },
+    {
+      "characters" : "w",
+      "characters_ignoring_modifiers" : "w",
+      "codepoint" : 119,
+      "mac_key_code" : 13,
+      "press" : [
+        "w"
+      ],
+      "shown" : "w"
+    },
+    {
+      "characters" : "x",
+      "characters_ignoring_modifiers" : "x",
+      "codepoint" : 120,
+      "mac_key_code" : 7,
+      "press" : [
+        "x"
+      ],
+      "shown" : "x"
+    },
+    {
+      "characters" : "y",
+      "characters_ignoring_modifiers" : "y",
+      "codepoint" : 121,
+      "mac_key_code" : 16,
+      "press" : [
+        "y"
+      ],
+      "shown" : "y"
+    },
+    {
+      "characters" : "z",
+      "characters_ignoring_modifiers" : "z",
+      "codepoint" : 122,
+      "mac_key_code" : 6,
+      "press" : [
+        "z"
+      ],
+      "shown" : "z"
+    },
+    {
+      "characters" : "{",
+      "characters_ignoring_modifiers" : "[",
+      "codepoint" : 123,
+      "mac_key_code" : 33,
+      "press" : [
+        "shift",
+        "bracket_left"
+      ],
+      "shown" : "{"
+    },
+    {
+      "characters" : "|",
+      "characters_ignoring_modifiers" : "\\",
+      "codepoint" : 124,
+      "mac_key_code" : 42,
+      "press" : [
+        "shift",
+        "backslash"
+      ],
+      "shown" : "|"
+    },
+    {
+      "characters" : "}",
+      "characters_ignoring_modifiers" : "]",
+      "codepoint" : 125,
+      "mac_key_code" : 30,
+      "press" : [
+        "shift",
+        "bracket_right"
+      ],
+      "shown" : "}"
+    },
+    {
+      "characters" : "~",
+      "characters_ignoring_modifiers" : "`",
+      "codepoint" : 126,
+      "mac_key_code" : 50,
+      "press" : [
+        "shift",
+        "grave_accent"
+      ],
+      "shown" : "~"
+    },
+    {
+      "characters" : "\t",
+      "characters_ignoring_modifiers" : "\t",
+      "codepoint" : 9,
+      "mac_key_code" : 48,
+      "press" : [
+        "tab"
+      ],
+      "shown" : "\\t"
+    },
+    {
+      "characters" : "\n",
+      "characters_ignoring_modifiers" : "\n",
+      "codepoint" : 10,
+      "mac_key_code" : 36,
+      "press" : [
+        "ret"
+      ],
+      "shown" : "\\n"
+    }
+  ],
+  "source" : "crates\/sysemble-runtime\/src\/target\/keys.rs"
+}

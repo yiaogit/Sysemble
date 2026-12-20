@@ -1,0 +1,26 @@
+[!p]104[?7h[6n[32766;32766H[6n[!p]104[?7h[6n[32766;32766H[6n
+Debian GNU/Linux 13 localhost hvc0
+
+localhost login: root (automatic login)
+
+Linux localhost 6.12.121+deb13-arm64 #1 SMP Debian 6.12.121-1 (2026-12-06) aarch64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+[?2004hroot@localhost:~# mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev; mkdir -p /dev/pts; mount -t devpts devpts /dev/pts; mount -t tmpfs tmpfs /run; mkdir -p /run/lock; mount -t tmpfs tmpfs /tmp; modprobe -a virtiofs virtio_gpu hid hid_generic usbhid evdev 2>/dev/null; sleep 1; date -u +%s; echo __S36_DONE_1_$?__
+[?2004l1797761867
+__S36_DONE_1_0__
+[?2004hroot@localhost:~# mkdir -p /mnt/s; mount -t virtiofs s36 /mnt/s 2>&1; echo mount_rc=$?; ls /sys/class/graphics/fb0 >/dev/null 2>&1; echo fb_rc=$?; cat /sys/class/graphics/fb0/virtual_size 2>&1; echo __S36_DONE_2_$?__
+[?2004lmount_rc=0
+fb_rc=0
+1024,768
+__S36_DONE_2_0__
+[?2004hroot@localhost:~# (i=0; while :; do i=$((i+1)); echo S36-i-watch-$i; sleep 0.02; done) >/dev/tty1 2>&1 & echo started; echo __S36_DONE_3_$?__
+[?2004l[1] 615
+started
+__S36_DONE_3_0__
+[?2004hroot@localhost:~# 

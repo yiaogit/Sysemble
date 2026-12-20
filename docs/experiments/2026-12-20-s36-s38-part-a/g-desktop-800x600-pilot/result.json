@@ -1,0 +1,286 @@
+{
+  "app_activation_policy" : "accessory",
+  "boot" : "desktop",
+  "bootstrap_ip" : "192.168.64.14\n",
+  "bootstrap_ready_s" : 5.4872420000000002,
+  "desktop_probe" : "active\nxorg=1\nsession=1\nterminal=0\n1024,768\n",
+  "desktop_probe_later" : "1024,768\n",
+  "desktop_ready_s" : 6.8589032090000002,
+  "exit" : 0,
+  "final_frame" : {
+    "height" : 768,
+    "width" : 1024
+  },
+  "finished_at" : "2026-12-20T08:58:04.913Z",
+  "g_cases" : [
+    {
+      "at_s" : 12.768111917000001,
+      "auto_after" : true,
+      "auto_before" : false,
+      "before" : {
+        "height" : 768,
+        "seed" : 18,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 1200,
+        "width" : 1600
+      },
+      "display_size_before" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "name" : "auto-on-view-800x600",
+      "points" : [
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 2034.7711670000001,
+          "height" : 768,
+          "seed" : 17,
+          "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+          "surface_id" : 47,
+          "t_ms" : 2034.7711670000001,
+          "width" : 1024
+        }
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 16.097691292,
+      "auto_after" : true,
+      "auto_before" : true,
+      "before" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 1536,
+        "width" : 2048
+      },
+      "display_size_before" : {
+        "height" : 1200,
+        "width" : 1600
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "name" : "auto-on-view-back-1024x768",
+      "points" : [
+
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 19.425529542,
+      "auto_after" : true,
+      "auto_before" : true,
+      "before" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "display_size_before" : {
+        "height" : 1536,
+        "width" : 2048
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "name" : "auto-on-view-back-to-baseline-explicit",
+      "points" : [
+
+      ],
+      "wait_s" : 2,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 21.743393917000002,
+      "auto_after" : false,
+      "auto_before" : true,
+      "before" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "display_size_before" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "name" : "auto-off-view-800x600",
+      "points" : [
+
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 25.066433959000001,
+      "auto_after" : false,
+      "auto_before" : false,
+      "before" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "display_size_before" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "name" : "auto-off-view-back-1024x768",
+      "points" : [
+
+      ],
+      "wait_s" : 2,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 27.384468959000003,
+      "auto_after" : false,
+      "auto_before" : false,
+      "before" : {
+        "height" : 768,
+        "seed" : 17,
+        "sha256" : "e1278673b9a97ce6780cd193807155673e46455683995b2c59ef26203097c765",
+        "surface_id" : 47,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 600,
+        "width" : 800
+      },
+      "display_size_before" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 19,
+        "sha256" : "5aac92f273390c550873a06920e3e35e39f2bfb61cf2157b34811fd4392899e4",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "name" : "explicit-reconfigure-800x600",
+      "points" : [
+        {
+          "bytes" : 3145728,
+          "elapsed_ms" : 1570.4101659999999,
+          "height" : 768,
+          "seed" : 19,
+          "sha256" : "5aac92f273390c550873a06920e3e35e39f2bfb61cf2157b34811fd4392899e4",
+          "surface_id" : 19,
+          "t_ms" : 1570.4101659999999,
+          "width" : 1024
+        }
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    },
+    {
+      "at_s" : 30.709495,
+      "auto_after" : false,
+      "auto_before" : false,
+      "before" : {
+        "height" : 768,
+        "seed" : 19,
+        "sha256" : "5aac92f273390c550873a06920e3e35e39f2bfb61cf2157b34811fd4392899e4",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "display_size_after" : {
+        "height" : 768,
+        "width" : 1024
+      },
+      "display_size_before" : {
+        "height" : 600,
+        "width" : 800
+      },
+      "height_after" : 768,
+      "last" : {
+        "height" : 768,
+        "seed" : 19,
+        "sha256" : "5aac92f273390c550873a06920e3e35e39f2bfb61cf2157b34811fd4392899e4",
+        "surface_id" : 19,
+        "width" : 1024
+      },
+      "name" : "explicit-reconfigure-back-1024x768",
+      "points" : [
+
+      ],
+      "wait_s" : 3,
+      "width_after" : 1024
+    }
+  ],
+  "height" : 768,
+  "hidden_all_along" : true,
+  "memory_mib" : 2048,
+  "mode" : "g",
+  "notes" : [
+    "2026-12-20T08:57:50.304Z display.reconfigure(1024x768) returned",
+    "2026-12-20T08:57:58.263Z display.reconfigure(800x600) returned",
+    "2026-12-20T08:58:01.588Z display.reconfigure(1024x768) returned"
+  ],
+  "started_after_s" : 0.075346959000000005,
+  "started_at" : "2026-12-20T08:57:30.878Z",
+  "total_s" : 34.034547124999996,
+  "width" : 1024
+}

@@ -1,0 +1,84 @@
+{
+  "fastest_all_three_equal_ms" : 2,
+  "note" : "fastest means the smallest hold+gap whose three passes were byte-exact",
+  "tiers" : [
+    {
+      "all_equal" : true,
+      "all_error_shapes" : "see b-runs.partial.json",
+      "chars_per_s_each" : [
+        7.3953828598240108,
+        7.3872036850208902,
+        7.3948929192288988
+      ],
+      "chars_per_s_max" : 7.3953828598240108,
+      "chars_per_s_min" : 7.3872036850208902,
+      "runs" : 3,
+      "tier_ms" : 50
+    },
+    {
+      "all_equal" : true,
+      "all_error_shapes" : "see b-runs.partial.json",
+      "chars_per_s_each" : [
+        12.159228607502641,
+        12.156742953445923,
+        12.163135404712879
+      ],
+      "chars_per_s_max" : 12.163135404712879,
+      "chars_per_s_min" : 12.156742953445923,
+      "runs" : 3,
+      "tier_ms" : 30
+    },
+    {
+      "all_equal" : true,
+      "all_error_shapes" : "see b-runs.partial.json",
+      "chars_per_s_each" : [
+        17.74956680334892,
+        17.728632748327794,
+        17.733490847371307
+      ],
+      "chars_per_s_max" : 17.74956680334892,
+      "chars_per_s_min" : 17.728632748327794,
+      "runs" : 3,
+      "tier_ms" : 20
+    },
+    {
+      "all_equal" : true,
+      "all_error_shapes" : "see b-runs.partial.json",
+      "chars_per_s_each" : [
+        33.409619174224169,
+        33.418387634601125,
+        33.418631207540834
+      ],
+      "chars_per_s_max" : 33.418631207540834,
+      "chars_per_s_min" : 33.409619174224169,
+      "runs" : 3,
+      "tier_ms" : 10
+    },
+    {
+      "all_equal" : true,
+      "all_error_shapes" : "see b-runs.partial.json",
+      "chars_per_s_each" : [
+        62.789796494816123,
+        62.657606949757763,
+        62.737866558258006
+      ],
+      "chars_per_s_max" : 62.789796494816123,
+      "chars_per_s_min" : 62.657606949757763,
+      "runs" : 3,
+      "tier_ms" : 5
+    },
+    {
+      "all_equal" : true,
+      "all_error_shapes" : "see b-runs.partial.json",
+      "chars_per_s_each" : [
+        131.87630055089161,
+        132.06468410710633,
+        132.5210030175858
+      ],
+      "chars_per_s_max" : 132.5210030175858,
+      "chars_per_s_min" : 131.87630055089161,
+      "runs" : 3,
+      "tier_ms" : 2
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+[!p]104[?7h[6n[32766;32766H[6n[!p]104[?7h[6n[32766;32766H[6n
+Debian GNU/Linux 13 localhost hvc0
+
+localhost login: root (automatic login)
+
+Linux localhost 6.12.121+deb13-arm64 #1 SMP Debian 6.12.121-1 (2026-12-06) aarch64
+
+The programs included with the Debian GNU/Linux system are free software;
+the exact distribution terms for each program are described in the
+individual files in /usr/share/doc/*/copyright.
+
+Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent
+permitted by applicable law.
+[?2004hroot@localhost:~# modprobe virtiofs 2>/dev/null || true; mkdir -p /mnt/s38; mount -t virtiofs s38 /mnt/s38 2>&1; echo mount_rc=$?; ls /mnt/s38/rawio.py >/dev/null 2>&1; echo rawio_rc=$?; ls /sys/class/graphics/fb0 >/dev/null 2>&1; echo fb_rc=$?; cat /sys/class/graphics/fb0/virtual_size 2>&1; echo __S38_DONE_1_$?__
+[?2004lmount_rc=0
+rawio_rc=0
+fb_rc=0
+1024,768
+__S38_DONE_1_0__
+[?2004hroot@localhost:~# echo getty_before=$(pgrep -a agetty | tr '\n' '|'); echo getty_unit_before=$(systemctl is-active getty@tty1.service 2>&1); systemctl stop getty@tty1.service >/dev/null 2>&1 || true; pkill -x agetty >/dev/null 2>&1 || true; sleep 0.3; echo getty_after=$(pgrep -a agetty | tr '\n' '|'); echo getty_unit_after=$(systemctl is-active getty@tty1.service 2>&1); python3 /mnt/s38/rawio.py --device /dev/tty1 --out /mnt/s38/out/received.raw --arrivals /mnt/s38/out/arrivals.jsonl --ready /mnt/s38/out/reader.ready --stop-file /mnt/s38/out/reader.stop --done /mnt/s38/out/reader.done --meta /mnt/s38/out/reader.meta.json >/mnt/s38/out/reader.stdout 2>/mnt/s38/out/reader.stderr & echo reader_started; echo __S38_DONE_2_$?__
+[?2004lgetty_before=544 /sbin/agetty -o -- \u --noreset --noclear - linux|
+getty_unit_before=active
+getty_after=
+getty_unit_after=inactive
+[1] 616
+reader_started
+__S38_DONE_2_0__
+[?2004hroot@localhost:~# echo getty_while_reader=$(pgrep -a agetty | tr '\n' '|'); echo getty_unit_while_reader=$(systemctl is-active getty@tty1.service 2>&1); echo __S38_DONE_3_$?__
+[?2004lgetty_while_reader=
+getty_unit_while_reader=inactive
+__S38_DONE_3_0__
+[?2004hroot@localhost:~# for c in loadkeys dumpkeys kbd_mode localectl setxkbmap setupcon; do printf '%s=' "$c"; command -v "$c" || true; done; echo keymaps_dir=$(ls -ld /usr/share/keymaps 2>&1); echo kbd_pkg=$(dpkg-query -W -f='${Status}' kbd 2>&1); echo console_setup_pkg=$(dpkg-query -W -f='${Status}' console-setup 2>&1); loadkeys -C /dev/tty1 de 2>&1; echo loadkeys_rc=$?; echo __S38_DONE_4_$?__
+[?2004lloadkeys=dumpkeys=kbd_mode=localectl=/usr/bin/localectl
+setxkbmap=setupcon=keymaps_dir=ls: cannot access '/usr/share/keymaps': No such file or directory
+kbd_pkg=unknown ok not-installed
+console_setup_pkg=unknown ok not-installed
+-bash: loadkeys: command not found
+loadkeys_rc=127
+__S38_DONE_4_0__
+[?2004hroot@localhost:~# localectl set-keymap de 2>&1; echo localectl_set_rc=$?; localectl status 2>&1 | head -20; echo __S38_DONE_5_$?__
+[?2004l[0;1;31mFailed to set keymap: Keymap de is not installed.[0m
+localectl_set_rc=1
+System Locale: LANG=C.UTF-8
+    VC Keymap: (unset)
+   X11 Layout: (unset)
+__S38_DONE_5_0__
+[?2004hroot@localhost:~# 
