@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S36 part A: native-window experiments that must not put a window on screen.
+# S36 native-window experiments.
 #
 #   s36.sh e [<out-dir>]              S36 e: table-driven geometry self-test
 #   s36.sh j [<out-dir>]              S36 j: screen-availability values in this session
@@ -11,12 +11,37 @@
 #   s36.sh i-distro <out-dir>          the i round trips on the distribution text console
 #   s36.sh all <out-root>              e, j, i (both images), g desktop, g distro
 #   s36.sh clean                       remove any work dir left by an interrupted run
+#   s36.sh show-geometry [out.json]    table-driven self-test for the show scaling rule
+#
+# ---- show: the on-screen half; to be run ONLY by a person at the console ----
+#
+#   (from the sysemble repository root)
+#   bash engine/vm/spikes/s36-native-window/s36.sh show desktop
+#   bash engine/vm/spikes/s36-native-window/s36.sh show distro
+#   bash engine/vm/spikes/s36-native-window/s36.sh show desktop --regular
+#   bash engine/vm/spikes/s36-native-window/s36.sh show desktop --log /tmp/s36-show-log
+#   bash engine/vm/spikes/s36-native-window/s36.sh show desktop --dry-run
+#
+# The first command boots the 0.5.0 desktop image with a real window on screen.
+# The window has a title bar, resize and close controls.  Use its menus:
+#   Edit  -> Type the clipboard's text into the guest   (Cmd-Shift-V)
+#   View  -> Enter Full Screen / Exit Full Screen       (Ctrl-Cmd-F)
+#            Hide the window / Show the window
+#            Send 30 timed keys   (one fixed x per second; times in timed-keys.jsonl)
+#   App   -> Quit s36 show                              (Cmd-Q)
+# The close button hides the window without quitting.  Ctrl-C in the terminal
+# also quits.  The terminal prints the log directory and guest-input paths at
+# startup; they remain after the temporary disk is removed.  --regular uses a
+# Dock-visible regular application; the default is an accessory application
+# activated while the window is on screen.  --dry-run parses arguments and
+# creates the menu/window objects only: no VM, no window ordered in, no
+# activation and no clipboard read.
 #
 # Every invocation uses a fresh clone of the relevant disk under a private
 # /tmp directory and deletes it and all other temporary files on exit.  No
-# window is ordered in and the host does not download anything: the images
-# are engine/vm/image/build (desktop 0.5.0) and the S33-identical raw from
-# target/e2e-cache/mp/debian-13-generic-arm64.raw.
+# window is ordered in by the non-show commands; the host does not download
+# anything: the images are engine/vm/image/build (desktop 0.5.0) and the
+# S33-identical raw from target/e2e-cache/mp/debian-13-generic-arm64.raw.
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$DIR/../../../.." && pwd)
@@ -24,7 +49,7 @@ IMAGE="$ROOT/engine/vm/image/build"
 DISTRO="$ROOT/target/e2e-cache/mp/debian-13-generic-arm64.raw"
 ENT="$ROOT/engine/vm/macos/sysemble-vm.entitlements"
 DEFAULT_OUT="$ROOT/docs/experiments/2026-12-20-s36-s38-part-a"
-STEP=${1:?step: e | j | i | g | i-distro | all | clean}
+STEP=${1:?step: e | j | i | g | i-distro | all | clean | show-geometry | show}
 shift
 
 cleanup_work() { rm -rf "$1"; }
@@ -174,6 +199,114 @@ run_i_distro() { # out
   cleanup_work "$w"
   return $rc
 }
+
+build_show() { # destination, temp cache root
+  local out=$1 cache=$2
+  mkdir -p "$cache/.cache" "$cache/.tmp"
+  CLANG_MODULE_CACHE_PATH="$cache/.cache" TMPDIR="$cache/.tmp" \
+    swiftc -O -parse-as-library -target arm64-apple-macos14.0 \
+      -framework AppKit -framework Virtualization -framework IOSurface -framework CryptoKit \
+      -o "$out" "$DIR/show_geometry.swift" \
+      "$ROOT/engine/vm/spikes/s38-typed-paste/keyboard.swift" "$DIR/show.swift"
+  codesign --force --sign - --entitlements "$ENT" "$out" >/dev/null
+}
+
+if [ "$STEP" = show-geometry ]; then
+  REQUESTED=${1:-}
+  WORK=$(mktemp -d /tmp/s36-show-geometry-XXXXXX)
+  trap 'rm -rf "$WORK"' EXIT
+  OUT=${REQUESTED:-"$WORK/show-geometry.json"}
+  mkdir -p "$(dirname "$OUT")" "$WORK/.cache" "$WORK/.tmp"
+  CLANG_MODULE_CACHE_PATH="$WORK/.cache" TMPDIR="$WORK/.tmp" \
+    swiftc -O -parse-as-library -o "$WORK/show_geometry_test" \
+      "$DIR/show_geometry.swift" "$DIR/show_geometry_test.swift"
+  "$WORK/show_geometry_test" > "$OUT"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("s36 show-geometry: passed=%d failed=%d"%(d["passed"],d["failed"])); raise SystemExit(0 if d["ok"] else 1)' "$OUT"
+  exit 0
+fi
+
+if [ "$STEP" = show ]; then
+  KIND=${1:?desktop or distro}
+  shift
+  REGULAR=0
+  DRY=0
+  LOG=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --regular) REGULAR=1; shift ;;
+      --dry-run) DRY=1; shift ;;
+      --log)
+        [ $# -ge 2 ] || { echo "s36 show: --log needs a directory"; exit 2; }
+        LOG=$2; shift 2 ;;
+      *) echo "s36 show: unknown option $1"; exit 2 ;;
+    esac
+  done
+  case "$KIND" in desktop|distro) ;; *) echo "s36 show: image must be desktop or distro"; exit 2 ;; esac
+  if [ -z "$LOG" ]; then
+    LOG=$(mktemp -d "${TMPDIR:-/tmp}/s36-show-log-XXXXXX")
+    LOG_DEFAULTED=1
+  else
+    mkdir -p "$LOG"
+    LOG=$(cd "$LOG" && pwd)
+    LOG_DEFAULTED=0
+  fi
+  WORK=$(mktemp -d /tmp/s36-show-XXXXXX)
+  SHOW_LOG="$LOG"
+  SHOW_LOG_DEFAULTED="$LOG_DEFAULTED"
+  SHOW_DRY="$DRY"
+  show_cleanup() {
+    rm -rf "$WORK"
+    if [ "$SHOW_DRY" = 1 ] && [ "$SHOW_LOG_DEFAULTED" = 1 ]; then rm -rf "$SHOW_LOG"; fi
+  }
+  trap show_cleanup EXIT
+  mkdir -p "$WORK/.cache" "$WORK/.tmp" "$WORK/share/out"
+  build_show "$WORK/s36show" "$WORK"
+  if [ "$DRY" = 1 ]; then
+    "$WORK/s36show" --kind "$KIND" --dry-run --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE"
+    exit $?
+  fi
+  if [ "$KIND" = desktop ]; then
+    cp -c "$IMAGE/disk.img" "$WORK/disk.img"
+    prepare_desktop_control "$WORK"
+    cp "$ROOT/engine/vm/spikes/s38-typed-paste/guest/rawio.py" "$WORK/control/rawio.py"
+    cp "$ROOT/engine/vm/spikes/s38-typed-paste/guest/rawio.py" "$WORK/share/rawio.py"
+    chmod 755 "$WORK" "$WORK/control" "$WORK/share" "$WORK/share/out"
+    chmod 777 "$WORK/control/out" "$WORK/share/out" 2>/dev/null || true
+    mkdir -p "$WORK/control/out"
+    chmod 777 "$WORK/control/out"
+    chmod 644 "$WORK/control/rawio.py" "$WORK/share/rawio.py"
+    set +e
+    if [ "$REGULAR" = 1 ]; then
+      "$WORK/s36show" --kind desktop --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" \
+        --control-dir "$WORK/control" --ssh-key "$WORK/control/id" --regular
+    else
+      "$WORK/s36show" --kind desktop --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" \
+        --control-dir "$WORK/control" --ssh-key "$WORK/control/id"
+    fi
+    RC=$?
+    set -e
+    exit $RC
+  fi
+  cp "$ROOT/engine/vm/spikes/s38-typed-paste/guest/rawio.py" "$WORK/share/rawio.py"
+  chmod 755 "$WORK" "$WORK/share" "$WORK/share/out"
+  chmod 777 "$WORK/share/out"
+  chmod 644 "$WORK/share/rawio.py"
+  build_s36 "$WORK/s36" "$WORK"
+  set +e
+  patch_distro_autologin "$WORK" "$LOG" "$WORK/s36"
+  INJECT_RC=$?
+  set -e
+  if [ "$INJECT_RC" != 0 ]; then exit "$INJECT_RC"; fi
+  set +e
+  if [ "$REGULAR" = 1 ]; then
+    "$WORK/s36show" --kind distro --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" --regular
+  else
+    "$WORK/s36show" --kind distro --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE"
+  fi
+  RC=$?
+  set -e
+  exit $RC
+fi
 
 case "$STEP" in
   i)

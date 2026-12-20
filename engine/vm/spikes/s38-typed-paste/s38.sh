@@ -44,7 +44,8 @@ build_s38() { # dir
   mkdir -p "$w/.cache" "$w/.tmp"
   CLANG_MODULE_CACHE_PATH="$w/.cache" TMPDIR="$w/.tmp" \
     swiftc -O -target arm64-apple-macos14.0 -framework AppKit -framework Virtualization \
-      -framework IOSurface -framework CryptoKit -o "$w/s38" "$DIR/s38.swift"
+      -framework IOSurface -framework CryptoKit -o "$w/s38" \
+      "$DIR/keyboard.swift" "$DIR/s38.swift" "$DIR/main.swift"
   codesign --force --sign - --entitlements "$ENT" "$w/s38" >/dev/null
 }
 
