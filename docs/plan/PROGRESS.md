@@ -1982,3 +1982,18 @@ Push 37（`5809a0f`）推上去了，推送前的钩子 0 项失败。CI 里新�
 - **网卡循环卡死**：根因是 `run` 只在发送得到 `Sent::Gone` 时置 `gone`；对端走后 macOS 的 `poll` 报 `POLLIN`，唯一一次 `read` 的 `ECONNRESET` 被 `n <= 0` 吞掉，之后 `poll` 再无事件，循环永远等。改为用共享的 `peer_gone` 认读错误，并认 `POLLHUP` / `POLLERR` / `POLLNVAL`；新增 `the_loop_ends_when_the_other_end_goes_after_the_first_question`。验收指出第一版把 `read` 返回 0 当成对端已走是误判——`SOCK_DGRAM` 的零长度数据报合法；删掉该判定，只留 errno 与 poll 标志两条判断，新增 `an_empty_datagram_is_not_the_other_end_gone`（空数据报后正常 ARP 仍被回答，再丢对端才结束）。两条 `the_loop_ends…` 与这条新测试在 4 路负载下连跑 200 次全部通过；新测试的失败分支在 `panic!` 前清理临时套接字目录。
 - **README 补数**：三份的平级被测机判定段把固定开销改为约 0.2–0.5 秒（R522 三次 0.5、0.3、0.2），3 GiB 判定镜像取进产物库 6.0 秒、随镜像大小而定，链接指向 MP2 契约第 4 节。`docs/plan/MP2-contract.md` 第 4 节第 2 项的数是验收方补的，没动。
 - **检查**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通过；`cargo test --workspace` 1659 通过、0 失败、5 忽略；三份 README 本地链接无缺失；新增行查禁用名字为空。未提交。
+
+### 2026-12-20 03:50 UTC —— Push 58 完成（CI 两项失败，修复中）；任务计划 v3 与设计 0027 入库
+
+- **推送 58**：`3d9e274..e27b062`，三个提交（网卡循环在读到对端离开时结束、调试构建给 SHA-256 依赖链开优化、文档）。第一次推送被钩子拦下：真机套件 155 通过、6 失败（R68、R19、R24、R45、R37、R65，都是超时与时钟漂移），原因是机器在钩子运行期间反复睡眠；没有重推。第二次用 `caffeinate -is` 包住推送：钩子 180 通过、0 失败、9 跳过（只有 `--long` 才跑的那些），64 分半。
+- **CI：12 个任务里 2 个失败，未重跑。**（1）Rust workspace（Linux）：`target::peer::net` 新加的两条测试 `the_loop_ends_when_the_other_end_goes_after_the_first_question`、`an_empty_datagram_is_not_the_other_end_gone` 失败。原因已在 Linux 上实测：已连接的 Unix 数据报套接字，一端关闭后 Linux 上另一端读不到任何信号（`poll` 无事件、`recv` 为 `EAGAIN`，只有 `send` 得到 `ECONNREFUSED`）；测试依赖的是 macOS 的行为，而这条产品路径只在 macOS 上运行。验收时只在 macOS 上跑过测试，是漏查。（2）macOS workspace：`peer_verdict_acceptance` 的 `a_verdict_peer_keeps_gc_off_while_powered_off_for_seventy_seconds` 一处 `unwrap` 得到 `NotFound`，原因待查（测试的竞态，还是判定目录在 `state.json` 就位之前有一个不受保护的窗口）。两项都交给任务 S0 从根上修，随推送 59 上去。
+- **任务 S0**（进行中）：上面两项；检查点测试的标记文件竞态（先写临时文件再改名）；推送前钩子在 macOS 上自带 `caffeinate`；一条测试在断言失败时留下临时目录。
+- **任务计划 v3**（`docs/plan/M-task-plan-v3.md`）：加入“可用的虚拟机”阶段（V1 窗口与手感、V2 生命周期、V3 网络与外设），并定了与 P2b、实地测试 2、App 自成一体、对外材料、M6、签名的先后。`M-task-plan.md` §8 加了指针。README 三份的“计划中”各加一行（只是计划）。
+- **设计 0027**（`docs/design/0027-usable-vm.md`，第三稿，未定稿）：经两轮独立审阅。要点：窗口只在用户控制期间存在、只能从 App 开；冻结、交还、停机之前先收起；窗口状态由辅助进程说了算、运行时留快照、问不到不当成没开；不做剪贴板同步，只做人触发的“把剪贴板里的文字敲进去”；不把系统快捷键送给客户机；大小以帧为准。MV 契约 V1 的草稿在审，未入库。验证项 S36、S38 待做。
+
+### 2026-12-20 04:20 UTC —— 任务 S0 完成（待验收）：CI 两项的修复与三处小修
+
+- **修 A（Linux 上两条网卡循环测试）**：`the_loop_ends_when_the_other_end_goes_after_the_first_question` 限定为 macOS（上方注释写明原因）；`an_empty_datagram_is_not_the_other_end_gone` 里“空数据报之后循环还在、还能应答”的一半在所有平台上跑，非 macOS 上用停止标志收尾。`net/mod.rs` 的注释写明读路径上的判断是 macOS 的行为；行为不改。写路径上往已关闭的对端发送会置 `gone`，两种平台都有，已有跨平台的测试。用把 `cfg` 临时换成 `linux` 的办法跑过一次 clippy，没有未使用的变量或导入。
+- **修 B（判定目录的保护窗口）**：CI 上失败的是测试第二次读 `state.json`——断电之后下一步 `wait` 立刻以“被测机已停”结束，判定收尾把整个目录删了，测试与收尾赛跑。核对时另外发现一个**产品一侧的窗口**：目录先建、`state.json` 后写，中间 `gc` 会把它当死的。改为先在 home 下的暂存目录里备好再改名到位（`install_runner_dir`），`recover()` 清残留；MP2 契约修订记录加了一条。测试：新增一条在目录刚可见的那一刻读 `state.json` 并做一次 `gc` 预演的测试；原测试改为 `repeat: 2`、用钩子把判定按在“断电之后、下一次开机之前”，原有断言都保留。
+- **修 1–3**：检查点的标记文件先写临时名再改名；`tools/hooks/pre-push` 在 macOS 上开始构建之前起 `caffeinate -is -w <自己的进程号>`（`SYSEMBLE_E2E_CAFFEINATE` 可换替身、空串停用，三种跳过的路径上不起），钩子自测加第 15 节四条，README 加一小节；网卡测试里的临时目录改用 `Drop` 守卫。
+- **会话自己的检查**：`fmt`、`clippy -D warnings` 通过；检查点那条连跑 30 次、`peer_verdict_acceptance` 连跑 10 次（每次 19 条）、钩子自测连跑 10 次（116 条）全过；`sysemble-runtime` 的 lib 测试 729 条通过。未提交，待独立验收。

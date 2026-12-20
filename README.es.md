@@ -237,6 +237,7 @@ Aún no implementado. El plan vigente está en [docs/plan/M-task-plan.md](docs/p
 
 - **Confianza.** Firma formal y notarización; una puerta de publicación que firma una declaración para un artefacto cuando sus comprobaciones y `minimal` pasan y tú lo apruebas; firmas sobre el registro y las evidencias; líneas base protegidas por la misma firma.
 - **Más máquinas de prueba.** La compilación de referencia trasladada al puesto, P2b y los veredictos con varias máquinas, puntos de control e inyección de fallos, Android, perfiles de hardware virtual y un anfitrión Linux.
+- **Una máquina virtual utilizable.** Tras tomar el control: una ventana nativa con pantalla completa, una resolución que sigue a la ventana y la escritura de texto desde el portapapeles del anfitrión; más adelante, suspender y reanudar, crear una máquina desde un disco de instalación y el reenvío de puertos. El orden de trabajo está en [docs/plan/M-task-plan-v3.md](docs/plan/M-task-plan-v3.md); el primer diseño, en [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md).
 - **Evaluación** en escenarios complejos.
 
 ## Estructura del repositorio

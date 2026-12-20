@@ -236,6 +236,7 @@ Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/
 
 - **Trust.** Formal signing and notarization; a release gate that signs a declaration for an artifact once its checks and `minimal` pass and you approve; signatures over the record and the evidence; baselines protected by the same signature.
 - **More targets.** The reference build moved into the workspace, P2b and verdicts on multiple targets, checkpoints and faults, Android, virtual hardware profiles, and a Linux host.
+- **A usable virtual machine.** After you take over: a native window with full screen, a resolution that follows the window, and typing text in from the host's clipboard; later, suspend and resume, a machine created from an install disc, port forwarding. The order of work is in [docs/plan/M-task-plan-v3.md](docs/plan/M-task-plan-v3.md); the first design is [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md).
 - **Evaluation** on complex scenarios.
 
 ## Repository layout
