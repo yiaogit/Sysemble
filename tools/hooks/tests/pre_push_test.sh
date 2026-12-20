@@ -787,6 +787,16 @@ fi
 SIGTERM_CAFF_PID=$(cat "$CAFFEINATE_PID_FILE" 2>/dev/null || true)
 SIGTERM_E2E_PID=$(cat "$SLEEPY_E2E_PID_FILE" 2>/dev/null || true)
 kill -TERM "$HOOK_PID" 2>/dev/null || true
+n=0
+while [ "$n" -lt 500 ] && kill -0 "$HOOK_PID" 2>/dev/null; do
+  sleep 0.02
+  n=$((n + 1))
+done
+if kill -0 "$HOOK_PID" 2>/dev/null; then
+  fail "15f: the hook did not exit within 10s of SIGTERM"
+  kill -KILL "$HOOK_PID" 2>/dev/null || true
+  kill -KILL "$SIGTERM_CAFF_PID" "$SIGTERM_E2E_PID" 2>/dev/null || true
+fi
 wait "$HOOK_PID" 2>/dev/null
 n=0
 while [ "$n" -lt 500 ] && kill -0 "$SIGTERM_CAFF_PID" 2>/dev/null; do
@@ -806,6 +816,11 @@ if [ -n "$SIGTERM_E2E_PID" ] && kill -0 "$SIGTERM_E2E_PID" 2>/dev/null; then
     n=$((n + 1))
   done
   kill -KILL "$SIGTERM_E2E_PID" 2>/dev/null || true
+  n=0
+  while [ "$n" -lt 500 ] && kill -0 "$SIGTERM_E2E_PID" 2>/dev/null; do
+    sleep 0.02
+    n=$((n + 1))
+  done
 fi
 if [ -n "$SIGTERM_E2E_PID" ] && ! kill -0 "$SIGTERM_E2E_PID" 2>/dev/null; then
   pass "15f: the sleepy e2e has been cleaned up"
