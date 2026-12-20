@@ -386,6 +386,7 @@ fn a_tool_that_is_running_can_still_be_replaced() {
 #[test]
 fn guest_tool_path_finds_configured_binary() {
     let (home, supervisor) = make_supervisor("tool");
+    let _home = TempHome::adopt(home.clone());
     assert_eq!(
         supervisor.guest_tool_path().unwrap(),
         home.join("guest-tool")

@@ -2,7 +2,23 @@ use super::*;
 use serde_json::json;
 use std::fs;
 
-fn root(tag: &str) -> PathBuf {
+struct Root(PathBuf);
+
+impl std::ops::Deref for Root {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn root(tag: &str) -> Root {
     let root = std::env::temp_dir().join(format!(
         "sysemble-roster-{tag}-{}-{:?}",
         std::process::id(),
@@ -10,7 +26,7 @@ fn root(tag: &str) -> PathBuf {
     ));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
-    root
+    Root(root)
 }
 
 /// A record as `target.json` holds it, with number `slot` (none: an M2

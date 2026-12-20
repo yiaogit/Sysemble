@@ -40,6 +40,12 @@ impl TempHome {
     pub fn path(&self) -> &Path {
         &self.0
     }
+
+    /// Take over a directory made elsewhere: it is removed when this guard
+    /// is dropped.
+    pub fn adopt(path: PathBuf) -> Self {
+        Self(path)
+    }
 }
 
 impl Drop for TempHome {

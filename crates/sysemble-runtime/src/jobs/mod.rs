@@ -1592,5 +1592,13 @@ mod tests {
             assert!(Instant::now() < deadline, "still {state:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
+        // The state is written before the thread persists its logs and takes
+        // itself out of `cancels`: wait for that, so the directory outlives
+        // every write the thread makes in it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !jobs.cancels.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "the job thread did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
