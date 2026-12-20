@@ -131,6 +131,10 @@ pub trait FrameOut: Send {
 
 /// What the card's datagram socket says when the other end is no longer
 /// there: a send fails, or a read gets the error the kernel kept for it.
+/// The read error is what macOS reports. On Linux a connected datagram
+/// socket whose other end is gone gives its reader no signal at all (poll
+/// returns nothing, recv is EAGAIN; only a send fails, with ECONNREFUSED),
+/// and the loop ends by its stop flag.
 fn peer_gone(error: &io::Error) -> bool {
     matches!(
         error.raw_os_error(),
@@ -1507,8 +1511,9 @@ pub fn run(
                         if error.kind() == io::ErrorKind::Interrupted {
                             continue;
                         }
-                        // The kernel reports a peer that has gone once: as
-                        // ECONNRESET here on macOS.
+                        // On macOS the kernel reports a peer that has gone
+                        // once here, as ECONNRESET. On Linux the reader gets
+                        // no signal; there the loop ends by its stop flag.
                         if peer_gone(&error) {
                             stack.gone = true;
                         }
@@ -1516,12 +1521,15 @@ pub fn run(
                     }
                     if n == 0 {
                         // A zero-length datagram is a valid datagram, not the
-                        // end of the card; the poll flags tell a gone peer apart.
+                        // end of the card; on macOS the poll flags tell a gone
+                        // peer apart.
                         break;
                     }
                     stack.frame_in(&buffer[..n as usize]);
                 }
                 if fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                    // macOS reports a gone peer this way too. Linux gives the
+                    // reader no event; there the loop ends by its stop flag.
                     stack.gone = true;
                 }
             }

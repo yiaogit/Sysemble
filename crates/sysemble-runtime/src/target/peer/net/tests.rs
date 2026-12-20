@@ -45,6 +45,29 @@ fn stats_of(stats: &Arc<Mutex<Stats>>) -> Stats {
     *stats.lock().unwrap()
 }
 
+/// A directory under the system temporary directory, removed when it goes
+/// out of scope, whether the test passed or panicked.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("sy-{tag}-{}-{}", std::process::id(), random_u32()));
+        std::fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 // ---- frames from the guest ----------------------------------------------
 
 fn checksum(data: &[u8]) -> u16 {
@@ -904,9 +927,8 @@ fn a_connection_whose_guest_stops_answering_is_given_up() {
 
 #[test]
 fn the_loop_ends_when_the_other_end_of_the_card_has_gone() {
-    let dir = std::env::temp_dir().join(format!("sy-gone-{}-{}", std::process::id(), random_u32()));
-    std::fs::create_dir(&dir).unwrap();
-    let listener = UnixListener::bind(dir.join("net.sock")).unwrap();
+    let dir = TempDir::new("gone");
+    let listener = UnixListener::bind(dir.path().join("net.sock")).unwrap();
     let (ours, guest_end) = frame_pair().unwrap();
     drop(guest_end);
     let stats = Arc::new(Mutex::new(Stats::default()));
@@ -923,22 +945,23 @@ fn the_loop_ends_when_the_other_end_of_the_card_has_gone() {
         run(stack, ours.as_fd(), &listener, &stop).unwrap();
     }
     assert!(started.elapsed() < Duration::from_secs(2));
-    std::fs::remove_file(dir.join("net.sock")).unwrap();
-    std::fs::remove_dir(&dir).unwrap();
 }
 
 /// The loop has already asked for the guest (its first send went out), then
 /// the other end of the card goes away. The socket reports the close only
 /// once, as an error on the next read; the loop must end on it.
+///
+/// This is what macOS does: a read of a connected datagram socket whose
+/// other end has closed reports the end. On Linux the reader gets no signal
+/// (poll sees nothing, recv is EAGAIN; only a send fails with ECONNREFUSED),
+/// so there the loop ends by its stop flag (see
+/// `the_loop_ends_when_the_other_end_of_the_card_has_gone` for the write
+/// path). The test only runs where the read sees the end.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_loop_ends_when_the_other_end_goes_after_the_first_question() {
-    let dir = std::env::temp_dir().join(format!(
-        "sy-gone-late-{}-{}",
-        std::process::id(),
-        random_u32()
-    ));
-    std::fs::create_dir(&dir).unwrap();
-    let path = dir.join("net.sock");
+    let dir = TempDir::new("gone-late");
+    let path = dir.path().join("net.sock");
     let listener = UnixListener::bind(&path).unwrap();
     let (ours, guest_end) = frame_pair().unwrap();
     guest_end
@@ -972,21 +995,15 @@ fn the_loop_ends_when_the_other_end_goes_after_the_first_question() {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
             worker.join().unwrap();
-            let _ = std::fs::remove_file(&path);
-            let _ = std::fs::remove_dir(&dir);
             panic!("the loop failed: {error}");
         }
         Err(_) => {
             stop.store(true, Ordering::Relaxed);
             worker.join().unwrap();
-            let _ = std::fs::remove_file(&path);
-            let _ = std::fs::remove_dir(&dir);
             panic!("the loop waited after the other end of the card had gone");
         }
     }
     worker.join().unwrap();
-    std::fs::remove_file(&path).unwrap();
-    std::fs::remove_dir(&dir).unwrap();
 }
 
 /// A zero-length datagram is a frame, not the close of the card. The loop
@@ -994,10 +1011,8 @@ fn the_loop_ends_when_the_other_end_goes_after_the_first_question() {
 /// the other end really going ends it.
 #[test]
 fn an_empty_datagram_is_not_the_other_end_gone() {
-    let dir =
-        std::env::temp_dir().join(format!("sy-empty-{}-{}", std::process::id(), random_u32()));
-    std::fs::create_dir(&dir).unwrap();
-    let path = dir.join("net.sock");
+    let dir = TempDir::new("empty");
+    let path = dir.path().join("net.sock");
     let listener = UnixListener::bind(&path).unwrap();
     let (ours, guest_end) = frame_pair().unwrap();
     guest_end
@@ -1035,25 +1050,26 @@ fn an_empty_datagram_is_not_the_other_end_gone() {
     }
 
     drop(guest_end);
-    match finished.recv_timeout(Duration::from_secs(2)) {
+    #[cfg(not(target_os = "macos"))]
+    stop.store(true, Ordering::Relaxed);
+    let outcome = finished.recv_timeout(Duration::from_secs(2));
+    match outcome {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
             worker.join().unwrap();
-            let _ = std::fs::remove_file(&path);
-            let _ = std::fs::remove_dir(&dir);
             panic!("the loop failed: {error}");
         }
         Err(_) => {
+            #[cfg(target_os = "macos")]
             stop.store(true, Ordering::Relaxed);
             worker.join().unwrap();
-            let _ = std::fs::remove_file(&path);
-            let _ = std::fs::remove_dir(&dir);
+            #[cfg(target_os = "macos")]
             panic!("the loop waited after the other end of the card had gone");
+            #[cfg(not(target_os = "macos"))]
+            panic!("the loop did not end after its stop flag was set");
         }
     }
     worker.join().unwrap();
-    std::fs::remove_file(&path).unwrap();
-    std::fs::remove_dir(&dir).unwrap();
 }
 
 /// Bytes both ways at once with frames lost in both directions: every byte
@@ -1175,9 +1191,8 @@ fn every_byte_arrives_in_order_while_frames_are_lost_both_ways() {
 /// file: a connection made to the file reaches the guest and back.
 #[test]
 fn the_loop_carries_a_connection_from_the_socket_file_to_the_guest() {
-    let dir = std::env::temp_dir().join(format!("sy-net-{}-{}", std::process::id(), random_u32()));
-    std::fs::create_dir(&dir).unwrap();
-    let path = dir.join("net.sock");
+    let dir = TempDir::new("net");
+    let path = dir.path().join("net.sock");
     let listener = UnixListener::bind(&path).unwrap();
     let (ours, guest_end) = frame_pair().unwrap();
     guest_end
@@ -1244,6 +1259,4 @@ fn the_loop_carries_a_connection_from_the_socket_file_to_the_guest() {
     assert_eq!(seen.conns_opened, 1);
     assert_eq!(seen.bytes_to_host, 15);
     drop(host);
-    std::fs::remove_file(&path).unwrap();
-    std::fs::remove_dir(&dir).unwrap();
 }
