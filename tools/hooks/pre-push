@@ -59,7 +59,12 @@ TMP=$(mktemp -d "${TMP_BASE%/}/sysemble-pre-push.XXXXXX") || {
   printf '%s ERROR: cannot create a temporary directory\n' "$PREFIX" >&2
   exit 1
 }
+CAFFEINATE_PID=""
 cleanup() {
+  if [ -n "${CAFFEINATE_PID:-}" ]; then
+    kill "$CAFFEINATE_PID" 2>/dev/null || true
+    wait "$CAFFEINATE_PID" 2>/dev/null || true
+  fi
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -201,6 +206,17 @@ WORKTREE_DIRTY=0
 if [ -n "$(git -C "$REPO" status --porcelain -uall -- "${FP_PATHS[@]}" 2>/dev/null)" ]; then
   WORKTREE_DIRTY=1
   log "WARNING: fingerprinted paths have uncommitted changes; testing the worktree, not the pushed commit. No pass record will be written."
+fi
+
+# The real-VM test can take an hour or more. On macOS, keep the machine awake
+# for the whole run: caffeinate follows this hook's own pid (-w $$) and leaves
+# with it. Elsewhere, or without caffeinate, do nothing. Tests can name a
+# stand-in program with SYSEMBLE_E2E_CAFFEINATE; an empty value disables it.
+CAFFEINATE="${SYSEMBLE_E2E_CAFFEINATE-caffeinate}"
+if [ -n "$CAFFEINATE" ] && [ "$(uname -s)" = "Darwin" ] && command -v "$CAFFEINATE" >/dev/null 2>&1; then
+  "$CAFFEINATE" -is -w $$ &
+  CAFFEINATE_PID=$!
+  log "keeping the machine awake while the build and the real-VM test run: $CAFFEINATE -is -w $$"
 fi
 
 BUILD_LOG="$TMP/build.log"

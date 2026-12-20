@@ -43,6 +43,15 @@ toolchain layout that `tests/acceptance/run.sh` also uses.
 `tools/hooks/tests/pre_push_test.sh`; the defaults are `bash tools/e2e/runtime_real.sh`
 and `cargo build -p sysemble-cli` followed by `bash engine/vm/macos/build.sh`.
 
+## Staying awake
+
+On macOS the hook starts `caffeinate -is -w $$` in the background before the
+build, so the machine does not sleep during the hour-long real-VM test. The
+`-w` watches the hook's own process: caffeinate ends when the hook does. The
+skip paths do not start it, and without `caffeinate` (or away from macOS)
+nothing happens. `SYSEMBLE_E2E_CAFFEINATE` names another program to use in its
+place, mainly for the tests; an empty value disables this.
+
 ## Fingerprint
 
 The fingerprint is a SHA-256 over the output of `git ls-tree -r HEAD` for:

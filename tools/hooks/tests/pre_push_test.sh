@@ -99,6 +99,16 @@ FAKE_BUILD="$TEST_ROOT/fake-build.sh"
 FAKE_E2E="$TEST_ROOT/fake-e2e.sh"
 cat >"$FAKE_BUILD" <<'EOF'
 #!/usr/bin/env bash
+if [ "${FAKE_BUILD_WAITS_FOR_CAFFEINATE:-0}" = 1 ]; then
+  n=0
+  while [ "$n" -lt 500 ]; do
+    if [ -s "$FAKE_CAFFEINATE_CALLS" ] && [ -s "$FAKE_CAFFEINATE_PID_FILE" ] && [ -s "$FAKE_CAFFEINATE_PPID_FILE" ]; then
+      break
+    fi
+    sleep 0.01
+    n=$((n + 1))
+  done
+fi
 printf 'build\n' >>"$FAKE_COUNTER_DIR/build.calls"
 case "${FAKE_BUILD_MODE:-pass}" in
   fail)
@@ -586,6 +596,136 @@ else
   pass "14: --uninstall refused to remove a foreign hook"
 fi
 expect_ok "14: foreign hook still present after refused uninstall" test -e "$INSTALL_HOOK"
+
+# ---------------------------------------------------------------------------
+# 15. caffeinate: a run path starts it once for the hook's pid; the skip paths
+#     and an empty override do not start it; it does not outlive the hook.
+# ---------------------------------------------------------------------------
+
+printf '\n--- 15. caffeinate ---\n'
+CAFFEINATE_CALLS="$COUNTERS/caffeinate.calls"
+: >"$CAFFEINATE_CALLS"
+FAKE_CAFFEINATE="$TEST_ROOT/fake-caffeinate.sh"
+CAFFEINATE_PID_FILE="$TEST_ROOT/caffeinate.pid"
+CAFFEINATE_PPID_FILE="$TEST_ROOT/caffeinate.ppid"
+export FAKE_CAFFEINATE_CALLS="$CAFFEINATE_CALLS"
+export FAKE_CAFFEINATE_PID_FILE="$CAFFEINATE_PID_FILE"
+export FAKE_CAFFEINATE_PPID_FILE="$CAFFEINATE_PPID_FILE"
+cat >"$FAKE_CAFFEINATE" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_CAFFEINATE_CALLS"
+printf '%s\n' "$$" >"$FAKE_CAFFEINATE_PID_FILE"
+printf '%s\n' "$PPID" >"$FAKE_CAFFEINATE_PPID_FILE"
+exec sleep 300
+EOF
+chmod +x "$FAKE_CAFFEINATE"
+
+# A stand-in for uname lets a push take the host-unsuitable skip path.
+# Without FAKE_UNAME it asks the real uname.
+cat >"$TEST_ROOT/bin/uname" <<'EOF'
+#!/bin/sh
+if [ -n "${FAKE_UNAME:-}" ]; then
+  printf '%s\n' "$FAKE_UNAME"
+else
+  exec /usr/bin/uname "$@"
+fi
+EOF
+chmod +x "$TEST_ROOT/bin/uname"
+
+export SYSEMBLE_E2E_CAFFEINATE="$FAKE_CAFFEINATE"
+
+printf '\n--- 15a. caffeinate on a run path ---\n'
+commit_file Cargo.lock "lock change before caffeinate run"
+# The fake build waits until the background stand-in has written its
+# record; the hook starts it and the instant fake build begins at once.
+export FAKE_BUILD_WAITS_FOR_CAFFEINATE=1
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+c=$(calls "$CAFFEINATE_CALLS")
+if run_git_push origin main:caffeinate-run; then
+  pass "15a: push that runs the real-VM check succeeded"
+else
+  fail "15a: push that runs the real-VM check failed"
+fi
+expect_eq "15a: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "15a: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_eq "15a: caffeinate called once" "$((c + 1))" "$(calls "$CAFFEINATE_CALLS")"
+CAFF_ARG=$(sed -n '1p' "$CAFFEINATE_CALLS")
+CAFF_PPID=$(cat "$CAFFEINATE_PPID_FILE" 2>/dev/null || true)
+set -- $CAFF_ARG
+if [ "$#" -eq 3 ] && [ "$1" = "-is" ] && [ "$2" = "-w" ] && [ "$3" = "$CAFF_PPID" ]; then
+  pass "15a: caffeinate got exactly -is -w <the hook's pid> ($CAFF_PPID)"
+else
+  fail "15a: caffeinate args [$CAFF_ARG], hook pid [$CAFF_PPID]"
+fi
+expect_ok "15a: the hook logged that it keeps the machine awake" grep -q 'keeping the machine awake' "$PUSH_LOG"
+CAFF_PID=$(cat "$CAFFEINATE_PID_FILE" 2>/dev/null || true)
+if [ -n "$CAFF_PID" ] && ! kill -0 "$CAFF_PID" 2>/dev/null; then
+  pass "15d: no caffeinate stand-in is left after the hook"
+else
+  fail "15d: caffeinate stand-in still running (pid [$CAFF_PID])"
+fi
+unset FAKE_BUILD_WAITS_FOR_CAFFEINATE
+
+printf '\n--- 15b. skip paths do not start caffeinate ---\n'
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+c=$(calls "$CAFFEINATE_CALLS")
+export SYSEMBLE_E2E=skip
+if run_git_push origin main:caffeinate-e2e-skip; then
+  pass "15b: SYSEMBLE_E2E=skip push succeeded"
+else
+  fail "15b: SYSEMBLE_E2E=skip push failed"
+fi
+unset SYSEMBLE_E2E
+expect_eq "15b: SYSEMBLE_E2E=skip did not build" "$b" "$(calls "$BUILD_CALLS")"
+expect_eq "15b: SYSEMBLE_E2E=skip did not run e2e" "$e" "$(calls "$E2E_CALLS")"
+expect_eq "15b: SYSEMBLE_E2E=skip did not start caffeinate" "$c" "$(calls "$CAFFEINATE_CALLS")"
+
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+c=$(calls "$CAFFEINATE_CALLS")
+if run_git_push origin main:caffeinate-cached-skip; then
+  pass "15b: fingerprint-skip push succeeded"
+else
+  fail "15b: fingerprint-skip push failed"
+fi
+expect_ok "15b: the fingerprint-unchanged skip path was taken" grep -q 'fingerprint unchanged since last pass' "$PUSH_LOG"
+expect_eq "15b: fingerprint skip did not build" "$b" "$(calls "$BUILD_CALLS")"
+expect_eq "15b: fingerprint skip did not run e2e" "$e" "$(calls "$E2E_CALLS")"
+expect_eq "15b: fingerprint skip did not start caffeinate" "$c" "$(calls "$CAFFEINATE_CALLS")"
+
+commit_file Cargo.toml "toml change before host skip"
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+c=$(calls "$CAFFEINATE_CALLS")
+export FAKE_UNAME=Linux
+if run_git_push origin main:caffeinate-host-skip; then
+  pass "15b: host-unsuitable push succeeded"
+else
+  fail "15b: host-unsuitable push failed"
+fi
+unset FAKE_UNAME
+expect_ok "15b: the host-unsuitable skip path was taken" grep -q 'host is Linux' "$PUSH_LOG"
+expect_eq "15b: host-unsuitable skip did not build" "$b" "$(calls "$BUILD_CALLS")"
+expect_eq "15b: host-unsuitable skip did not run e2e" "$e" "$(calls "$E2E_CALLS")"
+expect_eq "15b: host-unsuitable skip did not start caffeinate" "$c" "$(calls "$CAFFEINATE_CALLS")"
+
+printf '\n--- 15c. SYSEMBLE_E2E_CAFFEINATE empty ---\n'
+commit_file Cargo.lock "lock change before empty caffeinate override"
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+c=$(calls "$CAFFEINATE_CALLS")
+export SYSEMBLE_E2E_CAFFEINATE=
+if run_git_push origin main:caffeinate-empty; then
+  pass "15c: empty SYSEMBLE_E2E_CAFFEINATE push succeeded"
+else
+  fail "15c: empty SYSEMBLE_E2E_CAFFEINATE push failed"
+fi
+unset SYSEMBLE_E2E_CAFFEINATE
+expect_eq "15c: build still called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "15c: e2e still called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_eq "15c: empty SYSEMBLE_E2E_CAFFEINATE did not start caffeinate" "$c" "$(calls "$CAFFEINATE_CALLS")"
 
 # ---------------------------------------------------------------------------
 # Summary
