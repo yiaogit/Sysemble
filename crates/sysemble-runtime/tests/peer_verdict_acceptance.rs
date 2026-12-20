@@ -102,6 +102,9 @@ fn runner_dirs(home: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Wait for a peer verdict target's `target.json`. The check must hold the
+/// verdict after its boot (`HOLD_CHECK`'s 30 s wait): a verdict that ends at
+/// once can remove the file between two polls.
 fn wait_for_peer_started(home: &Path) -> PathBuf {
     let mut found = None;
     assert!(
@@ -469,7 +472,24 @@ fn a_verdict_peer_keeps_gc_off_while_powered_off_for_seventy_seconds() {
     });
     fs::write(bench.fixture.repo.join("check.yaml"), CUT_HOLD_CHECK).unwrap();
     let job = start_verify(&client);
-    let runner = wait_for_peer_started(bench.fixture.home.path());
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            bench.host.with(|state| state.stopped) > 0
+        }),
+        "the power cut did not happen"
+    );
+    assert!(
+        wait_until(Duration::from_secs(20), || {
+            reached.load(Ordering::SeqCst)
+        }),
+        "the next execution did not get to its boot"
+    );
+    // Wait for the hook that holds this execution after the cut. The first
+    // execution's target.json comes and goes too quickly for a poll; the
+    // runner directory and its state stay for the whole wait.
+    let mut dirs = runner_dirs(bench.fixture.home.path());
+    assert_eq!(dirs.len(), 1, "{dirs:?}");
+    let runner = dirs.remove(0);
     let state: Value =
         serde_json::from_slice(&fs::read(runner.join("state.json")).unwrap()).unwrap();
     assert_eq!(state["state"], "running", "{state}");
@@ -485,18 +505,6 @@ fn a_verdict_peer_keeps_gc_off_while_powered_off_for_seventy_seconds() {
             .mode()
             & 0o777,
         0o600
-    );
-    assert!(
-        wait_until(Duration::from_secs(20), || {
-            bench.host.with(|state| state.stopped) > 0
-        }),
-        "the power cut did not happen"
-    );
-    assert!(
-        wait_until(Duration::from_secs(20), || {
-            reached.load(Ordering::SeqCst)
-        }),
-        "the next execution did not get to its boot"
     );
     // After the cut, before the next boot.
     let state: Value =
@@ -538,46 +546,50 @@ fn a_verdict_runner_directory_is_live_from_the_moment_it_is_installed() {
     let (bench, client) = Bench::with("peer-verify-runner-installed", move |config| {
         let home = config.home.clone();
         config.peer_verdict_runner_dir_installed = Some(Arc::new(move |dir| {
-            checked_hook.fetch_add(1, Ordering::SeqCst);
             let state = fs::read(dir.join("state.json"))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-            if !state.as_ref().is_some_and(|state| {
+            if state.as_ref().is_some_and(|state| {
                 state["state"] == "running" && state["pid"] == std::process::id() as i32
             }) {
+                let id = dir
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let options = GcOptions {
+                    now: SystemTime::now() + Duration::from_secs(70),
+                    creation_grace: Duration::ZERO,
+                    dry_run: true,
+                    ssh_socket_root: Some(PathBuf::from("/tmp/sysemble-p2a2-never-touch")),
+                    ..GcOptions::default()
+                };
+                match gc::run_with(&home, None, options) {
+                    Ok(result) if gc_names(&result, "runner").contains(&id) => {
+                        *problem_hook.lock().unwrap() =
+                            Some(format!("gc would remove the live runner: {result:?}"));
+                    }
+                    Err(error) => {
+                        *problem_hook.lock().unwrap() = Some(format!("gc failed: {error}"));
+                    }
+                    Ok(_) => {}
+                }
+            } else {
                 *problem_hook.lock().unwrap() = Some(format!(
                     "state.json when the runner directory is first seen: {state:?}"
                 ));
-                return;
             }
-            let id = dir
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
-                .to_string();
-            let options = GcOptions {
-                now: SystemTime::now() + Duration::from_secs(70),
-                creation_grace: Duration::ZERO,
-                dry_run: true,
-                ssh_socket_root: Some(PathBuf::from("/tmp/sysemble-p2a2-never-touch")),
-                ..GcOptions::default()
-            };
-            match gc::run_with(&home, None, options) {
-                Ok(result) if gc_names(&result, "runner").contains(&id) => {
-                    *problem_hook.lock().unwrap() =
-                        Some(format!("gc would remove the live runner: {result:?}"));
-                }
-                Err(error) => {
-                    *problem_hook.lock().unwrap() = Some(format!("gc failed: {error}"));
-                }
-                Ok(_) => {}
-            }
+            checked_hook.fetch_add(1, Ordering::SeqCst);
         }));
     });
     let job = start_verify(&client);
-    wait_for_peer_started(bench.fixture.home.path());
+    // The default definition has nothing to hold the verdict: it can finish
+    // and remove the runner directory before a poll sees target.json. Wait
+    // for the hook itself, the moment this test is about.
     assert!(
-        checked.load(Ordering::SeqCst) >= 1,
+        wait_until(Duration::from_secs(30), || {
+            checked.load(Ordering::SeqCst) >= 1
+        }),
         "the runner directory was never installed"
     );
     assert_eq!(*problem.lock().unwrap(), None);
@@ -1036,6 +1048,24 @@ fn a_leftover_verdict_runner_directory_is_removed_by_recovery() {
     .unwrap();
     bench.supervisor().recover().unwrap();
     assert!(!bench.fixture.home.path().join("runners/r12345-1").exists());
+}
+
+#[test]
+fn recovery_removes_runner_staging_directories_but_not_other_directories() {
+    let (bench, _client) = Bench::new("peer-verify-recover-staging");
+    let home = bench.fixture.home.path();
+    let staging = home.join(".runner-staging-123-1");
+    fs::create_dir_all(staging.join("peer")).unwrap();
+    fs::write(
+        staging.join("state.json"),
+        br#"{"state":"running","pid":1}"#,
+    )
+    .unwrap();
+    let ordinary = home.join("a-directory-recovery-does-not-own");
+    fs::create_dir_all(&ordinary).unwrap();
+    bench.supervisor().recover().unwrap();
+    assert!(!staging.exists(), "{}", staging.display());
+    assert!(ordinary.is_dir(), "{}", ordinary.display());
 }
 
 #[test]
