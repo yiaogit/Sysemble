@@ -727,6 +727,97 @@ expect_eq "15c: build still called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
 expect_eq "15c: e2e still called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
 expect_eq "15c: empty SYSEMBLE_E2E_CAFFEINATE did not start caffeinate" "$c" "$(calls "$CAFFEINATE_CALLS")"
 
+printf '\n--- 15e. SYSEMBLE_E2E_CAFFEINATE names a missing program ---\n'
+commit_file Cargo.lock "lock change before missing caffeinate override"
+b=$(calls "$BUILD_CALLS")
+e=$(calls "$E2E_CALLS")
+c=$(calls "$CAFFEINATE_CALLS")
+export SYSEMBLE_E2E_CAFFEINATE="sysemble-no-such-caffeinate-program"
+if run_git_push origin main:caffeinate-missing; then
+  pass "15e: push with a missing caffeinate program succeeded"
+else
+  fail "15e: push with a missing caffeinate program failed"
+fi
+unset SYSEMBLE_E2E_CAFFEINATE
+expect_eq "15e: build called once" "$((b + 1))" "$(calls "$BUILD_CALLS")"
+expect_eq "15e: e2e called once" "$((e + 1))" "$(calls "$E2E_CALLS")"
+expect_eq "15e: missing caffeinate did not start a substitute" "$c" "$(calls "$CAFFEINATE_CALLS")"
+if grep -qi 'error' "$PUSH_LOG"; then
+  fail "15e: the hook log has an error line: $(grep -i 'error' "$PUSH_LOG" | head -n 1)"
+else
+  pass "15e: the hook log has no error line"
+fi
+if grep -q 'keeping the machine awake' "$PUSH_LOG"; then
+  fail "15e: the hook logged that it keeps the machine awake"
+else
+  pass "15e: the hook did not log that it keeps the machine awake"
+fi
+
+printf '\n--- 15f. SIGTERM to the hook removes the caffeinate substitute ---\n'
+SLEEPY_E2E="$TEST_ROOT/sleepy-e2e.sh"
+SLEEPY_E2E_PID_FILE="$TEST_ROOT/sleepy-e2e.pid"
+export SLEEPY_E2E_PID_FILE
+cat >"$SLEEPY_E2E" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$$" >"$SLEEPY_E2E_PID_FILE"
+exec sleep 300
+EOF
+chmod +x "$SLEEPY_E2E"
+rm -f "$CAFFEINATE_PID_FILE" "$CAFFEINATE_PPID_FILE" "$SLEEPY_E2E_PID_FILE"
+SIGTERM_LOG="$TEST_ROOT/sigterm-hook.log"
+OLD_E2E_CMD=$SYSEMBLE_E2E_CMD
+export SYSEMBLE_E2E_CMD="exec bash '$SLEEPY_E2E'"
+export SYSEMBLE_E2E=force
+export SYSEMBLE_E2E_CAFFEINATE="$FAKE_CAFFEINATE"
+bash "$WORK/tools/hooks/pre-push" </dev/null >"$SIGTERM_LOG" 2>&1 &
+HOOK_PID=$!
+n=0
+while [ "$n" -lt 500 ]; do
+  if [ -s "$CAFFEINATE_PID_FILE" ] && [ -s "$SLEEPY_E2E_PID_FILE" ]; then
+    break
+  fi
+  sleep 0.02
+  n=$((n + 1))
+done
+if [ -s "$CAFFEINATE_PID_FILE" ] && [ -s "$SLEEPY_E2E_PID_FILE" ]; then
+  pass "15f: the caffeinate substitute and the sleepy e2e started"
+else
+  fail "15f: the caffeinate substitute or the sleepy e2e did not start"
+fi
+SIGTERM_CAFF_PID=$(cat "$CAFFEINATE_PID_FILE" 2>/dev/null || true)
+SIGTERM_E2E_PID=$(cat "$SLEEPY_E2E_PID_FILE" 2>/dev/null || true)
+kill -TERM "$HOOK_PID" 2>/dev/null || true
+wait "$HOOK_PID" 2>/dev/null
+n=0
+while [ "$n" -lt 500 ] && kill -0 "$SIGTERM_CAFF_PID" 2>/dev/null; do
+  sleep 0.02
+  n=$((n + 1))
+done
+if [ -n "$SIGTERM_CAFF_PID" ] && ! kill -0 "$SIGTERM_CAFF_PID" 2>/dev/null; then
+  pass "15f: the caffeinate substitute is gone after SIGTERM to the hook"
+else
+  fail "15f: the caffeinate substitute is still there after SIGTERM (pid [$SIGTERM_CAFF_PID])"
+fi
+if [ -n "$SIGTERM_E2E_PID" ] && kill -0 "$SIGTERM_E2E_PID" 2>/dev/null; then
+  kill -TERM "$SIGTERM_E2E_PID" 2>/dev/null || true
+  n=0
+  while [ "$n" -lt 500 ] && kill -0 "$SIGTERM_E2E_PID" 2>/dev/null; do
+    sleep 0.02
+    n=$((n + 1))
+  done
+  kill -KILL "$SIGTERM_E2E_PID" 2>/dev/null || true
+fi
+if [ -n "$SIGTERM_E2E_PID" ] && ! kill -0 "$SIGTERM_E2E_PID" 2>/dev/null; then
+  pass "15f: the sleepy e2e has been cleaned up"
+else
+  fail "15f: the sleepy e2e is still there (pid [$SIGTERM_E2E_PID])"
+fi
+unset SYSEMBLE_E2E
+SYSEMBLE_E2E_CMD=$OLD_E2E_CMD
+export SYSEMBLE_E2E_CMD
+export SYSEMBLE_E2E_CAFFEINATE="$FAKE_CAFFEINATE"
+unset SLEEPY_E2E_PID_FILE
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
