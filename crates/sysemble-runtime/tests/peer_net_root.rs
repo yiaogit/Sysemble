@@ -30,6 +30,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::fs;
 use std::io::Read;
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -131,7 +133,7 @@ impl Drop for Scene {
         }
         // Deleting the namespace deletes the tap device in it.
         let _ = run("ip", &["netns", "del", &self.ns]);
-        let _ = fs::remove_dir_all(&self.dir);
+        support::remove_tree(&self.dir);
     }
 }
 

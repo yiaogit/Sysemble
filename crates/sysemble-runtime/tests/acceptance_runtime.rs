@@ -4,6 +4,8 @@
 //! through a real Unix socket, so these tests cover the same code path as the
 //! test host and the app.
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -43,7 +45,7 @@ impl TempHome {
 
 impl Drop for TempHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        support::remove_tree(&self.0);
     }
 }
 

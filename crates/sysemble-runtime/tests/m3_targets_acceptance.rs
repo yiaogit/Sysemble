@@ -15,8 +15,8 @@ use support::*;
 use sysemble_runtime::target::FakeTarget;
 
 struct Bench {
-    fixture: Fixture,
     runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     driver: Arc<FakeTarget>,
 }
 

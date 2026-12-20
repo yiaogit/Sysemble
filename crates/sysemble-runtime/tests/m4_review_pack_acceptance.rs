@@ -23,8 +23,8 @@ const ONE_ASSERT: &str = "apiVersion: sysemble.dev/check/v1\ntarget: target.yaml
 const IMAGE: &[u8] = b"not a real disk image, but the same bytes every time\n";
 
 struct Bench {
-    fixture: Fixture,
     runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     _driver: Arc<FakeTarget>,
     client: Client,
 }

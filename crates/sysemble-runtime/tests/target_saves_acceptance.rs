@@ -16,8 +16,8 @@ const DEFINITION: &str =
     "apiVersion: sysemble.dev/target/v1\nimage: out/disk.img\narch: x86_64\nmemory_mb: 256\n";
 
 struct Bench {
-    fixture: Fixture,
     _runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     driver: Arc<FakeTarget>,
 }
 

@@ -24,8 +24,8 @@ const EMULATED: &str =
 const CHECK: &str = "apiVersion: sysemble.dev/check/v1\ntarget: peer.yaml\nsteps:\n  - boot: {}\n";
 
 struct Bench {
-    fixture: Fixture,
     runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     host: FakePeerHost,
     driver: Arc<FakeTarget>,
     recognizer: Arc<FakeRecognizer>,

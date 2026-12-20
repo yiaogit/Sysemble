@@ -256,7 +256,7 @@ impl RealSshd {
 impl Drop for RealSshd {
     fn drop(&mut self) {
         self.stop();
-        let _ = fs::remove_dir_all(&self.dir);
+        support::remove_tree(&self.dir);
     }
 }
 

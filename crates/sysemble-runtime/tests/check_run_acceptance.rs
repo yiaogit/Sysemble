@@ -32,8 +32,8 @@ steps:
 "#;
 
 struct Bench {
-    fixture: Fixture,
     _runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     driver: Arc<FakeTarget>,
 }
 

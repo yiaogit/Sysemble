@@ -277,8 +277,8 @@ impl MakeWorkbench for Maker {
 }
 
 struct Bench {
-    _fixture: Fixture,
     _runtime: sysemble_runtime::RuntimeHandle,
+    _fixture: Fixture,
     client: Client,
     commits: Vec<String>,
     observed: Arc<Observed>,

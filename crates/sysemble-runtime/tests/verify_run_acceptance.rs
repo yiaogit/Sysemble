@@ -45,8 +45,8 @@ const IMAGE: &[u8] = b"not a real disk image, but the same bytes every time\n";
 const TOOL: &[u8] = b"#!/bin/sh\n";
 
 struct Bench {
-    fixture: Fixture,
     _runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     driver: Arc<FakeTarget>,
     executor: Arc<ValExecutor>,
 }

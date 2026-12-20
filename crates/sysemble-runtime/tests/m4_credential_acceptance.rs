@@ -19,10 +19,10 @@ const TOKEN: &str = "ghp_TESTONLY0123456789abcdef";
 const LOOSE: &str = r#"{"gates": {"rm": false, "network": false, "credential": false}, "approval_timeout_s": 86400, "auth": "device_owner"}"#;
 
 struct Running {
+    _runtime: Box<dyn std::any::Any>,
     fixture: Fixture,
     client: Client,
     vault: Arc<MemoryVault>,
-    _runtime: Box<dyn std::any::Any>,
 }
 
 fn running(tag: &str) -> Running {

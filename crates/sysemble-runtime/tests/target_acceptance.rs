@@ -14,8 +14,8 @@ use sysemble_runtime::target::{DriverError, DriverErrorKind, FakeTarget};
 const DEFINITION: &str = "apiVersion: sysemble.dev/target/v1\nimage: out/disk.img\narch: x86_64\nmemory_mb: 256\naccess:\n  ssh:\n    user: root\n    password: test-only-password\n";
 
 struct Bench {
-    fixture: Fixture,
     runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     driver: Arc<FakeTarget>,
 }
 

@@ -8,6 +8,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -88,7 +89,39 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        remove_tree(&self.path);
+    }
+}
+
+/// Make every directory in `root` owner-writable without following symlinks,
+/// then remove the tree. If it still cannot be removed, say which directory
+/// and what the error was; a test's cleanup does not panic.
+pub fn remove_tree(root: &Path) {
+    fn open_dirs(dir: &Path) -> std::io::Result<()> {
+        let metadata = fs::symlink_metadata(dir)?;
+        if !metadata.file_type().is_dir() {
+            return Ok(());
+        }
+        let mode = metadata.permissions().mode();
+        if mode & 0o700 != 0o700 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700))?;
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                open_dirs(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
+    let _ = open_dirs(root);
+    if let Err(error) = fs::remove_dir_all(root) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "could not remove the temporary directory {}: {error}",
+                root.display()
+            );
+        }
     }
 }
 

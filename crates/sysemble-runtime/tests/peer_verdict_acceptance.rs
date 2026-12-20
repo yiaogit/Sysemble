@@ -27,8 +27,8 @@ const TARGET: &str = "apiVersion: sysemble.dev/target/v1\nimage: out/disk.img\na
 const CHECK: &str = "apiVersion: sysemble.dev/check/v1\ntarget: peer.yaml\nsteps:\n  - boot: {}\n  - assert: {serial: \"host login:\"}\n";
 
 struct Bench {
-    fixture: Fixture,
     runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     host: FakePeerHost,
 }
 

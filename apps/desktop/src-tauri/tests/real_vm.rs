@@ -27,6 +27,8 @@
 
 #![cfg(target_os = "macos")]
 
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -336,7 +338,7 @@ impl Drop for OutputDir {
                 self.path.display()
             );
         } else {
-            let _ = fs::remove_dir_all(&self.path);
+            support::remove_tree(&self.path);
         }
     }
 }

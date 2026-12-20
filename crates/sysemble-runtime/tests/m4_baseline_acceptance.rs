@@ -45,8 +45,8 @@ fn baseline(root: &Path) {
 }
 
 struct Bench {
-    fixture: Fixture,
     _runtime: sysemble_runtime::RuntimeHandle,
+    fixture: Fixture,
     _driver: Arc<FakeTarget>,
     client: Client,
 }

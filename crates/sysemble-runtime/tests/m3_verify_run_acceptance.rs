@@ -40,8 +40,8 @@ matrix:
 "#;
 
 struct Bench {
-    _fixture: Fixture,
     _runtime: sysemble_runtime::RuntimeHandle,
+    _fixture: Fixture,
     _driver: Arc<FakeTarget>,
     _executor: Arc<ValExecutor>,
 }
