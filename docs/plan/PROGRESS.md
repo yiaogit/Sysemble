@@ -2081,3 +2081,27 @@ Push 37（`5809a0f`）推上去了，推送前的钩子 0 项失败。CI 里新�
 `cargo test --workspace` 1683 通过、0 失败、5 忽略；桌面应用 208 通过、2 忽略。
 
 验收（00:25 UTC）通过，没有必须改的。记下的建议：凭据清单那条新测试的临时目录只在成功时删除，断言中途失败会留下目录，下一批改成带守卫的夹具；其它包里同样写法的九处另立任务。
+
+### 2026-12-21 02:10 UTC —— Push 64 到了远端，CI 一项失败
+
+`3cf9604..3eff8bc`（`699c3e3` 任务记录的几处小修、`3eff8bc` 文档）。推送钩子 180 通过、0 失败、9 跳过，64 分 32 秒。CI run 50709247056：12 个任务里 11 个成功，`TUI install smoke` 失败。没有重跑。
+
+失败的样子：安装阶段 45 秒看到 `SYMBLE: install complete`，判为通过；随后启动装好的盘，固件与 GRUB 起来了，GRUB 按 UUID 找到了根分区，然后 `error: file '/boot/vmlinuz-6.12.122+deb13-amd64' not found`，没有进内核，等满 1200 秒。这个任务此前十几轮都过，平时约 3 分钟。它不执行这次推送改的运行时代码。
+
+安装日志的收尾段：六条 `+ umount` 都执行了；systemd 报了 `mnt-dev`、`mnt-sys`、`mnt-proc`、`mnt-boot-efi` 四个 “Deactivated successfully”，没有 `mnt-run`，也没有 `mnt`；完成标记之后日志就断了。
+
+原因是两处合起来：
+
+- 安装器成功收尾里的卸载都是“失败就算了”，错误输出被丢弃，全程没有 `sync`；不管卸没卸掉都打印完成标记再关机。`/mnt/run` 是活动系统 `/run` 的绑定挂载，安装过程中 `/run` 下新出现的子挂载会传播进来，这时普通的 `umount /mnt/run` 报忙；它卸不掉，根分区也卸不掉。是时机问题，所以偶发。日志里看不到“忙”的原文，因为被丢弃了；上面的推断来自缺的那两条 systemd 消息。
+- 两个检查脚本一看到完成标记就结束 QEMU，不等客户机自己关机。根分区没有干净卸载时，新文件的目录项还在 ext4 的日志里；GRUB 读 ext4 不回放日志，于是找不到内核。真机上随后的关机会把盘同步好，所以平时看不出来。
+
+### 2026-12-21 03:15 UTC —— 任务 S0-8 完成（待验收）：安装器收尾
+
+- **安装器（`builders/debian/installer/sysemble-install.sh`）的成功收尾。** 先 `sync`；四个绑定挂载（`run`、`dev`、`sys`、`proc`）用 `umount -R` 连同传播进来的子挂载一起卸，失败间隔 1 秒重试、最多 10 次（`SYMBLE_UNMOUNT_TRIES`、`SYMBLE_UNMOUNT_INTERVAL_S`），仍不行才对这四个用 `umount -R -l` 摘掉并打印一行说明——它们不是装进新系统的数据；ESP 与根分区只用普通 `umount` 加重试，绝不延迟卸载，仍卸不掉就报 `SYMBLE: install failed`、不打印完成标记、不关机，`umount` 的错误原文照打。卸完后确认 `$MNT` 及其下面没有任何挂载（`mountpoint -q` 加读挂载表），还有就报失败并列出路径。再 `sync` 一次，然后才打印完成标记并关机。
+- **绑定之后立刻 `mount --make-rslave`。** 共享传播下，对绑定挂载做递归卸载会把卸载事件传回活动系统自己的 `/run` 等；设成 `rslave` 之后子挂载仍会传播进来，但卸载不回传。
+- 失败路径的清理仍然尽力而为，只是四个绑定挂载也改成 `umount -R`。
+- **两个检查脚本（`tools/tui-install-check.sh`、`tools/install-check.sh`）。** 看到完成标记后先等 QEMU 自己退出，最多 `POWEROFF_GRACE_SECONDS`（默认 120 秒，单独计时，不占 `--timeout`）；等到了记一行 `install: guest powered off after the completion marker (<N>s)`；到时还没退出才结束它并留一条 `warning:`，判定不变。证据 JSON 的字段没有变。
+- 测试都用假程序：安装器 232 → 262 条检查（重试后成功、根/ESP 一直卸不掉、绑定挂载延迟卸载成功与失败、挂载表仍有残留、ESP 与根从不带 `-l`、dry-run 的顺序与 `--make-rslave` 的位置）；两个检查脚本各加了“自己关机”与“不关机被结束”两条。生成的 expect 脚本另外用真的 `expect` 加假 QEMU 跑过这两种情形，行为与预期一致。
+- 真的安装流程多出的时间：两次 `sync`，以及检查脚本等客户机关机的几秒。
+
+验收（03:30 UTC）通过，没有必须改的。原因里“`/run` 的子挂载让卸载报忙”与“GRUB 不回放 ext4 日志”仍是推断，旧脚本把错误原文丢了，日志里没有直接证据；别的解释（内核没拷进去、`grub.cfg` 路径写错）对着代码排除了。记下的建议：生成的 expect 脚本开头的参数注释没有写上新加的宽限时间；四个绑定挂载中途失败时 `BINDS_MOUNTED` 还没有置位，失败清理看不到已经绑好的那几个；`POWEROFF_GRACE_SECONDS` 没有校验是不是数字。推送后看 CI 的 `TUI install smoke`、`Install smoke (headless)`。
