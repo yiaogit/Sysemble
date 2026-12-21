@@ -2105,3 +2105,24 @@ Push 37（`5809a0f`）推上去了，推送前的钩子 0 项失败。CI 里新�
 - 真的安装流程多出的时间：两次 `sync`，以及检查脚本等客户机关机的几秒。
 
 验收（03:30 UTC）通过，没有必须改的。原因里“`/run` 的子挂载让卸载报忙”与“GRUB 不回放 ext4 日志”仍是推断，旧脚本把错误原文丢了，日志里没有直接证据；别的解释（内核没拷进去、`grub.cfg` 路径写错）对着代码排除了。记下的建议：生成的 expect 脚本开头的参数注释没有写上新加的宽限时间；四个绑定挂载中途失败时 `BINDS_MOUNTED` 还没有置位，失败清理看不到已经绑好的那几个；`POWEROFF_GRACE_SECONDS` 没有校验是不是数字。推送后看 CI 的 `TUI install smoke`、`Install smoke (headless)`。
+
+### 2026-12-21 05:00 UTC —— Push 65 完成，CI 全过
+
+`3eff8bc..40b7253`（`4643d51` 安装器收尾、`40b7253` 文档）。推送钩子 180 通过、0 失败、9 跳过，65 分 26 秒。CI run 50729823317：12 个任务全部成功。
+
+两个安装任务都通过，各约 3 分钟。`Install smoke (headless)` 的日志里有 `install: guest powered off after the completion marker (1s)`；`TUI install smoke` 的同一行在它上传的 `tui-install.log` 里。这一轮卸载一次就成功，没有走到重试，也没有延迟卸载，没有 `warning`。
+
+上一次的失败是偶发的，这一轮没有复现，所以不能说已经证明修好了那一次。能确认的是：收尾不再吞掉错误；盘没有收好就不会报完成；检查脚本不再抢在关机之前结束 QEMU；改动之后两个安装任务照常通过。以后再卸不掉，日志里会有 `umount` 的错误原文。
+
+### 2026-12-21 06:05 UTC —— 任务 S0-7 完成（待验收）：其它包里的临时文件清理与安装脚本的三处小修
+
+- **“先写临时文件再改名”，失败时不留临时文件——运行时之外的九处。** 命令行 `lang.rs` 的 `write_setting`（抽出按路径写的 `write_settings_file`，测试不碰真实的设置目录）；guest 工具 `net.rs` 的 `write_state` 与 `target/util.rs` 的 `atomic_write`；桌面应用 `build.rs` 的 `write_atomic`、`host/terminal.rs` 的 `write`、`host/notices.rs` 的 `save_settings`、`host/activation.rs` 的 `request_activation`、`host/provision.rs` 的 `publish_skill`（临时的是目录；原来只有改名失败时清理，往里写文件失败、挪开旧目录失败时会留下）、`host/setup.rs` 的 `publish_image`。做法与运行时那六处相同：创建之后任何一步失败就删掉自己建的临时文件（或目录），返回原来的错误；成功路径不变。清理只用 `remove_file`（目录型的只删自己刚建的那个），预先占着临时名的别人的目录不会被删，测试断言了这一点。各有一条测试；没覆盖到的分支：`write_all`、`sync_all`、设权限这几步的失败，不靠改权限造不出来。
+- guest 工具那两条测试只在 Linux 上编译；在一台 Linux 机器上以 root 身份单独跑过 `cargo clippy -p sysemble-guest -p sysemble-cli --all-targets -- -D warnings` 与 `cargo test -p sysemble-guest`，都通过。
+- 凭据清单那条测试的临时目录改成带守卫的夹具。
+- **安装脚本三处小修。** 生成的 expect 脚本开头的参数注释补上宽限时间；`POWEROFF_GRACE_SECONDS` 加校验（非负整数，否则按参数错误退出 2，`0` 表示不等待）；安装器把 `BINDS_MOUNTED` 提到第一个绑定挂载之前置位，这样绑到一半失败时失败清理也会去卸已经绑好的那几个。生成的 expect 脚本用真的 `expect` 加假 QEMU 跑过：自己退出、不退出、宽限为 0，行为与预期一致。
+- `cargo test --workspace` 1684 通过、0 失败、5 忽略；桌面应用 214 通过、2 忽略；安装器测试 269 条，两个检查脚本的测试 25 条与 20 条。
+- 这批动了 `crates/sysemble-guest/`，推送之前要先重建 guest 工具。
+
+只列出、没有改的：这些写法里除 `atomic_write` 之外都没有落盘就改名；几处临时文件名是固定的，两个写者同时写会相撞；`publish_image` 仍然不返回错误。
+
+验收（06:20 UTC）通过，没有必须改的。验收指出一处行为上的差别：`publish_image` 原来写临时文件失败之后仍会去改名，可能把半截文件换上去；现在写失败就清理、不再改名，对调用方的返回不变。记下的建议：`POWEROFF_GRACE_SECONDS` 显式设成空串时按默认值处理而不是报错；几个失败分支仍没有测试（见上）。
