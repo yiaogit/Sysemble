@@ -24,8 +24,14 @@ pub fn request_activation(home: &Path) -> io::Result<()> {
     fs::create_dir_all(&run_dir)?;
     let path = activation_path(home);
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, format!("{}\n", std::process::id()))?;
-    fs::rename(&temporary, &path)?;
+    let written = (|| -> io::Result<()> {
+        fs::write(&temporary, format!("{}\n", std::process::id()))?;
+        fs::rename(&temporary, &path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written?;
     Ok(())
 }
 
@@ -87,6 +93,28 @@ mod tests {
         assert_eq!(
             activation_path(&home.0),
             home.0.join("run").join("app.activate")
+        );
+    }
+
+    #[test]
+    fn a_failed_activation_request_leaves_no_temporary_file() {
+        let home = TempDir::new("write-failure");
+        fs::create_dir_all(home.0.join("run")).unwrap();
+        let target = activation_path(&home.0);
+        let temporary = target.with_extension("tmp");
+
+        fs::create_dir(&temporary).unwrap();
+        assert!(request_activation(&home.0).is_err());
+        assert!(temporary.is_dir(), "the pre-existing blocker was removed");
+        assert!(!target.exists());
+
+        fs::remove_dir(&temporary).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(request_activation(&home.0).is_err());
+        assert!(target.is_dir());
+        assert!(
+            !temporary.exists(),
+            "temporary activation file was left behind"
         );
     }
 }

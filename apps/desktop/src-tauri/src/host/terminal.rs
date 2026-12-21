@@ -81,9 +81,15 @@ pub fn write(home: &Path, env: &str, script: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(&directory)?;
     let path = directory.join(format!("terminal-{env}.command"));
     let temporary = directory.join(format!(".terminal-{env}.{}", std::process::id()));
-    fs::write(&temporary, script)?;
-    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700))?;
-    fs::rename(&temporary, &path)?;
+    let written = (|| -> io::Result<()> {
+        fs::write(&temporary, script)?;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700))?;
+        fs::rename(&temporary, &path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written?;
     Ok(path)
 }
 
@@ -113,6 +119,24 @@ pub fn open(_path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("sysemble-terminal-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn ssh() -> Value {
         json!({
@@ -171,20 +195,39 @@ mod tests {
 
     #[test]
     fn the_script_file_is_the_owners_alone() {
-        let home = std::env::temp_dir().join(format!("sysemble-terminal-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&home);
-        let path = write(&home, "dev", "#!/bin/sh\n").unwrap();
-        assert_eq!(path, home.join("run/terminal-dev.command"));
+        let home = TempDir::new("owner");
+        let path = write(&home.0, "dev", "#!/bin/sh\n").unwrap();
+        assert_eq!(path, home.0.join("run/terminal-dev.command"));
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
         assert_eq!(fs::read_to_string(&path).unwrap(), "#!/bin/sh\n");
         // Written again: replaced, nothing left beside it.
-        write(&home, "dev", "#!/bin/sh\n# two\n").unwrap();
-        let names: Vec<_> = fs::read_dir(home.join("run"))
+        write(&home.0, "dev", "#!/bin/sh\n# two\n").unwrap();
+        let names: Vec<_> = fs::read_dir(home.0.join("run"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names.len(), 1);
-        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_failed_script_write_leaves_no_temporary_file() {
+        let home = TempDir::new("write-failure");
+        let temporary = home
+            .0
+            .join("run")
+            .join(format!(".terminal-dev.{}", std::process::id()));
+        fs::create_dir_all(home.0.join("run")).unwrap();
+        fs::create_dir(&temporary).unwrap();
+        assert!(write(&home.0, "dev", "#!/bin/sh\n").is_err());
+        assert!(temporary.is_dir(), "the pre-existing blocker was removed");
+        assert!(!home.0.join("run/terminal-dev.command").exists());
+
+        fs::remove_dir(&temporary).unwrap();
+        let target = home.0.join("run/terminal-dev.command");
+        fs::create_dir(&target).unwrap();
+        assert!(write(&home.0, "dev", "#!/bin/sh\n").is_err());
+        assert!(target.is_dir());
+        assert!(!temporary.exists(), "temporary script file was left behind");
     }
 }

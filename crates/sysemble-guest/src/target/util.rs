@@ -25,16 +25,16 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .open(&temporary)
         {
             Ok(mut file) => {
-                file.write_all(bytes)?;
-                file.sync_all()?;
-                drop(file);
-                match fs::rename(&temporary, path) {
-                    Ok(()) => return Ok(()),
-                    Err(error) => {
-                        let _ = fs::remove_file(&temporary);
-                        return Err(error);
-                    }
+                let written = (|| -> std::io::Result<()> {
+                    file.write_all(bytes)?;
+                    file.sync_all()?;
+                    drop(file);
+                    fs::rename(&temporary, path)
+                })();
+                if written.is_err() {
+                    let _ = fs::remove_file(&temporary);
                 }
+                return written;
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
@@ -240,6 +240,44 @@ pub fn unique_state_temp(state_dir: &Path, label: &str) -> PathBuf {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("sysemble-target-util-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temporary_names(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".tmp-"))
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_atomic_write_leaves_no_temporary_file() {
+        let dir = TempDir::new("write-failure");
+        let target = dir.0.join("blocked");
+        fs::create_dir(&target).unwrap();
+        assert!(atomic_write(&target, b"cannot be put in place").is_err());
+        assert!(target.is_dir());
+        assert_eq!(temporary_names(&dir.0), Vec::<String>::new());
+    }
 
     #[test]
     fn an_ended_process_nobody_collected_is_not_alive() {

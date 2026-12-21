@@ -71,8 +71,14 @@ pub fn save_settings(home: &Path, settings: NoticeSettings) -> io::Result<()> {
     }
     let temporary = path.with_extension("json.tmp");
     let text = serde_json::to_vec_pretty(&settings).map_err(io::Error::other)?;
-    fs::write(&temporary, text)?;
-    fs::rename(&temporary, &path)
+    let written = (|| -> io::Result<()> {
+        fs::write(&temporary, text)?;
+        fs::rename(&temporary, &path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
 }
 
 /// One thing to tell the user.
@@ -282,6 +288,24 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     use sysemble_api::{ApiError, ApprovalState, ErrorCode};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("sysemble-notices-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn approval(job: &str, gate: Gate, env: Option<&str>) -> ApprovalInfo {
         ApprovalInfo {
@@ -510,6 +534,28 @@ mod tests {
         fs::write(settings_path(&home), b"{\"approvals\": 0}").unwrap();
         assert_eq!(load_settings(&home), NoticeSettings::default());
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_failed_settings_write_leaves_no_temporary_file() {
+        let home = TempDir::new("write-failure");
+        let target = settings_path(&home.0);
+        let temporary = target.with_extension("json.tmp");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+
+        fs::create_dir(&temporary).unwrap();
+        assert!(save_settings(&home.0, NoticeSettings::default()).is_err());
+        assert!(temporary.is_dir(), "the pre-existing blocker was removed");
+        assert!(!target.exists());
+
+        fs::remove_dir(&temporary).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(save_settings(&home.0, NoticeSettings::default()).is_err());
+        assert!(target.is_dir());
+        assert!(
+            !temporary.exists(),
+            "temporary settings file was left behind"
+        );
     }
 
     struct Fake {

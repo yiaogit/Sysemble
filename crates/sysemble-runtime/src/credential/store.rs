@@ -599,11 +599,27 @@ mod tests {
 
     #[test]
     fn a_failed_entries_write_leaves_no_temporary_file() {
-        let dir = home("write-temp");
-        let path = dir.join("credentials.json");
+        struct TempDir(PathBuf);
+        impl TempDir {
+            fn new(tag: &str) -> Self {
+                let path = std::env::temp_dir()
+                    .join(format!("sysemble-cred-temp-{}-{tag}", std::process::id()));
+                let _ = fs::remove_dir_all(&path);
+                fs::create_dir_all(&path).unwrap();
+                Self(path)
+            }
+        }
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = TempDir::new("write-temp");
+        let path = dir.0.join("credentials.json");
         fs::create_dir(&path).unwrap();
         assert!(write_entries(&path, &[]).is_err());
-        let names: Vec<String> = fs::read_dir(&dir)
+        let names: Vec<String> = fs::read_dir(&dir.0)
             .unwrap()
             .flatten()
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -614,6 +630,6 @@ mod tests {
         fs::remove_dir(&path).unwrap();
         write_entries(&path, &[]).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"[]");
-        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(&dir.0).unwrap();
     }
 }

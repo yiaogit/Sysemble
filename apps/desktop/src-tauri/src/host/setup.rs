@@ -140,8 +140,11 @@ impl SetupState {
         if let Some(install) = self.image_lock().clone() {
             if let Ok(text) = serde_json::to_vec_pretty(&install) {
                 let temporary = path.with_extension("json.tmp");
-                let _ = fs::write(&temporary, text);
-                let _ = fs::rename(&temporary, &path);
+                let written =
+                    fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, &path));
+                if written.is_err() {
+                    let _ = fs::remove_file(&temporary);
+                }
             }
         }
     }
@@ -324,4 +327,57 @@ fn phase_label(phase: InstallPhase) -> &'static str {
 pub fn expected_image_dir(home: &Path, image_name: &str, version: &str) -> PathBuf {
     home.join("images")
         .join(install::installed_dir_name(image_name, version))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("sysemble-setup-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn ready() -> ImageInstallView {
+        ImageInstallView::ready(Some("1.0.0".to_string()), Some("/images/test".to_string()))
+    }
+
+    #[test]
+    fn a_failed_setup_publish_leaves_no_temporary_file() {
+        let home = TempDir::new("publish-image");
+        let state = SetupState::new(home.0.clone(), None, "1.0.0".to_string(), 0);
+        let target = home.0.join("run/setup.json");
+        let temporary = target.with_extension("json.tmp");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+
+        fs::create_dir(&temporary).unwrap();
+        state.publish_image(ready());
+        assert!(temporary.is_dir(), "the pre-existing blocker was removed");
+        assert!(!target.exists());
+
+        fs::remove_dir(&temporary).unwrap();
+        fs::create_dir(&target).unwrap();
+        state.publish_image(ready());
+        assert!(target.is_dir());
+        assert!(!temporary.exists(), "temporary setup file was left behind");
+
+        fs::remove_dir(&target).unwrap();
+        state.publish_image(ready());
+        assert!(fs::read_to_string(&target).unwrap().contains("\"ready\""));
+        assert!(!temporary.exists());
+    }
 }

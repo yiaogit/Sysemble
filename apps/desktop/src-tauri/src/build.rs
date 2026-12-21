@@ -819,12 +819,14 @@ fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut temporary = path.as_os_str().to_os_string();
     temporary.push(".tmp");
     let temporary = PathBuf::from(temporary);
-    fs::write(&temporary, contents)?;
-    if let Err(error) = fs::rename(&temporary, path) {
+    let written = (|| -> io::Result<()> {
+        fs::write(&temporary, contents)?;
+        fs::rename(&temporary, path)
+    })();
+    if written.is_err() {
         let _ = fs::remove_file(&temporary);
-        return Err(error);
     }
-    Ok(())
+    written
 }
 
 /// Build the frozen VM helper argv (P1-e4 workplan §2.3).
@@ -2386,5 +2388,25 @@ exit 0
         assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(format_utc(86_400), "1970-01-02T00:00:00Z");
         assert_eq!(format_utc(1_700_000_000), "2023-11-14T22:13:20Z");
+    }
+
+    #[test]
+    fn a_failed_atomic_write_leaves_no_temporary_file() {
+        let temp = TempDir::new("write-atomic-failed");
+        let target = temp.path.join("blocked");
+        let mut temporary = target.as_os_str().to_os_string();
+        temporary.push(".tmp");
+        let temporary = PathBuf::from(temporary);
+
+        fs::create_dir(&temporary).unwrap();
+        assert!(write_atomic(&target, b"cannot be put in place").is_err());
+        assert!(temporary.is_dir(), "the pre-existing blocker was removed");
+        assert!(!target.exists());
+
+        fs::remove_dir(&temporary).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(write_atomic(&target, b"cannot be put in place").is_err());
+        assert!(target.is_dir());
+        assert!(!temporary.exists(), "temporary file was left behind");
     }
 }

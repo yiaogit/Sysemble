@@ -8,7 +8,7 @@
 //! error. The choice is sent with every request (`client.lang`), so the
 //! runtime answers in the same language.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
@@ -209,21 +209,29 @@ pub fn write_setting(lang: Option<Lang>) -> Result<PathBuf, String> {
             map.remove("language");
         }
     }
+    let mut text = serde_json::to_string_pretty(&Value::Object(map)).expect("settings JSON");
+    text.push('\n');
+    write_settings_file(&path, &text)?;
+    Ok(path)
+}
+
+fn write_settings_file(path: &Path, text: &str) -> Result<(), String> {
     let dir = path
         .parent()
         .ok_or_else(|| format!("{} has no parent directory", path.display()))?
         .to_path_buf();
     create_private_dir(&dir)?;
-    let mut text = serde_json::to_string_pretty(&Value::Object(map)).expect("settings JSON");
-    text.push('\n');
     let temporary = dir.join(format!(".settings.json.{}", std::process::id()));
-    std::fs::write(&temporary, text)
-        .map_err(|error| format!("cannot write {}: {error}", temporary.display()))?;
-    std::fs::rename(&temporary, &path).map_err(|error| {
+    let written = (|| -> Result<(), String> {
+        std::fs::write(&temporary, text)
+            .map_err(|error| format!("cannot write {}: {error}", temporary.display()))?;
+        std::fs::rename(&temporary, path)
+            .map_err(|error| format!("cannot replace {}: {error}", path.display()))
+    })();
+    if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
-        format!("cannot replace {}: {error}", path.display())
-    })?;
-    Ok(path)
+    }
+    written
 }
 
 #[cfg(unix)]
@@ -280,5 +288,58 @@ mod tests {
         assert!(take_flag(&strings(&["--lang", "es", "env", "list"])).is_err());
         assert!(take_flag(&strings(&["--lang=zh", "--lang=en"])).is_err());
         assert!(take_flag(&strings(&["--lang=zh", "--lang", "zh"])).is_ok());
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("sysemble-cli-lang-{}-{tag}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_failed_setting_write_leaves_no_temporary_file() {
+        let dir = TempDir::new("write-temp");
+        let target = dir.0.join("settings.json");
+        let temporary = dir.0.join(format!(".settings.json.{}", std::process::id()));
+
+        std::fs::create_dir(&temporary).unwrap();
+        let error = write_settings_file(&target, "{}\n").unwrap_err();
+        assert!(error.contains("cannot write"), "{error}");
+        assert!(temporary.is_dir(), "the pre-existing blocker was removed");
+        assert!(!target.exists());
+
+        std::fs::remove_dir(&temporary).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        let error = write_settings_file(&target, "{}\n").unwrap_err();
+        assert!(error.contains("cannot replace"), "{error}");
+        assert!(target.is_dir());
+        assert!(
+            !temporary.exists(),
+            "temporary settings file was left behind"
+        );
+        let names: Vec<String> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".settings.json."))
+            .collect();
+        assert!(names.is_empty(), "temporary files left: {names:?}");
+
+        std::fs::remove_dir(&target).unwrap();
+        write_settings_file(&target, "{}\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "{}\n");
+        assert!(!temporary.exists());
     }
 }

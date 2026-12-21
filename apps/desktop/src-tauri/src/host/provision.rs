@@ -362,47 +362,49 @@ fn publish_skill(
     let _ = fs::remove_dir_all(&backup);
     fs::create_dir_all(&temporary)
         .map_err(|error| format!("cannot create {}: {error}", temporary.display()))?;
-    fs::write(temporary.join("SKILL.md"), source)
-        .map_err(|error| format!("cannot write SKILL.md: {error}"))?;
-    let marker = SkillMarker {
-        schema: 1,
-        version: options.app_version.clone(),
-        sha256: sha256(source),
-    };
-    fs::write(
-        temporary.join(SKILL_MARKER),
-        serde_json::to_vec_pretty(&marker)
-            .map_err(|error| format!("cannot encode marker: {error}"))?,
-    )
-    .map_err(|error| format!("cannot write marker: {error}"))?;
+    let written = (|| -> Result<(), String> {
+        fs::write(temporary.join("SKILL.md"), source)
+            .map_err(|error| format!("cannot write SKILL.md: {error}"))?;
+        let marker = SkillMarker {
+            schema: 1,
+            version: options.app_version.clone(),
+            sha256: sha256(source),
+        };
+        fs::write(
+            temporary.join(SKILL_MARKER),
+            serde_json::to_vec_pretty(&marker)
+                .map_err(|error| format!("cannot encode marker: {error}"))?,
+        )
+        .map_err(|error| format!("cannot write marker: {error}"))?;
 
-    let install_dir = options
-        .user_home
-        .join(target.config_root)
-        .join(target.install_path);
-    if let Some(existing) = replace {
-        fs::rename(existing, &backup)
-            .map_err(|error| format!("cannot move the old skill aside: {error}"))?;
-        match fs::rename(&temporary, &install_dir) {
-            Ok(()) => {
-                let _ = fs::remove_dir_all(&backup);
-                Ok(())
+        let install_dir = options
+            .user_home
+            .join(target.config_root)
+            .join(target.install_path);
+        if let Some(existing) = replace {
+            fs::rename(existing, &backup)
+                .map_err(|error| format!("cannot move the old skill aside: {error}"))?;
+            match fs::rename(&temporary, &install_dir) {
+                Ok(()) => {
+                    let _ = fs::remove_dir_all(&backup);
+                    Ok(())
+                }
+                Err(error) => {
+                    let _ = fs::rename(&backup, existing);
+                    Err(format!("cannot move the new skill into place: {error}"))
+                }
             }
-            Err(error) => {
-                let _ = fs::rename(&backup, existing);
-                let _ = fs::remove_dir_all(&temporary);
-                Err(format!("cannot move the new skill into place: {error}"))
-            }
-        }
-    } else {
-        match fs::rename(&temporary, &install_dir) {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                let _ = fs::remove_dir_all(&temporary);
-                Err(format!("cannot move the skill into place: {error}"))
+        } else {
+            match fs::rename(&temporary, &install_dir) {
+                Ok(()) => Ok(()),
+                Err(error) => Err(format!("cannot move the skill into place: {error}")),
             }
         }
+    })();
+    if written.is_err() {
+        let _ = fs::remove_dir_all(&temporary);
     }
+    written
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -482,6 +484,18 @@ mod tests {
 
     fn make_claude(options: &ProvisionOptions) {
         fs::create_dir_all(options.user_home.join(".claude")).unwrap();
+    }
+
+    fn temporary_skill(options: &ProvisionOptions, target: &SkillTarget) -> PathBuf {
+        options
+            .user_home
+            .join(target.config_root)
+            .join("skills")
+            .join(format!(
+                ".sysemble-tmp-{}-{}",
+                std::process::id(),
+                target.id
+            ))
     }
 
     #[test]
@@ -603,5 +617,39 @@ mod tests {
         let view = run(&options);
         assert_eq!(view.skills[0].status, SkillStatus::UserOwned);
         assert_eq!(fs::read(installed.join("SKILL.md")).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn a_failed_skill_publish_leaves_no_temporary_directory() {
+        let temp = TempDir::new("skill-write-failure");
+        let options = options(&temp);
+        let target = &SKILL_TARGETS[0];
+        fs::create_dir_all(options.user_home.join(target.config_root)).unwrap();
+        let installed = options
+            .user_home
+            .join(target.config_root)
+            .join(target.install_path);
+        let temporary = temporary_skill(&options, target);
+
+        fs::create_dir_all(&installed).unwrap();
+        fs::write(installed.join("keep"), b"not ours").unwrap();
+        assert!(publish_skill(&options, target, b"new skill", None).is_err());
+        assert!(
+            !temporary.exists(),
+            "temporary skill directory was left behind"
+        );
+        assert!(installed.join("keep").is_file());
+
+        assert!(publish_skill(
+            &options,
+            target,
+            b"new skill",
+            Some(&options.user_home.join("missing-old-skill"))
+        )
+        .is_err());
+        assert!(
+            !temporary.exists(),
+            "temporary skill directory was left behind"
+        );
     }
 }

@@ -409,6 +409,14 @@ parse_args() {
     exit "$EXIT_USAGE"
   fi
   TIMEOUT_SECONDS=$((10#$TIMEOUT_SECONDS))
+  case "$POWEROFF_GRACE_SECONDS" in
+    '' | *[!0-9]*)
+      err "POWEROFF_GRACE_SECONDS must be a non-negative whole number (got '$POWEROFF_GRACE_SECONDS')"
+      usage >&2
+      exit "$EXIT_USAGE"
+      ;;
+  esac
+  POWEROFF_GRACE_SECONDS=$((10#$POWEROFF_GRACE_SECONDS))
 }
 
 # ---------------------------------------------------------------------------

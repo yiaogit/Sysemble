@@ -449,13 +449,34 @@ fi
 
 SUCCESS_TOOLS="$TMP_DIR/success-tools"
 mkdir -p "$SUCCESS_TOOLS"
-for tool in sgdisk mkfs.vfat mkfs.ext4 mount rsync udevadm; do
+for tool in sgdisk mkfs.vfat mkfs.ext4 rsync udevadm; do
   cat >"$SUCCESS_TOOLS/$tool" <<'SH'
 #!/bin/sh
 exit 0
 SH
   chmod +x "$SUCCESS_TOOLS/$tool"
 done
+cat >"$SUCCESS_TOOLS/mount" <<'SH'
+#!/bin/sh
+if [ -n "${FAKE_MOUNT_BIND_FAIL_AT:-}" ]; then
+  case " $* " in
+    *" --bind "*)
+      count_file=${FAKE_MOUNT_BIND_COUNT_FILE:?}
+      count=0
+      if [ -f "$count_file" ]; then
+        count=$(cat "$count_file")
+      fi
+      count=$((count + 1))
+      printf '%s\n' "$count" >"$count_file"
+      if [ "$count" -eq "$FAKE_MOUNT_BIND_FAIL_AT" ]; then
+        printf 'mount: simulated bind failure %s\n' "$count" >&2
+        exit 1
+      fi
+      ;;
+  esac
+fi
+exit 0
+SH
 cat >"$SUCCESS_TOOLS/uname" <<'SH'
 #!/bin/sh
 printf 'Linux\n'
@@ -681,6 +702,23 @@ assert_not_contains "SYMBLE: install complete" "$SUCCESS_OUT" \
   "post-unmount verification prints no completion marker"
 assert_eq "0" "$(wc -c <"$SUCCESS_SYSTEMCTL_LOG" | tr -d ' ')" \
   "post-unmount verification does not call poweroff"
+
+make_success_case partial-bind
+FAKE_MOUNT_BIND_FAIL_AT=3 FAKE_MOUNT_BIND_COUNT_FILE="$SUCCESS_ROOT/mount-bind.count" \
+  invoke_install_success
+assert_eq "1" "$SUCCESS_RC" "a bind failure on the third bind exits 1"
+assert_contains "SYMBLE: install failed: bind mount /dev failed" "$SUCCESS_CONSOLE" \
+  "a bind failure prints the failure marker and its mount step"
+assert_contains "simulated bind failure 3" "$SUCCESS_OUT" \
+  "the third bind was the one that failed"
+assert_not_contains "SYMBLE: install complete" "$SUCCESS_OUT" \
+  "a partial bind failure prints no completion marker"
+assert_eq "0" "$(wc -c <"$SUCCESS_SYSTEMCTL_LOG" | tr -d ' ')" \
+  "a partial bind failure does not call poweroff"
+assert_eq "1" "$(grep -c -x -F -- "-R $SUCCESS_MNT/proc" "$SUCCESS_UMOUNT_LOG" || true)" \
+  "failure cleanup recursively unmounts the first bound mount"
+assert_eq "1" "$(grep -c -x -F -- "-R $SUCCESS_MNT/sys" "$SUCCESS_UMOUNT_LOG" || true)" \
+  "failure cleanup recursively unmounts the second bound mount"
 
 # ---------------------------------------------------------------------------
 # Dynamic failure path: a non-block device fails before any destructive step

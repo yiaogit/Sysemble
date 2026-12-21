@@ -873,6 +873,78 @@ test_guest_still_running_after_completion_grace_is_warned() {
   end_case
 }
 
+test_invalid_poweroff_grace() {
+  local value=""
+
+  for value in abc -1; do
+    begin_case "POWEROFF_GRACE_SECONDS=$value is a usage error before QEMU starts"
+    make_fixture "$CASE_DIR"
+    write_fake_qemu "$CASE_DIR/fake-qemu" success
+    write_fake_boot_check_pass "$CASE_DIR/fake-boot-check"
+
+    POWEROFF_GRACE_SECONDS="$value" \
+      FAKE_QEMU_ARGS="$CASE_DIR/qemu-args.txt" \
+      FAKE_BOOT_INVOKED="$CASE_DIR/boot-invoked" \
+      invoke_install_check "$BASH_BIN" "$INSTALL_CHECK" \
+      --artifact "$CASE_DIR/out/artifact.json" \
+      --qemu "$CASE_DIR/fake-qemu" \
+      --firmware "$CASE_DIR/fw/OVMF_CODE_4M.fd" \
+      --boot-check "$CASE_DIR/fake-boot-check" \
+      --workdir "$CASE_DIR/work" \
+      --timeout 10 --json
+
+    check_eq "exit code" 2 "$RC"
+    check_empty "stdout" "$(cat "$OUT_FILE")"
+    check_contains "diagnostic names the variable" "POWEROFF_GRACE_SECONDS" \
+      "$(cat "$ERR_FILE")"
+    check_contains "diagnostic echoes the invalid value" "got '$value'" \
+      "$(cat "$ERR_FILE")"
+    check_no_file "QEMU did not start" "$CASE_DIR/qemu-args.txt"
+    check_no_file "boot-check did not run" "$CASE_DIR/boot-invoked"
+    end_case
+  done
+}
+
+test_zero_poweroff_grace_stops_qemu_at_marker() {
+  local real_case_dir=""
+  local evidence=""
+  local signal_file=""
+  local duration=0
+
+  begin_case "POWEROFF_GRACE_SECONDS=0: the completion marker ends QEMU immediately"
+  make_fixture "$CASE_DIR"
+  real_case_dir=$(cd "$CASE_DIR" && pwd -P)
+  evidence="$real_case_dir/out/install-evidence.json"
+  signal_file="$CASE_DIR/qemu-signals.txt"
+  : >"$signal_file"
+  write_fake_qemu "$CASE_DIR/fake-qemu" success
+  write_fake_boot_check_pass "$CASE_DIR/fake-boot-check"
+
+  SECONDS=0
+  POWEROFF_GRACE_SECONDS=0 \
+    FAKE_QEMU_ARGS="$CASE_DIR/qemu-args.txt" \
+    FAKE_QEMU_SIGNAL_FILE="$signal_file" \
+    FAKE_BOOT_ARGS="$CASE_DIR/boot-args.txt" \
+    invoke_install_check "$BASH_BIN" "$INSTALL_CHECK" \
+    --artifact "$CASE_DIR/out/artifact.json" \
+    --qemu "$CASE_DIR/fake-qemu" \
+    --firmware "$CASE_DIR/fw/OVMF_CODE_4M.fd" \
+    --boot-check "$CASE_DIR/fake-boot-check" \
+    --workdir "$real_case_dir/work" \
+    --timeout 10 --json
+  duration=$SECONDS
+
+  check_eq "exit code" 0 "$RC"
+  check_contains "warning says the zero grace expired" \
+    "warning: guest did not power off within 0s after the completion marker" \
+    "$(cat "$ERR_FILE")"
+  check_contains "QEMU received SIGTERM" "TERM" "$(cat "$signal_file")"
+  check_eq "overall result" "pass" "$(json_query "$evidence" result)"
+  check_eq "boot phase ran and passed" "pass" "$(json_query "$evidence" boot_result)"
+  check_le "completion marker ended the wait immediately" 5 "$duration"
+  end_case
+}
+
 test_install_timeout() {
   local real_case_dir=""
   local work=""
@@ -1261,6 +1333,8 @@ printf '  json: %s\n' "$JSON_TOOL"
 test_success_two_phases
 test_guest_powers_off_after_marker_without_signal
 test_guest_still_running_after_completion_grace_is_warned
+test_invalid_poweroff_grace
+test_zero_poweroff_grace_stops_qemu_at_marker
 test_install_timeout
 test_install_failed_marker
 test_boot_phase_failure

@@ -1012,6 +1012,10 @@ run "cannot create the chroot pseudo-filesystem mountpoints" \
 # live /run propagates below $MNT/run, and a recursive unmount there could
 # propagate back to the live system. rslave still receives those submounts
 # but never propagates unmount events back to the live mount.
+# Mark the bind set before its first mount so on_exit also attempts the
+# ones that were made before a partial bind failure; unmounting an unmade
+# path is harmless to run_soft.
+BINDS_MOUNTED=1
 run "bind mount /proc failed" mount --bind /proc "$MNT/proc"
 run "cannot make the /proc bind mount a slave" mount --make-rslave "$MNT/proc"
 run "bind mount /sys failed" mount --bind /sys "$MNT/sys"
@@ -1020,7 +1024,6 @@ run "bind mount /dev failed" mount --bind /dev "$MNT/dev"
 run "cannot make the /dev bind mount a slave" mount --make-rslave "$MNT/dev"
 run "bind mount /run failed" mount --bind /run "$MNT/run"
 run "cannot make the /run bind mount a slave" mount --make-rslave "$MNT/run"
-BINDS_MOUNTED=1
 
 # ---------------------------------------------------------------------------
 # 4. Copy the live root

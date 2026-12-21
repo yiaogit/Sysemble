@@ -1173,6 +1173,94 @@ test_guest_still_running_after_completion_grace_is_warned() {
   end_case
 }
 
+test_invalid_poweroff_grace() {
+  local value=""
+
+  for value in abc -1; do
+    begin_case "POWEROFF_GRACE_SECONDS=$value is a usage error before expect starts"
+    make_fixture "$CASE_DIR"
+    mkdir -p "$CASE_DIR/bin"
+    write_fake_expect "$CASE_DIR/bin/expect"
+    write_fake_qemu "$CASE_DIR/fake-qemu"
+    write_fake_boot_check "$CASE_DIR/fake-boot-check"
+
+    PATH="$CASE_DIR/bin:$PATH" \
+      FAKE_EXPECT_ARGS="$CASE_DIR/expect-args.txt" \
+      FAKE_QEMU_ARGS="$CASE_DIR/qemu-args.txt" \
+      POWEROFF_GRACE_SECONDS="$value" \
+      invoke_tui_check "$BASH_BIN" "$TUI_CHECK" \
+      --artifact "$CASE_DIR/out/artifact.json" \
+      --hostname sysemble-tui \
+      --qemu "$CASE_DIR/fake-qemu" \
+      --firmware "$CASE_DIR/fw/OVMF_CODE_4M.fd" \
+      --boot-check "$CASE_DIR/fake-boot-check" \
+      --workdir "$CASE_DIR/work" \
+      --timeout 10 --json
+
+    check_eq "exit code" 2 "$RC"
+    check_empty "stdout" "$(cat "$OUT_FILE")"
+    check_contains "diagnostic names the variable" "POWEROFF_GRACE_SECONDS" \
+      "$(cat "$ERR_FILE")"
+    check_contains "diagnostic echoes the invalid value" "got '$value'" \
+      "$(cat "$ERR_FILE")"
+    check_no_file "expect did not start" "$CASE_DIR/expect-args.txt"
+    check_no_file "QEMU did not start" "$CASE_DIR/qemu-args.txt"
+    check_no_file "no evidence" "$CASE_DIR/out/tui-install-evidence.json"
+    end_case
+  done
+}
+
+test_zero_poweroff_grace_stops_qemu_at_marker() {
+  local real_case_dir=""
+  local work=""
+  local evidence=""
+  local log_file=""
+  local signal_file=""
+  local duration=0
+
+  begin_case "POWEROFF_GRACE_SECONDS=0: the completion marker ends QEMU immediately"
+  make_fixture "$CASE_DIR"
+  real_case_dir=$(cd "$CASE_DIR" && pwd -P)
+  work="$real_case_dir/work"
+  evidence="$real_case_dir/out/tui-install-evidence.json"
+  log_file="$real_case_dir/out/tui-install.log"
+  signal_file="$CASE_DIR/qemu-signals.txt"
+  : >"$signal_file"
+  mkdir -p "$CASE_DIR/bin"
+  write_fake_expect "$CASE_DIR/bin/expect"
+  write_fake_qemu "$CASE_DIR/fake-qemu"
+  write_fake_boot_check "$CASE_DIR/fake-boot-check"
+
+  SECONDS=0
+  PATH="$CASE_DIR/bin:$PATH" \
+    FAKE_EXPECT_ARGS="$CASE_DIR/expect-args.txt" \
+    FAKE_QEMU_ARGS="$CASE_DIR/qemu-args.txt" \
+    FAKE_TUI_ANSWERS="$CASE_DIR/answers.txt" \
+    FAKE_TUI_MODE=success \
+    FAKE_QEMU_SIGNAL_FILE="$signal_file" \
+    FAKE_BOOT_MODE=pass \
+    POWEROFF_GRACE_SECONDS=0 \
+    invoke_tui_check "$BASH_BIN" "$TUI_CHECK" \
+    --artifact "$CASE_DIR/out/artifact.json" \
+    --hostname sysemble-tui \
+    --qemu "$CASE_DIR/fake-qemu" \
+    --firmware "$CASE_DIR/fw/OVMF_CODE_4M.fd" \
+    --boot-check "$CASE_DIR/fake-boot-check" \
+    --workdir "$work" \
+    --timeout 10 --json
+  duration=$SECONDS
+
+  check_eq "exit code" 0 "$RC"
+  check_contains "warning says the zero grace expired" \
+    "warning: guest did not power off within 0s after the completion marker" \
+    "$(cat "$log_file")"
+  check_contains "QEMU received SIGTERM" "TERM" "$(cat "$signal_file")"
+  check_eq "overall result" "pass" "$(json_query "$evidence" result)"
+  check_eq "boot phase ran and passed" "pass" "$(json_query "$evidence" boot_result)"
+  check_le "completion marker ended the wait immediately" 10 "$duration"
+  end_case
+}
+
 test_install_timeout() {
   local real_case_dir=""
   local work=""
@@ -1784,6 +1872,8 @@ fi
 test_success_two_phases
 test_guest_powers_off_after_completion_marker
 test_guest_still_running_after_completion_grace_is_warned
+test_invalid_poweroff_grace
+test_zero_poweroff_grace_stops_qemu_at_marker
 test_install_timeout
 test_wedged_expect_hard_timeout
 test_install_failed_marker

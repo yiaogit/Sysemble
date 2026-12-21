@@ -999,7 +999,7 @@ bash builders/debian/tests/artifact_test.sh        # 131 checks
 bash builders/debian/tests/build_exec_test.sh      # 312 checks
 
 # Offline installer static + dynamic dry-run and fake-tool success tests
-bash builders/debian/tests/installer_test.sh       # 262 checks
+bash builders/debian/tests/installer_test.sh       # 269 checks
 
 # Installer ISO dry run (P0-d3)
 bash builders/debian/build.sh --plan /tmp/live-plan.json \

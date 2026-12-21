@@ -503,9 +503,14 @@ fn write_state(path: &Path, value: &Value) -> Result<(), NetError> {
     let temporary = path.with_extension("tmp");
     let bytes = serde_json::to_vec(value)
         .map_err(|error| NetError::internal(format!("cannot encode network state: {error}")))?;
-    fs::write(&temporary, bytes)
-        .and_then(|()| fs::rename(&temporary, path))
-        .map_err(|error| NetError::internal(format!("cannot write network state: {error}")))
+    let written = (|| -> std::io::Result<()> {
+        fs::write(&temporary, bytes)?;
+        fs::rename(&temporary, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written.map_err(|error| NetError::internal(format!("cannot write network state: {error}")))
 }
 
 fn ip_program() -> Result<PathBuf, NetError> {
@@ -779,4 +784,62 @@ pub fn cleanup_from_state(state_dir: &Path, state: &Value) {
         delete_target_taps(&specs);
     }
     let _ = fs::remove_file(state_dir.join("links.json"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("sysemble-net-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_state_write_leaves_no_temporary_file() {
+        let dir = TempDir::new("write-temp");
+        let target = dir.0.join("state.json");
+        let temporary = target.with_extension("tmp");
+        let value = json!({"id": 1});
+
+        fs::create_dir(&temporary).unwrap();
+        assert!(write_state(&target, &value).is_err());
+        assert!(temporary.is_dir(), "the pre-existing blocker was removed");
+        assert!(!target.exists());
+
+        fs::remove_dir(&temporary).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(write_state(&target, &value).is_err());
+        assert!(target.is_dir());
+        assert!(!temporary.exists(), "temporary state file was left behind");
+        let names: Vec<String> = fs::read_dir(&dir.0)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(names.is_empty(), "temporary files left: {names:?}");
+
+        fs::remove_dir(&target).unwrap();
+        write_state(&target, &value).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(&target).unwrap()).unwrap(),
+            value
+        );
+        assert!(!temporary.exists());
+    }
 }
