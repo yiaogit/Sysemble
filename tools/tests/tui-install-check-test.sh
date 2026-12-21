@@ -98,6 +98,12 @@ else
   fail_fatal "tests need jq or python3 to inspect evidence JSON"
 fi
 
+# The fake QEMU usually stays alive after the marker. Do not add a wait to the
+# existing success-path cases; individual cases set a positive grace when they
+# test the grace itself.
+POWEROFF_GRACE_SECONDS=0
+export POWEROFF_GRACE_SECONDS
+
 if command -v tclsh8.5 >/dev/null 2>&1; then
   TCLSH=$(command -v tclsh8.5)
 elif command -v tclsh >/dev/null 2>&1; then
@@ -428,6 +434,9 @@ write_fake_qemu() {
 if [ -n "${FAKE_QEMU_ARGS:-}" ]; then
   printf '%s\n' "$@" >"$FAKE_QEMU_ARGS"
 fi
+if [ -n "${FAKE_QEMU_SIGNAL_FILE:-}" ]; then
+  trap 'printf "TERM\n" >>"$FAKE_QEMU_SIGNAL_FILE"; exit 143' TERM
+fi
 
 record() {
   if [ -n "${FAKE_TUI_ANSWERS:-}" ]; then
@@ -463,7 +472,16 @@ printf '\n'
 case "${FAKE_TUI_MODE:-success}" in
   success)
     printf 'SYMBLE: install complete\n'
-    exec sleep 30
+    i=0
+    while [ "$i" -lt 300 ]; do
+      sleep 0.1
+      i=$((i + 1))
+    done
+    ;;
+  poweroff)
+    printf 'SYMBLE: install complete\n'
+    sleep 1
+    exit 0
     ;;
   failed)
     printf 'SYMBLE: install failed: grub-install exited 1\n'
@@ -517,7 +535,8 @@ log=$2
 pidfile=$3
 timeout=$4
 hostname=$5
-shift 5
+grace=$6
+shift 6
 
 if [ "${FAKE_EXPECT_MODE:-}" = "hang" ]; then
   printf '[fake-expect] wedged; ignoring the expect timeout\n' >>"$log"
@@ -560,6 +579,21 @@ while :; do
   sleep 1
   i=$((i + 1))
 done
+
+if [ "$outcome" = "complete" ]; then
+  poweroff_wait=0
+  while kill -0 "$qpid" 2>/dev/null && [ "$poweroff_wait" -lt "$grace" ]; do
+    sleep 1
+    poweroff_wait=$((poweroff_wait + 1))
+  done
+  if kill -0 "$qpid" 2>/dev/null; then
+    printf 'tui-install-check: warning: guest did not power off within %ss after the completion marker; terminating QEMU\n' "$grace" >&2
+    printf '[expect] warning: guest did not power off within %ss after the completion marker; terminating QEMU\n' "$grace" >>"$log"
+  else
+    printf 'tui-install-check: install: guest powered off after the completion marker (%ss)\n' "$poweroff_wait" >&2
+    printf '[expect] install: guest powered off after the completion marker (%ss)\n' "$poweroff_wait" >>"$log"
+  fi
+fi
 
 if kill -0 "$qpid" 2>/dev/null; then
   kill -TERM "$qpid" 2>/dev/null || true
@@ -911,6 +945,7 @@ test_success_two_phases() {
     "$(sed -n '4p' "$expect_args_file")"
   check_eq "expect got timeout 10" "10" "$(sed -n '7p' "$expect_args_file")"
   check_eq "expect got hostname" "sysemble-tui" "$(sed -n '8p' "$expect_args_file")"
+  check_eq "expect got poweroff grace 0" "0" "$(sed -n '9p' "$expect_args_file")"
 
   check_file "TUI install log" "$log_file"
   check_contains "install marker in tui-install.log" 'SYMBLE: install complete' \
@@ -953,6 +988,12 @@ test_success_two_phases() {
   check_contains "Tcl initial timeout" 'set timeout $timeout_seconds' "$(cat "$script_file")"
   check_contains "Tcl remaining timeout" 'set timeout $left' "$(cat "$script_file")"
   check_contains "Tcl absolute watchdog" 'after [expr {$timeout_seconds * 1000}]' \
+    "$(cat "$script_file")"
+  check_contains "Tcl poweroff grace from argv" \
+    'set poweroff_grace_seconds [lindex $argv 5]' "$(cat "$script_file")"
+  check_contains "Tcl poweroff grace watchdog" \
+    'after [expr {$poweroff_grace_seconds * 1000}]' "$(cat "$script_file")"
+  check_contains "Tcl waits for eof after completion" 'proc wait_after_complete' \
     "$(cat "$script_file")"
   check_contains "Tcl hostname from argv" '$hostname_value' "$(cat "$script_file")"
   check_contains "Tcl user answer" 'set user_value "ops"' "$(cat "$script_file")"
@@ -1022,6 +1063,113 @@ test_success_two_phases() {
   check_eq "stdout equals evidence file" "$(cat "$evidence")" "$(cat "$OUT_FILE")"
 
   check_no_file "no disk image beside artifact" "$real_case_dir/out/disk.img"
+  end_case
+}
+
+test_guest_powers_off_after_completion_marker() {
+  local real_case_dir=""
+  local work=""
+  local evidence=""
+  local log_file=""
+  local signal_file=""
+  local duration=0
+
+  begin_case "guest exits after the completion marker: no signal, grace is logged"
+  make_fixture "$CASE_DIR"
+  real_case_dir=$(cd "$CASE_DIR" && pwd -P)
+  work="$real_case_dir/work"
+  evidence="$real_case_dir/out/tui-install-evidence.json"
+  log_file="$real_case_dir/out/tui-install.log"
+  signal_file="$CASE_DIR/qemu-signals.txt"
+  : >"$signal_file"
+  mkdir -p "$CASE_DIR/bin"
+  write_fake_expect "$CASE_DIR/bin/expect"
+  write_fake_qemu "$CASE_DIR/fake-qemu"
+  write_fake_boot_check "$CASE_DIR/fake-boot-check"
+
+  SECONDS=0
+  PATH="$CASE_DIR/bin:$PATH" \
+    FAKE_EXPECT_ARGS="$CASE_DIR/expect-args.txt" \
+    FAKE_QEMU_ARGS="$CASE_DIR/qemu-args.txt" \
+    FAKE_TUI_ANSWERS="$CASE_DIR/answers.txt" \
+    FAKE_TUI_MODE=poweroff \
+    FAKE_QEMU_SIGNAL_FILE="$signal_file" \
+    FAKE_BOOT_MODE=pass \
+    POWEROFF_GRACE_SECONDS=5 \
+    invoke_tui_check "$BASH_BIN" "$TUI_CHECK" \
+    --artifact "$CASE_DIR/out/artifact.json" \
+    --hostname sysemble-tui \
+    --qemu "$CASE_DIR/fake-qemu" \
+    --firmware "$CASE_DIR/fw/OVMF_CODE_4M.fd" \
+    --boot-check "$CASE_DIR/fake-boot-check" \
+    --workdir "$work" \
+    --timeout 10 --json
+  duration=$SECONDS
+
+  check_eq "exit code" 0 "$RC"
+  check_contains "guest powered off after the completion marker" \
+    "install: guest powered off after the completion marker" "$(cat "$log_file")"
+  check_not_contains "no warning when the guest powers off" "warning:" "$(cat "$log_file")"
+  check_eq "QEMU received no signal" 0 "$(wc -c <"$signal_file" | tr -d ' ')"
+  check_eq "overall result" "pass" "$(json_query "$evidence" result)"
+  check_eq "boot phase ran and passed" "pass" "$(json_query "$evidence" boot_result)"
+  check_le "grace test stayed fast" 20 "$duration"
+  end_case
+}
+
+test_guest_still_running_after_completion_grace_is_warned() {
+  local real_case_dir=""
+  local work=""
+  local evidence=""
+  local log_file=""
+  local signal_file=""
+  local expect_stderr=""
+  local duration=0
+
+  begin_case "guest does not exit after the completion marker: warning and pass"
+  make_fixture "$CASE_DIR"
+  real_case_dir=$(cd "$CASE_DIR" && pwd -P)
+  work="$real_case_dir/work"
+  evidence="$real_case_dir/out/tui-install-evidence.json"
+  log_file="$real_case_dir/out/tui-install.log"
+  signal_file="$CASE_DIR/qemu-signals.txt"
+  expect_stderr="$work/tui-expect.stderr"
+  : >"$signal_file"
+  mkdir -p "$CASE_DIR/bin"
+  write_fake_expect "$CASE_DIR/bin/expect"
+  write_fake_qemu "$CASE_DIR/fake-qemu"
+  write_fake_boot_check "$CASE_DIR/fake-boot-check"
+
+  SECONDS=0
+  PATH="$CASE_DIR/bin:$PATH" \
+    FAKE_EXPECT_ARGS="$CASE_DIR/expect-args.txt" \
+    FAKE_QEMU_ARGS="$CASE_DIR/qemu-args.txt" \
+    FAKE_TUI_ANSWERS="$CASE_DIR/answers.txt" \
+    FAKE_TUI_MODE=success \
+    FAKE_QEMU_SIGNAL_FILE="$signal_file" \
+    FAKE_BOOT_MODE=pass \
+    POWEROFF_GRACE_SECONDS=1 \
+    invoke_tui_check "$BASH_BIN" "$TUI_CHECK" \
+    --artifact "$CASE_DIR/out/artifact.json" \
+    --hostname sysemble-tui \
+    --qemu "$CASE_DIR/fake-qemu" \
+    --firmware "$CASE_DIR/fw/OVMF_CODE_4M.fd" \
+    --boot-check "$CASE_DIR/fake-boot-check" \
+    --workdir "$work" \
+    --timeout 10 --json
+  duration=$SECONDS
+
+  check_eq "exit code" 0 "$RC"
+  check_contains "warning in the expect transcript" \
+    "warning: guest did not power off within 1s after the completion marker; terminating QEMU" \
+    "$(cat "$log_file")"
+  check_contains "warning uses the script prefix" "tui-install-check: warning:" \
+    "$(cat "$expect_stderr")"
+  check_contains "QEMU received SIGTERM" "TERM" "$(cat "$signal_file")"
+  check_eq "overall result" "pass" "$(json_query "$evidence" result)"
+  check_eq "install result" "pass" "$(json_query "$evidence" install_result)"
+  check_eq "boot phase ran and passed" "pass" "$(json_query "$evidence" boot_result)"
+  check_le "grace timeout bounded" 20 "$duration"
   end_case
 }
 
@@ -1634,6 +1782,8 @@ else
 fi
 
 test_success_two_phases
+test_guest_powers_off_after_completion_marker
+test_guest_still_running_after_completion_grace_is_warned
 test_install_timeout
 test_wedged_expect_hard_timeout
 test_install_failed_marker

@@ -28,9 +28,12 @@
 #     /etc/hosts, creates the user and sets/locks the password, then writes a
 #     self-contained GRUB EFI binary (grub-mkstandalone with embedded modules
 #     and grub.cfg) to the ESP at /EFI/BOOT/BOOTX64.EFI
-#   - on success prints "SYMBLE: install complete" and powers off; on failure
-#     prints "SYMBLE: install failed: <reason>" and exits 1 WITHOUT powering
-#     off so the live journal/console can be inspected.
+#   - on success syncs, recursively unmounts the rslave bind mounts in order
+#     (with retries and a lazy fallback), then unmounts the ESP and root
+#     (with retries, never lazily), verifies no mount remains below the
+#     target, syncs again, then prints "SYMBLE: install complete" and powers
+#     off; on failure prints "SYMBLE: install failed: <reason>" and exits 1
+#     WITHOUT powering off so the live journal/console can be inspected.
 #
 # A TUI ISO boots with sysemble.install.tui=1 instead of sysemble.install=;
 # the script auto-enables --tui for that cmdline marker (the systemd unit is
@@ -43,8 +46,12 @@
 #   SYMBLE_CONSOLE       marker output                (default /dev/ttyS0)
 #   SYMBLE_LIVE_MEDIA    live medium device override
 #   SYMBLE_TUI_DEVICE    wizard device                (default /dev/ttyS0)
-#   SYMBLE_BLOCK_DEVICES comma-separated fake block devices for dry-run tests;
-#                        when set, the TUI accepts exactly these disks.
+#   SYMBLE_BLOCK_DEVICES comma-separated fake block devices for tests;
+#                        when set, the TUI accepts exactly these disks and
+#                        the real-install block check accepts them too.
+#   SYMBLE_UNMOUNT_TRIES unmount attempts on the success path (default 10)
+#   SYMBLE_UNMOUNT_INTERVAL_S seconds between those attempts (default 1)
+#   SYMBLE_MOUNTS_FILE  mount table for the final check (default /proc/self/mounts)
 #
 # The script never writes a config to this live system except /mnt; the
 # installed disk is the only persistent output.
@@ -56,6 +63,9 @@ ROOT_SRC=${SYMBLE_ROOT:-/}
 MNT=${SYMBLE_MNT:-/mnt}
 CONSOLE=${SYMBLE_CONSOLE:-/dev/ttyS0}
 TUI_DEVICE=${SYMBLE_TUI_DEVICE:-/dev/ttyS0}
+UNMOUNT_TRIES=${SYMBLE_UNMOUNT_TRIES:-10}
+UNMOUNT_INTERVAL=${SYMBLE_UNMOUNT_INTERVAL_S:-1}
+MOUNTS_FILE=${SYMBLE_MOUNTS_FILE:-/proc/self/mounts}
 
 DRY_RUN=0
 TUI=0
@@ -130,7 +140,8 @@ Exit codes:
 
 Environment overrides (diagnostics/tests only):
   SYMBLE_CMDLINE_FILE, SYMBLE_ROOT, SYMBLE_MNT, SYMBLE_CONSOLE,
-  SYMBLE_LIVE_MEDIA, SYMBLE_TUI_DEVICE, SYMBLE_BLOCK_DEVICES
+  SYMBLE_LIVE_MEDIA, SYMBLE_TUI_DEVICE, SYMBLE_BLOCK_DEVICES,
+  SYMBLE_UNMOUNT_TRIES, SYMBLE_UNMOUNT_INTERVAL_S, SYMBLE_MOUNTS_FILE
 USAGE
 }
 
@@ -228,13 +239,14 @@ base_disk() {
   printf '/dev/%s\n' "$name"
 }
 
-# Mounts owned by this run, torn down on both success and error. The order is
-# reverse of the mount order so a nested bind mount is released before its
-# parent filesystem.
+# Best-effort teardown of mounts owned by this run on the error path. The
+# order is reverse of the mount order so a nested bind mount is released
+# before its parent filesystem. The success path uses unmount_required_success
+# below, which retries and fails the install instead of ignoring a busy mount.
 cleanup_mounts() {
   if [ "$BINDS_MOUNTED" -eq 1 ]; then
     for suffix in run dev sys proc; do
-      run_soft umount "$MNT/$suffix"
+      run_soft umount -R "$MNT/$suffix"
     done
     BINDS_MOUNTED=0
   fi
@@ -245,6 +257,108 @@ cleanup_mounts() {
   if [ "$ROOT_MOUNTED" -eq 1 ]; then
     run_soft umount "$MNT"
     ROOT_MOUNTED=0
+  fi
+}
+
+# Unmount one path for the success path. Unlike the best-effort cleanup in
+# on_exit, a mount that fails to release here means the installed system is
+# not in its final state, so it is retried and then reported as a failure.
+unmount_required() {
+  unmount_target=$1
+  unmount_attempt=1
+  while [ "$unmount_attempt" -le "$UNMOUNT_TRIES" ]; do
+    printf '+ umount %s\n' "$unmount_target"
+    if [ "$DRY_RUN" -eq 1 ]; then
+      return 0
+    fi
+    if unmount_error=$(umount "$unmount_target" 2>&1); then
+      return 0
+    fi
+    if [ "$unmount_attempt" -ge "$UNMOUNT_TRIES" ]; then
+      printf '%s\n' "$unmount_error" >&2
+      fail "cannot unmount $unmount_target; the installed system may be incomplete"
+    fi
+    unmount_attempt=$((unmount_attempt + 1))
+    sleep "$UNMOUNT_INTERVAL"
+  done
+}
+
+unmount_required_bind() {
+  unmount_target=$1
+  unmount_attempt=1
+  while [ "$unmount_attempt" -le "$UNMOUNT_TRIES" ]; do
+    printf '+ umount -R %s\n' "$unmount_target"
+    if [ "$DRY_RUN" -eq 1 ]; then
+      return 0
+    fi
+    if unmount_error=$(umount -R "$unmount_target" 2>&1); then
+      return 0
+    fi
+    if [ "$unmount_attempt" -ge "$UNMOUNT_TRIES" ]; then
+      printf '%s\n' "$unmount_error" >&2
+      break
+    fi
+    unmount_attempt=$((unmount_attempt + 1))
+    sleep "$UNMOUNT_INTERVAL"
+  done
+
+  # These four are only bindings of live-system pseudo filesystems. Their
+  # contents are not part of the installed system, so a lazy detach is safe
+  # here; ESP and root below must never use it.
+  printf '+ umount -R -l %s\n' "$unmount_target"
+  if unmount_error=$(umount -R -l "$unmount_target" 2>&1); then
+    log "$unmount_target was busy; detached it lazily"
+    return 0
+  fi
+  printf '%s\n' "$unmount_error" >&2
+  fail "cannot unmount $unmount_target; the installed system may be incomplete"
+}
+
+unmount_required_success() {
+  if [ "$BINDS_MOUNTED" -eq 1 ]; then
+    for suffix in run dev sys proc; do
+      unmount_required_bind "$MNT/$suffix"
+    done
+    BINDS_MOUNTED=0
+  fi
+  if [ "$ESP_MOUNTED" -eq 1 ]; then
+    unmount_required "$MNT/boot/efi"
+    ESP_MOUNTED=0
+  fi
+  if [ "$ROOT_MOUNTED" -eq 1 ]; then
+    unmount_required "$MNT"
+    ROOT_MOUNTED=0
+  fi
+}
+
+verify_unmounted() {
+  unmount_leftovers=""
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '+ mountpoint -q %s\n' "$MNT"
+    return 0
+  fi
+
+  # util-linux (Essential in the Debian minbase rootfs) provides mountpoint.
+  # The mount table scan also catches mounts below $MNT and names each path.
+  if command -v mountpoint >/dev/null 2>&1 && mountpoint -q "$MNT"; then
+    unmount_leftovers=$MNT
+  fi
+
+  if [ -r "$MOUNTS_FILE" ]; then
+    while read -r mount_src mount_target mount_rest; do
+      case "$mount_target" in
+        "$MNT" | "$MNT/"*)
+          case " $unmount_leftovers " in
+            *" $mount_target "*) : ;;
+            *) unmount_leftovers="${unmount_leftovers:+$unmount_leftovers }$mount_target" ;;
+          esac
+          ;;
+      esac
+    done <"$MOUNTS_FILE"
+  fi
+
+  if [ -n "$unmount_leftovers" ]; then
+    fail "mounts remain after unmount: $unmount_leftovers"
   fi
 }
 
@@ -499,6 +613,13 @@ valid_tui_disk() {
     is_plausible_dry_run_disk "$1"
     return $?
   fi
+  return 1
+}
+
+is_declared_block_device() {
+  case ",${SYMBLE_BLOCK_DEVICES:-}," in
+    *",$1,"*) return 0 ;;
+  esac
   return 1
 }
 
@@ -784,7 +905,8 @@ case "$INSTALL_DEVICE" in
     ;;
 esac
 
-if [ "$DRY_RUN" -eq 0 ] && [ ! -b "$INSTALL_DEVICE" ]; then
+if [ "$DRY_RUN" -eq 0 ] && [ ! -b "$INSTALL_DEVICE" ] &&
+  ! is_declared_block_device "$INSTALL_DEVICE"; then
   fail "not a block device: $INSTALL_DEVICE"
 fi
 
@@ -886,10 +1008,18 @@ ESP_MOUNTED=1
 
 run "cannot create the chroot pseudo-filesystem mountpoints" \
   mkdir -p "$MNT/proc" "$MNT/sys" "$MNT/dev" "$MNT/run"
+# A bind of a shared mount joins its peer group: a later submount under the
+# live /run propagates below $MNT/run, and a recursive unmount there could
+# propagate back to the live system. rslave still receives those submounts
+# but never propagates unmount events back to the live mount.
 run "bind mount /proc failed" mount --bind /proc "$MNT/proc"
+run "cannot make the /proc bind mount a slave" mount --make-rslave "$MNT/proc"
 run "bind mount /sys failed" mount --bind /sys "$MNT/sys"
+run "cannot make the /sys bind mount a slave" mount --make-rslave "$MNT/sys"
 run "bind mount /dev failed" mount --bind /dev "$MNT/dev"
+run "cannot make the /dev bind mount a slave" mount --make-rslave "$MNT/dev"
 run "bind mount /run failed" mount --bind /run "$MNT/run"
+run "cannot make the /run bind mount a slave" mount --make-rslave "$MNT/run"
 BINDS_MOUNTED=1
 
 # ---------------------------------------------------------------------------
@@ -1036,8 +1166,11 @@ log "EFI: self-contained GRUB at $GRUB_EFI (embedded cfg $GRUB_CFG)"
 # 7. Unmount and finish
 # ---------------------------------------------------------------------------
 
-log "step 8/8: unmount and finish"
-cleanup_mounts
+log "step 8/8: sync, unmount and finish"
+run "sync before unmount failed" sync
+unmount_required_success
+verify_unmounted
+run "sync after unmount failed" sync
 
 if [ "$DRY_RUN" -eq 1 ]; then
   printf 'SYMBLE: install complete\n' | tee "$CONSOLE" || true

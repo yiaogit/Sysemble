@@ -85,6 +85,12 @@ else
   fail_fatal "tests need jq or python3 to inspect evidence JSON"
 fi
 
+# The fake QEMU usually stays alive after the marker. Do not add a wait to the
+# existing success-path cases; individual cases set a positive grace when they
+# test the grace itself.
+POWEROFF_GRACE_SECONDS=0
+export POWEROFF_GRACE_SECONDS
+
 # ---------------------------------------------------------------------------
 # Small test harness
 # ---------------------------------------------------------------------------
@@ -404,6 +410,9 @@ write_fake_qemu() {
 if [ -n "${FAKE_QEMU_ARGS:-}" ]; then
   printf '%s\n' "$@" >"$FAKE_QEMU_ARGS"
 fi
+if [ -n "${FAKE_QEMU_SIGNAL_FILE:-}" ]; then
+  trap 'printf "TERM\n" >>"$FAKE_QEMU_SIGNAL_FILE"; exit 143' TERM
+fi
 SCRIPT
 
   case "$mode" in
@@ -417,9 +426,20 @@ Booting `Sysemble Installer'
 [    0.123456] systemd[1]: Reached target Multi-User System.
 SYMBLE: install complete
 LOG
-# A real installer powers off, but a booted VM may linger; install-check must
-# stop this process as soon as the marker is seen.
-exec sleep 30
+# A booted VM may linger after the marker; the checker gives it a grace to
+# exit by itself before stopping it.
+i=0
+while [ "$i" -lt 300 ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+SCRIPT
+      ;;
+    poweroff)
+      cat >>"$path" <<'SCRIPT'
+printf 'SYMBLE: install complete\n'
+sleep 1
+exit 0
 SCRIPT
       ;;
     timeout)
@@ -766,6 +786,90 @@ test_success_two_phases() {
 
   # No stale disk is left in the artifact directory.
   check_no_file "no disk image beside artifact" "$real_case_dir/out/disk.img"
+  end_case
+}
+
+test_guest_powers_off_after_marker_without_signal() {
+  local real_case_dir=""
+  local work=""
+  local evidence=""
+  local signal_file=""
+  local duration=0
+
+  begin_case "guest exits after the completion marker: no signal, grace is logged"
+  make_fixture "$CASE_DIR"
+  real_case_dir=$(cd "$CASE_DIR" && pwd -P)
+  work="$real_case_dir/work"
+  evidence="$real_case_dir/out/install-evidence.json"
+  signal_file="$CASE_DIR/qemu-signals.txt"
+  : >"$signal_file"
+  write_fake_qemu "$CASE_DIR/fake-qemu" poweroff
+  write_fake_boot_check_pass "$CASE_DIR/fake-boot-check"
+
+  SECONDS=0
+  POWEROFF_GRACE_SECONDS=5 \
+    FAKE_QEMU_ARGS="$CASE_DIR/qemu-args.txt" \
+    FAKE_QEMU_SIGNAL_FILE="$signal_file" \
+    FAKE_BOOT_ARGS="$CASE_DIR/boot-args.txt" \
+    invoke_install_check "$BASH_BIN" "$INSTALL_CHECK" \
+    --artifact "$CASE_DIR/out/artifact.json" \
+    --qemu "$CASE_DIR/fake-qemu" \
+    --firmware "$CASE_DIR/fw/OVMF_CODE_4M.fd" \
+    --boot-check "$CASE_DIR/fake-boot-check" \
+    --workdir "$work" \
+    --timeout 5 --json
+  duration=$SECONDS
+
+  check_eq "exit code" 0 "$RC"
+  check_contains "guest powered off after the completion marker" \
+    "install: guest powered off after the completion marker" "$(cat "$ERR_FILE")"
+  check_not_contains "no warning when the guest powers off" "warning:" "$(cat "$ERR_FILE")"
+  check_eq "QEMU received no signal" 0 "$(wc -c <"$signal_file" | tr -d ' ')"
+  check_eq "overall result" "pass" "$(json_query "$evidence" result)"
+  check_eq "boot phase ran and passed" "pass" "$(json_query "$evidence" boot_result)"
+  check_le "grace test stayed fast" 15 "$duration"
+  end_case
+}
+
+test_guest_still_running_after_completion_grace_is_warned() {
+  local real_case_dir=""
+  local work=""
+  local evidence=""
+  local signal_file=""
+  local duration=0
+
+  begin_case "guest does not exit after the completion marker: warning and pass"
+  make_fixture "$CASE_DIR"
+  real_case_dir=$(cd "$CASE_DIR" && pwd -P)
+  work="$real_case_dir/work"
+  evidence="$real_case_dir/out/install-evidence.json"
+  signal_file="$CASE_DIR/qemu-signals.txt"
+  : >"$signal_file"
+  write_fake_qemu "$CASE_DIR/fake-qemu" success
+  write_fake_boot_check_pass "$CASE_DIR/fake-boot-check"
+
+  SECONDS=0
+  POWEROFF_GRACE_SECONDS=1 \
+    FAKE_QEMU_ARGS="$CASE_DIR/qemu-args.txt" \
+    FAKE_QEMU_SIGNAL_FILE="$signal_file" \
+    FAKE_BOOT_ARGS="$CASE_DIR/boot-args.txt" \
+    invoke_install_check "$BASH_BIN" "$INSTALL_CHECK" \
+    --artifact "$CASE_DIR/out/artifact.json" \
+    --qemu "$CASE_DIR/fake-qemu" \
+    --firmware "$CASE_DIR/fw/OVMF_CODE_4M.fd" \
+    --boot-check "$CASE_DIR/fake-boot-check" \
+    --workdir "$work" \
+    --timeout 10 --json
+  duration=$SECONDS
+
+  check_eq "exit code" 0 "$RC"
+  check_contains "warning names the grace" "warning: guest did not power off within 1s after the completion marker; terminating QEMU" \
+    "$(cat "$ERR_FILE")"
+  check_contains "QEMU received SIGTERM" "TERM" "$(cat "$signal_file")"
+  check_eq "overall result" "pass" "$(json_query "$evidence" result)"
+  check_eq "install result" "pass" "$(json_query "$evidence" install_result)"
+  check_eq "boot phase ran and passed" "pass" "$(json_query "$evidence" boot_result)"
+  check_le "grace timeout bounded" 20 "$duration"
   end_case
 }
 
@@ -1155,6 +1259,8 @@ printf '  bash: %s\n' "$BASH_BIN"
 printf '  json: %s\n' "$JSON_TOOL"
 
 test_success_two_phases
+test_guest_powers_off_after_marker_without_signal
+test_guest_still_running_after_completion_grace_is_warned
 test_install_timeout
 test_install_failed_marker
 test_boot_phase_failure

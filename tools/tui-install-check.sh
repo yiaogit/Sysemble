@@ -20,11 +20,16 @@
 #              SYMBLE-TUI confirm ...       -> yes
 #            The phase passes when `SYMBLE: install complete` appears. A
 #            `SYMBLE: install failed: <reason>` line fails the phase immediately.
+#            After the completion marker, expect waits POWEROFF_GRACE_SECONDS
+#            (default 120) for QEMU to exit by itself. If it is still alive
+#            after that grace, it is terminated with a warning but the phase
+#            still passes; the grace is separate from --timeout.
 #            The whole interaction (serial console plus the expect answers, with
 #            the password redacted) is kept as tui-install.log.
-#   boot     The TUI QEMU is stopped and a temporary mode=uefi artifact is
-#            written next to the disk. tools/boot-check.sh boots the installed
-#            disk; its assertions are merged into tui-install-evidence.json.
+#   boot     After the TUI QEMU exits or is stopped, a temporary mode=uefi
+#            artifact is written next to the disk. tools/boot-check.sh boots
+#            the installed disk; its assertions are merged into
+#            tui-install-evidence.json.
 #            An extra assertion `boot.hostname` requires the post-install serial
 #            log to contain `<hostname> login:`, proving the hostname applied.
 #
@@ -85,9 +90,12 @@ INSTALL_FAILED_MARKER="SYMBLE: install failed"
 DISK_SIZE="6G"
 DEFAULT_TIMEOUT=1200
 
-# Grace after --timeout before the shell watchdog force-kills a wedged expect.
-# The expect script itself enforces --timeout exactly; this only protects the
-# harness if expect cannot exit.
+# Grace the expect script gives QEMU after the completion marker to exit.
+POWEROFF_GRACE_SECONDS=${POWEROFF_GRACE_SECONDS:-120}
+
+# Extra time, beyond --timeout and POWEROFF_GRACE_SECONDS, before the shell
+# watchdog force-kills a wedged expect. The expect script itself enforces
+# --timeout; this only protects the harness if expect cannot exit.
 HARD_TIMEOUT_GRACE=5
 
 EXIT_PASS=0
@@ -211,8 +219,10 @@ Options:
                       disk's login prompt; [A-Za-z0-9.-], must start and end
                       with a letter or digit, max 63 characters (the installer's
                       valid_hostname contract)
-  --timeout <secs>    install deadline in whole seconds (default: 1200); used
-                      for the expect session and passed to boot-check
+  --timeout <secs>    install completion-marker deadline in whole seconds
+                      (default: 1200); used for the expect session and passed
+                      to boot-check. POWEROFF_GRACE_SECONDS (default 120,
+                      environment override) is additional after the marker.
   --json              print only tui-install-evidence.json on stdout; the human
                       summary goes to stderr
   --qemu <binary>     QEMU binary (default: qemu-system-x86_64 from PATH)
@@ -245,6 +255,10 @@ Phase one QEMU arguments (frozen):
   -drive file=<workdir/disk.img>,format=raw,if=virtio
 
 The disk is created with `truncate -s 6G`, i.e. a 6 GiB sparse raw image.
+After the completion marker, expect waits POWEROFF_GRACE_SECONDS (default 120,
+environment override) for QEMU to exit by itself; if it is still alive after
+that grace it is terminated with a warning, without changing the passing
+result.
 
 Phase two writes <workdir>/boot-artifact.json:
   {"apiVersion":"sysemble/artifact/v1","arch":"x86_64",
@@ -1123,7 +1137,8 @@ set log_path [lindex $argv 1]
 set pid_path [lindex $argv 2]
 set timeout_seconds [lindex $argv 3]
 set hostname_value [lindex $argv 4]
-set qemu_args [lrange $argv 5 end]
+set poweroff_grace_seconds [lindex $argv 5]
+set qemu_args [lrange $argv 6 end]
 
 set complete_marker "SYMBLE: install complete"
 set failed_marker "SYMBLE: install failed"
@@ -1160,6 +1175,36 @@ proc remaining {} {
         return 0
     }
     return $left
+}
+
+proc poweroff_timed_out {} {
+    global watchdog qpid poweroff_grace_seconds
+    if {$watchdog ne ""} {
+        catch {after cancel $watchdog}
+        set watchdog ""
+    }
+    puts stderr "tui-install-check: warning: guest did not power off within ${poweroff_grace_seconds}s after the completion marker; terminating QEMU"
+    send_log "\n\[expect\] warning: guest did not power off within ${poweroff_grace_seconds}s after the completion marker; terminating QEMU\n"
+    stop 0
+}
+
+proc wait_after_complete {started} {
+    global timeout watchdog poweroff_grace_seconds
+    set timeout $poweroff_grace_seconds
+    set watchdog [after [expr {$poweroff_grace_seconds * 1000}] { poweroff_timed_out }]
+    expect {
+        eof {
+            if {$watchdog ne ""} {
+                catch {after cancel $watchdog}
+                set watchdog ""
+            }
+            set waited [expr {[clock seconds] - $started}]
+            puts stderr "tui-install-check: install: guest powered off after the completion marker (${waited}s)"
+            send_log "\n\[expect\] install: guest powered off after the completion marker (${waited}s)\n"
+            exit 0
+        }
+        timeout { poweroff_timed_out }
+    }
 }
 
 # Match one frozen prompt, answer it, and record the answer in the log.
@@ -1225,7 +1270,14 @@ if {$left < 1} {
 }
 set timeout $left
 expect {
-    -exact $complete_marker { stop 0 }
+    -exact $complete_marker {
+        set poweroff_started [clock seconds]
+        if {$watchdog ne ""} {
+            catch {after cancel $watchdog}
+            set watchdog ""
+        }
+        wait_after_complete $poweroff_started
+    }
     -exact $failed_marker { stop 10 }
     timeout { stop 4 }
     eof { stop 5 }
@@ -1357,10 +1409,11 @@ run_install_phase() {
   SECONDS=0
   "$EXPECT_BIN" -f "$EXPECT_SCRIPT" -- \
     "$QEMU_BIN" "$TUI_LOG" "$QEMU_PIDFILE" "$TIMEOUT_SECONDS" "$HOSTNAME_VALUE" \
+    "$POWEROFF_GRACE_SECONDS" \
     "${QEMU_ARGS[@]}" \
     >"$EXPECT_STDOUT" 2>"$EXPECT_STDERR" &
   EXPECT_PID=$!
-  hard_deadline=$((TIMEOUT_SECONDS + HARD_TIMEOUT_GRACE))
+  hard_deadline=$((TIMEOUT_SECONDS + POWEROFF_GRACE_SECONDS + HARD_TIMEOUT_GRACE))
 
   while kill -0 "$EXPECT_PID" 2>/dev/null; do
     if [ "$SECONDS" -ge "$hard_deadline" ]; then

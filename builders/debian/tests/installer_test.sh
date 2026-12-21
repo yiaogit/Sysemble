@@ -111,7 +111,13 @@ assert_file() {
 line_of() {
   local pattern=$1
   local file=$2
-  grep -n -F -- "$pattern" "$file" 2>/dev/null | head -n 1 | cut -d: -f1
+  grep -n -F -- "$pattern" "$file" 2>/dev/null | head -n 1 | cut -d: -f1 || true
+}
+
+line_of_last() {
+  local pattern=$1
+  local file=$2
+  grep -n -F -- "$pattern" "$file" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
 }
 
 # Assert $1 appears earlier than $2 in file $3.
@@ -247,6 +253,16 @@ assert_contains 'SYMBLE: install failed:' "$SCRIPT" \
 assert_contains 'systemctl poweroff -f' "$SCRIPT" \
   "script powers off only after a successful install"
 assert_not_contains "systemctl reboot" "$SCRIPT" "script does not reboot the live system"
+assert_contains 'UNMOUNT_TRIES=${SYMBLE_UNMOUNT_TRIES:-10}' "$SCRIPT" \
+  "unmount tries default to 10 and can be overridden"
+assert_contains 'UNMOUNT_INTERVAL=${SYMBLE_UNMOUNT_INTERVAL_S:-1}' "$SCRIPT" \
+  "unmount retry interval defaults to 1s and can be overridden"
+assert_contains 'run "sync before unmount failed" sync' "$SCRIPT" \
+  "success path syncs before unmounting"
+assert_contains 'run "sync after unmount failed" sync' "$SCRIPT" \
+  "success path syncs after unmounting"
+assert_contains 'run_soft umount -R "$MNT/$suffix"' "$SCRIPT" \
+  "failure cleanup recursively unmounts the four bind mounts"
 
 # ---------------------------------------------------------------------------
 # Static checks: the systemd unit is the frozen P0-d3 §2.1 content
@@ -363,6 +379,29 @@ assert_contains "linux /boot/vmlinuz-6.12.3 root=UUID=11111111-1111-1111-1111-11
 assert_contains "initrd /boot/initrd.img-6.12.3" "$DRY_OUT" \
   "dry-run renders the installed initrd"
 assert_contains "+ umount $DRY_MNT" "$DRY_OUT" "dry-run logs the final unmount"
+for suffix in run dev sys proc; do
+  assert_contains "+ umount -R $DRY_MNT/$suffix" "$DRY_OUT" \
+    "dry-run recursively unmounts the $suffix bind mount"
+  assert_before "+ mount --bind /$suffix $DRY_MNT/$suffix" \
+    "+ mount --make-rslave $DRY_MNT/$suffix" "$DRY_OUT" \
+    "order: $suffix bind is made rslave after the bind"
+done
+assert_eq "4" "$(grep -c -F -- '+ mount --make-rslave ' "$DRY_OUT" || true)" \
+  "dry-run logs four make-rslave commands"
+assert_eq "1" "$(grep -c -x -F -- "+ umount $DRY_MNT/boot/efi" "$DRY_OUT" || true)" \
+  "dry-run leaves the ESP unmount non-recursive"
+assert_eq "1" "$(grep -c -x -F -- "+ umount $DRY_MNT" "$DRY_OUT" || true)" \
+  "dry-run leaves the root unmount non-recursive"
+assert_eq "0" "$(grep -c -x -F -- "+ umount -R $DRY_MNT/boot/efi" "$DRY_OUT" || true)" \
+  "dry-run never recursively unmounts the ESP"
+assert_eq "0" "$(grep -c -x -F -- "+ umount -R $DRY_MNT" "$DRY_OUT" || true)" \
+  "dry-run never recursively unmounts the root"
+assert_eq "0" "$(grep -c -E -- '^\+ umount .* -l' "$DRY_OUT" || true)" \
+  "dry-run never plans a lazy unmount"
+assert_contains "+ mountpoint -q $DRY_MNT" "$DRY_OUT" \
+  "dry-run logs the final mountpoint check without executing it"
+assert_eq "2" "$(grep -c -x -F -- '+ sync' "$DRY_OUT" || true)" \
+  "dry-run logs both sync commands"
 assert_contains "dry-run: would run: systemctl poweroff -f" "$DRY_OUT" \
   "dry-run logs but does not run poweroff"
 
@@ -392,6 +431,256 @@ assert_before "+ umount" "SYMBLE: install complete" "$DRY_OUT" \
   "order: unmount before the completion marker"
 assert_before "SYMBLE: install complete" "dry-run: would run: systemctl poweroff -f" "$DRY_OUT" \
   "order: completion marker before poweroff"
+assert_before "+ sync" "+ umount" "$DRY_OUT" \
+  "order: first sync before the first unmount"
+dry_last_umount=$(line_of_last "+ umount" "$DRY_OUT")
+dry_last_sync=$(line_of_last "+ sync" "$DRY_OUT")
+dry_complete_line=$(line_of "SYMBLE: install complete" "$DRY_OUT")
+if [ -n "$dry_last_umount" ] && [ -n "$dry_last_sync" ] && [ -n "$dry_complete_line" ] &&
+  [ "$dry_last_umount" -lt "$dry_last_sync" ] && [ "$dry_last_sync" -lt "$dry_complete_line" ]; then
+  pass "order: last unmount before the final sync before the completion marker"
+else
+  fail "order: last unmount before the final sync before the completion marker (line unset or wrong)"
+fi
+
+# ---------------------------------------------------------------------------
+# Dynamic success path: fake tools, unmount retries, and failing unmounts
+# ---------------------------------------------------------------------------
+
+SUCCESS_TOOLS="$TMP_DIR/success-tools"
+mkdir -p "$SUCCESS_TOOLS"
+for tool in sgdisk mkfs.vfat mkfs.ext4 mount rsync udevadm; do
+  cat >"$SUCCESS_TOOLS/$tool" <<'SH'
+#!/bin/sh
+exit 0
+SH
+  chmod +x "$SUCCESS_TOOLS/$tool"
+done
+cat >"$SUCCESS_TOOLS/uname" <<'SH'
+#!/bin/sh
+printf 'Linux\n'
+SH
+cat >"$SUCCESS_TOOLS/id" <<'SH'
+#!/bin/sh
+printf '0\n'
+SH
+cat >"$SUCCESS_TOOLS/chroot" <<'SH'
+#!/bin/sh
+exit 0
+SH
+cat >"$SUCCESS_TOOLS/blkid" <<'SH'
+#!/bin/sh
+case "$*" in
+  *"/dev/vda1"*) printf '22222222-2222-2222-2222-222222222222\n' ;;
+  *"/dev/vda2"*) printf '11111111-1111-1111-1111-111111111111\n' ;;
+  *) exit 1 ;;
+esac
+SH
+cat >"$SUCCESS_TOOLS/grub-mkstandalone" <<'SH'
+#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    out=$2
+    shift 2
+    continue
+  fi
+  shift
+done
+[ -n "$out" ] || exit 1
+printf 'fake grub efi\n' >"$out"
+exit 0
+SH
+cat >"$SUCCESS_TOOLS/sync" <<'SH'
+#!/bin/sh
+if [ -n "${FAKE_SYNC_LOG:-}" ]; then
+  printf 'sync\n' >>"$FAKE_SYNC_LOG"
+fi
+exit 0
+SH
+cat >"$SUCCESS_TOOLS/systemctl" <<'SH'
+#!/bin/sh
+if [ -n "${FAKE_SYSTEMCTL_LOG:-}" ]; then
+  printf '%s\n' "$*" >>"$FAKE_SYSTEMCTL_LOG"
+fi
+exit 0
+SH
+cat >"$SUCCESS_TOOLS/umount" <<'SH'
+#!/bin/sh
+if [ -n "${FAKE_UMOUNT_LOG:-}" ]; then
+  printf '%s\n' "$*" >>"$FAKE_UMOUNT_LOG"
+fi
+umount_path=""
+for umount_arg in "$@"; do
+  umount_path=$umount_arg
+done
+if [ -n "${FAKE_UMOUNT_FAIL_PATH:-}" ] && [ "$umount_path" = "$FAKE_UMOUNT_FAIL_PATH" ]; then
+  count_file=${FAKE_UMOUNT_COUNT_FILE:?}
+  count=0
+  if [ -f "$count_file" ]; then
+    count=$(cat "$count_file")
+  fi
+  count=$((count + 1))
+  printf '%s\n' "$count" >"$count_file"
+  if [ -z "${FAKE_UMOUNT_FAIL_TIMES:-}" ] || [ "$count" -le "$FAKE_UMOUNT_FAIL_TIMES" ]; then
+    printf 'umount: %s: target is busy\n' "$umount_path" >&2
+    exit 1
+  fi
+fi
+exit 0
+SH
+chmod +x "$SUCCESS_TOOLS"/*
+
+make_success_case() {
+  SUCCESS_ROOT="$TMP_DIR/success-$1"
+  SUCCESS_MNT="$SUCCESS_ROOT/mnt"
+  SUCCESS_LIVE="$SUCCESS_ROOT/live"
+  SUCCESS_CONSOLE="$SUCCESS_ROOT/console"
+  SUCCESS_CMDLINE="$SUCCESS_ROOT/cmdline"
+  SUCCESS_OUT="$SUCCESS_ROOT/out.log"
+  SUCCESS_SYNC_LOG="$SUCCESS_ROOT/sync.log"
+  SUCCESS_SYSTEMCTL_LOG="$SUCCESS_ROOT/systemctl.log"
+  SUCCESS_UMOUNT_LOG="$SUCCESS_ROOT/umount.log"
+  SUCCESS_UMOUNT_COUNT="$SUCCESS_ROOT/umount.count"
+  mkdir -p "$SUCCESS_MNT/boot" "$SUCCESS_MNT/etc" "$SUCCESS_LIVE"
+  printf 'kernel\n' >"$SUCCESS_MNT/boot/vmlinuz-6.12.3"
+  printf 'initrd\n' >"$SUCCESS_MNT/boot/initrd.img-6.12.3"
+  printf 'boot=live sysemble.install=/dev/vda\n' >"$SUCCESS_CMDLINE"
+  : >"$SUCCESS_CONSOLE"
+  : >"$SUCCESS_SYNC_LOG"
+  : >"$SUCCESS_SYSTEMCTL_LOG"
+  : >"$SUCCESS_UMOUNT_LOG"
+  rm -f "$SUCCESS_UMOUNT_COUNT"
+}
+
+invoke_install_success() {
+  SUCCESS_RC=0
+  if PATH="$SUCCESS_TOOLS:$PATH" \
+    SYMBLE_CMDLINE_FILE="$SUCCESS_CMDLINE" \
+    SYMBLE_ROOT="$SUCCESS_LIVE" \
+    SYMBLE_MNT="$SUCCESS_MNT" \
+    SYMBLE_CONSOLE="$SUCCESS_CONSOLE" \
+    SYMBLE_BLOCK_DEVICES=/dev/vda \
+    SYMBLE_UNMOUNT_INTERVAL_S="${SYMBLE_UNMOUNT_INTERVAL_S:-0}" \
+    FAKE_SYNC_LOG="$SUCCESS_SYNC_LOG" \
+    FAKE_SYSTEMCTL_LOG="$SUCCESS_SYSTEMCTL_LOG" \
+    FAKE_UMOUNT_LOG="$SUCCESS_UMOUNT_LOG" \
+    FAKE_UMOUNT_COUNT_FILE="$SUCCESS_UMOUNT_COUNT" \
+    sh "$SCRIPT" >"$SUCCESS_OUT" 2>&1; then
+    SUCCESS_RC=0
+  else
+    SUCCESS_RC=$?
+  fi
+}
+
+make_success_case retry
+FAKE_UMOUNT_FAIL_PATH="$SUCCESS_MNT" FAKE_UMOUNT_FAIL_TIMES=2 \
+  invoke_install_success
+assert_eq "0" "$SUCCESS_RC" "success path: a root unmount that succeeds on the third try exits 0"
+assert_contains "SYMBLE: install complete" "$SUCCESS_CONSOLE" \
+  "success path: completion marker after the root unmount retry"
+assert_not_contains "SYMBLE: install failed" "$SUCCESS_OUT" \
+  "success path: no failure marker after a successful retry"
+assert_contains "poweroff -f" "$SUCCESS_SYSTEMCTL_LOG" \
+  "success path: poweroff is called after the completion marker"
+assert_eq "3" "$(grep -c -x -F -- "+ umount $SUCCESS_MNT" "$SUCCESS_OUT" || true)" \
+  "success path: the root unmount is retried three times"
+assert_eq "2" "$(grep -c -x -F -- 'sync' "$SUCCESS_SYNC_LOG" || true)" \
+  "success path: sync is executed exactly twice"
+assert_before "+ sync" "+ umount" "$SUCCESS_OUT" \
+  "success path: first sync before the first unmount"
+success_last_umount=$(line_of_last "+ umount" "$SUCCESS_OUT")
+success_last_sync=$(line_of_last "+ sync" "$SUCCESS_OUT")
+success_complete_line=$(line_of "SYMBLE: install complete" "$SUCCESS_OUT")
+if [ -n "$success_last_umount" ] && [ -n "$success_last_sync" ] &&
+  [ -n "$success_complete_line" ] && [ "$success_last_umount" -lt "$success_last_sync" ] &&
+  [ "$success_last_sync" -lt "$success_complete_line" ]; then
+  pass "success path: last unmount before the final sync before the completion marker"
+else
+  fail "success path: last unmount before the final sync before the completion marker"
+fi
+
+make_success_case lazy
+SYMBLE_UNMOUNT_TRIES=3 FAKE_UMOUNT_FAIL_PATH="$SUCCESS_MNT/run" \
+  FAKE_UMOUNT_FAIL_TIMES=3 invoke_install_success
+assert_eq "0" "$SUCCESS_RC" "lazy fallback: recursive retries then a lazy detach of /run still succeeds"
+assert_contains "SYMBLE: install complete" "$SUCCESS_CONSOLE" \
+  "lazy fallback: completion marker after detaching the busy bind lazily"
+assert_contains "$SUCCESS_MNT/run was busy; detached it lazily" "$SUCCESS_OUT" \
+  "lazy fallback: prints the lazy-detach explanation"
+assert_contains "+ umount -R -l $SUCCESS_MNT/run" "$SUCCESS_OUT" \
+  "lazy fallback: logs the lazy recursive unmount command"
+assert_eq "3" "$(grep -c -x -F -- "+ umount -R $SUCCESS_MNT/run" "$SUCCESS_OUT" || true)" \
+  "lazy fallback: recursive unmount is tried three times before falling back"
+assert_before "+ umount -R -l $SUCCESS_MNT/run" "+ umount $SUCCESS_MNT/boot/efi" "$SUCCESS_OUT" \
+  "lazy fallback: continues with the ESP after the lazy detach"
+assert_contains "poweroff -f" "$SUCCESS_SYSTEMCTL_LOG" \
+  "lazy fallback: poweroff is called after the completion marker"
+
+make_success_case root-fail
+SYMBLE_UNMOUNT_TRIES=3 FAKE_UMOUNT_FAIL_PATH="$SUCCESS_MNT" \
+  invoke_install_success
+assert_eq "1" "$SUCCESS_RC" "root unmount failure exits 1"
+assert_contains "SYMBLE: install failed: cannot unmount $SUCCESS_MNT; the installed system may be incomplete" \
+  "$SUCCESS_CONSOLE" "root unmount failure prints the failure marker and reason"
+assert_contains "umount: $SUCCESS_MNT: target is busy" "$SUCCESS_OUT" \
+  "root unmount failure prints the umount error text"
+assert_not_contains "SYMBLE: install complete" "$SUCCESS_OUT" \
+  "root unmount failure prints no completion marker"
+assert_eq "0" "$(wc -c <"$SUCCESS_SYSTEMCTL_LOG" | tr -d ' ')" \
+  "root unmount failure does not call poweroff"
+assert_eq "0" "$(grep -c -E -- '(^| )-l( |$)' "$SUCCESS_UMOUNT_LOG" || true)" \
+  "root unmount failure never uses a lazy unmount for the ESP or root"
+root_unmount_attempts=$(grep -c -x -F -- "+ umount $SUCCESS_MNT" "$SUCCESS_OUT" || true)
+if [ "$root_unmount_attempts" -ge 3 ]; then
+  pass "root unmount failure uses all retry attempts before failing ($root_unmount_attempts attempts)"
+else
+  fail "root unmount failure uses all retry attempts before failing ($root_unmount_attempts attempts)"
+fi
+
+make_success_case esp-fail
+SYMBLE_UNMOUNT_TRIES=3 FAKE_UMOUNT_FAIL_PATH="$SUCCESS_MNT/boot/efi" \
+  invoke_install_success
+assert_eq "1" "$SUCCESS_RC" "ESP unmount failure exits 1"
+assert_contains "SYMBLE: install failed: cannot unmount $SUCCESS_MNT/boot/efi; the installed system may be incomplete" \
+  "$SUCCESS_CONSOLE" "ESP unmount failure names the ESP mount point"
+assert_contains "umount: $SUCCESS_MNT/boot/efi: target is busy" "$SUCCESS_OUT" \
+  "ESP unmount failure prints the umount error text"
+assert_not_contains "SYMBLE: install complete" "$SUCCESS_OUT" \
+  "ESP unmount failure prints no completion marker"
+assert_eq "0" "$(wc -c <"$SUCCESS_SYSTEMCTL_LOG" | tr -d ' ')" \
+  "ESP unmount failure does not call poweroff"
+assert_eq "0" "$(grep -c -E -- '(^| )-l( |$)' "$SUCCESS_UMOUNT_LOG" || true)" \
+  "ESP unmount failure never uses a lazy unmount for the ESP or root"
+
+make_success_case bind-fail
+SYMBLE_UNMOUNT_TRIES=3 FAKE_UMOUNT_FAIL_PATH="$SUCCESS_MNT/run" \
+  invoke_install_success
+assert_eq "1" "$SUCCESS_RC" "bind unmount failure exits 1 when recursive and lazy unmount both fail"
+assert_contains "SYMBLE: install failed: cannot unmount $SUCCESS_MNT/run; the installed system may be incomplete" \
+  "$SUCCESS_CONSOLE" "bind unmount failure names the bind mount point"
+assert_contains "umount: $SUCCESS_MNT/run: target is busy" "$SUCCESS_OUT" \
+  "bind unmount failure prints the umount error text"
+assert_contains "+ umount -R -l $SUCCESS_MNT/run" "$SUCCESS_OUT" \
+  "bind unmount failure logs the lazy fallback attempt"
+assert_not_contains "SYMBLE: install complete" "$SUCCESS_OUT" \
+  "bind unmount failure prints no completion marker"
+assert_eq "0" "$(wc -c <"$SUCCESS_SYSTEMCTL_LOG" | tr -d ' ')" \
+  "bind unmount failure does not call poweroff"
+
+make_success_case remaining-mounts
+{
+  printf 'fake-root %s tmpfs rw 0 0\n' "$SUCCESS_MNT/run"
+  printf 'fake-root %s tmpfs rw 0 0\n' "$SUCCESS_MNT/run/user"
+} >"$SUCCESS_ROOT/mounts"
+SYMBLE_MOUNTS_FILE="$SUCCESS_ROOT/mounts" invoke_install_success
+assert_eq "1" "$SUCCESS_RC" "post-unmount verification fails when the mount table still has target mounts"
+assert_contains "SYMBLE: install failed: mounts remain after unmount: $SUCCESS_MNT/run $SUCCESS_MNT/run/user" \
+  "$SUCCESS_CONSOLE" "post-unmount verification lists every remaining mount path"
+assert_not_contains "SYMBLE: install complete" "$SUCCESS_OUT" \
+  "post-unmount verification prints no completion marker"
+assert_eq "0" "$(wc -c <"$SUCCESS_SYSTEMCTL_LOG" | tr -d ' ')" \
+  "post-unmount verification does not call poweroff"
 
 # ---------------------------------------------------------------------------
 # Dynamic failure path: a non-block device fails before any destructive step

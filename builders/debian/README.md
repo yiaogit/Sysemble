@@ -47,9 +47,11 @@ or a serial TUI installer ISO, selected by `plan.target.outputs` and
   cmdline gains `sysemble.install=/dev/vda`, and the artifact records
   `boot.mode="install"`/`boot.install_device="/dev/vda"` with `memory_mb=1024`.
   The guest installer partitions/formats `/dev/vda`, rsyncs the live root,
-  writes fstab + GRUB, prints `SYMBLE: install complete`, and powers off. A
-  non-ISO-only plan is rejected with exit 2; Calamares stays out of scope
-  (P0-d3b).
+  writes fstab + GRUB, syncs, recursively unmounts the bind mounts (retrying,
+  then lazily detaching a still-busy bind), unmounts ESP and root without
+  laziness, confirms no mount remains below the target, syncs again, prints
+  `SYMBLE: install complete`, and powers off. A non-ISO-only plan is rejected
+  with exit 2; Calamares stays out of scope (P0-d3b).
 - **P0-e1**: `--installer-tui` builds the same installer ISO with a **serial
   TUI wizard** instead of a preselected disk. The ISO cmdline gains
   `sysemble.install.tui=1`, the shared installer script prompts for disk,
@@ -497,14 +499,28 @@ cmdline does not contain the parameter). The installer script then:
    `EFI/BOOT/BOOTX64.EFI` never tries to load `/boot/grub/x86_64-efi` from the
    root partition (the P0-d3 `grub-install --removable` core did, which caused
    `grub rescue: file '/boot/grub/x86_64-efi/normal.mod' not found`);
-8. unmounts, prints `SYMBLE: install complete` to `/dev/ttyS0` via `tee`, and
-   runs `systemctl poweroff -f`.
+8. syncs, then unmounts the four bind mounts with `umount -R`. Each bind is
+   made `rslave` right after its `mount --bind`, so live-system submounts can
+   still propagate in but a recursive unmount cannot propagate back to the
+   live system. A failed recursive unmount is retried up to 10 times at
+   1-second intervals (`SYMBLE_UNMOUNT_TRIES` / `SYMBLE_UNMOUNT_INTERVAL_S`);
+   after the retries a still-busy bind is detached with `umount -R -l`, and
+   the installer logs `<path> was busy; detached it lazily`. The ESP and root
+   are unmounted only with plain `umount`, using the same retries and never
+   lazily; if they still fail, the installer prints
+   `SYMBLE: install failed: cannot unmount <path>; ...`, exits 1, prints no
+   completion marker, and does not power off. After unmounting, a
+   `mountpoint -q` check plus a `/proc/self/mounts` scan fails the install,
+   listing leftover paths, if `$MNT` or anything below it is still mounted.
+   It then syncs again, prints `SYMBLE: install complete` to `/dev/ttyS0` via
+   `tee`, and runs `systemctl poweroff -f`.
 
 On any failure it prints `SYMBLE: install failed: <reason>` to `/dev/ttyS0`,
 leaves the live system running (no poweroff), and exits 1 so the journal and
 serial log survive. The script accepts `SYMBLE_CMDLINE_FILE`, `SYMBLE_ROOT`,
-`SYMBLE_MNT`, `SYMBLE_CONSOLE`, `SYMBLE_LIVE_MEDIA`, and `--dry-run` for
-offline testing; production uses the defaults above.
+`SYMBLE_MNT`, `SYMBLE_CONSOLE`, `SYMBLE_LIVE_MEDIA`, `SYMBLE_UNMOUNT_TRIES`,
+`SYMBLE_UNMOUNT_INTERVAL_S`, `SYMBLE_MOUNTS_FILE`, and `--dry-run` for offline
+testing; production uses the defaults above.
 
 The installer ISO artifact is ISO-only and headless:
 
@@ -581,6 +597,10 @@ The TUI artifact is ISO-only and headless; it has no `install_device`:
 
 `tools/tui-install-check.sh` drives the prompts with `expect` and asserts the
 installed disk boots with the chosen hostname; CI is the authoritative check.
+After the completion marker it gives QEMU `POWEROFF_GRACE_SECONDS` (default
+120, environment override) to exit by itself. If QEMU is still running after
+that grace, the checker warns and terminates it; the install is still judged
+by the completion marker.
 
 ### Desktop inference (P0-d1)
 
@@ -978,8 +998,8 @@ bash builders/debian/tests/artifact_test.sh        # 131 checks
 # Offline native --execute command-sequence tests (fake disk + ISO toolchain)
 bash builders/debian/tests/build_exec_test.sh      # 312 checks
 
-# Offline installer static + dynamic dry-run tests (no partition/mount)
-bash builders/debian/tests/installer_test.sh       # 201 checks
+# Offline installer static + dynamic dry-run and fake-tool success tests
+bash builders/debian/tests/installer_test.sh       # 262 checks
 
 # Installer ISO dry run (P0-d3)
 bash builders/debian/build.sh --plan /tmp/live-plan.json \
@@ -1074,6 +1094,11 @@ Expected evidence: only `live.iso` (no `disk.img`), a serial install log with
 assertions. The installer script, unit, and packages are inside the ISO; the
 build host is never partitioned.
 
+After the completion marker both install checkers wait `POWEROFF_GRACE_SECONDS`
+(default 120) for QEMU to exit by itself; only after that grace do they fall
+back to SIGTERM/SIGKILL and print a warning. This does not change the pass
+result of either checker.
+
 The P0-e1 `tui-install-smoke` job builds with `--installer-tui` and drives the
 serial wizard with `expect` (default disk, hostname, user, password, `yes`):
 
@@ -1099,7 +1124,7 @@ disk whose login prompt is `sysemble-tui login:`.
 | `installer/sysemble-install.service` | Frozen `sysemble-install.service` oneshot (ConditionKernelCommandLine, 1800 s, WantedBy multi-user.target). |
 | `tests/artifact_test.sh` | Offline fixture tests for `artifact_json` (UEFI no-DM + graphical + P0-b fallback), `artifact_iso_json` (iso-only, graphical, iso+disk), `artifact_install_json`/`artifact_install_tui_json`, ISO/installer GRUB text, plan output mode selection, desktop inference, boot evidence unit, installer runtime packages, kernel/initrd selection, hashing, and disk sizing. |
 | `tests/build_exec_test.sh` | Offline fake-toolchain end-to-end tests of the native `--execute` disk/ISO/installer/TUI-installer command sequences, arguments, GRUB configs, include lists, baked installer script/unit/symlink/drop-in, mode-aware preflight, artifacts, and failure cleanup. |
-| `tests/installer_test.sh` | Static contract checks plus real `--dry-run` runs with sentinel fake commands (no partition/mount/poweroff): unattended, piped TUI prompts, invalid-disk retry, cancel, `--yes`, password file, hostname/user commands, serial marker, and failure/exit-code paths. |
+| `tests/installer_test.sh` | Static contract checks plus real `--dry-run` runs with sentinel fake commands and fake-tool success/failure runs: unattended, piped TUI prompts, invalid-disk retry, cancel, `--yes`, password file, hostname/user commands, serial marker, failure/exit-code paths, and success-path sync, recursive/lazy unmount, and remaining-mount checks. |
 | `testdata/plan.example.json` | Contract-shaped KDE plan with a display manager (`["qcow2","iso"]`). |
 | `testdata/plan.disk.json` | Same KDE plan with `["qcow2"]` for the P0-c/P0-d1 disk regression. |
 | `testdata/plan.no-desktop.json` | Minimal fixture without a display manager for the P0-d1 no-DM regression. |

@@ -13,11 +13,14 @@
 #            ISO (q35 + OVMF pflash + -cdrom + the disk as a virtio drive) and
 #            waits for the serial console to print `SYMBLE: install complete`.
 #            The installer's own `SYMBLE: install failed` marker fails the run
-#            immediately and its line is recorded as the phase error.
-#   boot     The installer QEMU is stopped and tools/boot-check.sh boots the
-#            installed disk in UEFI mode (a temporary mode=uefi artifact is
-#            generated next to the disk). Its JSON evidence is merged into
-#            install-evidence.json.
+#            immediately and its line is recorded as the phase error. After
+#            the completion marker, QEMU is given POWEROFF_GRACE_SECONDS
+#            (default 120) to exit by itself; if it is still alive after that
+#            grace it is stopped with SIGTERM/SIGKILL and a warning is printed
+#            without changing the passing result.
+#   boot     tools/boot-check.sh then boots the installed disk in UEFI mode (a
+#            temporary mode=uefi artifact is generated next to the disk). Its
+#            JSON evidence is merged into install-evidence.json.
 #
 # Artifact fields used (boot-check convention: paths are relative to the
 # directory holding artifact.json):
@@ -76,6 +79,7 @@ DISK_SIZE="6G"
 DISK_SIZE_MB=6144
 BOOT_MEMORY_MB=1024
 DEFAULT_TIMEOUT=1200
+POWEROFF_GRACE_SECONDS=${POWEROFF_GRACE_SECONDS:-120}
 
 EXIT_PASS=0
 EXIT_FAIL=1
@@ -177,8 +181,10 @@ Usage:
 
 Options:
   --artifact <path>   installer artifact.json (boot.mode=install)
-  --timeout <secs>    install deadline in whole seconds (default: 1200); the
-                      same value is passed to boot-check for the boot phase
+  --timeout <secs>    install completion-marker deadline in whole seconds
+                      (default: 1200); the same value is passed to boot-check
+                      for the boot phase. POWEROFF_GRACE_SECONDS (default 120,
+                      environment override) is additional.
   --json              print only install-evidence.json on stdout; the human
                       summary goes to stderr
   --qemu <binary>     QEMU binary (default: qemu-system-x86_64 from PATH)
@@ -213,7 +219,9 @@ Phase one QEMU arguments (frozen):
 The disk is created with `truncate -s 6G`, i.e. a 6 GiB sparse raw image. The
 installer must print `SYMBLE: install complete` on the serial console. A
 `SYMBLE: install failed` line fails the run (exit 1) and is recorded in the
-evidence.
+evidence. After the completion marker, QEMU is allowed POWEROFF_GRACE_SECONDS
+(default 120; environment override) to exit by itself; only after that grace
+does the checker stop it, with a warning, and the install still passes.
 
 Phase two writes <workdir>/boot-artifact.json:
   {"apiVersion":"sysemble/artifact/v1","arch":"x86_64",
@@ -1033,6 +1041,7 @@ build_install_args() {
 run_install_phase() {
   local outcome=""
   local elapsed=0
+  local poweroff_elapsed=0
 
   build_install_args
   say "launching $QEMU_LABEL (installer ISO, q35/OVMF, -cdrom)"
@@ -1063,6 +1072,21 @@ run_install_phase() {
     sleep 1
     elapsed=$((elapsed + 1))
   done
+
+  if [ "$outcome" = "complete" ]; then
+    # The marker ends the --timeout budget. Give the guest its own grace to
+    # power off and let QEMU exit; this wait is not shortened by time left in
+    # the marker deadline.
+    while kill -0 "$QEMU_PID" 2>/dev/null && [ "$poweroff_elapsed" -lt "$POWEROFF_GRACE_SECONDS" ]; do
+      sleep 1
+      poweroff_elapsed=$((poweroff_elapsed + 1))
+    done
+    if kill -0 "$QEMU_PID" 2>/dev/null; then
+      warn "guest did not power off within ${POWEROFF_GRACE_SECONDS}s after the completion marker; terminating QEMU"
+    else
+      say "install: guest powered off after the completion marker (${poweroff_elapsed}s)"
+    fi
+  fi
 
   stop_qemu
   INSTALL_ELAPSED=$SECONDS
