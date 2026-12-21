@@ -156,12 +156,17 @@ fn valid_timeout(seconds: u64) -> bool {
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let temp = path.with_extension("json.tmp");
-    {
+    let written = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
     }
-    fs::rename(&temp, path)?;
+    written?;
     if let Some(dir) = path.parent() {
         if let Ok(dir) = fs::File::open(dir) {
             let _ = dir.sync_all();
@@ -291,5 +296,28 @@ mod tests {
         // Out of range.
         let short = json!({"gates": {"rm": true, "network": true, "credential": true}, "approval_timeout_s": 60});
         assert!(store.set(&short).is_err());
+    }
+
+    #[test]
+    fn a_failed_policy_write_leaves_no_temporary_file() {
+        let home = Home::new("write-temp");
+        let path = home.0.join("policy.json");
+        fs::create_dir(&path).unwrap();
+        assert!(write_atomically(&path, b"not in place").is_err());
+        let names: Vec<String> = fs::read_dir(&home.0)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(names.is_empty(), "temporary files left: {names:?}");
+
+        fs::remove_dir(&path).unwrap();
+        write_atomically(&path, b"in place").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"in place");
+        assert!(fs::read_dir(&home.0)
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().contains(".tmp")));
     }
 }

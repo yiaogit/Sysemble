@@ -123,7 +123,7 @@ impl EvidenceIndex {
         let temporary = self
             .path
             .with_extension(format!("tmp-{}", std::process::id()));
-        {
+        let written = (|| -> std::io::Result<()> {
             let mut file = OpenOptions::new()
                 .create(true)
                 .truncate(true)
@@ -135,9 +135,13 @@ impl EvidenceIndex {
                 file.write_all(b"\n")?;
             }
             file.sync_data()?;
+            drop(file);
+            fs::rename(&temporary, &self.path)
+        })();
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
         }
-        fs::rename(&temporary, &self.path)?;
-        Ok(())
+        written
     }
 
     /// Append one entry after a registration. If the index is not loaded or
@@ -367,5 +371,51 @@ impl IndexEntry {
             check_file: self.check_file.clone(),
             problem: self.problem.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("sysemble-index-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_failed_index_write_leaves_no_temporary_file() {
+        let dir = TempDir::new("write-temp");
+        let index = EvidenceIndex::new(&dir.0);
+        let index_dir = index.path.parent().unwrap().to_path_buf();
+        fs::create_dir_all(&index_dir).unwrap();
+        fs::create_dir(&index.path).unwrap();
+        assert!(index.write_all(&[]).is_err());
+        let names: Vec<String> = fs::read_dir(&index_dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        assert!(names.is_empty(), "temporary files left: {names:?}");
+
+        fs::remove_dir(&index.path).unwrap();
+        index.write_all(&[]).unwrap();
+        assert_eq!(fs::read(&index.path).unwrap(), b"");
+        assert!(fs::read_dir(&index_dir)
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().contains(".tmp-")));
     }
 }

@@ -79,7 +79,10 @@ impl MethodParams for JobStatusParams {
     }
 }
 
-/// Guest-side log locations for a job (contract K8).
+/// Log locations for a job (contract K8). For a job that runs in a
+/// workspace, both paths are inside the guest. For a host job, they are
+/// files in the runtime directory written when the job ends (they may not
+/// exist before then); their content is the same as `job.logs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JobLogRefs {

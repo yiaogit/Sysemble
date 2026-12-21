@@ -186,6 +186,23 @@ fn a_legal_token_in_host_job_logs_is_masked_the_same_before_and_after_a_restart(
         }),
         "the runtime did not finish its recovery"
     );
+    let before_reattach = client.call("job.logs", json!({"job": job}));
+    assert_eq!(
+        before_reattach["result"]["stdout"], before["result"]["stdout"],
+        "{before_reattach}"
+    );
+    assert!(
+        !before_reattach.to_string().contains(token),
+        "{before_reattach}"
+    );
+    let status = client.call("job.status", json!({"job": job}));
+    assert!(!status.to_string().contains(token), "{status}");
+    let job_dir = fixture.home.path().join("jobs").join(&job);
+    for name in ["job.json", "stdout.log", "stderr.log"] {
+        let bytes = fs::read(job_dir.join(name)).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(token), "{name}: {text}");
+    }
     let up = client.up("dev", &fixture.repo, json!({}));
     assert_eq!(up["result"]["state"], "succeeded", "{up}");
     let gates = client.call_as(

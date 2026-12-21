@@ -336,7 +336,7 @@ pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
-    {
+    let written = (|| -> io::Result<()> {
         use std::io::Write;
         let mut file = fs::OpenOptions::new()
             .write(true)
@@ -346,9 +346,13 @@ pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .open(&temporary)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
     }
-    fs::rename(&temporary, path)?;
-    Ok(())
+    written
 }
 
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -391,5 +395,48 @@ mod node_record_tests {
         assert_eq!(back.state(), EnvState::Archived);
         // Archived is not active: it takes no budget and is not recovered.
         assert!(!back.is_active());
+    }
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("sysemble-record-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temporary_names(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_atomic_write_leaves_no_temporary_file() {
+        let dir = TempDir::new("write-failure");
+        let target = dir.0.join("blocked");
+        fs::create_dir(&target).unwrap();
+        assert!(write_bytes_atomic(&target, b"cannot be put in place").is_err());
+        assert_eq!(temporary_names(&dir.0), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_successful_atomic_write_leaves_no_temporary_file() {
+        let dir = TempDir::new("write-success");
+        let target = dir.0.join("written.txt");
+        write_bytes_atomic(&target, b"the whole content").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"the whole content");
+        assert_eq!(temporary_names(&dir.0), Vec::<String>::new());
     }
 }

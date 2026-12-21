@@ -385,12 +385,17 @@ fn write_entries(path: &Path, entries: &[Entry]) -> std::io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let temp = path.with_extension("json.tmp");
-    {
+    let written = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&temp)?;
         file.write_all(&serde_json::to_vec_pretty(entries).map_err(std::io::Error::other)?)?;
         file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
     }
-    fs::rename(&temp, path)
+    written
 }
 
 #[cfg(test)]
@@ -589,6 +594,26 @@ mod tests {
         assert!(store.attached_to("dev").is_empty());
         assert_eq!(store.masker().mask_str("tok-0123456789"), "tok-0123456789");
         assert_eq!(store.remove("forge").unwrap(), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_entries_write_leaves_no_temporary_file() {
+        let dir = home("write-temp");
+        let path = dir.join("credentials.json");
+        fs::create_dir(&path).unwrap();
+        assert!(write_entries(&path, &[]).is_err());
+        let names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(names.is_empty(), "temporary files left: {names:?}");
+
+        fs::remove_dir(&path).unwrap();
+        write_entries(&path, &[]).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"[]");
         fs::remove_dir_all(dir).unwrap();
     }
 }

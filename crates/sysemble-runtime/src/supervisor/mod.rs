@@ -3479,11 +3479,7 @@ impl Supervisor {
                     // that it exists with its full contents the moment it is
                     // seen. A failure is ignored, as before: this is only a
                     // test hook, not part of the checkpoint.
-                    let mut temporary = marker.as_os_str().to_os_string();
-                    temporary.push(".tmp");
-                    let temporary = std::path::PathBuf::from(temporary);
-                    let _ = fs::write(&temporary, name.as_bytes())
-                        .and_then(|()| fs::rename(&temporary, marker));
+                    let _ = write_checkpoint_marker(marker, &name);
                     std::thread::sleep(*hold);
                 }
             }
@@ -4327,6 +4323,18 @@ fn resolve_image_with_config(
         .with_next("install the image under $SYSEMBLE_HOME/images/<name>-<version>/ or set SYSEMBLE_VM_IMAGE_DIR"))
 }
 
+fn write_checkpoint_marker(marker: &Path, name: &str) -> std::io::Result<()> {
+    let mut temporary = marker.as_os_str().to_os_string();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
+    let written =
+        fs::write(&temporary, name.as_bytes()).and_then(|()| fs::rename(&temporary, marker));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
 #[cfg(test)]
 mod paste_tests {
     use super::paste_safe;
@@ -4344,5 +4352,40 @@ mod paste_tests {
         assert_eq!(paste_safe("/tmp/it's"), "'/tmp/it'\\''s'");
         assert_eq!(paste_safe("/tmp/$HOME"), "'/tmp/$HOME'");
         assert_eq!(paste_safe(""), "''");
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_marker_tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("sysemble-marker-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_failed_checkpoint_marker_write_leaves_no_temporary_file() {
+        let dir = TempDir::new("write-temp");
+        let marker = dir.0.join("held");
+        fs::create_dir(&marker).unwrap();
+        assert!(write_checkpoint_marker(&marker, "dev").is_err());
+        assert!(!dir.0.join("held.tmp").exists());
+
+        fs::remove_dir(&marker).unwrap();
+        write_checkpoint_marker(&marker, "dev").unwrap();
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "dev");
+        assert!(!dir.0.join("held.tmp").exists());
     }
 }

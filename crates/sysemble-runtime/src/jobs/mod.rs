@@ -273,8 +273,14 @@ pub struct JobManager {
     /// The file exit of the masking of credential values (M4 contract Q7
     /// item 4): job records and job logs pass it on their way to disk.
     masker: std::sync::OnceLock<Arc<crate::credential::mask::Masker>>,
+    /// The last record-write failure reported on stderr for each job. A
+    /// repeated reason is not printed twice; a successful write removes
+    /// the entry. Where both locks are held, records comes first.
+    last_write_error: Mutex<BTreeMap<String, String>>,
     #[cfg(test)]
     terminal_hook: Mutex<Option<TerminalHook>>,
+    #[cfg(test)]
+    write_error_lines: Mutex<Vec<String>>,
 }
 
 impl JobManager {
@@ -309,8 +315,11 @@ impl JobManager {
             awake_jobs: Mutex::new(BTreeSet::new()),
             watch_stopped: std::sync::atomic::AtomicBool::new(false),
             masker: std::sync::OnceLock::new(),
+            last_write_error: Mutex::new(BTreeMap::new()),
             #[cfg(test)]
             terminal_hook: Mutex::new(None),
+            #[cfg(test)]
+            write_error_lines: Mutex::new(Vec::new()),
         }))
     }
 
@@ -411,7 +420,7 @@ impl JobManager {
             // printed since then, without touching the terminal record.
             if !record.guest && self.persist_logs_or_note(record) {
                 let record = record.clone();
-                self.write(&record);
+                self.write_reported(&record);
             }
             return false;
         }
@@ -425,7 +434,7 @@ impl JobManager {
         // On disk before the lock is released: once anyone can see the
         // terminal state, its record and its logs are both there. This is
         // also what makes `stop_watching` a barrier.
-        self.write(&record);
+        self.write_reported(&record);
         drop(records);
         self.changed.notify_all();
         if record.guest {
@@ -442,24 +451,66 @@ impl JobManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn write(&self, record: &JobRecord) {
+    fn write(&self, record: &JobRecord) -> std::io::Result<()> {
         let dir = self.dir.join(&record.job);
-        let _ = fs::create_dir_all(&dir);
+        fs::create_dir_all(&dir)?;
         match self.masker.get().filter(|masker| masker.active()) {
             Some(masker) => {
                 let mut value = serde_json::to_value(record).unwrap_or(Value::Null);
                 masker.mask_value(&mut value);
-                let _ = write_json_atomic(&dir.join("job.json"), &value);
+                write_json_atomic(&dir.join("job.json"), &value)?;
             }
             None => {
-                let _ = write_json_atomic(&dir.join("job.json"), record);
+                write_json_atomic(&dir.join("job.json"), record)?;
             }
         }
         if !record.terminal() {
+            // This file is only a hint for a reader; the record above is the
+            // state, so a failed note write is not an error.
             let _ = write_json_atomic(
                 &dir.join("log"),
                 &serde_json::json!({"note": "see stdout.log / stderr.log"}),
             );
+        }
+        Ok(())
+    }
+
+    fn write_reported(&self, record: &JobRecord) {
+        match self.write(record) {
+            Ok(()) => {
+                self.last_write_error
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&record.job);
+            }
+            Err(error) => {
+                let reason = error.to_string();
+                let changed = {
+                    let mut last = self
+                        .last_write_error
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    if last.get(&record.job) == Some(&reason) {
+                        false
+                    } else {
+                        last.insert(record.job.clone(), reason.clone());
+                        true
+                    }
+                };
+                if changed {
+                    let line = format!(
+                        "sysemble-runtime: job {}: cannot write {}: {reason}",
+                        record.job,
+                        self.dir.join(&record.job).join("job.json").display()
+                    );
+                    eprintln!("{line}");
+                    #[cfg(test)]
+                    self.write_error_lines
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .push(line);
+                }
+            }
         }
     }
 
@@ -469,7 +520,7 @@ impl JobManager {
             change(record);
             let record = record.clone();
             drop(records);
-            self.write(&record);
+            self.write_reported(&record);
             self.changed.notify_all();
         }
     }
@@ -552,7 +603,7 @@ impl JobManager {
         let job = self.new_id()?;
         let record = JobRecord::host(&job, kind, env, session, "queued", None);
         self.records().insert(job.clone(), record.clone());
-        self.write(&record);
+        self.write_reported(&record);
         self.launch(job, ends_itself, runner, start)
     }
 
@@ -585,7 +636,7 @@ impl JobManager {
         let record = JobRecord::host(&job, kind, env, session, "awaiting_approval", Some(held));
         records.insert(job.clone(), record.clone());
         drop(records);
-        self.write(&record);
+        self.write_reported(&record);
         Ok(job)
     }
 
@@ -885,7 +936,7 @@ impl JobManager {
             log_error: None,
         };
         self.records().insert(job.clone(), record.clone());
-        self.write(&record);
+        self.write_reported(&record);
         let spec = UnitSpec {
             unit,
             argv: argv.to_vec(),
@@ -1020,8 +1071,25 @@ impl JobManager {
             self.records().get(job).cloned().ok_or_else(|| {
                 ApiError::new(ErrorCode::SysembleNotFound, format!("job `{job}`"))
             })?;
-        let dir = self.dir.join(job);
         let state = record.state();
+        let logs = if record.guest {
+            sysemble_api::JobLogRefs {
+                stdout: record
+                    .unit_out
+                    .clone()
+                    .unwrap_or_else(|| format!("/var/tmp/sysemble-jobs/{job}.out")),
+                stderr: record
+                    .unit_err
+                    .clone()
+                    .unwrap_or_else(|| format!("/var/tmp/sysemble-jobs/{job}.err")),
+            }
+        } else {
+            let dir = self.dir.join(job);
+            sysemble_api::JobLogRefs {
+                stdout: dir.join("stdout.log").display().to_string(),
+                stderr: dir.join("stderr.log").display().to_string(),
+            }
+        };
         Ok(JobStatusResult {
             job: record.job,
             kind: record.kind,
@@ -1033,10 +1101,7 @@ impl JobManager {
             exit_code: record.exit_code,
             result: record.result,
             error: record.error,
-            logs: sysemble_api::JobLogRefs {
-                stdout: dir.join("stdout.log").display().to_string(),
-                stderr: dir.join("stderr.log").display().to_string(),
-            },
+            logs,
         })
     }
 
@@ -2245,5 +2310,210 @@ mod tests {
         assert_eq!(corrupt.stdout, missing.stdout);
         assert_eq!(corrupt.stdout_dropped_bytes, 0);
         assert_eq!(corrupt.stderr_dropped_bytes, 0);
+    }
+
+    #[test]
+    fn a_guest_jobs_status_reports_the_log_paths_inside_the_guest() {
+        let dir = TempDir::new("guest-status-paths");
+        let jobs = manager(&dir);
+        let supervisor = supervisor(&dir);
+        let job = jobs.new_id().unwrap();
+        let out = format!("/var/tmp/sysemble-jobs/{job}.out");
+        let err = format!("/var/tmp/sysemble-jobs/{job}.err");
+        let mut record = JobRecord::host(
+            &job,
+            "env.exec --detach",
+            Some("dev".to_string()),
+            "s",
+            "succeeded",
+            None,
+        );
+        record.guest = true;
+        record.unit_out = Some(out.clone());
+        record.unit_err = Some(err.clone());
+        jobs.records().insert(job.clone(), record.clone());
+
+        let status = jobs.status(&job, &supervisor).unwrap();
+        assert_eq!(status.logs.stdout, out);
+        assert_eq!(status.logs.stderr, err);
+
+        record.unit_out = None;
+        record.unit_err = None;
+        jobs.records().insert(job.clone(), record);
+        let status = jobs.status(&job, &supervisor).unwrap();
+        assert_eq!(
+            status.logs.stdout,
+            format!("/var/tmp/sysemble-jobs/{job}.out")
+        );
+        assert_eq!(
+            status.logs.stderr,
+            format!("/var/tmp/sysemble-jobs/{job}.err")
+        );
+    }
+
+    #[test]
+    fn a_host_jobs_status_reports_the_files_the_job_wrote() {
+        let dir = TempDir::new("host-status-paths");
+        let jobs = manager(&dir);
+        let supervisor = supervisor(&dir);
+        let job = jobs
+            .spawn_host_job_on(
+                "check.run",
+                None,
+                "s",
+                true,
+                |context| {
+                    context.progress("a host line")?;
+                    judged()
+                },
+                same_thread,
+            )
+            .unwrap();
+        let status = jobs.status(&job, &supervisor).unwrap();
+        assert_eq!(
+            status.logs.stdout,
+            dir.0
+                .join("jobs")
+                .join(&job)
+                .join("stdout.log")
+                .display()
+                .to_string()
+        );
+        assert_eq!(
+            status.logs.stderr,
+            dir.0
+                .join("jobs")
+                .join(&job)
+                .join("stderr.log")
+                .display()
+                .to_string()
+        );
+        assert_eq!(
+            fs::read_to_string(&status.logs.stdout).unwrap(),
+            "a host line\n"
+        );
+        assert!(fs::metadata(&status.logs.stderr).unwrap().is_file());
+    }
+
+    #[test]
+    fn a_job_record_write_failure_is_reported_once_and_does_not_change_the_job() {
+        let dir = TempDir::new("record-write-failure");
+        let jobs = manager(&dir);
+        let supervisor = supervisor(&dir);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let job = jobs
+            .spawn_host_job_on(
+                "check.run",
+                None,
+                "s",
+                true,
+                move |context| {
+                    context.progress("before the record is blocked")?;
+                    entered_tx.send(()).unwrap();
+                    go_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                    context.progress("after the record is blocked")?;
+                    Ok(Judged {
+                        result: serde_json::json!({"kept": true}),
+                        exit_code: 0,
+                        stopped_on_request: false,
+                    })
+                },
+                start_thread,
+            )
+            .unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let job_dir = dir.0.join("jobs").join(&job);
+        let record_path = job_dir.join("job.json");
+        let assert_no_tmp = |place: &Path| {
+            let Ok(entries) = fs::read_dir(place) else {
+                return;
+            };
+            let names: Vec<String> = entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.contains(".tmp-"))
+                .collect();
+            assert!(names.is_empty(), "temporary files left: {names:?}");
+        };
+        fs::remove_file(&record_path).unwrap();
+        fs::create_dir(&record_path).unwrap();
+        go_tx.send(()).unwrap();
+        eventually(
+            || jobs.record_of(&job).is_some_and(|record| record.terminal()),
+            "the job never became terminal",
+        );
+        eventually(
+            || jobs.cancels.lock().unwrap().is_empty(),
+            "the job thread did not finish",
+        );
+        let record = jobs.record_of(&job).unwrap();
+        assert_eq!(record.state, "succeeded");
+        assert_eq!(record.exit_code, Some(0));
+        assert_eq!(record.result, Some(serde_json::json!({"kept": true})));
+        assert!(record.error.is_none());
+        assert!(record.log_error.is_none());
+        let status = jobs.status(&job, &supervisor).unwrap();
+        assert_eq!(status.state, JobState::Succeeded);
+        let logs = jobs.logs(&job, None, &supervisor).unwrap();
+        assert_eq!(
+            logs.stdout,
+            "before the record is blocked\nafter the record is blocked\n"
+        );
+        {
+            let lines = jobs.write_error_lines.lock().unwrap();
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(
+                lines[0].starts_with(&format!("sysemble-runtime: job {job}: cannot write ")),
+                "{}",
+                lines[0]
+            );
+            assert!(lines[0].contains("job.json"), "{}", lines[0]);
+        }
+        assert_no_tmp(&job_dir);
+
+        // A repeated failure with the same reason does not print again.
+        jobs.update(&job, |_| {});
+        assert_eq!(jobs.write_error_lines.lock().unwrap().len(), 1);
+        assert_no_tmp(&job_dir);
+
+        // Restore the path: the next write succeeds and forgets the reason.
+        fs::remove_dir(&record_path).unwrap();
+        jobs.update(&job, |_| {});
+        assert!(record_path.is_file());
+        let on_disk: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+        assert_eq!(on_disk["state"], "succeeded");
+        assert_eq!(jobs.write_error_lines.lock().unwrap().len(), 1);
+
+        // A success lets the same reason be reported again later.
+        fs::remove_file(&record_path).unwrap();
+        fs::create_dir(&record_path).unwrap();
+        jobs.update(&job, |_| {});
+        assert_eq!(jobs.write_error_lines.lock().unwrap().len(), 2);
+        assert_no_tmp(&job_dir);
+
+        // A different reason is reported even without an intervening success.
+        fs::remove_dir(&record_path).unwrap();
+        jobs.update(&job, |_| {});
+        assert!(record_path.is_file());
+        let aside = dir.0.join("jobs").join(format!("{job}.aside"));
+        fs::rename(&job_dir, &aside).unwrap();
+        fs::write(&job_dir, b"not a directory").unwrap();
+        jobs.update(&job, |_| {});
+        {
+            let lines = jobs.write_error_lines.lock().unwrap();
+            assert_eq!(lines.len(), 3, "{lines:?}");
+            assert_ne!(lines[1], lines[2]);
+        }
+        assert_no_tmp(&dir.0.join("jobs"));
+        assert_no_tmp(&aside);
+
+        fs::remove_file(&job_dir).unwrap();
+        fs::rename(&aside, &job_dir).unwrap();
+        jobs.update(&job, |_| {});
+        assert!(record_path.is_file());
+        let on_disk: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+        assert_eq!(on_disk["state"], "succeeded");
+        assert_no_tmp(&job_dir);
     }
 }

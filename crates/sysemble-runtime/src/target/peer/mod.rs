@@ -465,9 +465,12 @@ impl PeerDriver {
         let text = serde_json::to_vec_pretty(state)
             .map_err(|error| driver_error(DriverErrorKind::Internal, error.to_string()))?;
         let temporary = self.dir.join(format!("{STATE_FILE}.tmp"));
-        fs::write(&temporary, text)
-            .and_then(|()| fs::rename(&temporary, self.state_path()))
-            .map_err(|error| io_error("the peer target's state cannot be written", error))
+        let written =
+            fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, self.state_path()));
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        written.map_err(|error| io_error("the peer target's state cannot be written", error))
     }
 
     /// What is kept about `instance`; `None` when the directory is not
@@ -1799,5 +1802,43 @@ mod tests {
         bench.machines.stop_all();
         assert_eq!(bench.machines.running(), 0);
         assert_eq!(bench.host.with(|state| state.stopped), 1);
+    }
+
+    #[test]
+    fn a_failed_state_save_leaves_no_temporary_file() {
+        let bench = Bench::new("state-write-temp");
+        let driver = bench.driver();
+        let state = PeerState {
+            instance: "test-instance".to_string(),
+            boot: 0,
+            cpus: 1,
+            memory_mb: 1,
+            started_at: String::new(),
+            stopped_at: None,
+            exit_code: None,
+            ended_by: None,
+            copied_bytes: None,
+            network_port: None,
+        };
+        let path = driver.state_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(driver.save(&state).is_err());
+        let names: Vec<String> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(names.is_empty(), "temporary files left: {names:?}");
+
+        fs::remove_dir(&path).unwrap();
+        driver.save(&state).unwrap();
+        assert!(path.is_file());
+        assert!(fs::read_to_string(&path).unwrap().contains("test-instance"));
+        assert!(fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().contains(".tmp")));
     }
 }
