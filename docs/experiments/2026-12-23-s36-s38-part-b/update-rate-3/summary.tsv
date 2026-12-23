@@ -1,0 +1,5 @@
+kind	trial	min	median	mean	max	load_rate_per_s
+small	small-1	14	15.0	14.5625	15	88.512
+xlib	xlib-1	14	14.5	14.5	15	50.047
+nc-xlib	nc-xlib-1	14	14.5	14.5	15	48.166
+vt-small	vt-small-1	14	15.0	14.5625	15	77.249

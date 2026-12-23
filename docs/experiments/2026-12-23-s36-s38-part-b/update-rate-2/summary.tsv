@@ -1,0 +1,15 @@
+kind	trial	min	median	mean	max	load_rate_per_s
+idle	idle-1	0	0.0	0.0625	1	
+seq	seq-1	10	12.5	12.8125	15	
+small	small-1	14	15.0	14.625	15	91.819
+large	large-1	14	15.0	14.6875	15	58.151
+xlib	xlib-1	14	15.0	14.6875	15	54.100
+xlib	xlib-2	14	15.0	14.6875	15	53.899
+nc-idle	nc-idle-1	0	0.0	0.0	0	
+nc-small	nc-small-1	14	15.0	14.6875	15	89.822
+nc-large	nc-large-1	14	15.0	14.5625	15	55.492
+nc-xlib	nc-xlib-1	14	15.0	14.5625	15	47.717
+nc-xlib	nc-xlib-2	14	15.0	14.5625	15	47.815
+vt-idle	vt-idle-1	4	5.0	4.75	5	
+vt-small	vt-small-1	14	14.5	14.5	15	77.818
+vt-large	vt-large-1	13	14.0	14.0625	15	43.516

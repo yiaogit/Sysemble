@@ -1,0 +1,11 @@
+{
+  "bar_height" : 22,
+  "base_height" : 768,
+  "base_width" : 1024,
+  "kind" : "desktop",
+  "minimum_content_height" : 384,
+  "minimum_content_width" : 512,
+  "regular" : true,
+  "started_at" : "2026-12-23T21:49:26.724Z",
+  "title" : "s36 show desktop — guest screen; input goes to the guest"
+}

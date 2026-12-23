@@ -1,0 +1,23 @@
+{"height":800,"kind":"window_moved","seq":0,"time":"2026-12-23T06:56:05.044Z","unix_ms":1798008965044,"width":1024,"x":223,"y":112}
+{"content_height":768,"content_width":1024,"kind":"show","reason":"startup","seq":1,"time":"2026-12-23T06:56:05.064Z","unix_ms":1798008965064}
+{"kind":"became_key","seq":2,"time":"2026-12-23T06:56:05.103Z","unix_ms":1798008965103}
+{"kind":"vm_started","seq":3,"time":"2026-12-23T06:56:05.153Z","unix_ms":1798008965152}
+{"kind":"distro_console_reader_ready","seq":4,"time":"2026-12-23T06:56:10.932Z","unix_ms":1798008970933}
+{"kind":"guest_input_ready","path":"<repo>/target/spike-logs/2026-12-22-part-b/distro-regular/guest-input.raw","seq":5,"time":"2026-12-23T06:56:10.936Z","unix_ms":1798008970936}
+{"kind":"resigned_key","seq":6,"time":"2026-12-23T06:56:31.367Z","unix_ms":1798008991367}
+{"kind":"became_key","seq":7,"time":"2026-12-23T06:56:47.988Z","unix_ms":1798009007988}
+{"kind":"close_button","seq":8,"time":"2026-12-23T06:56:51.398Z","unix_ms":1798009011398}
+{"kind":"released_all_input","reason":"hide","seq":9,"time":"2026-12-23T06:56:51.399Z","unix_ms":1798009011399}
+{"kind":"hide_started","reason":"closeButton","seq":10,"time":"2026-12-23T06:56:51.400Z","unix_ms":1798009011400}
+{"kind":"resigned_key","seq":11,"time":"2026-12-23T06:56:51.403Z","unix_ms":1798009011403}
+{"kind":"hide","reason":"closeButton","seq":12,"time":"2026-12-23T06:56:51.405Z","unix_ms":1798009011405}
+{"item":"Show the window","kind":"menu_item_clicked","seq":13,"time":"2026-12-23T06:58:01.526Z","unix_ms":1798009081527}
+{"kind":"became_key","seq":14,"time":"2026-12-23T06:58:01.534Z","unix_ms":1798009081535}
+{"content_height":768,"content_width":1024,"kind":"show","reason":"menu-show","seq":15,"time":"2026-12-23T06:58:01.538Z","unix_ms":1798009081538}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":16,"time":"2026-12-23T06:58:09.146Z","unix_ms":1798009089146}
+{"chars":992,"kind":"typing_started","origin":"clipboard","seq":17,"time":"2026-12-23T06:58:09.152Z","unix_ms":1798009089152}
+{"chars":992,"duration_ms":8504.1806670000005,"kind":"typing_finished","seq":18,"time":"2026-12-23T06:58:17.656Z","unix_ms":1798009097657}
+{"item":"Quit s36 show","kind":"menu_item_clicked","seq":19,"time":"2026-12-23T06:58:30.676Z","unix_ms":1798009110677}
+{"kind":"shutdown_started","reason":"applicationShouldTerminate","seq":20,"time":"2026-12-23T06:58:30.681Z","unix_ms":1798009110681}
+{"kind":"released_all_input","reason":"shutdown","seq":21,"time":"2026-12-23T06:58:30.682Z","unix_ms":1798009110682}
+{"kind":"shutdown_finished","seq":22,"time":"2026-12-23T06:58:30.696Z","unix_ms":1798009110696}
