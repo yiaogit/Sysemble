@@ -12,6 +12,13 @@
 #   s36.sh all <out-root>              e, j, i (both images), g desktop, g distro
 #   s36.sh clean                       remove any work dir left by an interrupted run
 #   s36.sh show-geometry [out.json]    table-driven self-test for the show scaling rule
+#   s36.sh update-rate [out-dir]       hidden-window IOSurface seed update-rate measurement
+#       S36_U_PLAN=small,xlib,nc-xlib,vt-small  replaces the default 14-trial plan
+#       S36_U_TRACE=1  also records the guest kernel's virtio_gpu command trace
+#       (summarize the trace files with analyze_gpu_trace.py)
+#   onscreen-load/onscreen_load.sh <show log dir> [seq]
+#       steady guest loads while a "show desktop" window is on screen; the
+#       per-second surface change counts are in that run's surface.jsonl
 #
 # ---- show: the on-screen half; to be run ONLY by a person at the console ----
 #
@@ -37,6 +44,10 @@
 # creates the menu/window objects only: no VM, no window ordered in, no
 # activation and no clipboard read.
 #
+# The show executable runs from a temporary S36Show.app bundle with bundle
+# identifier dev.sysemble.spike.s36show, because interface-automation tools
+# identify applications by bundle identifier rather than by executable path.
+#
 # Every invocation uses a fresh clone of the relevant disk under a private
 # /tmp directory and deletes it and all other temporary files on exit.  No
 # window is ordered in by the non-show commands; the host does not download
@@ -49,7 +60,7 @@ IMAGE="$ROOT/engine/vm/image/build"
 DISTRO="$ROOT/target/e2e-cache/mp/debian-13-generic-arm64.raw"
 ENT="$ROOT/engine/vm/macos/sysemble-vm.entitlements"
 DEFAULT_OUT="$ROOT/docs/experiments/2026-12-20-s36-s38-part-a"
-STEP=${1:?step: e | j | i | g | i-distro | all | clean | show-geometry | show}
+STEP=${1:?step: e | j | i | g | i-distro | all | clean | show-geometry | show | update-rate}
 shift
 
 cleanup_work() { rm -rf "$1"; }
@@ -200,15 +211,41 @@ run_i_distro() { # out
   return $rc
 }
 
-build_show() { # destination, temp cache root
-  local out=$1 cache=$2
-  mkdir -p "$cache/.cache" "$cache/.tmp"
+build_show() { # app bundle of the show executable, temp cache root
+  local app=$1 cache=$2
+  local out="$app/Contents/MacOS/s36show"
+  mkdir -p "$app/Contents/MacOS" "$cache/.cache" "$cache/.tmp"
   CLANG_MODULE_CACHE_PATH="$cache/.cache" TMPDIR="$cache/.tmp" \
     swiftc -O -parse-as-library -target arm64-apple-macos14.0 \
       -framework AppKit -framework Virtualization -framework IOSurface -framework CryptoKit \
       -o "$out" "$DIR/show_geometry.swift" \
       "$ROOT/engine/vm/spikes/s38-typed-paste/keyboard.swift" "$DIR/show.swift"
-  codesign --force --sign - --entitlements "$ENT" "$out" >/dev/null
+  cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.sysemble.spike.s36show</string>
+	<key>CFBundleName</key>
+	<string>S36Show</string>
+	<key>CFBundleDisplayName</key>
+	<string>S36Show</string>
+	<key>CFBundleExecutable</key>
+	<string>s36show</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
+PLIST
+  codesign --force --sign - --entitlements "$ENT" "$app" >/dev/null
+  codesign --verify --deep --strict "$app"
 }
 
 if [ "$STEP" = show-geometry ]; then
@@ -260,9 +297,11 @@ if [ "$STEP" = show ]; then
   }
   trap show_cleanup EXIT
   mkdir -p "$WORK/.cache" "$WORK/.tmp" "$WORK/share/out"
-  build_show "$WORK/s36show" "$WORK"
+  SHOW_APP="$WORK/S36Show.app"
+  SHOW_BIN="$SHOW_APP/Contents/MacOS/s36show"
+  build_show "$SHOW_APP" "$WORK"
   if [ "$DRY" = 1 ]; then
-    "$WORK/s36show" --kind "$KIND" --dry-run --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE"
+    "$SHOW_BIN" --kind "$KIND" --dry-run --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE"
     exit $?
   fi
   if [ "$KIND" = desktop ]; then
@@ -277,10 +316,10 @@ if [ "$STEP" = show ]; then
     chmod 644 "$WORK/control/rawio.py" "$WORK/share/rawio.py"
     set +e
     if [ "$REGULAR" = 1 ]; then
-      "$WORK/s36show" --kind desktop --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" \
+      "$SHOW_BIN" --kind desktop --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" \
         --control-dir "$WORK/control" --ssh-key "$WORK/control/id" --regular
     else
-      "$WORK/s36show" --kind desktop --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" \
+      "$SHOW_BIN" --kind desktop --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" \
         --control-dir "$WORK/control" --ssh-key "$WORK/control/id"
     fi
     RC=$?
@@ -299,12 +338,39 @@ if [ "$STEP" = show ]; then
   if [ "$INJECT_RC" != 0 ]; then exit "$INJECT_RC"; fi
   set +e
   if [ "$REGULAR" = 1 ]; then
-    "$WORK/s36show" --kind distro --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" --regular
+    "$SHOW_BIN" --kind distro --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE" --regular
   else
-    "$WORK/s36show" --kind distro --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE"
+    "$SHOW_BIN" --kind distro --log "$LOG" --work-dir "$WORK" --image-dir "$IMAGE"
   fi
   RC=$?
   set -e
+  exit $RC
+fi
+
+if [ "$STEP" = update-rate ]; then
+  OUT=${1:-"$ROOT/target/spike-logs/2026-12-22-part-b/update-rate"}
+  mkdir -p "$OUT"
+  OUT=$(cd "$OUT" && pwd)
+  WORK=$(mktemp -d /tmp/s36-update-rate-XXXXXX)
+  trap 'rm -rf "$WORK"' EXIT
+  mkdir -p "$WORK/share" "$WORK/.cache" "$WORK/.tmp" "$WORK/control/out"
+  cp -c "$IMAGE/disk.img" "$WORK/disk.img"
+  prepare_desktop_control "$WORK"
+  chmod 755 "$WORK" "$WORK/control" "$WORK/share"
+  chmod 777 "$WORK/control/out"
+  build_s36 "$WORK/s36" "$WORK"
+  set +e
+  "$WORK/s36" --mode u --boot desktop --image-dir "$IMAGE" --work-dir "$WORK" \
+    --out "$OUT" --control-dir "$WORK/control" --ssh-key "$WORK/control/id"
+  RC=$?
+  set -e
+  mkdir -p "$OUT/control-out"
+  cp -R "$WORK/control/out/." "$OUT/control-out/" 2>/dev/null || true
+  cp "$WORK/control/ready" "$WORK/control/ip.txt" "$OUT/" 2>/dev/null || true
+  if [ "$RC" = 0 ]; then
+    python3 "$DIR/analyze_update_rate.py" "$OUT"
+    RC=$?
+  fi
   exit $RC
 fi
 

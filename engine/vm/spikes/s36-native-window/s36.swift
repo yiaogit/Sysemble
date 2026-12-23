@@ -8,6 +8,7 @@
 //       --out DIR [--control-dir DIR --ssh-key FILE]
 //   s36 --mode g    --boot text|efi|desktop ...
 //   s36 --mode inject --image-dir DIR --work-dir DIR --out DIR --extra-disk FILE
+//   s36 --mode u    --boot desktop ...   hidden-window update-rate measurement
 //
 // i: put the view in the off-screen borderless placeholder, move it into a
 //    hidden titled, resizable window and back, ten round trips, and read the
@@ -19,6 +20,10 @@
 //    make its hvc0 getty autologin as root, so the EFI boot can reach the
 //    distribution console over the serial port.  Only the temporary clone is
 //    changed.
+// u: boot the desktop image, read the hidden view's IOSurface seed at 10 ms,
+//    and drive guest loads over the existing ssh control path: a terminal
+//    emulator, a plain X11 client, the same with window-manager compositing
+//    off, and the text console.
 
 import AppKit
 import CryptoKit
@@ -112,6 +117,26 @@ final class Spike: NSObject, NSApplicationDelegate {
     var gLastPoint: FramePoint?
     var gPoints: [[String: Any]] = []
     var gSavedHashes = Set<String>()
+
+    // u state
+    var uPlan: [(kind: String, round: Int)] = []
+    var uPlanIndex = 0
+    var uTrials: [[String: Any]] = []
+    var uAllSamples: [[String: Any]] = []
+    var uCurrentTrial: [String: Any] = [:]
+    var uTimer: DispatchSourceTimer?
+    var uTrialActive = false
+    var uTrialName = ""
+    var uT0: UInt64 = 0
+    var uEnd: UInt64 = 0
+    var uLast: (id: UInt32, seed: UInt32, width: Int, height: Int)?
+    var uSampleCounts = [Int](repeating: 0, count: 20)
+    var uChangedCounts = [Int](repeating: 0, count: 20)
+    var uSamples: [[String: Any]] = []
+    var uMissingSamples = 0
+    var uHasTk = false
+    var uTrace = false
+    var uStartedUs: UInt64 = 0
 
     init(_ options: Options) {
         o = options
@@ -286,7 +311,8 @@ final class Spike: NSObject, NSApplicationDelegate {
                 self.result["shell_prompt_s"] = ms(nowNs() - self.startedNs) / 1000.0
                 self.setupTextGuest { ok in
                     guard ok else { self.finish(4); return }
-                    if self.o.mode == "i" { self.runI() } else { self.runG() }
+                    if self.o.mode == "u" { self.runU() }
+                    else if self.o.mode == "i" { self.runI() } else { self.runG() }
                 }
             }
         }
@@ -322,7 +348,8 @@ final class Spike: NSObject, NSApplicationDelegate {
                 self.result["desktop_ready_s"] = ms(nowNs() - self.startedNs) / 1000.0
                 self.after(5.0) {
                     self.result["desktop_probe_later"] = self.ssh("cat /sys/class/graphics/fb0/virtual_size 2>&1")
-                    if self.o.mode == "i" { self.runI() } else { self.runG() }
+                    if self.o.mode == "u" { self.runU() }
+                    else if self.o.mode == "i" { self.runI() } else { self.runG() }
                 }
                 return
             }
@@ -819,6 +846,661 @@ final class Spike: NSObject, NSApplicationDelegate {
     func continueG(after index: Int) {
         gIndex = index + 1
         after(0.3) { self.runGStep() }
+    }
+
+    // ---- S36 update-rate (hidden window only) ----------------------------
+
+    func uWriteControlFile(_ name: String, _ text: String, executable: Bool = false) {
+        guard let c = o.controlDir else { return }
+        let url = c.appendingPathComponent(name)
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: executable ? 0o755 : 0o644],
+                                                ofItemAtPath: url.path)
+    }
+
+    func uWriteOutText(_ name: String, _ text: String) {
+        try? text.write(to: o.outDir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    func uPrepareScripts() throws {
+        guard let c = o.controlDir else { throw NSError(domain: "s36-u", code: 1) }
+        let out = c.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: out.path)
+
+        let display = #"""
+        #!/bin/bash
+        echo "== date =="
+        date -Is
+        echo "== xrandr --query =="
+        DISPLAY=:0 xrandr --query 2>&1
+        echo "== glxinfo -B =="
+        if command -v glxinfo >/dev/null 2>&1; then
+          DISPLAY=:0 glxinfo -B 2>&1
+        else
+          echo "glxinfo: command not found"
+        fi
+        echo "== xfconf-query -c xfwm4 -p /general/use_compositing =="
+        xfconf-query -c xfwm4 -p /general/use_compositing 2>&1
+        echo "== pgrep -a xfwm4 =="
+        pgrep -a xfwm4 2>&1 || true
+        wp=$(pgrep -x xfwm4 2>/dev/null | head -1)
+        if [ -n "$wp" ]; then echo "xfwm4_cmdline=$(tr '\0' ' ' < /proc/$wp/cmdline)"; fi
+        sid=$(pgrep -u "$(id -u)" -x xfce4-session 2>/dev/null | head -1)
+        if [ -n "$sid" ]; then
+          echo "== xfce4-session env (selected) =="
+          tr '\0' '\n' < /proc/$sid/environ | grep -E '^(DISPLAY|DBUS_SESSION_BUS_ADDRESS|XAUTHORITY)=' || true
+          dbus=$(tr '\0' '\n' < /proc/$sid/environ | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
+          if [ -n "$dbus" ]; then
+            echo "== xfconf-query via xfce4-session bus =="
+            DBUS_SESSION_BUS_ADDRESS="$dbus" xfconf-query -c xfwm4 -p /general/use_compositing 2>&1
+          fi
+        fi
+        echo "== cat /proc/cpuinfo | grep -c processor =="
+        cat /proc/cpuinfo | grep -c processor
+        echo "== uptime =="
+        uptime
+        echo "== uname -r =="
+        uname -r
+        echo "== active vt =="
+        cat /sys/class/tty/tty0/active
+        echo "== drm devices and drivers =="
+        ls /sys/class/drm 2>&1
+        for d in /sys/class/drm/card*/device/driver; do
+          [ -e "$d" ] && echo "$d -> $(readlink "$d")"
+        done
+        echo "== fb0 =="
+        cat /sys/class/graphics/fb0/name /sys/class/graphics/fb0/virtual_size 2>&1
+        echo "== lsmod (gpu) =="
+        lsmod | grep -i -E 'virtio_gpu|^drm|simpledrm' 2>&1
+        echo "== Xorg log (driver lines) =="
+        for f in /var/log/Xorg.0.log "$HOME/.local/share/xorg/Xorg.0.log"; do
+          if [ -r "$f" ]; then
+            echo "-- $f"
+            grep -i -E 'modeset\(|glamor|shadow|virtio|vblank|flip|LoadModule' "$f" | head -60
+          fi
+        done
+        echo "== kernel log (gpu) =="
+        sudo -n dmesg 2>&1 | grep -i -E 'virtio.gpu|virtio_gpu|\[drm\]|fb0|fbcon|simple-framebuffer|efifb' | head -40
+        """#
+        uWriteControlFile("u_display.sh", display, executable: true)
+
+        let probe = #"""
+        #!/bin/bash
+        for x in xclock xeyes glxgears xterm python3 xfce4-terminal; do
+          if p=$(command -v "$x" 2>/dev/null); then
+            echo "which $x=$p"
+          else
+            echo "which $x=NOT FOUND"
+          fi
+        done
+        echo "== import tkinter =="
+        python3 -c 'import tkinter; print(tkinter.TkVersion)' 2>&1
+        echo "== import gi =="
+        python3 -c 'import gi; print("gi available")' 2>&1
+        """#
+        uWriteControlFile("u_probe.sh", probe, executable: true)
+
+        let u2 = #"""
+        #!/bin/sh
+        echo $$ > /run/sysemble/out/u2.pid
+        while true; do
+          t0=$(date +%s%N)
+          seq 1 99999999
+          t1=$(date +%s%N)
+          echo "$t0 $t1" >> /run/sysemble/out/u2.done
+        done
+        """#
+        uWriteControlFile("u2.sh", u2, executable: true)
+
+        let u3sh = #"""
+        #!/bin/sh
+        echo $$ > /run/sysemble/out/u3.pid
+        exec python3 /run/sysemble/u3.py
+        """#
+        uWriteControlFile("u3.sh", u3sh, executable: true)
+
+        let u3py = #"""
+        #!/usr/bin/env python3
+        import os
+        import sys
+        import time
+
+        PROG = "/run/sysemble/out/u3.progress.json"
+
+        def write_progress(i, t0):
+            try:
+                tmp = PROG + ".tmp"
+                with open(tmp, "w") as f:
+                    f.write('{"iterations": %d, "elapsed": %.6f}\n' % (i, time.monotonic() - t0))
+                os.replace(tmp, PROG)
+            except OSError:
+                pass
+
+        def main():
+            i = 0
+            t0 = time.monotonic()
+            write_progress(0, t0)
+            while i < 4000:
+                sys.stdout.write("\r%06d" % i)
+                sys.stdout.flush()
+                i += 1
+                if i % 25 == 0:
+                    write_progress(i, t0)
+                time.sleep(0.01)
+            write_progress(i, t0)
+
+        if __name__ == "__main__":
+            main()
+        """#
+        uWriteControlFile("u3.py", u3py, executable: true)
+
+        let u4sh = #"""
+        #!/bin/sh
+        echo $$ > /run/sysemble/out/u4.pid
+        exec python3 /run/sysemble/u4.py
+        """#
+        uWriteControlFile("u4.sh", u4sh, executable: true)
+
+        let u4py = #"""
+        #!/usr/bin/env python3
+        import os
+        import sys
+        import time
+
+        PROG = "/run/sysemble/out/u4.progress.json"
+        PAD = "0123456789abcdefghijklmnopqrstuvwxyz"
+        CLEAR = "\x1b[2J\x1b[H"
+
+        def write_progress(frames, t0):
+            try:
+                tmp = PROG + ".tmp"
+                with open(tmp, "w") as f:
+                    f.write('{"frames": %d, "lines_per_frame": 40, "elapsed": %.6f}\n'
+                            % (frames, time.monotonic() - t0))
+                os.replace(tmp, PROG)
+            except OSError:
+                pass
+
+        def main():
+            frames = 0
+            t0 = time.monotonic()
+            write_progress(0, t0)
+            while frames < 4000:
+                lines = []
+                for j in range(40):
+                    lines.append("%04d %02d %s" % (frames, j, PAD[(frames + j) % 36] * 56))
+                sys.stdout.write(CLEAR + "\n".join(lines) + "\n")
+                sys.stdout.flush()
+                frames += 1
+                if frames % 5 == 0:
+                    write_progress(frames, t0)
+                time.sleep(0.016)
+            write_progress(frames, t0)
+
+        if __name__ == "__main__":
+            main()
+        """#
+        uWriteControlFile("u4.py", u4py, executable: true)
+
+        let u5py = #"""
+        #!/usr/bin/env python3
+        import os
+        import time
+        import tkinter as tk
+
+        PROG = "/run/sysemble/out/u5.progress.json"
+
+        def write_progress(frames, t0):
+            try:
+                tmp = PROG + ".tmp"
+                with open(tmp, "w") as f:
+                    f.write('{"frames": %d, "elapsed": %.6f}\n' % (frames, time.monotonic() - t0))
+                os.replace(tmp, PROG)
+            except OSError:
+                pass
+
+        def main():
+            root = tk.Tk()
+            root.title("s36 update rate probe")
+            root.geometry("320x240+40+40")
+            canvas = tk.Canvas(root, width=320, height=240,
+                               bg="#101010", highlightthickness=0)
+            canvas.pack()
+            rect = canvas.create_rectangle(0, 88, 64, 152,
+                                           fill="#00ff00", outline="")
+            state = {"i": 0, "t0": time.monotonic()}
+
+            def tick():
+                i = state["i"] + 1
+                state["i"] = i
+                x = (i * 7) % (320 - 64)
+                canvas.coords(rect, x, 88, x + 64, 152)
+                if i % 30 == 0:
+                    write_progress(i, state["t0"])
+                if i >= 4000:
+                    write_progress(i, state["t0"])
+                    root.destroy()
+                    return
+                root.after(16, tick)
+
+            root.after(0, tick)
+            root.mainloop()
+
+        if __name__ == "__main__":
+            main()
+        """#
+        uWriteControlFile("u5.py", u5py, executable: true)
+
+        // A plain X11 client (no toolkit, no terminal): the image carries
+        // libX11 but neither Tk nor any ready-made graphics program.
+        let u5x = #"""
+        #!/usr/bin/env python3
+        import ctypes
+        import os
+        import sys
+        import time
+
+        PROG = "/run/sysemble/out/u5.progress.json"
+        W, H, BOX = 320, 240, 64
+
+
+        def write_progress(frames, t0):
+            try:
+                tmp = PROG + ".tmp"
+                with open(tmp, "w") as f:
+                    f.write('{"frames": %d, "elapsed": %.6f}\n' % (frames, time.monotonic() - t0))
+                os.replace(tmp, PROG)
+            except OSError:
+                pass
+
+
+        def main():
+            x = ctypes.CDLL("libX11.so.6")
+            vp, ul, ci, cu = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_uint
+            x.XOpenDisplay.restype = vp
+            x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x.XDefaultScreen.restype = ci
+            x.XDefaultScreen.argtypes = [vp]
+            x.XRootWindow.restype = ul
+            x.XRootWindow.argtypes = [vp, ci]
+            x.XBlackPixel.restype = ul
+            x.XBlackPixel.argtypes = [vp, ci]
+            x.XCreateSimpleWindow.restype = ul
+            x.XCreateSimpleWindow.argtypes = [vp, ul, ci, ci, cu, cu, cu, ul, ul]
+            x.XStoreName.argtypes = [vp, ul, ctypes.c_char_p]
+            x.XMapRaised.argtypes = [vp, ul]
+            x.XCreateGC.restype = vp
+            x.XCreateGC.argtypes = [vp, ul, ul, vp]
+            x.XSetForeground.argtypes = [vp, vp, ul]
+            x.XFillRectangle.argtypes = [vp, ul, vp, ci, ci, cu, cu]
+            x.XFlush.argtypes = [vp]
+            x.XSync.argtypes = [vp, ci]
+
+            dpy = x.XOpenDisplay(None)
+            if not dpy:
+                sys.stderr.write("u5x: cannot open the display\n")
+                return 1
+            scr = x.XDefaultScreen(dpy)
+            black = x.XBlackPixel(dpy, scr)
+            win = x.XCreateSimpleWindow(dpy, x.XRootWindow(dpy, scr), 40, 40, W, H, 0, black, black)
+            x.XStoreName(dpy, win, b"s36 update rate probe")
+            x.XMapRaised(dpy, win)
+            gc = x.XCreateGC(dpy, win, 0, None)
+            x.XSync(dpy, 0)
+            time.sleep(1.0)
+
+            green = 0x00FF00
+            frames = 0
+            last = 0
+            t0 = time.monotonic()
+            write_progress(0, t0)
+            while frames < 4000:
+                frames += 1
+                px = (frames * 7) % (W - BOX)
+                x.XSetForeground(dpy, gc, black)
+                x.XFillRectangle(dpy, win, gc, last, 88, BOX, BOX)
+                x.XSetForeground(dpy, gc, green)
+                x.XFillRectangle(dpy, win, gc, px, 88, BOX, BOX)
+                x.XFlush(dpy)
+                last = px
+                if frames % 30 == 0:
+                    write_progress(frames, t0)
+                time.sleep(0.016)
+            write_progress(frames, t0)
+            return 0
+
+
+        if __name__ == "__main__":
+            sys.exit(main())
+        """#
+        uWriteControlFile("u5x.py", u5x, executable: true)
+
+        let state = #"""
+        #!/bin/bash
+        # u_state.sh <kind>|restore
+        # Puts the guest display into the state the load kind needs:
+        #   vt-*  : the text console on VT 3 is in front (the X server is switched away)
+        #   nc-*  : the X server's VT is in front, window-manager compositing off
+        #   other : the X server's VT is in front, window-manager compositing on
+        kind=${1:-restore}
+        HOME_VT_FILE=/tmp/u-home-vt
+        if [ ! -s "$HOME_VT_FILE" ]; then
+          sed 's/^tty//' /sys/class/tty/tty0/active > "$HOME_VT_FILE"
+        fi
+        home_vt=$(cat "$HOME_VT_FILE")
+        sid=$(pgrep -u "$(id -u)" -x xfce4-session 2>/dev/null | head -1)
+        dbus=
+        if [ -n "$sid" ]; then
+          dbus=$(tr '\0' '\n' < "/proc/$sid/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
+        fi
+
+        active_vt() { sed 's/^tty//' /sys/class/tty/tty0/active; }
+
+        set_vt() { # number
+          if [ "$(active_vt)" != "$1" ]; then
+            sudo -n python3 -c 'import fcntl, os, sys
+        n = int(sys.argv[1])
+        fd = os.open("/dev/tty0", os.O_RDWR)
+        fcntl.ioctl(fd, 0x5606, n)
+        fcntl.ioctl(fd, 0x5607, n)' "$1" 2>&1
+            sleep 2
+          fi
+          echo "active_vt=$(active_vt) home_vt=$home_vt"
+        }
+
+        set_comp() { # true | false
+          if [ -z "$dbus" ]; then
+            echo "compositing=unknown (no session bus address)"
+            return 0
+          fi
+          cur=$(DBUS_SESSION_BUS_ADDRESS="$dbus" xfconf-query -c xfwm4 -p /general/use_compositing 2>&1)
+          if [ "$cur" != "$1" ]; then
+            DBUS_SESSION_BUS_ADDRESS="$dbus" xfconf-query -c xfwm4 -p /general/use_compositing -s "$1" 2>&1
+            sleep 2
+          fi
+          echo "compositing=$(DBUS_SESSION_BUS_ADDRESS="$dbus" xfconf-query -c xfwm4 -p /general/use_compositing 2>&1)"
+        }
+
+        case "$kind" in
+          vt-*) set_vt 3 ;;
+          nc-*) set_vt "$home_vt"; set_comp false ;;
+          *)    set_vt "$home_vt"; set_comp true ;;
+        esac
+        """#
+        uWriteControlFile("u_state.sh", state, executable: true)
+
+        let launch = #"""
+        #!/bin/bash
+        # u_launch.sh <kind>: starts the load for one trial and returns at once.
+        kind=$1
+        base=${kind#nc-}
+        base=${base#vt-}
+        out=/run/sysemble/out
+        case "$base" in
+          idle)  script=/bin/bash ;;
+          seq)   script=/run/sysemble/u2.sh ;;
+          small) script=/run/sysemble/u3.sh ;;
+          large) script=/run/sysemble/u4.sh ;;
+          xlib)  script= ;;
+          *) echo "unknown load: $kind"; exit 0 ;;
+        esac
+        case "$kind" in
+          vt-idle)
+            echo "launched: nothing (text console idle)" ;;
+          vt-*)
+            # The redirection to the console is opened by root; the load runs as the
+            # ordinary user so that its pid file and progress file stay removable.
+            sudo -n sh -c "runuser -u $(id -un) -- $script >/dev/tty3 2>$out/u-vt.err </dev/null &"
+            echo "launched: $script on /dev/tty3" ;;
+          *xlib)
+            DISPLAY=:0 nohup python3 /run/sysemble/u5x.py >"$out/u5.out" 2>"$out/u5.err" </dev/null &
+            echo $! > "$out/u5.pid"
+            echo "launched: u5x.py" ;;
+          *)
+            DISPLAY=:0 nohup xfce4-terminal --disable-server --command="$script" >"$out/u-term.out" 2>&1 </dev/null &
+            echo "launched: xfce4-terminal $script" ;;
+        esac
+        """#
+        uWriteControlFile("u_launch.sh", launch, executable: true)
+
+        let trace = #"""
+        #!/bin/bash
+        # u_trace.sh start | stop <trial>
+        # Records the guest kernel's virtio-gpu command trace events for one trial:
+        # every command queued to the device and every response from it, with times.
+        T=/sys/kernel/tracing
+        case "${1:-}" in
+          start)
+            sudo -n sh -c "echo 0 > $T/tracing_on; echo > $T/trace; echo 16384 > $T/buffer_size_kb; echo 1 > $T/events/virtio_gpu/enable; echo 1 > $T/tracing_on" 2>&1
+            echo "trace=started enable=$(sudo -n cat $T/events/virtio_gpu/enable 2>&1)"
+            echo "events=$(sudo -n ls $T/events/virtio_gpu 2>&1 | tr '\n' ' ')"
+            ;;
+          stop)
+            sudo -n sh -c "echo 0 > $T/tracing_on; cat $T/trace > /tmp/u-trace.txt; chmod 644 /tmp/u-trace.txt; echo 0 > $T/events/virtio_gpu/enable; echo > $T/trace" 2>&1
+            cp /tmp/u-trace.txt "/run/sysemble/out/trace-${2:-trial}.txt" 2>&1
+            echo "trace=stopped lines=$(wc -l < /tmp/u-trace.txt)"
+            ;;
+          *) echo "usage: u_trace.sh start | stop <trial>" ;;
+        esac
+        """#
+        uWriteControlFile("u_trace.sh", trace, executable: true)
+
+        let seqprobe = #"""
+        import subprocess
+        import time
+
+        n = 5000000
+        t = time.monotonic()
+        subprocess.run(["seq", "1", str(n)], stdout=subprocess.DEVNULL, check=True)
+        print("seq_probe_n=%d" % n)
+        print("seq_probe_elapsed_s=%.6f" % (time.monotonic() - t))
+        """#
+        uWriteControlFile("u_seqprobe.py", seqprobe, executable: true)
+    }
+
+    func uCleanupString() -> String {
+        return #"""
+        for f in 2 3 4 5; do
+          p=$(cat /run/sysemble/out/u${f}.pid 2>/dev/null)
+          if [ -n "$p" ]; then
+            kill -TERM "$p" 2>/dev/null || true
+          fi
+        done
+        pkill -x xfce4-terminal 2>/dev/null || true
+        rm -f /run/sysemble/out/u2.pid /run/sysemble/out/u3.pid /run/sysemble/out/u4.pid /run/sysemble/out/u5.pid
+        true
+        """#
+    }
+
+    /// The load without its display-state prefix: "nc-small" and "vt-small"
+    /// run the same load as "small".
+    func uBaseKind(_ kind: String) -> String {
+        for prefix in ["nc-", "vt-"] where kind.hasPrefix(prefix) {
+            return String(kind.dropFirst(prefix.count))
+        }
+        return kind
+    }
+
+    func uProgressPath(_ kind: String) -> String? {
+        switch uBaseKind(kind) {
+        case "small": return "/run/sysemble/out/u3.progress.json"
+        case "large": return "/run/sysemble/out/u4.progress.json"
+        case "xlib": return "/run/sysemble/out/u5.progress.json"
+        default: return nil
+        }
+    }
+
+    func uLaunchCommand(_ kind: String) -> String {
+        return "bash /run/sysemble/u_launch.sh \(kind)"
+    }
+
+    func runU() {
+        uStartedUs = nowNs()
+        do { try uPrepareScripts() } catch {
+            note("u: script preparation failed: \(error)")
+            finish(2)
+            return
+        }
+        let before = ssh("bash /run/sysemble/u_display.sh")
+        result["u_display_info_before"] = before
+        uWriteOutText("display-info-before.txt", before)
+        let tools = ssh("bash /run/sysemble/u_probe.sh")
+        result["u_tool_probe"] = tools
+        uWriteOutText("tool-probe.txt", tools)
+        let marker = "== import tkinter ==\n"
+        if let r = tools.range(of: marker) {
+            let first = String(tools[r.upperBound...]).components(separatedBy: "\n").first ?? ""
+            uHasTk = first.range(of: "^[0-9]+\\.[0-9]+$", options: .regularExpression) != nil
+        }
+        result["u_has_tk"] = uHasTk
+        // Three display states, in this order: compositing on (as the image
+        // ships), compositing off ("nc-"), and the text console with the X
+        // server switched away ("vt-").  "xlib" is a plain X11 client that
+        // moves a 64x64 box every 16 ms without any terminal in between.
+        var plan: [(kind: String, round: Int)] = []
+        for kind in ["idle", "seq", "small", "large", "xlib"] { plan.append((kind: kind, round: 1)) }
+        plan.append((kind: "xlib", round: 2))
+        for kind in ["nc-idle", "nc-small", "nc-large", "nc-xlib"] { plan.append((kind: kind, round: 1)) }
+        plan.append((kind: "nc-xlib", round: 2))
+        for kind in ["vt-idle", "vt-small", "vt-large"] { plan.append((kind: kind, round: 1)) }
+        // S36_U_PLAN=small,xlib,vt-small replaces the default plan;
+        // S36_U_TRACE=1 records the guest kernel's virtio-gpu command
+        // trace during every trial (control-out/trace-<trial>.txt).
+        let env = ProcessInfo.processInfo.environment
+        if let custom = env["S36_U_PLAN"], !custom.isEmpty {
+            plan = []
+            var seen: [String: Int] = [:]
+            for kind in custom.split(separator: ",").map({ String($0) }) {
+                seen[kind, default: 0] += 1
+                plan.append((kind: kind, round: seen[kind] ?? 1))
+            }
+        }
+        uTrace = env["S36_U_TRACE"] == "1"
+        result["u_trace"] = uTrace
+        uPlan = plan
+        result["u_plan"] = plan.map { "\($0.kind)-\($0.round)" }
+        result["u_plan_started_at"] = iso()
+        _ = ssh(uCleanupString())
+        after(1.0) { self.runUNext() }
+    }
+
+    func runUNext() {
+        if uPlanIndex >= uPlan.count {
+            result["u_state_restore"] = ssh("bash /run/sysemble/u_state.sh restore")
+            let after = ssh("bash /run/sysemble/u_display.sh")
+            result["u_display_info_after"] = after
+            uWriteOutText("display-info-after.txt", after)
+            let seqprobe = ssh("python3 /run/sysemble/u_seqprobe.py")
+            result["u_seq_probe"] = seqprobe
+            uWriteOutText("seq-probe.txt", seqprobe)
+            result["u_trials"] = uTrials
+            result["u_samples"] = uAllSamples
+            result["u_finished_at"] = iso()
+            result["u_total_s"] = ms(nowNs() - uStartedUs) / 1000.0
+            _ = ssh(uCleanupString())
+            finish(0)
+            return
+        }
+        let item = uPlan[uPlanIndex]
+        let name = "\(item.kind)-\(item.round)"
+        uTrialName = name
+        uCurrentTrial = ["id": name, "kind": item.kind, "round": item.round,
+                         "started_at": iso(), "planned_seconds": 20.0,
+                         "discard_head_seconds": 2.0, "discard_tail_seconds": 2.0]
+        uCurrentTrial["display_state"] = ssh("bash /run/sysemble/u_state.sh \(item.kind)")
+        let launch = ssh(uLaunchCommand(item.kind))
+        uCurrentTrial["launch_output"] = launch
+        after(2.5) { self.uBeginUSampling() }
+    }
+
+    func uBeginUSampling() {
+        guard !finished else { return }
+        let kind = uCurrentTrial["kind"] as? String ?? ""
+        var pre = ""
+        if let path = uProgressPath(kind) {
+            for _ in 0..<20 {
+                pre = ssh("cat \(path) 2>/dev/null || true")
+                if !pre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { break }
+                usleep(200000)
+            }
+            uCurrentTrial["load_progress_path"] = path
+        }
+        uCurrentTrial["load_progress_start"] = pre
+        uCurrentTrial["launch_probe"] = ssh("echo terminal=$(pgrep -c -x xfce4-terminal); echo u2pid=$(cat /run/sysemble/out/u2.pid 2>/dev/null); echo u3pid=$(cat /run/sysemble/out/u3.pid 2>/dev/null); echo u4pid=$(cat /run/sysemble/out/u4.pid 2>/dev/null); echo u5pid=$(cat /run/sysemble/out/u5.pid 2>/dev/null)")
+        uSampleCounts = [Int](repeating: 0, count: 20)
+        uChangedCounts = [Int](repeating: 0, count: 20)
+        uLast = nil
+        uSamples = []
+        uMissingSamples = 0
+        if uTrace {
+            uCurrentTrial["trace_start"] = ssh("bash /run/sysemble/u_trace.sh start")
+        }
+        uT0 = nowNs()
+        uEnd = uT0 + 20_000_000_000
+        uTrialActive = true
+        uCurrentTrial["measurement_started_at"] = iso()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .microseconds(500))
+        timer.setEventHandler { [weak self] in self?.uSampleTick() }
+        uTimer = timer
+        timer.resume()
+    }
+
+    func uSampleTick() {
+        guard uTrialActive, uTimer != nil else { return }
+        let t = nowNs()
+        if t >= uEnd {
+            uTimer?.cancel()
+            uTimer = nil
+            uFinishUTrial(stopNs: t)
+            return
+        }
+        let sec = min(19, max(0, Int((t - uT0) / 1_000_000_000)))
+        uSampleCounts[sec] += 1
+        if let s = surface() {
+            let id = IOSurfaceGetID(s)
+            let seed = s.seed
+            let width = Int(s.width)
+            let height = Int(s.height)
+            var changed = false
+            if let last = uLast {
+                changed = last.id != id || last.seed != seed || last.width != width || last.height != height
+            }
+            if changed { uChangedCounts[sec] += 1 }
+            uLast = (id: id, seed: seed, width: width, height: height)
+            uSamples.append(["trial": uTrialName, "t_ms": Double(t - uT0) / 1_000_000.0,
+                             "seed": Int(seed), "surface_id": Int(id),
+                             "width": width, "height": height, "changed": changed])
+        } else {
+            uMissingSamples += 1
+        }
+    }
+
+    func uFinishUTrial(stopNs: UInt64) {
+        guard uTrialActive else { return }
+        uTrialActive = false
+        uTimer?.cancel()
+        uTimer = nil
+        let kind = uCurrentTrial["kind"] as? String ?? ""
+        if let path = uProgressPath(kind) {
+            uCurrentTrial["load_progress_end"] = ssh("cat \(path) 2>/dev/null || true")
+        }
+        if uTrace {
+            uCurrentTrial["trace_stop"] = ssh("bash /run/sysemble/u_trace.sh stop \(uTrialName)")
+        }
+        uCurrentTrial["stopped_at"] = iso()
+        uCurrentTrial["actual_duration_s"] = ms(stopNs - uT0) / 1000.0
+        uCurrentTrial["changed_per_second"] = uChangedCounts
+        uCurrentTrial["sample_count_per_second"] = uSampleCounts
+        uCurrentTrial["sample_total"] = uSamples.count
+        uCurrentTrial["surface_missing_samples"] = uMissingSamples
+        uTrials.append(uCurrentTrial)
+        uAllSamples.append(contentsOf: uSamples)
+        uSamples = []
+        _ = ssh(uCleanupString())
+        uPlanIndex += 1
+        after(1.0) { self.runUNext() }
     }
 
     // ---- inject -----------------------------------------------------------

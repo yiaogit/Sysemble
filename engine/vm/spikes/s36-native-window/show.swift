@@ -700,6 +700,7 @@ final class ShowController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func startTimedKeys() {
         guard !isShuttingDown, isWindowVisible else { return }
         if typingActive { _ = cancelTyping(reason: "send_timed_keys") }
+        setWindowTitle(baseTitle)
         timedGeneration += 1
         let gen = timedGeneration
         timedRunning = true
@@ -713,6 +714,7 @@ final class ShowController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if timedRunning {
             timedRunning = false
             timedGeneration += 1
+            setWindowTitle(baseTitle)
             event("timed_keys_cancelled", ["reason": reason, "sent": timedCount])
         }
     }
@@ -729,6 +731,7 @@ final class ShowController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         event("timed_key_sent", rec)
         guard let k = keyFor("x") else { return }
         let wn = view.window?.windowNumber ?? window.windowNumber
+        setWindowTitle("timed key \(n) sent")
         sendKeyEventFor(k, down: true, held: nil, to: view, windowNumber: wn)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.002) { [weak self] in
             guard let self else { return }
@@ -738,8 +741,13 @@ final class ShowController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if n >= 30 {
             timedRunning = false
             timedGeneration += 1
+            let restoreGen = timedGeneration
             event("timed_keys_finished", ["count": n,
                                            "duration_ms": showMs(showNowNs() - timedStartedNs)])
+            after(1.0) { [weak self] in
+                guard let self, self.timedGeneration == restoreGen, !self.typingActive else { return }
+                self.setWindowTitle(self.baseTitle)
+            }
         } else {
             after(1.0) { [weak self] in self?.sendTimedKey(index + 1, gen) }
         }
