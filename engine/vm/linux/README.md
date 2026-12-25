@@ -4,8 +4,8 @@
 KVM, without root. It keeps the contract of the macOS helper
 ([`engine/vm/macos/README.md`](../macos/README.md)): the same arguments, the
 same JSON lines, the same `state.json`, the same exit codes. The design is
-[0037](../../../docs/design/0037-linux-host.md). Nothing in the runtime uses it
-yet.
+[0037](../../../docs/design/0037-linux-host.md). The runtime starts it on a
+Linux host as it starts the other one on a Mac.
 
 ## Build and test
 
@@ -41,12 +41,17 @@ root never include it.
   loses releases when the guest does not take its events for a while. It has no
   window (`window` is refused), and its memory cannot be saved. `--sound` and
   `--restore` are refused with exit 3.
+- The disc of `--disc` is a CD-ROM drive on USB (`/dev/sr0` in a Linux guest),
+  not a disk: a disc that was not also made to be written to a stick starts from
+  nothing else. `--data-disk`, `--usb-disk` and `--usb-disk-ro` are as on a Mac.
 - `run`, `recognize`, and `--display` for a workspace are refused with exit 3.
 
 ## The programs it runs
 
 QEMU (`qemu-system-x86_64`), virtiofsd 1.13 or later, and passt for workspaces
-that may reach the network, and for targets that may. A target needs OVMF, found by the descriptions in
+and targets that may reach the network. An older virtiofsd cannot make the files
+of every user of the guest belong to one user of the host; `probe` says so, and
+so does `serve`. A target needs OVMF, found by the descriptions in
 `/usr/share/qemu/firmware`. Tests can replace each of them: `SYSEMBLE_VM_QEMU`,
 `SYSEMBLE_VM_VIRTIOFSD`, `SYSEMBLE_VM_PASST`. The macOS helper's
 `SYSEMBLE_VM_TEST_EXTRA_CMDLINE` and `SYSEMBLE_VM_TEST_SERIAL_INPUT` work here too.
