@@ -472,6 +472,7 @@ impl Bench {
                         target: None,
                         fault: None,
                         probe: None,
+                        sbom: None,
                     })
                     .collect(),
             })

@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use sysemble_api::{
-    About, ApiError, ErrorCode, InputSink, Outcome, TargetCopyResult, TargetExecResult,
+    About, ApiError, ErrorCode, InputSink, Outcome, SbomVia, TargetCopyResult, TargetExecResult,
     TargetStatusResult, TargetUiResult, TargetWaitResult, DEFAULT_TARGET_NAME,
 };
 
@@ -88,6 +88,14 @@ pub trait Bench {
     fn get(&self, from: &str, dst: &str, timeout: Duration) -> Result<TargetCopyResult, Refusal>;
     /// The SHA-256 of a file in the target, hex.
     fn sha256(&self, path: &str, timeout: Duration) -> Result<String, Refusal>;
+    /// Look at the target from the checker machine of a sealed verdict
+    /// (`assert: {probe: …}`, design 0035).
+    fn look_from_outside(
+        &self,
+        _question: crate::target::outside::Question,
+    ) -> Result<sysemble_api::OutsideProbeRecord, Refusal> {
+        Err(not_here("look at its target from outside").into())
+    }
     /// Where the serial log of this boot ends now, in bytes.
     fn serial_offset(&self) -> Option<u64>;
 
@@ -146,6 +154,40 @@ pub trait Bench {
     /// One execution of the definition is over; the next one, if any, will
     /// begin by removing the target.
     fn run_ended(&self, _run: u32) {}
+
+    // For the software inventory (design 0036).
+
+    /// Run one of the inventory's own queries: [`exec`](Bench::exec), but
+    /// not as the command of a step whose output the bench keeps.
+    fn ask(&self, command: &str, timeout: Duration) -> Result<Asked, Refusal> {
+        self.exec(command, timeout).map(|ran| Asked {
+            exit_code: ran.exit_code,
+            stdout: ran.stdout.into_bytes(),
+            stdout_dropped: ran.stdout_dropped_bytes,
+        })
+    }
+    /// Which way commands go into the target.
+    fn via(&self) -> SbomVia {
+        SbomVia::Guest
+    }
+    /// Keep the inventory of the step in progress, and the raw answers it
+    /// was made from by a file name each. Returns where the inventory is in
+    /// the evidence; `None` on a bench that keeps no evidence.
+    fn keep_inventory(
+        &self,
+        _document: &[u8],
+        _raw: &[(String, Vec<u8>)],
+    ) -> std::io::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+/// What one query of an inventory printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub exit_code: i32,
+    pub stdout: Vec<u8>,
+    pub stdout_dropped: u64,
 }
 
 pub use crate::target::change::{ClockChange, LinkChange, Probe, ProbeOutcome};

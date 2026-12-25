@@ -4,7 +4,7 @@
 
 **Your agent says it works. Sysemble verifies.**
 
-A Linux workbench for coding agents, on your Mac. Sandboxes give an agent a box to run code in; Sysemble gives it a bench: build a Linux system, boot it as separate machines, cut the power mid-write, pull the network cable, rewind in seconds — then get a verdict from a sealed machine the agent can't enter.
+A Linux workbench for coding agents, on your Mac. Sandboxes give an agent a box to run code in; Sysemble gives it a bench: build a Linux system, boot it as separate machines, cut the power mid-write, pull the network cable, rewind in seconds — then get a verdict from a sealed machine the agent can't enter, with proof that somebody else can check without installing it.
 
 For development, testing and verification that needs a whole machine — its own kernel, disks and network — not just a process. Linux guests only, Apple-silicon Macs only, for now.
 
@@ -25,6 +25,7 @@ A coding agent can write a Linux system, a service or a data migration on its ow
 | **Boot** | Boot the disk image it built — x86_64 or arm64 — follow its boot stages, read its serial console and screen, type into it, run commands in it, copy files in and out | `target up`, `target wait`, `target ui`, `target exec` |
 | **Break** | Put up to 8 targets on networks with no route out; cut a target's power, pull its cable, add delay and loss, make its disk fail writes, squeeze its memory, set its clock | `net create`, `target link`, `target fault`, checks |
 | **Prove** | Write a check, run it as a self-test, then have it judged in a sealed machine that leaves tamper-evident evidence; run it over a matrix of settings, or bisect commits with it | `check run`, `verify`, `evidence verify`, `bisect` |
+| **Back it up** | Show that the work made the difference and that the check could have failed; state what it claims to have done; export a report that others can verify | `verify compare`, `verify probe`, `claim add`, `evidence export` |
 | **Hand over** | Wait for your approval where you asked for one, ask you to review a checkpoint, stop when you take over | `job wait`, `review request` |
 
 ## What it is for
@@ -44,6 +45,9 @@ Each use says whether it has been accepted as a scenario on a real machine in th
 | Try a risky change and roll the whole machine back in seconds | Accepted ([M1](docs/acceptance/M1.md)) |
 | Ask a person to review a checkpoint, with both verdicts and the last screens side by side | Accepted ([M4a](docs/acceptance/A-m4a-milestone.md), items 6–7) |
 | Boot an arm64 cloud image as a virtual machine beside the workspace and work in it over SSH | Accepted on one Mac with one Debian image ([MP](docs/plan/MP-contract.md)) |
+| Tell whether an agent's change made a machine meet a requirement, or whether it met it all along | Accepted on one Mac ([record](docs/acceptance/MC-real-machine.md), R760–R771) |
+| Check a hardened server against six security requirements, each check shown to notice its own planted defect | Accepted on one Mac with one Debian image ([record](docs/acceptance/MC-real-machine.md), R790–R799 and R840–R846) |
+| Work without a network, and run a verdict again from its exported evidence | Accepted on one Mac, in a second home directory rather than on a second computer ([record](docs/acceptance/MC-real-machine.md), R800–R809) |
 | Run a project's build and tests in a clean Linux machine that can be thrown away | Possible, not accepted as a scenario |
 | Boot and debug kernels, init systems, bootloaders or installers the agent built | Possible, not accepted as a scenario |
 | Reproduce a bug report on a fresh machine and hand over evidence of what happened | Possible, not accepted as a scenario |
@@ -131,7 +135,7 @@ Inside its workspace the agent boots the disk image it built as a **target**: an
 
 Reading the screen as text took a median of 96 ms in text mode and 280 ms in graphical mode ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
 
-**Peer targets.** A target defined with `backend: peer` is not emulated: the helper runs it as an arm64 virtual machine beside the workspace, booting a raw disk image through EFI (a distribution's arm64 cloud image, for example). Starting and stopping it, following its boot, its screen and serial console, typing and pointing all work with the same commands. With `network: ssh`, the default, it gets one network card on which only SSH from the runtime comes in: `target exec` and `target copy` work with a key or a password, and nothing the target sends out gets anywhere; with `network: none` it has no card. On one Mac a Debian 13 cloud image showed its login prompt about 6 s after `target up`, and 32 MiB went in and out in 0.4 s each way ([contract and implementation notes](docs/plan/MP-contract.md)). A `check/v1` check can now be self-tested and given a sealed verdict on it ([second package contract](docs/plan/MP2-contract.md)); the verdict's peer machine has no network card.
+**Peer targets.** A target defined with `backend: peer` is not emulated: the helper runs it as an arm64 virtual machine beside the workspace, booting a raw disk image through EFI (a distribution's arm64 cloud image, for example). Starting and stopping it, following its boot, its screen and serial console, typing and pointing all work with the same commands. With `network: ssh`, the default, it gets one network card on which only SSH from the runtime comes in: `target exec` and `target copy` work with a key or a password, and nothing the target sends out gets anywhere; with `network: none` it has no card. On one Mac a Debian 13 cloud image showed its login prompt about 6 s after `target up`, and 32 MiB went in and out in 0.4 s each way ([contract and implementation notes](docs/plan/MP-contract.md)). A `check/v1` check can now be self-tested and given a sealed verdict on it ([second package contract](docs/plan/MP2-contract.md)); the verdict's peer machine has no network card, or, when the check goes into it (`copy`, `assert exec`, `assert file_sha256`), one that leads only to a second sealed machine holding the SSH client ([contract](docs/plan/MP2b-contract.md)).
 
 ### Checks, verdicts and evidence
 
@@ -145,6 +149,26 @@ A **check** is a short YAML file of steps: boot, wait for a stage or a line of t
 A verdict is only as strong as its check. Two things keep a weakened check from passing unnoticed: `--baseline minimal` adds checks the agent did not write (see below), and when the agent asks you to review a checkpoint, the comparison flags a check that changed or has fewer assertions than before.
 
 Cutting the power of a target while it was writing and booting it again kept every write it had flushed to disk, 20 times out of 20; the fixed cost of a verdict, on top of the check itself, is about 23 s ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
+
+### Verdicts with a control
+
+A check that passes proves little if it would have passed anyway. These four answer what a pass alone leaves open.
+
+- **Did the work make the difference?** `sysemble verify compare` judges the same check on the state before the work and on the state after it: `caused`, `already_true`, `regressed` or `refuted`. It works for checks that judge the workspace's own state (`backend: workspace`): a copy of the checkpoint's disk is started in a sealed machine that only the runtime can reach.
+- **Could the check have failed?** `sysemble verify probe` makes a known defect in a sealed copy and runs the check again. A check that still passes does not notice that defect, and is reported as such. Your workspace is not touched.
+- **What does the agent say it did?** `sysemble claim add` records a claim and names the check that can prove it; `claim list` shows what the evidence says about each one now.
+- **Has a person read the check?** You confirm a check's exact text in the app. Until then a claim that it supports is listed as `unconfirmed_check`, and any edit ends the confirmation.
+
+The repository has six **security checks** to start from ([checks/baseline](checks/baseline/README.md)): packet filter after a power cut, declared TCP ports, SSH by key only, privileged programs, failed services after a reboot, and the audit log when the disk is full. Each comes with the defect that it has to notice. `assert probe` adds a look from outside, from the machine that does the checking, and `sbom` records what is installed in the judged machine.
+
+### Evidence that travels
+
+- `sysemble evidence export` writes a report that opens in any browser (English, Spanish or Chinese), the original records, the piece of history that covers the verdict and a list of digests; JUnit and SARIF on request. `sysemble evidence sign` signs it with your own SSH key once you approve it in the app.
+- The reader does not need Sysemble. `shasum` and `ssh-keygen` can check the bundle, and `sysemble-verify`, a separate small program built from this repository, checks all of it and says what does not match.
+- `sysemble verify replay` runs an exported verdict again on another installation, from an exported checkpoint or image, and compares the results.
+- With `sysemble config set offline true` a workspace that asks for a network is refused, and images come in as files (`sysemble image import`). In the real-machine run the whole runtime was kept in a macOS sandbox that denies outbound connections; it started a workspace, gave a verdict, exported it and ran it again.
+
+Evidence: [docs/acceptance/MC-real-machine.md](docs/acceptance/MC-real-machine.md) (what ran on a real machine, what failed first, what has not been tried), [docs/plan/MC-contract.md](docs/plan/MC-contract.md), designs [0032](docs/design/0032-evidence-out.md)–[0036](docs/design/0036-software-inventory.md).
 
 ### Scale and faults
 
@@ -166,14 +190,15 @@ Evidence: [docs/plan/M3-contract.md](docs/plan/M3-contract.md) (§N14, the accep
 
 A desktop app hosts the runtime and shows what needs you.
 
-- **Pending** comes first: requests waiting for your approval, checkpoints the agent asked you to look at, then a failed job, a workspace with a problem, a workspace you are holding.
-- **Approval points.** Removing a workspace, starting one with network access, and attaching a credential can each be made to wait for you (attaching a credential waits by default). The request waits as a job until you approve or deny it in the app, with a note if you like, or until it expires after a time you set. The rules change only in the app; if their file is changed outside it, every gate that can be switched off is on again and Pending says so.
+- **To do** comes first: requests waiting for your approval, checkpoints the agent asked you to look at, then a failed job, a workspace with a problem, a workspace you are holding.
+- **Approval points.** Removing a workspace, starting one with network access, and attaching a credential can each be made to wait for you (attaching a credential waits by default). The request waits as a job until you approve or deny it in the app, with a note if you like, or until it expires after a time you set. The rules change only in the app; if their file is changed outside it, every gate that can be switched off is on again and To do says so.
 - **Review.** The agent can ask you to look at a checkpoint. The comparison puts it next to the last one you confirmed: what was done in between, both verdicts, the last screen of each, and which of eight rules hit (for example fewer assertions than before, or a changed check). You confirm or reject it; the decision shows in `sysemble env tree` and in the summary.
 - **Credentials.** You register an access token or an SSH key in the app; the value is kept in the macOS keychain. Attached to a workspace, a key is offered through an SSH agent and a token through a git credential helper, and neither is written to the workspace disk. A credential never passes through the agent's requests and answers or into any record the tool writes, and wherever a token's value would appear in what the tool hands out (an answer, an event, a job log, the record, evidence) it is replaced by `[credential:<name>]`. This is not the same as the agent being unable to get it: the agent is root in its workspace, so while a credential is attached it can use the key to sign anything and can read a token at the moment it is used. That is why attaching one waits for you by default.
 - **Baselines.** `sysemble verify --baseline minimal` runs the checks the app ships next to the agent's own: the login prompt within 300 s, nothing listening outside the loopback address except SSH, no world-writable directory without the sticky bit. Every deviation is listed, and only you can waive one, for that verdict only.
 - **Take over** a workspace and the agent's new changes are refused until you **hand back**; commands already running finish.
-- **Evidence** can be browsed and filtered; a verdict opens on its steps, screen frames and serial log.
-- **History** lists what the agent and you did, one sentence per recorded request.
+- **Use the machine yourself.** After taking over, open the workspace or a peer target in a native window: keyboard and mouse go into it, it scales and goes full screen, and one menu item types the text of your clipboard into it (up to 600 characters of a US keyboard; text with line breaks asks first). The window closes when you hand back ([acceptance record](docs/acceptance/MV-on-screen.md)).
+- **Machines** shows one page for each machine: its picture, who is in control, and its own timeline. What the agent says and what a sealed verdict shows are marked differently everywhere.
+- **Records** puts verdicts and recorded requests of all machines in one list that can be filtered; a verdict opens on its steps, screen frames and serial log.
 - Approving a waiver, registering a credential and loosening the rules first ask macOS to verify the owner of the Mac (Touch ID or the login password).
 - Notifications for new requests and failed jobs; the menu bar shows how many things wait for you and offers take over and hand back without opening the window.
 - Chinese and English, light and dark, following the system.
@@ -213,7 +238,11 @@ Sysemble is for the work in between: what the agent makes is a system, or runs o
 - **Evidence shows changes; it does not prevent them.** Evidence and the record are chained by digest, so a change is detected, but someone with access to your user account can still delete or rewrite them. Stronger protection is planned.
 - **A checkpoint covers the workspace disk, not the mounted repository.**
 - **Targets are emulated, except peer targets.** A target is an x86_64 or arm64 machine emulated in software inside the workspace (or the sealed machine), so it is much slower than the host: the test cloud image took about 30 s to reach its login prompt ([M2 acceptance](docs/acceptance/M2-9-acceptance.md)).
-- **Peer target verdicts.** arm64 only, booted from a raw disk image with an EFI partition; at most two per workspace, inside the same memory budget. A `check/v1` check can be self-tested (`check run`) and given a sealed verdict (`verify`, without `baseline`). Not yet: `check/v2`, matrices, bisection, baselines, `assert text`, and the sealed verdict's `copy`, `assert exec` and `assert file_sha256` (P2b). Known limits: a verdict has no network card; evidence with `environment: virtualized` reproduces only on a peer virtual machine, and recognition can differ across host system versions. No checkpoints; no fault injection other than `check/v1`'s `power_cut`, and no text buffer: the screen is read by recognition. SSH into one needs the image to take its address by DHCP and the workspace to be running, and its host key is not checked (as for emulated targets). Verified on one Mac with one Debian cloud image. On the real machine, a sealed verdict's fixed overhead, apart from the target's own boot and the check's steps, is about 0.2–0.5 s; taking the 3 GiB verdict image into the artifact store took about 6.0 s and scales with the image size ([MP2 contract, §4](docs/plan/MP2-contract.md#4-先验证的事s35在这台-mac-上做第一包的真机套件就在这里跑过)).
+- **Peer target verdicts.** arm64 only, booted from a raw disk image with an EFI partition; at most two per workspace, inside the same memory budget. A `check/v1` check can be self-tested (`check run`) and given a sealed verdict (`verify`, without `baseline`). Not yet: `check/v2`, matrices, bisection, baselines, `assert text`. A sealed verdict's `copy`, `assert exec`, `assert file_sha256` and `assert probe` (the checker machine's look from outside at a named TCP port, or at whether SSH takes passwords; not in a self-test) need the image of the checker machine (built by `engine/vm/checker/build-checker.sh`) and 512 MiB more ([real-machine record](docs/acceptance/MC-real-machine.md)). Known limits: a verdict has no way out to a network; evidence with `environment: virtualized` reproduces only on a peer virtual machine, and recognition can differ across host system versions. No checkpoints; no fault injection other than `check/v1`'s `power_cut`, and no text buffer: the screen is read by recognition. SSH into one needs the image to take its address by DHCP and the workspace to be running, and its host key is not checked (as for emulated targets). Verified on one Mac with one Debian cloud image. On the real machine, a sealed verdict's fixed overhead, apart from the target's own boot and the check's steps, is about 0.2–0.5 s; taking the 3 GiB verdict image into the artifact store took about 6.0 s and scales with the image size ([MP2 contract, §4](docs/plan/MP2-contract.md#4-先验证的事s35在这台-mac-上做第一包的真机套件就在这里跑过)).
+- **A comparison covers the workspace only.** The disks of targets are not in the workspace's checkpoints, so checks that judge a target have no before and after. `caused` means that this check went from failing to passing between the two states; it does not say who or what did it.
+- **The judged machine answers with its own programs.** The seal keeps the agent out while a verdict runs. It cannot tell whether a disk the agent prepared holds programs that lie.
+- **Tried on little so far.** The checks above ran on one Mac, with one Debian image; inventories have been taken only from Debian, and no bundle has been replayed on a second computer.
+- **The window does not change the guest's resolution.** The picture is scaled. It shows at most about 29 pictures a second.
 - **Stopping a workspace cuts the power of its targets.** They and their networks stay registered and start again with `sysemble target up`, but what they had not written to disk is lost.
 - **The tool does not configure targets.** Named networks have no DHCP and no route out; the system under test sets its own addresses.
 - **Bisection follows the first parent only**, at most 64 verdicts and 10 000 candidates; the cells of a matrix run one after another.
@@ -234,9 +263,9 @@ Sysemble is for the work in between: what the agent makes is a system, or runs o
 
 Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/M-task-plan.md); the architectural choices are in [docs/design/0004-architecture-baseline.md](docs/design/0004-architecture-baseline.md).
 
-- **Trust.** Formal signing and notarization; a release gate that signs a declaration for an artifact once its checks and `minimal` pass and you approve; signatures over the record and the evidence; baselines protected by the same signature.
-- **More targets.** The reference build moved into the workspace, P2b and verdicts on multiple targets, checkpoints and faults, Android, virtual hardware profiles, and a Linux host.
-- **A usable virtual machine.** After you take over: a native window with full screen, a resolution that follows the window, and typing text in from the host's clipboard; later, suspend and resume, a machine created from an install disc, port forwarding. The order of work is in [docs/plan/M-task-plan-v3.md](docs/plan/M-task-plan-v3.md); the first design is [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md).
+- **Trust.** Formal signing and notarization; a release gate that signs a declaration for an artifact once its checks and `minimal` pass and you approve; signatures over the record; baselines protected by the same signature.
+- **More targets.** The reference build moved into the workspace, verdicts on multiple peer targets, checkpoints and faults, Android, virtual hardware profiles, and a Linux host.
+- **A usable virtual machine.** Suspend and resume, a machine created from an install disc, port forwarding. The order of work is in [docs/plan/M-task-plan-v4.md](docs/plan/M-task-plan-v4.md); the first design is [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md).
 - **Evaluation** on complex scenarios.
 
 ## Repository layout
@@ -246,7 +275,8 @@ Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/
 | `docs/` | Design decisions, plans, acceptance records (written in Chinese) |
 | `spec/` | JSON Schemas for build specs, workspace files and the API |
 | `examples/` | Runnable examples |
-| `crates/` | Rust workspace: command-line tool, core model, runtime, guest tool |
+| `checks/` | Security checks with their planted defects, and example checks |
+| `crates/` | Rust workspace: command-line tool, core model, runtime, guest tool, standalone evidence verifier |
 | `builders/` | Debian builder and installer assets |
 | `engine/` | Engine image, workspace image, guest scripts, macOS helper |
 | `apps/desktop/` | Desktop app |

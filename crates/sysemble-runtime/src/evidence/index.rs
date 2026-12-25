@@ -370,6 +370,7 @@ impl IndexEntry {
             job: self.job.clone(),
             check_file: self.check_file.clone(),
             problem: self.problem.clone(),
+            pair: None,
         }
     }
 }

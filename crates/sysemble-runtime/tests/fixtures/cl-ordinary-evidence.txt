@@ -1,0 +1,95 @@
+check.yaml
+manifest.json
+steps/2/stderr
+steps/2/stdout
+target.yaml
+
+{
+  "id": "e1",
+created_at
+job
+  "workspace": "dev",
+  "inputs": {
+    "files": [
+      {
+        "role": "image",
+        "path": "out/disk.img",
+        "sha256": "1fa553188056d54b221eeddbddd7aa7fcd53b44fa8b8e419e452ebf3b4ef35d8",
+        "size": 9
+      }
+    ],
+    "check_sha256": "72a7a34bca405945e5e61c3ddd5f4fe1a3ded67b083f7d2e8dd2d28bf4ea0831",
+    "check_file": "check.yaml",
+    "target_sha256": "a89077fc0536c2617c69b810dc34726f77b97a1fe0b8c60a87394ac1f61cf46a",
+base_image
+base_image_sha256
+runtime_version
+    "emulator": {
+      "version": "0.0.0-fake",
+      "machine": "fake",
+      "accel": "tcg",
+      "arch": "x86_64"
+    }
+  },
+  "environment": "simulated",
+  "protection": "sealed",
+  "origin": {
+    "workspace": "dev",
+    "checkpoint": "c1",
+    "stage": null
+  },
+  "verdict": "pass",
+  "reason": null,
+  "tally": {
+    "pass": 1,
+    "fail": 0,
+    "inconclusive": 0
+  },
+  "runs": [
+    {
+      "run": 1,
+      "verdict": "pass",
+      "reason": null,
+      "steps": [
+        {
+          "index": 1,
+          "kind": "boot",
+          "params": {},
+          "verdict": "pass",
+          "reason": null,
+          "detail": "created from the definition and started",
+started_at
+finished_at
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 2,
+          "kind": "assert",
+          "params": {
+            "exec": "cat /etc/version",
+            "expect_stdout": "1.0"
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "exit 0; every expectation holds",
+started_at
+finished_at
+          "source": null,
+          "frames": [],
+          "serial_range": {
+            "start": 0,
+            "end": 0
+          },
+          "exit_code": 0
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "run 1, at its end: the screen could not be looked at once more: the emulator did not give a picture of the screen: nothing has been drawn yet"
+  ],
+  "previous": null
+}

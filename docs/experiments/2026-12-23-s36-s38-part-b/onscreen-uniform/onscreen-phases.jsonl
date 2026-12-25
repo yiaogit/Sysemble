@@ -1,0 +1,8 @@
+{"phase":"idle","edge":"start","unix_ms":1798062238924}
+{"phase":"idle","edge":"end","unix_ms":1798062246976}
+{"phase":"small","edge":"start","unix_ms":1798062250285}
+{"phase":"small","edge":"end","unix_ms":1798062270341}
+{"phase":"xlib","edge":"start","unix_ms":1798062275888}
+{"phase":"xlib","edge":"end","unix_ms":1798062295941}
+{"phase":"xlib-free","edge":"start","unix_ms":1798062296135}
+{"phase":"xlib-free","edge":"end","unix_ms":1798062396190}

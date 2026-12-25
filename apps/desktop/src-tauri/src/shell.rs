@@ -83,6 +83,14 @@ impl Language {
         }
     }
 
+    /// The same language as the runtime's requests name it.
+    fn api(self) -> sysemble_api::Lang {
+        match self {
+            Self::Zh => sysemble_api::Lang::Zh,
+            Self::En => sysemble_api::Lang::En,
+        }
+    }
+
     fn open_label(self) -> &'static str {
         match self {
             Self::Zh => "打开 Sysemble",
@@ -100,12 +108,14 @@ impl Language {
 
 impl ShellState {
     fn new(host: Arc<DesktopApp>) -> Self {
+        let language = Language::from_environment();
+        host.set_lang(language.api());
         Self {
             host,
             stop: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
             page_polled: AtomicBool::new(false),
-            language: Mutex::new(Language::from_environment()),
+            language: Mutex::new(language),
             #[cfg(target_os = "macos")]
             tray: Mutex::new(None),
             #[cfg(target_os = "macos")]
@@ -125,6 +135,7 @@ impl ShellState {
             .language
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = language;
+        self.host.set_lang(language.api());
     }
 }
 
@@ -167,6 +178,8 @@ pub fn run(host: DesktopApp) {
             target_frame,
             env_frame,
             target_input,
+            env_window,
+            target_window,
             display_open,
             display_poll,
             display_touch,
@@ -187,7 +200,27 @@ pub fn run(host: DesktopApp) {
             request_quit,
             cancel_quit,
             confirm_quit,
-            quit_status
+            quit_status,
+            offline_get,
+            offline_save,
+            env_restore,
+            review_changes,
+            credential_attach,
+            evidence_export,
+            evidence_sign,
+            evidence_sbom_diff,
+            image_export,
+            image_import,
+            checkpoint_export,
+            replay_state_import,
+            verify_replay,
+            claim_list,
+            check_status,
+            check_show,
+            check_confirm,
+            verify_compare,
+            state_list,
+            state_rm
         ])
         .build(tauri::generate_context!());
 
@@ -1026,6 +1059,189 @@ async fn target_input(
 }
 
 #[tauri::command]
+async fn env_window(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    action: String,
+    fullscreen: Option<bool>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.env_window(&env, &action, fullscreen))
+        .await
+        .map_err(|error| format!("workspace window task failed: {error}"))
+}
+
+#[tauri::command]
+async fn target_window(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    name: Option<String>,
+    action: String,
+    fullscreen: Option<bool>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .host
+            .target_window(&env, name.as_deref(), &action, fullscreen)
+    })
+    .await
+    .map_err(|error| format!("target window task failed: {error}"))
+}
+
+#[tauri::command]
+async fn image_export(
+    state: tauri::State<'_, Arc<ShellState>>,
+    image: String,
+    out: String,
+    name: Option<String>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.host.image_export(&image, &out, name.as_deref())
+    })
+    .await
+    .map_err(|error| format!("image export task failed: {error}"))
+}
+
+#[tauri::command]
+async fn image_import(
+    state: tauri::State<'_, Arc<ShellState>>,
+    file: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.image_import(&file))
+        .await
+        .map_err(|error| format!("image import task failed: {error}"))
+}
+
+#[tauri::command]
+async fn checkpoint_export(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    checkpoint: String,
+    out: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.host.checkpoint_export(&env, &checkpoint, &out)
+    })
+    .await
+    .map_err(|error| format!("checkpoint export task failed: {error}"))
+}
+
+#[tauri::command]
+async fn replay_state_import(
+    state: tauri::State<'_, Arc<ShellState>>,
+    file: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.replay_state_import(&file))
+        .await
+        .map_err(|error| format!("replay state import task failed: {error}"))
+}
+
+#[tauri::command]
+async fn state_list(state: tauri::State<'_, Arc<ShellState>>) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.state_list())
+        .await
+        .map_err(|error| format!("state list task failed: {error}"))
+}
+
+#[tauri::command]
+async fn state_rm(
+    state: tauri::State<'_, Arc<ShellState>>,
+    state_id: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.state_rm(&state_id))
+        .await
+        .map_err(|error| format!("state removal task failed: {error}"))
+}
+
+#[tauri::command]
+async fn verify_replay(
+    state: tauri::State<'_, Arc<ShellState>>,
+    bundle: String,
+    state_id: String,
+    signers: Option<String>,
+    withheld: Option<String>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .host
+            .verify_replay(&bundle, &state_id, signers.as_deref(), withheld.as_deref())
+    })
+    .await
+    .map_err(|error| format!("verify replay task failed: {error}"))
+}
+
+#[tauri::command]
+async fn claim_list(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.claim_list(&env))
+        .await
+        .map_err(|error| format!("claim list task failed: {error}"))
+}
+
+#[tauri::command]
+async fn check_status(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    path: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.check_status(&env, &path))
+        .await
+        .map_err(|error| format!("check status task failed: {error}"))
+}
+
+#[tauri::command]
+async fn check_show(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    path: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.check_show(&env, &path))
+        .await
+        .map_err(|error| format!("check show task failed: {error}"))
+}
+
+#[tauri::command]
+async fn check_confirm(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    path: String,
+    sha256: Option<String>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.host.check_confirm(&env, &path, sha256.as_deref())
+    })
+    .await
+    .map_err(|error| format!("check confirm task failed: {error}"))
+}
+
+#[tauri::command]
+async fn verify_compare(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    check: String,
+    base: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.verify_compare(&env, &check, &base))
+        .await
+        .map_err(|error| format!("verify compare task failed: {error}"))
+}
+
+#[tauri::command]
 async fn pending_snapshot(
     state: tauri::State<'_, Arc<ShellState>>,
 ) -> Result<crate::host::decisions::PendingView, String> {
@@ -1109,6 +1325,42 @@ async fn credential_detach(
         .map_err(|error| format!("credential task failed: {error}"))
 }
 
+#[tauri::command]
+async fn credential_attach(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    name: String,
+) -> Result<crate::host::ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.attach_credential(&env, &name))
+        .await
+        .map_err(|error| format!("credential task failed: {error}"))
+}
+
+#[tauri::command]
+async fn env_restore(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    checkpoint: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.env_restore(&env, &checkpoint))
+        .await
+        .map_err(|error| format!("restore task failed: {error}"))
+}
+
+#[tauri::command]
+async fn review_changes(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    node: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.review_changes(&env, &node))
+        .await
+        .map_err(|error| format!("disk comparison task failed: {error}"))
+}
+
 /// The notification switches, for Settings.
 #[tauri::command]
 fn notices_get(state: tauri::State<'_, Arc<ShellState>>) -> crate::host::notices::NoticeSettings {
@@ -1131,6 +1383,23 @@ async fn notices_save(
         .map_err(|error| format!("notices task failed: {error}"))
 }
 
+/// The switch for working without a network, for Settings.
+#[tauri::command]
+fn offline_get(state: tauri::State<'_, Arc<ShellState>>) -> crate::host::offline::OfflineView {
+    state.host.offline()
+}
+
+#[tauri::command]
+async fn offline_save(
+    state: tauri::State<'_, Arc<ShellState>>,
+    offline: bool,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.save_offline(offline))
+        .await
+        .map_err(|error| format!("offline task failed: {error}"))
+}
+
 /// One file of a piece of evidence (a frame, a serial log), for the page.
 #[tauri::command]
 async fn evidence_file(
@@ -1142,6 +1411,60 @@ async fn evidence_file(
     tauri::async_runtime::spawn_blocking(move || state.host.evidence_file(&id, &path))
         .await
         .map_err(|error| format!("evidence task failed: {error}"))
+}
+
+/// Export one piece of evidence into a folder the user chose (design 0032).
+#[tauri::command]
+async fn evidence_export(
+    state: tauri::State<'_, Arc<ShellState>>,
+    id: String,
+    out: String,
+    format: Option<String>,
+    lang: Option<String>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .host
+            .evidence_export(&id, &out, format.as_deref(), lang.as_deref())
+    })
+    .await
+    .map_err(|error| format!("evidence export task failed: {error}"))
+}
+
+/// Compare the software inventories of two pieces of evidence (design 0036).
+#[tauri::command]
+async fn evidence_sbom_diff(
+    state: tauri::State<'_, Arc<ShellState>>,
+    base: String,
+    head: String,
+    target: Option<String>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .host
+            .evidence_sbom_diff(&base, &head, target.as_deref())
+    })
+    .await
+    .map_err(|error| format!("inventory comparison task failed: {error}"))
+}
+
+/// Sign an exported bundle with the user's own key; the device owner is
+/// asked first.
+#[tauri::command]
+async fn evidence_sign(
+    state: tauri::State<'_, Arc<ShellState>>,
+    dir: String,
+    key: String,
+    identity: Option<String>,
+) -> Result<crate::host::decisions::Decided, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.host.evidence_sign(&dir, &key, identity.as_deref())
+    })
+    .await
+    .map_err(|error| format!("evidence signing task failed: {error}"))
 }
 
 /// A read-only method for a page; anything else is refused by the host.
@@ -1516,6 +1839,12 @@ mod tests {
             current = before;
             assert_eq!(current, Language::En);
         }
+    }
+
+    #[test]
+    fn both_languages_have_their_name_for_the_runtime() {
+        assert_eq!(Language::Zh.api(), sysemble_api::Lang::Zh);
+        assert_eq!(Language::En.api(), sysemble_api::Lang::En);
     }
 
     #[test]

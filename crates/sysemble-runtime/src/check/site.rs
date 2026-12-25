@@ -12,15 +12,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sysemble_api::{
-    About, ApiError, ErrorCode, InputSink, Outcome, TargetCopyResult, TargetExecResult,
-    TargetStatusResult, TargetUiResult, TargetWaitResult,
+    About, ApiError, ErrorCode, InputSink, Outcome, OutsideProbeRecord, SbomVia, TargetCopyResult,
+    TargetExecResult, TargetStatusResult, TargetUiResult, TargetWaitResult,
 };
 
-use super::bench::{Bench, Refusal, Stopped};
+use super::bench::{Asked, Bench, Refusal, Stopped};
 use crate::target::change::{ClockChange, LinkChange};
 use crate::target::driver::{ExecReport, Moved};
 use crate::target::launch::in_workspace;
 use crate::target::launch::{clock_offset_ms, now_ms};
+use crate::target::outside::Question;
 use crate::target::reach::{self, Reach, Reaching};
 use crate::target::recognize::Recognizer;
 use crate::target::screen::LastReading;
@@ -103,6 +104,18 @@ pub trait Site {
     }
     /// See [`Bench::run_ended`].
     fn run_ended(&self, _run: u32) {}
+    /// See [`Bench::via`].
+    fn via(&self) -> SbomVia {
+        SbomVia::Guest
+    }
+    /// See [`Bench::keep_inventory`].
+    fn keep_inventory(
+        &self,
+        _document: &[u8],
+        _raw: &[(String, Vec<u8>)],
+    ) -> std::io::Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 /// The target at a [`Site`], as a bench. Every method is the function behind
@@ -331,6 +344,15 @@ impl<S: Site> Bench for SiteBench<'_, S> {
         Ok(moved.sha256)
     }
 
+    fn look_from_outside(&self, question: Question) -> Result<OutsideProbeRecord, Refusal> {
+        let timeout = question.limit();
+        self.site
+            .reach(Reaching::Outside { timeout }, |target, reach| {
+                target.reach_look(reach, question)
+            })
+            .or_else(told)
+    }
+
     fn memory_mb(&self) -> u64 {
         parse_definition(self.target_text).map_or(0, |definition| definition.memory_mb())
     }
@@ -412,5 +434,32 @@ impl<S: Site> Bench for SiteBench<'_, S> {
 
     fn run_ended(&self, run: u32) {
         self.site.run_ended(run);
+    }
+
+    fn ask(&self, command: &str, timeout: Duration) -> Result<Asked, Refusal> {
+        let command = reach::command_line(&[command.to_string()]).map_err(invalid)?;
+        let report = self
+            .site
+            .reach(Reaching::Exec { timeout }, |target, reach| {
+                target.reach_exec(reach, &command, timeout)
+            })
+            .or_else(told)?;
+        Ok(Asked {
+            exit_code: report.exit_code,
+            stdout: report.stdout,
+            stdout_dropped: report.stdout_dropped,
+        })
+    }
+
+    fn via(&self) -> SbomVia {
+        self.site.via()
+    }
+
+    fn keep_inventory(
+        &self,
+        document: &[u8],
+        raw: &[(String, Vec<u8>)],
+    ) -> std::io::Result<Option<String>> {
+        self.site.keep_inventory(document, raw)
     }
 }

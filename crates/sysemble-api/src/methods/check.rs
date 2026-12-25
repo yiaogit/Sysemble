@@ -358,7 +358,7 @@ pub struct FileDigest {
     pub sha256: String,
 }
 
-/// `assert`: exactly one of the five kinds. The `expect_*` fields and
+/// `assert`: exactly one of the kinds. The `expect_*` fields and
 /// `timeout` belong to `exec` only.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -390,6 +390,9 @@ pub struct AssertStep {
     /// 单位秒，默认 60。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
+    /// `check/v1`，只在平级被测机的封闭判定里：由检验机从外面看。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<super::OutsideProbe>,
 }
 
 /// The kind of an assertion, once it is known to be exactly one.
@@ -402,6 +405,7 @@ pub enum AssertKind {
     Exec,
     FileSha256,
     Port,
+    Probe,
 }
 
 impl AssertStep {
@@ -414,6 +418,7 @@ impl AssertStep {
             (self.exec.is_some(), AssertKind::Exec),
             (self.file_sha256.is_some(), AssertKind::FileSha256),
             (self.port.is_some(), AssertKind::Port),
+            (self.probe.is_some(), AssertKind::Probe),
         ];
         let mut present = kinds.iter().filter(|(given, _)| *given);
         match (present.next(), present.next()) {
@@ -447,9 +452,11 @@ pub enum CheckStep {
     Copy(CopyStep),
     Fault(FaultStep),
     Assert(AssertStep),
+    /// Design 0036.
+    Sbom(super::SbomStep),
 }
 
-/// The six kinds of step.
+/// The kinds of step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StepKind {
@@ -459,6 +466,7 @@ pub enum StepKind {
     Copy,
     Fault,
     Assert,
+    Sbom,
 }
 
 impl CheckStep {
@@ -470,6 +478,7 @@ impl CheckStep {
             CheckStep::Copy(_) => StepKind::Copy,
             CheckStep::Fault(_) => StepKind::Fault,
             CheckStep::Assert(_) => StepKind::Assert,
+            CheckStep::Sbom(_) => StepKind::Sbom,
         }
     }
 }
@@ -486,6 +495,7 @@ impl CheckStep {
             CheckStep::Copy(step) => step.target.as_deref(),
             CheckStep::Fault(step) => step.target(),
             CheckStep::Assert(step) => step.target.as_deref(),
+            CheckStep::Sbom(step) => step.target.as_deref(),
         }
     }
 
@@ -662,6 +672,9 @@ pub struct CheckDefinition {
     /// `check/v2`：矩阵，键是 `<被测机名>.<字段>`（只有一台时可以只写字段），值是取值的列表。
     #[serde(default, skip_serializing_if = "MatrixAxes::is_empty")]
     pub matrix: MatrixAxes,
+    /// 这份检验是一条安全基线要求。执行时不看它；导出成 SARIF 时用。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_baseline: Option<super::SecurityBaseline>,
 }
 
 fn timeout_problem(field: &str, timeout: Option<u64>) -> Option<String> {
@@ -716,9 +729,11 @@ impl CheckDefinition {
     /// Whether the definition asserts anything at all. One that does not can
     /// never be a pass (L9).
     pub fn has_assert(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|step| matches!(step, CheckStep::Assert(_)))
+        self.steps.iter().any(|step| match step {
+            CheckStep::Assert(_) => true,
+            CheckStep::Sbom(sbom) => sbom.asserts(),
+            _ => false,
+        })
     }
 
     /// Files under `/work` the steps refer to: the `src` of every copy into
@@ -1103,7 +1118,7 @@ impl CheckDefinition {
                     let field = format!("{field}.assert");
                     let Some(kind) = assert.kind() else {
                         problems.push(format!(
-                            "{field}: write exactly one of `serial`, `text`, `stage`, `exec`, `file_sha256` and `port`"
+                            "{field}: write exactly one of `serial`, `text`, `stage`, `exec`, `file_sha256`, `port` and `probe`"
                         ));
                         continue;
                     };
@@ -1182,8 +1197,16 @@ impl CheckDefinition {
                             }
                             problems.extend(timeout_problem(&field, port.timeout));
                         }
+                        AssertKind::Probe => {
+                            let probe = assert.probe.as_ref().expect("kind says so");
+                            problems.extend(probe.problems(&format!("{field}.probe"), v2));
+                        }
                         _ => {}
                     }
+                }
+                CheckStep::Sbom(sbom) => {
+                    problems.extend(sbom.problems(&field));
+                    problems.extend(super::inventory::repeated_step(self, index, sbom));
                 }
             }
         }
@@ -1488,6 +1511,10 @@ pub enum Reason {
     /// A baseline check names a target the agent's check has none of (M4
     /// contract Q8 item 2).
     BaselineTargetMissing,
+    /// No inventory of the installed software could be taken: no package
+    /// manager that is known, or one that did not answer whole (design
+    /// 0036). Only on an `sbom` step. Not a reason that stops the run.
+    NoInventory,
 }
 
 impl Reason {
@@ -1561,6 +1588,8 @@ pub enum StepAction {
     FaultMemory,
     FaultClock,
     AssertPort,
+    /// `check/v1` on a peer target: the checker's look from outside.
+    AssertProbe,
 }
 
 /// What an error from the method underneath was about. The methods report
@@ -1594,7 +1623,10 @@ pub enum About {
 /// emulator that does not come up is `target_exited`.
 pub fn outcome_of_error(action: StepAction, code: ErrorCode, about: About) -> Outcome {
     use StepAction::*;
-    let needs_access = matches!(action, CopyInto | CopyOutOf | AssertExec | AssertFileSha256);
+    let needs_access = matches!(
+        action,
+        CopyInto | CopyOutOf | AssertExec | AssertFileSha256 | AssertProbe
+    );
     match code {
         ErrorCode::SysembleTimeout
             if matches!(
@@ -1639,6 +1671,7 @@ pub fn outcome_of_error(action: StepAction, code: ErrorCode, about: About) -> Ou
                     | FaultLink
                     | FaultDisk
                     | FaultMemory
+                    | AssertProbe
             ) =>
         {
             Outcome::inconclusive(Reason::TargetExited)
@@ -1783,9 +1816,12 @@ pub struct StepRecord {
     /// `check/v2` 的故障：实际落下的与读回的（N11）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fault: Option<FaultRecord>,
-    /// 端口断言：从探针连的结果（N11）。
+    /// 端口断言：从探针连的结果（N11）；`probe` 断言：检验机从外面看到的。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub probe: Option<ProbeRecord>,
+    pub probe: Option<super::StepProbe>,
+    /// `sbom` 步骤：清单在哪、有多少、怎么得来的（设计 0036）；别的步骤没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sbom: Option<super::SbomRecord>,
 }
 
 /// What a fault step actually did (N11).
@@ -1882,6 +1918,9 @@ pub struct CheckResult {
     /// deviations (M4 contract Q8 item 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline: Option<super::BaselineRun>,
+    /// 判定的结果才有：得出结果时，检验的这份内容是否由人确认过。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_confirmed: Option<bool>,
 }
 
 /// Parameters of `check.run` and `verify.run`.
@@ -2248,6 +2287,7 @@ mod tests {
                         target: None,
                         fault: None,
                         probe: None,
+                        sbom: None,
                     },
                     StepRecord {
                         index: 2,
@@ -2265,6 +2305,7 @@ mod tests {
                         target: None,
                         fault: None,
                         probe: None,
+                        sbom: None,
                     },
                     StepRecord {
                         index: 3,
@@ -2282,6 +2323,7 @@ mod tests {
                         target: None,
                         fault: None,
                         probe: None,
+                        sbom: None,
                     },
                 ],
             }],
@@ -2289,6 +2331,7 @@ mod tests {
             limitations: vec![],
             cells: Vec::new(),
             baseline: None,
+            check_confirmed: None,
         };
         let value = serde_json::to_value(&result).unwrap();
         assert_eq!(value["protection"], json!("self_test"));

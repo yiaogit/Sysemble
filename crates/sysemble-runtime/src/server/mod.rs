@@ -7,7 +7,9 @@ mod approvals;
 pub(crate) mod connection;
 pub(crate) mod dispatch;
 pub mod event;
+mod evidence_out;
 pub(crate) mod peer;
+mod portable;
 pub(crate) mod probe;
 
 use std::collections::BTreeMap;
@@ -266,9 +268,22 @@ impl Runtime {
         params: Value,
         identity: InProcessIdentity,
     ) -> Result<Value, ApiError> {
+        self.call_in_process_in(method, params, identity, None)
+    }
+
+    /// [`call_in_process`](Self::call_in_process) with the language to
+    /// answer in; `None` states none.
+    pub fn call_in_process_in(
+        &self,
+        method: &str,
+        params: Value,
+        identity: InProcessIdentity,
+        lang: Option<sysemble_api::Lang>,
+    ) -> Result<Value, ApiError> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let id = format!("in-process-{}", NEXT_ID.fetch_add(1, Ordering::SeqCst));
-        let client = Client::new(VERSION, "app", "app", "").with_actor(identity.actor());
+        let mut client = Client::new(VERSION, "app", "app", "").with_actor(identity.actor());
+        client.lang = lang;
         let request = Request::new(id.clone(), method, params, client);
         let events = event::EventSink::discard(id);
         let (_, outcome) = dispatch::dispatch_request(
@@ -457,6 +472,8 @@ impl Drop for RuntimeHandle {
 
 /// Bind the socket, take the single-instance lock and start the accept loop.
 pub fn start_runtime(config: RuntimeConfig) -> Result<RuntimeHandle, RuntimeError> {
+    // Before anything is opened: an app starts with room for few files.
+    let _ = crate::files::raise_once();
     let layout = HomeLayout::new(config.home.clone());
     layout
         .ensure()

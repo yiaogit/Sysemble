@@ -8,6 +8,7 @@ members = [
     "crates/sysemble-guest",
     "crates/sysemble-runtime",
     "crates/sysemble-testhost",
+    "crates/sysemble-verify",
 ]
 
 [workspace.package]

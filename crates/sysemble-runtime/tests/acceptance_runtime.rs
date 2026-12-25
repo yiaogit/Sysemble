@@ -91,7 +91,7 @@ fn request_with_actor(
     send(
         socket,
         &json!({
-            "v": 9,
+            "v": 11,
             "id": format!("t{id}"),
             "method": method,
             "params": params,
@@ -150,7 +150,7 @@ fn error_code(frames: &[Value]) -> &str {
 
 fn assert_hello_ok(socket: &Path) {
     let frames = request(socket, "hello", json!({}));
-    assert_eq!(result(&frames)["protocol"], 9);
+    assert_eq!(result(&frames)["protocol"], 11);
 }
 
 /// Acceptance 1: `hello` returns protocol version, version and readiness.
@@ -199,7 +199,7 @@ fn acceptance_02_not_ready_gate_and_flip() {
 fn acceptance_03_unknown_version_mismatch_lists_both_versions() {
     let home = TempHome::new("version");
     let runtime = start(&home, true);
-    // Protocol 1 was M1-M3 and 2 was M4; this runtime speaks 9 (MP contract).
+    // Protocol 1 was M1-M3 and 2 was M4; this runtime speaks 11 (MC contract).
     let frames = send(
         runtime.socket_path(),
         &json!({
@@ -213,11 +213,11 @@ fn acceptance_03_unknown_version_mismatch_lists_both_versions() {
     assert_eq!(error_code(&frames), "SYSEMBLE_VERSION_MISMATCH");
     let next = error(&frames)["next"].as_str().unwrap_or("");
     assert!(
-        next.contains('1'),
+        next.contains("v1;"),
         "next should name the client version: {next}"
     );
     assert!(
-        next.contains('9'),
+        next.contains("v11."),
         "next should name the runtime version: {next}"
     );
 
@@ -234,23 +234,25 @@ fn acceptance_03_unknown_version_mismatch_lists_both_versions() {
 }
 
 #[test]
-fn a_protocol_8_client_is_refused_with_both_versions() {
-    let home = TempHome::new("version-8");
+fn a_client_of_protocol_9_or_10_is_refused_with_both_versions() {
+    let home = TempHome::new("version-older");
     let runtime = start(&home, true);
-    let frames = send(
-        runtime.socket_path(),
-        &json!({
-            "v": 8,
-            "id": "v8",
-            "method": "hello",
-            "params": {},
-            "client": client(None),
-        }),
-    );
-    assert_eq!(error_code(&frames), "SYSEMBLE_VERSION_MISMATCH");
-    let next = error(&frames)["next"].as_str().unwrap_or("");
-    assert!(next.contains('8'), "{next}");
-    assert!(next.contains('9'), "{next}");
+    for older in [9, 10] {
+        let frames = send(
+            runtime.socket_path(),
+            &json!({
+                "v": older,
+                "id": "older",
+                "method": "hello",
+                "params": {},
+                "client": client(None),
+            }),
+        );
+        assert_eq!(error_code(&frames), "SYSEMBLE_VERSION_MISMATCH");
+        let next = error(&frames)["next"].as_str().unwrap_or("");
+        assert!(next.contains(&format!("v{older};")), "{next}");
+        assert!(next.contains("v11."), "{next}");
+    }
 }
 
 /// Acceptance 4: each malformed request gets `SYSEMBLE_INVALID_ARGUMENT` with
@@ -272,7 +274,7 @@ fn acceptance_04_malformed_requests_are_invalid_arguments() {
     // Missing `method`.
     let frames = send(
         socket,
-        &json!({"v": 9, "id": "m1", "params": {}, "client": client(None)}),
+        &json!({"v": 11, "id": "m1", "params": {}, "client": client(None)}),
     );
     assert_eq!(error_code(&frames), "SYSEMBLE_INVALID_ARGUMENT");
     assert!(error(&frames)["message"]
@@ -305,7 +307,7 @@ fn acceptance_04_malformed_requests_are_invalid_arguments() {
 
     // Unknown envelope field.
     let mut request = json!({
-        "v": 9,
+        "v": 11,
         "id": "e1",
         "method": "hello",
         "params": {},
@@ -378,7 +380,7 @@ fn acceptance_05_every_registered_method_dispatches() {
         let frames = request_with_actor(socket, spec.name, params, Some("user"));
         match spec.name {
             "hello" => {
-                assert_eq!(result(&frames)["protocol"], 9, "{}", spec.name);
+                assert_eq!(result(&frames)["protocol"], 11, "{}", spec.name);
             }
             "history.query" => {
                 assert!(result(&frames)["records"].is_array(), "{}", spec.name);
@@ -472,6 +474,24 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "credential.detach"
                         | "gc"
                         | "doctor"
+                        | "evidence.export"
+                        | "evidence.sign"
+                        | "evidence.sbom_diff"
+                        | "image.export"
+                        | "image.import"
+                        | "checkpoint.export"
+                        | "checkpoint.import"
+                        | "state.list"
+                        | "state.rm"
+                        | "verify.replay"
+                        | "verify.compare"
+                        | "verify.probe"
+                        | "claim.add"
+                        | "claim.list"
+                        | "claim.withdraw"
+                        | "check.confirm"
+                        | "check.status"
+                        | "check.show"
                 ) {
                     assert_eq!(
                         error(&frames)["message"],
@@ -942,7 +962,7 @@ fn in_process_identity_is_trusted_and_recorded() {
             sysemble_runtime::InProcessIdentity::User,
         )
         .expect("hello");
-    assert_eq!(hello["protocol"], 9);
+    assert_eq!(hello["protocol"], 11);
     assert_eq!(
         oplog_records(home.path()).len(),
         before,

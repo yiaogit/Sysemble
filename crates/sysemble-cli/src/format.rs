@@ -5,6 +5,8 @@
 //! registry. Unexpected result shapes fall back to pretty JSON instead of
 //! hiding data.
 
+mod sbom;
+
 use crate::error::CliError;
 use serde_json::{json, Map, Value};
 
@@ -118,8 +120,100 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "history.query" => history(data),
         "history.verify" => history_verify(data),
         "gc" => gc(data),
+        "evidence.export" => evidence_export(data),
+        "evidence.sbom_diff" => sbom::difference(data),
+        "state.list" => state_list(data),
+        "state.rm" => kv(&[("state", text(data, "state"))]),
+        name if is_portable_job(name) => kv(&[("job", text(data, "job"))]),
+        "verify.compare" | "verify.probe" => kv(&[("job", text(data, "job"))]),
+        "claim.add" => vec![text(data, "id")],
+        "claim.withdraw" => kv(&[
+            ("id", text(data, "id")),
+            ("withdrawn_at", text(data, "withdrawn_at")),
+        ]),
+        "claim.list" => claim_list(data),
+        "check.status" => check_status(data),
+        "check.show" => check_show(data),
         _ => fallback(data),
     }
+}
+
+/// Methods that carry something to or from another machine, or run a
+/// verdict again (design 0034): each is a job that ends by itself.
+pub(crate) fn is_portable_job(method: &str) -> bool {
+    matches!(
+        method,
+        "image.export"
+            | "image.import"
+            | "checkpoint.export"
+            | "checkpoint.import"
+            | "verify.replay"
+    )
+}
+
+fn state_list(data: &Value) -> Vec<String> {
+    let rows = |field: &str| {
+        data.get(field)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut lines = Vec::new();
+    for state in rows("states") {
+        let evidence: Vec<&str> = state["evidence"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        lines.push(format!(
+            "{}  {}:{}  {}{}  evidence: {}",
+            text(&state, "id"),
+            text(&state, "workspace"),
+            text(&state, "checkpoint"),
+            text(&state, "base_image"),
+            if state["base_image_present"] == true {
+                ""
+            } else {
+                " (not on this machine)"
+            },
+            if evidence.is_empty() {
+                "none".to_string()
+            } else {
+                evidence.join(", ")
+            }
+        ));
+    }
+    if lines.is_empty() {
+        lines.push("no replay states".to_string());
+    }
+    for replay in rows("replays") {
+        lines.push(format!(
+            "replay {} of {} on {}: {}",
+            text(&replay, "evidence"),
+            text(&replay["original"], "evidence"),
+            text(&replay["state"], "id"),
+            text(&replay, "outcome")
+        ));
+    }
+    lines
+}
+
+/// What was exported and how whoever receives it checks it.
+fn evidence_export(data: &Value) -> Vec<String> {
+    let dir = check_clean(&text(data, "dir"));
+    let files = data.get("files").and_then(Value::as_array);
+    let mut lines = vec![format!(
+        "evidence {} exported ({}, {} files): {dir}",
+        text(data, "id"),
+        text(data, "format"),
+        files.map_or(0, Vec::len)
+    )];
+    if let Some(sha256) = data.get("manifest_sha256").and_then(Value::as_str) {
+        lines.push(format!("manifest sha256: {sha256}"));
+        lines.push(format!("check it: sysemble-verify {dir}"));
+    }
+    lines
 }
 
 fn env_list(data: &Value) -> Vec<String> {
@@ -1091,6 +1185,14 @@ fn check_step_summary(kind: &str, params: &Value) -> String {
                     "assert file_sha256 {}",
                     check_clean(file.get("path").and_then(Value::as_str).unwrap_or(""))
                 )
+            } else if let Some(probe) = params.get("probe") {
+                match probe.get("tcp").and_then(Value::as_u64) {
+                    Some(port) => format!(
+                        "assert probe tcp {port} {}",
+                        check_clean(probe.get("expect").and_then(Value::as_str).unwrap_or(""))
+                    ),
+                    None => "assert probe ssh_password refused".to_string(),
+                }
             } else {
                 "assert".to_string()
             }
@@ -1820,9 +1922,118 @@ fn job_wait(data: &Value) -> Vec<String> {
             // including the job/state/exit-code header above.
             let budget = DIFF_TEXT_MAX_LINES.saturating_sub(lines.len()).max(1);
             lines.extend(diff_lines(result, budget));
+        } else if let Some(pair) = pair_lines(result) {
+            lines.extend(pair);
         } else {
             lines.push("result:".to_string());
             lines.extend(indent(pretty(result), 2));
+        }
+    }
+    lines
+}
+
+/// One side of a comparison: its evidence, what it came to, on which state.
+fn verdict_side(side: Option<&Value>) -> String {
+    match side.filter(|side| side.is_object()) {
+        Some(side) => format!(
+            "{} {} {}",
+            text(side, "checkpoint"),
+            text(side, "result"),
+            text(side, "evidence")
+        ),
+        None => "-".to_string(),
+    }
+}
+
+/// The result of `verify.compare` or `verify.probe`, known by its shape;
+/// `None` for anything else.
+fn pair_lines(result: &Value) -> Option<Vec<String>> {
+    let confirmed = if result.get("check_confirmed")?.as_bool()? {
+        "confirmed by a person"
+    } else {
+        "not confirmed by a person"
+    };
+    let check = format!("{} ({confirmed})", text(result, "check"));
+    if result.get("effect").is_some() {
+        return Some(kv(&[
+            ("effect", text(result, "effect")),
+            ("base", verdict_side(result.get("base"))),
+            ("head", verdict_side(result.get("head"))),
+            ("check", check),
+        ]));
+    }
+    let defect = result.get("defect")?;
+    let sensitive = match result.get("sensitive").and_then(Value::as_bool) {
+        Some(true) => "yes: the check fails with the defect",
+        Some(false) => "NO: the check passes with the defect",
+        None => "unknown",
+    };
+    let mut fields = vec![
+        ("sensitive", sensitive.to_string()),
+        (
+            "defect",
+            format!("{}: {}", text(defect, "name"), text(defect, "description")),
+        ),
+        ("control", verdict_side(result.get("control"))),
+        (
+            "with_defect",
+            format!("{} {}", text(result, "result"), text(result, "evidence")),
+        ),
+        ("check", check),
+    ];
+    if result.get("why").is_some_and(Value::is_string) {
+        fields.push(("why", text(result, "why")));
+    }
+    Some(kv(&fields))
+}
+
+fn claim_list(data: &Value) -> Vec<String> {
+    let Some(claims) = data.get("claims").and_then(Value::as_array) else {
+        return fallback(data);
+    };
+    if claims.is_empty() {
+        return vec!["no claims".to_string()];
+    }
+    let rows = claims
+        .iter()
+        .map(|claim| {
+            let withdrawn = claim.get("withdrawn").and_then(Value::as_bool) == Some(true);
+            vec![
+                text(claim, "id"),
+                if withdrawn {
+                    "withdrawn".to_string()
+                } else {
+                    text(claim, "effect")
+                },
+                verdict_side(claim.get("baseline")),
+                verdict_side(claim.get("head")),
+                text(claim, "check"),
+                check_truncate(&text(claim, "text"), 60),
+            ]
+        })
+        .collect();
+    table(&["CLAIM", "EFFECT", "BEFORE", "NOW", "CHECK", "TEXT"], rows)
+}
+
+fn check_status(data: &Value) -> Vec<String> {
+    kv(&[
+        ("confirmed", boolean(data, "confirmed")),
+        ("sha256", text(data, "sha256")),
+        ("confirmed_sha256", text(data, "confirmed_sha256")),
+        ("confirmed_at", text(data, "confirmed_at")),
+        (
+            "changed_since_confirmed",
+            boolean(data, "changed_since_confirmed"),
+        ),
+    ])
+}
+
+fn check_show(data: &Value) -> Vec<String> {
+    let mut lines = check_status(data);
+    for field in ["content", "confirmed_content"] {
+        if let Some(content) = data.get(field).and_then(Value::as_str) {
+            lines.push(format!("{field}:"));
+            lines.extend(content.lines().map(|line| format!("  {line}")));
         }
     }
     lines
@@ -3108,6 +3319,16 @@ mod tests {
                 json!({"file_sha256": {"path": "/etc/hosts"}}),
                 "assert file_sha256 /etc/hosts",
             ),
+            (
+                "assert",
+                json!({"probe": {"tcp": 443, "expect": "closed"}}),
+                "assert probe tcp 443 closed",
+            ),
+            (
+                "assert",
+                json!({"probe": {"ssh_password": "refused"}}),
+                "assert probe ssh_password refused",
+            ),
         ] {
             assert_eq!(check_step_summary(kind, &params), expected);
         }
@@ -3288,6 +3509,24 @@ mod tests {
         assert!(text.contains("origin: (none)"), "{text}");
         assert!(text.contains("previous: (none)"), "{text}");
         assert!(text.contains("files: 0"), "{text}");
+    }
+
+    #[test]
+    fn an_export_says_where_it_is_and_shows_the_whole_checksum() {
+        let sha256 = "a".repeat(64);
+        let bundle = json!({"id": "e7", "dir": "/tmp/out", "format": "bundle",
+            "files": [{"path": "x", "size": 1, "sha256": "b"}], "manifest_sha256": sha256});
+        assert_eq!(
+            method_lines("evidence.export", &bundle),
+            vec![
+                "evidence e7 exported (bundle, 1 files): /tmp/out".to_string(),
+                format!("manifest sha256: {sha256}"),
+                "check it: sysemble-verify /tmp/out".to_string(),
+            ]
+        );
+        let junit = json!({"id": "e7", "dir": "/tmp/out", "format": "junit",
+            "files": [], "manifest_sha256": null});
+        assert_eq!(method_lines("evidence.export", &junit).len(), 1);
     }
 
     #[test]
@@ -3562,6 +3801,52 @@ mod tests {
                 "j3   waiver   -    approved  T6         T7       T8       s3",
                 "    note: fine",
             ]
+        );
+    }
+
+    #[test]
+    fn claims_and_pairs_are_told_in_a_few_lines() {
+        let side = |checkpoint: &str, result: &str, evidence: &str| json!({"checkpoint": checkpoint, "result": result, "evidence": evidence});
+        let list = json!({"claims": [
+            {"id": "k1", "text": "ssh is keys only", "check": "ssh.yaml", "effect": "caused", "withdrawn": false, "baseline": side("c1", "fail", "e1"), "head": side("c2", "pass", "e2")},
+            {"id": "k2", "text": "x", "check": "x.yaml", "effect": "no_evidence", "withdrawn": true, "baseline": null, "head": null}
+        ]});
+        assert_eq!(
+            method_lines("claim.list", &list),
+            [
+                "CLAIM  EFFECT     BEFORE      NOW         CHECK     TEXT",
+                "k1     caused     c1 fail e1  c2 pass e2  ssh.yaml  ssh is keys only",
+                "k2     withdrawn  -           -           x.yaml    x",
+            ]
+        );
+        assert_eq!(
+            method_lines("claim.list", &json!({"claims": []})),
+            ["no claims"]
+        );
+        let waited = |result: Value| {
+            method_lines(
+                "job.wait",
+                &json!({"job": "j1", "state": "succeeded", "exit_code": 0, "result": result}),
+            )
+            .join("\n")
+        };
+        let pair = waited(
+            json!({"check": "ssh.yaml", "check_confirmed": false, "effect": "caused", "base": side("c1", "fail", "e1"), "head": side("c2", "pass", "e2")}),
+        );
+        assert!(
+            pair.contains("c1 fail e1") && pair.contains("c2 pass e2"),
+            "{pair}"
+        );
+        assert!(
+            pair.contains("not confirmed by a person") && !pair.contains("result:"),
+            "{pair}"
+        );
+        let probe = waited(
+            json!({"check": "e.yaml", "check_confirmed": true, "defect": {"name": "d", "description": "gone"}, "control": side("c1", "pass", "e1"), "evidence": "e2", "result": "pass", "sensitive": false}),
+        );
+        assert!(
+            probe.contains("NO: the check passes with the defect"),
+            "{probe}"
         );
     }
 

@@ -8,6 +8,8 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 #[cfg(target_os = "linux")]
+mod checker;
+#[cfg(target_os = "linux")]
 pub(crate) mod cli;
 #[cfg(target_os = "linux")]
 mod commands;
@@ -21,6 +23,8 @@ mod launch;
 mod lock;
 #[cfg(target_os = "linux")]
 mod m3;
+#[cfg(target_os = "linux")]
+mod outside;
 #[cfg(target_os = "linux")]
 mod probe;
 #[cfg(target_os = "linux")]
@@ -40,6 +44,9 @@ mod watcher;
 pub fn main(args: Vec<OsString>) -> ExitCode {
     #[cfg(target_os = "linux")]
     {
+        if args.first().is_some_and(|first| first == "checker") {
+            return checker::main(args.into_iter().skip(1).collect());
+        }
         cli::main(args)
     }
     #[cfg(not(target_os = "linux"))]

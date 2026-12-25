@@ -1,0 +1,16 @@
+{"height":800,"kind":"window_moved","seq":0,"time":"2026-12-23T21:43:42.942Z","unix_ms":1798062222942,"width":1024,"x":223,"y":112}
+{"content_height":768,"content_width":1024,"kind":"show","reason":"startup","seq":1,"time":"2026-12-23T21:43:42.962Z","unix_ms":1798062222962}
+{"kind":"became_key","seq":2,"time":"2026-12-23T21:43:43.014Z","unix_ms":1798062223013}
+{"kind":"vm_started","seq":3,"time":"2026-12-23T21:43:43.060Z","unix_ms":1798062223060}
+{"kind":"desktop_ready","seq":4,"time":"2026-12-23T21:43:50.062Z","unix_ms":1798062230062}
+{"kind":"desktop_terminal_reader_ready","seq":5,"time":"2026-12-23T21:43:52.909Z","unix_ms":1798062232909}
+{"kind":"guest_input_ready","path":"<repo>/target/spike-logs/2026-12-22-part-b/onscreen-uniform/guest-input.raw","seq":6,"time":"2026-12-23T21:43:52.910Z","unix_ms":1798062232910}
+{"kind":"close_button","seq":7,"time":"2026-12-23T21:45:01.059Z","unix_ms":1798062301059}
+{"kind":"released_all_input","reason":"hide","seq":8,"time":"2026-12-23T21:45:01.060Z","unix_ms":1798062301059}
+{"kind":"hide_started","reason":"closeButton","seq":9,"time":"2026-12-23T21:45:01.060Z","unix_ms":1798062301060}
+{"kind":"resigned_key","seq":10,"time":"2026-12-23T21:45:01.062Z","unix_ms":1798062301062}
+{"kind":"hide","reason":"closeButton","seq":11,"time":"2026-12-23T21:45:01.063Z","unix_ms":1798062301063}
+{"item":"Show the window","kind":"menu_item_clicked","seq":12,"time":"2026-12-23T21:45:34.631Z","unix_ms":1798062334631}
+{"kind":"became_key","seq":13,"time":"2026-12-23T21:45:34.636Z","unix_ms":1798062334636}
+{"content_height":768,"content_width":1024,"kind":"show","reason":"menu-show","seq":14,"time":"2026-12-23T21:45:34.640Z","unix_ms":1798062334640}
+{"kind":"signal","seq":15,"signal":15,"time":"2026-12-23T21:46:45.406Z","unix_ms":1798062405406}

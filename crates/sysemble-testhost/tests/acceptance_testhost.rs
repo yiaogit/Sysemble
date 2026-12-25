@@ -181,7 +181,7 @@ fn hello(socket: &Path) -> Value {
     let frames = request(
         socket,
         json!({
-            "v": 9,
+            "v": 11,
             "id": "h1",
             "method": "hello",
             "params": {},
@@ -223,7 +223,7 @@ fn acceptance_17_testhost_ready_sigterm_and_socket_cleanup() {
     );
     assert!(socket.exists(), "socket file should exist after ready");
     let reply = hello(&socket);
-    assert_eq!(reply["result"]["protocol"], 9);
+    assert_eq!(reply["result"]["protocol"], 11);
     assert_eq!(reply["result"]["ready"], true);
 
     stop_with_sigterm(&mut child);
@@ -248,7 +248,7 @@ fn acceptance_02_testhost_not_ready_gate() {
     let frames = request(
         &socket,
         json!({
-            "v": 9,
+            "v": 11,
             "id": "l1",
             "method": "env.list",
             "params": {},
@@ -294,7 +294,7 @@ fn trust_client_actor_flag_enables_declared_user() {
     let frames = request(
         &socket,
         json!({
-            "v": 9,
+            "v": 11,
             "id": "t1",
             "method": "env.takeover",
             "params": {"env": "dev"},
@@ -315,7 +315,7 @@ fn trust_client_actor_flag_enables_declared_user() {
     let door = socket.with_file_name("user-door.sock");
     let frames = request(
         &door,
-        json!({"v": 9, "id": "t2", "method": "env.takeover", "params": {"env": "dev"}}),
+        json!({"v": 11, "id": "t2", "method": "env.takeover", "params": {"env": "dev"}}),
     );
     let last = frames.last().expect("reply");
     assert_eq!(
@@ -380,7 +380,7 @@ fn full_chain_env_up_exec_down_through_testhost() {
 
     let up = request(
         &socket,
-        json!({"v": 9,"id":"u1","method":"env.up","params":{"name":"dev","repo":repo.display().to_string()},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
+        json!({"v": 11,"id":"u1","method":"env.up","params":{"name":"dev","repo":repo.display().to_string()},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
     );
     let job = up.last().unwrap()["result"]["job"]
         .as_str()
@@ -388,7 +388,7 @@ fn full_chain_env_up_exec_down_through_testhost() {
         .to_string();
     let waited = request(
         &socket,
-        json!({"v": 9,"id":"w1","method":"job.wait","params":{"job":job,"timeout_s":20},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
+        json!({"v": 11,"id":"w1","method":"job.wait","params":{"job":job,"timeout_s":20},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
     );
     assert_eq!(
         waited.last().unwrap()["result"]["state"],
@@ -399,7 +399,7 @@ fn full_chain_env_up_exec_down_through_testhost() {
     assert_eq!(hello["result"]["ready"], true);
     let exec = request(
         &socket,
-        json!({"v": 9,"id":"e1","method":"env.exec","params":{"env":"dev","argv":["sh","-c","printf chain"]},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
+        json!({"v": 11,"id":"e1","method":"env.exec","params":{"env":"dev","argv":["sh","-c","printf chain"]},"client":{"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"}}),
     );
     let stdout: String = exec
         .iter()
@@ -412,6 +412,99 @@ fn full_chain_env_up_exec_down_through_testhost() {
     stop_with_sigterm(&mut child);
     assert_eq!(wait_for_exit(&mut child).code(), Some(0));
     assert!(!socket.exists());
+}
+
+/// The window ledger can be read at the test host's door: a window that the
+/// helper reports by itself is there with no request of the interface.
+#[test]
+fn the_window_ledger_is_read_at_the_door_without_a_request() {
+    let home = TempHome::new("ledger");
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let image_root = home.path().join("images");
+    let image = image_root.join("0.5.0");
+    std::fs::create_dir_all(&image).unwrap();
+    for file in ["vmlinuz", "initrd.img", "disk.img"] {
+        std::fs::write(image.join(file), b"x").unwrap();
+    }
+    std::fs::write(
+        image.join("sysemble-vm.json"),
+        r#"{"schema":1,"name":"sysemble-vm","version":"0.5.0","ref":"sysemble-vm:0.5.0","disk":{"sha256":"abc"},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}"#,
+    )
+    .unwrap();
+    let stand_in = home.path().join("stand-in");
+    let events = stand_in.join("helpers/dev/events");
+    std::fs::create_dir_all(&events).unwrap();
+    let helper = stand_in.join("scripted-helper.py");
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../sysemble-runtime/tests/fixtures/scripted-helper.py");
+    write_executable_from(&helper, &source);
+    let environment = [
+        ("SYSEMBLE_TEST_HELPER", helper.display().to_string()),
+        ("SYSEMBLE_TEST_IMAGE_ROOT", image_root.display().to_string()),
+        ("SYSEMBLE_TEST_LOCAL_EXEC", "1".to_string()),
+        ("SYSEMBLE_TEST_NO_PROBE", "1".to_string()),
+        ("SYSEMBLE_TEST_BUDGET_COUNT", "10".to_string()),
+        ("SYSEMBLE_TEST_BUDGET_MEMORY_MB", "100000".to_string()),
+        ("SYSEMBLE_DISPLAY_WITHOUT_DESKTOP", "1".to_string()),
+    ];
+    let (mut child, _, socket) = spawn_with_env(home.path(), false, true, &environment);
+    let client = json!({"cli":"t","session":"s-test","agent":"t","cwd":"/tmp","actor":"user"});
+    let up = request(
+        &socket,
+        json!({"v": 11,"id":"u1","method":"env.up","client":client,
+            "params":{"name":"dev","repo":repo.display().to_string(),"display":true}}),
+    );
+    let job = up.last().unwrap()["result"]["job"]
+        .as_str()
+        .unwrap_or_else(|| panic!("env.up failed: {up:?}"))
+        .to_string();
+    let waited = request(
+        &socket,
+        json!({"v": 11,"id":"w1","method":"job.wait","params":{"job":job,"timeout_s":20},"client":client}),
+    );
+    assert_eq!(
+        waited.last().unwrap()["result"]["state"],
+        "succeeded",
+        "{waited:?}"
+    );
+
+    let door = socket.with_file_name("user-door.sock");
+    let ledger = |params: Value| {
+        request(
+            &door,
+            json!({"id": "l1", "method": "testhost.window", "params": params}),
+        )[0]["result"]
+            .clone()
+    };
+    let before = ledger(json!({"env": "dev"}));
+    assert_eq!(before["snapshot"]["open"], false, "{before}");
+    assert_eq!(before["gate"], "closed");
+    assert_eq!(before["inputs"], 0);
+    std::fs::write(
+        events.join("1.new"),
+        r#"{"kind": "open", "cause": "window"}"#,
+    )
+    .unwrap();
+    std::fs::rename(events.join("1.new"), events.join("1.json")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let now = ledger(json!({"env": "dev"}));
+        if now["gate"] == "open" {
+            assert_eq!(now["snapshot"]["open"], true, "{now}");
+            assert_eq!(now["snapshot"]["seq"], 1, "{now}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{now}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A machine that is not there.
+    let none = ledger(json!({"env": "dev", "target": "t1"}));
+    assert_eq!(none["snapshot"], Value::Null);
+    assert_eq!(none["gate"], "closed");
+
+    stop_with_sigterm(&mut child);
+    assert_eq!(wait_for_exit(&mut child).code(), Some(0));
 }
 
 /// Acceptance 17: the test host does not link a GUI framework.
@@ -481,7 +574,7 @@ fn long_home_starts_with_a_short_api_socket() {
     assert!(socket.starts_with(&short_root));
     let frames = request(
         &socket,
-        json!({"v": 9,"id":"h","method":"hello","params":{},"client":{"cli":"t","session":"s","agent":"t","cwd":"/tmp","actor":"user"}}),
+        json!({"v": 11,"id":"h","method":"hello","params":{},"client":{"cli":"t","session":"s","agent":"t","cwd":"/tmp","actor":"user"}}),
     );
     assert_eq!(frames.last().unwrap()["result"]["ready"], true);
     stop_with_sigterm(&mut child);

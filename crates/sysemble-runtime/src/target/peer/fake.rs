@@ -7,11 +7,13 @@ use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixDatagram;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{PeerHost, PeerProcess, PeerSpec, Refused};
+use super::{
+    PeerHost, PeerProcess, PeerSpec, Refused, WindowAction, WindowCause, WindowGone, WindowWaiter,
+};
 
 /// What the stand-in was asked and what it is to answer, shared by every
 /// helper it starts.
@@ -29,8 +31,16 @@ pub struct FakePeerState {
     pub serial_in: Vec<u8>,
     /// The picture `frame` writes; `None`: "no picture yet".
     pub picture: Option<(Vec<u8>, u32, u32)>,
+    /// The size the guest has given its screen, for `pointer`; `None`: the
+    /// one the helper was started with.
+    pub screen: Option<(u32, u32)>,
     /// The next start fails with this.
     pub fail_start: Option<String>,
+    /// Machines that were launched are not up yet, for as long as this is
+    /// set: each start waits.
+    pub starts_held: bool,
+    /// The next machine that is launched is not up in time.
+    pub never_up: bool,
     /// The running machine stops by itself (as a guest that powered off).
     pub guest_stops: bool,
     /// The running machine is paused.
@@ -114,7 +124,17 @@ fn refused(message: &str, kind: Option<&str>) -> Result<Value, Result<Refused, S
 }
 
 impl PeerProcess for FakePeerProcess {
-    fn wait_started(&mut self, _timeout: Duration) -> Result<String, String> {
+    fn wait_started(&mut self, timeout: Duration) -> Result<String, String> {
+        if self.host.with(|state| std::mem::take(&mut state.never_up)) {
+            return Err("it did not say so in time".to_string());
+        }
+        let begun = Instant::now();
+        while self.host.with(|state| state.starts_held) {
+            if begun.elapsed() >= timeout {
+                return Err("it did not say so in time".to_string());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
         Ok(crate::oplog::now_timestamp())
     }
 
@@ -132,7 +152,7 @@ impl PeerProcess for FakePeerProcess {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.asked.push(question.clone());
-        let (width, height) = self.spec.display;
+        let (width, height) = state.screen.unwrap_or(self.spec.display);
         match question.get("cmd").and_then(Value::as_str) {
             Some("status") => Ok(json!({"ok": true, "cmd": "status", "paused": state.paused})),
             Some("frame") => {
@@ -206,6 +226,17 @@ impl PeerProcess for FakePeerProcess {
             Some(other) => refused(&format!("unknown command: {other}"), None),
             None => refused("malformed command line", None),
         }
+    }
+
+    /// The stand-in keeps no window and is in no ledger: there is nobody to
+    /// take the command.
+    fn send_window(
+        &mut self,
+        _id: u64,
+        _action: WindowAction<'_>,
+        _cause: WindowCause,
+    ) -> Result<WindowWaiter, WindowGone> {
+        Err(WindowGone)
     }
 
     fn exited(&mut self) -> Option<Option<i32>> {

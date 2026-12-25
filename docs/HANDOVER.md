@@ -137,7 +137,14 @@ bash tools/e2e/runtime_real.sh --project       # 克隆并构建一个真实 C �
 
 ### 预推送钩子
 
-`tools/hooks/pre-push`（安装器：`bash tools/hooks/install.sh`）在推送前按 `Cargo.toml/Cargo.lock`、`crates/`、`engine/vm/{macos,guest,image}/`、`spec/env.schema.json`、`tools/e2e/`、`examples/env-basic/` 的 HEAD tree 和镜像 `disk.sha256` 计算指纹。指纹与上次通过记录相同就不跑；输入变了才跑。默认构建 `cargo build -p sysemble-cli` + `bash engine/vm/macos/build.sh`，然后跑 `bash tools/e2e/runtime_real.sh`。
+`tools/hooks/pre-push`（安装器：`bash tools/hooks/install.sh`）在推送前按 `Cargo.toml/Cargo.lock`、`crates/`、`engine/vm/{macos,guest,image}/`、`spec/env.schema.json`、`tools/e2e/`、`examples/env-basic/` 的 HEAD tree 和镜像 `disk.sha256` 计算指纹。指纹与上次通过记录相同就不跑；输入变了才跑。默认构建 `cargo build -p sysemble-cli` + `bash engine/vm/macos/build.sh`，然后跑冒烟一档（下面的修订；修订之前是整套 `bash tools/e2e/runtime_real.sh`）。
+
+**修订（2026-12-24）：分成两档。** 推送要同时有两份通过记录：
+
+1. **冒烟一档**：`bash tools/e2e/runtime_real.sh --smoke`，一张写死的检查单（`R01`–`R04`、`R518`、`R605`–`R608`，理由写在脚本里 `SMOKE_IDS` 的上面），目标约十分钟，实际用时还没有在真机上量过。记录要对应**正在推送的那个提交**的输入（按指纹比，所以只改文档不用重跑）；没有记录时钩子自己跑。推送的提交不是当前检出的、又没有记录时拒绝。
+2. **整套**：在正在推送的提交或它的祖先上通过，而且不早于 24 小时（`SYSEMBLE_E2E_FULL_MAX_HOURS` 可改，单位小时）。由 `bash tools/e2e/nightly.sh` 跑整套并记录，打算每晚跑一次；它不会自己定时，要有人或有定时任务去跑。只有 `--long` 与 `--on-screen` 才做的检查可以跳过，别的跳过都不算通过。
+
+冒烟通过而整套的记录没有、过期或不在祖先上：拒绝，并说明怎样取得。两份都没有：先跑冒烟，再拒绝并要求跑整套。整套跑哪些检查没有变。**照旧不许跳过推送前的真机检查**（[M-task-plan-v3](plan/M-task-plan-v3.md) 开头的不变约束）；下面列的跳过办法只是钩子的机制，不是许可，这次没有新增。
 
 - 非 macOS/非 Apple Silicon/没有 cargo 或 swift 的主机会打印 SKIP 并放行，但**不写通过记录**。
 - 真机脚本输出任何 SKIP（当前是 R45）都不写通过记录，下次推送会重跑。

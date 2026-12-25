@@ -49,7 +49,7 @@ pub(crate) struct RequestContext<'a> {
 
 impl RequestContext<'_> {
     /// Parse the already-validated params into the method's typed struct.
-    fn parse_params<T: MethodParams>(&self) -> Result<T, ApiError> {
+    pub(super) fn parse_params<T: MethodParams>(&self) -> Result<T, ApiError> {
         serde_json::from_value(self.params.clone()).map_err(|error| {
             ApiError::internal(format!(
                 "params passed validation but did not deserialize: {error}"
@@ -98,6 +98,8 @@ fn select_handler(name: &'static str) -> Handler {
         "target.frame" => handle_target_frame,
         "env.frame" => handle_env_frame,
         "target.display" => handle_target_display,
+        "env.window" => handle_env_window,
+        "target.window" => handle_target_window,
         "target.input" => handle_target_input,
         "target.exec" => handle_target_exec,
         "target.copy" => handle_target_copy,
@@ -151,6 +153,25 @@ fn select_handler(name: &'static str) -> Handler {
         "history.verify" => handle_history_verify,
         "doctor" => handle_doctor,
         "gc" => handle_gc,
+        "evidence.export" => super::evidence_out::handle_evidence_export,
+        // Never answers directly: signing always waits for the user.
+        "evidence.sign" => super::evidence_out::handle_evidence_sign,
+        "evidence.sbom_diff" => super::evidence_out::handle_evidence_sbom_diff,
+        "image.export" => super::portable::handle_image_export,
+        "image.import" => super::portable::handle_image_import,
+        "checkpoint.export" => super::portable::handle_checkpoint_export,
+        "checkpoint.import" => super::portable::handle_checkpoint_import,
+        "state.list" => super::portable::handle_state_list,
+        "state.rm" => super::portable::handle_state_rm,
+        "verify.replay" => super::portable::handle_verify_replay,
+        "verify.compare" => handle_verify_compare,
+        "verify.probe" => handle_verify_probe,
+        "claim.add" => handle_claim_add,
+        "claim.list" => handle_claim_list,
+        "claim.withdraw" => handle_claim_withdraw,
+        "check.confirm" => handle_check_confirm,
+        "check.status" => handle_check_status,
+        "check.show" => handle_check_show,
         _ => handle_unimplemented,
     }
 }
@@ -450,6 +471,16 @@ fn handle_target_display(context: &mut RequestContext<'_>) -> Result<Value, ApiE
     encode(supervisor(context)?.target_display(&params, &context.client.session)?)
 }
 
+fn handle_env_window(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EnvWindowParams = context.parse_params()?;
+    encode(supervisor(context)?.env_window(&params, context.client.answer_lang())?)
+}
+
+fn handle_target_window(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetWindowParams = context.parse_params()?;
+    encode(supervisor(context)?.target_window(&params, context.client.answer_lang())?)
+}
+
 fn handle_target_input(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetInputParams = context.parse_params()?;
     encode(supervisor(context)?.target_input(&params, &context.client.session, &context.events)?)
@@ -496,6 +527,49 @@ fn handle_bisect_run(context: &mut RequestContext<'_>) -> Result<Value, ApiError
     encode(supervisor(context)?.bisect_run(&params, &context.client.session, actor)?)
 }
 
+fn handle_verify_compare(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::VerifyCompareParams = context.parse_params()?;
+    encode(supervisor(context)?.verify_compare(&params, &context.client.session)?)
+}
+
+fn handle_verify_probe(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::VerifyProbeParams = context.parse_params()?;
+    encode(supervisor(context)?.verify_probe(&params, &context.client.session)?)
+}
+
+fn handle_claim_add(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ClaimAddParams = context.parse_params()?;
+    let actor = context.actor;
+    encode(supervisor(context)?.claim_add(&params, &context.client.session, actor)?)
+}
+
+fn handle_claim_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ClaimListParams = context.parse_params()?;
+    encode(supervisor(context)?.claim_list(&params, &context.client.session)?)
+}
+
+fn handle_claim_withdraw(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ClaimWithdrawParams = context.parse_params()?;
+    let actor = context.actor;
+    encode(supervisor(context)?.claim_withdraw(&params, &context.client.session, actor)?)
+}
+
+fn handle_check_confirm(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CheckConfirmParams = context.parse_params()?;
+    let actor = context.actor;
+    encode(supervisor(context)?.check_confirm(&params, &context.client.session, actor)?)
+}
+
+fn handle_check_status(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CheckStatusParams = context.parse_params()?;
+    encode(supervisor(context)?.check_status(&params, &context.client.session)?)
+}
+
+fn handle_check_show(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::CheckShowParams = context.parse_params()?;
+    encode(supervisor(context)?.check_show(&params, &context.client.session)?)
+}
+
 fn handle_evidence_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::EvidenceListParams = context.parse_params()?;
     if let Some(verdict) = params.verdict.as_deref() {
@@ -513,7 +587,7 @@ fn handle_evidence_list(context: &mut RequestContext<'_>) -> Result<Value, ApiEr
         || params.since.is_some()
         || params.until.is_some()
         || params.limit.is_some();
-    let evidence = if filtered {
+    let mut evidence = if filtered {
         supervisor(context)?
             .evidence()
             .list_filtered(context.runtime.oplog(), &params)?
@@ -522,16 +596,17 @@ fn handle_evidence_list(context: &mut RequestContext<'_>) -> Result<Value, ApiEr
             .evidence()
             .list(context.runtime.oplog())?
     };
+    supervisor(context)?.with_pairs(&mut evidence.evidence);
     encode(evidence)
 }
 
 fn handle_evidence_get(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::EvidenceGetParams = context.parse_params()?;
-    encode(
-        supervisor(context)?
-            .evidence()
-            .get(context.runtime.oplog(), &params.id)?,
-    )
+    let mut found = supervisor(context)?
+        .evidence()
+        .get(context.runtime.oplog(), &params.id)?;
+    found.pair = supervisor(context)?.evidence_pair(&found.manifest.workspace, &params.id);
+    encode(found)
 }
 
 fn handle_evidence_verify(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -744,6 +819,13 @@ fn record_target(spec: Option<&MethodSpec>, params: &Value) -> String {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })
+        // What an export is about is the evidence it names.
+        .or_else(|| {
+            spec.filter(|spec| spec.name == crate::bundle::sign::EXPORT_METHOD)
+                .and_then(|_| params.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_default()
 }
 
@@ -789,6 +871,43 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
                 .collect::<Vec<_>>()
                 .join(",")
         }),
+        // The record of the user opening or closing a window: which target's,
+        // what was asked, and full screen when it was named.
+        "verify.compare" => {
+            let said: Vec<&str> = ["check", "base", "head"]
+                .iter()
+                .filter_map(|field| params.get(*field).and_then(Value::as_str))
+                .collect();
+            Some(said.join(" "))
+        }
+        "verify.probe" => {
+            let said: Vec<&str> = ["check", "defect"]
+                .iter()
+                .filter_map(|field| params.get(*field).and_then(Value::as_str))
+                .collect();
+            Some(said.join(" "))
+        }
+        "claim.add" => params
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        "claim.withdraw" => params.get("id").and_then(Value::as_str).map(str::to_string),
+        "check.confirm" => params
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        "env.window" | "target.window" => {
+            let name = params.get("name").and_then(Value::as_str);
+            let action = params.get("action").and_then(Value::as_str);
+            let fullscreen = match params.get("fullscreen").and_then(Value::as_bool) {
+                Some(true) => Some("fullscreen on"),
+                Some(false) => Some("fullscreen off"),
+                None => None,
+            };
+            let said: Vec<&str> = [name, action, fullscreen].into_iter().flatten().collect();
+            Some(said.join(" "))
+        }
+        "evidence.export" => params.get("id").and_then(Value::as_str).map(str::to_string),
         "history.query" => {
             let env = params.get("env").and_then(Value::as_str);
             let method = params.get("method").and_then(Value::as_str);
@@ -799,6 +918,8 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
                 (None, None) => None,
             }
         }
+        "image.export" | "image.import" | "checkpoint.export" | "checkpoint.import"
+        | "state.rm" | "verify.replay" => super::portable::summary(params),
         _ => params
             .get("env")
             .and_then(Value::as_str)
@@ -978,6 +1099,13 @@ pub(crate) fn dispatch_request(
     if let Ok(value) = &outcome {
         if request.method == "gc" {
             summary = crate::gc::summary(value);
+        } else if request.method == crate::bundle::sign::EXPORT_METHOD {
+            // Which files left: signing later looks for this very manifest.
+            let what = match value["manifest_sha256"].as_str() {
+                Some(sha256) => crate::bundle::sign::export_mark(sha256),
+                None => value["format"].as_str().unwrap_or("").to_string(),
+            };
+            summary = format!("{summary} -> {what}");
         } else if let Some(checkpoint) = value.get("checkpoint").and_then(Value::as_str) {
             summary = format!("{summary} -> {checkpoint}");
         }
@@ -1084,6 +1212,102 @@ mod tests {
         let long = json!({"argv": (0..300).map(|index| format!("arg{index}")).collect::<Vec<_>>()});
         let summary = summarize("env.exec", &long);
         assert_eq!(summary.chars().count(), 200);
+    }
+
+    #[test]
+    fn the_summary_of_a_window_method_says_what_was_asked() {
+        for (method, params, expected) in [
+            (
+                "env.window",
+                json!({"env": "dev", "action": "open"}),
+                "window: open",
+            ),
+            (
+                "env.window",
+                json!({"env": "dev", "action": "open", "fullscreen": false}),
+                "window: open fullscreen off",
+            ),
+            (
+                "target.window",
+                json!({"env": "dev", "name": "t1", "action": "open", "fullscreen": true}),
+                "window: t1 open fullscreen on",
+            ),
+            (
+                "target.window",
+                json!({"env": "dev", "action": "close"}),
+                "window: close",
+            ),
+            // Refused requests are recorded too, whatever they hold.
+            ("env.window", json!([1]), "window"),
+        ] {
+            assert_eq!(summarize(method, &params), expected, "{method} {params}");
+        }
+    }
+
+    /// MV contract 2.1 item 4, rows 0 to 2, in their order.
+    #[test]
+    fn window_methods_check_the_shape_then_who_asks_then_the_parameters() {
+        use sysemble_api::i18n::has_chinese;
+
+        let home = std::env::temp_dir().join(format!("sysemble-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let handle = crate::server::start_runtime(
+            crate::server::RuntimeConfig::new(&home)
+                .with_ready(true)
+                .with_trust_client_actor(true),
+        )
+        .expect("start runtime");
+        let ask = |method: &str, params: Value, actor: Actor, origin: Origin| {
+            let client = Client::new("0.0.1", "s", "a", "/tmp")
+                .with_actor(actor)
+                .with_lang(sysemble_api::Lang::En);
+            let request = Request::new("w1", method, params, client);
+            let error = dispatch_request(
+                handle.runtime(),
+                request,
+                actor,
+                origin,
+                EventSink::discard("w1"),
+            )
+            .1
+            .expect_err("refused");
+            assert!(!has_chinese(&error.message), "{error:?}");
+            assert!(
+                !has_chinese(error.next.as_deref().unwrap_or("")),
+                "{error:?}"
+            );
+            error.code
+        };
+        let nobody_else = [
+            (Actor::User, Origin::Socket),
+            (Actor::Agent, Origin::Socket),
+            (Actor::Agent, Origin::InProcess),
+        ];
+        for method in ["env.window", "target.window"] {
+            let good = json!({"env": "dev", "action": "open"});
+            let bad = json!({"env": "dev", "action": "close", "fullscreen": true});
+            for (actor, origin) in nobody_else {
+                // Row 0 comes before who asks; row 1 before the parameters.
+                assert_eq!(
+                    ask(method, json!(["dev"]), actor, origin),
+                    ErrorCode::SysembleInvalidArgument
+                );
+                for params in [&good, &bad] {
+                    assert_eq!(
+                        ask(method, params.clone(), actor, origin),
+                        ErrorCode::SysembleUserInControl,
+                        "{method} {params} {actor:?} {origin:?}"
+                    );
+                }
+            }
+            let user = |params| ask(method, params, Actor::User, Origin::InProcess);
+            assert_eq!(user(json!("dev")), ErrorCode::SysembleInvalidArgument);
+            assert_eq!(user(bad), ErrorCode::SysembleInvalidArgument);
+            // Past every check: this runtime has no supervisor to ask.
+            assert_eq!(user(good), ErrorCode::SysembleInternal);
+        }
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

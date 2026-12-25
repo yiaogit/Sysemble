@@ -122,7 +122,16 @@ impl SshExecutor {
             "-o",
             "ConnectTimeout=10",
         ]);
-        command.arg(format!("{}@{}", access.user, access.address));
+        let host = match access.socket() {
+            // The machine is on no network of the host's: the connection
+            // goes through the socket file the runtime forwards to it.
+            Some(socket) => {
+                command.args(["-o", &proxy_option(socket)]);
+                SOCKET_HOST
+            }
+            None => &access.address,
+        };
+        command.arg(format!("{}@{host}", access.user));
         Ok(command)
     }
 
@@ -135,6 +144,19 @@ impl SshExecutor {
         command.arg(remote);
         process::capture(&mut command, Some(Duration::from_secs(60)))
     }
+}
+
+/// The host name a machine reached through a socket file goes by, in its
+/// `known_hosts` as well.
+pub const SOCKET_HOST: &str = "sysemble-sealed";
+
+/// The option that carries a connection over the socket file `socket`.
+/// OpenSSH expands `%` and hands the rest to a shell.
+fn proxy_option(socket: &str) -> String {
+    format!(
+        "ProxyCommand=exec nc -U {}",
+        shell_quote(socket).replace('%', "%%")
+    )
 }
 
 /// How long a forward may take to be listening in the workspace.
@@ -1084,7 +1106,37 @@ pub const REMOTE_WRAPPER: &str = WRAPPER;
 
 #[cfg(test)]
 mod option_tests {
-    use super::ssh_option_value;
+    use super::{ssh_option_value, SshExecutor, WorkspaceAccess};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_machine_behind_a_socket_is_reached_through_it_and_never_by_an_address() {
+        let mut access = WorkspaceAccess {
+            name: "r1-0".to_string(),
+            address: "/tmp/a b/50%.net".to_string(),
+            user: "dev".to_string(),
+            port: 22,
+            key: PathBuf::from("/k"),
+            known_hosts: PathBuf::from("/h"),
+            control_dir: PathBuf::from("/c"),
+            logs_dir: PathBuf::from("/l"),
+        };
+        let words = |access: &WorkspaceAccess| -> Vec<String> {
+            SshExecutor
+                .base(access)
+                .unwrap()
+                .get_args()
+                .map(|word| word.to_string_lossy().into_owned())
+                .collect()
+        };
+        let through = words(&access);
+        assert_eq!(through.last().unwrap(), "dev@sysemble-sealed");
+        assert!(through.contains(&"ProxyCommand=exec nc -U '/tmp/a b/50%%.net'".to_string()));
+        access.address = "192.168.64.200".to_string();
+        let direct = words(&access);
+        assert_eq!(direct.last().unwrap(), "dev@192.168.64.200");
+        assert!(!direct.iter().any(|word| word.contains("ProxyCommand")));
+    }
 
     #[test]
     fn ssh_option_paths_escape_config_syntax() {

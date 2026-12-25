@@ -812,9 +812,13 @@ r428() {
   mh_h2a_ready R428 || return 0
   MH_PROBLEMS=""
   [ -n "$MH_R425_TOKEN" ] || { fail "R428 no R425 token held"; return 0; }
-  local hits
-  hits=$(grep -rlF -- "$MH_R425_TOKEN" "$SYSEMBLE_HOME" 2>/dev/null | head -10)
-  [ -z "$hits" ] || mh_add "R425 token appears in home files: $hits"
+  local hits rc
+  # The home holds disk images of many gigabytes, most of them holes: grep
+  # takes a hole for one line and needs up to three quarters of an hour.
+  hits=$(printf '%s' "$MH_R425_TOKEN" | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$SYSEMBLE_HOME" 2>"$MH_DIR/out/r428.err")
+  rc=$?
+  [ -z "$hits" ] || mh_add "R425 token appears in home files: $(printf '%s\n' "$hits" | head -10)"
+  [ "$rc" -eq 0 ] || mh_add "not every file was looked at: $(head -c 300 "$MH_DIR/out/r428.err")"
   unset MH_R425_TOKEN
   mh_done "R428 the R425 token appears in no file under the host home"
 }

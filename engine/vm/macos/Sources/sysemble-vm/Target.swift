@@ -9,8 +9,9 @@
 // handshake and (in this package) has no network card: the runtime has made
 // a clone of the image in the state directory, and the machine boots it
 // through EFI, its variables kept in the state directory beside it. It has a
-// display, a USB keyboard and a USB pointer; the picture is read, never put
-// on the host's screen (Display.swift). The serial console goes to
+// display, a USB keyboard and a USB pointer; until a `window` command opens it
+// the picture is read from a placeholder window that is never ordered in
+// (Display.swift). The serial console goes to
 // <state-dir>/serial.log, written afresh at every start.
 //
 // The control channel is the one of `serve` (Control.swift) with commands of
@@ -18,6 +19,7 @@
 //
 //   {"cmd":"status"}  {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"stop"}
 //   {"cmd":"frame","path":"<file in the state dir>","known":"<seed>"}
+//   {"cmd":"window","id":1,"action":"open","title":"work","lang":"zh","cause":"app"}
 //   {"cmd":"keys","presses":[{"mods":["shift"],"keys":[{"code":0,"chars":"A","plain":"a","fn":false}]}],
 //    "hold_ms":50,"gap_ms":50}
 //   {"cmd":"pointer","actions":[{"action":"click","x":10,"y":20,"button":"left"}],"gap_ms":10}
@@ -111,9 +113,9 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
     private var guestStopped = false
     private var runtimeFailure: Error?
     private var paused = false
-    /// Whether the window that holds the picture was ever on the host's
-    /// screen, key, or the process active: said in the log at the end, for
-    /// a test to read (MP contract item 4: it never is).
+    /// Whether the window that holds the picture was ever actually on the
+    /// host's screen (not whether the application was active): said in the
+    /// log at the end for a test to read.
     private var everShown = false
 
     private let control = ControlChannel()
@@ -121,6 +123,7 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
     /// A `keys`, `pointer` or `serial` still being sent: the next one waits.
     private var busy = false
     private var waiting: [String] = []
+    private var servicingControl = false
 
     /// Where the pointer is, in the guest's pixels; and which buttons are
     /// held.
@@ -154,6 +157,31 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             machine.delegate = self
             vm = machine
             display = WorkspaceDisplay(size: options.display, machine: machine)
+            display?.onWindowEvent = { [weak self] payload in
+                guard let self else { return }
+                if payload["event"] as? String == "window",
+                   payload["kind"] as? String == "close" {
+                    self.held.removeAll()
+                }
+                self.emit(payload)
+            }
+            // The releases cover all three buttons, so nothing is held.
+            display?.onInputsReleased = { [weak self] in
+                self?.held.removeAll()
+            }
+            display?.onServiceTick = { [weak self] in
+                guard let self else { return }
+                self.serviceControl()
+                if self.stopRequested || self.control.sawEOF || self.interruptedSignal != nil {
+                    self.display?.cancelMenuTrackingIfStopping()
+                }
+            }
+            display?.onSystemTerminationRequest = { [weak self] in
+                guard let self else { return }
+                if self.interruptedSignal == nil {
+                    self.interruptedSignal = SIGTERM
+                }
+            }
             return run(machine)
         } catch let error as HelperError {
             writeStderr("sysemble-vm: error: \(error.message)")
@@ -280,17 +308,21 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         if let failure = startFailure {
             writeStderr("sysemble-vm: error: the machine failed to start: \(detailedErrorDescription(failure))")
             closeSerial()
-            display?.close()
+            display?.destroy()
             return 4
         }
-        emit([
+        var readyEvent: [String: Any] = [
             "event": "ready",
             "state": "running",
             "name": options.name,
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
             "boot_id": bootID,
             "started_at": startedAt,
-        ])
+        ]
+        readyEvent["window"] = display?.windowSnapshot.object
+            ?? WindowSnapshot(width: options.display.width, height: options.display.height).object
+        display?.markReady()
+        emit(readyEvent)
         while true {
             if let reason = pendingTeardownReason() {
                 return teardown(reason: reason, code: 0)
@@ -322,6 +354,8 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
 
     /// Cut the power, let the view go, say so, end.
     private func teardown(reason: String, code: Int32) -> Int32 {
+        display?.cancelTyping(.stop)
+        let endingDisplay = display
         if let machine = vm, machine.state != .stopped, machine.state != .error {
             var finished = false
             machine.stop { _ in finished = true }
@@ -330,13 +364,15 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
                 WorkspaceDisplay.pump(0.02)
             }
         }
-        display?.close()
+        display?.failPendingWindowCommands()
+        display?.destroy()
         display = nil
         displayClosed = true
         closeSerial()
         emit(["event": "teardown", "reason": reason, "state": "stopped", "paused": false])
         writeStderr("sysemble-vm: display: \(everShown ? "was shown" : "never shown")")
         writeStderr("sysemble-vm: teardown: \(reason)")
+        endingDisplay?.finishSystemTerminationIfWaiting()
         return code
     }
 
@@ -372,6 +408,9 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
     // MARK: - The control channel
 
     private func serviceControl() {
+        guard !servicingControl else { return }
+        servicingControl = true
+        defer { servicingControl = false }
         while let line = control.takeLine() {
             waiting.append(line)
         }
@@ -390,22 +429,44 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         }
         switch name {
         case "status":
+            let currentSize = display?.currentDisplaySize ?? options.display
+            let window = display?.windowSnapshot
+                ?? WindowSnapshot(width: options.display.width, height: options.display.height)
             reply(name, [
                 "display": [
-                    "width": options.display.width,
-                    "height": options.display.height,
+                    "width": currentSize.width,
+                    "height": currentSize.height,
                     "shown": display?.shown ?? false,
                 ],
+                "window": window.object,
             ])
         case "pause":
             setPaused(true, name)
         case "resume":
             setPaused(false, name)
         case "stop":
+            display?.cancelTyping(.stop)
             stopRequested = true
             reply(name)
         case "frame":
             frame(name, object)
+        case "window":
+            windowCommand(name, object)
+        case "test-window":
+            guard ProcessInfo.processInfo.environment["SYSEMBLE_VM_TEST_WINDOW_ACTIONS"] == "1" else {
+                refuse(name, "unknown command: \(name)")
+                return
+            }
+            guard let display else {
+                emit(["ok": false, "cmd": "test-window", "do": object["do"] ?? "",
+                      "error": "no display for the test-window action"])
+                return
+            }
+            var reply = display.testWindowAction(object)
+            reply["cmd"] = "test-window"
+            reply["targetHeld"] = held.sorted()
+            reply["targetPointer"] = [pointerAt.x, pointerAt.y]
+            emit(reply)
         case "keys":
             keys(name, object)
         case "pointer":
@@ -453,6 +514,8 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             reply(name)
             return
         }
+        // Before the pause: a paused machine takes no key releases.
+        if wanted { display?.cancelTyping(.pause) }
         var finished = false
         var failure: Error?
         if wanted {
@@ -497,6 +560,49 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         case .failed(let reason):
             refuse(name, reason)
         }
+    }
+
+    private func windowCommand(_ name: String, _ object: [String: Any]) {
+        let windowID = object["id"] as? Int
+        let parsed: WindowCommand
+        switch WindowCommand.parse(object) {
+        case .success(let command): parsed = command
+        case .failure(let message):
+            emitWindowFailure(id: windowID, error: message,
+                              snapshot: display?.windowSnapshot)
+            return
+        }
+        guard let display else {
+            emitWindowFailure(
+                id: parsed.id,
+                error: displayClosed ? "the machine has stopped" : "the machine is not ready",
+                snapshot: display?.windowSnapshot
+                    ?? WindowSnapshot(width: options.display.width, height: options.display.height)
+            )
+            return
+        }
+        let started = monotonicMillis()
+        display.submitWindowCommand(parsed) { [weak self] outcome in
+            guard let self else { return }
+            if outcome.ok {
+                self.emit([
+                    "ok": true, "cmd": "window", "id": parsed.id,
+                    "ms": monotonicMillis() - started, "window": outcome.window.object,
+                ])
+            } else {
+                self.emitWindowFailure(
+                    id: parsed.id, error: outcome.error ?? "window command failed",
+                    snapshot: outcome.window
+                )
+            }
+        }
+    }
+
+    private func emitWindowFailure(id: Int?, error: String, snapshot: WindowSnapshot?) {
+        var payload: [String: Any] = ["ok": false, "cmd": "window", "error": error]
+        if let id { payload["id"] = id }
+        if let snapshot { payload["window"] = snapshot.object }
+        emit(payload)
     }
 
     // MARK: - Keys
@@ -601,8 +707,9 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             refuse(name, "pointer needs an array \"actions\"", kind: "invalid")
             return
         }
-        let width = options.display.width
-        let height = options.display.height
+        let current = display?.currentDisplaySize ?? options.display
+        let width = current.width
+        let height = current.height
         // Every position is checked before anything is sent.
         for action in actions {
             if let x = action["x"] as? Int, let y = action["y"] as? Int,
@@ -629,6 +736,10 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             refuse(name, "the machine is paused", kind: "paused")
             return
         }
+        let clamped = clampedWindowPointer(
+            x: pointerAt.x, y: pointerAt.y, width: width, height: height
+        )
+        pointerAt = clamped
         let gap = Double(object["gap_ms"] as? Int ?? 10) / 1000
         var steps: [(TimeInterval, () -> Void)] = []
         for action in actions {
@@ -637,15 +748,15 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             let button = action["button"] as? String ?? "left"
             switch action["action"] as? String ?? "" {
             case "move":
-                steps.append((gap, { self.moveTo(x, y) }))
+                steps.append((gap, { self.moveTo(x, y, width: width, height: height) }))
             case "press":
-                steps.append((gap, { self.button(button, down: true) }))
+                steps.append((gap, { self.button(button, down: true, width: width, height: height) }))
             case "release":
-                steps.append((gap, { self.button(button, down: false) }))
+                steps.append((gap, { self.button(button, down: false, width: width, height: height) }))
             case "click":
-                steps.append((gap, { self.moveTo(x, y) }))
-                steps.append((gap, { self.button(button, down: true) }))
-                steps.append((gap, { self.button(button, down: false) }))
+                steps.append((gap, { self.moveTo(x, y, width: width, height: height) }))
+                steps.append((gap, { self.button(button, down: true, width: width, height: height) }))
+                steps.append((gap, { self.button(button, down: false, width: width, height: height) }))
             default:
                 let lines = action["lines"] as? Int ?? 0
                 for _ in 0..<min(abs(lines), 200) {
@@ -659,25 +770,31 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
     }
 
     /// The window's coordinates of a guest pixel: from the bottom, at the
-    /// pixel's middle.
-    private func location() -> NSPoint {
-        NSPoint(
-            x: Double(pointerAt.x) + 0.5,
-            y: Double(options.display.height - pointerAt.y) - 0.5
-        )
+    /// pixel's middle, mapped into the range of the view (which changes with
+    /// the uniform scale of the window).
+    private func location(width: Int, height: Int) -> NSPoint {
+        if let display {
+            return display.pointerWindowLocation(
+                x: pointerAt.x, y: pointerAt.y,
+                screenWidth: width, screenHeight: height
+            )
+        }
+        return NSPoint(x: Double(pointerAt.x) + 0.5,
+                       y: Double(height - pointerAt.y) - 0.5)
     }
 
-    private func mouseEvent(_ type: NSEvent.EventType, pressure: Float) -> NSEvent? {
+    private func mouseEvent(_ type: NSEvent.EventType, pressure: Float,
+                            width: Int, height: Int) -> NSEvent? {
         eventNumber += 1
         return NSEvent.mouseEvent(
-            with: type, location: location(), modifierFlags: [],
+            with: type, location: location(width: width, height: height), modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: display?.windowNumber ?? 0, context: nil,
             eventNumber: eventNumber, clickCount: 1, pressure: pressure
         )
     }
 
-    private func moveTo(_ x: Int, _ y: Int) {
+    private func moveTo(_ x: Int, _ y: Int, width: Int, height: Int) {
         pointerAt = (x, y)
         let type: NSEvent.EventType
         if held.contains("left") {
@@ -689,10 +806,10 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         } else {
             type = .mouseMoved
         }
-        deliver(mouseEvent(type, pressure: held.isEmpty ? 0 : 1))
+        deliver(mouseEvent(type, pressure: held.isEmpty ? 0 : 1, width: width, height: height))
     }
 
-    private func button(_ name: String, down: Bool) {
+    private func button(_ name: String, down: Bool, width: Int, height: Int) {
         if down {
             held.insert(name)
         } else {
@@ -707,7 +824,7 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         case (_, true): type = .otherMouseDown
         default: type = .otherMouseUp
         }
-        deliver(mouseEvent(type, pressure: down ? 1 : 0))
+        deliver(mouseEvent(type, pressure: down ? 1 : 0, width: width, height: height))
     }
 
     /// How many of the host's scroll lines make one step of the guest's

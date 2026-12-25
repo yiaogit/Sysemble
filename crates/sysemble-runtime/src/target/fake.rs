@@ -676,6 +676,7 @@ impl TargetDriver for FakeTarget {
             } else {
                 Vec::new()
             },
+            window: None,
         }))
     }
 

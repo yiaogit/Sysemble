@@ -38,8 +38,13 @@ use sysemble_api::{
 };
 
 use super::checks::parse_check;
-use super::peers::{check_v2_peer_refusal, peer_step_refusal, PeerGate};
-use super::targets::about_of;
+use super::peers::{
+    check_v2_peer_refusal, checker_label, peer_step_refusal, verdict_label, PeerGate,
+};
+use super::probe_gate::no_checker_for_a_probe;
+use super::targets::{about_of, peer_network_port};
+use super::verdict_checker::{VerdictChecker, INTERNAL_LINK, WITH_A_CHECKER};
+use super::verdict_inventory::{transcript_name, KeptAt};
 use super::Supervisor;
 use crate::artifacts::{self, TakeError};
 use crate::check::bench::{Bench, Lone, Rig};
@@ -51,7 +56,9 @@ use crate::runner::{Runner, RunnerConfig, RunnerSpec};
 use crate::target::change::{ClockChange, Probe};
 use crate::target::driver::{ExecReport, Moved, ProbedKind, StopReason, TargetDriver};
 use crate::target::launch::in_workspace;
-use crate::target::peer::{clone, PeerDriver};
+use crate::target::outside::ports_named;
+use crate::target::peer::checker::{self, Checker, NotReady, ThroughChecker};
+use crate::target::peer::{clone, PeerDriver, PeerMachines};
 use crate::target::reach::{self, Reach, Reaching};
 use crate::target::recognize::Recognizer;
 use crate::target::roster::{NetworkBook, NetworkEntry};
@@ -130,7 +137,9 @@ pub(super) fn wanted<'t>(
                 limit: IMAGE_MAX_BYTES,
             });
         }
-        if !target.is_peer() {
+        // A verdict that does not go into a peer target needs no key (MP2
+        // contract item 11).
+        if !target.is_peer() || checker::logs_in(check) {
             if let Some(key) = target
                 .access
                 .as_ref()
@@ -201,7 +210,7 @@ pub(super) fn not_an_input(one: &Wanted, error: &TakeError) -> ApiError {
     }
 }
 
-fn hex(digest: impl AsRef<[u8]>) -> String {
+pub(super) fn hex(digest: impl AsRef<[u8]>) -> String {
     digest
         .as_ref()
         .iter()
@@ -256,7 +265,8 @@ pub(super) struct Shared {
 pub(super) struct AfterVerdict {
     pub(super) taken: Vec<InputFile>,
     pub(super) origin: EvidenceOrigin,
-    pub(super) label: sysemble_api::BaselineLabel,
+    /// `None` for a replay, which is no baseline check.
+    pub(super) label: Option<sysemble_api::BaselineLabel>,
 }
 
 impl Plan {
@@ -333,6 +343,9 @@ impl Supervisor {
                     error
                 }
             })?;
+            if let Some(error) = super::states::entry_refusal(entry, &definition, &parsed) {
+                return Err(error);
+            }
             // A bisection or a verdict with a baseline keeps the first
             // package's refusal for a peer target (MP2 contract item 1);
             // a plain `verify.run` goes on to the MP2 refusal table below.
@@ -359,6 +372,9 @@ impl Supervisor {
                 "the check definition `{file}` cannot be run: {}",
                 problems.join("; ")
             )));
+        }
+        if let Some(error) = no_checker_for_a_probe(PeerGate::VerifyRun, &definition, &parsed) {
+            return Err(error);
         }
         if entry == DefinitionsEntry::VerifyRun {
             if definition.is_v2() {
@@ -387,6 +403,28 @@ impl Supervisor {
         params: &VerifyRunParams,
         session: &str,
     ) -> Result<CheckRunStarted, ApiError> {
+        self.start_verdict(KIND, params, session, |supervisor, plan, after, job| {
+            supervisor.run_verdict(plan, after, job)
+        })
+    }
+
+    /// What `verify.run` answers at once and takes, then a job called
+    /// `kind` that does `work` with the plan. The one place for a verdict is
+    /// held until `work` is over.
+    pub(super) fn start_verdict(
+        self: &Arc<Self>,
+        kind: &str,
+        params: &VerifyRunParams,
+        session: &str,
+        work: impl FnOnce(
+                &Arc<Self>,
+                &Plan,
+                Option<&BaselinePlans>,
+                &HostJobContext,
+            ) -> Result<Judged, ApiError>
+            + Send
+            + 'static,
+    ) -> Result<CheckRunStarted, ApiError> {
         let baseline = params
             .baseline
             .as_deref()
@@ -411,11 +449,7 @@ impl Supervisor {
         let shared_root = PathBuf::from(&record.repo.host);
 
         // The definitions.
-        let Definitions {
-            check_text,
-            definition,
-            targets,
-        } = self.read_definitions(
+        let read = self.read_definitions(
             &record.repo.host,
             &params.file,
             if baseline.is_some() {
@@ -424,12 +458,29 @@ impl Supervisor {
                 DefinitionsEntry::VerifyRun
             },
         )?;
+        // The workspace itself is judged elsewhere (MC contract, section 1).
+        if read.targets.values().any(|(_, one)| one.is_workspace()) {
+            let plan = self.state_plan(&name, &params.file, params.repeat, read)?;
+            let plan = plan.ok_or_else(|| ApiError::internal("a check without its target"))?;
+            return self.verify_state(plan, session);
+        }
+        let Definitions {
+            check_text,
+            definition,
+            targets,
+        } = read;
         let parsed: BTreeMap<String, TargetDefinition> = targets
             .iter()
             .map(|(name, (_, target))| (name.clone(), target.clone()))
             .collect();
         let repeat = params.repeat.unwrap_or_else(|| definition.repeat());
         let peer = parsed.values().any(TargetDefinition::is_peer);
+        // A second machine that holds the SSH client, only for a check that
+        // goes into the target (MP2b contract items 1 and 3).
+        let with_checker = peer && checker::needed_by(&definition);
+        if with_checker {
+            self.checker_image()?;
+        }
 
         // The files they name: opened the careful way, looked at, closed.
         let wanted = wanted(parsed.values(), &definition);
@@ -457,9 +508,10 @@ impl Supervisor {
         // its own, and one that does not fit is recorded as such (N10).
         let targets_memory_mb: u64 = parsed.values().map(TargetDefinition::memory_mb).sum();
         let memory_mb = verifier_memory_mb(targets_memory_mb);
+        let mut room = None;
         if definition.matrix.is_empty() {
             if peer {
-                self.peer_verdict_room(targets_memory_mb)?;
+                room = Some(self.peer_verdict_room(targets_memory_mb, with_checker)?);
             } else {
                 self.budget_fits(None, memory_mb)?;
             }
@@ -518,10 +570,11 @@ impl Supervisor {
         let supervisor = Arc::clone(self);
         let job = self
             .jobs
-            .spawn_host_judged(KIND, Some(name), session, move |job| {
+            .spawn_host_judged(kind, Some(name), session, move |job| {
                 let _held = held;
                 let _verdict_slot = verdict_slot;
-                supervisor.run_verdict(&plan, after.as_ref(), &job)
+                let _room = room.map(|room| room.of_job(&job.job, &supervisor));
+                work(&supervisor, &plan, after.as_ref(), &job)
             })?;
         place.named(&job);
         Ok(CheckRunStarted { job })
@@ -562,6 +615,8 @@ impl Supervisor {
         if let Some(baseline) = baseline {
             result.baseline = Some(self.judge_baseline(baseline, shared, job));
         }
+        result.check_confirmed =
+            Some(self.check_is_confirmed(&plan.workspace, &hex(Sha256::digest(&plan.check_text))));
 
         // Stopped because it was asked to: a step was cut short, or an
         // execution never began. A cancel that came too late to leave
@@ -702,11 +757,11 @@ impl Supervisor {
                     plan.after = Some(AfterVerdict {
                         taken: shared.inputs.clone(),
                         origin: shared.origin.clone(),
-                        label: sysemble_api::BaselineLabel {
+                        label: Some(sysemble_api::BaselineLabel {
                             job: job.job.clone(),
                             name: baseline.name.clone(),
                             check: name.clone(),
-                        },
+                        }),
                     });
                     let tag = Tag {
                         name: format!("{}-b{}", job.job, index + 1),
@@ -1030,6 +1085,7 @@ impl Supervisor {
                     .collect(),
                 cells,
                 baseline: None,
+                check_confirmed: None,
             }
         } else {
             done.pop()
@@ -1156,7 +1212,10 @@ impl Supervisor {
                 .collect(),
         };
         let host = runner.paths().dir.join("host");
-        let shared = RefCell::new(SharedKept::default());
+        let shared = RefCell::new(SharedKept {
+            several: definitions.len() > 1,
+            ..SharedKept::default()
+        });
         let mut sites: BTreeMap<String, VerifierSite<'_>> = BTreeMap::new();
         for (slot, name) in definitions.keys().enumerate() {
             let (store, prefix, driver) = if v2 {
@@ -1366,7 +1425,7 @@ impl Supervisor {
                 networks,
                 matrix,
                 bisect,
-                baseline: plan.after.as_ref().map(|after| after.label.clone()),
+                baseline: plan.after.as_ref().and_then(|after| after.label.clone()),
                 machine: None,
             }
         })?;
@@ -1405,9 +1464,14 @@ impl Supervisor {
             .ok_or_else(|| ApiError::internal("a peer verdict without its target"))?;
         let memory_mb = definition.memory_mb();
         let mut limitations: Vec<String> = limitations_before.to_vec();
-        limitations.push("这次判定没有检验机，被测机是平级虚拟机".to_string());
-        if definition.network() == Some(PeerNetworkMode::Ssh) {
-            limitations.push("判定时被测机没有网卡（定义的网络是 ssh）".to_string());
+        let with_checker = checker::needed_by(&plan.definition);
+        if with_checker {
+            limitations.push(WITH_A_CHECKER.to_string());
+        } else {
+            limitations.push("这次判定没有检验机，被测机是平级虚拟机".to_string());
+            if definition.network() == Some(PeerNetworkMode::Ssh) {
+                limitations.push("判定时被测机没有网卡（定义的网络是 ssh）".to_string());
+            }
         }
 
         // The image the verdict took: the artifact store's own copy is
@@ -1448,6 +1512,11 @@ impl Supervisor {
             .map(|bytes| hex(Sha256::digest(&bytes)))
             .unwrap_or_else(|_| "unknown".to_string());
 
+        let keep_going = || !job.cancelled();
+        let checker_image = with_checker
+            .then(|| self.take_checker_image(&keep_going))
+            .transpose()?;
+
         let id = crate::runner::new_runner_id();
         let runner_dir = self.runner_paths(&id).dir;
         let peer_dir = runner_dir.join("peer");
@@ -1456,6 +1525,9 @@ impl Supervisor {
             dir: runner_dir.clone(),
             store: store.clone(),
             driver: None,
+            checker: None,
+            machines: Arc::clone(&self.peers),
+            job: job.job.clone(),
         };
         let state = super::HelperStateRecord {
             state: "running".to_string(),
@@ -1467,7 +1539,6 @@ impl Supervisor {
             hook(&runner_dir);
         }
 
-        let keep_going = || !job.cancelled();
         place_verdict_disk(
             &image_file,
             image.size,
@@ -1480,6 +1551,19 @@ impl Supervisor {
         if let Some(hook) = &self.config.peer_verdict_disk_placed {
             hook(&peer_dir.join(clone::DISK_NAME));
         }
+        let provisioned = checker_image
+            .map(|image| {
+                self.provision_checker(
+                    &runner_dir,
+                    &image,
+                    &plan.definition,
+                    definition,
+                    inputs,
+                    &keep_going,
+                )
+                .map(|nonce| (image, nonce))
+            })
+            .transpose()?;
         if job.cancelled() {
             return Err(cancelled());
         }
@@ -1499,8 +1583,20 @@ impl Supervisor {
             hook();
         }
 
-        let label = format!("verdict:{}", job.job);
-        let driver = Arc::new(self.peer_verdict_driver(&runner_dir, &label));
+        // Started before the first step, and waited for when it is needed
+        // (MP2b contract item 12).
+        let verdict_checker = provisioned.map(|(image, nonce)| {
+            let named = ports_named(&plan.definition);
+            self.start_checker(&runner_dir, &job.job, &nonce, image, named)
+        });
+        cleanup.checker = verdict_checker.as_ref().map(|one| Arc::clone(&one.checker));
+        let mut driver = self.peer_verdict_driver(&runner_dir, &verdict_label(&job.job));
+        if let Some(one) = &verdict_checker {
+            driver = driver
+                .with_network(peer_network_port(definition))
+                .with_reach(Arc::new(ThroughChecker(Arc::clone(&one.checker))));
+        }
+        let driver = Arc::new(driver);
         cleanup.driver = Some(Arc::clone(&driver) as Arc<dyn TargetDriver>);
         let shared = RefCell::new(SharedKept::default());
         let site = PeerVerdictSite {
@@ -1520,6 +1616,7 @@ impl Supervisor {
             image_bytes: image.size,
             image_on_disk: on_disk,
             keep_going: &keep_going,
+            checker: verdict_checker.as_ref(),
         };
         let target_text = texts
             .values()
@@ -1547,6 +1644,10 @@ impl Supervisor {
         let mut written = staging.write("check.yaml", &plan.check_text);
         let redacted = serde_yaml::to_string(&definition.redacted()).map_err(std::io::Error::other);
         written = written.and_then(|()| staging.write("target.yaml", redacted?.as_bytes()));
+        if let Some(one) = &verdict_checker {
+            one.checker.stop();
+            written = written.and_then(|()| one.write_record(&staging, definition));
+        }
         if let Err(error) = written {
             return Err(ApiError::internal(format!(
                 "the evidence could not be written, so none was registered: {error}"
@@ -1567,7 +1668,10 @@ impl Supervisor {
             runtime_version: env!("CARGO_PKG_VERSION").to_string(),
             emulator: None,
         };
-        let machine = self.peer_machine_record(definition, &helper_sha256);
+        let mut machine = self.peer_machine_record(definition, &helper_sha256);
+        if with_checker {
+            machine.devices.network = Some(INTERNAL_LINK.to_string());
+        }
         let seal = staging.seal(self.evidence(), self.oplog()?, |id, previous| {
             EvidenceManifest {
                 id,
@@ -1588,7 +1692,7 @@ impl Supervisor {
                 networks: Vec::new(),
                 matrix: None,
                 bisect: None,
-                baseline: plan.after.as_ref().map(|after| after.label.clone()),
+                baseline: plan.after.as_ref().and_then(|after| after.label.clone()),
                 machine: Some(machine),
             }
         })?;
@@ -1640,6 +1744,7 @@ impl Supervisor {
             },
             boot: "efi, new variable store".to_string(),
             recognizer: format!("host text recognition, macOS {host_version} ({host_build})"),
+            checkpoint_sha256: None,
         }
     }
 
@@ -1666,7 +1771,7 @@ impl Supervisor {
 /// shipped with the app carries the runtime's version; a helper chosen by
 /// an override (the development path, a test stand-in) has no version to
 /// speak of, so it is `unknown`.
-fn peer_helper_version(
+pub(super) fn peer_helper_version(
     program: &std::path::Path,
     from_development_override: bool,
     default_program: &std::path::Path,
@@ -1798,7 +1903,23 @@ impl Supervisor {
     pub(super) fn last_not_pass(&self) -> Option<crate::nodes::summary::LastVerdict> {
         let oplog = self.oplog().ok()?;
         let one = oplog.last_not_pass()?;
-        self.last_not_pass_of(&one)
+        // One that was meant to fail is not news (MC contract item 20), and
+        // a replay says nothing of any workspace here (design 0034 §10).
+        let control = |one: &crate::evidence::Registered| {
+            verdict_in(&one.summary).is_some_and(|(_, workspace)| {
+                super::replay::is_a_replay(&workspace)
+                    || self.is_a_control(&workspace, one.job.as_deref(), &one.id)
+            })
+        };
+        if !control(&one) {
+            return self.last_not_pass_of(&one);
+        }
+        let registered = oplog.registered_evidence()?;
+        let one = registered.iter().rev().find(|one| {
+            verdict_in(&one.summary).is_some_and(|(verdict, _)| verdict != Verdict::Pass)
+                && !control(one)
+        })?;
+        self.last_not_pass_of(one)
     }
 
     fn last_not_pass_of(
@@ -1905,12 +2026,12 @@ fn sysctl_string(_name: &str) -> Option<String> {
     None
 }
 
-fn host_os_version() -> (String, String) {
+pub(super) fn host_os_version() -> (String, String) {
     let read = |name: &str| sysctl_string(name).unwrap_or_else(|| "unknown".to_string());
     (read("kern.osproductversion"), read("kern.osversion"))
 }
 
-fn make_private_dir(dir: &std::path::Path) -> Result<(), ApiError> {
+pub(super) fn make_private_dir(dir: &std::path::Path) -> Result<(), ApiError> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -1976,7 +2097,7 @@ fn install_runner_dir(
     built
 }
 
-fn place_verdict_disk(
+pub(super) fn place_verdict_disk(
     file: &std::fs::File,
     bytes: u64,
     on_disk: u64,
@@ -2008,6 +2129,9 @@ struct PeerVerdictCleanup {
     dir: PathBuf,
     store: TargetStore,
     driver: Option<Arc<dyn TargetDriver>>,
+    checker: Option<Arc<Checker>>,
+    machines: Arc<PeerMachines>,
+    job: String,
 }
 
 impl Drop for PeerVerdictCleanup {
@@ -2017,16 +2141,27 @@ impl Drop for PeerVerdictCleanup {
                 let _ = driver.down(&record.instance, false, StopReason::Down);
             }
         }
+        if let Some(checker) = self.checker.take() {
+            checker.stop();
+        }
+        // Whatever the above could not find, because a record could not be
+        // read: neither machine outlives the verdict. Opens no file.
+        for label in [verdict_label(&self.job), checker_label(&self.job)] {
+            self.machines.stop_labelled(&label);
+        }
         crate::runner::remove_dir_eventually(&self.dir, Duration::from_secs(2));
+        // A directory that could not be removed is no longer said to be of
+        // a machine that runs, so that `gc` may take it.
+        let _ = std::fs::remove_file(self.dir.join("state.json"));
     }
 }
 
 /// Says, for as long as it lives, that a verdict of this workspace is under
 /// way (see [`Supervisor::verdict_under_way_of`]).
-struct SpokenFor<'a>(&'a Supervisor);
+pub(super) struct SpokenFor<'a>(&'a Supervisor);
 
 impl<'a> SpokenFor<'a> {
-    fn new(supervisor: &'a Supervisor, workspace: &str) -> Self {
+    pub(super) fn new(supervisor: &'a Supervisor, workspace: &str) -> Self {
         *supervisor
             .verdict_of
             .lock()
@@ -2070,6 +2205,12 @@ struct SharedKept {
     limitations: Vec<String>,
     /// Limitations that are said once however often they apply.
     said: BTreeSet<&'static str>,
+    /// Whether the check has several targets, each with an inventory of its
+    /// own (design 0036).
+    several: bool,
+    /// How often the checker was asked in a step that takes an inventory;
+    /// `None` in any other step.
+    inventory_asked: Option<u32>,
 }
 
 /// What the site of one target keeps track of while a verdict runs.
@@ -2473,7 +2614,7 @@ impl Site for VerifierSite<'_> {
             let about = about_of(&outcome, reaching);
             (target.reach_error(outcome, reaching), about)
         };
-        let prepared = target.reach_prepare().map_err(&told)?;
+        let prepared = target.reach_prepare().map_err(told)?;
         run(&target, &prepared).map_err(|outcome| told(target.reach_settle(&prepared, outcome)))
     }
 
@@ -2603,6 +2744,7 @@ impl Site for VerifierSite<'_> {
             shared.run = run;
             shared.index = index;
             shared.coming_out.clear();
+            shared.inventory_asked = (kind == sysemble_api::StepKind::Sbom).then_some(0);
         }
         self.began(run, kind, true);
     }
@@ -2613,6 +2755,22 @@ impl Site for VerifierSite<'_> {
 
     fn run_ended(&self, run: u32) {
         self.finished(run);
+    }
+
+    fn keep_inventory(
+        &self,
+        document: &[u8],
+        raw: &[(String, Vec<u8>)],
+    ) -> std::io::Result<Option<String>> {
+        let shared = self.shared.borrow();
+        KeptAt {
+            staging: self.staging,
+            run: self.repeated.then_some(shared.run),
+            index: shared.index,
+            target: shared.several.then(|| self.store.target_name()),
+        }
+        .keep(document, raw)
+        .map(Some)
     }
 }
 
@@ -2639,9 +2797,45 @@ struct PeerVerdictSite<'a> {
     image_bytes: u64,
     image_on_disk: u64,
     keep_going: &'a dyn Fn() -> bool,
+    /// The machine that goes into the target, for a check that does.
+    checker: Option<&'a VerdictChecker>,
 }
 
 impl PeerVerdictSite<'_> {
+    /// Keep what the checker was asked in this step and answered (MP2b
+    /// contract item 17); say once what became of a checker that broke.
+    fn keep_transcript(&self, checker: &Checker) {
+        let Some(transcript) = checker.take_transcript() else {
+            return;
+        };
+        let (run, index, asked) = {
+            let mut shared = self.shared.borrow_mut();
+            // An inventory asks many times in one step; each is kept.
+            shared.inventory_asked = shared.inventory_asked.map(|asked| asked + 1);
+            (shared.run, shared.index, shared.inventory_asked)
+        };
+        let written = serde_json::to_vec_pretty(&transcript)
+            .map_err(std::io::Error::other)
+            .and_then(|mut text| {
+                text.push(b'\n');
+                let dir = format!("{}/{index}", self.steps_under(run));
+                self.staging.write(&transcript_name(&dir, asked), &text)
+            });
+        if let Err(error) = written {
+            self.limitation(format!(
+                "{}: what the checker machine did could not be kept: {error}",
+                self.step_label()
+            ));
+        }
+    }
+
+    /// The error of a step whose checker is of no use: never what is being
+    /// judged, and never a timeout (MP2b contract items 11 and 13).
+    fn checker_broke(&self, why: String) -> (ApiError, About) {
+        self.limitation_once("checker-broke", format!("{}: {why}", self.step_label()));
+        (ApiError::internal(why), About::Other)
+    }
+
     fn target(&self) -> Target<'_> {
         Target {
             name: LABEL,
@@ -2970,8 +3164,31 @@ impl Site for PeerVerdictSite<'_> {
             let about = about_of(&outcome, reaching);
             (target.reach_error(outcome, reaching), about)
         };
-        let prepared = target.reach_prepare().map_err(&told)?;
-        run(&target, &prepared).map_err(|outcome| told(target.reach_settle(&prepared, outcome)))
+        let prepared = target.reach_prepare().map_err(told)?;
+        let checker = self.checker.map(|one| &one.checker);
+        if let Some(checker) = checker {
+            match checker.wait_ready(self.keep_going) {
+                Ok(()) => {}
+                Err(NotReady::Cancelled) => {
+                    return Err((
+                        ApiError::new(
+                            ErrorCode::SysembleCancelled,
+                            "cancelled while the checker machine was starting",
+                        ),
+                        About::Other,
+                    ))
+                }
+                Err(NotReady::Broken(why)) => return Err(self.checker_broke(why)),
+            }
+        }
+        let done = run(&target, &prepared);
+        if let Some(checker) = checker {
+            self.keep_transcript(checker);
+            if let (Err(_), Some(why)) = (&done, checker.broken()) {
+                return Err(self.checker_broke(why));
+            }
+        }
+        done.map_err(|outcome| told(target.reach_settle(&prepared, outcome)))
     }
 
     fn recognizer(&self) -> Arc<dyn Recognizer> {
@@ -2988,9 +3205,9 @@ impl Site for PeerVerdictSite<'_> {
 
     fn out_path(&self, dst: &str) -> Result<String, reach::Outcome> {
         let (name, path) = self
-            .driver
-            .outbox()
-            .map_err(|error| reach::Outcome::Tool(error.message))?;
+            .checker
+            .map(|one| one.checker.outbox())
+            .ok_or_else(|| reach::Outcome::Tool("this verdict has no checker".to_string()))?;
         self.shared
             .borrow_mut()
             .coming_out
@@ -3063,9 +3280,9 @@ impl Site for PeerVerdictSite<'_> {
             (shared.run, shared.index)
         };
         let kept = self
-            .driver
-            .take_out(&name, COPY_MAX_BYTES)
-            .map_err(|error| error.message)
+            .checker
+            .and_then(|one| one.checker.take_out(&name))
+            .ok_or_else(|| "the checker did not bring it".to_string())
             .and_then(|bytes| {
                 if bytes.len() as u64 != moved.bytes || hex(Sha256::digest(&bytes)) != moved.sha256
                 {
@@ -3092,6 +3309,7 @@ impl Site for PeerVerdictSite<'_> {
             shared.run = run;
             shared.index = index;
             shared.coming_out.clear();
+            shared.inventory_asked = (kind == sysemble_api::StepKind::Sbom).then_some(0);
         }
         self.began(run, kind, true);
     }
@@ -3102,6 +3320,29 @@ impl Site for PeerVerdictSite<'_> {
 
     fn run_ended(&self, run: u32) {
         self.finished(run);
+    }
+
+    fn via(&self) -> sysemble_api::SbomVia {
+        match self.checker {
+            Some(_) => sysemble_api::SbomVia::Checker,
+            None => sysemble_api::SbomVia::Guest,
+        }
+    }
+
+    fn keep_inventory(
+        &self,
+        document: &[u8],
+        raw: &[(String, Vec<u8>)],
+    ) -> std::io::Result<Option<String>> {
+        let shared = self.shared.borrow();
+        KeptAt {
+            staging: self.staging,
+            run: self.repeated.then_some(shared.run),
+            index: shared.index,
+            target: None,
+        }
+        .keep(document, raw)
+        .map(Some)
     }
 }
 
@@ -3180,6 +3421,7 @@ impl Rig for VerifierRig<'_> {
             shared.run = run;
             shared.index = index;
             shared.coming_out.clear();
+            shared.inventory_asked = (kind == sysemble_api::StepKind::Sbom).then_some(0);
         }
         for (name, site) in self.sites() {
             site.began(run, kind, name == target);

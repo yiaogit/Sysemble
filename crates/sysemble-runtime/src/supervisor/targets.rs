@@ -24,6 +24,7 @@ use sysemble_api::{
     MAX_TIMEOUT_S,
 };
 
+use super::window::WindowKey;
 use super::{checkpoint, Supervisor};
 use crate::exec::{CapturedOutput, ExecError, ExecRequest, Executor, WorkspaceAccess};
 use crate::nodes::repo::{open_root, read_small};
@@ -46,7 +47,7 @@ use crate::target::{DriverError, Instance, StatusReport, TargetDriver};
 
 /// The guest port of a peer target's network card: a card when its
 /// effective network is `ssh` (the default), none when it is `none`.
-fn peer_network_port(definition: &TargetDefinition) -> Option<u16> {
+pub(super) fn peer_network_port(definition: &TargetDefinition) -> Option<u16> {
     (definition.network() == Some(sysemble_api::PeerNetworkMode::Ssh)).then(|| {
         definition
             .access
@@ -1074,15 +1075,15 @@ impl Supervisor {
         };
         // A peer target takes room in the host's budget, not the
         // workspace's (MP contract item 6).
-        match (&definition, &existing) {
+        let _room = match (&definition, &existing) {
             (Some(definition), _) if definition.is_peer() => {
-                self.peer_room(&name, &which, definition.memory_mb(), true, &roster)?;
+                Some(self.peer_room(&name, &which, definition.memory_mb(), true, &roster)?)
             }
             (None, Some(existing)) if existing.is_peer() => {
-                self.peer_room(&name, &which, existing.memory_mb, false, &roster)?;
+                Some(self.peer_room(&name, &which, existing.memory_mb, false, &roster)?)
             }
-            _ => {}
-        }
+            _ => None,
+        };
         let networks = roster.networks().map_err(|error| {
             ApiError::internal(format!(
                 "the networks of workspace `{name}` cannot be read: {error}"
@@ -1383,7 +1384,11 @@ impl Supervisor {
                 // answer is the one N8 gives for a name that is not there.
                 let named_and_absent =
                     params.name.is_some() && matches!(target.store.load(), Ok(None));
+                // The window goes with the machine, closed or not.
+                let which = target.store.target_name();
+                self.close_windows_to_stop(target.name, Some(which));
                 let result = target.down(params.keep)?;
+                self.windows.reset(&WindowKey::target(target.name, which));
                 if named_and_absent {
                     return Err(target.no_target());
                 }
@@ -1558,11 +1563,20 @@ impl Supervisor {
             session,
             "target.input",
             |target, _| {
+                let to = params.to.unwrap_or(InputSink::Keyboard);
+                // Held until the last key is sent, or this fails. The serial
+                // port is not something a window types into.
+                let _sending = match to {
+                    InputSink::Serial => None,
+                    InputSink::Keyboard => {
+                        self.enter_target_input(target.name, target.store.target_name())?
+                    }
+                };
                 target.input(
                     params.text.as_deref(),
                     &params.keys,
                     &params.pointer,
-                    params.to.unwrap_or(InputSink::Keyboard),
+                    to,
                     &|| !events.is_closed(),
                 )
             },

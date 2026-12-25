@@ -1,0 +1,170 @@
+{"height":800,"kind":"window_moved","seq":0,"time":"2026-12-22T22:38:09.723Z","unix_ms":1797979089723,"width":1024,"x":223,"y":112}
+{"content_height":768,"content_width":1024,"kind":"show","reason":"startup","seq":1,"time":"2026-12-22T22:38:09.745Z","unix_ms":1797979089744}
+{"kind":"became_key","seq":2,"time":"2026-12-22T22:38:09.779Z","unix_ms":1797979089779}
+{"kind":"vm_started","seq":3,"time":"2026-12-22T22:38:09.882Z","unix_ms":1797979089882}
+{"kind":"desktop_ready","seq":4,"time":"2026-12-22T22:38:17.392Z","unix_ms":1797979097392}
+{"kind":"desktop_terminal_reader_ready","seq":5,"time":"2026-12-22T22:38:20.187Z","unix_ms":1797979100187}
+{"kind":"guest_input_ready","path":"<repo>/target/spike-logs/2026-12-22-part-b/desktop-regular/guest-input.raw","seq":6,"time":"2026-12-22T22:38:20.189Z","unix_ms":1797979100188}
+{"kind":"resigned_key","seq":7,"time":"2026-12-22T22:56:32.908Z","unix_ms":1797980192908}
+{"kind":"became_key","seq":8,"time":"2026-12-23T02:13:12.287Z","unix_ms":1797991992287}
+{"kind":"resigned_key","seq":9,"time":"2026-12-23T02:13:14.334Z","unix_ms":1797991994334}
+{"kind":"became_key","seq":10,"time":"2026-12-23T02:15:11.363Z","unix_ms":1797992111363}
+{"kind":"resigned_key","seq":11,"time":"2026-12-23T02:16:34.152Z","unix_ms":1797992194152}
+{"kind":"became_key","seq":12,"time":"2026-12-23T02:16:34.451Z","unix_ms":1797992194452}
+{"height":800,"kind":"window_moved","seq":13,"time":"2026-12-23T02:16:45.557Z","unix_ms":1797992205558,"width":1024,"x":20,"y":118}
+{"kind":"resigned_key","seq":14,"time":"2026-12-23T02:29:19.118Z","unix_ms":1797992959118}
+{"kind":"became_key","seq":15,"time":"2026-12-23T06:45:55.270Z","unix_ms":1798008355270}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":16,"time":"2026-12-23T06:46:03.157Z","unix_ms":1798008363157,"width":1102}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":17,"time":"2026-12-23T06:46:03.170Z","unix_ms":1798008363170,"width":1164}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":18,"time":"2026-12-23T06:46:03.191Z","unix_ms":1798008363191,"width":1213}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":19,"time":"2026-12-23T06:46:03.206Z","unix_ms":1798008363207,"width":1249}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":20,"time":"2026-12-23T06:46:03.223Z","unix_ms":1798008363223,"width":1275}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":21,"time":"2026-12-23T06:46:03.240Z","unix_ms":1798008363240,"width":1293}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":22,"time":"2026-12-23T06:46:03.255Z","unix_ms":1798008363255,"width":1303}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":23,"time":"2026-12-23T06:46:03.272Z","unix_ms":1798008363272,"width":1309}
+{"fullscreen":false,"height":768,"kind":"content_size_changed","seq":24,"time":"2026-12-23T06:46:03.286Z","unix_ms":1798008363286,"width":1311}
+{"fullscreen":false,"height":715,"kind":"content_size_changed","seq":25,"time":"2026-12-23T06:46:09.102Z","unix_ms":1798008369103,"width":1216}
+{"fullscreen":false,"height":666,"kind":"content_size_changed","seq":26,"time":"2026-12-23T06:46:09.125Z","unix_ms":1798008369125,"width":1128}
+{"fullscreen":false,"height":620,"kind":"content_size_changed","seq":27,"time":"2026-12-23T06:46:09.136Z","unix_ms":1798008369136,"width":1046}
+{"fullscreen":false,"height":577,"kind":"content_size_changed","seq":28,"time":"2026-12-23T06:46:09.155Z","unix_ms":1798008369155,"width":970}
+{"fullscreen":false,"height":538,"kind":"content_size_changed","seq":29,"time":"2026-12-23T06:46:09.172Z","unix_ms":1798008369172,"width":900}
+{"fullscreen":false,"height":502,"kind":"content_size_changed","seq":30,"time":"2026-12-23T06:46:09.192Z","unix_ms":1798008369192,"width":836}
+{"fullscreen":false,"height":469,"kind":"content_size_changed","seq":31,"time":"2026-12-23T06:46:09.206Z","unix_ms":1798008369206,"width":777}
+{"fullscreen":false,"height":439,"kind":"content_size_changed","seq":32,"time":"2026-12-23T06:46:09.221Z","unix_ms":1798008369222,"width":723}
+{"fullscreen":false,"height":411,"kind":"content_size_changed","seq":33,"time":"2026-12-23T06:46:09.237Z","unix_ms":1798008369238,"width":674}
+{"fullscreen":false,"height":386,"kind":"content_size_changed","seq":34,"time":"2026-12-23T06:46:09.255Z","unix_ms":1798008369255,"width":629}
+{"fullscreen":false,"height":384,"kind":"content_size_changed","seq":35,"time":"2026-12-23T06:46:09.271Z","unix_ms":1798008369272,"width":590}
+{"fullscreen":false,"height":384,"kind":"content_size_changed","seq":36,"time":"2026-12-23T06:46:09.289Z","unix_ms":1798008369289,"width":554}
+{"fullscreen":false,"height":384,"kind":"content_size_changed","seq":37,"time":"2026-12-23T06:46:09.306Z","unix_ms":1798008369306,"width":522}
+{"fullscreen":false,"height":384,"kind":"content_size_changed","seq":38,"time":"2026-12-23T06:46:09.323Z","unix_ms":1798008369324,"width":512}
+{"fullscreen":false,"height":428,"kind":"content_size_changed","seq":39,"time":"2026-12-23T06:46:15.683Z","unix_ms":1798008375684,"width":590}
+{"fullscreen":false,"height":469,"kind":"content_size_changed","seq":40,"time":"2026-12-23T06:46:15.701Z","unix_ms":1798008375701,"width":661}
+{"fullscreen":false,"height":506,"kind":"content_size_changed","seq":41,"time":"2026-12-23T06:46:15.717Z","unix_ms":1798008375717,"width":726}
+{"fullscreen":false,"height":540,"kind":"content_size_changed","seq":42,"time":"2026-12-23T06:46:15.733Z","unix_ms":1798008375733,"width":786}
+{"fullscreen":false,"height":571,"kind":"content_size_changed","seq":43,"time":"2026-12-23T06:46:15.752Z","unix_ms":1798008375752,"width":839}
+{"fullscreen":false,"height":599,"kind":"content_size_changed","seq":44,"time":"2026-12-23T06:46:15.769Z","unix_ms":1798008375769,"width":888}
+{"fullscreen":false,"height":624,"kind":"content_size_changed","seq":45,"time":"2026-12-23T06:46:15.786Z","unix_ms":1798008375786,"width":931}
+{"fullscreen":false,"height":646,"kind":"content_size_changed","seq":46,"time":"2026-12-23T06:46:15.802Z","unix_ms":1798008375802,"width":969}
+{"fullscreen":false,"height":665,"kind":"content_size_changed","seq":47,"time":"2026-12-23T06:46:15.821Z","unix_ms":1798008375821,"width":1003}
+{"fullscreen":false,"height":682,"kind":"content_size_changed","seq":48,"time":"2026-12-23T06:46:15.839Z","unix_ms":1798008375839,"width":1033}
+{"fullscreen":false,"height":697,"kind":"content_size_changed","seq":49,"time":"2026-12-23T06:46:15.855Z","unix_ms":1798008375855,"width":1059}
+{"fullscreen":false,"height":709,"kind":"content_size_changed","seq":50,"time":"2026-12-23T06:46:15.873Z","unix_ms":1798008375873,"width":1081}
+{"fullscreen":false,"height":720,"kind":"content_size_changed","seq":51,"time":"2026-12-23T06:46:15.889Z","unix_ms":1798008375890,"width":1099}
+{"fullscreen":false,"height":729,"kind":"content_size_changed","seq":52,"time":"2026-12-23T06:46:15.908Z","unix_ms":1798008375908,"width":1115}
+{"fullscreen":false,"height":736,"kind":"content_size_changed","seq":53,"time":"2026-12-23T06:46:15.925Z","unix_ms":1798008375926,"width":1128}
+{"fullscreen":false,"height":742,"kind":"content_size_changed","seq":54,"time":"2026-12-23T06:46:15.942Z","unix_ms":1798008375942,"width":1138}
+{"fullscreen":false,"height":747,"kind":"content_size_changed","seq":55,"time":"2026-12-23T06:46:15.959Z","unix_ms":1798008375959,"width":1146}
+{"fullscreen":false,"height":750,"kind":"content_size_changed","seq":56,"time":"2026-12-23T06:46:15.976Z","unix_ms":1798008375975,"width":1152}
+{"fullscreen":false,"height":753,"kind":"content_size_changed","seq":57,"time":"2026-12-23T06:46:15.991Z","unix_ms":1798008375991,"width":1156}
+{"fullscreen":false,"height":754,"kind":"content_size_changed","seq":58,"time":"2026-12-23T06:46:16.013Z","unix_ms":1798008376013,"width":1159}
+{"fullscreen":false,"height":755,"kind":"content_size_changed","seq":59,"time":"2026-12-23T06:46:16.029Z","unix_ms":1798008376029,"width":1161}
+{"fullscreen":false,"height":756,"kind":"content_size_changed","seq":60,"time":"2026-12-23T06:46:16.047Z","unix_ms":1798008376047,"width":1162}
+{"fullscreen":false,"height":755,"kind":"content_size_changed","seq":61,"time":"2026-12-23T06:46:16.064Z","unix_ms":1798008376064,"width":1169}
+{"fullscreen":false,"height":757,"kind":"content_size_changed","seq":62,"time":"2026-12-23T06:46:16.080Z","unix_ms":1798008376080,"width":1174}
+{"item":"Enter Full Screen","kind":"menu_item_clicked","seq":63,"time":"2026-12-23T06:46:26.133Z","unix_ms":1798008386134}
+{"fullscreen":false,"height":923,"kind":"content_size_changed","seq":64,"time":"2026-12-23T06:46:26.154Z","unix_ms":1798008386154,"width":1470}
+{"content_height":923,"content_width":1470,"kind":"fullscreen_entered","seq":65,"time":"2026-12-23T06:46:26.712Z","unix_ms":1798008386712}
+{"kind":"resigned_key","seq":66,"time":"2026-12-23T06:46:37.696Z","unix_ms":1798008397696}
+{"kind":"became_key","seq":67,"time":"2026-12-23T06:47:05.889Z","unix_ms":1798008425889}
+{"item":"Exit Full Screen","kind":"menu_item_clicked","seq":68,"time":"2026-12-23T06:47:35.668Z","unix_ms":1798008455669}
+{"fullscreen":true,"height":757,"kind":"content_size_changed","seq":69,"time":"2026-12-23T06:47:35.701Z","unix_ms":1798008455701,"width":1174}
+{"kind":"fullscreen_exited","seq":70,"time":"2026-12-23T06:47:36.233Z","unix_ms":1798008456233}
+{"height":789,"kind":"window_moved","seq":71,"time":"2026-12-23T06:47:36.234Z","unix_ms":1798008456234,"width":1174,"x":20,"y":129}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":72,"time":"2026-12-23T06:48:00.142Z","unix_ms":1798008480143}
+{"chars":44,"kind":"typing_confirmed_needed","line_count":3,"seq":73,"time":"2026-12-23T06:48:00.188Z","unix_ms":1798008480188}
+{"kind":"resigned_key","seq":74,"time":"2026-12-23T06:48:00.203Z","unix_ms":1798008480203}
+{"chars":0,"kind":"typing_cancelled","reason":"confirmCancel","seq":75,"time":"2026-12-23T06:48:05.747Z","unix_ms":1798008485747}
+{"kind":"became_key","seq":76,"time":"2026-12-23T06:48:05.749Z","unix_ms":1798008485749}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":77,"time":"2026-12-23T06:48:09.464Z","unix_ms":1798008489465}
+{"chars":44,"kind":"typing_confirmed_needed","line_count":3,"seq":78,"time":"2026-12-23T06:48:09.484Z","unix_ms":1798008489484}
+{"kind":"resigned_key","seq":79,"time":"2026-12-23T06:48:09.498Z","unix_ms":1798008489498}
+{"chars":44,"kind":"typing_started","origin":"clipboard-confirm","seq":80,"time":"2026-12-23T06:48:15.162Z","unix_ms":1798008495162}
+{"kind":"became_key","seq":81,"time":"2026-12-23T06:48:15.164Z","unix_ms":1798008495164}
+{"chars":44,"duration_ms":596.78966700000001,"kind":"typing_finished","seq":82,"time":"2026-12-23T06:48:15.759Z","unix_ms":1798008495759}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":83,"time":"2026-12-23T06:48:34.116Z","unix_ms":1798008514116}
+{"chars":20,"kind":"typing_started","origin":"clipboard","seq":84,"time":"2026-12-23T06:48:34.118Z","unix_ms":1798008514118}
+{"chars":20,"duration_ms":142.40591599999999,"kind":"typing_finished","seq":85,"time":"2026-12-23T06:48:34.260Z","unix_ms":1798008514261}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":86,"time":"2026-12-23T06:48:39.684Z","unix_ms":1798008519685}
+{"chars":20,"kind":"typing_started","origin":"clipboard","seq":87,"time":"2026-12-23T06:48:39.686Z","unix_ms":1798008519686}
+{"chars":20,"duration_ms":138.52600000000001,"kind":"typing_finished","seq":88,"time":"2026-12-23T06:48:39.824Z","unix_ms":1798008519824}
+{"kind":"resigned_key","seq":89,"time":"2026-12-23T06:48:57.778Z","unix_ms":1798008537778}
+{"kind":"became_key","seq":90,"time":"2026-12-23T06:49:00.075Z","unix_ms":1798008540075}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":91,"time":"2026-12-23T06:49:03.800Z","unix_ms":1798008543800}
+{"chars":23,"kind":"typing_started","origin":"clipboard","seq":92,"time":"2026-12-23T06:49:03.804Z","unix_ms":1798008543804}
+{"chars":23,"duration_ms":183.26358300000001,"kind":"typing_finished","seq":93,"time":"2026-12-23T06:49:03.987Z","unix_ms":1798008543987}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":94,"time":"2026-12-23T06:49:25.183Z","unix_ms":1798008565183}
+{"chars":992,"kind":"typing_started","origin":"clipboard","seq":95,"time":"2026-12-23T06:49:25.187Z","unix_ms":1798008565188}
+{"chars":204,"kind":"typing_cancelled","reason":"physical_key","seq":96,"time":"2026-12-23T06:49:26.878Z","unix_ms":1798008566878}
+{"kind":"released_all_input","reason":"cancelTyping","seq":97,"time":"2026-12-23T06:49:26.878Z","unix_ms":1798008566878}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":98,"time":"2026-12-23T06:49:45.084Z","unix_ms":1798008585084}
+{"chars":992,"kind":"typing_started","origin":"clipboard","seq":99,"time":"2026-12-23T06:49:45.086Z","unix_ms":1798008585086}
+{"kind":"close_button","seq":100,"time":"2026-12-23T06:49:46.947Z","unix_ms":1798008586947}
+{"chars":223,"kind":"typing_cancelled","reason":"hide","seq":101,"time":"2026-12-23T06:49:46.948Z","unix_ms":1798008586948}
+{"kind":"released_all_input","reason":"cancelTyping","seq":102,"time":"2026-12-23T06:49:46.948Z","unix_ms":1798008586948}
+{"kind":"released_all_input","reason":"hide","seq":103,"time":"2026-12-23T06:49:46.949Z","unix_ms":1798008586948}
+{"kind":"hide_started","reason":"closeButton","seq":104,"time":"2026-12-23T06:49:46.949Z","unix_ms":1798008586949}
+{"kind":"resigned_key","seq":105,"time":"2026-12-23T06:49:46.951Z","unix_ms":1798008586950}
+{"kind":"hide","reason":"closeButton","seq":106,"time":"2026-12-23T06:49:46.953Z","unix_ms":1798008586953}
+{"item":"Show the window","kind":"menu_item_clicked","seq":107,"time":"2026-12-23T06:50:23.382Z","unix_ms":1798008623382}
+{"kind":"became_key","seq":108,"time":"2026-12-23T06:50:23.384Z","unix_ms":1798008623384}
+{"content_height":757,"content_width":1174,"kind":"show","reason":"menu-show","seq":109,"time":"2026-12-23T06:50:23.385Z","unix_ms":1798008623385}
+{"kind":"close_button","seq":110,"time":"2026-12-23T06:50:32.663Z","unix_ms":1798008632663}
+{"kind":"released_all_input","reason":"hide","seq":111,"time":"2026-12-23T06:50:32.664Z","unix_ms":1798008632664}
+{"kind":"hide_started","reason":"closeButton","seq":112,"time":"2026-12-23T06:50:32.665Z","unix_ms":1798008632665}
+{"kind":"resigned_key","seq":113,"time":"2026-12-23T06:50:32.668Z","unix_ms":1798008632669}
+{"kind":"hide","reason":"closeButton","seq":114,"time":"2026-12-23T06:50:32.671Z","unix_ms":1798008632671}
+{"item":"Show the window","kind":"menu_item_clicked","seq":115,"time":"2026-12-23T06:50:36.398Z","unix_ms":1798008636398}
+{"kind":"became_key","seq":116,"time":"2026-12-23T06:50:36.400Z","unix_ms":1798008636400}
+{"content_height":757,"content_width":1174,"kind":"show","reason":"menu-show","seq":117,"time":"2026-12-23T06:50:36.401Z","unix_ms":1798008636401}
+{"item":"Send 30 timed keys","kind":"menu_item_clicked","seq":118,"time":"2026-12-23T06:51:23.692Z","unix_ms":1798008683692}
+{"count":30,"interval_ms":1000,"key":"x","kind":"timed_keys_started","seq":119,"time":"2026-12-23T06:51:23.693Z","unix_ms":1798008683693}
+{"key":"x","kind":"timed_key_sent","n":1,"seq":120,"time":"2026-12-23T06:51:24.744Z","unix_ms":1798008684744}
+{"key":"x","kind":"timed_key_sent","n":2,"seq":121,"time":"2026-12-23T06:51:25.797Z","unix_ms":1798008685797}
+{"key":"x","kind":"timed_key_sent","n":3,"seq":122,"time":"2026-12-23T06:51:26.850Z","unix_ms":1798008686850}
+{"key":"x","kind":"timed_key_sent","n":4,"seq":123,"time":"2026-12-23T06:51:27.902Z","unix_ms":1798008687902}
+{"key":"x","kind":"timed_key_sent","n":5,"seq":124,"time":"2026-12-23T06:51:28.954Z","unix_ms":1798008688954}
+{"key":"x","kind":"timed_key_sent","n":6,"seq":125,"time":"2026-12-23T06:51:30.007Z","unix_ms":1798008690007}
+{"key":"x","kind":"timed_key_sent","n":7,"seq":126,"time":"2026-12-23T06:51:31.056Z","unix_ms":1798008691057}
+{"key":"x","kind":"timed_key_sent","n":8,"seq":127,"time":"2026-12-23T06:51:32.111Z","unix_ms":1798008692111}
+{"key":"x","kind":"timed_key_sent","n":9,"seq":128,"time":"2026-12-23T06:51:33.164Z","unix_ms":1798008693164}
+{"key":"x","kind":"timed_key_sent","n":10,"seq":129,"time":"2026-12-23T06:51:34.216Z","unix_ms":1798008694216}
+{"key":"x","kind":"timed_key_sent","n":11,"seq":130,"time":"2026-12-23T06:51:35.269Z","unix_ms":1798008695269}
+{"key":"x","kind":"timed_key_sent","n":12,"seq":131,"time":"2026-12-23T06:51:36.321Z","unix_ms":1798008696321}
+{"key":"x","kind":"timed_key_sent","n":13,"seq":132,"time":"2026-12-23T06:51:37.369Z","unix_ms":1798008697369}
+{"key":"x","kind":"timed_key_sent","n":14,"seq":133,"time":"2026-12-23T06:51:38.421Z","unix_ms":1798008698421}
+{"key":"x","kind":"timed_key_sent","n":15,"seq":134,"time":"2026-12-23T06:51:39.469Z","unix_ms":1798008699469}
+{"key":"x","kind":"timed_key_sent","n":16,"seq":135,"time":"2026-12-23T06:51:40.522Z","unix_ms":1798008700522}
+{"key":"x","kind":"timed_key_sent","n":17,"seq":136,"time":"2026-12-23T06:51:41.569Z","unix_ms":1798008701569}
+{"key":"x","kind":"timed_key_sent","n":18,"seq":137,"time":"2026-12-23T06:51:42.622Z","unix_ms":1798008702623}
+{"key":"x","kind":"timed_key_sent","n":19,"seq":138,"time":"2026-12-23T06:51:43.671Z","unix_ms":1798008703671}
+{"key":"x","kind":"timed_key_sent","n":20,"seq":139,"time":"2026-12-23T06:51:44.720Z","unix_ms":1798008704720}
+{"key":"x","kind":"timed_key_sent","n":21,"seq":140,"time":"2026-12-23T06:51:45.768Z","unix_ms":1798008705769}
+{"key":"x","kind":"timed_key_sent","n":22,"seq":141,"time":"2026-12-23T06:51:46.820Z","unix_ms":1798008706820}
+{"key":"x","kind":"timed_key_sent","n":23,"seq":142,"time":"2026-12-23T06:51:47.869Z","unix_ms":1798008707868}
+{"key":"x","kind":"timed_key_sent","n":24,"seq":143,"time":"2026-12-23T06:51:48.920Z","unix_ms":1798008708921}
+{"key":"x","kind":"timed_key_sent","n":25,"seq":144,"time":"2026-12-23T06:51:49.969Z","unix_ms":1798008709969}
+{"key":"x","kind":"timed_key_sent","n":26,"seq":145,"time":"2026-12-23T06:51:51.023Z","unix_ms":1798008711023}
+{"key":"x","kind":"timed_key_sent","n":27,"seq":146,"time":"2026-12-23T06:51:52.077Z","unix_ms":1798008712077}
+{"key":"x","kind":"timed_key_sent","n":28,"seq":147,"time":"2026-12-23T06:51:53.128Z","unix_ms":1798008713128}
+{"key":"x","kind":"timed_key_sent","n":29,"seq":148,"time":"2026-12-23T06:51:54.182Z","unix_ms":1798008714182}
+{"key":"x","kind":"timed_key_sent","n":30,"seq":149,"time":"2026-12-23T06:51:55.236Z","unix_ms":1798008715236}
+{"count":30,"duration_ms":31545.535790999998,"kind":"timed_keys_finished","seq":150,"time":"2026-12-23T06:51:55.238Z","unix_ms":1798008715239}
+{"kind":"resigned_key","seq":151,"time":"2026-12-23T06:52:28.281Z","unix_ms":1798008748281}
+{"kind":"became_key","seq":152,"time":"2026-12-23T06:53:12.274Z","unix_ms":1798008792274}
+{"kind":"resigned_key","seq":153,"time":"2026-12-23T06:53:26.293Z","unix_ms":1798008806293}
+{"kind":"became_key","seq":154,"time":"2026-12-23T06:53:46.742Z","unix_ms":1798008826742}
+{"kind":"resigned_key","seq":155,"time":"2026-12-23T06:53:57.599Z","unix_ms":1798008837599}
+{"kind":"became_key","seq":156,"time":"2026-12-23T06:53:57.839Z","unix_ms":1798008837840}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":157,"time":"2026-12-23T06:54:14.344Z","unix_ms":1798008854345}
+{"chars":992,"kind":"typing_started","origin":"clipboard","seq":158,"time":"2026-12-23T06:54:14.346Z","unix_ms":1798008854346}
+{"chars":992,"duration_ms":9057.4818749999995,"kind":"typing_finished","seq":159,"time":"2026-12-23T06:54:23.404Z","unix_ms":1798008863404}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":160,"time":"2026-12-23T06:54:26.747Z","unix_ms":1798008866748}
+{"chars":992,"kind":"typing_started","origin":"clipboard","seq":161,"time":"2026-12-23T06:54:26.749Z","unix_ms":1798008866750}
+{"chars":992,"duration_ms":9080.5434580000001,"kind":"typing_finished","seq":162,"time":"2026-12-23T06:54:35.830Z","unix_ms":1798008875830}
+{"item":"Type the clipboard's text into the guest","kind":"menu_item_clicked","seq":163,"time":"2026-12-23T06:54:39.146Z","unix_ms":1798008879147}
+{"chars":992,"kind":"typing_started","origin":"clipboard","seq":164,"time":"2026-12-23T06:54:39.148Z","unix_ms":1798008879148}
+{"chars":992,"duration_ms":8867.5628340000003,"kind":"typing_finished","seq":165,"time":"2026-12-23T06:54:48.016Z","unix_ms":1798008888016}
+{"item":"Quit s36 show","kind":"menu_item_clicked","seq":166,"time":"2026-12-23T06:55:06.144Z","unix_ms":1798008906144}
+{"kind":"shutdown_started","reason":"applicationShouldTerminate","seq":167,"time":"2026-12-23T06:55:06.149Z","unix_ms":1798008906149}
+{"kind":"released_all_input","reason":"shutdown","seq":168,"time":"2026-12-23T06:55:06.150Z","unix_ms":1798008906150}
+{"kind":"shutdown_finished","seq":169,"time":"2026-12-23T06:55:06.325Z","unix_ms":1798008906325}

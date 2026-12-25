@@ -411,7 +411,10 @@ fn run_method(invocation: MethodInvocation) -> u8 {
         if let Wait::Seconds(seconds) = invocation.wait {
             params["timeout_s"] = json!(seconds);
         }
-        let endless_check_wait = matches!(spec.name, "check.run" | "verify.run" | "bisect.run")
+        let endless_check_wait = (matches!(
+            spec.name,
+            "check.run" | "verify.run" | "bisect.run" | "verify.compare" | "verify.probe"
+        ) || crate::format::is_portable_job(spec.name))
             && invocation.wait == Wait::Default;
         if endless_check_wait {
             params["timeout_s"] = json!(60);

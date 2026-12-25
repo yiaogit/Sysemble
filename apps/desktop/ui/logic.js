@@ -8,7 +8,7 @@
 
   // Views whose text contains relative times ("12 min ago"). Only these are
   // redrawn when the minute changes; the others show no such text.
-  const CLOCKED_VIEWS = new Set(["inbox", "stations", "tree", "log"]);
+  const CLOCKED_VIEWS = new Set(["inbox", "stations", "records", "tree", "log"]);
 
   // The page is rebuilt whenever this string changes, and a rebuild closes an
   // open menu and drops the keyboard focus. So it may change only when what
@@ -20,7 +20,10 @@
   // only there, so reading it late does not redraw another view.
   function redrawKey({ snapshot, view, lang, inboxIds, nowMs, trees }) {
     const minute = CLOCKED_VIEWS.has(view) ? Math.floor(nowMs / 60000) : 0;
-    return JSON.stringify([snapshot, view, lang, inboxIds, minute, view === "tree" ? trees || null : null]);
+    // When a window's state was last heard changes with every read and is on
+    // the page only while the state is not confirmed, when it stands still.
+    const shown = (key, value) => (key === "window_as_of" ? undefined : value);
+    return JSON.stringify([snapshot, view, lang, inboxIds, minute, view === "tree" ? trees || null : null], shown);
   }
 
   // The runtime lists jobs by id, which says nothing about time.
@@ -171,7 +174,8 @@
   }
 
   function nodeVerdict(node) {
-    const evidence = node && Array.isArray(node.evidence) ? node.evidence : [];
+    // A run with a known defect put in says nothing about the state.
+    const evidence = (node && Array.isArray(node.evidence) ? node.evidence : []).filter((item) => !item.defect);
     return evidence.length > 0 ? evidence[evidence.length - 1].verdict || null : null;
   }
 
@@ -197,7 +201,7 @@
 
   // Gates whose approval the device owner must confirm first (M4 contract
   // Q3 item 3). Denying never needs it.
-  const OWNER_GATES = new Set(["waiver", "release"]);
+  const OWNER_GATES = new Set(["waiver", "release", "evidence_sign"]);
 
   const ms = (text) => {
     const value = Date.parse(text || "");
@@ -622,6 +626,117 @@
     return list.filter((entry) => Array.isArray(entry.attached_to) && entry.attached_to.includes(env)).map((entry) => entry.name);
   }
 
+  /* --------------------------------------- the native window (MV contract) */
+
+  // The window of a workspace, from its status: `{known, open, fullscreen,
+  // asOf}`, or null when the workspace has no display.
+  function envWindow(status) {
+    const display = status && status.display;
+    if (!display || typeof display.window_known !== "boolean") return null;
+    return {
+      known: display.window_known,
+      open: Boolean(display.window_open),
+      fullscreen: Boolean(display.fullscreen),
+      asOf: display.window_as_of || null,
+    };
+  }
+
+  // What the page knows of a target from an answer of `target.status`:
+  // `{env, name, backend, window, at}`. Only a peer target has a window.
+  // When it could not be read, what was known stays, with its window no
+  // longer confirmed; `before` for another target counts for nothing.
+  function targetKnown(before, env, name, answer, nowMs) {
+    const data = answer && answer.ok === true ? answer.data : null;
+    if (data && typeof data.backend === "string") {
+      const said = data.backend === "peer" ? data.window : null;
+      const window = said
+        ? { known: said.known === true, open: Boolean(said.open), fullscreen: Boolean(said.fullscreen), asOf: said.as_of || null }
+        : null;
+      return { env, name, backend: data.backend, window, at: nowMs };
+    }
+    if (!before || before.env !== env || before.name !== name) return null;
+    return before.window ? { ...before, window: { ...before.window, known: false } } : before;
+  }
+
+  // Whether to read a target's status again. A peer target's window can be
+  // closed in the window itself, so it is read on every turn; the backend
+  // of the others does not change under the page.
+  const TARGET_FRESH_MS = 10000;
+  function targetStale(known, env, name, nowMs) {
+    if (!known || known.env !== env || known.name !== name) return true;
+    return known.backend === "peer" || nowMs - known.at >= TARGET_FRESH_MS;
+  }
+
+  // The names of the machines with a window command on its way.
+  function windowKey(env, name) {
+    return name ? `${env}/${name}` : env;
+  }
+
+  // Take the turn of one machine: false when a command of its is still on
+  // its way, so that a second click sends nothing.
+  function windowBegin(sending, key) {
+    if (sending.has(key)) return false;
+    sending.add(key);
+    return true;
+  }
+
+  // The window buttons of one machine, or null when there are none to offer:
+  // the machine has no window, does not run, or the user is not in control.
+  //   window:  from `envWindow` or `targetKnown`
+  //   sending: the action on its way for this machine, or null
+  //   busy:    something else is being done to the workspace
+  // Each button is `{act, disabled, working}`. While the state is not
+  // confirmed the buttons are the ones that fitted last, all disabled.
+  function windowControls({ window, mine, running, sending, busy }) {
+    if (!window || !mine || !running) return null;
+    const acts = window.open ? ["close", window.fullscreen ? "leave_fullscreen" : "enter_fullscreen"] : ["open"];
+    const disabled = !window.known || Boolean(sending) || Boolean(busy);
+    return {
+      known: window.known,
+      asOf: window.known ? null : window.asOf,
+      buttons: acts.map((act) => ({ act, disabled, working: act === sending })),
+    };
+  }
+
+  // What a window button asks of the host.
+  function windowRequest(act) {
+    switch (act) {
+      case "open":
+        return { action: "open", fullscreen: null };
+      case "enter_fullscreen":
+        return { action: "open", fullscreen: true };
+      case "leave_fullscreen":
+        return { action: "open", fullscreen: false };
+      case "close":
+        return { action: "close", fullscreen: null };
+      default:
+        return null;
+    }
+  }
+
+  // Whether clicks and keys on a target's picture go to the target (MV
+  // contract 2.5 item 26): not while its window is open, or is being opened
+  // or closed. When the state is not confirmed the last one heard decides;
+  // the runtime refuses what does not fit.
+  function screenTakesInput({ mine, running, window, sending }) {
+    return Boolean(mine && running && !sending && !(window && window.open));
+  }
+
+  // What a History row of the window methods says besides who and where: the
+  // runtime's own sentence, for what was done in the window or by the
+  // system, as `{text}`; for a request from this page, whose summary only
+  // names it, the target and what was asked, as `{name, act}`. Null for
+  // every other row.
+  function windowRecord(record) {
+    if (!record || (record.method !== "env.window" && record.method !== "target.window")) return null;
+    const summary = String(record.summary || "").trim();
+    if (!summary) return null;
+    const asked = /^window: (?:(\S+) )?(open|close)(?: fullscreen (on|off))?$/.exec(summary);
+    if (!asked || record.session === "ui:window" || record.session === "system") return { text: summary };
+    const act = asked[3] ? (asked[3] === "on" ? "enter_fullscreen" : "leave_fullscreen") : asked[2];
+    return { name: asked[1] || null, act };
+  }
+
   /* ------------------------------------------------- the target's screen */
 
   // The target whose screen the workspace page shows: the first running one
@@ -637,7 +752,8 @@
     );
   }
 
-  // The workspace's own display (design 0024): its size when the workspace
+  // The workspace's own display (design 0024): the size of its picture now
+  // (the size it started with where that is not said) when the workspace
   // has one and is not stopped, otherwise null. `view` is one station of
   // the snapshot. This says whether the page has a place for the picture;
   // whether a new one is read is `deskReads`.
@@ -651,6 +767,9 @@
     const state = deskState(view);
     if (!display || !(display.width > 0) || !(display.height > 0)) return null;
     if (state === "stopped" || state === "failed" || state === "archived") return null;
+    if (display.current_width > 0 && display.current_height > 0) {
+      return { width: display.current_width, height: display.current_height };
+    }
     return { width: display.width, height: display.height };
   }
 
@@ -978,8 +1097,1053 @@
     return queue;
   }
 
+  /* --------------------------------------------- the machine's page (0030) */
+
+  // Who is in control of a workspace and what state it is in, as one of the
+  // marks every page uses: `agent`, `user`, `moving` (being handed to the
+  // user), `frozen` (paused), `busy` (a step is under way), `off`, `failed`.
+  const AT_WORK = new Set(["creating", "starting", "stopping", "checkpointing"]);
+  function controlOf(view) {
+    const state = (view && view.list && view.list.state) || "stopped";
+    if (state === "stopped" || state === "archived") return "off";
+    if (state === "failed") return "failed";
+    if (AT_WORK.has(state)) return "busy";
+    if (view.status && view.status.helper && view.status.helper.paused) return "frozen";
+    const owner = view.list.owner;
+    if (owner === "user") return "user";
+    return owner === "agent_to_user" ? "moving" : "agent";
+  }
+
+  // What a person can do to a workspace now. `primary` is the one action the
+  // control strip carries: `takeover`, `handback`, `start` or null.
+  function machineActions(view) {
+    const state = (view && view.list && view.list.state) || "stopped";
+    const owner = view && view.list && view.list.owner;
+    const ready = state === "ready";
+    const mine = ready && (owner === "user" || owner === "agent_to_user");
+    const handover = handoverView(view && view.status, mine);
+    return {
+      primary: ready ? (mine ? "handback" : "takeover") : state === "stopped" || state === "failed" ? "start" : null,
+      stop: ready || state === "failed",
+      terminal: mine,
+      discard: mine && handover.discard ? handover.before : null,
+      changes: ready && !mine ? handover.changes : null,
+      before: handover.before,
+    };
+  }
+
+  // Which of a workspace's machines the page shows: null for the workspace
+  // itself, otherwise the name of a target. What the person picked wins
+  // while it is there; otherwise the workspace when it has a display, and
+  // otherwise the first running target that has one, so that the picture is
+  // on the page whenever there is one.
+  function shownMachine(view, targets, picked) {
+    const all = Array.isArray(targets) ? targets : [];
+    if (picked === "") return null;
+    if (picked && all.some((target) => target.name === picked)) return picked;
+    if (view && view.status && view.status.display) return null;
+    const first = liveTarget(all, null);
+    return first ? first.name : null;
+  }
+
+  // The machines of a workspace for the switch: itself, then its targets.
+  // None when there is nothing to choose between.
+  function machineChoices(env, targets) {
+    const all = Array.isArray(targets) ? targets : [];
+    if (all.length === 0) return [];
+    return [
+      { name: null, label: env, running: true },
+      ...all.map((target) => ({ name: target.name, label: `${env} / ${target.name}`, running: target.state === "running" })),
+    ];
+  }
+
+  // The verdict the page puts on top: that of the newest evidence. A job can
+  // give several (the cells of a matrix, the checks of a baseline); then the
+  // worst of them counts, because the job as a whole did not do better, and
+  // `of` says how many there were.
+  const WORST = { fail: 0, inconclusive: 1, pass: 2 };
+  function latestVerdict(evidence) {
+    const rows = (Array.isArray(evidence) ? evidence : []).filter((row) => row && row.verdict in WORST);
+    let newest = null;
+    for (const row of rows) {
+      if (!newest || String(row.created_at).localeCompare(String(newest.created_at)) >= 0) newest = row;
+    }
+    if (!newest) return null;
+    const together = newest.job ? rows.filter((row) => row.job === newest.job) : [newest];
+    let worst = newest;
+    for (const row of together) if (WORST[row.verdict] < WORST[worst.verdict]) worst = row;
+    return { row: worst, verdict: worst.verdict, of: together.length, same: together.filter((row) => row.verdict === worst.verdict).length };
+  }
+
+  // The marks of trust on a checkpoint, in the order they are drawn: what
+  // the user said, what a sealed verdict said, and, where neither spoke for
+  // something the agent named itself, that it is only claimed.
+  function trustMarks(node) {
+    const marks = [];
+    const review = nodeReview(node);
+    if (review === "confirmed" || review === "rejected" || review === "waiting") marks.push(review);
+    const verdict = nodeVerdict(node);
+    if (verdict in WORST) marks.push(verdict);
+    const named = node && (node.kind === "milestone" || (node.kind === "manual" && node.label));
+    if (named && !(verdict in WORST) && review !== "confirmed" && review !== "rejected") marks.push("claimed");
+    return marks;
+  }
+
+  // The checkpoint a history row made: the runtime writes it at the end of
+  // the summary ("takeover: dev -> c11").
+  function recordCheckpoint(record) {
+    const found = / -> (c[0-9]+)$/.exec(String((record && record.summary) || ""));
+    return found ? found[1] : null;
+  }
+
+  // What a history row is about, for the timeline and the filter of Records.
+  function recordKind(record) {
+    const method = String((record && record.method) || "");
+    if (method === "env.takeover" || method === "env.handback") return "control";
+    if (method === "env.window" || method === "target.window" || method === "target.input" || method === "target.display") return "control";
+    if (/^(approval|review|gate|credential)\./.test(method) || method === "baseline.waive" || method === "check.confirm" || method === "evidence.sign") return "decision";
+    if (method === "env.exec" || method === "env.run" || /^(target|job|check|claim|verify|bisect|net|evidence|image|checkpoint|state)\./.test(method)) return "command";
+    return "machine";
+  }
+
+  // The rows of the operation record that belong on a machine's timeline:
+  // what happened to the machine, not every command that ran in it.
+  const TIMELINE_METHODS = new Set([
+    "env.takeover", "env.handback", "env.window", "target.window", "env.restore", "env.reset", "env.up", "env.down",
+    "credential.attach", "credential.detach", "check.confirm",
+  ]);
+
+  // Which target a row is about: its name, or null when it is about the
+  // workspace, or does not say.
+  function recordTarget(record) {
+    if (!record || !String(record.method).startsWith("target.")) return null;
+    const said = windowRecord(record);
+    if (said && said.name) return said.name;
+    const lead = said && said.text ? /^([a-z][a-z0-9-]*): /.exec(said.text) : null;
+    return lead ? lead[1] : null;
+  }
+
+  // One machine's timeline, newest first: its checkpoints on their rails
+  // (`tree`, drawn as `treeRows` draws the frontier), and between them the
+  // sealed verdicts and what happened to the machine.
+  //
+  // Three things that happened at once are one row: an automatic checkpoint
+  // and the verdict it was made for (`node` with `verdict`), a takeover or
+  // handback and the checkpoint made for it (`node` with `record`).
+  // Each row carries `lanes`, the rails that pass beside it.
+  //
+  // `target`: only what is about that target; it has no checkpoints of its
+  // own in the tree.
+  // `pairs` (from `verdictPairs`): a check run on the state before the work
+  // and on the one after it is one row, at the place of the later verdict.
+  function machineTimeline({ tree, env, evidence, history, target, all, pairs }) {
+    const verdicts = (Array.isArray(evidence) ? evidence : []).filter((row) => row.verdict in WORST);
+    const records = (Array.isArray(history) ? history : []).filter(
+      (record) => record.target === env && record.result === "ok" && TIMELINE_METHODS.has(record.method),
+    );
+    const at = (row) => String(row.at);
+    const newest = (a, b) => at(b).localeCompare(at(a)) || (b.order || 0) - (a.order || 0);
+
+    if (target) {
+      const rows = records
+        .filter((record) => recordTarget(record) === target)
+        .map((record) => ({ type: "event", key: `event:${record.seq}`, record, at: record.ts, order: record.seq, lanes: [] }))
+        .sort(newest);
+      return { rows, width: 0, partial: false, whole: true };
+    }
+
+    const layout = treeRows(tree, { all: Boolean(all), frontier: true });
+    const byId = new Map(verdicts.map((row) => [row.id, row]));
+    const usedEvidence = new Set();
+    const pairOf = new Map();
+    for (const pair of pairs || []) {
+      if (!byId.has(pair.head.evidence)) continue;
+      pairOf.set(pair.head.evidence, pair);
+      usedEvidence.add(pair.base.evidence);
+    }
+    const usedRecords = new Set();
+    const nodes = layout.rows.map((row) => {
+      if (row.type === "gap") return { type: "gap", key: null, rails: row, lanes: row.through };
+      const node = row.node;
+      const out = { type: "node", key: `node:${node.id}`, node, rails: row, at: node.created_at, verdict: null, record: null, lanes: row.through };
+      if (node.kind === "auto") {
+        // The verdict the checkpoint was made for: its worst, as on top.
+        const mine = (node.evidence || []).map((item) => byId.get(item.id)).filter(Boolean);
+        const said = latestVerdict(mine);
+        if (said) {
+          out.verdict = said.row;
+          out.pair = pairOf.get(said.row.id) || null;
+          for (const item of mine) if (item.job === said.row.job) usedEvidence.add(item.id);
+          usedEvidence.add(said.row.id);
+        }
+      } else if (node.kind === "handover" && node.workspace === env) {
+        const record = records.find((one) => recordCheckpoint(one) === node.checkpoint && /takeover|handback/.test(one.method));
+        if (record) {
+          out.record = record;
+          usedRecords.add(record.seq);
+        }
+      }
+      return out;
+    });
+    nodes.forEach((row, index) => {
+      if (row.type === "gap") row.key = `gap:${nodes[index - 1] ? nodes[index - 1].key : "top"}`;
+    });
+
+    // Verdicts of one job stand together as one row.
+    const jobs = new Map();
+    for (const row of verdicts) {
+      if (usedEvidence.has(row.id)) continue;
+      // A pair is a row of its own, whatever else its job found.
+      const key = pairOf.has(row.id) ? `pair:${row.id}` : row.job || row.id;
+      jobs.set(key, [...(jobs.get(key) || []), row]);
+    }
+    const events = [
+      ...[...jobs.values()].map((rows) => {
+        const said = latestVerdict(rows);
+        return { type: "verdict", key: `evidence:${said.row.id}`, evidence: said.row, pair: pairOf.get(said.row.id) || null, of: said.of, same: said.same, at: said.row.created_at, order: 0 };
+      }),
+      ...records
+        .filter((record) => !usedRecords.has(record.seq))
+        .map((record) => ({ type: "event", key: `event:${record.seq}`, record, at: record.ts, order: record.seq })),
+    ].sort(newest);
+
+    // The checkpoints keep the order the rails were laid out in; an event
+    // goes above the first checkpoint that is not newer than it.
+    const rows = [];
+    let next = 0;
+    for (const row of nodes) {
+      if (row.type === "node") {
+        const rails = row.rails;
+        const lanes = [...rails.through, ...rails.joins, ...(rails.up ? [rails.rail] : [])];
+        while (next < events.length && at(events[next]).localeCompare(at(row)) > 0) rows.push({ ...events[next++], lanes });
+      }
+      rows.push(row);
+    }
+    while (next < events.length) rows.push({ ...events[next++], lanes: [] });
+    return { rows, width: layout.width, partial: layout.drawn < layout.total, whole: layout.drawn >= layout.total };
+  }
+
+  // Whether a machine can be put back to a checkpoint from its page:
+  // "yes", or why not. `env.restore` takes a workspace's own checkpoints.
+  function restoreOffer(node, view) {
+    const state = view && view.list && view.list.state;
+    if (!node || !view || node.workspace !== view.list.name) return "other";
+    if (state !== "ready" && state !== "stopped" && state !== "failed") return "busy";
+    return "yes";
+  }
+
+  // What a confirmation has to say, as codes the page turns into words:
+  // `effects` in the order they matter, and `undo`, whether and how it can
+  // be taken back. Decided here so that nothing that ends or loses
+  // something is asked without saying so.
+  function confirmation(act, facts) {
+    const known = facts || {};
+    const effects = [];
+    if (act === "restore") {
+      effects.push(known.running ? "restart" : "disk_only", "disk_replaced");
+      if (known.jobs > 0) effects.push("jobs_end");
+      if (known.running && known.credentials > 0) effects.push("credentials_off");
+      if (known.targets > 0) effects.push("targets_lost");
+      if (known.running && !known.mine) effects.push("agent_sees");
+      effects.push("repo_stays");
+      return { act, danger: true, effects, undo: known.mine ? "restore_mine" : "restore_agent" };
+    }
+    if (act === "down") {
+      effects.push("processes_end");
+      if (known.jobs > 0) effects.push("jobs_end");
+      if (known.credentials > 0) effects.push("credentials_off");
+      if (known.targets > 0) effects.push("targets_stop");
+      effects.push("disk_stays");
+      return { act, danger: true, effects, undo: "down" };
+    }
+    if (act === "discard") {
+      return { act, danger: true, effects: ["restart", "back_to_before", "processes_end", "repo_stays"], undo: "discard" };
+    }
+    if (act === "cancel") return { act, danger: true, effects: ["job_ends", "output_stays"], undo: "none" };
+    if (act === "accept") return { act, danger: false, effects: ["accept_content", "accept_until_edited", "accept_counts"], undo: "accept" };
+    if (act === "compare") return { act, danger: false, effects: ["two_machines", "machine_untouched"], undo: "compare" };
+    if (act === "state_rm") return { act, danger: true, effects: ["state_gone", "state_replays_stay"], undo: "none" };
+    if (act === "attach") return { act, danger: false, effects: ["agent_uses", "until_stopped"], undo: "attach" };
+    if (act === "credential_rm") {
+      return { act, danger: true, effects: known.attached > 0 ? ["off_everywhere", "keychain"] : ["keychain"], undo: "none" };
+    }
+    return null;
+  }
+
+  // What an approval grants, to which machine and until when, as codes.
+  // `until` is about what is granted; how long the request itself waits is
+  // `leftMs` of the pending item.
+  const GRANTS = {
+    network: { until: "stopped", back: "stop" },
+    credential: { until: "stopped_or_detached", back: "detach" },
+    rm: { until: "forever", back: "none" },
+    waiver: { until: "this_result", back: "none" },
+    release: { until: "forever", back: "none" },
+    evidence_sign: { until: "forever", back: "none" },
+  };
+  function approvalFacts(item) {
+    const grant = GRANTS[item && item.gate];
+    if (!grant) return null;
+    return { gate: item.gate, env: item.env || null, ...grant };
+  }
+
+  // The running workspaces a credential can be attached to. The runtime
+  // refuses one the user controls, and a second token for the same host;
+  // `why` says so instead of a button that fails.
+  function attachChoices(entry, stations, credentials) {
+    const out = [];
+    for (const view of Array.isArray(stations) ? stations : []) {
+      const env = view.list.name;
+      if (view.list.state !== "ready" || (entry.attached_to || []).includes(env)) continue;
+      const clash =
+        entry.kind === "token" &&
+        (Array.isArray(credentials) ? credentials : []).find(
+          (other) =>
+            other.name !== entry.name &&
+            other.kind === "token" &&
+            (other.attached_to || []).includes(env) &&
+            (other.hosts || []).some((host) => (entry.hosts || []).includes(host)),
+        );
+      const mine = view.list.owner === "user" || view.list.owner === "agent_to_user";
+      out.push({ env, why: mine ? "user" : clash ? "host" : null, clash: clash ? clash.name : null });
+    }
+    return out;
+  }
+
+  /* --------------------------------------- claims and their evidence (0030) */
+
+  // What a claim's `effect`, as the runtime computed it, is shown as: one of
+  // the marks every page uses. An effect this page does not know is shown as
+  // "no evidence" rather than as anything better.
+  const EFFECT_MARKS = {
+    caused: "caused",
+    already_true: "already",
+    refuted: "refuted",
+    regressed: "regressed",
+    no_evidence: "claimed",
+    unconfirmed_check: "unconfirmed",
+  };
+  const effectMark = (effect) => EFFECT_MARKS[effect] || "claimed";
+
+  const withdrawn = (claim) => Boolean(claim && (claim.withdrawn || claim.state === "withdrawn"));
+
+  // The claims of a machine as the line above its items says them: how many,
+  // and how many of each sort, the good news first and nothing at zero.
+  // Counted from the claims themselves; `counts` stands in for a list that
+  // was not read. Null when nothing was claimed.
+  function claimsDigest(answer) {
+    const claims = answer && Array.isArray(answer.claims) ? answer.claims.filter((claim) => !withdrawn(claim)) : null;
+    const given = (answer && answer.counts) || {};
+    const count = (effect) => (claims ? claims.filter((claim) => claim.effect === effect).length : given[effect] || 0);
+    const parts = [
+      { key: "confirmed", n: count("caused") + count("already_true") },
+      { key: "refuted", n: count("refuted") },
+      { key: "regressed", n: count("regressed") },
+      { key: "unconfirmed", n: count("unconfirmed_check") },
+    ];
+    const known = parts.reduce((sum, part) => sum + part.n, 0);
+    const total = claims ? claims.length : known + count("no_evidence");
+    if (total === 0) return null;
+    // Whatever is none of the above has no evidence, known word or not.
+    parts.push({ key: "no_evidence", n: total - known });
+    return { total, parts: parts.filter((part) => part.n > 0), bad: count("refuted") + count("regressed") > 0 };
+  }
+
+  // The claims in the order the table shows them: what does not hold first,
+  // then what a person still has to look at, then what holds, and what was
+  // withdrawn last. Within one sort the newest first.
+  const CLAIM_ORDER = ["refuted", "regressed", "unconfirmed_check", "no_evidence", "caused", "already_true"];
+  function claimRows(answer) {
+    const place = (claim) => {
+      if (withdrawn(claim)) return CLAIM_ORDER.length;
+      const at = CLAIM_ORDER.indexOf(claim.effect);
+      return at < 0 ? CLAIM_ORDER.indexOf("no_evidence") : at;
+    };
+    return (answer && Array.isArray(answer.claims) ? answer.claims : [])
+      .slice()
+      .sort((a, b) => place(a) - place(b) || String(b.at).localeCompare(String(a.at)))
+      .map((claim) => ({ ...claim, withdrawn: withdrawn(claim), mark: withdrawn(claim) ? null : effectMark(claim.effect) }));
+  }
+
+  // The pairs of verdicts, one on the state before the work and one after
+  // it, that the claims know of; two claims on one check share a pair.
+  function verdictPairs(answer) {
+    const pairs = new Map();
+    for (const claim of claimRows(answer)) {
+      const { head, baseline } = claim;
+      if (claim.withdrawn || !head || !baseline || !head.evidence || !baseline.evidence || pairs.has(head.evidence)) continue;
+      pairs.set(head.evidence, { claim: claim.id, base: baseline, head, check: claim.check, from: claim.base || null, effect: claim.effect, mark: claim.mark });
+    }
+    return [...pairs.values()];
+  }
+
+  // The same pairs as the runtime itself names them: `evidence.list` and
+  // `evidence.get` say with `pair` which comparison or probe a verdict was
+  // part of. `row` is {id, verdict, pair}, `other` the same of the other half
+  // when it was read. A pair is one of two kinds:
+  //   compare: `base` is the state before the work, `head` the one after it
+  //   probe:   `base` is the run as it is, `head` the one with the defect
+  // `mark` is null for a probe that came to nothing. A claim about the same
+  // verdicts has the last word: the runtime does not count a comparison while
+  // nobody has confirmed the check, and `effect` of a pair does not know that.
+  const COMPARE_MARKS = { caused: "caused", already_true: "already", refuted: "refuted", regressed: "regressed" };
+  function pairView(row, other, answer) {
+    const pair = row && row.pair;
+    if (!pair) return null;
+    const mine = { evidence: row.id, result: row.verdict || null };
+    const theirs = pair.other ? { evidence: pair.other, result: (other && other.verdict) || null } : null;
+    const first = pair.role === "base" || pair.role === "control";
+    const [base, head] = first ? [mine, theirs] : [theirs, mine];
+    const check = row.check_file || (other && other.check_file) || null;
+    if (pair.role === "control" || pair.role === "defect") {
+      const sensitive = typeof pair.sensitive === "boolean" ? pair.sensitive : null;
+      return { id: pair.id, kind: "probe", claim: null, base, head, check, from: null, effect: null, sensitive, mark: sensitive === null ? null : sensitive ? "sensitive" : "insensitive" };
+    }
+    const same = (one, side) => Boolean(one && side && one.evidence === side.evidence);
+    const claim = claimRows(answer).find((one) => !one.withdrawn && same(one.head, head) && same(one.baseline, base)) || null;
+    const effect = pair.effect || "inconclusive";
+    return { id: pair.id, kind: "compare", claim: claim ? claim.id : null, base, head, check, from: claim ? claim.base || null : null, effect, sensitive: null, mark: claim && claim.mark !== "claimed" ? claim.mark : COMPARE_MARKS[effect] || "inconclusive" };
+  }
+
+  // Every pair among the verdicts of a machine: those the runtime names, and
+  // those only a claim knows of (two verdicts made one by one).
+  function evidencePairs(rows, answer) {
+    const all = Array.isArray(rows) ? rows : [];
+    const byId = new Map(all.map((row) => [row.id, row]));
+    const pairs = new Map();
+    for (const row of all) {
+      if (!row.pair || !row.pair.other || (row.pair.role !== "head" && row.pair.role !== "defect")) continue;
+      pairs.set(row.id, pairView(row, byId.get(row.pair.other), answer));
+    }
+    for (const pair of verdictPairs(answer)) if (!pairs.has(pair.head.evidence)) pairs.set(pair.head.evidence, { ...pair, id: null, kind: "compare", sensitive: null });
+    return [...pairs.values()];
+  }
+
+  // The verdicts that say what the machine is like now. Not: the state before
+  // the work, a run with a defect put in on purpose, and what a comparison or
+  // probe left that is still running or never finished (`jobs`: which half it
+  // was cannot be told).
+  function stateVerdicts(rows, jobs) {
+    const twofold = new Set((Array.isArray(jobs) ? jobs : []).filter((job) => /^verify\.(compare|probe)\b/.test(String(job.kind))).map((job) => job.job));
+    return (Array.isArray(rows) ? rows : []).filter((row) => (row.pair ? row.pair.role !== "base" && row.pair.role !== "defect" : !twofold.has(row.job)));
+  }
+
+  // `env.tree` lists the evidence of a checkpoint without saying which was a
+  // probe's run with the defect; the rows of `evidence.list` do.
+  function markDefects(tree, rows) {
+    const defects = new Set((Array.isArray(rows) ? rows : []).filter((row) => row.pair && row.pair.role === "defect").map((row) => row.id));
+    if (!tree || defects.size === 0) return tree;
+    const nodes = nodesOf(tree).map((node) => (Array.isArray(node.evidence) && node.evidence.some((item) => defects.has(item.id)) ? { ...node, evidence: node.evidence.map((item) => (defects.has(item.id) ? { ...item, defect: true } : item)) } : node));
+    return { ...tree, nodes };
+  }
+
+  // The whole of a check file as a person reads it before accepting it: every
+  // line, and when another content was accepted before, what was taken out and
+  // put in. Nothing is left out: whoever accepts it accepts all of it.
+  const DIFF_CELLS = 4000000;
+  function checkLines(content, accepted) {
+    const now = String(content === null || content === undefined ? "" : content).split("\n");
+    if (typeof accepted !== "string") return now.map((text) => ({ op: "", text }));
+    const old = accepted.split("\n");
+    let start = 0;
+    while (start < now.length && start < old.length && now[start] === old[start]) start += 1;
+    let end = 0;
+    while (end < now.length - start && end < old.length - start && now[now.length - 1 - end] === old[old.length - 1 - end]) end += 1;
+    const a = old.slice(start, old.length - end);
+    const b = now.slice(start, now.length - end);
+    const keep = (text) => ({ op: "", text });
+    const out = now.slice(0, start).map(keep);
+    if (a.length * b.length > DIFF_CELLS) {
+      out.push(...a.map((text) => ({ op: "-", text })), ...b.map((text) => ({ op: "+", text })));
+    } else {
+      // The longest common run of lines, from the end.
+      const wide = b.length + 1;
+      const best = new Uint32Array((a.length + 1) * wide);
+      for (let i = a.length - 1; i >= 0; i -= 1) {
+        for (let j = b.length - 1; j >= 0; j -= 1) best[i * wide + j] = a[i] === b[j] ? best[(i + 1) * wide + j + 1] + 1 : Math.max(best[(i + 1) * wide + j], best[i * wide + j + 1]);
+      }
+      let i = 0;
+      let j = 0;
+      while (i < a.length || j < b.length) {
+        if (i < a.length && j < b.length && a[i] === b[j]) {
+          out.push(keep(b[j]));
+          i += 1;
+          j += 1;
+        } else if (j >= b.length || (i < a.length && best[(i + 1) * wide + j] >= best[i * wide + j + 1])) out.push({ op: "-", text: a[i++] });
+        else out.push({ op: "+", text: b[j++] });
+      }
+    }
+    return [...out, ...now.slice(now.length - end).map(keep)];
+  }
+
+  // A check file: whether a person accepted what is in it now. `status` is
+  // the answer of `check.status`; a claim on the same check says the rest.
+  function checkState(status, claims, path) {
+    const claim = claimRows(claims).find((one) => one.check === path) || null;
+    if (!status && !claim) return null;
+    const confirmed = status ? Boolean(status.confirmed) : Boolean(claim.check_confirmed);
+    return {
+      confirmed,
+      changed: Boolean(status && !confirmed && status.changed_since_confirmed),
+      sha256: (status && status.sha256) || (claim && claim.check_sha256) || null,
+      accepted: (status && status.confirmed_sha256) || null,
+      acceptedAt: (status && status.confirmed_at) || null,
+      sensitive: claim && typeof claim.sensitive === "boolean" ? claim.sensitive : null,
+      // Only a file that was read can be accepted, and only once.
+      accept: Boolean(status && status.sha256 && !confirmed),
+    };
+  }
+
+  // Whether an answer means that the app has no such command, as opposed to
+  // one that failed: the page then shows nothing about it and does not ask
+  // again.
+  function commandMissing(error) {
+    const text = typeof error === "string" ? error : (error && error.message) || "";
+    return Boolean((error && error.code === "SYSEMBLE_UNKNOWN_METHOD") || /command .* not found|unknown command|not allowed by ACL/i.test(text));
+  }
+
+  /* ------------------------------------------------- the memory budget (0030) */
+
+  // The size `env.up` gives a machine when nothing else is said.
+  const DEFAULT_MACHINE_MB = 4096;
+
+  // How much of the memory budget the machines take, and how many more of
+  // the default size fit. The limits are in the first line of `summary`,
+  // whose shape is fixed ("… 2 … 4 … 6144 / 9830 MiB"); no method gives them
+  // as fields. The running peer targets take memory too and are not in that
+  // sum, so they are added: `targets` holds one list per machine, null for
+  // one that is not known. Null when the line does not read as expected.
+  function machineBudget(text, targets) {
+    const line = String(text || "").split("\n")[0];
+    const found = /^\D*(\d+)\D+(\d+)\D+(\d+) \/ (\d+) MiB/.exec(line);
+    if (!found) return null;
+    const [count, most, workspaces, limit] = found.slice(1).map(Number);
+    if (!(limit > 0)) return null;
+    const lists = targets || [];
+    const peers = lists.flat().reduce((sum, target) => sum + (target && target.peer && target.state === "running" ? target.memory_mb || 0 : 0), 0);
+    const used = workspaces + peers;
+    return {
+      used,
+      limit,
+      count,
+      most,
+      share: Math.min(1, used / limit),
+      room: Math.max(0, Math.min(most - count, Math.floor((limit - used) / DEFAULT_MACHINE_MB))),
+      // What stands in the way of one more: a place, or memory.
+      full: count >= most ? "count" : limit - used < DEFAULT_MACHINE_MB ? "memory" : null,
+      size: DEFAULT_MACHINE_MB,
+    };
+  }
+
+  /* ---------------------------------------------------- Records (0030) */
+
+  const RECORD_KINDS = ["all", "verdict", "control", "decision", "machine", "command"];
+  const RECORD_FILTER = { machine: "all", kind: "all", result: "all", since: "all", text: "", check: null, image: null, job: null };
+
+  // The results there are to choose from for a kind: a verdict passes or
+  // fails, an operation was done or was not.
+  function resultChoices(kind) {
+    const verdicts = ["pass", "fail", "inconclusive"];
+    if (kind === "verdict") return ["all", ...verdicts];
+    if (kind === "all") return ["all", ...verdicts, "done", "undone"];
+    return ["all", "done", "undone"];
+  }
+
+  // Changing the kind keeps the result only where it still means something.
+  function recordFilter(filter, change) {
+    const next = { ...RECORD_FILTER, ...filter, ...change };
+    if (!resultChoices(next.kind).includes(next.result)) next.result = "all";
+    return next;
+  }
+
+  // What to ask the runtime for one page of Records: `evidence` for
+  // `evidence.list`, `history` a list of `history.query` parameters; null
+  // or empty where the filter leaves nothing of that sort. A decision on a
+  // request is filed under its job, not its machine, so with a machine
+  // chosen the decisions are asked for on their own and sorted out here.
+  //
+  // `before` is the reach of what was read already: the time to go on from
+  // (`{evidence, history: [..]}`, null for a source read to its beginning).
+  const RECORDS_PAGE = 100;
+  function recordQueries(filter, before) {
+    const wanted = recordFilter(filter, {});
+    const since = SINCE[wanted.since];
+    const narrowed = Boolean(wanted.check || wanted.image || wanted.job);
+    const verdict = ["pass", "fail", "inconclusive"].includes(wanted.result);
+    const page = (until) => ({ limit: RECORDS_PAGE, ...(since ? { since } : {}), ...(until ? { until } : {}) });
+    let evidence = null;
+    const on = (at) => !before || Boolean(at);
+    if ((wanted.kind === "all" || wanted.kind === "verdict") && (wanted.result === "all" || verdict) && on(before && before.evidence)) {
+      evidence = { ...evidenceQuery({ ...wanted, verdict: wanted.result, workspace: wanted.machine }), ...page(before && before.evidence) };
+    }
+    const history = [];
+    if (wanted.kind !== "verdict" && !verdict && !narrowed) {
+      const reach = (before && before.history) || [];
+      const base = wanted.result === "all" ? {} : { result: wanted.result === "done" ? "ok" : "error" };
+      const only = wanted.machine === "all" ? [base] : [{ ...base, env: wanted.machine }];
+      if (wanted.machine !== "all" && (wanted.kind === "all" || wanted.kind === "decision")) only.push({ ...base, method: "approval.decide" });
+      only.forEach((params, slot) => {
+        if (on(reach[slot])) history.push({ slot, params: { ...page(reach[slot]), ...params } });
+      });
+    }
+    return { evidence, history };
+  }
+
+  // How far back one answer reaches: the time of its oldest row, to go on
+  // from there, or null when there is nothing older.
+  function pageReach(rows, field, more) {
+    if (!more || !rows || rows.length === 0) return null;
+    return rows.reduce((least, row) => (String(row[field]) < least ? String(row[field]) : least), String(rows[0][field]));
+  }
+
+  // Rows of two reads put together: each once, in the order of `key`.
+  function mergeRows(before, after, key) {
+    const rows = new Map();
+    for (const row of [...(before || []), ...(after || [])]) rows.set(row[key], row);
+    return [...rows.values()];
+  }
+
+  // The list Records shows: evidence and operations as one, newest first.
+  // Two sources read page by page reach back to different times; below the
+  // latest of these the list would have holes, so it stops there until more
+  // is loaded. `reach` is as `recordQueries` takes it.
+  function recordRows({ evidence, history, reach, filter, endings, words }) {
+    const wanted = recordFilter(filter, {});
+    const floors = reach ? [reach.evidence, ...(reach.history || [])] : [];
+    const floor = floors.filter(Boolean).sort().pop() || "";
+    const text = String(wanted.text || "").trim().toLowerCase();
+    const rows = [
+      ...(evidence || []).map((row) => ({ type: "evidence", key: `evidence:${row.id}`, at: row.created_at, order: 1e15, machine: row.workspace, kind: "verdict", evidence: row })),
+      ...(history || []).map((record) => ({ type: "record", key: `event:${record.seq}`, at: record.ts, order: record.seq, machine: recordPlace(record, endings || new Map()), kind: recordKind(record), record })),
+    ].filter(
+      (row) =>
+        String(row.at) >= floor &&
+        (wanted.kind === "all" || row.kind === wanted.kind) &&
+        (wanted.machine === "all" || row.machine === wanted.machine) &&
+        (!text || String(words ? words(row) : "").toLowerCase().includes(text)),
+    );
+    return rows.sort((a, b) => String(b.at).localeCompare(String(a.at)) || b.order - a.order);
+  }
+
+  /* ------------------------------------------- what a job left (0030) */
+
+  // Why a job did not succeed and what it left, from `job.status`.
+  function jobReport(status) {
+    if (!status) return null;
+    const started = ms(status.started_at) === null ? ms(status.created_at) : ms(status.started_at);
+    const finished = ms(status.finished_at);
+    return {
+      state: status.state,
+      active: status.state === "queued" || status.state === "running",
+      exit: typeof status.exit_code === "number" ? status.exit_code : null,
+      message: (status.error && status.error.message) || null,
+      code: (status.error && status.error.code) || null,
+      tookMs: started !== null && finished !== null ? Math.max(0, finished - started) : null,
+      evidence: status.result && typeof status.result.evidence === "string" ? status.result.evidence : null,
+    };
+  }
+
+  // The result of `env.diff` as the page shows it: groups that are not
+  // empty, each line with its sign, and the parts that could not be read.
+  function changesOf(result) {
+    if (!result || !result.files) return null;
+    const rows = (value) => (Array.isArray(value) ? value : []);
+    const groups = [];
+    const add = (key, lines) => {
+      if (lines.length > 0) groups.push({ key, lines });
+    };
+    const files = result.files;
+    add("files", [
+      ...rows(files.added).map((item) => ({ sign: "+", text: item.path, note: item.kind === "dir" ? "dir" : null })),
+      ...rows(files.removed).map((item) => ({ sign: "-", text: item.path, note: item.kind === "dir" ? "dir" : null })),
+      ...rows(files.modified).map((item) => ({
+        sign: "~",
+        text: item.path,
+        note: item.content_changed === false ? "attributes" : null,
+        diff: item.diff ? rows(item.diff.lines).map((line) => ({ op: line.op, text: line.text })) : null,
+      })),
+    ]);
+    const packages = result.packages || {};
+    add("packages", [
+      ...rows(packages.installed).map((item) => ({ sign: "+", text: `${item.name} ${item.version}` })),
+      ...rows(packages.removed).map((item) => ({ sign: "-", text: `${item.name} ${item.version}` })),
+      ...rows(packages.changed).map((item) => ({ sign: "~", text: `${item.name} ${item.from} → ${item.to}` })),
+    ]);
+    const services = result.services || {};
+    add("services", [
+      ...rows(services.enabled).map((item) => ({ sign: "+", text: item.unit })),
+      ...rows(services.disabled).map((item) => ({ sign: "-", text: item.unit })),
+    ]);
+    const accounts = result.accounts || {};
+    add("accounts", [
+      ...[...rows(accounts.users_added), ...rows(accounts.groups_added)].map((item) => ({ sign: "+", text: item.name })),
+      ...[...rows(accounts.users_removed), ...rows(accounts.groups_removed)].map((item) => ({ sign: "-", text: item.name })),
+      ...[...rows(accounts.users_modified), ...rows(accounts.groups_modified)].map((item) => ({ sign: "~", text: item.name })),
+    ]);
+    const unread = [packages, services, accounts].filter((part) => part.status && part.status !== "ok" && part.detail).map((part) => part.detail);
+    return { groups, unread: [...unread, ...rows(result.skipped)], total: groups.reduce((sum, group) => sum + group.lines.length, 0) };
+  }
+
+  // What came of a job that has more to say than how it ended: the result
+  // of the evidence chain's jobs, under one word each. Null for any other
+  // job, and for one that left no result.
+  function jobOutcome(status) {
+    const result = status && status.result;
+    if (!result || typeof result !== "object") return null;
+    const kind = String(status.kind || "").split(" ")[0];
+    if (kind === "verify.compare") {
+      const effect = result.effect || "inconclusive";
+      const waits = (effect === "caused" || effect === "already_true") && result.check_confirmed === false;
+      return { is: "pair", kind: "compare", claim: null, base: result.base || null, head: result.head || null, effect, mark: waits ? "unconfirmed" : COMPARE_MARKS[effect] || "inconclusive", check: result.check || null };
+    }
+    if (kind === "verify.probe") {
+      const sensitive = typeof result.sensitive === "boolean" ? result.sensitive : null;
+      const head = result.evidence ? { evidence: result.evidence, result: result.result || null } : null;
+      return { is: "pair", kind: "probe", claim: null, base: result.control || null, head, sensitive, mark: sensitive === null ? null : sensitive ? "sensitive" : "insensitive", check: result.check || null, defect: result.defect || null, why: result.why || null };
+    }
+    if (kind === "verify.replay") return { is: "replay", ...replayView(result) };
+    if (kind === "evidence.sign") return { is: "signed", evidence: result.evidence, dir: result.dir, identity: result.identity, key: result.key_fingerprint, signature: result.signature, signers: result.signers, manifest: result.manifest_sha256 };
+    if (kind === "image.export" || kind === "checkpoint.export") return { is: "file", file: result.file, bytes: result.bytes, manifest: result.manifest_sha256, state: result.state_sha256 || null, withheld: Array.isArray(result.withheld) ? result.withheld : [] };
+    if (kind === "image.import") return { is: "image", image: result.image, disk: result.kind === "disk", dir: result.dir, again: Boolean(result.already_there) };
+    if (kind === "checkpoint.import" && result.state) return { is: "state", state: result.state, again: Boolean(result.already_there) };
+    return null;
+  }
+
+  // What a replay came to (`verify.replay`, and each of `replays` of
+  // `state.list`). An outcome this page does not know is not a success.
+  // `weak`: only names tie the bundle to the state. `ownList`: the signature
+  // was checked against the list in the bundle, which anyone can write.
+  function replayView(result) {
+    const original = result.original || {};
+    const signature = original.signature || {};
+    const state = result.state || {};
+    const first = result.first_difference || null;
+    const say = (value) => (value === null || value === undefined ? "—" : typeof value === "string" ? value : JSON.stringify(value));
+    return {
+      outcome: result.outcome === "reproduced" || result.outcome === "differs" ? result.outcome : "incomplete",
+      evidence: result.evidence || null,
+      verdict: result.verdict || null,
+      original: original.evidence || null,
+      originalVerdict: original.verdict || null,
+      state: state.id || null,
+      tied: ["state_digest", "input_digests", "names"].includes(state.tied_by) ? state.tied_by : "other",
+      weak: state.tied_by !== "state_digest" && state.tied_by !== "input_digests",
+      signed: Boolean(signature.signed),
+      signer: signature.signer || null,
+      list: signature.signed ? (signature.signers === "given" ? "given" : "bundle") : "none",
+      first: first ? { run: first.run || null, step: first.step || null, kind: first.kind || null, field: first.field, original: say(first.original), replayed: say(first.replayed), why: ["time", "hardware", "command"].includes(first.may_vary) ? first.may_vary : null } : null,
+      environment: Array.isArray(result.environment_differences) ? result.environment_differences : [],
+      at: result.at || null,
+      job: result.job || null,
+    };
+  }
+
+  /* ------------------------ what a step looked at (0035, 0036) */
+
+  // A look at the machine from outside (`assert probe`): made by the checker
+  // machine, not told by the machine itself. Null for a step without one; the
+  // port assertion of check/v2 also has a `probe`, but from within a network.
+  //   seen:  open, closed, no_answer, methods, let_in, or "other"
+  //   how:   for closed: reset, unreachable (an ICMP rejection), or null
+  //   typed: the SSH service takes something typed
+  //   wanted: what the check expects, from the step as written
+  const SEEN = ["open", "closed", "no_answer", "methods", "let_in"];
+  function outsideLook(step) {
+    const probe = step && step.probe;
+    if (!probe || probe.from !== "checker") return null;
+    const by = String(probe.by || "");
+    const icmp = /^icmp_3_([0-9]+)$/.exec(by);
+    const offered = Array.isArray(probe.offered) ? probe.offered : [];
+    const asked = (step.params && step.params.probe) || {};
+    return {
+      wanted: asked.expect === "open" || asked.expect === "closed" ? asked.expect : asked.ssh_password ? "refused" : null,
+      seen: SEEN.includes(probe.seen) ? probe.seen : "other",
+      said: String(probe.seen),
+      port: typeof probe.tcp === "number" ? probe.tcp : null,
+      how: probe.seen !== "closed" ? null : icmp ? "unreachable" : by === "reset" ? "reset" : null,
+      code: icmp ? Number(icmp[1]) : null,
+      offered,
+      typed: offered.some((name) => name === "password" || name === "keyboard-interactive"),
+      ms: probe.elapsed_ms || 0,
+      // Silence counted as closed, because the check says that it may.
+      silent: probe.seen === "no_answer" && step.verdict === "pass",
+    };
+  }
+
+  // The sentence the runtime puts on every inventory; the page has it in both
+  // languages, and shows any other as it came.
+  const SBOM_STATEMENT =
+    "This is what the package manager of the running sealed copy reported. Files copied in by hand, the contents of containers and the packages of language package managers (pip, npm, cargo and the like) are not in it.";
+  const statementKnown = (text) => text === SBOM_STATEMENT;
+
+  // The software inventories of a verdict, one for each target that has one.
+  // Of several executions the first counts, as for `evidence.sbom_diff`.
+  function inventoriesOf(manifest) {
+    const found = [];
+    const runs = (manifest && Array.isArray(manifest.runs) && manifest.runs) || [];
+    for (const step of (runs[0] && runs[0].steps) || []) {
+      const target = step.target || null;
+      if (step.sbom && !found.some((one) => one.target === target)) found.push({ target, record: step.sbom });
+    }
+    return found;
+  }
+
+  // Which inventories of a before/after pair can be compared: `ask` has the
+  // `target` of each question, null when neither side has a choice. `half`:
+  // something was taken on one side only, and nothing can be said of it.
+  function inventoryPairs(base, head) {
+    const before = inventoriesOf(base);
+    const after = inventoriesOf(head);
+    if (before.length === 1 && after.length === 1 && before[0].target === after[0].target) return { ask: [null], half: false };
+    const names = before.map((one) => one.target).filter((name) => after.some((one) => one.target === name));
+    return { ask: names, half: before.length > names.length || after.length > names.length };
+  }
+
+  // The answer of `evidence.sbom_diff` as groups of lines, each cut at `most`
+  // with the number that is left out. A system can have thousands of packages.
+  function inventoryDiff(result, most) {
+    // What was exchanged and taken out first: it is easily lost under a long
+    // list of what came in.
+    const lines = {
+      changed: (result.changed || []).map((item) => ({ sign: "~", text: `${item.name} ${item.from} → ${item.to}`, title: item.arch || null })),
+      removed: (result.removed || []).map((item) => ({ sign: "-", text: `${item.name} ${item.version}`, title: item.purl })),
+      added: (result.added || []).map((item) => ({ sign: "+", text: `${item.name} ${item.version}`, title: item.purl })),
+    };
+    const groups = Object.entries(lines)
+      .filter(([, all]) => all.length > 0)
+      .map(([key, all]) => ({ key, n: all.length, lines: all.slice(0, most), more: Math.max(0, all.length - most) }));
+    return { groups, same: result.same || 0, statement: result.statement || null, base: result.base, head: result.head };
+  }
+
+  // The digest of the disk that was judged, when it was a workspace's own as
+  // of a checkpoint; for any other verdict the checkpoint is only where the
+  // judged files came from, and none is given.
+  function judgedState(manifest) {
+    const sha256 = manifest && manifest.machine && manifest.machine.checkpoint_sha256;
+    if (!sha256) return null;
+    const origin = manifest.origin || {};
+    return { sha256, short: `${sha256.slice(0, 12)}…`, checkpoint: origin.checkpoint ? `${origin.workspace}:${origin.checkpoint}` : null };
+  }
+
+  /* ------------------------------------------ files on this Mac (0032, 0034) */
+
+  // The person's own folder, as far as it can be told from the app's: where a
+  // new file is proposed and what "~" stands for. Null when it cannot.
+  function homeOf(path) {
+    const found = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(\/|$)/.exec(String(path || ""));
+    return found ? found[1] : null;
+  }
+
+  // A path as a person types or pastes it. The runtime takes whole paths only.
+  //   {path}, or {problem}: "empty", "relative", "dots", "odd", "ending"
+  // `ending`: what the name has to end in (".pub").
+  function hostPath(text, home, ending) {
+    let path = String(text || "").trim();
+    const quoted = /^(['"])(.*)\1$/.exec(path);
+    if (quoted) path = quoted[2];
+    if (!path) return { problem: "empty" };
+    if (/[\u0000-\u001f\u007f]/.test(path)) return { problem: "odd" };
+    if ((path === "~" || path.startsWith("~/")) && home) path = home + path.slice(1);
+    if (!path.startsWith("/")) return { problem: "relative" };
+    if (path.split("/").includes("..")) return { problem: "dots" };
+    path = path.replace(/\/+/g, "/").replace(/(.)\/$/, "$1");
+    if (path === "/") return { problem: "empty" };
+    if (ending && !path.endsWith(ending)) return { problem: "ending" };
+    return { path };
+  }
+
+  // The forms that ask for paths. Each gives the arguments of its command, or
+  // `problems`: [{field, code}] in the order of the fields. `spec`: one entry
+  // per path field, {ending, optional}.
+  function pathDraft(form, spec, home) {
+    const values = {};
+    const problems = [];
+    for (const [field, wanted] of Object.entries(spec)) {
+      const text = String(form[field] || "").trim();
+      if (!text && wanted.optional) {
+        values[field] = null;
+        continue;
+      }
+      const read = hostPath(text, home, wanted.ending);
+      if (read.problem) problems.push({ field, code: read.problem });
+      else values[field] = read.path;
+    }
+    return { values, problems };
+  }
+
+  const EXPORT_FORMATS = ["bundle", "junit", "sarif"];
+  const REPORT_LANGS = ["zh", "en", "es"];
+  function exportDraft(id, form, home) {
+    const { values, problems } = pathDraft(form, { out: {} }, home);
+    const format = EXPORT_FORMATS.includes(form.format) ? form.format : "bundle";
+    // Only the bundle has a report, and with it a language.
+    return { problems, args: { id, out: values.out, format, lang: format === "bundle" && REPORT_LANGS.includes(form.lang) ? form.lang : null } };
+  }
+
+  function signDraft(dir, form, home) {
+    const { values, problems } = pathDraft(form, { key: { ending: ".pub" } }, home);
+    const identity = String(form.identity || "").trim();
+    if (identity.length > 200) problems.push({ field: "identity", code: "long" });
+    return { problems, args: { dir, key: values.key, identity: identity || null } };
+  }
+
+  function replayDraft(form, home) {
+    const { values, problems } = pathDraft(form, { bundle: {}, signers: { optional: true }, withheld: { optional: true } }, home);
+    const stateId = String(form.stateId || "").trim();
+    if (!/^rs-[0-9a-f]{12}$/.test(stateId)) problems.push({ field: "stateId", code: "state" });
+    return { problems, args: { bundle: values.bundle, stateId, signers: values.signers, withheld: values.withheld } };
+  }
+
+  // An image by its reference, or a raw disk by its path; the disk needs a
+  // name to go by on the other machine.
+  const IMAGE_REF = /^[a-z0-9][a-z0-9._-]*:[0-9]+\.[0-9]+\.[0-9]+$/;
+  function imageDraft(form, home) {
+    const { values, problems } = pathDraft(form, { out: {} }, home);
+    let image = String(form.image || "").trim();
+    let name = null;
+    if (/[/~]/.test(image)) {
+      const read = hostPath(image, home);
+      if (read.problem) problems.unshift({ field: "image", code: read.problem });
+      else image = read.path;
+      name = String(form.name || "").trim();
+      if (!IMAGE_REF.test(name)) problems.push({ field: "name", code: "name" });
+    } else if (!IMAGE_REF.test(image)) problems.unshift({ field: "image", code: image ? "image" : "empty" });
+    return { problems, args: { image, out: values.out, name } };
+  }
+
+  // The workspace images this window knows of: the one the app installed and
+  // the ones the machines use. No method lists the images.
+  function knownImages(snap) {
+    const refs = new Set();
+    const image = snap && snap.setup && snap.setup.image;
+    if (image && image.version && (image.status === "ready" || image.status === "installed")) refs.add(`sysemble-vm:${image.version}`);
+    for (const view of (snap && snap.stations) || []) if (view.status && IMAGE_REF.test(view.status.image)) refs.add(view.status.image);
+    return [...refs].sort();
+  }
+
+  // The machines that are on the network now, whatever the switch says: it
+  // stops what is started from then on.
+  function onTheNetwork(stations) {
+    return (Array.isArray(stations) ? stations : [])
+      .filter((view) => view.list && !["stopped", "failed", "archived"].includes(view.list.state) && view.status && view.status.channels && view.status.channels.network && view.status.channels.network !== "off")
+      .map((view) => view.list.name);
+  }
+
+  /* ------------------------------------------------------ To do, Settings */
+
+  // The order of the groups in To do: what stops everything first, then
+  // what holds the agent up, then what the person holds, then what failed.
+  const TODO_GROUPS = ["blocked", "claims", "decide", "held", "failed", "notice"];
+  function todoGroups(items) {
+    return TODO_GROUPS.map((group) => ({ group, items: items.filter((item) => item.group === group) })).filter((entry) => entry.items.length > 0);
+  }
+
+  // What to do about a health check that is not in order. `kind` is the
+  // component's or the setup step's name. Codes the page has sentences for.
+  function healthAdvice(check) {
+    if (!check || check.ok) return null;
+    if (check.kind === "helper" || check.kind === "guest_tool") return "reinstall";
+    if (check.kind === "base_image" || check.kind === "image") return "image";
+    if (check.kind === "cli") return "cli";
+    if (check.kind === "skill") return "skill";
+    if (check.kind === "error") return "station";
+    return "restart";
+  }
+
+  // The commands of the palette that match what was typed: every word must
+  // be somewhere in the label or its extra words; a label that starts with
+  // the text comes first. Without text, evidence and other finds (`deep`)
+  // stay out of the way.
+  function paletteMatches(commands, query) {
+    const text = String(query || "").trim().toLowerCase();
+    if (!text) return commands.filter((command) => !command.deep);
+    const words = text.split(/\s+/);
+    const within = commands.filter((command) => {
+      const all = `${command.label} ${command.also || ""}`.toLowerCase();
+      return words.every((word) => all.includes(word));
+    });
+    const rank = (command) => (command.label.toLowerCase().startsWith(text) || String(command.also || "").toLowerCase().split(" ").includes(text) ? 0 : 1);
+    return within.map((command, index) => ({ command, index })).sort((a, b) => rank(a.command) - rank(b.command) || a.index - b.index).map((entry) => entry.command);
+  }
+
+  // Views that were pages of their own and where they went.
+  const MOVED_VIEWS = { tree: "stations", machines: "stations", evidence: "records", log: "records", todo: "inbox" };
+  function viewOf(name) {
+    const view = MOVED_VIEWS[name] || name;
+    return ["inbox", "stations", "records", "settings", "builder"].includes(view) ? view : null;
+  }
+
   const api = {
+    controlOf,
+    machineActions,
+    shownMachine,
+    machineChoices,
+    latestVerdict,
+    trustMarks,
+    recordCheckpoint,
+    recordKind,
+    recordTarget,
+    machineTimeline,
+    restoreOffer,
+    confirmation,
+    approvalFacts,
+    attachChoices,
+    RECORD_KINDS,
+    RECORD_FILTER,
+    RECORDS_PAGE,
+    resultChoices,
+    recordFilter,
+    recordQueries,
+    pageReach,
+    mergeRows,
+    recordRows,
+    jobReport,
+    changesOf,
+    todoGroups,
+    healthAdvice,
+    paletteMatches,
+    viewOf,
+    effectMark,
+    claimsDigest,
+    claimRows,
+    verdictPairs,
+    pairView,
+    evidencePairs,
+    stateVerdicts,
+    markDefects,
+    checkLines,
+    jobOutcome,
+    replayView,
+    outsideLook,
+    statementKnown,
+    inventoriesOf,
+    inventoryPairs,
+    inventoryDiff,
+    judgedState,
+    homeOf,
+    hostPath,
+    pathDraft,
+    EXPORT_FORMATS,
+    REPORT_LANGS,
+    exportDraft,
+    signDraft,
+    replayDraft,
+    imageDraft,
+    knownImages,
+    onTheNetwork,
+    checkState,
+    commandMissing,
+    machineBudget,
     liveTarget,
+    envWindow,
+    targetKnown,
+    targetStale,
+    windowKey,
+    windowBegin,
+    windowControls,
+    windowRequest,
+    windowRecord,
+    screenTakesInput,
     deskOf,
     deskReads,
     deskNext,

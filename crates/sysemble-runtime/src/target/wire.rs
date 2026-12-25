@@ -394,6 +394,7 @@ pub fn status_report(value: Value) -> Result<StatusReport, DriverError> {
                 conditions: link.conditions,
             })
             .collect(),
+        window: None,
     }))
 }
 

@@ -1,11 +1,12 @@
-// The main window: To do, Workspaces, Progress, History, Settings & health.
+// The main window: To do, the machines, Records, Settings.
 //
-// Everything shown here is derived from one `runtime_snapshot` call, polled
-// every 1.5 s; the Progress view adds a `tree_snapshot` call, made only while
-// that view is open. The order of the views is the order of the questions a person
-// has: what needs me, how are things now, what happened. Identifiers, paths
-// and error codes stay behind "Details"; states are sentences.
+// What is shown comes from one `runtime_snapshot` call, polled every 1.5 s,
+// and from reads a page makes for itself: a machine's page its tree, its
+// evidence and its part of the operation record; Records its pages of both.
+// The areas follow the questions a person has (design 0030): what needs me,
+// what are my machines doing, what has been proven.
 //
+// Decisions are in logic.js, the parts in parts.js, the words in i18n.js.
 // The reference builder lives in builder.js and starts only when opened.
 (() => {
   "use strict";
@@ -13,6 +14,7 @@
   const I = window.I18N;
   const t = I.t;
   const logic = window.SysembleLogic;
+  const { h, svg, icon, mark, markIcon, button, segmented, choice, facts, section, empty, copyText, copyable, shortened, menuButton, closeMenu, sheet, formFields } = window.SysembleParts;
 
   const tauri = window.__TAURI__;
   let invoke =
@@ -26,13 +28,10 @@
 
   const POLL_INTERVAL_MS = 1500;
   const LIST_LIMIT = 7;
-  const LOG_FIRST = LIST_LIMIT;
-  const LOG_PAGE = 20;
-  const STOP_CONFIRM_MS = 4000;
   const DAY_MS = 86400000;
-  const TREE_FIRST = 3; // trees shown before "show more"
-  const TREE_VERDICTS = 5; // verdict lines in a checkpoint's detail
-  const VIEWS = ["inbox", "stations", "tree", "evidence", "log", "settings", "builder"];
+  const TIMELINE_ROWS = 24; // rows of a timeline before "show everything"
+  const MACHINE_FRESH_MS = 10000; // a machine's own data is read again after this, or when something was recorded
+  const TARGETS_FRESH_MS = 6000; // the targets of the machines that are not on the page
   const ACTIVE_JOB = new Set(["queued", "running"]);
   const LINK_OK = new Set(["created", "updated", "unchanged"]);
   const SKILL_OK = new Set(["installed", "updated", "unchanged", "missing_parent"]);
@@ -41,68 +40,54 @@
 
   const ui = {
     view: "inbox",
-    selected: null,
-    treeNode: null, // id of the checkpoint whose detail is shown
-    treeFull: new Set(), // trees drawn whole, by the workspace they were asked by
-    treeAll: false,
-    logFilter: "all",
-    logShown: LOG_FIRST,
-    logOpenedFor: null, // the workspace "View" opened the History for
+    selected: null, // the workspace on the machine's page
+    picked: new Map(), // by workspace: the target picked in its switch, "" for the workspace itself
+    detail: null, // { kind, id } shown in the rail of the machine's page
+    trail: [], // the details one goes back through
+    timelineFull: new Set(), // workspaces whose timeline is drawn whole
+    machines: new Map(), // by workspace: { tree, evidence, history, seq, at, error }
+    targets: new Map(), // by workspace: { list, at } from target.list
     inboxAll: false,
     // M4: what waits for the user's decision (design 0020 §2, §3).
     decide: { selected: 0, noting: false, note: "", busy: false },
     compare: null,
-    healthOpen: false,
-    pending: null, // { env, action } while a station action runs
-    fastWanted: true, // the fast path to a target's screen opens when it can
-    backend: null, // { env, name, backend, at } from target.status
+    records: null, // the Records page: filter, what was read, what is open
+    evidence: new Map(), // by id: { got, frame, serial, verify, job, baseline, error }
+    jobs: new Map(), // by id: { status, output, error }
+    claims: new Map(), // by workspace: the answer of claim.list
+    claimsError: new Map(), // by workspace: why its claims could not be read
+    checks: new Map(), // by "workspace path": { status, at } from check.status
+    chain: null, // the check of the record chain, once per visit to Records
+    chainMissing: false, // this app has no commands for claims
+    comparing: null, // the claim whose check is being run before and now
+    claimsOpen: false, // the machine's page shows its claims in place of the picture
+    backends: new Map(), // by "workspace/target": what kind of machine it is
+    budget: null, // { text, at }: the runtime's summary, for the memory budget
+    pending: null, // { env, action } while something is done to a workspace
+    fastWanted: true, // the live picture of a target opens when it can
+    backend: null, // { env, name, backend, window, at } from target.status
+    windowSending: new Set(), // machines with a window command on its way
+    windowActs: new Map(), // which command that is, by machine
+    windowTurn: 0, // counts up when one starts and ends: an answer read across that is old
     desk: null, // the last picture of the workspace's own display (design 0024)
-    stopArmed: null, // station name whose Stop awaits a second click
-    discardArmed: null, // station name whose "back to before takeover" awaits a second click
     openDetails: new Set(),
     dismissed: loadDismissed(),
+    exports: loadExports(), // by evidence id: { dir, format, manifest, signed }, the last export of each
+    signing: null, // { id, job }: a signature on its way
+    forms: new Map(), // what was typed into the sheets that ask for paths
+    carried: new Map(), // by what was asked for: the job that carries a file in or out, or replays
+    removing: null, // the id of the imported state being removed
+    states: null, // { state, states, replays, error }: the imported states, from state.list
+    offline: null, // { state, now, error }: the switch for working without a network
   };
   let snapshot = null;
   let pending = null; // the last `pending_snapshot` (M4: what waits for a decision)
-  let trees = null; // the last `tree_snapshot`; null until the Progress view was opened
   let lastSignature = "";
   let polling = false;
   let stale = false; // the last snapshot read failed
-  let stopTimer = null;
   let toastTimer = null;
 
   /* ---------------------------------------------------------------- helpers */
-
-  // h("div", { class: "x", text: "…", onclick }, child, …): build DOM without
-  // ever parsing strings as markup; runtime text only reaches textContent.
-  function h(tag, props, ...children) {
-    const node = document.createElement(tag);
-    if (props) {
-      for (const [key, value] of Object.entries(props)) {
-        if (value === undefined || value === null || value === false) continue;
-        if (key === "class") node.className = value;
-        else if (key === "text") node.textContent = value;
-        else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-        else if (key === "disabled" || key === "hidden" || key === "open") node[key] = Boolean(value);
-        else node.setAttribute(key, value === true ? "" : String(value));
-      }
-    }
-    for (const child of children) {
-      if (child === undefined || child === null || child === false) continue;
-      node.append(child);
-    }
-    return node;
-  }
-
-  function icon(name, extra) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", `icon${extra ? ` ${extra}` : ""}`);
-    svg.setAttribute("aria-hidden", "true");
-    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-    use.setAttribute("href", `#i-${name}`);
-    svg.append(use);
-    return svg;
-  }
 
   function list(value) {
     return Array.isArray(value) ? value : [];
@@ -116,6 +101,21 @@
     }
   }
 
+  // Where evidence was exported to, so that it can be signed later too.
+  function loadExports() {
+    try {
+      return new Map(JSON.parse(I.stored("sysemble.exports") || "[]"));
+    } catch {
+      return new Map();
+    }
+  }
+
+  function keepExport(id, entry) {
+    ui.exports.delete(id);
+    ui.exports.set(id, entry);
+    I.store("sysemble.exports", JSON.stringify([...ui.exports].slice(-100)));
+  }
+
   function dismiss(id) {
     ui.dismissed.add(id);
     I.store("sysemble.dismissed", JSON.stringify([...ui.dismissed].slice(-200)));
@@ -124,7 +124,7 @@
 
   // A <details> that stays open across re-renders.
   function details(key, summary, ...children) {
-    const node = h("details", { open: ui.openDetails.has(key) }, summary, ...children);
+    const node = h("details", { open: ui.openDetails.has(key) }, typeof summary === "string" ? h("summary", { text: summary }) : summary, ...children);
     node.addEventListener("toggle", () => {
       if (node.open) ui.openDetails.add(key);
       else ui.openDetails.delete(key);
@@ -132,13 +132,15 @@
     return node;
   }
 
-  function facts(pairs) {
-    const node = h("dl", { class: "facts" });
-    for (const [term, value] of pairs) {
-      if (value === undefined || value === null || value === "") continue;
-      node.append(h("dt", { text: term }), h("dd", { text: String(value) }));
+  // Runtime errors in a page's own reads: one sentence, in place.
+  const problem = (error) => (error ? h("p", { class: "problem", text: (error && error.message) || t("read.failed") }) : null);
+
+  async function read(method, params) {
+    try {
+      return await invoke("read_method", { method, params });
+    } catch (error) {
+      return { ok: false, error: { message: String((error && error.message) || error) } };
     }
-    return node;
   }
 
   /* ----------------------------------------------------- reading a snapshot */
@@ -152,24 +154,26 @@
     return state !== "stopped" && state !== "failed" && state !== "archived";
   }
 
-  function isPaused(view) {
-    return Boolean(view.status && view.status.helper && view.status.helper.paused);
-  }
-
-  function stationLine(view) {
-    const state = stateOf(view);
-    const parts = [t(isPaused(view) && state === "ready" ? "state.paused" : `state.${state}`)];
-    if (isLive(view)) parts.push(t(`owner.${view.list.owner || "agent"}`));
-    return parts.join(" · ");
-  }
-
   function userControls(view) {
     const owner = view.list && view.list.owner;
     return isLive(view) && (owner === "user" || owner === "agent_to_user");
   }
 
-  // When the user took the workspace over, from the operation history.
+  function stationOf(name) {
+    return list(snapshot && snapshot.stations).find((view) => view.list.name === name) || null;
+  }
+
+  function lastSeq() {
+    const history = list(snapshot && snapshot.history);
+    return history.length > 0 ? history[history.length - 1].seq : 0;
+  }
+
+  // When the user took the workspace over: the runtime's own note of it, or
+  // else the operation history.
   function takeoverSince(snap, name) {
+    const view = list(snap.stations).find((item) => item.list.name === name);
+    const handover = view && view.status && view.status.handover;
+    if (handover && !handover.returned_at && handover.taken_at) return handover.taken_at;
     const records = list(snap.history);
     for (let index = records.length - 1; index >= 0; index -= 1) {
       const record = records[index];
@@ -224,6 +228,8 @@
     return image && image.status === "installing" ? image : null;
   }
 
+  // What needs the person besides the decisions, by group. Pure: snapshot
+  // in, items out.
   // What needs the person, most urgent first. Pure: snapshot in, items out.
   function deriveInbox(snap, dismissed, now, waiting) {
     const items = [];
@@ -239,10 +245,11 @@
     if (waiting && waiting.rules_changed_outside) {
       push({
         id: "rules:changed-outside",
+        group: "blocked",
         level: "warn",
         title: t("inbox.rules.title"),
         sub: t("inbox.rules.sub"),
-        action: { label: t("inbox.rules.open"), go: "settings" },
+        action: { label: t("inbox.rules.open"), go: "settings", part: "rules" },
       });
     }
 
@@ -257,10 +264,11 @@
       if (perStation.has(`${error.method}:${error.code}:${error.message}`)) continue;
       push({
         id: `error:${error.method}:${error.code}`,
+        group: "blocked",
         level: "err",
         title: t("inbox.runtime.title"),
         sub: error.message || error.code,
-        action: { label: t("inbox.diagnose"), go: "settings" },
+        action: { label: t("inbox.diagnose"), go: "settings", part: "health" },
       });
     }
 
@@ -268,30 +276,33 @@
     if (missing.length > 0) {
       push({
         id: "components",
+        group: "blocked",
         level: "err",
         title: t("inbox.components.title", { n: missing.length }),
         sub: t("inbox.components.sub"),
-        action: { label: t("inbox.diagnose"), go: "settings" },
+        action: { label: t("inbox.diagnose"), go: "settings", part: "health" },
       });
     }
     const image = snap.setup && snap.setup.image;
     if (image && (image.status === "failed" || image.status === "unavailable")) {
       push({
         id: "image",
+        group: "blocked",
         level: "err",
         title: t("inbox.image.title"),
         sub: image.error || "",
-        action: { label: t("inbox.diagnose"), go: "settings" },
+        action: { label: t("inbox.diagnose"), go: "settings", part: "health" },
       });
     }
     const link = snap.setup && snap.setup.provision && snap.setup.provision.cli_link;
     if (link && link.status === "error") {
       push({
         id: "cli",
+        group: "blocked",
         level: "err",
         title: t("inbox.cli.title"),
         sub: t("inbox.cli.sub"),
-        action: { label: t("inbox.diagnose"), go: "settings" },
+        action: { label: t("inbox.diagnose"), go: "settings", part: "health" },
       });
     }
 
@@ -300,24 +311,27 @@
       if (stateOf(view) === "failed") {
         push({
           id: `failed:${name}`,
+          group: "blocked",
           level: "err",
           title: t("inbox.failed.title", { name }),
           sub: (view.status_error && view.status_error.message) || t("inbox.failed.sub"),
-          action: { label: t("inbox.view"), station: name },
+          action: { label: t("machine.open", { name }), station: name },
         });
       } else if (view.status_error) {
         push({
           id: `unreadable:${name}`,
+          group: "blocked",
           level: "warn",
           title: t("inbox.unreadable.title", { name }),
           sub: view.status_error.message || "",
-          action: { label: t("inbox.view"), station: name },
+          action: { label: t("machine.open", { name }), station: name },
         });
       }
       if (userControls(view)) {
         const since = takeoverSince(snap, name);
         push({
           id: `control:${name}`,
+          group: "held",
           level: "warn",
           title: t("inbox.control.title", { name }),
           sub:
@@ -328,16 +342,16 @@
       }
     }
 
-    // "View" opens the workspace while it is there; one that is gone (or
-    // never started, because the request was not carried out) is looked up
-    // in the History instead.
+    // The workspace while it is there; one that is gone (or never started,
+    // because the request was not carried out) is looked up in Records.
     const stationNames = new Set(list(snap.stations).map((view) => view.list.name));
     const viewAction = (env) =>
-      !env ? null : stationNames.has(env) ? { label: t("inbox.view"), station: env } : { label: t("inbox.view"), log: env };
+      !env ? null : stationNames.has(env) ? { label: t("machine.open", { name: env }), station: env } : { label: t("inbox.records"), records: env };
     for (const { job, expired, ending } of logic.troubledJobs(list(snap.jobs), list(snap.decided), now.getTime(), DAY_MS)) {
       if (expired) {
         push({
           id: `job:${job.job}`,
+          group: "notice",
           level: "warn",
           dismissable: true,
           title: t("inbox.job.expired", { what: gateTitle(ending) }),
@@ -348,19 +362,21 @@
       }
       push({
         id: `job:${job.job}`,
+        group: "failed",
         level: "err",
         dismissable: true,
         title: job.env
           ? t(job.state === "failed" ? "inbox.job.failed" : "inbox.job.interrupted", { name: job.env })
           : t("inbox.job.noenv"),
         sub: `${jobName(job.kind)} · ${I.relative(job.created_at, now)}`,
-        action: viewAction(job.env),
+        action: { label: t("inbox.why"), job: job.job, env: job.env },
       });
     }
 
     for (const warning of list(snap.station_warnings)) {
       push({
         id: `warning:${warning}`,
+        group: "notice",
         level: "warn",
         dismissable: true,
         title: t("inbox.warning.title"),
@@ -373,7 +389,8 @@
 
   // Job kinds are machine names; the window says what they are.
   function jobName(kind) {
-    return t(String(kind || "").startsWith("env.exec") ? "job.kind.command" : "job.kind.other");
+    const base = String(kind || "").split(" ")[0];
+    return t(I.has(`job.kind.${base}`) ? `job.kind.${base}` : "job.kind.other");
   }
 
   // Requests the runtime turned down before doing anything. They are shown
@@ -398,11 +415,21 @@
     const base = `op.${record.method}`;
     const key = done ? base : `${base}.tried`;
     const fallback = done ? "op.other" : "op.other.tried";
-    return t(I.has(key) ? key : fallback, {
+    const said = t(I.has(key) ? key : fallback, {
       who,
       target: record.target || "",
       method: record.method || "",
     }).trim();
+    const what = windowWords(record);
+    return what ? `${said} · ${what}` : said;
+  }
+
+  // What happened to the window, for the rows of the two window methods.
+  function windowWords(record) {
+    const what = logic.windowRecord(record);
+    if (!what) return "";
+    if (what.text) return what.text;
+    return (what.name ? `${what.name}: ` : "") + t(`window.asked.${what.act}`);
   }
 
   // A History row in words. A decision on a held request says which way it
@@ -433,6 +460,26 @@
     return REFUSED.has(record.result) ? "refused" : failedClass;
   }
 
+  // The claims of a machine, counted: from the list, or, until that is read,
+  // from the counts the machine's own status carries.
+  function digestOf(name) {
+    const view = stationOf(name);
+    const counts = view && view.status && view.status.claims;
+    return logic.claimsDigest(ui.claims.get(name) || (counts ? { counts } : null));
+  }
+
+  // The claims of each machine, one line per machine, above its items.
+  function claimLines(snap) {
+    return list(snap.stations)
+      .map((view) => ({ id: `claims:${view.list.name}`, group: "claims", env: view.list.name, digest: digestOf(view.list.name) }))
+      .filter((line) => line.digest);
+  }
+
+  // "7 claims: 4 confirmed by verdict, 1 refuted, 2 without evidence"
+  function claimsText(digest) {
+    return t("claims.line", { n: digest.total, parts: digest.parts.map((part) => t(`claims.part.${part.key}`, { n: part.n })).join(t("claims.sep")) });
+  }
+
   function idleLine(snap) {
     const stations = list(snap.stations);
     if (stations.length === 0) return t("inbox.idle.none");
@@ -445,11 +492,21 @@
     );
   }
 
-  /* -------------------------------------------------------------- rendering */
+  /* -------------------------------------------------------------- the shell */
 
-  function viewHead(title, sub) {
-    return h("header", { class: "view-head" }, h("h1", { text: title }), sub ? h("p", { text: sub }) : null);
+  function toolbar(title, context, ...actions) {
+    return h(
+      "header",
+      { class: "toolbar" },
+      h("h1", { text: title, title }),
+      context ? h("span", { class: "context", text: context, title: context }) : null,
+      ...actions,
+    );
   }
+
+  // The part of a page that scrolls. It keeps its place across redraws as
+  // long as `key` says it shows the same thing.
+  const scroll = (key, extra, ...children) => h("div", { class: `scroll${extra ? ` ${extra}` : ""}`, "data-scroll": key }, ...children);
 
   function renderShell(snap, inbox, decisions) {
     let summary;
@@ -466,97 +523,104 @@
     const waiting = inbox.length + list(decisions).length;
     count.hidden = waiting === 0;
     count.textContent = String(waiting);
+    count.setAttribute("aria-label", t("inbox.count", { n: waiting }));
 
     const pill = $("health-pill");
     const problems = snap ? setupProblems(snap).length + list(snap.errors).length : 0;
     const ready = Boolean(snap && snap.runtime && snap.runtime.ready);
-    pill.textContent = !snap ? "" : t(problems > 0 ? "nav.health.bad" : ready ? "nav.health.ok" : "nav.health.starting");
-    pill.className = `pill ${problems > 0 ? "bad" : ready ? "ok" : "muted"}`;
+    pill.hidden = !snap;
+    pill.className = `small ${problems > 0 ? "problem" : "muted"}`;
+    pill.textContent = t(problems > 0 ? "nav.health.bad" : ready ? "nav.health.ok" : "nav.health.starting");
 
-    for (const button of document.querySelectorAll(".nav-item")) {
-      const current = button.dataset.view === (ui.view === "builder" ? "settings" : ui.view);
-      if (current) button.setAttribute("aria-current", "page");
-      else button.removeAttribute("aria-current");
+    for (const node of document.querySelectorAll(".side > .nav-item, .side-foot .nav-item")) {
+      const here = node.dataset.view === ui.view || (ui.view === "builder" && node.dataset.view === "settings");
+      // On a machine's page the machine itself is marked, below.
+      if (here && !(ui.view === "stations" && list(snap && snap.stations).length > 0)) node.setAttribute("aria-current", "page");
+      else node.removeAttribute("aria-current");
     }
-    for (const name of VIEWS) $(`view-${name}`).hidden = name !== ui.view;
-    $("preview-note").hidden = Boolean(invoke) || ui.view === "builder";
+    for (const view of ["inbox", "stations", "records", "settings", "builder"]) $(`view-${view}`).hidden = view !== ui.view;
+    $("preview-note").hidden = Boolean(invoke);
     $("stale-note").hidden = !stale;
     $("stale-note").textContent = t(snap ? "stale.note" : "stale.first");
+    renderMachines(snap);
   }
 
-  function pathHint(hint) {
-    const button = h("button", { class: "button small", type: "button", text: t("copy") });
-    button.addEventListener("click", async () => {
-      try {
-        await window.navigator.clipboard.writeText(hint);
-        button.textContent = t("copied");
-      } catch {
-        // No clipboard access: the line stays selectable.
-      }
-    });
-    return h(
-      "div",
-      { class: "path-hint" },
-      h("div", { text: t("setup.path.text") }),
-      h("div", { class: "row" }, h("code", { class: "grow", text: hint }), button),
-    );
-  }
-
-  function setupCard(snap) {
-    const image = installing(snap);
-    const percent = Math.max(0, Math.min(100, Number(image.percent) || 0));
-    const hint = snap.setup.provision && snap.setup.provision.path_hint;
-    return h(
-      "div",
-      { class: "card item stack" },
-      h("div", null, h("div", { class: "title", text: t("setup.title") }), h("div", { class: "sub", text: t("setup.sub") })),
-      h("progress", { max: "100", value: String(percent), "aria-label": t("setup.title") }),
-      h("div", { class: "sub", text: t("setup.phase", { percent }) }),
-      hint ? pathHint(hint) : null,
-    );
-  }
-
-  function inboxItem(item, primary) {
-    const buttons = [];
-    if (item.dismissable) {
-      buttons.push(
-        h("button", { class: "button quiet", type: "button", text: t("inbox.dismiss"), onclick: () => dismiss(item.id) }),
-      );
+  // The machines in the sidebar: a dot for the state, the name, a mark for
+  // who is in control; the targets of a workspace below it.
+  function renderMachines(snap) {
+    const box = $("nav-machines");
+    const kept = focusKey(box);
+    const stations = sortedStations(snap);
+    if (stations.length === 0) {
+      box.replaceChildren(snap ? h("div", { class: "nav-empty", text: t("stations.none") }) : "", budgetBlock(stations) || "");
+      return;
     }
-    if (item.action) {
-      const busy = Boolean(ui.pending);
-      buttons.push(
-        h("button", {
-          class: `button${primary ? " primary" : ""}`,
-          type: "button",
-          text: item.action.label,
-          disabled: busy && Boolean(item.action.run),
-          onclick: () => {
-            if (item.action.run) runStationAction(item.action.run.env, item.action.run.action);
-            else if (item.action.station) openStation(item.action.station);
-            else if (item.action.log) openLog(item.action.log);
-            else if (item.action.go) go(item.action.go);
+    const rows = [];
+    for (const view of stations) {
+      const name = view.list.name;
+      const control = logic.controlOf(view);
+      const targets = isLive(view) ? targetsOf(name) || [] : [];
+      const here = ui.view === "stations" && ui.selected === name;
+      const shown = here ? shownTarget(view) : null;
+      const said = t(control === "off" || control === "failed" || control === "busy" ? `state.${stateOf(view)}` : `mark.${control}`);
+      rows.push(
+        h(
+          "button",
+          {
+            class: "nav-item nav-machine",
+            type: "button",
+            title: `${name} · ${said}`,
+            "aria-current": here && shown === null ? "page" : null,
+            onclick: () => openStation(name, ""),
           },
-        }),
+          h("span", { class: `dot${control === "failed" ? " bad" : isLive(view) ? " run" : ""}` }),
+          h("span", { class: "label", text: name }),
+          control === "off" ? h("span", { class: "small muted", text: t("state.stopped") }) : markIcon(control, said),
+        ),
+        ...targets.map((target) =>
+          h(
+            "button",
+            {
+              class: "nav-item nav-machine target",
+              type: "button",
+              title: t("target.of", { name: target.name, env: name }),
+              "aria-label": t("target.of", { name: target.name, env: name }),
+              "aria-current": here && shown === target.name ? "page" : null,
+              onclick: () => openStation(name, target.name),
+            },
+            h("span", { class: `dot${target.state === "running" ? " run" : ""}` }),
+            h("span", { class: "label", text: target.name }),
+          ),
+        ),
       );
     }
+    box.replaceChildren(...rows, budgetBlock(stations) || "");
+    restoreFocus(box, kept);
+  }
+
+  // How much of the memory budget is taken, and what still fits.
+  function budgetBlock(stations) {
+    const budget = ui.budget && logic.machineBudget(ui.budget.text, stations.filter(isLive).map((view) => targetsOf(view.list.name)));
+    if (!budget) return null;
+    const gib = (mb) => (mb / 1024).toFixed(1).replace(/\.0$/, "");
+    const used = t("budget.used", { used: gib(budget.used), limit: gib(budget.limit) });
+    const room = budget.full ? t(`budget.full.${budget.full}`) : t("budget.room", { n: budget.room });
     return h(
-      "article",
-      { class: "card item row" },
-      icon(item.level === "err" ? "err" : "warn", `large ${item.level}`),
-      h("div", { class: "grow" }, h("div", { class: "title", text: item.title }), item.sub ? h("div", { class: "sub", text: item.sub }) : null),
-      ...buttons,
+      "div",
+      { class: "budget", title: t("budget.title", { size: gib(budget.size), most: budget.most }) },
+      h("div", { class: "budget-bar", role: "meter", "aria-label": t("budget.label"), "aria-valuemin": "0", "aria-valuemax": String(budget.limit), "aria-valuenow": String(budget.used), "aria-valuetext": used }, shareBar(budget.share)),
+      h("div", { text: used }),
+      h("div", { text: room }),
     );
   }
 
-  /* ------------------------------------------- M4: decisions (design 0020) */
-
-  function waitedText(item) {
-    const parts = [];
-    if (item.waitedMs !== null && item.waitedMs !== undefined) parts.push(t("decide.waited", { when: I.duration(item.waitedMs) }));
-    if (item.leftMs !== null && item.leftMs !== undefined) parts.push(t("decide.left", { when: I.duration(item.leftMs) }));
-    return parts.join(" · ");
+  function shareBar(share) {
+    const bar = h("div", { class: "budget-used" });
+    bar.style.width = `${Math.round(share * 100)}%`;
+    return bar;
   }
+
+  /* ------------------------------------------------------- To do: decisions */
 
   // What a held request asks for, in one line: "删除工位 dev", "dev 想通网".
   // `item` is an approval as `approval.list` gives it, or a Pending item.
@@ -567,89 +631,102 @@
       : t(`decide.gate.${item.gate}`, { env: item.env || "" });
   }
 
-  function decisionRow(item, index) {
+  // How long the request itself waits: how long it has, and until when.
+  function waitedText(item, now) {
+    const parts = [];
+    if (item.waitedMs !== null && item.waitedMs !== undefined) parts.push(t("decide.waited", { when: I.duration(item.waitedMs) }));
+    if (item.leftMs !== null && item.leftMs !== undefined) {
+      parts.push(t("decide.left", { when: I.until(new Date(now.getTime() + item.leftMs), now) }));
+    }
+    return parts.join(" · ");
+  }
+
+  // What is granted, to which machine, until when, and how to take it back.
+  function grantFacts(item, now) {
+    const grant = logic.approvalFacts(item);
+    if (!grant) return null;
+    const asked = item.gate === "credential" ? logic.credentialAsked(item.summary) : null;
+    const env = item.env || (asked && asked.env) || "—";
+    const view = stationOf(env);
+    const names = { env, name: asked ? asked.name : "", hosts: asked ? asked.hosts.join(t("list.sep")) : "", kind: asked ? t(`cred.kind.${asked.kind}`) : "" };
+    const pairs = [
+      // A signature is about a bundle, not about a machine; which one and
+      // with which key stands in the request's own sentence.
+      grant.gate === "evidence_sign" ? ["grant.asked", item.summary] : ["grant.machine", view ? `${env} · ${t(`state.${stateOf(view)}`)}` : t("grant.machine.absent", names)],
+      ["grant.allows", t(asked ? "grant.allows.credential.named" : `grant.allows.${grant.gate}`, names)],
+      ["grant.until", [t(`grant.until.${grant.until}`, names), t(`grant.back.${grant.back}`, names)].join(I.lang() === "zh" ? "" : " ").trim()],
+      ["grant.request", waitedText(item, now)],
+    ];
+    return h("dl", { class: "grant" }, ...pairs.flatMap(([key, text]) => [h("dt", { text: t(key) }), h("dd", { text })]));
+  }
+
+  function decisionRow(item, index, now) {
     const selected = index === ui.decide.selected;
     const busy = ui.decide.busy;
-    const buttons = [];
+    const kind = selected ? "primary" : undefined;
     let title;
-    let sub;
+    let body;
+    let buttons;
     if (item.kind === "approval") {
-      const asked = item.gate === "credential" ? logic.credentialAsked(item.summary) : null;
       title = gateTitle(item);
-      sub = asked
-        ? [t(`cred.kind.${asked.kind}`), t("cred.hosts", { hosts: asked.hosts.join(t("list.sep")) }), waitedText(item)].join(" · ")
-        : waitedText(item);
-      buttons.push(
-        h("button", {
-          class: `button${selected ? " primary" : ""}`,
-          type: "button",
-          title: t("decide.key.approve"),
-          disabled: busy,
-          text: item.needsOwner ? `🔒 ${t("decide.approve")}` : t("decide.approve"),
-          onclick: () => act({ do: "approve", item }),
-        }),
-        h("button", {
-          class: "button",
-          type: "button",
-          title: t("decide.key.deny"),
-          disabled: busy,
-          text: t("decide.deny"),
-          onclick: () => {
+      body = grantFacts(item, now) || h("p", { class: "sub", text: waitedText(item, now) });
+      buttons = [
+        button(t("decide.approve"), () => act({ do: "approve", item }), { kind, symbol: item.needsOwner ? "lock" : undefined, title: t(item.needsOwner ? "decide.key.approve.owner" : "decide.key.approve"), disabled: busy }),
+        button(
+          t("decide.deny"),
+          () => {
             ui.decide = { ...ui.decide, selected: index, noting: true, note: "" };
             render(true);
           },
-        }),
-      );
+          { title: t("decide.key.deny"), disabled: busy },
+        ),
+      ];
     } else {
       title = t("decide.review", { node: `${item.env}:${item.node}` });
-      sub = [item.agentNote ? t("decide.agent.said", { text: item.agentNote }) : "", waitedText(item)]
-        .filter(Boolean)
-        .join(" · ");
-      buttons.push(
-        h("button", {
-          class: `button${selected ? " primary" : ""}`,
-          type: "button",
-          title: t("decide.key.open"),
-          disabled: busy,
-          text: t("decide.open"),
-          onclick: () => openCompare(item),
-        }),
+      body = h(
+        "div",
+        { class: "sub" },
+        item.agentNote ? h("div", { text: t("decide.agent.said", { text: item.agentNote }) }) : null,
+        h("div", { text: waitedText(item, now) }),
       );
+      buttons = [button(t("decide.open"), () => openCompare(item), { kind, title: t("decide.key.open"), disabled: busy })];
     }
-    const row = h(
+    const symbol = { credential: "key", rm: "warn" }[item.gate] || "gate";
+    const noting = selected && ui.decide.noting;
+    const word = t(item.kind === "approval" ? "decide.note.deny" : "decide.note.reject");
+    const input = noting
+      ? h("input", {
+          type: "text",
+          "data-field": "decide-note",
+          placeholder: word,
+          "aria-label": word,
+          value: ui.decide.note,
+          oninput: (event) => {
+            ui.decide.note = event.target.value;
+          },
+        })
+      : null;
+    if (input) window.setTimeout(() => input.isConnected && document.activeElement !== input && input.focus(), 0);
+    return h(
       "article",
-      {
-        class: `card item row decision${selected ? " selected" : ""}`,
-        "aria-selected": selected ? "true" : "false",
-        role: "option",
-        title: item.kind === "approval" ? item.summary : "",
-      },
-      icon(item.kind === "approval" ? "warn" : "ok", `large ${item.kind === "approval" ? "warn" : "muted"}`),
-      h("div", { class: "grow" }, h("div", { class: "title", text: title }), sub ? h("div", { class: "sub", text: sub }) : null),
-      ...buttons,
+      { class: "decision", "aria-selected": selected ? "true" : "false", role: "option", title: item.kind === "approval" ? item.summary : "" },
+      h(
+        "div",
+        { class: "todo" },
+        item.kind === "approval" ? icon(symbol, "warn") : markIcon("waiting"),
+        h("div", null, h("div", { class: "title", text: title }), body),
+        h("div", { class: "actions" }, ...buttons),
+      ),
+      input ? h("div", { class: "note-line" }, input) : null,
     );
-    if (!(selected && ui.decide.noting)) return row;
-    const input = h("input", {
-      class: "note-input",
-      type: "text",
-      placeholder: t(item.kind === "approval" ? "decide.note.deny" : "decide.note.reject"),
-      "aria-label": t(item.kind === "approval" ? "decide.note.deny" : "decide.note.reject"),
-      value: ui.decide.note,
-      oninput: (event) => {
-        ui.decide.note = event.target.value;
-      },
-    });
-    window.setTimeout(() => input.focus(), 0);
-    return h("div", { class: "stack" }, row, input);
   }
 
-  function decisionList(decisions) {
-    const box = h(
+  function decisionList(decisions, now) {
+    return h(
       "div",
-      { class: "stack decisions", role: "listbox", tabindex: "0", "aria-label": t("decide.list") },
-      ...decisions.map((item, index) => decisionRow(item, index)),
+      { class: "list decisions", role: "listbox", tabindex: "0", "aria-label": t("decide.list") },
+      ...decisions.map((item, index) => decisionRow(item, index, now)),
     );
-    return box;
   }
 
   // One decision, through the host: it asks the device owner when the
@@ -690,7 +767,9 @@
   }
 
   function decisionKey(event) {
-    if (ui.view !== "inbox") return false;
+    if (ui.view !== "inbox" || document.querySelector("dialog[open]")) return false;
+    // A button that has the focus is pressed by Enter, a menu is moved in.
+    if (event.target && (event.target.tagName === "SELECT" || (event.target.tagName === "BUTTON" && (event.key === "Enter" || event.key === " ")))) return false;
     if (ui.compare) {
       const key = event.key.toLowerCase();
       if (event.target && event.target.tagName === "INPUT") {
@@ -702,8 +781,8 @@
         }
         return event.key === "Enter" || event.key === "Escape";
       }
-      if (key === "c") act({ do: "confirm", item: ui.compare.item });
-      else if (key === "r") {
+      if (key === "c" && ui.compare.item.review) act({ do: "confirm", item: ui.compare.item });
+      else if (key === "r" && ui.compare.item.review) {
         ui.compare.noting = true;
         render(true);
       } else if (event.key === "Escape") closeCompare();
@@ -723,52 +802,65 @@
 
   /* ------------------------------------------- M4: comparison (design 0020 §3) */
 
+  // `item` is a request for confirmation from To do, or `{env, node}` for
+  // any checkpoint, opened from a machine's timeline.
   async function openCompare(item) {
-    ui.compare = { key: item.id, item, state: "loading", pack: null, error: null, noting: false, diff: null };
+    const id = item.id || `node:${item.env}:${item.node}`;
+    ui.compare = { key: id, item, from: ui.view, state: "loading", pack: null, error: null, noting: false };
+    ui.view = "inbox";
     render(true);
-    try {
-      const answer = await invoke("read_method", { method: "review.pack", params: { review: item.review } });
-      if (!ui.compare || ui.compare.key !== item.id) return;
-      if (answer.ok) ui.compare = { ...ui.compare, state: "ready", pack: answer.data.pack };
-      else ui.compare = { ...ui.compare, state: "error", error: answer.error };
-    } catch (error) {
-      if (ui.compare) ui.compare = { ...ui.compare, state: "error", error: { message: String(error) } };
-    }
+    const answer = await read("review.pack", item.review ? { review: item.review } : { env: item.env, node: item.node });
+    if (!ui.compare || ui.compare.key !== id) return;
+    if (answer.ok) ui.compare = { ...ui.compare, state: "ready", pack: answer.data.pack };
+    else ui.compare = { ...ui.compare, state: "error", error: answer.error };
     render(true);
   }
 
   function closeCompare() {
+    if (ui.compare && ui.compare.from !== "inbox") ui.view = ui.compare.from;
     ui.compare = null;
     render(true);
   }
 
+  // The disk differences between the two checkpoints: a job, shown where
+  // every other job is shown.
+  async function compareDisks() {
+    const { item } = ui.compare;
+    try {
+      const answer = await invoke("review_changes", { env: item.env, node: item.node });
+      if (answer && answer.ok === true) {
+        ui.compare = null;
+        openJob(answer.data.job, item.env);
+      } else showFailure(t("toast.failed.changes", { name: item.env }), answer && answer.error);
+    } catch (error) {
+      showFailure(t("toast.failed.changes", { name: item.env }), error);
+    }
+  }
+
   function side(label, data) {
-    if (!data) return h("div", { class: "card item side" }, h("div", { class: "sub", text: t("compare.none") }));
+    if (!data) return h("div", { class: "side-box" }, h("div", { class: "sub", text: t("compare.none") }));
     const latest = list(data.verdicts).slice(-1)[0];
     return h(
       "div",
-      { class: "card item side stack" },
+      { class: "side-box" },
       h("div", { class: "sub", text: label }),
       h("div", { class: "title", text: `${data.node.env}:${data.node.checkpoint}` }),
       latest
-        ? h("div", { class: `verdict ${latest.verdict}`, text: t(`verdict.${latest.verdict}`) + (latest.reason ? ` · ${latest.reason}` : "") })
+        ? h("div", { class: "marks" }, mark(latest.verdict), latest.reason ? h("span", { text: latest.reason }) : null, latest.evidence ? evidenceLink(latest.evidence) : null)
         : h("div", { class: "sub", text: t("compare.no.verdict") }),
-      h("div", { class: "sub", text: data.repo_dirty === true ? t("compare.repo.dirty") : data.repo_dirty === false ? t("compare.repo.clean") : t("compare.repo.unknown") }),
+      h("div", { class: "sub", text: t(data.repo_dirty === true ? "compare.repo.dirty" : data.repo_dirty === false ? "compare.repo.clean" : "compare.repo.unknown") }),
     );
   }
 
   function renderCompare() {
     const root = $("view-inbox");
     const compare = ui.compare;
-    const back = h(
-      "div",
-      { class: "row" },
-      h("button", { class: "button quiet small", type: "button", text: t("compare.back"), onclick: closeCompare }),
-    );
+    const back = button(t(compare.from === "inbox" ? "compare.back" : "compare.back.machine"), closeCompare, { kind: "quiet", symbol: "back" });
+    const bar = (title, context) => h("header", { class: "toolbar" }, back, h("h1", { text: title }), context ? h("span", { class: "context", text: context, title: context }) : null);
     if (compare.state !== "ready") {
       root.replaceChildren(
-        back,
-        viewHead(t("compare.title"), compare.state === "loading" ? t("compare.loading") : (compare.error && compare.error.message) || ""),
+        bar(t("compare.title"), compare.state === "loading" ? t("compare.loading") : ""),
+        scroll("compare", null, h("div", { class: "compare" }, compare.state === "error" ? problem(compare.error || {}) : null)),
       );
       return;
     }
@@ -778,37 +870,35 @@
       : t("compare.base.none");
     const shown = logic.ruleTags(pack);
     const rules = h(
-      "div",
-      { class: "rules", role: "list", "aria-label": t("compare.rules") },
+      "section",
+      { class: "block", "aria-label": t("compare.rules") },
+      h("h3", { class: "block-title", text: t("compare.rules") }),
       ...(shown.none !== null
-        ? [h("div", { class: "rule-none", text: shown.none })]
+        ? [h("p", { text: shown.none })]
         : shown.tags.map((tag) =>
             h(
               "div",
-              { class: "rule-tag", role: "listitem" },
-              h("span", { class: "rule-word", text: t("compare.rule") }),
-              h("span", { text: ` ${tag.rule} · ${tag.detail}` }),
+              { class: "rule-tag" },
+              h("span", { class: "rule-word", text: tag.rule }),
+              h("span", { text: tag.detail }),
               tag.quoted ? h("code", { class: "quoted", title: t(`quoted.${tag.quoted.from}`), text: tag.quoted.text }) : null,
             ),
           )),
     );
     const ops = list(pack.between);
     const opsShown = compare.allOps ? ops : ops.slice(-LIST_LIMIT);
-    const between = h(
-      "div",
-      { class: "card item stack" },
-      h("div", { class: "title", text: t("compare.between", { n: ops.length + (pack.between_omitted || 0) }) }),
-      ...opsShown.map((op) => h("div", { class: "sub", text: sentence(op) })),
+    const between = section(
+      t("compare.between", { n: ops.length + (pack.between_omitted || 0) }),
+      ...opsShown.map((op) => h("div", { text: sentence(op) })),
       ops.length > opsShown.length
-        ? h("button", {
-            class: "show-more",
-            type: "button",
-            text: t("inbox.more", { n: ops.length - opsShown.length }),
-            onclick: () => {
+        ? button(
+            t("inbox.more", { n: ops.length - opsShown.length }),
+            () => {
               ui.compare.allOps = true;
               render(true);
             },
-          })
+            { small: true },
+          )
         : null,
       pack.between_note ? h("div", { class: "sub", text: pack.between_note }) : null,
     );
@@ -817,79 +907,155 @@
       : null;
     const input = compare.noting
       ? h("input", {
-          class: "note-input",
           type: "text",
+          "data-field": "compare-note",
           placeholder: t("decide.note.reject"),
           "aria-label": t("decide.note.reject"),
+          value: ui.decide.note,
           oninput: (event) => {
             ui.decide.note = event.target.value;
           },
         })
       : null;
-    if (input) window.setTimeout(() => input.focus(), 0);
-    const footer = h(
-      "div",
-      { class: "decide-bar row" },
-      input,
-      h("button", { class: "button primary", type: "button", title: t("decide.key.confirm"), disabled: ui.decide.busy, text: t("decide.confirm"), onclick: () => act({ do: "confirm", item: compare.item }) }),
-      h("button", {
-        class: "button",
-        type: "button",
-        title: t("decide.key.reject"),
-        disabled: ui.decide.busy,
-        text: t("decide.reject"),
-        onclick: () => (compare.noting ? act({ do: "reject", item: compare.item }) : ((compare.noting = true), render(true))),
-      }),
-    );
+    if (input) window.setTimeout(() => input.isConnected && document.activeElement !== input && input.focus(), 0);
+    // Only a request can be decided; a checkpoint opened from a timeline is
+    // looked at.
+    const footer = compare.item.review
+      ? h(
+          "footer",
+          { class: "decide-bar" },
+          input,
+          button(t("decide.reject"), () => (compare.noting ? act({ do: "reject", item: compare.item }) : ((compare.noting = true), render(true))), { title: t("decide.key.reject"), disabled: ui.decide.busy }),
+          button(t("decide.confirm"), () => act({ do: "confirm", item: compare.item }), { kind: "primary", title: t("decide.key.confirm"), disabled: ui.decide.busy }),
+        )
+      : null;
     root.replaceChildren(
-      back,
-      viewHead(`${pack.node.env}:${pack.node.checkpoint}`, base),
-      note,
-      rules,
-      h("div", { class: "sides row" }, side(t("compare.left"), pack.base_side), side(t("compare.right"), pack.node_side)),
-      between,
-      footer,
+      bar(`${pack.node.env}:${pack.node.checkpoint}`, base),
+      scroll(
+        "compare",
+        null,
+        h(
+          "div",
+          { class: "compare" },
+          note,
+          h("div", { class: "sides" }, side(t("compare.left"), pack.base_side), side(t("compare.right"), pack.node_side)),
+          rules,
+          between,
+          pack.base ? h("div", { class: "marks" }, button(t("compare.disks"), compareDisks), h("span", { class: "sub", text: t("compare.disks.cost") })) : null,
+        ),
+      ),
+      footer || "",
     );
   }
 
-  function renderInbox(snap, inbox, decisions) {
-    const root = $("view-inbox");
-    if (!snap) {
-      root.replaceChildren(viewHead(t("inbox.title"), invoke ? t("summary.starting") : ""));
-      return;
-    }
-    const total = inbox.length + decisions.length;
-    const children = [viewHead(t("inbox.title"), total > 0 ? t("inbox.count", { n: total }) : "")];
-    if (installing(snap)) children.push(setupCard(snap));
-    if (decisions.length > 0) children.push(decisionList(decisions));
-    if (inbox.length > 0) {
-      const shown = ui.inboxAll ? inbox : inbox.slice(0, LIST_LIMIT);
-      children.push(h("div", { class: "stack" }, ...shown.map((item, index) => inboxItem(item, index === 0))));
-      if (inbox.length > shown.length) {
-        children.push(
-          h("button", {
-            class: "show-more",
-            type: "button",
-            text: t("inbox.more", { n: inbox.length - shown.length }),
-            onclick: () => {
-              ui.inboxAll = true;
-              render(true);
-            },
-          }),
-        );
-      }
-    } else if (!installing(snap) && decisions.length === 0) {
-      children.push(
-        h(
-          "div",
-          { class: "card empty-state" },
-          icon("ok", "huge ok"),
-          h("div", { class: "title", text: t("inbox.empty.title") }),
-          h("div", { class: "sub", text: idleLine(snap) }),
+  /* --------------------------------------------------------------- To do */
+
+  function inboxItem(item) {
+    const action = item.action;
+    const buttons = [];
+    if (item.dismissable) buttons.push(button(t("inbox.dismiss"), () => dismiss(item.id), { kind: "quiet" }));
+    if (action) {
+      const waiting = Boolean(action.run && ui.pending && ui.pending.env === action.run.env);
+      buttons.push(
+        button(
+          waiting ? t("action.working") : action.label,
+          () => {
+            if (action.go) go(action.go, action.part);
+            else if (action.station) openStation(action.station);
+            else if (action.records) openRecords({ machine: action.records });
+            else if (action.job) openJob(action.job, action.env);
+            else if (action.run) runStationAction(action.run.env, action.run.action);
+          },
+          { disabled: Boolean(action.run && ui.pending) },
         ),
       );
     }
-    root.replaceChildren(...children);
+    return h(
+      "article",
+      { class: "todo" },
+      item.group === "held" ? markIcon("user") : icon(item.level === "warn" ? "warn" : "err", item.level),
+      h("div", null, h("div", { class: "title", text: item.title }), item.sub ? h("div", { class: "sub", text: item.sub }) : null),
+      h("div", { class: "actions" }, ...buttons),
+    );
+  }
+
+  function claimsRow(line) {
+    return h(
+      "article",
+      { class: "todo" },
+      markIcon(line.digest.bad ? "refuted" : "claimed"),
+      h("div", null, h("div", { class: "title", text: `${line.env} · ${claimsText(line.digest)}` }), h("div", { class: "sub", text: t("claims.about") })),
+      h("div", { class: "actions" }, button(t("claims.open"), () => openClaims(line.env))),
+    );
+  }
+
+  function pathHint(hint) {
+    return h("div", { class: "path-hint" }, h("p", { class: "prose", text: t("setup.path.text") }), copyable(hint, t("setup.path.name")));
+  }
+
+  function setupCard(snap) {
+    const image = installing(snap);
+    const percent = image.percent || 0;
+    const hint = snap.setup.provision && snap.setup.provision.path_hint;
+    return h(
+      "div",
+      null,
+      h(
+        "div",
+        { class: "setup" },
+        h("div", { class: "title", text: t("setup.title") }),
+        h("p", { class: "sub", text: `${t("setup.phase", { percent })} · ${t("setup.sub")}` }),
+        h("progress", { max: "100", value: String(percent), "aria-label": t("setup.title") }),
+      ),
+      hint ? pathHint(hint) : null,
+    );
+  }
+
+  function renderInbox(snap, inbox, decisions, now) {
+    const root = $("view-inbox");
+    if (!snap) {
+      root.replaceChildren(toolbar(t("inbox.title"), invoke ? t("summary.starting") : ""), scroll("inbox"));
+      return;
+    }
+    const total = inbox.length + decisions.length;
+    const children = [];
+    if (installing(snap)) children.push(setupCard(snap));
+    const groups = logic.todoGroups([...claimLines(snap), ...decisions.map((item) => ({ ...item, group: "decide" })), ...inbox]);
+    for (const { group, items } of groups) {
+      children.push(h("h2", { class: "group-title", text: t(`todo.${group}`) }));
+      if (group === "decide") {
+        children.push(decisionList(decisions, now));
+        continue;
+      }
+      if (group === "claims") {
+        children.push(h("div", { class: "list" }, ...items.map(claimsRow)));
+        continue;
+      }
+      const shown = ui.inboxAll ? items : items.slice(0, LIST_LIMIT);
+      children.push(h("div", { class: "list" }, ...shown.map(inboxItem)));
+      if (items.length > shown.length) {
+        children.push(
+          h(
+            "div",
+            { class: "records-foot" },
+            button(t("inbox.more", { n: items.length - shown.length }), () => {
+              ui.inboxAll = true;
+              render(true);
+            }),
+          ),
+        );
+      }
+    }
+    if (total === 0 && !installing(snap)) children.push(empty("ok", t("inbox.empty.title"), idleLine(snap)));
+    root.replaceChildren(toolbar(t("inbox.title"), total > 0 ? t("inbox.count", { n: total }) : ""), scroll("inbox", null, ...children));
+  }
+
+  /* ----------------------------------------------------- a machine's page */
+
+  function sortedStations(snap) {
+    return list(snap && snap.stations)
+      .slice()
+      .sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
   }
 
   function jobIcon(state) {
@@ -899,87 +1065,134 @@
     return icon("stop");
   }
 
-  function stationActions(view) {
+  // The targets of one workspace as last read; null while that is not known.
+  function targetsOf(env) {
+    const known = ui.targets.get(env);
+    return known ? known.list : null;
+  }
+
+  // The target the page shows for this workspace, or null for the workspace.
+  function shownTarget(view) {
     const name = view.list.name;
+    if (!isLive(view)) return null;
+    return logic.shownMachine(view, targetsOf(name), ui.picked.get(name));
+  }
+
+  // What a confirmation about this workspace has to take into account.
+  function stakes(view) {
+    const name = view.list.name;
+    const credentials = logic.credentialsOn(ui.creds && ui.creds.state === "ready" ? ui.creds.list : null, name);
+    return {
+      running: isLive(view),
+      mine: userControls(view),
+      jobs: list(snapshot && snapshot.jobs).filter((job) => job.env === name && ACTIVE_JOB.has(job.state)).length,
+      credentials: credentials ? credentials.length : 0,
+      targets: list(targetsOf(name)).length,
+    };
+  }
+
+  // Ask before doing: the words for what `logic.confirmation` decided.
+  function ask(act, known, names, run) {
+    const what = logic.confirmation(act, known);
+    sheet({
+      title: t(`ask.${act}.title`, names),
+      effects: what.effects.map((code) => t(`effect.${code}`, names)),
+      undo: t(`undo.${what.undo}`, names),
+      label: t(`ask.${act}.go`, names),
+      danger: what.danger,
+      run,
+    });
+  }
+
+  function askStop(name) {
+    const view = stationOf(name);
+    if (view) ask("down", stakes(view), { name }, () => runStationAction(name, "down"));
+  }
+
+  // The control strip: who is in control, what that means, and the one
+  // button that changes it.
+  function controlStrip(view, actions) {
+    const name = view.list.name;
+    const control = logic.controlOf(view);
     const state = stateOf(view);
-    const busy = Boolean(ui.pending);
-    // Which of this station's buttons was pressed and is still in flight;
-    // the "working" label goes on that button, not always on the primary one.
-    const inFlight = ui.pending && ui.pending.env === name ? ui.pending.action : null;
+    const doing = ui.pending && ui.pending.env === name ? ui.pending.action : null;
+    const busy = Boolean(ui.pending) || [...ui.windowSending].some((key) => key.split("/")[0] === name);
+    const since = control === "user" ? takeoverSince(snapshot, name) : null;
+    let text;
+    if (control === "user" || control === "moving") {
+      text = [
+        t("strip.user"),
+        logic.deskOf(view) ? t("strip.user.desk") : "",
+        actions.before ? "" : t("strip.user.unkept"),
+      ].filter(Boolean).join(" ");
+    } else if (control === "off") text = t("strip.off");
+    else if (control === "failed") text = (view.status_error && view.status_error.message) || t("strip.failed");
+    else text = t(`strip.${control}`);
+    const word = control === "off" || control === "failed" || control === "busy" ? t(`state.${state}`) : t(`mark.${control}`);
     const buttons = [];
-    let cost = "";
-
-    if (state === "ready" || state === "failed") {
-      const armed = ui.stopArmed === name;
+    if (actions.discard) {
       buttons.push(
-        h("button", {
-          class: `button${armed ? " danger" : ""}`,
-          type: "button",
-          text: inFlight === "down" ? t("action.working") : t(armed ? "action.down.confirm" : "action.down"),
-          disabled: busy,
-          onclick: () => (armed ? runStationAction(name, "down") : armStop(name)),
-        }),
+        button(
+          doing === "discard" ? t("action.working") : t("action.discard"),
+          () => ask("discard", {}, { name, id: actions.discard }, () => runStationAction(name, "discard")),
+          { disabled: busy, class: "button wide-only" },
+        ),
       );
-      if (armed) cost = t("cost.down");
     }
+    if (actions.primary) {
+      buttons.push(button(doing === actions.primary ? t("action.working") : t(`action.${actions.primary}`), () => runStationAction(name, actions.primary), { kind: "primary", disabled: busy }));
+    }
+    return h(
+      "div",
+      { class: `strip ${control}`, role: "region", "aria-label": t("strip.label") },
+      mark(control, { text: since ? `${word} · ${t("strip.since", { when: I.duration(Date.now() - Date.parse(since)) })}` : word }),
+      h("span", { class: "text", text }),
+      h("div", { class: "actions" }, ...buttons),
+    );
+  }
 
-    if (state === "ready") {
-      const mine = userControls(view);
-      const action = mine ? "handback" : "takeover";
-      const handover = logic.handoverView(view.status, mine);
-      if (mine) {
-        buttons.push(
-          h("button", {
-            class: "button",
-            type: "button",
-            text: inFlight === "terminal" ? t("action.working") : t("action.terminal"),
-            disabled: busy,
-            onclick: () => runStationAction(name, "terminal"),
-          }),
-        );
-        if (handover.discard) {
-          const discarding = ui.discardArmed === name;
-          buttons.push(
-            h("button", {
-              class: `button${discarding ? " danger" : ""}`,
-              type: "button",
-              text: inFlight === "discard" ? t("action.working") : t(discarding ? "action.discard.confirm" : "action.discard"),
-              disabled: busy,
-              onclick: () => (discarding ? runStationAction(name, "discard") : armDiscard(name)),
-            }),
-          );
-          if (discarding) cost = t("cost.discard", { id: handover.before });
-        }
-      } else if (handover.changes) {
-        buttons.push(
-          h("button", {
-            class: "button",
-            type: "button",
-            text: inFlight === "changes" ? t("action.working") : t("action.changes"),
-            title: t("cost.changes"),
-            disabled: busy,
-            onclick: () => runStationAction(name, "changes"),
-          }),
-        );
-      }
-      buttons.push(
-        h("button", {
-          class: "button primary",
-          type: "button",
-          text: inFlight === action ? t("action.working") : t(`action.${action}`),
-          disabled: busy,
-          onclick: () => runStationAction(name, action),
-        }),
-      );
-      if (!cost) {
-        cost = mine
-          ? `${t("cost.handback")} ${handover.before ? t("cost.handback.kept", { id: handover.before }) : t("cost.handback.notkept")}${logic.deskOf(view) ? ` ${t("cost.handback.desk")}` : ""}`
-          : t("cost.takeover");
-      }
-    } else if (!cost) {
-      cost = t(state === "stopped" ? "cost.stopped" : state === "failed" ? "cost.failed" : "cost.busy");
+  // Everything else that can be done to the machine. What later packages add
+  // to a machine (suspend, disks, forwarded ports) goes into this list.
+  function moreItems(view, actions, target) {
+    const name = view.list.name;
+    const busy = Boolean(ui.pending);
+    const items = [];
+    if (actions.discard) {
+      items.push({ label: t("action.discard"), disabled: busy, run: () => ask("discard", {}, { name, id: actions.discard }, () => runStationAction(name, "discard")) }, null);
     }
-    return { buttons, cost };
+    if (actions.changes) items.push({ label: t("action.changes"), note: t("cost.changes"), disabled: busy, run: () => runStationAction(name, "changes") });
+    if (target && screenBackend(name, target.name) === "emulated" && userControls(view) && target.state === "running") {
+      items.push({ label: t(ui.fastWanted ? "screen.fast.turnoff" : "screen.fast.turnon"), run: toggleFast });
+    }
+    items.push(null);
+    items.push({ label: t("machine.about"), run: () => showDetail({ kind: "about", id: name }) });
+    items.push({ label: t("machine.records"), run: () => openRecords({ machine: name }) });
+    items.push({ label: t("machine.credentials"), run: () => go("settings", "credentials") });
+    return items;
+  }
+
+  function machineBar(view, actions, target) {
+    const name = view.list.name;
+    const doing = ui.pending && ui.pending.env === name ? ui.pending.action : null;
+    const busy = Boolean(ui.pending) || [...ui.windowSending].some((key) => key.split("/")[0] === name);
+    const line = target
+      ? windowLine(view, target.name, screenWindow(name, target.name), target.state === "running")
+      : windowLine(view, null, logic.envWindow(view.status), stateOf(view) === "ready");
+    const buttons = [...(line ? line.buttons : [])];
+    if (actions.terminal) {
+      buttons.push(button(doing === "terminal" ? t("action.working") : t("action.terminal"), () => runStationAction(name, "terminal"), { symbol: "terminal", disabled: busy, title: t("action.terminal.of", { name }) }));
+    }
+    if (actions.stop) buttons.push(button(doing === "down" ? t("action.working") : t("action.down"), () => askStop(name), { symbol: "power", disabled: busy, title: t("palette.down", { name }) }));
+    buttons.push(menuButton(t("more"), () => moreItems(view, actions, target), { symbol: "more", bare: true }));
+    const paused = logic.controlOf(view) === "frozen";
+    return h(
+      "header",
+      { class: "toolbar" },
+      h("h1", { text: name, title: name }),
+      h("span", { class: "context", text: t(paused ? "state.paused" : `state.${stateOf(view)}`) }),
+      line && line.note ? h("span", { class: "context problem", role: "status", text: line.note, title: line.note }) : null,
+      h("div", { class: "actions" }, ...buttons),
+    );
   }
 
   /* ------------------------------------------------- the target's screen */
@@ -990,15 +1203,64 @@
   const SCREEN_MIN_GAP_MS = 67; // at most 15 pictures a second
   const SCREEN_IDLE_MS = 400;
 
+  // The target whose picture is on the page: the one the page shows, when it
+  // has a display. A stopped one keeps its last picture.
   function screenTarget(name) {
-    const targets = ui.targets && ui.targets.env === name ? ui.targets.list : null;
-    const shown = ui.screen && ui.screen.env === name && ui.screen.src ? ui.screen.name : null;
-    return logic.liveTarget(targets, shown);
+    const view = stationOf(name);
+    const shown = view ? shownTarget(view) : null;
+    return (shown && list(targetsOf(name)).find((target) => target.name === shown && target.display)) || null;
   }
 
   function screenBackend(env, name) {
     const known = ui.backend;
     return known && known.env === env && known.name === name ? known.backend : null;
+  }
+
+  // The window of a target, when the page knows of one.
+  function screenWindow(env, name) {
+    const known = ui.backend;
+    return known && known.env === env && known.name === name ? known.window || null : null;
+  }
+
+  // Whether the page may send the person's clicks and keys to this target.
+  function screenOpenToInput(view, target) {
+    const env = view.list.name;
+    return logic.screenTakesInput({
+      mine: userControls(view),
+      running: target.state === "running",
+      window: screenWindow(env, target.name),
+      sending: ui.windowSending.has(logic.windowKey(env, target.name)),
+    });
+  }
+
+  // The window buttons of a workspace (`name` null) or of one of its
+  // targets, and what to say when the window's state is not confirmed. With
+  // more than one machine on the page each button says which it is about.
+  function windowLine(view, name, window, running) {
+    const env = view.list.name;
+    const controls = logic.windowControls({
+      window,
+      mine: userControls(view),
+      running,
+      sending: ui.windowActs.get(logic.windowKey(env, name)) || null,
+      busy: Boolean(ui.pending),
+    });
+    if (!controls) return null;
+    const heard = controls.asOf ? new Date(controls.asOf) : null;
+    const time = heard && !Number.isNaN(heard.getTime()) ? heard.toLocaleTimeString(I.lang() === "zh" ? "zh-CN" : "en-GB") : null;
+    const several = list(targetsOf(env)).length > 0;
+    return {
+      note: controls.known ? null : time ? t("window.unknown.since", { time }) : t("window.unknown"),
+      buttons: controls.buttons.map((item) => {
+        const named = t(`window.${item.act}.of`, { name: name || env });
+        const word = several && (item.act === "open" || item.act === "close") ? named : t(`window.${item.act}`);
+        return button(item.working ? t("action.working") : word, () => runWindow(env, name, item.act), {
+          symbol: item.act === "open" ? "window" : undefined,
+          disabled: item.disabled,
+          title: named,
+        });
+      }),
+    };
   }
 
   function screenCaption(view, target) {
@@ -1013,6 +1275,10 @@
   function screenHint(view, target) {
     if (target.state !== "running") return t("screen.stopped.hint");
     if (!userControls(view)) return t("screen.watch");
+    if (!screenOpenToInput(view, target)) {
+      const moving = ui.windowSending.has(logic.windowKey(view.list.name, target.name));
+      return t(moving ? "screen.window.moving" : "screen.window.open");
+    }
     if (fastOn(view.list.name, target.name)) return t(target.pointer ? "screen.fast.pointer" : "screen.fast.keys");
     if (screenBackend(view.list.name, target.name) === "peer") {
       return t(target.pointer ? "screen.frames.pointer" : "screen.operate.keys");
@@ -1020,51 +1286,48 @@
     return t(target.pointer ? "screen.operate.pointer" : "screen.operate.keys");
   }
 
-  // The switch for the fast path, and what to say when it did not open.
-  function screenFastLine(view, target) {
-    if (!userControls(view) || target.state !== "running") return null;
-    const name = view.list.name;
-    // A peer target has no fast path at all: no switch, no failure, no retry.
-    if (screenBackend(name, target.name) === "peer") return null;
-    const failed = fast.failed && fast.failed.env === name && fast.failed.name === target.name;
-    const parts = [];
-    if (failed) parts.push(h("span", { class: "muted", text: t("screen.fast.failed") }));
-    if (failed && ui.fastWanted) {
-      parts.push(
-        h("button", {
-          class: "button quiet small",
-          type: "button",
-          text: t("screen.fast.retry"),
-          onclick: () => {
-            fast.failed = null;
-            render(true);
-          },
-        }),
-      );
-    }
-    parts.push(
-      h("button", {
-        class: "button quiet small",
-        type: "button",
-        text: t(ui.fastWanted ? "screen.fast.turnoff" : "screen.fast.turnon"),
-        onclick: () => {
-          ui.fastWanted = !ui.fastWanted;
-          fast.failed = null;
-          if (!ui.fastWanted) fastClose();
-          render(true);
-        },
-      }),
-    );
-    return h("div", { class: "screen-fast row" }, ...parts);
+  function toggleFast() {
+    ui.fastWanted = !ui.fastWanted;
+    fast.failed = null;
+    if (!ui.fastWanted) fastClose();
+    render(true);
   }
 
-  function screenBlock(view) {
-    if (!isLive(view)) return null;
+  // What to say, and do, when the live picture did not open. A peer target
+  // has none at all: nothing is said about it.
+  function screenFastLine(view, target) {
     const name = view.list.name;
-    const target = screenTarget(name);
-    if (!target) return null;
+    if (!userControls(view) || target.state !== "running" || screenBackend(name, target.name) === "peer") return null;
+    const failed = fast.failed && fast.failed.env === name && fast.failed.name === target.name;
+    if (!failed) return null;
+    return h(
+      "div",
+      { class: "screen-line" },
+      h("span", { text: t("screen.fast.failed") }),
+      ui.fastWanted
+        ? button(
+            t("screen.fast.retry"),
+            () => {
+              fast.failed = null;
+              render(true);
+            },
+            { small: true },
+          )
+        : null,
+    );
+  }
+
+  // The frame of a picture takes the picture's own shape.
+  function shaped(node, size) {
+    if (size && size.width > 0 && size.height > 0) node.style.setProperty("--ratio", String(size.width / size.height));
+    return node;
+  }
+
+  function screenBlock(view, target) {
+    const name = view.list.name;
+    if (!target.display) return h("div", { class: "no-picture", text: t("screen.none", { name: target.name }) });
     const shown = ui.screen && ui.screen.env === name && ui.screen.name === target.name ? ui.screen : null;
-    const mine = userControls(view) && target.state === "running";
+    const mine = screenOpenToInput(view, target);
     const live = mine && fastOn(name, target.name);
     const img = h("img", {
       id: "screen-img",
@@ -1081,6 +1344,7 @@
         tabindex: "0",
         role: "application",
         "aria-label": t("screen.alt", { name: target.name }),
+        "aria-disabled": mine ? null : "true",
         onfocus: () => {
           ui.screenFocused = true;
         },
@@ -1105,31 +1369,30 @@
         onpointercancel: (event) => (live ? fastPoint(event, target, "up") : screenPointerCancel(event, name, target)),
       },
       live ? fast.canvas : img,
-      live || (shown && shown.src) ? null : h("div", { class: "screen-empty", text: t("screen.waiting") }),
+      live || (shown && shown.src) ? null : h("div", { class: "screen-empty", text: t(target.state === "running" ? "screen.waiting" : "screen.stopped") }),
     );
     return h(
       "div",
-      null,
-      h("div", { class: "section-label", text: t("station.screen") }),
-      box,
+      { class: "block" },
+      shaped(box, live ? fast.canvas : shown),
       h(
         "div",
-        { class: "screen-line row" },
-        h("span", { id: "screen-caption", class: "muted grow", text: screenCaption(view, target) }),
-        h("span", { class: mine ? "screen-mode mine" : "screen-mode", text: screenHint(view, target) }),
+        { class: "screen-line" },
+        h("span", { id: "screen-caption", text: screenCaption(view, target) }),
+        h("span", { class: "grow", text: screenHint(view, target) }),
       ),
       screenFastLine(view, target),
     );
   }
 
-  // The workspace's own display (design 0024 §5): a small picture to look
-  // at, read once a second while it can be seen. Nothing typed or clicked
-  // here goes anywhere.
+  // The workspace's own display (design 0024 §5): a picture to look at, read
+  // once a second while it can be seen. Nothing typed or clicked here goes
+  // anywhere.
   const DESK_GAP_MS = 1000;
 
   function deskCaption(view, size) {
     const shown = ui.desk && ui.desk.env === view.list.name ? ui.desk : null;
-    const parts = [t("desk.size", { width: size.width, height: size.height })];
+    const parts = [t("desk.source", { name: view.list.name }), t("desk.size", { width: size.width, height: size.height })];
     if (shown && shown.takenAt) parts.push(new Date(shown.takenAt).toLocaleTimeString(I.lang() === "zh" ? "zh-CN" : "en-GB"));
     return parts.join(" · ");
   }
@@ -1146,21 +1409,17 @@
       draggable: "false",
       src: shown && shown.src ? shown.src : null,
     });
+    const window = logic.envWindow(view.status);
     return h(
       "div",
-      null,
-      h("div", { class: "section-label", text: t("station.desk") }),
+      { class: "block" },
+      shaped(h("div", { id: "desk-box", class: "screen desk" }, img, shown && shown.src ? null : h("div", { class: "screen-empty", text: t("desk.waiting") })), size),
       h(
         "div",
-        { id: "desk-box", class: "screen desk" },
-        img,
-        shown && shown.src ? null : h("div", { class: "screen-empty", text: t("desk.waiting") }),
-      ),
-      h(
-        "div",
-        { class: "screen-line row" },
-        h("span", { id: "desk-caption", class: "muted grow", text: deskCaption(view, size) }),
-        h("span", { class: "screen-mode", text: t("desk.readonly") }),
+        { class: "screen-line" },
+        h("span", { id: "desk-caption", text: deskCaption(view, size) }),
+        window && window.open ? h("span", { text: t("window.is_open") }) : null,
+        h("span", { class: "grow", text: t(userControls(view) ? "desk.readonly" : "desk.watch") }),
       ),
     );
   }
@@ -1168,7 +1427,7 @@
   async function deskTick() {
     try {
       const view = ui.view === "stations" && !document.hidden ? currentStation() : null;
-      const size = view && logic.deskReads(view) ? logic.deskOf(view) : null;
+      const size = view && logic.deskReads(view) && shownTarget(view) === null ? logic.deskOf(view) : null;
       if (invoke && size) {
         const env = view.list.name;
         const same = ui.desk && ui.desk.env === env;
@@ -1212,7 +1471,7 @@
           screenDrag.env === shownView.list.name &&
           screenDrag.name === shownTarget.name,
       );
-      if (screenDrag && (!mine || !sameDrag)) screenDragRelease();
+      if (screenDrag && (!mine || !sameDrag || !screenOpenToInput(shownView, shownTarget))) screenDragRelease();
       const shownEnv = shownView ? shownView.list.name : null;
       const shownName = shownTarget ? shownTarget.name : null;
       if (logic.liveFastFailure(fast.failed, shownEnv, shownName) === null) {
@@ -1279,7 +1538,13 @@
           const answer = await invoke("target_input", { env, name, input });
           if (!answer || answer.ok !== true) {
             screenQueue.length = 0;
-            showFailure(t("toast.failed.input", { name }), answer && answer.error);
+            const error = answer && answer.error;
+            // Busy: most likely the target's window. The runtime says which
+            // and what to do; look at the window again so the page follows.
+            if (error && error.code === "SYSEMBLE_BUSY") {
+              showRefusal(t("toast.failed.input", { name }), error);
+              readTargetStatus(env, name);
+            } else showFailure(t("toast.failed.input", { name }), error);
             return;
           }
         }
@@ -1295,7 +1560,7 @@
   function screenMine() {
     const view = currentStation();
     const target = view ? screenTarget(view.list.name) : null;
-    return Boolean(invoke && view && userControls(view) && target && target.state === "running");
+    return Boolean(invoke && view && target && screenOpenToInput(view, target));
   }
 
   function screenKey(event, env, target) {
@@ -1491,13 +1756,13 @@
       fast.failed = null;
       fast.nextCheck = Date.now() + FAST_CHECK_GAP_MS;
       if (typeof live === "string" && live !== cached) {
-        ui.backend = { env, name: target.name, backend: live, at: Date.now() };
+        ui.backend = logic.targetKnown(null, env, target.name, status, Date.now());
         render(true);
       }
       return;
     }
     if (live !== cached) {
-      ui.backend = { env, name: target.name, backend: live, at: Date.now() };
+      ui.backend = logic.targetKnown(null, env, target.name, status, Date.now());
     }
     fast.nextCheck = 0;
     if (screenDrag && screenDrag.env === env && screenDrag.name === target.name) screenDragRelease();
@@ -1686,265 +1951,598 @@
     fastSend({ kind: "wheel", x: spot.x, y: spot.y, lines });
   }
 
-  // What crosses the boundary (design 0020 §5). Targets come from
-  // `target.list`, read while the workspace is shown.
-  function boundaryBlock(view) {
+  // Read a target's status into `ui.backend`. An answer that a window
+  // command overtook is from before it and is dropped.
+  let targetReading = null; // the machine whose status is being read by the poll
+  async function readTargetStatus(env, name) {
+    const turn = ui.windowTurn;
+    let answer = null;
+    try {
+      answer = await invoke("read_method", { method: "target.status", params: { env, name } });
+    } catch {
+      // Not read: the next poll tries again.
+    }
+    if (ui.selected !== env || ui.windowTurn !== turn) return;
+    // Another target took its place on the page meanwhile.
+    if ((screenTarget(env) || {}).name !== name) return;
+    const shown = (known) =>
+      known
+        ? JSON.stringify([known.env, known.name, known.backend, known.window && [known.window.known, known.window.open, known.window.fullscreen]])
+        : "null";
+    const before = shown(ui.backend);
+    ui.backend = logic.targetKnown(ui.backend, env, name, answer, Date.now());
+    if (shown(ui.backend) !== before) render(true);
+  }
+
+  async function readTargets(env) {
+    const before = JSON.stringify(targetsOf(env));
+    const answer = await read("target.list", { env });
+    const targets = answer.ok ? list(answer.data.targets) : null;
+    // What kind of machine a target is does not change while it exists; it
+    // is asked once. Only a peer target takes memory of this Mac.
+    for (const target of targets || []) {
+      const key = `${env}/${target.name}`;
+      if (target.state === "running" && !ui.backends.has(key)) {
+        const status = await read("target.status", { env, name: target.name });
+        if (status.ok && status.data.backend) ui.backends.set(key, status.data.backend);
+      }
+      target.peer = ui.backends.get(key) === "peer";
+    }
+    ui.targets.set(env, { list: targets, at: Date.now() });
+    return JSON.stringify(targetsOf(env)) !== before;
+  }
+
+  // The machines in the sidebar that are not on the page: their targets are
+  // read now and then, one after the other.
+  let othersReading = false;
+  async function readOtherTargets() {
+    if (othersReading) return;
+    othersReading = true;
+    let changed = false;
+    try {
+      for (const view of list(snapshot && snapshot.stations)) {
+        const env = view.list.name;
+        if (!isLive(view) || (ui.view === "stations" && env === ui.selected)) continue;
+        const known = ui.targets.get(env);
+        if (!known || Date.now() - known.at >= TARGETS_FRESH_MS) changed = (await readTargets(env)) || changed;
+      }
+      changed = (await readBudget()) || changed;
+      changed = (await readClaims()) || changed;
+    } finally {
+      othersReading = false;
+    }
+    if (changed) render(true);
+  }
+
+  // The limits of the budget stand only in the runtime's text summary.
+  async function readBudget() {
+    const running = list(snapshot && snapshot.stations).map((view) => stateOf(view)).join();
+    if (ui.budget && ui.budget.running === running && Date.now() - ui.budget.at < MACHINE_FRESH_MS) return false;
+    const answer = await read("summary", {});
+    const text = answer.ok ? String(answer.data.text || "").split("\n")[0] : null;
+    const changed = !ui.budget || ui.budget.text !== text;
+    ui.budget = { text, running, at: Date.now() };
+    return changed;
+  }
+
+  // The commands about claims come with a later runtime: while the app does
+  // not have them, nothing about claims is shown and none is asked again.
+  async function askChain(command, args) {
+    if (ui.chainMissing) return null;
+    try {
+      const answer = await invoke(command, args);
+      if (answer && answer.ok === false && logic.commandMissing(answer.error)) ui.chainMissing = true;
+      return ui.chainMissing ? null : answer;
+    } catch (error) {
+      if (logic.commandMissing(error)) {
+        ui.chainMissing = true;
+        return null;
+      }
+      return { ok: false, error: { message: String((error && error.message) || error) } };
+    }
+  }
+
+  let claimsRead = { seq: -1, at: 0 };
+  async function readClaims(force) {
+    const seq = lastSeq();
+    if (ui.chainMissing || (!force && claimsRead.seq === seq && Date.now() - claimsRead.at < MACHINE_FRESH_MS)) return false;
+    claimsRead = { seq, at: Date.now() };
+    const known = () => JSON.stringify([[...ui.claims], [...ui.claimsError]]);
+    const before = known();
+    for (const view of list(snapshot && snapshot.stations)) {
+      const name = view.list.name;
+      const answer = await askChain("claim_list", { env: name });
+      if (!answer) continue;
+      if (answer.ok) {
+        ui.claims.set(name, answer.data);
+        ui.claimsError.delete(name);
+      } else ui.claimsError.set(name, (answer.error && answer.error.message) || "");
+    }
+    return known() !== before;
+  }
+
+  // Whether the check file is one a person accepted: read when it is on the
+  // page, and again after a while, because the file can be edited.
+  const checkKey = (env, path) => `${env} ${path}`;
+  async function readCheck(env, path, force) {
+    const key = checkKey(env, path);
+    const known = ui.checks.get(key);
+    if (ui.chainMissing || !stationOf(env) || (!force && known && (known.loading || Date.now() - known.at < MACHINE_FRESH_MS))) return;
+    ui.checks.set(key, { status: known ? known.status : null, error: known ? known.error : null, at: Date.now(), loading: true });
+    const answer = await askChain("check_status", { env, path });
+    const status = answer && answer.ok ? answer.data : null;
+    const error = answer && !answer.ok ? (answer.error && answer.error.message) || t("read.failed") : null;
+    ui.checks.set(key, { status, error, at: Date.now() });
+    if (JSON.stringify([status, error]) !== JSON.stringify(known ? [known.status, known.error || null] : [null, null])) render(true);
+  }
+
+  async function readLive() {
+    readOtherTargets();
+    if (ui.view !== "stations" || !snapshot || !ui.selected) return;
+    const env = ui.selected;
+    const view = stationOf(env);
+    if (!view) return;
+    readMachine(env, false);
+    if (isLive(view)) {
+      if (await readTargets(env)) render(true);
+    }
+    if (ui.selected === env) {
+      const target = screenTarget(env);
+      if (!target || target.state !== "running") {
+        if (ui.backend && ui.backend.env === env) {
+          ui.backend = null;
+          render(true);
+        }
+      } else {
+        // One read at a time: a target that does not answer is slow to say so.
+        const key = logic.windowKey(env, target.name);
+        if (targetReading !== key && logic.targetStale(ui.backend, env, target.name, Date.now())) {
+          targetReading = key;
+          try {
+            await readTargetStatus(env, target.name);
+          } finally {
+            if (targetReading === key) targetReading = null;
+          }
+        }
+      }
+    }
+    if (ui.detail && ui.detail.kind === "job") readJob(ui.detail.id);
+    const job = list(snapshot.jobs).find((item) => item.env === env && ACTIVE_JOB.has(item.state));
+    if (!job) {
+      ui.live = null;
+      return;
+    }
+    const answer = await read("job.logs", { job: job.job, tail: 500 });
+    if (!answer.ok) return; // keep what was read last
+    const text = logic.lastLines([answer.data.stdout, answer.data.stderr].filter(Boolean).join("\n"), 500);
+    ui.live = { job: job.job, text };
+    const node = $("live-output");
+    if (node && node.textContent !== text) {
+      const atEnd = node.scrollTop + node.clientHeight >= node.scrollHeight - 4;
+      node.textContent = text || t("station.live.empty");
+      if (atEnd) node.scrollTop = node.scrollHeight;
+    }
+  }
+
+  // What the timeline of one machine is made of: its tree of checkpoints,
+  // its evidence and its part of the operation record. Read when the page
+  // opens, when something was recorded since, and now and then.
+  const EVIDENCE_READ = 50;
+  const HISTORY_READ = 200;
+  async function readMachine(env, force) {
+    if (!invoke) return;
+    const known = ui.machines.get(env) || { tree: null, evidence: null, history: null, seq: -1, at: 0 };
+    ui.machines.set(env, known);
+    const seq = lastSeq();
+    if (known.loading || (!force && known.at && known.seq === seq && Date.now() - known.at < MACHINE_FRESH_MS)) return;
+    known.loading = true;
+    const [tree, evidence, history] = await Promise.all([
+      read("env.tree", { env }),
+      read("evidence.list", { workspace: env, limit: EVIDENCE_READ }),
+      read("history.query", { env, limit: HISTORY_READ }),
+    ]);
+    known.loading = false;
+    known.seq = seq;
+    known.at = Date.now();
+    const before = JSON.stringify([known.tree, known.evidence, known.history, Boolean(known.error)]);
+    // What could not be read keeps what was there, and the page says so.
+    if (tree.ok) known.tree = tree.data;
+    if (evidence.ok) known.evidence = list(evidence.data.evidence);
+    if (tree.ok || evidence.ok) known.tree = logic.markDefects(known.tree, known.evidence);
+    if (history.ok) {
+      known.history = list(history.data.records);
+      known.more = Boolean(history.data.truncated);
+    }
+    known.error = [tree, evidence, history].find((answer) => !answer.ok) || null;
+    if (JSON.stringify([known.tree, known.evidence, known.history, Boolean(known.error)]) !== before && ui.selected === env) render(true);
+  }
+
+  // What it is doing now, in one line, with the running job's last output;
+  // then its jobs, each of which opens.
+  function nowBlock(view, now) {
     const name = view.list.name;
-    const targets = ui.targets && ui.targets.env === name ? ui.targets.list : null;
-    loadCredentials(false);
-    const credentials = logic.credentialsOn(ui.creds && ui.creds.state === "ready" ? ui.creds.list : null, name);
-    const lines = logic.boundaryLines(view.status, credentials, isLive(view) ? targets : []);
-    const block = h("div", null, h("div", { class: "section-label", text: t("station.boundary") }));
-    for (const line of lines) {
+    const jobs = list(snapshot.jobs).filter((job) => job.env === name);
+    const running = jobs.filter((job) => ACTIVE_JOB.has(job.state));
+    const finished = jobs
+      .filter((job) => !ACTIVE_JOB.has(job.state) && job.state !== "awaiting_approval")
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+      .slice(0, running.length > 0 ? 2 : 3);
+    const block = h("section", { class: "now", "aria-label": t("station.doing") });
+    if (isLive(view)) {
+      if (running.length === 0) {
+        const known = ui.machines.get(name);
+        const last = list(known && known.history)
+          .filter((record) => record.method === "env.exec" || record.method === "env.run")
+          .slice(-1)[0];
+        block.append(
+          h(
+            "div",
+            { class: "now-line" },
+            h("span", { class: "text", text: `${t("station.doing.none")}${last ? ` ${t("station.doing.last", { what: sentence(last), when: I.relative(last.ts, now) })}` : ""}` }),
+          ),
+        );
+      }
+      running.forEach((job, index) => {
+        block.append(
+          h(
+            "div",
+            { class: "now-line" },
+            jobIcon(job.state),
+            h("span", { class: "text", title: job.kind, text: t("station.doing.job", { kind: jobName(job.kind), when: I.relative(job.created_at, now) }) }),
+            button(t("job.open"), () => openJob(job.job, name), { small: true }),
+            button(t("action.cancel"), () => ask("cancel", {}, { name }, () => cancelJob(job.job)), { small: true }),
+          ),
+        );
+        if (index === 0) {
+          const live = ui.live && ui.live.job === job.job ? ui.live.text : "";
+          block.append(h("pre", { id: "live-output", class: "output", "aria-live": "off", "aria-label": t("station.live"), tabindex: "0", text: live || t("station.live.empty") }));
+        }
+      });
+    }
+    if (finished.length > 0) {
       block.append(
+        h("h3", { class: "block-title", text: t("station.jobs") }),
         h(
           "div",
-          { class: "line-row" },
-          h("span", { class: "text", text: t(`boundary.${line.key}.${line.value}`, { n: line.count || 0, names: (line.names || []).join(t("list.sep")) }) }),
+          { class: "list" },
+          ...finished.map((job) =>
+            h(
+              "button",
+              { class: "row", type: "button", onclick: () => openJob(job.job, name) },
+              jobIcon(job.state),
+              h("span", { class: "text", text: t("job.line", { kind: jobName(job.kind), state: t(`job.${job.state}`) }) }),
+              h("span", { class: "when", text: I.relative(job.created_at, now) }),
+            ),
+          ),
         ),
       );
     }
     return block;
   }
 
-  async function readLive() {
-    if (ui.view !== "stations" || !snapshot || !ui.selected) return;
-    const env = ui.selected;
-    const view = list(snapshot.stations).find((item) => item.list.name === env);
-    if (!view) return;
-    try {
-      const answer = await invoke("read_method", { method: "target.list", params: { env } });
-      const before = JSON.stringify(ui.targets);
-      ui.targets = { env, list: answer.ok ? list(answer.data.targets) : null };
-      if (JSON.stringify(ui.targets) !== before) render(true);
-    } catch {
-      // Keep what was read last.
-    }
-    if (ui.selected === env && ui.targets && ui.targets.env === env) {
-      const shown = ui.screen && ui.screen.env === env && ui.screen.src ? ui.screen.name : null;
-      const target = logic.liveTarget(ui.targets.list, shown);
-      const shownBackend = (known) =>
-        known ? JSON.stringify({ env: known.env, name: known.name, backend: known.backend }) : "null";
-      const before = shownBackend(ui.backend);
-      if (!target || target.state !== "running" || !target.display) {
-        if (ui.backend && ui.backend.env === env) ui.backend = null;
-      } else {
-        const known = ui.backend;
-        const fresh =
-          known && known.env === env && known.name === target.name && Date.now() - known.at < 10000;
-        if (!fresh) {
-          try {
-            const status = await invoke("read_method", {
-              method: "target.status",
-              params: { env, name: target.name },
-            });
-            if (status && status.ok === true && status.data && typeof status.data.backend === "string") {
-              ui.backend = { env, name: target.name, backend: status.data.backend, at: Date.now() };
-            }
-          } catch {
-            // The next poll tries again; do not open the fast path meanwhile.
-          }
-        }
-      }
-      if (ui.selected === env && shownBackend(ui.backend) !== before) render(true);
-    }
-    const job = list(snapshot.jobs).find((item) => item.env === env && ACTIVE_JOB.has(item.state));
-    if (!job) {
-      ui.live = null;
-      return;
-    }
-    try {
-      const answer = await invoke("read_method", { method: "job.logs", params: { job: job.job, tail: 500 } });
-      if (!answer.ok) return;
-      const text = logic.lastLines([answer.data.stdout, answer.data.stderr].filter(Boolean).join("\n"), 500);
-      ui.live = { job: job.job, text };
-      const node = $("live-output");
-      if (node && node.textContent !== text) {
-        const atEnd = node.scrollTop + node.clientHeight >= node.scrollHeight - 4;
-        node.textContent = text || t("station.live.empty");
-        if (atEnd) node.scrollTop = node.scrollHeight;
-      }
-    } catch {
-      // Keep what was read last.
-    }
+  // What crosses the workspace's boundary (design 0020 §5).
+  function boundaryLines(view) {
+    const name = view.list.name;
+    loadCredentials(false);
+    const credentials = logic.credentialsOn(ui.creds && ui.creds.state === "ready" ? ui.creds.list : null, name);
+    return logic
+      .boundaryLines(view.status, credentials, isLive(view) ? targetsOf(name) : [])
+      .map((line) => t(`boundary.${line.key}.${line.value}`, { n: line.count || 0, names: (line.names || []).join(t("list.sep")) }));
   }
 
-  function stationDetail(snap, view, now) {
+  function reachBlock(view) {
+    return h("section", { class: "block" }, h("h3", { class: "block-title", text: t("station.boundary") }), h("ul", { class: "reach" }, ...boundaryLines(view).map((text) => h("li", { text }))));
+  }
+
+  function latestOf(name) {
+    const known = ui.machines.get(name);
+    return known && known.evidence ? logic.latestVerdict(logic.stateVerdicts(known.evidence, snapshot && snapshot.jobs)) : null;
+  }
+
+  // The pairs of verdicts of a machine: before and after the work, and a
+  // check without and with a known defect.
+  function pairsOf(name) {
+    const known = ui.machines.get(name);
+    return logic.evidencePairs(known && known.evidence, ui.claims.get(name));
+  }
+
+  // What a pair came to. Without a claim there is nothing to refute: the
+  // check failed on both.
+  function pairMark(pair) {
+    if (!pair.mark) return mark("inconclusive", { text: t("pair.probe.none"), title: t("pair.about.probe.none") });
+    if (pair.mark === "refuted" && !pair.claim) return mark("refuted", { text: t("pair.both.failed"), title: t("pair.about.refuted") });
+    return mark(pair.mark, pair.mark === "inconclusive" ? { title: t("pair.about.inconclusive") } : undefined);
+  }
+
+  function pairAbout(pair) {
+    if (pair.kind === "probe") return t(pair.mark ? `mark.${pair.mark}.title` : "pair.about.probe.none");
+    if (pair.mark === "inconclusive" || (pair.mark === "refuted" && !pair.claim)) return t(`pair.about.${pair.mark}`);
+    return t(`claim.effect.${pair.mark}`);
+  }
+
+  const sideWord = (side) => (side && side.result ? t(`mark.${side.result}`) : t("pair.none"));
+
+  function stage(view, target, now) {
     const name = view.list.name;
-    const status = view.status || {};
-    const jobs = list(snap.jobs).filter((job) => job.env === name);
-    const running = jobs.filter((job) => ACTIVE_JOB.has(job.state));
-    const finished = jobs
-      .filter((job) => !ACTIVE_JOB.has(job.state))
-      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-      .slice(0, 3);
-    const endings = logic.heldEndings(snap.decided);
-    const history = list(snap.history)
-      .filter((record) => logic.recordPlace(record, endings) === name)
-      .slice(-3)
-      .reverse();
-    const { buttons, cost } = stationActions(view);
-
-    const doing = h("div", null, h("div", { class: "section-label", text: t("station.doing") }));
-    if (running.length > 0) {
-      for (const job of running) {
-        doing.append(
-          h(
+    const choices = isLive(view) ? logic.machineChoices(name, targetsOf(name)) : [];
+    const latest = latestOf(name);
+    const chip = latest
+      ? h("button", { class: "link narrow-only", type: "button", "aria-label": t("latest.title"), onclick: () => showDetail({ kind: "evidence", id: latest.row.id }) }, mark(latest.verdict))
+      : null;
+    // Claims are about the workspace, not about a target in it.
+    const digest = target ? null : digestOf(name);
+    const claiming = ui.claimsOpen && Boolean(digest);
+    const head =
+      choices.length > 0 || digest || chip
+        ? h(
             "div",
-            { class: "line-row" },
-            jobIcon(job.state),
-            h("span", {
-              class: "text",
-              text: t("station.doing.job", { kind: jobName(job.kind), when: I.relative(job.created_at, now) }),
-              title: job.kind,
-            }),
-            h("button", {
-              class: "button small",
-              type: "button",
-              text: t("action.cancel"),
-              onclick: () => cancelJob(job.job),
-            }),
-          ),
-        );
-      }
-    } else {
-      doing.append(
-        h("div", { class: "output", text: t(userControls(view) ? "station.doing.user" : "station.doing.none") }),
-      );
+            { class: `stage-head${choices.length > 0 || digest ? "" : " narrow-only"}` },
+            choices.length > 0
+              ? segmented(
+                  t("machine.switch"),
+                  choices.map((item) => ({ value: item.name || "", label: item.label, title: item.name ? t("target.of", { name: item.name, env: name }) : name })),
+                  target ? target.name : "",
+                  (value) => pickMachine(name, value),
+                )
+              : null,
+            digest
+              ? segmented(
+                  t("claims.switch"),
+                  [
+                    { value: "screen", label: t("claims.switch.screen") },
+                    { value: "claims", label: t("claims.switch.claims", { n: digest.total }), title: claimsText(digest) },
+                  ],
+                  claiming ? "claims" : "screen",
+                  (value) => {
+                    ui.claimsOpen = value === "claims";
+                    render(true);
+                  },
+                )
+              : null,
+            chip,
+          )
+        : null;
+    if (claiming) {
+      return h("div", { class: "stage", "data-scroll": `claims:${name}` }, head, claimsTable(name, digest));
     }
+    let picture = null;
+    if (target) picture = screenBlock(view, target);
+    else if (isLive(view)) picture = deskBlock(view) || h("div", { class: "no-picture", text: t("desk.none") });
+    else picture = h("div", { class: "no-picture", text: t(stateOf(view) === "failed" ? "machine.failed" : "machine.off") });
+    return h(
+      "div",
+      { class: "stage", "data-scroll": `stage:${name}` },
+      head,
+      picture,
+      ...list(view.status && view.status.warnings).map((warning) => h("p", { class: "problem", text: warning })),
+      nowBlock(view, now),
+      view.status ? reachBlock(view) : null,
+    );
+  }
 
-    const children = [
-      h(
-        "header",
-        { class: "row" },
-        h("div", { class: "grow" }, h("h2", { text: name }), h("div", { class: "muted", text: stationLine(view) })),
-        ...buttons,
-      ),
-      h("p", { class: "cost", text: cost }),
-    ];
-    if (view.status_error) children.push(h("p", { class: "problem", text: view.status_error.message || "" }));
-    for (const warning of list(status.warnings)) children.push(h("p", { class: "problem", text: warning }));
-    if (isLive(view)) children.push(doing);
-    // What it is doing, as it does it (design 0020 §5): the running job's
-    // output, read on every tick and written into this block only.
-    if (isLive(view) && running.length > 0) {
-      const live = ui.live && ui.live.job === running[0].job ? ui.live.text : "";
-      children.push(
+  /* --------------------------------------- the rail: the machine's timeline */
+
+  // Geometry of the rails, in CSS pixels: a dot sits beside the first line
+  // of its row, whatever the row's height.
+  const RAIL_GAP = 14;
+  const RAIL_PAD = 9;
+  const DOT_AT = 15;
+
+  const railX = (rail) => RAIL_PAD + rail * RAIL_GAP;
+
+  function railsOf(row, width) {
+    const box = h("span", { class: "rails", "aria-hidden": "true" });
+    box.style.width = `${width > 0 ? RAIL_PAD * 2 + (width - 1) * RAIL_GAP : 0}px`;
+    if (width === 0) return box;
+    const pic = svg("svg", { width: "100%", height: "100%" });
+    const line = (rail, from, to, extra) => pic.append(svg("line", { class: `rail-path${extra || ""}`, x1: railX(rail), x2: railX(rail), y1: from, y2: to }));
+    for (const rail of row.lanes) if (row.type !== "node" && row.type !== "gap") line(rail, 0, "100%");
+    const rails = row.rails;
+    if (rails) {
+      for (const rail of rails.through) line(rail, 0, "100%");
+      const x = railX(rails.rail);
+      if (row.type === "gap") line(rails.rail, 0, rails.tail ? "75%" : "100%", " dashed");
+      else {
+        if (rails.up) line(rails.rail, 0, DOT_AT);
+        if (rails.down) line(rails.rail, DOT_AT, "100%");
+        for (const rail of rails.joins) {
+          const from = railX(rail);
+          pic.append(svg("path", { class: "rail-path", d: `M${from} 0C${from} ${DOT_AT * 0.8} ${from} ${DOT_AT} ${x + 5} ${DOT_AT}` }));
+        }
+        if (list(row.node.current_of).length > 0) pic.append(svg("circle", { class: "halo", cx: x, cy: DOT_AT, r: 7.5 }));
+        const kind = row.node.kind;
+        pic.append(svg("circle", { class: `point ${kind}`, cx: x, cy: DOT_AT, r: kind === "milestone" ? 4.5 : kind === "manual" ? 3.5 : 2.5 }));
+      }
+    }
+    box.append(pic);
+    return box;
+  }
+
+  function nodeTitle(node) {
+    if (node.kind === "handover") return t(node.label === "at handback" ? "tree.kind.handover.after" : "tree.kind.handover.before");
+    if (node.kind === "milestone" && node.stage) return node.stage;
+    if (node.kind === "manual" && node.label) return node.label;
+    return t(`tree.kind.${node.kind === "auto" ? "auto" : node.kind === "milestone" ? "milestone" : "manual"}`);
+  }
+
+  function hereMark(node, env) {
+    const names = list(node.current_of);
+    if (names.length === 0) return null;
+    const text = names.includes(env) ? t("tree.here.now") : t("tree.here", { name: names[0] });
+    return h("span", { class: "here", text, title: names.join(t("list.sep")) });
+  }
+
+  // What a check is called: its file, in the agent's words, or the baseline
+  // or bare number when there is none.
+  const checkName = (row) => (row.check_file ? h("code", { title: t("quoted.check_file"), text: row.check_file }) : h("span", { text: t("evidence.unnamed", { id: row.id }) }));
+
+  // What a verdict was run for when it does not say how the machine is now.
+  const pairRole = (row) => (row.pair && (row.pair.role === "base" || row.pair.role === "defect") ? t(`pair.role.${row.pair.role}`) : null);
+
+  // A row of the timeline about something that happened to the machine.
+  function eventWords(record) {
+    const said = record.method === "env.window" || record.method === "target.window" ? windowWords(record) : null;
+    const checkpoint = logic.recordCheckpoint(record) || (/restore: (c[0-9]+)/.exec(String(record.summary || "")) || [])[1] || "";
+    return {
+      title: said ? `${t("event.window")} · ${said}` : t(record.method === "env.restore" && checkpoint ? "event.env.restore.to" : `event.${record.method}`, { checkpoint }),
+      who: t(`by.${record.actor || "system"}`),
+      symbol: record.method === "env.takeover" ? "user" : record.method === "env.handback" ? "agent" : null,
+      icon: { "env.window": "window", "target.window": "window", "env.restore": "restore", "env.reset": "restore", "credential.attach": "key", "credential.detach": "key", "check.confirm": "m-confirmed" }[record.method] || "power",
+    };
+  }
+
+  function timelineRow(row, width, env, now) {
+    if (row.type === "gap") {
+      return h("div", { class: "event event-gap" }, railsOf(row, width), h("span", { class: "body", text: t("tree.gap"), title: t("tree.gap.title", { n: row.rails.skipped }) }));
+    }
+    const first = [];
+    const line = [];
+    let detail;
+    let extra = "";
+    if (row.pair) {
+      // Two verdicts of one check, before the work and after it: one row.
+      const { pair } = row;
+      first.push(pairMark(pair), pair.check ? h("code", { title: t("quoted.check_file"), text: pair.check }) : h("span", { text: t("evidence.unnamed", { id: pair.head.evidence }) }), row.node ? hereMark(row.node, env) : null);
+      line.push(t(pair.kind === "probe" ? "pair.line.probe" : "pair.line", { base: sideWord(pair.base), head: sideWord(pair.head) }), I.relative(row.at, now));
+      detail = pair.claim ? { kind: "claim", id: `${env} ${pair.claim}` } : { kind: "evidence", id: pair.head.evidence };
+    } else if (row.type === "node" && row.verdict) {
+      first.push(mark(row.verdict.verdict), checkName(row.verdict), hereMark(row.node, env));
+      line.push(pairRole(row.verdict), row.node.workspace === env ? null : row.node.workspace, t("timeline.before", { id: row.node.checkpoint }), I.relative(row.verdict.created_at, now));
+      detail = { kind: "evidence", id: row.verdict.id };
+    } else if (row.type === "node") {
+      const node = row.node;
+      const said = row.record ? eventWords(row.record) : null;
+      extra = ` ${node.kind}`;
+      first.push(h("span", { class: "name" }, said && said.symbol ? markIcon(said.symbol, said.title) : null, said ? said.title : nodeTitle(node)), ...logic.trustMarks(node).map((kind) => mark(kind)), hereMark(node, env));
+      line.push(
+        node.workspace === env ? null : node.workspace,
+        node.kind === "milestone" ? t("tree.kind.milestone") : null,
+        said ? said.who : null,
+        said ? t("timeline.kept", { id: node.checkpoint }) : node.checkpoint,
+        I.relative(node.created_at, now),
+      );
+      detail = { kind: "node", id: node.id };
+    } else if (row.type === "verdict") {
+      first.push(mark(row.evidence.verdict), checkName(row.evidence));
+      line.push(pairRole(row.evidence), row.of > 1 ? t("latest.of", { n: row.of }) : null, row.evidence.id, I.relative(row.at, now));
+      detail = { kind: "evidence", id: row.evidence.id };
+    } else {
+      const said = eventWords(row.record);
+      // The picture stands in the text, so that a long name wraps beside it.
+      first.push(h("span", { class: "name" }, said.symbol ? markIcon(said.symbol, said.title) : icon(said.icon, "muted"), said.title));
+      line.push(said.who, I.relative(row.at, now));
+      detail = { kind: "event", id: row.record.seq };
+    }
+    return h(
+      "button",
+      { class: `event${extra}`, type: "button", "data-key": row.key, onclick: () => showDetail(detail) },
+      railsOf(row, width),
+      h("span", { class: "body" }, h("span", { class: "first" }, ...first), h("span", { class: "line", text: line.filter(Boolean).join(" · ") })),
+    );
+  }
+
+  // The latest verdict on top: what it says, about which check, and the way
+  // to its evidence.
+  function latestPart(name, now) {
+    const known = ui.machines.get(name);
+    const latest = latestOf(name);
+    const part = h("section", { class: "rail-part", "aria-label": t("latest.title") }, h("div", { class: "rail-title" }, h("h2", { class: "block-title", text: t("latest.title") }), latest ? h("span", { class: "when", text: I.relative(latest.row.created_at, now) }) : null));
+    if (!known || (!known.evidence && !known.error)) part.append(h("p", { class: "sub", text: t("evidence.loading") }));
+    else if (!latest) part.append(h("p", { class: "sub", text: t("latest.none") }));
+    else {
+      part.append(
         h(
           "div",
-          null,
-          h("div", { class: "section-label", text: t("station.live") }),
-          h("pre", { id: "live-output", class: "live-output", "aria-live": "off", text: live || t("station.live.empty") }),
+          { class: "verdict-line" },
+          mark(latest.verdict),
+          checkName(latest.row),
+          button(t("latest.open"), () => showDetail({ kind: "evidence", id: latest.row.id }), { small: true }),
+        ),
+      );
+      const notes = [latest.of > 1 ? t("latest.of.many", { n: latest.of }) : null, latest.row.reason ? t(`reason.${latest.row.reason}`, { reason: latest.row.reason }) : null];
+      const said = notes.filter(Boolean).join(" · ");
+      if (said) part.append(h("p", { class: "sub", text: said }));
+      const pair = pairsOf(name).find((one) => one.kind === "compare" && one.head.evidence === latest.row.id);
+      const check = latest.row.check_file ? logic.checkState(null, ui.claims.get(name), latest.row.check_file) : null;
+      if (pair || check) part.append(h("div", { class: "marks" }, pair && pair.mark !== "unconfirmed" ? pairMark(pair) : null, ...(check ? checkMarks(check) : [])));
+    }
+    const digest = digestOf(name);
+    if (ui.claimsError.has(name)) part.append(h("p", { class: "problem", role: "status", text: t("claims.unread", { why: ui.claimsError.get(name) }) }));
+    if (digest && !ui.claimsOpen) part.append(h("button", { class: "link", type: "button", text: claimsText(digest), onclick: () => openClaims(name) }));
+    return part;
+  }
+
+  function timelinePart(name, target, now) {
+    const known = ui.machines.get(name) || {};
+    const full = ui.timelineFull.has(name);
+    const made = logic.machineTimeline({
+      tree: known.tree, env: name, evidence: known.evidence, history: known.history, target: target ? target.name : null, all: full,
+      pairs: pairsOf(name),
+    });
+    const shown = full ? made.rows : made.rows.slice(0, TIMELINE_ROWS);
+    const box = h("section", { class: "timeline", "aria-label": t("timeline.title") });
+    // Up and down walk the rows.
+    box.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const all = [...box.querySelectorAll("button.event")];
+      const next = all[all.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1)];
+      if (!next || !all.includes(document.activeElement)) return;
+      event.preventDefault();
+      next.focus();
+    });
+    box.append(h("div", { class: "rail-part" }, h("div", { class: "rail-title" }, h("h2", { class: "block-title", text: target ? t("timeline.of", { name: target.name }) : t("timeline.title") }))));
+    if (known.error) box.append(h("p", { class: "rail-part problem", role: "status", text: t("timeline.error") }));
+    if (made.rows.length === 0) box.append(h("p", { class: "rail-part sub", text: t(known.at ? (target ? "timeline.none.target" : "timeline.none") : "evidence.loading") }));
+    box.append(...shown.map((row) => timelineRow(row, made.width, name, now)));
+    const foot = [];
+    if (full || made.partial || shown.length < made.rows.length) {
+      foot.push(
+        button(
+          t(full ? "tree.recent" : "tree.all"),
+          () => {
+            if (full) ui.timelineFull.delete(name);
+            else ui.timelineFull.add(name);
+            render(true);
+          },
+          { small: true },
         ),
       );
     }
-    const desk = deskBlock(view);
-    if (desk) children.push(desk);
-    const screen = screenBlock(view);
-    if (screen) children.push(screen);
-    children.push(boundaryBlock(view));
+    foot.push(button(t("machine.records"), () => openRecords({ machine: name }), { small: true, kind: "quiet" }));
+    box.append(h("div", { class: "rail-part actions" }, ...foot));
+    return box;
+  }
 
-    if (finished.length > 0) {
-      const block = h("div", null, h("div", { class: "section-label", text: t("station.jobs") }));
-      for (const job of finished) {
-        block.append(
-          h(
-            "div",
-            { class: "line-row" },
-            jobIcon(job.state),
-            h("span", { class: "text", title: job.kind, text: t("job.line", { kind: jobName(job.kind), state: t(`job.${job.state}`) }) }),
-            h("span", { class: "when", text: I.relative(job.created_at, now) }),
-          ),
-        );
-      }
-      children.push(block);
+  function rail(view, target, now) {
+    const name = view.list.name;
+    if (ui.detail) {
+      return h("aside", { class: "rail", "aria-label": t("rail.detail"), "data-scroll": `rail:${ui.detail.kind}:${ui.detail.id}` }, ...detailPanel(ui.detail, now));
     }
-
-    if (history.length > 0) {
-      const block = h("div", null, h("div", { class: "section-label", text: t("station.history") }));
-      for (const record of history) {
-        block.append(
-          h(
-            "div",
-            { class: "line-row" },
-            h("span", { class: "text", text: logSentence(record, endings) }),
-            record.result !== "ok" ? h("span", { class: outcomeClass(record, "problem"), text: outcomeLabel(record) }) : null,
-            h("span", { class: "when", text: I.relative(record.ts, now) }),
-          ),
-        );
-      }
-      block.append(
-        h("button", {
-          class: "show-more",
-          type: "button",
-          text: t("station.history.all"),
-          onclick: () => openLog(name),
-        }),
-      );
-      children.push(block);
-    }
-
-    children.push(
-      details(
-        `station:${name}`,
-        h("summary", { text: t("station.details") }),
-        facts([
-          [t("detail.address"), view.list.address || status.address],
-          [t("detail.memory"), view.list.memory_mb ? t("unit.mib", { n: view.list.memory_mb }) : ""],
-          [t("detail.cpus"), status.cpus],
-          [t("detail.image"), status.image],
-          [t("detail.created"), status.created_at ? I.relative(status.created_at, now) : ""],
-          [t("detail.session"), view.list.session],
-          [t("detail.id"), status.id],
-        ]),
-      ),
-    );
-    return h("div", { class: "card station-detail" }, ...children);
+    return h("aside", { class: "rail", "aria-label": t("timeline.title"), "data-scroll": `rail:${name}` }, latestPart(name, now), timelinePart(name, target, now));
   }
 
   function renderStations(snap, now) {
     const root = $("view-stations");
-    const stations = snap ? list(snap.stations) : [];
+    const stations = sortedStations(snap);
     if (stations.length === 0) {
-      root.replaceChildren(
-        viewHead(t("stations.title")),
-        h(
-          "div",
-          { class: "card empty-state" },
-          icon("station", "huge"),
-          h("div", { class: "title", text: t("stations.empty.title") }),
-          h("div", { class: "sub", text: t("stations.empty.sub") }),
-        ),
-      );
+      root.replaceChildren(toolbar(t("nav.stations")), h("div", { class: "scroll" }, empty("machine", t("stations.empty.title"), t("stations.empty.sub"))));
       return;
     }
-    const sorted = stations.slice().sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
-    if (!sorted.some((view) => view.list.name === ui.selected)) ui.selected = sorted[0].list.name;
-    const current = sorted.find((view) => view.list.name === ui.selected);
-    const picker = h(
-      "div",
-      { class: "station-list" },
-      ...sorted.map((view) =>
-        h(
-          "button",
-          {
-            class: "station-pick",
-            type: "button",
-            "aria-current": view.list.name === ui.selected ? "true" : null,
-            onclick: () => {
-              ui.selected = view.list.name;
-              ui.stopArmed = null;
-              render(true);
-            },
-          },
-          h("span", { class: "name", text: view.list.name }),
-          h("span", { class: "line", text: stationLine(view) }),
-        ),
-      ),
-    );
+    if (!stations.some((view) => view.list.name === ui.selected)) {
+      ui.selected = stations[0].list.name;
+      ui.detail = null;
+      ui.trail = [];
+    }
+    const view = stations.find((item) => item.list.name === ui.selected);
+    const name = view.list.name;
+    if (!ui.machines.has(name)) readMachine(name, true);
+    const shown = shownTarget(view);
+    const target = shown ? list(targetsOf(name)).find((item) => item.name === shown) || null : null;
+    const actions = logic.machineActions(view);
     root.replaceChildren(
-      viewHead(t("stations.title")),
-      h("div", { class: "split" }, picker, stationDetail(snap, current, now)),
+      machineBar(view, actions, target),
+      controlStrip(view, actions),
+      h("div", { class: "machine", "data-scroll": `machine:${name}` }, stage(view, target, now), rail(view, target, now)),
     );
     // The page was drawn again while the person was typing into the
     // target's screen: the typing goes on.
@@ -1955,428 +2553,579 @@
     }
   }
 
-  /* ------------------------------------------------------------- progress */
-
-  // Geometry of the rails, in CSS pixels. One row is one checkpoint: two
-  // lines of text beside a dot on its rail.
-  const RAIL_GAP = 22;
-  const RAIL_PAD = 16;
-  const ROW_H = 56;
-  const GAP_H = 30;
-  const SVG_NS = "http://www.w3.org/2000/svg";
-
-  function svg(tag, attrs) {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
-    return node;
+  function pickMachine(env, target) {
+    if (screenDrag) screenDragRelease();
+    ui.picked.set(env, target);
+    ui.claimsOpen = false;
+    ui.detail = null;
+    ui.trail = [];
+    render(true);
+    readLive();
   }
 
-  const railX = (rail) => RAIL_PAD + rail * RAIL_GAP;
+  /* ------------------------------------------------- one thing in detail */
 
-  function railsOf(row, width, height) {
-    const mid = height / 2;
-    const x = railX(row.rail);
-    const pic = svg("svg", {
-      class: "rails",
-      width: RAIL_PAD * 2 + Math.max(0, width - 1) * RAIL_GAP,
-      height,
-      "aria-hidden": "true",
-    });
-    for (const rail of row.through) pic.append(svg("path", { class: "rail", d: `M${railX(rail)} 0V${height}` }));
-    if (row.type === "gap") {
-      pic.append(svg("path", { class: "rail dashed", d: `M${x} 0V${row.tail ? height - 6 : height}` }));
-      return pic;
+  // The same panel in two places: the rail of a machine's page and the right
+  // side of Records. `kind`: evidence, node, event, job, about.
+  function showDetail(detail) {
+    if (ui.view === "records") {
+      if (ui.records.open) ui.records.trail.push(ui.records.open);
+      ui.records.open = detail;
+    } else {
+      if (ui.view !== "stations") ui.view = "stations";
+      if (ui.detail) ui.trail.push(ui.detail);
+      ui.detail = detail;
     }
-    if (row.up) pic.append(svg("path", { class: "rail", d: `M${x} 0V${mid}` }));
-    if (row.down) pic.append(svg("path", { class: "rail", d: `M${x} ${mid}V${height}` }));
-    for (const rail of row.joins) {
-      const from = railX(rail);
-      pic.append(svg("path", { class: "rail", d: `M${from} 0C${from} ${mid * 0.8} ${from} ${mid} ${x + 8} ${mid}` }));
+    loadDetail(detail);
+    render(true);
+    const head = document.querySelector(".view:not([hidden]) .detail-head .button");
+    if (head) {
+      head.focus({ preventScroll: true });
+      if (window.innerWidth < 1000) head.closest(".rail, .detail-pane").scrollIntoView({ block: "start" });
     }
-    const here = list(row.node.current_of).length > 0;
-    if (here) pic.append(svg("circle", { class: "halo", cx: x, cy: mid, r: 10.5 }));
-    const kind = row.node.kind;
-    pic.append(svg("circle", { class: `dot ${kind}`, cx: x, cy: mid, r: kind === "milestone" ? 6 : kind === "auto" ? 3 : kind === "handover" ? 3.5 : 4.5 }));
-    return pic;
   }
 
-  function nodeTitle(node) {
-    if (node.kind === "handover") return t(node.label === "at handback" ? "tree.kind.handover.after" : "tree.kind.handover.before");
-    if (node.kind === "milestone" && node.stage) return node.stage;
-    if (node.kind === "manual" && node.label) return node.label;
-    return t(`tree.kind.${node.kind === "auto" ? "auto" : node.kind === "milestone" ? "milestone" : "manual"}`);
+  function closeDetail() {
+    const from = ui.view === "records" ? ui.records.open : ui.detail;
+    if (ui.view === "records") ui.records.open = ui.records.trail.pop() || null;
+    else ui.detail = ui.trail.pop() || null;
+    render(true);
+    // Back on the row it was opened from.
+    const key = from && { evidence: `evidence:${from.id}`, node: `node:${from.id}`, event: `event:${from.id}`, claim: `claim:${from.id}` }[from.kind];
+    const row = key && document.querySelector(`.view:not([hidden]) [data-key="${CSS.escape(key)}"]`);
+    if (row) row.focus({ preventScroll: true });
   }
 
-  const VERDICT_ICON = { pass: "ok", fail: "err", inconclusive: "warn" };
-
-  function verdictMark(verdict) {
-    const level = VERDICT_ICON[verdict];
-    if (!level) return null;
-    return h("span", { class: `verdict ${level}` }, icon(level), h("span", { text: t(`tree.verdict.${verdict}`) }));
+  function loadDetail(detail) {
+    if (detail.kind === "evidence") loadEvidence(detail.id);
+    if (detail.kind === "job") readJob(detail.id);
+    if (detail.kind === "claim") {
+      const { env, claim } = findClaim(detail.id);
+      if (claim) readCheck(env, claim.check, true);
+    }
   }
 
-  // Confirmation marks sit apart from verdicts (design 0020 §4): a small
-  // symbol and a word, never the verdict's filled colour.
-  function reviewMark(node) {
-    const state = logic.nodeReview(node);
-    if (!state) return null;
-    const symbol = state === "confirmed" ? "✓" : state === "rejected" ? "✕" : "○";
-    const note = node.review && node.review.note ? `：${node.review.note}` : "";
-    return h("span", { class: `review-mark ${state}`, title: t(`review.mark.${state}`) + note, text: `${symbol} ${t(`review.mark.${state}`)}` });
+  function findNode(id) {
+    for (const known of ui.machines.values()) {
+      const node = list(known.tree && known.tree.nodes).find((item) => item.id === id);
+      if (node) return node;
+    }
+    return null;
   }
 
-  // The status band over the progress view (design 0020 §4): each live
-  // workspace, who controls it, and what it is doing.
-  function statusBand() {
-    const live = list(snapshot && snapshot.stations).filter(isLive);
-    if (live.length === 0) return null;
-    return h(
-      "div",
-      { class: "status-band row", role: "list", "aria-label": t("band.label") },
-      ...live.map((view) => {
-        const name = view.list.name;
-        const job = list(snapshot.jobs).find((item) => item.env === name && ACTIVE_JOB.has(item.state));
-        const who = userControls(view) ? t("band.user") : t("band.agent");
-        const doing = job ? jobName(job.kind) : t("band.idle");
-        return h(
-          "div",
-          { class: "band-cell", role: "listitem" },
-          h("div", { class: "title", text: name }),
-          h("div", { class: "sub", text: `${who} · ${doing}` }),
-        );
-      }),
-    );
+  function findRecord(seq) {
+    const all = [...(ui.records ? list(ui.records.history) : []), ...list(snapshot && snapshot.history), ...[...ui.machines.values()].flatMap((known) => list(known.history))];
+    return all.find((record) => record.seq === seq) || null;
   }
 
-  function hereMark(node) {
-    const names = list(node.current_of);
-    if (names.length === 0) return null;
-    // No count on the page (0007 §6): the other names are there on hover.
-    const text = names.length === 1 ? t("tree.here", { name: names[0] }) : t("tree.here.many", { name: names[0] });
-    return h("span", { class: "here", text, title: names.join(t("list.sep")) });
+  function detailPanel(detail, now) {
+    const back = ui.view === "records" ? (ui.records.trail.length > 0 ? "detail.back" : "detail.close") : ui.trail.length > 0 ? "detail.back" : "detail.back.timeline";
+    const made = { evidence: evidenceDetail, node: nodeDetail, event: eventDetail, job: jobDetail, about: aboutDetail, claim: claimDetail }[detail.kind](detail.id, now);
+    return [h("div", { class: "detail-head" }, button(t(back), closeDetail, { kind: "quiet", symbol: back === "detail.close" ? "close" : "back", small: true })), h("div", { class: "detail" }, ...made.filter(Boolean))];
   }
 
-  function treeNames(tree) {
-    const owners = new Set(list(tree.nodes).map((node) => node.workspace));
-    const names = list(tree.workspaces)
-      .filter((workspace) => owners.has(workspace.name) || workspace.state !== "archived")
-      .map((workspace) => workspace.name);
-    return names.length > 0 ? names : [...owners];
+  const detailTop = (title, sub, ...marks) =>
+    h("div", { class: "detail-top" }, marks.filter(Boolean).length > 0 ? h("div", { class: "marks" }, ...marks) : null, h("h2", { class: "title", text: title }), sub ? h("p", { class: "sub", text: sub }) : null);
+
+  function exact(value) {
+    const date = new Date(value);
+    return !value || Number.isNaN(date.getTime()) ? "" : date.toLocaleString(I.lang() === "zh" ? "zh-CN" : "en-GB");
   }
 
-  // At most three names on the page, no count (0007 §6); all of them on hover.
-  function treeTitle(tree) {
-    const all = treeNames(tree);
-    const shown = all.slice(0, 3).join(t("list.sep"));
-    return h("h2", { text: all.length > 3 ? t("tree.names.more", { names: shown }) : shown, title: all.join(t("list.sep")) });
+  // The way from Records back to the machine a row belongs to.
+  function machineLink(name) {
+    if (ui.view !== "records" || !name || !stationOf(name)) return null;
+    return button(t("machine.open", { name }), () => openStation(name), { small: true, symbol: "machine" });
   }
 
-  function nodeDetail(tree, node, now) {
+  /* a checkpoint */
+
+  function nodeDetail(id, now) {
+    const node = findNode(id);
+    if (!node) return [h("p", { class: "sub", text: t("detail.gone") })];
     const kind = node.kind === "milestone" || node.kind === "auto" ? node.kind : "manual";
-    const when = I.relative(node.created_at, now);
-    const children = [
+    const review = node.review;
+    const evidence = list(node.evidence);
+    const view = stationOf(ui.view === "stations" ? ui.selected : node.workspace);
+    const offer = logic.restoreOffer(node, view);
+    const marks = logic.trustMarks(node);
+    // The checkpoint of the last handback: what the person changed is the
+    // difference between it and the one made at the takeover.
+    const handover = view && view.status && view.status.handover;
+    const actions = view ? logic.machineActions(view) : null;
+    const changed = Boolean(actions && actions.changes && handover && handover.after === node.checkpoint && node.workspace === view.list.name);
+    return [
+      detailTop(nodeTitle(node), t(`tree.of.${kind}`, { name: node.workspace, id: node.checkpoint, when: I.relative(node.created_at, now) }), ...marks.map((item) => mark(item)), hereMark(node, ui.selected)),
+      marks.includes("claimed") ? h("p", { class: "sub", text: t("mark.claimed.title") }) : null,
       h(
         "div",
-        null,
-        h("h2", { text: nodeTitle(node) }),
-        h("div", { class: "muted", text: t(`tree.of.${kind}`, { name: node.workspace, when }) }),
+        { class: "actions" },
+        offer === "yes" ? button(t("action.restore"), () => askRestore(node, view), { symbol: "restore", disabled: Boolean(ui.pending) }) : null,
+        changed ? button(t("action.changes"), () => runStationAction(view.list.name, "changes"), { disabled: Boolean(ui.pending), title: t("cost.changes") }) : null,
+        node.parent ? button(t("action.compare"), () => openCompare({ env: node.workspace, node: node.checkpoint })) : null,
+        button(t("carry.checkpoint"), () => askCheckpointExport(node), { disabled: carrying(`checkpoint:${node.id}`) }),
+        machineLink(node.workspace),
       ),
+      changed ? h("p", { class: "sub", text: t("cost.changes") }) : null,
+      offer === "other" ? h("p", { class: "sub", text: t("restore.other", { name: node.workspace }) }) : null,
+      carriedLine(`checkpoint:${node.id}`),
+      evidence.length > 0
+        ? section(
+            t("tree.verdicts"),
+            h("div", { class: "list" }, ...evidence.slice().reverse().map((item) => h("button", { class: "row", type: "button", onclick: () => showDetail({ kind: "evidence", id: item.id }) }, mark(item.verdict), h("span", { class: "text", text: item.defect ? `${item.id} · ${t("pair.role.defect")}` : item.id })))),
+          )
+        : section(t("tree.verdicts"), h("p", { class: "sub", text: t("tree.verdicts.none") })),
+      logic.nodeReview(node)
+        ? section(
+            t("tree.review"),
+            h("p", null, t(`mark.${review.state}`), review.decided_at ? ` · ${I.relative(review.decided_at, now)}` : ""),
+            review.note ? h("p", { text: t("tree.review.note", { note: review.note }) }) : null,
+          )
+        : null,
+      section(t("tree.repo"), h("p", { text: t(node.repo_dirty === true ? "tree.repo.dirty" : node.repo_dirty === false ? "tree.repo.clean" : "compare.repo.unknown") }), h("p", { class: "sub", text: t("tree.repo.note") })),
+      facts([
+        [t("tree.detail.id"), copyable(node.id, t("tree.detail.id"))],
+        [t("tree.detail.created"), exact(node.created_at)],
+        [t("tree.detail.parent"), node.parent],
+        [t("tree.detail.commit"), node.repo_commit ? h("code", { text: node.repo_commit }) : null],
+      ]),
     ];
-    const marks = [hereMark(node)].filter(Boolean);
-    if (marks.length > 0) children.push(h("div", { class: "marks" }, ...marks));
-
-    // The user's own decision on this node, with what they wrote (design
-    // 0020 §4). Their words are theirs, so they are not marked as quoted.
-    const review = node.review;
-    if (logic.nodeReview(node)) {
-      const block = h("div", null, h("div", { class: "section-label", text: t("tree.review") }));
-      block.append(
-        h(
-          "div",
-          { class: "row" },
-          reviewMark(node),
-          review.decided_at ? h("span", { class: "muted small", text: I.relative(review.decided_at, now) }) : null,
-        ),
-      );
-      if (review.note) block.append(h("p", { text: t("tree.review.note", { note: review.note }) }));
-      children.push(block);
-    }
-
-    const verdicts = h("div", null, h("div", { class: "section-label", text: t("tree.verdicts") }));
-    const evidence = list(node.evidence);
-    if (evidence.length === 0) verdicts.append(h("div", { class: "output", text: t("tree.verdicts.none") }));
-    else {
-      // Newest first. No numbers here (0007 §6): the evidence IDs are under Details.
-      const shown = evidence.slice().reverse().slice(0, TREE_VERDICTS);
-      for (const item of shown) {
-        const level = VERDICT_ICON[item.verdict] || "warn";
-        const word = I.has(`tree.verdict.${item.verdict}`) ? t(`tree.verdict.${item.verdict}`) : String(item.verdict);
-        verdicts.append(h("div", { class: "line-row" }, icon(level, level), h("span", { class: "text", text: word })));
-      }
-      if (evidence.length > shown.length) {
-        verdicts.append(h("div", { class: "muted small", text: t("tree.verdicts.rest") }));
-      }
-    }
-    children.push(verdicts);
-
-    const repo = h("div", null, h("div", { class: "section-label", text: t("tree.repo") }));
-    if (node.repo_dirty === true) repo.append(h("p", { text: t("tree.repo.dirty") }));
-    else if (node.repo_dirty === false) repo.append(h("p", { text: t("tree.repo.clean") }));
-    repo.append(h("p", { class: "muted small", text: t("tree.repo.note") }));
-    children.push(repo);
-
-    const copy = h("button", { class: "button small", type: "button", text: t("tree.copy.id") });
-    copy.addEventListener("click", () => {
-      const done = () => showToast("ok", t("tree.copied", { id: node.id }));
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(node.id).then(done, () => {});
-    });
-    const created = new Date(node.created_at);
-    children.push(
-      details(
-        `tree:${node.id}`,
-        h("summary", { text: t("station.details") }),
-        facts([
-          [t("tree.detail.id"), node.id],
-          [t("tree.detail.kind"), t(`tree.kind.${kind}`)],
-          [t("tree.detail.stage"), node.stage],
-          [t("tree.detail.label"), node.label],
-          [t("tree.detail.created"), Number.isNaN(created.getTime()) ? "" : created.toLocaleString(I.lang() === "zh" ? "zh-CN" : "en-GB")],
-          [t("tree.detail.parent"), node.parent],
-          [t("tree.detail.commit"), node.repo_commit],
-          [t("tree.detail.evidence"), evidence.map((item) => item.id).join(t("list.sep"))],
-        ]),
-        h("div", { class: "row" }, copy),
-      ),
-    );
-    return h("div", { class: "card station-detail tree-detail" }, ...children);
   }
 
-  function treeCard(tree, now) {
-    const full = ui.treeFull.has(tree.env);
-    const layout = logic.treeRows(tree, { all: full, frontier: true });
-    const states = new Map(list(tree.workspaces).map((workspace) => [workspace.name, workspace.state]));
-    const selected = list(tree.nodes).find((node) => node.id === ui.treeNode) || null;
+  function askRestore(node, view) {
+    const name = view.list.name;
+    ask("restore", stakes(view), { name, id: node.checkpoint, title: nodeTitle(node) }, () => runRestore(name, node.checkpoint));
+  }
 
-    const rows = layout.rows.map((row) => {
-      if (row.type === "gap") {
-        return h(
-          "div",
-          // How many are left out is there on hover, not on the page (0007 §6).
-          { class: "tree-gap", title: t("tree.gap.title", { n: row.skipped }) },
-          railsOf(row, layout.width, GAP_H),
-          h("span", { class: "muted small", text: t("tree.gap") }),
-        );
-      }
-      const node = row.node;
-      const second = [node.kind === "milestone" ? t("tree.kind.milestone") : null, node.workspace];
-      if (states.get(node.workspace) === "archived") second.push(t("tree.archived"));
-      second.push(I.relative(node.created_at, now));
-      return h(
-        "button",
-        {
-          class: `tree-row ${node.kind}`,
-          type: "button",
-          "aria-current": selected && selected.id === node.id ? "true" : null,
-          onclick: () => {
-            ui.treeNode = node.id;
-            render(true);
-            // The redraw replaced the row that was clicked; keep the keyboard on it.
-            const again = $("view-tree").querySelector('.tree-row[aria-current="true"]');
-            if (again) again.focus();
-          },
-        },
-        railsOf(row, layout.width, ROW_H),
-        h(
-          "span",
-          { class: "grow" },
-          h("span", { class: "first" }, h("span", { class: "name", text: nodeTitle(node) }), verdictMark(logic.nodeVerdict(node)), reviewMark(node), hereMark(node)),
-          h("span", { class: "line", text: second.filter(Boolean).join(" · ") }),
-        ),
-      );
-    });
+  /* something that happened */
 
-    const graph = h("div", { class: "tree-graph" }, ...rows);
-    // Up and down walk the checkpoints of the whole page, tree after tree.
-    graph.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-      const all = [...$("view-tree").querySelectorAll(".tree-row")];
-      const at = all.indexOf(document.activeElement);
-      const next = all[at + (event.key === "ArrowDown" ? 1 : -1)];
-      if (at < 0 || !next) return;
-      event.preventDefault();
-      next.focus();
-    });
-    if (full || layout.drawn < layout.total) {
-      graph.append(
-        h("button", {
-          class: "show-more",
-          type: "button",
-          text: t(full ? "tree.recent" : "tree.all"),
-          onclick: () => {
-            if (full) ui.treeFull.delete(tree.env);
-            else ui.treeFull.add(tree.env);
-            render(true);
-          },
-        }),
-      );
+  function eventDetail(seq, now) {
+    const record = findRecord(seq);
+    if (!record) return [h("p", { class: "sub", text: t("detail.gone") })];
+    const endings = logic.heldEndings(snapshot && snapshot.decided);
+    const place = logic.recordPlace(record, endings);
+    const checkpoint = logic.recordCheckpoint(record);
+    const view = stationOf(place);
+    const actions = view ? logic.machineActions(view) : null;
+    const node = checkpoint ? findNode(`${place}:${checkpoint}`) : null;
+    const missed = record.result !== "ok" ? h("p", { class: outcomeClass(record, "problem"), text: outcomeLabel(record) }) : null;
+    return [
+      detailTop(logSentence(record, endings), `${I.relative(record.ts, now)} · ${exact(record.ts)}`),
+      missed,
+      h(
+        "div",
+        { class: "actions" },
+        node ? button(t("event.checkpoint", { id: checkpoint }), () => showDetail({ kind: "node", id: node.id })) : null,
+        record.method === "env.handback" && actions && actions.changes ? button(t("action.changes"), () => runStationAction(place, "changes"), { disabled: Boolean(ui.pending), title: t("cost.changes") }) : null,
+        record.job ? button(t("job.open"), () => showDetail({ kind: "job", id: record.job })) : null,
+        machineLink(place),
+      ),
+      record.method === "env.handback" && actions && actions.changes ? h("p", { class: "sub", text: t("cost.changes") }) : null,
+      facts([
+        [t("log.detail.summary"), record.summary ? h("code", { text: record.summary }) : null],
+        [t("log.detail.method"), record.method],
+        [t("log.detail.result"), record.result],
+        [t("log.detail.duration"), `${record.duration_ms || 0} ms`],
+        [t("log.detail.seq"), record.seq],
+      ]),
+      record.hash ? section(t("log.detail.hash"), copyable(record.hash, t("log.detail.hash"))) : null,
+    ];
+  }
+
+  /* a claim: what was said, what the verdicts say, and the check behind it */
+
+  function findClaim(id) {
+    const [env, number] = String(id).split(" ");
+    return { env, claim: logic.claimRows(ui.claims.get(env)).find((one) => String(one.id) === number) || null };
+  }
+
+  // What is known about a check file, as marks.
+  function checkMarks(check) {
+    return [
+      mark(check.confirmed ? "accepted" : "unconfirmed", { title: t(check.confirmed ? "mark.accepted.title" : check.changed ? "check.changed" : "mark.unconfirmed.title") }),
+      check.sensitive === true ? mark("sensitive") : check.sensitive === false ? mark("insensitive") : null,
+    ];
+  }
+
+  // The check behind a verdict or a claim: whether what is in the file now
+  // was accepted, what changed since, and the button that accepts it.
+  // `ran`: the checksum of what a verdict ran, when it is about one.
+  function checkPart(env, path, ran) {
+    if (!path || !stationOf(env) || ui.chainMissing) return null;
+    readCheck(env, path);
+    const known = ui.checks.get(checkKey(env, path));
+    const check = logic.checkState(known && known.status, ui.claims.get(env), path);
+    if (!check) return known && known.error ? section(t("check.title"), h("code", { text: path }), h("p", { class: "problem", text: t("check.gone", { why: known.error }) })) : null;
+    const status = (stationOf(env) || {}).status;
+    const repo = status && status.repo && status.repo.access !== "none" ? status.repo.host : null;
+    const file = repo && !path.startsWith("/") ? `${repo.replace(/\/$/, "")}/${path}` : path;
+    const gone = known && known.error;
+    return section(
+      t("check.title"),
+      gone ? null : h("div", { class: "marks" }, ...checkMarks(check)),
+      gone
+        ? h("p", { class: "problem", text: t("check.gone", { why: known.error }) })
+        : h("p", { class: "sub", text: t(check.confirmed ? "check.accepted" : check.changed ? "check.changed" : "check.unread", { when: check.acceptedAt ? I.relative(check.acceptedAt, new Date()) : "" }) }),
+      check.sensitive === false ? h("p", { class: "sub", text: t("mark.insensitive.title") }) : null,
+      ran && check.sha256 && ran !== check.sha256 ? h("p", { class: "problem", text: t("check.other") }) : null,
+      copyable(file, t("check.file")),
+      check.changed && check.accepted ? facts([[t("check.sha.accepted"), h("code", { text: check.accepted })], [t("check.sha.now"), h("code", { text: check.sha256 })]]) : check.sha256 ? h("div", { class: "block" }, h("span", { class: "sub", text: t("check.sha") }), copyable(check.sha256, t("check.sha"))) : null,
+      gone ? null : h("div", { class: "actions" }, button(t(check.accept ? "check.read.accept" : "check.read"), () => readCheckFile(env, path), { disabled: Boolean(ui.pending) })),
+    );
+  }
+
+  // The check itself, whole, with what was changed since it was accepted. It
+  // is accepted here or nowhere: what is sent is the checksum of the content
+  // on this sheet, and the runtime refuses it when the file is another by now.
+  async function readCheckFile(env, path, again) {
+    const answer = await askChain("check_show", { env, path });
+    if (!answer || !answer.ok) {
+      showRefusal(t("check.read.failed", { path }), answer && answer.error);
+      return;
     }
+    const shown = answer.data;
+    const before = typeof shown.confirmed_content === "string" ? shown.confirmed_content : null;
+    const lines = logic.checkLines(shown.content, before);
+    const what = logic.confirmation("accept", {});
+    const say = (code) => t(`effect.${code}`);
+    sheet({
+      title: t(shown.confirmed ? "check.sheet.title" : "ask.accept.title", { path }),
+      wide: true,
+      body: h(
+        "div",
+        { class: "detail-top" },
+        again ? h("p", { class: "problem", role: "alert", text: t("check.edited") }) : null,
+        before !== null ? h("p", { class: "sub", text: t("check.compared", { when: shown.confirmed_at ? I.relative(shown.confirmed_at, new Date()) : "" }) }) : null,
+        before === null && shown.changed_since_confirmed ? h("p", { class: "sub", text: t("check.compared.gone") }) : null,
+        h(
+          "div",
+          { class: "output diff-text check-text", tabindex: "0", role: "document", "aria-label": path },
+          ...lines.map((line) => h("div", { class: `diff-line${line.op ? ` ${SIGN[line.op]}` : ""}` }, before !== null ? h("span", { class: `sign ${SIGN[line.op] || ""}`, text: `${line.op || " "} ` }) : null, h("span", { class: "code", text: line.text || " " }))),
+        ),
+        h("p", { class: "sub small" }, `${t("check.sha")} `, h("code", { text: shown.sha256 })),
+      ),
+      effects: shown.confirmed ? [t("check.accepted", { when: shown.confirmed_at ? I.relative(shown.confirmed_at, new Date()) : "" })] : [...what.effects.map(say), t("effect.accept_only_this")],
+      undo: shown.confirmed ? null : t(`undo.${what.undo}`),
+      label: t("ask.accept.go"),
+      run: shown.confirmed ? null : () => acceptCheck(env, path, shown.sha256),
+    });
+  }
+
+  async function acceptCheck(env, path, sha256) {
+    const answer = await askChain("check_confirm", { env, path, sha256 });
+    let edited = false;
+    if (answer && answer.ok) showToast("ok", t("check.accept.done", { path }));
+    else {
+      const now = await askChain("check_status", { env, path });
+      edited = Boolean(now && now.ok && now.data.sha256 !== sha256);
+      if (!edited) showRefusal(t("check.accept.failed", { path }), answer && answer.error);
+    }
+    await readCheck(env, path, true);
+    await readClaims(true);
+    render(true);
+    // Edited while it was being read: here is what it says now.
+    if (edited) await readCheckFile(env, path, true);
+  }
+
+  // The same sealed check on the state before the work and on the one now.
+  async function runCompare(env, claim) {
+    ui.comparing = `${env} ${claim.id}`;
+    render(true);
+    const answer = await askChain("verify_compare", { env, check: claim.check, base: claim.base });
+    if (answer && answer.ok) {
+      if (answer.data && answer.data.job) openJob(answer.data.job, env);
+      await readClaims(true);
+      readMachine(env, true);
+    } else showRefusal(t("pair.failed"), answer && answer.error);
+    ui.comparing = null;
+    render(true);
+  }
+
+  function pairSides(base, head, kind) {
+    const box = (label, side) =>
+      h(
+        "div",
+        { class: "side-box" },
+        h("div", { class: "sub", text: label }),
+        side && side.evidence ? h("div", { class: "marks" }, side.result ? mark(side.result) : null, evidenceLink(side.evidence)) : h("div", { class: "sub", text: t("pair.none") }),
+      );
+    return h("div", { class: "sides" }, box(t(kind === "probe" ? "pair.control" : "pair.before"), base), box(t(kind === "probe" ? "pair.defect" : "pair.after"), head));
+  }
+
+  const withdrawnWords = (claim, now) => t(claim.withdrawn_at ? (claim.withdrawn_by === "user" ? "claim.withdrawn.by.user" : "claim.withdrawn.by.agent") : "claim.withdrawn", { when: claim.withdrawn_at ? I.relative(claim.withdrawn_at, now) : "" });
+
+  function claimDetail(id, now) {
+    const { env, claim } = findClaim(id);
+    if (!claim) return [h("p", { class: "sub", text: t("detail.gone") })];
+    const said = t(claim.by === "user" ? "claim.by.user" : "claim.by.agent", { when: I.relative(claim.at, now) });
+    const view = stationOf(env);
+    const again = !claim.withdrawn && claim.base && view && isLive(view) && (!claim.baseline || !claim.head);
+    return [
+      detailTop(claim.text, `${said} · ${env}`, claim.withdrawn ? h("span", { class: "sub", text: withdrawnWords(claim, now) }) : mark(claim.mark, { text: claim.effect === "no_evidence" ? t("claims.no_evidence") : undefined })),
+      claim.withdrawn ? h("p", { class: "sub", text: t("claim.withdrawn.about") }) : h("p", { text: t(claim.effect === "no_evidence" && claim.head ? (claim.head.result === "pass" ? "claim.effect.claimed.half" : "claim.effect.claimed.open") : `claim.effect.${claim.mark}`) }),
+      section(t("pair.title"), pairSides(claim.baseline, claim.head)),
+      again ? h("div", { class: "actions" }, button(t(ui.comparing === id ? "action.working" : "pair.run"), () => ask("compare", {}, { name: env, id: claim.base }, () => runCompare(env, claim)), { disabled: Boolean(ui.pending || ui.comparing) })) : null,
+      !claim.withdrawn && !claim.base ? h("p", { class: "sub", text: t("claim.nobase") }) : null,
+      checkPart(env, claim.check),
+      facts([[t("claim.number"), claim.id], [t("claim.base"), claim.base]]),
+      machineLink(env),
+    ];
+  }
+
+  // What the agent claims about this machine, each with its check and what
+  // the verdicts say: the reader's page, so the sentences come first.
+  function claimsTable(env, digest) {
+    const rows = logic.claimRows(ui.claims.get(env));
+    const now = new Date();
+    const result = (side) => (side && side.evidence ? h("div", { class: "cell-stack" }, mark(side.result, { plain: true }), evidenceLink(side.evidence)) : h("span", { class: "sub", text: t("pair.none") }));
     return h(
       "section",
-      { class: "tree-block" },
-      h("div", { class: "tree-head" }, treeTitle(tree)),
-      h("div", { class: "split" }, h("div", { class: "card tree-card" }, graph), selected ? nodeDetail(tree, selected, now) : null),
+      { class: "claims", "aria-label": t("claims.title") },
+      h("h2", { text: claimsText(digest) }),
+      h("p", { class: "sub prose", text: t("claims.about") }),
+      ui.claimsError.has(env) ? h("p", { class: "problem", role: "status", text: t("claims.unread", { why: ui.claimsError.get(env) }) }) : null,
+      h(
+        "div",
+        { class: "table-wrap", tabindex: "0", role: "group", "aria-label": t("claims.title") },
+        h(
+          "table",
+          { class: "claims-table" },
+          h("thead", null, h("tr", null, ...["claim", "effect", "before", "after", "check"].map((key) => h("th", { scope: "col", text: t(`claims.col.${key}`) })))),
+          h(
+            "tbody",
+            null,
+            ...rows.map((claim) => {
+              const id = `${env} ${claim.id}`;
+              const here = ui.detail && ui.detail.kind === "claim" && ui.detail.id === id;
+              const check = logic.checkState((ui.checks.get(checkKey(env, claim.check)) || {}).status, ui.claims.get(env), claim.check);
+              return h(
+                "tr",
+                { class: [here ? "current" : "", claim.withdrawn ? "withdrawn" : ""].filter(Boolean).join(" ") || null },
+                h("td", null, h("button", { class: "claim-text", type: "button", "data-key": `claim:${id}`, text: claim.text, onclick: () => showDetail({ kind: "claim", id }) })),
+                h("td", null, claim.withdrawn ? h("span", { class: "sub", text: withdrawnWords(claim, now) }) : mark(claim.mark, { text: claim.effect === "no_evidence" ? t("claims.no_evidence") : undefined })),
+                h("td", null, result(claim.baseline)),
+                h("td", null, result(claim.head)),
+                h("td", null, h("div", { class: "cell-stack" }, h("code", { text: claim.check }), check ? h("div", { class: "marks" }, ...checkMarks(check).slice(claim.mark === "unconfirmed" ? 1 : 0)) : null)),
+              );
+            }),
+          ),
+        ),
+      ),
     );
   }
 
-  function renderTree(now) {
-    const root = $("view-tree");
-    const head = viewHead(t("tree.title"), t("tree.sub"));
-    if (!trees) {
-      root.replaceChildren(head, h("p", { class: "muted", text: invoke ? t("tree.loading") : "" }));
-      return;
-    }
-    const ordered = logic.treeOrder(trees.trees);
-    const notes = [];
-    if (list(trees.errors).length > 0) notes.push(h("div", { class: "note", role: "status", text: t("tree.errors") }));
-    if (ordered.length === 0) {
-      root.replaceChildren(
-        head,
-        ...notes,
-        h(
-          "div",
-          { class: "card empty-state" },
-          icon("tree", "huge"),
-          h("div", { class: "title", text: t("tree.empty.title") }),
-          h("div", { class: "sub", text: t("tree.empty.sub") }),
-        ),
-      );
-      return;
-    }
-    // Something is always selected, as in Workspaces: by default where the
-    // first tree's workspace is now, or its newest checkpoint.
-    const known = ordered.some((tree) => list(tree.nodes).some((node) => node.id === ui.treeNode));
-    if (!known) {
-      const first = list(ordered[0].nodes);
-      const here = first.filter((node) => list(node.current_of).length > 0).pop();
-      ui.treeNode = (here || first[first.length - 1]).id;
-    }
-    const shown = ui.treeAll ? ordered : ordered.slice(0, TREE_FIRST);
-    const children = [head, statusBand(), ...notes, ...shown.map((tree) => treeCard(tree, now))].filter(Boolean);
-    if (ordered.length > shown.length) {
-      children.push(
-        h("button", {
-          class: "show-more",
-          type: "button",
-          text: t("tree.more"),
-          onclick: () => {
-            ui.treeAll = true;
-            render(true);
-          },
-        }),
-      );
-    }
-    if (trees.left_out > 0) children.push(h("p", { class: "muted small", text: t("tree.leftout") }));
-    root.replaceChildren(...children);
+  function openClaims(env) {
+    if (ui.view !== "stations" || ui.selected !== env || shownTarget(stationOf(env)) !== null) openStation(env, "");
+    ui.claimsOpen = true;
+    render(true);
+  }
+
+  /* a job: why it failed, what it printed, what it found */
+
+  async function readJob(id) {
+    const known = ui.jobs.get(id) || {};
+    if (known.loading || (known.status && !logic.jobReport(known.status).active)) return;
+    ui.jobs.set(id, { ...known, loading: true });
+    const [status, logs] = await Promise.all([read("job.status", { job: id }), read("job.logs", { job: id, tail: 200 })]);
+    const next = {
+      status: status.ok ? status.data : known.status || null,
+      error: status.ok ? null : status.error,
+      output: logs.ok ? { stdout: logs.data.stdout, stderr: logs.data.stderr } : known.output || null,
+    };
+    const changed = JSON.stringify([known.status, known.output, known.error]) !== JSON.stringify([next.status, next.output, next.error]);
+    ui.jobs.set(id, next);
+    if (changed) render(true);
+  }
+
+  function jobDetail(id, now) {
+    const known = ui.jobs.get(id);
+    if (!known || (!known.status && !known.error)) return [detailTop(t("job.kind.other"), t("evidence.loading"))];
+    if (!known.status) return [detailTop(t("job.kind.other")), problem(known.error)];
+    const status = known.status;
+    const report = logic.jobReport(status);
+    const changes = String(status.kind).startsWith("env.diff") || String(status.kind).startsWith("review.diff") ? logic.changesOf(status.result) : null;
+    const output = known.output || {};
+    const outcome = logic.jobOutcome(status);
+    const took = report.tookMs !== null ? t("job.took", { when: report.tookMs < 60000 ? t("duration.seconds", { n: Math.max(1, Math.round(report.tookMs / 1000)) }) : I.duration(report.tookMs) }) : null;
+    return [
+      detailTop(t("job.line", { kind: jobName(status.kind), state: t(`job.${status.state}`) }), [status.env, I.relative(status.started_at || status.created_at, now), took].filter(Boolean).join(" · ")),
+      report.active ? h("p", { class: "sub", role: "status", text: t(String(status.kind).includes("diff") ? "job.active.diff" : "job.active") }) : null,
+      outcome ? outcomeView(outcome, now) : null,
+      // The exit code of a verdict says the same as its outcome.
+      report.message || (report.exit && !outcome)
+        ? section(t("job.reason"), report.message ? h("p", { class: "problem", text: report.message }) : null, report.exit ? h("p", { text: t("job.exit", { n: report.exit }) }) : null)
+        : null,
+      report.evidence && !outcome ? h("div", { class: "actions" }, button(t("latest.open"), () => showDetail({ kind: "evidence", id: report.evidence }))) : null,
+      changes ? changesView(changes, id) : null,
+      output.stderr ? section(t("job.stderr"), h("pre", { class: "output", tabindex: "0", text: output.stderr })) : null,
+      output.stdout ? section(t("job.stdout"), h("pre", { class: "output", tabindex: "0", text: output.stdout })) : null,
+      !output.stderr && !output.stdout && !changes && !outcome ? h("p", { class: "sub", text: t("job.silent") }) : null,
+      facts([
+        [t("job.id"), copyable(id, t("job.id"))],
+        [t("log.detail.method"), status.kind],
+        [t("job.code"), report.code],
+        [t("job.started"), exact(status.started_at || status.created_at)],
+        [t("job.finished"), exact(status.finished_at)],
+      ]),
+      h("div", { class: "actions" }, machineLink(status.env)),
+    ];
+  }
+
+  const SIGN = { "+": "plus", "-": "minus", "~": "edit" };
+  const CHANGES_FIRST = 60;
+  function changesView(changes, id) {
+    if (changes.total === 0) return h("p", { text: t("changes.none") });
+    return h(
+      "div",
+      { class: "detail-top" },
+      h("p", { class: "sub", text: t("changes.legend") }),
+      ...changes.groups.map((group) => {
+        const all = ui.openDetails.has(`changes:${id}:${group.key}`);
+        const shown = all ? group.lines : group.lines.slice(0, CHANGES_FIRST);
+        return section(
+          t(`changes.${group.key}`, { n: group.lines.length }),
+          ...shown.map((line) =>
+            h(
+              "div",
+              null,
+              h("div", { class: "change" }, h("span", { class: `sign ${SIGN[line.sign]}`, text: line.sign }), h("code", { text: line.text }), line.note ? h("span", { class: "sub small", text: t(`changes.note.${line.note}`) }) : null),
+              line.diff && line.diff.length > 0
+                ? details(`diff:${id}:${line.text}`, t("changes.text"), h("div", { class: "output diff-text" }, ...line.diff.map((piece) => h("div", { class: "diff-line" }, h("span", { class: `sign ${SIGN[piece.op] || ""}`, text: `${piece.op || " "} ` }), piece.text))))
+                : null,
+            ),
+          ),
+          shown.length < group.lines.length
+            ? button(
+                t("inbox.more", { n: group.lines.length - shown.length }),
+                () => {
+                  ui.openDetails.add(`changes:${id}:${group.key}`);
+                  render(true);
+                },
+                { small: true },
+              )
+            : null,
+        );
+      }),
+      changes.unread.length > 0 ? section(t("changes.unread"), ...changes.unread.map((text) => h("p", { class: "sub", text }))) : null,
+    );
+  }
+
+  /* the machine itself */
+
+  function aboutDetail(name, now) {
+    const view = stationOf(name);
+    if (!view) return [h("p", { class: "sub", text: t("detail.gone") })];
+    const status = view.status || {};
+    return [
+      detailTop(name, t("machine.about")),
+      section(t("station.boundary"), ...boundaryLines(view).map((text) => h("p", { text }))),
+      facts([
+        [t("detail.repo"), status.repo && status.repo.access !== "none" ? status.repo.host : null],
+        [t("detail.address"), view.list.address || status.address],
+        [t("detail.memory"), status.memory_mb || view.list.memory_mb ? t("unit.mib", { n: status.memory_mb || view.list.memory_mb }) : ""],
+        [t("detail.cpus"), status.cpus],
+        [t("detail.image"), status.image],
+        [t("detail.created"), status.created_at ? I.relative(status.created_at, now) : ""],
+        [t("detail.session"), view.list.session],
+        [t("detail.id"), status.id ? copyable(status.id, t("detail.id")) : null],
+      ]),
+    ];
   }
 
   /* ------------------------------------------ M4: evidence (design 0020 §6) */
 
-  const VERDICTS = ["all", "pass", "fail", "inconclusive"];
-  const SINCE_CHOICES = ["all", "hour", "day", "week"];
   const NARROWING = ["check", "image", "job"];
-  const EVIDENCE_FILTER = { verdict: "all", workspace: "all", since: "all", check: null, image: null, job: null };
 
-  async function readEvidenceList() {
-    try {
-      const answer = await invoke("read_method", { method: "evidence.list", params: logic.evidenceQuery(ui.evidence.filter) });
-      ui.evidence.list = answer.ok ? list(answer.data.evidence).slice().reverse() : [];
-      ui.evidence.error = answer.ok ? null : answer.error;
-    } catch (error) {
-      ui.evidence.error = { message: String(error) };
-    }
-    ui.evidence.stamp += 1;
-    render(true);
-  }
-
-  // Narrow the list from an opened piece of evidence: only that, with the
-  // other filters cleared, so the list says exactly what the button said.
-  function narrowEvidence(key, value) {
-    ui.evidence = { ...ui.evidence, filter: { ...EVIDENCE_FILTER, [key]: value }, open: null, got: null, list: null };
-    render(true);
-    readEvidenceList();
-  }
-
-  async function openEvidence(id) {
-    ui.evidence = { ...ui.evidence, open: id, got: null, frame: null, serial: null, verify: null, job: null, baseline: null };
-    render(true);
-    const still = () => ui.evidence.open === id;
-    try {
-      const answer = await invoke("read_method", { method: "evidence.get", params: { id } });
-      if (!still()) return;
-      if (!answer.ok) {
-        ui.evidence.error = answer.error;
-        render(true);
-        return;
-      }
-      ui.evidence.got = answer.data;
+  // Evidence does not change once it is registered: what was read is kept.
+  async function loadEvidence(id) {
+    const known = ui.evidence.get(id);
+    // One that failed is asked for again, and one read while its other half
+    // was still being judged.
+    if (known && !known.error && !known.unsettled) return;
+    const state = { got: null, other: null, frame: null, serial: null, verify: null, job: null, baseline: null, error: null, unsettled: false };
+    ui.evidence.set(id, state);
+    const got = await read("evidence.get", { id });
+    if (!got.ok) {
+      state.error = got.error;
       render(true);
-      const manifest = answer.data.manifest;
-      const picks = logic.evidencePicks(answer.data.files);
-      for (const [key, path] of Object.entries(picks)) {
-        if (!path) continue;
-        const file = await invoke("evidence_file", { id, path });
-        if (still() && file.ok) ui.evidence[key] = file.data;
-      }
-      // The job the evidence belongs to: a matrix or a bisection is drawn as
-      // a table, a verdict with a baseline gets the baseline's result.
-      if (manifest.job) {
-        const status = await invoke("read_method", { method: "job.status", params: { job: manifest.job } });
-        if (!still()) return;
-        ui.evidence.job = status.ok ? { state: "ready", status: status.data } : { state: "gone" };
-        const result = status.ok && status.data.result;
-        if (manifest.baseline || (result && result.baseline)) {
-          const baseline = await invoke("read_method", { method: "baseline.result", params: { job: manifest.job } });
-          if (still() && baseline.ok) ui.evidence.baseline = baseline.data;
-        }
-      }
-    } catch (error) {
-      if (still()) ui.evidence.error = { message: String(error) };
+      return;
     }
-    ui.evidence.stamp += 1;
+    state.got = got.data;
     render(true);
+    const manifest = got.data.manifest;
+    loadStates(true);
+    if (got.data.pair && got.data.pair.other) {
+      const other = await read("evidence.get", { id: got.data.pair.other });
+      if (other.ok) state.other = { id: other.data.manifest.id, verdict: other.data.manifest.verdict };
+    }
+    await loadSoftware(state);
+    for (const [key, path] of Object.entries(logic.evidencePicks(got.data.files))) {
+      if (!path) continue;
+      try {
+        const file = await invoke("evidence_file", { id, path });
+        if (file.ok) state[key] = file.data;
+      } catch {
+        // The rest of the evidence is shown without it.
+      }
+    }
+    // The job the evidence belongs to: a matrix or a bisection is drawn as
+    // a table, a verdict with a baseline gets the baseline's result.
+    if (manifest.job) {
+      const status = await read("job.status", { job: manifest.job });
+      state.job = status.ok ? { state: "ready", status: status.data } : { state: "gone" };
+      const result = status.ok && status.data.result;
+      state.unsettled = Boolean(status.ok && !got.data.pair && /^verify\.(compare|probe)\b/.test(String(status.data.kind)) && logic.jobReport(status.data).active);
+      if (manifest.baseline || (result && result.baseline)) {
+        const baseline = await read("baseline.result", { job: manifest.job });
+        if (baseline.ok) state.baseline = baseline.data;
+      }
+    }
+    render(true);
+  }
+
+  // What changed in the software between the two sides of a before/after
+  // pair, when both took an inventory. The pair can be one only a claim knows.
+  async function loadSoftware(state) {
+    const pair = pairOf(state);
+    if (!pair || pair.kind !== "compare" || !pair.base || !pair.head) return;
+    const mine = state.got.manifest;
+    const id = pair.base.evidence === mine.id ? pair.head.evidence : pair.base.evidence;
+    const other = await read("evidence.get", { id });
+    if (!other.ok) return;
+    const [base, head] = pair.base.evidence === mine.id ? [mine, other.data.manifest] : [other.data.manifest, mine];
+    const { ask: targets, half } = logic.inventoryPairs(base, head);
+    if (targets.length === 0 && !half) return;
+    const diffs = [];
+    for (const target of targets) {
+      const answer = await send("evidence_sbom_diff", { base: base.id, head: head.id, target });
+      diffs.push(answer.ok ? { target, view: logic.inventoryDiff(answer.data, SOFTWARE_MOST) } : { target, error: answer.error || {} });
+    }
+    state.software = { diffs, half };
   }
 
   async function verifyEvidence(id) {
-    ui.evidence.verify = { state: "checking" };
+    const state = ui.evidence.get(id);
+    state.verify = { state: "checking" };
     render(true);
-    try {
-      const answer = await invoke("read_method", { method: "evidence.verify", params: { id } });
-      ui.evidence.verify = answer.ok ? { state: "ok" } : { state: "bad", error: answer.error };
-    } catch (error) {
-      ui.evidence.verify = { state: "bad", error: { message: String(error) } };
-    }
-    ui.evidence.stamp += 1;
+    const answer = await read("evidence.verify", { id });
+    state.verify = answer.ok ? { state: "ok" } : { state: "bad", error: answer.error };
     render(true);
   }
 
-  // A verdict as the tables show it: the semantic colour with its word, so
-  // the colour is never the only sign (0007 §6).
-  const verdictCell = (verdict) =>
-    verdict ? h("span", { class: `verdict ${verdict}`, text: t(`verdict.${verdict}`) }) : h("span", { class: "muted", text: "—" });
+  // A verdict in a table: the same mark as everywhere.
+  const verdictCell = (verdict) => (verdict ? mark(verdict) : h("span", { class: "muted", text: "—" }));
 
   const evidenceLink = (id) =>
-    id
-      ? h("button", { class: "link-button", type: "button", text: id, onclick: () => openEvidence(id) })
-      : h("span", { class: "muted", text: "—" });
+    id ? h("button", { class: "link", type: "button", text: id, onclick: () => showDetail({ kind: "evidence", id }) }) : h("span", { class: "muted", text: "—" });
 
   function resultTable(caption, head, rows) {
     return h(
       "div",
-      { class: "table-wrap" },
+      { class: "table-wrap", tabindex: "0", role: "group", "aria-label": caption },
       h(
         "table",
-        { class: "result-table" },
-        h("caption", { class: "section-label", text: caption }),
+        null,
+        h("caption", { text: caption }),
         h("thead", null, h("tr", null, ...head.map((text) => h("th", { scope: "col", text })))),
         h("tbody", null, ...rows),
       ),
@@ -2386,19 +3135,14 @@
   const tableRow = (current, ...cells) =>
     h("tr", { class: current ? "current" : null, "aria-current": current ? "true" : null }, ...cells.map((cell) => h("td", null, cell)));
 
-  function jobCard(manifest) {
-    const job = ui.evidence.job;
+  function jobTables(manifest, job) {
     if (!job) return null;
-    if (job.state === "gone") {
-      return h("p", { class: "muted small", text: t("evidence.job.gone", { job: manifest.job }) });
-    }
+    if (job.state === "gone") return h("p", { class: "sub", text: t("evidence.job.gone", { job: manifest.job }) });
     const table = logic.jobTable(job.status, manifest.id);
     if (!table) return null;
     if (table.kind === "matrix") {
-      return h(
-        "div",
-        { class: "card item stack" },
-        h("div", { class: "row" }, h("div", { class: "title grow", text: t("evidence.matrix.title") }), verdictCell(table.verdict)),
+      return section(
+        t("evidence.matrix.title"),
         resultTable(
           t("evidence.matrix.caption", { n: table.rows.length }),
           [t("evidence.col.cell"), ...table.columns, t("evidence.col.verdict"), t("evidence.col.note"), t("evidence.col.evidence")],
@@ -2419,50 +3163,33 @@
       table.firstBad || table.lastGood
         ? t("evidence.bisect.ends", { bad: (table.firstBad || "—").slice(0, 12), good: (table.lastGood || "—").slice(0, 12) })
         : null;
-    return h(
-      "div",
-      { class: "card item stack" },
-      h("div", { class: "title", text: t("evidence.bisect.title") }),
-      h("p", { class: "muted", text: `${t(`evidence.bisect.status.${table.status}`)}${ends ? ` · ${ends}` : ""}` }),
+    return section(
+      t("evidence.bisect.title"),
+      h("p", { text: `${t(`evidence.bisect.status.${table.status}`)}${ends ? ` · ${ends}` : ""}` }),
       resultTable(
         t("evidence.bisect.caption", { n: table.rows.length, all: table.candidates }),
-        [t("evidence.col.commit"), t("evidence.col.subject"), t("evidence.col.build"), t("evidence.col.verdict"), t("evidence.col.class"), t("evidence.col.evidence")],
+        [t("evidence.col.commit"), t("evidence.col.verdict"), t("evidence.col.class"), t("evidence.col.subject"), t("evidence.col.build"), t("evidence.col.evidence")],
         table.rows.map((row) =>
-          tableRow(
-            row.current,
-            h("code", { text: row.commit }),
-            row.subject,
-            row.build === null ? "—" : String(row.build),
-            verdictCell(row.verdict),
-            t(`evidence.class.${row.cls}`),
-            evidenceLink(row.evidence),
-          ),
+          tableRow(row.current, h("code", { text: row.commit }), verdictCell(row.verdict), t(`evidence.class.${row.cls}`), row.subject, row.build === null ? "—" : String(row.build), evidenceLink(row.evidence)),
         ),
       ),
     );
   }
 
-  function baselineCard(manifest, now) {
-    const table = logic.baselineTable(ui.evidence.baseline, manifest.id);
+  function baselineTables(manifest, answer, now) {
+    const table = logic.baselineTable(answer, manifest.id);
     if (!table) return null;
-    return h(
-      "div",
-      { class: "card item stack" },
-      h(
-        "div",
-        { class: "row" },
-        h("div", { class: "title grow", text: t("evidence.base.title") }),
-        h("span", { class: "muted", text: t("evidence.base.overall") }),
-        verdictCell(table.overall),
-      ),
-      h("p", { class: "muted", text: t("evidence.base.own", { verdict: t(`verdict.${table.own}`) }) }),
+    return section(
+      t("evidence.base.title"),
+      h("div", { class: "marks" }, h("span", { text: t("evidence.base.overall") }), verdictCell(table.overall)),
+      h("div", { class: "marks" }, h("span", { text: t("evidence.base.own") }), verdictCell(table.own)),
       resultTable(
         t("evidence.base.checks"),
         [t("evidence.col.check"), t("evidence.col.verdict"), t("evidence.col.note"), t("evidence.col.evidence")],
         table.checks.map((check) => tableRow(check.current, check.name, verdictCell(check.verdict), check.note || "", evidenceLink(check.evidence))),
       ),
       table.deviations.length === 0
-        ? h("p", { class: "muted", text: t("evidence.base.none") })
+        ? h("p", { class: "sub", text: t("evidence.base.none") })
         : resultTable(
             t("evidence.base.deviations"),
             [t("evidence.col.deviation"), t("evidence.col.verdict"), t("evidence.col.note"), t("evidence.col.waiver")],
@@ -2473,12 +3200,7 @@
                 verdictCell(deviation.verdict),
                 deviation.whole ? t("evidence.base.whole", { reason: deviation.note || "" }) : deviation.note || "",
                 deviation.waiver
-                  ? h(
-                      "span",
-                      null,
-                      h("span", { text: t("evidence.base.waived", { when: I.relative(deviation.waiver.approved_at, now) }) }),
-                      h("span", { class: "quoted", title: t("quoted.agent_note"), text: deviation.waiver.reason }),
-                    )
+                  ? h("span", null, h("span", { text: t("evidence.base.waived", { when: I.relative(deviation.waiver.approved_at, now) }) }), " ", h("span", { class: "quoted", title: t("quoted.agent_note"), text: deviation.waiver.reason }))
                   : t("evidence.base.not_waived"),
               ),
             ),
@@ -2499,302 +3221,793 @@
     close.focus();
   }
 
-  function evidenceDetail(now) {
-    const state = ui.evidence;
-    const back = h(
+  // Both halves of a pair, what they come to together, and the way to each.
+  function pairBlock(pair) {
+    return [
+      h("div", { class: "marks" }, pairMark(pair)),
+      h("p", { class: "sub", text: pairAbout(pair) }),
+      pairSides(pair.base, pair.head, pair.kind),
+      pair.defect ? h("p", { class: "sub", text: t("pair.defect.named", { name: pair.defect.name, what: pair.defect.description }) }) : null,
+      pair.why ? h("p", { class: "sub", text: pair.why }) : null,
+    ];
+  }
+
+  // The other half of this verdict's pair, when it is one of two: as the
+  // evidence itself says, or else as a claim does.
+  function pairOf(state) {
+    const { manifest, pair } = state.got;
+    const name = manifest.workspace;
+    const row = { id: manifest.id, verdict: manifest.verdict, check_file: manifest.inputs && manifest.inputs.check_file, pair };
+    return logic.pairView(row, state.other, ui.claims.get(name)) || pairsOf(name).find((one) => one.base && one.head && (one.head.evidence === manifest.id || one.base.evidence === manifest.id)) || null;
+  }
+
+  function pairPart(state) {
+    const found = pairOf(state);
+    return found ? section(t(found.kind === "probe" ? "pair.title.probe" : "pair.title"), ...pairBlock(found)) : null;
+  }
+
+  const SOFTWARE_MOST = 20; // lines of each group of a software comparison
+
+  const statementWords = (text) => (logic.statementKnown(text) ? t("software.statement") : text);
+
+  function softwarePart(state) {
+    if (!state.software) return null;
+    const { diffs, half } = state.software;
+    const part = section(t("software.title"));
+    for (const { target, view, error } of diffs) {
+      if (target) part.append(h("p", null, h("code", { text: target })));
+      if (error) {
+        part.append(h("p", { class: "problem", text: t("software.failed", { why: error.message || "" }) }));
+        continue;
+      }
+      part.append(h("p", { class: "sub", text: t("software.counts", { before: view.base.components, after: view.head.components, same: view.same }) }));
+      if (view.groups.length === 0) part.append(h("p", { text: t("software.same") }));
+      for (const group of view.groups) {
+        part.append(
+          h(
+            "div",
+            null,
+            h("div", { class: "sub", text: t(`software.${group.key}`, { n: group.n }) }),
+            ...group.lines.map((line) => h("div", { class: "change", title: line.title }, h("span", { class: `sign ${SIGN[line.sign]}`, text: line.sign }), h("code", { text: line.text }))),
+            group.more > 0 ? h("p", { class: "sub small", text: t("software.more", { n: group.more }) }) : null,
+          ),
+        );
+      }
+      if (view.statement) part.append(h("p", { class: "sub small", text: statementWords(view.statement) }));
+    }
+    if (half) part.append(h("p", { class: "sub", text: t("software.half") }));
+    return part;
+  }
+
+  // What was seen from outside, in a sentence: a pass alone does not say
+  // whether a port refused or was silent.
+  function lookBlock(look) {
+    const names = { port: look.port, code: look.code, said: look.said, names: look.offered.join(t("list.sep")), ms: look.ms, s: Math.round(look.ms / 1000) };
+    const what = look.seen === "closed" ? `look.closed.${look.how || "plain"}` : `look.${look.seen}`;
+    return h(
       "div",
-      { class: "row" },
-      h("button", {
-        class: "button quiet small",
-        type: "button",
-        text: t("evidence.back"),
-        onclick: () => {
-          ui.evidence = { ...state, open: null, got: null };
-          render(true);
-        },
-      }),
+      { class: "step-more" },
+      h("div", { class: "sub small", text: t("look.from") }),
+      h("div", { text: t(what, names) }),
+      look.wanted && !look.silent ? h("div", { class: "sub", text: t(`look.wanted.${look.wanted}`) }) : null,
+      look.typed ? h("div", { class: "sub", text: t("look.typed") }) : null,
+      look.silent ? h("div", { class: "sub", text: t("look.silent") }) : null,
+      look.seen === "no_answer" ? null : h("div", { class: "sub small", text: t("look.took", names) }),
     );
-    if (!state.got) return [back, viewHead(state.open, t("evidence.loading"))];
+  }
+
+  // The inventory a step took: how much, of what system, told by whom, asked
+  // which way, and what it is not.
+  function inventoryBlock(record) {
+    return h(
+      "div",
+      { class: "step-more" },
+      h("div", { text: t("inventory.line", { n: record.components, os: record.os || t("inventory.os.none") }) }),
+      h("div", { class: "sub", text: t(`inventory.via.${record.via === "checker" ? "checker" : "guest"}`) }),
+      ...list(record.sources).map((source) => h("div", { class: "sub", title: source.query, text: t(source.left_out > 0 ? "inventory.source.left" : "inventory.source", { name: source.name, n: source.packages, left: source.left_out }) })),
+      record.file ? h("div", { class: "sub small" }, `${t("inventory.file")} `, h("code", { text: record.file, title: record.sha256 })) : null,
+      h("div", { class: "sub small", text: statementWords(record.statement) }),
+    );
+  }
+
+  function stepItem(step) {
+    const look = logic.outsideLook(step);
+    // What was seen is said below, and stands for the runtime's own sentence.
+    const detail = look || (step.sbom && step.verdict === "pass") ? null : step.detail;
+    const reason = look && look.seen === "no_answer" ? null : step.reason;
+    return h(
+      "li",
+      null,
+      markIcon(step.verdict),
+      h("div", { class: "text" }, h("div", { text: `${step.index}. ${step.kind}${step.target ? ` · ${step.target}` : ""}${reason ? ` · ${I.has(`reason.${reason}`) ? t(`reason.${reason}`) : reason}` : ""}${detail ? ` · ${detail}` : ""}` }), look ? lookBlock(look) : null, step.sbom ? inventoryBlock(step.sbom) : null),
+    );
+  }
+
+  /* --------------- what goes out of the app and comes in (0032, 0034) */
+
+  const userHome = () => logic.homeOf(snapshot && snapshot.runtime && snapshot.runtime.home);
+  const proposed = (name) => (userHome() ? `${userHome()}/Downloads/${name}` : "");
+  const spell = (problems, labels) => problems.map((item) => t(`path.problem.${item.code}`, { field: labels[item.field] || item.field }));
+
+  // A sheet that asks for paths. `draft` turns what was typed into the
+  // arguments, `start` is what it holds the first time it is opened.
+  function askPaths({ key, act, names, start, fields, draft, effects, undo, run }) {
+    const form = { ...start, ...ui.forms.get(key) };
+    const labels = Object.fromEntries(fields.map((field) => [field.key, field.label]));
+    sheet({
+      title: t(`ask.${act}.title`, names),
+      wide: true,
+      body: formFields(form, fields),
+      effects: effects.map((code) => t(`effect.${code}`, names)),
+      undo: undo ? t(`undo.${undo}`, names) : null,
+      label: t(`ask.${act}.go`, names),
+      check: () => spell(draft(form).problems, labels),
+      // Kept until it went through: a refusal is put right, not typed anew.
+      run: () => {
+        ui.forms.set(key, form);
+        run(draft(form).args);
+      },
+    });
+  }
+
+  async function send(command, args) {
+    try {
+      return (await invoke(command, args)) || { ok: false, error: null };
+    } catch (error) {
+      return { ok: false, error: { message: String((error && error.message) || error) } };
+    }
+  }
+
+  // Read a job until it has ended, wherever the person goes meanwhile.
+  async function followJob(job) {
+    for (let failed = 0; failed < 5; ) {
+      await readJob(job);
+      const known = ui.jobs.get(job) || {};
+      if (known.status && !logic.jobReport(known.status).active && known.status.state !== "awaiting_approval") return known.status;
+      failed = known.error ? failed + 1 : 0;
+      await pause(1000);
+    }
+    return null;
+  }
+
+  // Something that a job does: carrying a file, or a replay. The line under
+  // its button (`carriedLine`) says how it goes and what came of it.
+  async function carry(key, command, args, act, form) {
+    ui.carried.set(key, { starting: true });
+    render(true);
+    const answer = await send(command, args);
+    const job = answer.ok && answer.data && answer.data.job;
+    if (!job) {
+      ui.carried.delete(key);
+      showRefusal(t(`carry.failed.${act}`), answer.error);
+      render(true);
+      return;
+    }
+    ui.forms.delete(form);
+    ui.carried.set(key, { job });
+    render(true);
+    const status = await followJob(job);
+    if (!status) return;
+    const words = t("job.line", { kind: jobName(status.kind), state: t(`job.${status.state}`) });
+    const outcome = logic.jobOutcome(status);
+    if (status.state === "succeeded" && outcome && outcome.is === "replay") showToast(outcome.outcome === "reproduced" ? "ok" : "warn", words, t(`replay.${outcome.outcome}`));
+    else if (status.state === "succeeded") showToast("ok", words);
+    else if (status.state !== "cancelled") showRefusal(words, status.error);
+    if (act === "state" || act === "replay") await loadStates(true);
+    render(true);
+  }
+
+  function carrying(key) {
+    const one = ui.carried.get(key);
+    if (!one) return false;
+    const known = one.job && ui.jobs.get(one.job);
+    return Boolean(one.starting || !known || !known.status || logic.jobReport(known.status).active);
+  }
+
+  function carriedLine(key) {
+    const one = ui.carried.get(key);
+    if (!one) return null;
+    const known = one.job && ui.jobs.get(one.job);
+    if (!known || !known.status) return h("p", { class: "sub", role: "status", text: t("carry.starting") });
+    const report = logic.jobReport(known.status);
+    const outcome = logic.jobOutcome(known.status);
+    return h(
+      "div",
+      { class: "block", role: "status" },
+      h(
+        "div",
+        { class: "now-line" },
+        jobIcon(known.status.state),
+        h("span", { class: "text", text: t("job.line", { kind: jobName(known.status.kind), state: t(`job.${known.status.state}`) }) }),
+        button(t("job.open"), () => openJob(one.job, known.status.env), { small: true }),
+        report.active ? button(t("action.cancel"), () => cancelJob(one.job), { small: true }) : null,
+      ),
+      report.message ? h("p", { class: "problem", text: report.message }) : null,
+      outcome ? outcomeView(outcome, new Date()) : null,
+    );
+  }
+
+  const sizeWords = (bytes) => (bytes >= 1024 ** 3 ? t("unit.gib", { n: (bytes / 1024 ** 3).toFixed(1) }) : t("unit.mib", { n: Math.max(1, Math.round((bytes || 0) / 1024 ** 2)) }));
+
+  // Inputs of verdicts that an archive does not hold, and why.
+  function withheldBlock(items) {
+    if (list(items).length === 0) return null;
+    return h("div", null, h("p", { class: "sub", text: t("carry.withheld", { n: items.length }) }), ...items.map((item) => h("p", { class: "sub small" }, h("code", { text: item.path }), ` · ${t(`carry.withheld.${item.reason === "secret" ? "secret" : "missing"}`)}`)));
+  }
+
+  // What came of a job, in the words of `logic.jobOutcome`.
+  function outcomeView(outcome, now) {
+    if (outcome.is === "pair") return h("div", { class: "block" }, ...pairBlock(outcome));
+    if (outcome.is === "replay") return replayBlock(outcome, now);
+    if (outcome.is === "signed") return signedFacts(outcome);
+    if (outcome.is === "file") {
+      return h(
+        "div",
+        { class: "block" },
+        copyable(outcome.file, t("carry.file")),
+        facts([[t("carry.size"), sizeWords(outcome.bytes)]]),
+        h("div", null, h("span", { class: "sub", text: t("carry.manifest") }), copyable(outcome.manifest, t("carry.manifest"))),
+        outcome.state ? h("div", null, h("span", { class: "sub", text: t("carry.state.sha") }), copyable(outcome.state, t("carry.state.sha"))) : null,
+        withheldBlock(outcome.withheld),
+      );
+    }
+    if (outcome.is === "image") {
+      return h("div", { class: "block" }, h("p", { text: t(outcome.again ? "carry.image.again" : "carry.image.in", { image: outcome.image }) }), outcome.disk ? h("p", { class: "sub", text: t("carry.image.disk") }) : null, outcome.disk ? copyable(outcome.dir, t("carry.file")) : null);
+    }
+    return h("p", { text: t(outcome.again ? "carry.state.again" : "carry.state.in", { id: outcome.state.id, from: `${outcome.state.workspace}:${outcome.state.checkpoint}` }) });
+  }
+
+  const signedFacts = (signed) =>
+    facts([
+      [t("sign.identity"), signed.identity],
+      [t("sign.key"), signed.key ? h("code", { text: signed.key }) : null],
+      [t("sign.file"), signed.signature ? h("code", { text: signed.signature }) : null],
+      [t("sign.signers"), signed.signers ? h("code", { text: signed.signers }) : null],
+    ]);
+
+  // What a replay came to: the same or not, where it first parts from the
+  // original, how sure it is that it ran on the same state, who signed the
+  // bundle and by whose list, and in what the two Macs differ.
+  function replayBlock(view, now) {
+    const first = view.first;
+    const look = { reproduced: ["ok", "ok"], differs: ["warn", "warn"], incomplete: ["stop", "muted"] }[view.outcome];
+    return h(
+      "div",
+      { class: "block" },
+      h("div", { class: "tick" }, icon(look[0], look[1]), h("strong", { text: t(`replay.${view.outcome}`) }), view.at ? h("span", { class: "sub", text: I.relative(view.at, now) }) : null),
+      h("p", { class: "sub", text: t(`replay.${view.outcome}.about`) }),
+      first
+        ? section(
+            t("replay.first"),
+            h("p", { text: [first.run ? t("evidence.run", { n: first.run }) : null, first.step ? t("replay.step", { n: first.step, kind: first.kind || "" }) : t("replay.whole"), t(I.has(`replay.field.${first.field}`) ? `replay.field.${first.field}` : "replay.field.other", { field: first.field })].filter(Boolean).join(" · ") }),
+            h("div", { class: "sides" }, h("div", { class: "side-box" }, h("div", { class: "sub", text: t("replay.original") }), h("code", { text: first.original })), h("div", { class: "side-box" }, h("div", { class: "sub", text: t("replay.now") }), h("code", { text: first.replayed }))),
+            first.why ? h("p", { class: "sub", text: t(`replay.vary.${first.why}`) }) : null,
+          )
+        : null,
+      facts([
+        [t("replay.verdicts"), h("div", { class: "marks" }, view.originalVerdict ? mark(view.originalVerdict, { plain: true }) : null, "→", view.verdict ? mark(view.verdict, { plain: true }) : null)],
+        [t("replay.evidence"), view.evidence ? evidenceLink(view.evidence) : null],
+        [t("replay.of"), view.original],
+        [t("replay.state"), view.state ? h("code", { text: view.state }) : null],
+        [t("replay.tied"), t(`replay.tied.${view.tied}`)],
+        [t("replay.signature"), t(`replay.list.${view.list}`, { signer: view.signer || "—" })],
+      ]),
+      section(t("replay.environment"), view.environment.length === 0 ? h("p", { class: "sub", text: t("replay.environment.same") }) : h("ul", { class: "reach" }, ...view.environment.map((text) => h("li", { text })))),
+    );
+  }
+
+  // The states other Macs' checkpoints were imported as, and the replays.
+  async function loadStates(force) {
+    if (!invoke || (ui.states && !force)) return;
+    if (!ui.states) ui.states = { state: "loading", states: [], replays: [] };
+    const answer = await send("state_list", {});
+    ui.states = answer.ok ? { state: "ready", states: list(answer.data.states), replays: list(answer.data.replays) } : { ...ui.states, state: "error", error: answer.error };
+    render(true);
+  }
+
+  function askExport(manifest) {
+    const id = manifest.id;
+    const last = ui.exports.get(id);
+    const first = proposed(`sysemble-${id}`);
+    askPaths({
+      key: `export:${id}`,
+      act: "export",
+      names: { id },
+      start: { out: last && last.dir === first ? `${first}-2` : first, format: "bundle", lang: I.lang() },
+      fields: [
+        { key: "out", label: t("out.folder"), hint: t("out.folder.hint"), placeholder: `/Users/…/sysemble-${id}` },
+        { key: "format", label: t("out.format"), hint: t("out.format.hint"), options: logic.EXPORT_FORMATS.map((value) => [value, t(`out.format.${value}`)]) },
+        { key: "lang", label: t("out.lang"), options: logic.REPORT_LANGS.map((value) => [value, { zh: "中文", en: "English", es: "Español" }[value]]), shown: (form) => form.format === "bundle" },
+      ],
+      draft: (form) => logic.exportDraft(id, form, userHome()),
+      effects: ["export_copies", "export_masked"],
+      undo: "export",
+      run: async (args) => {
+        ui.pending = { env: null, action: "export" };
+        render(true);
+        const answer = await send("evidence_export", args);
+        ui.pending = null;
+        if (answer.ok) {
+          ui.forms.delete(`export:${id}`);
+          keepExport(id, { dir: answer.data.dir, format: answer.data.format, manifest: answer.data.manifest_sha256 || null, signed: null });
+          showToast("ok", t("out.done", { id }), answer.data.dir);
+        } else showRefusal(t("out.failed", { id }), answer.error);
+        render(true);
+      },
+    });
+  }
+
+  function askSign(id, entry) {
+    askPaths({
+      key: "sign",
+      act: "sign",
+      names: { id, dir: entry.dir },
+      start: { key: userHome() ? `${userHome()}/.ssh/id_ed25519.pub` : "", identity: "" },
+      fields: [
+        { key: "key", label: t("sign.pub"), hint: t("sign.pub.hint"), placeholder: "/Users/…/.ssh/id_ed25519.pub" },
+        { key: "identity", label: t("sign.identity"), hint: t("sign.identity.hint") },
+      ],
+      draft: (form) => logic.signDraft(entry.dir, form, userHome()),
+      effects: ["sign_manifest", "sign_key", "sign_owner"],
+      undo: "sign",
+      run: (args) => runSign(id, entry, args),
+    });
+  }
+
+  // The device owner is asked by the host; then a job signs, and what it
+  // left is the signature.
+  async function runSign(id, entry, args) {
+    ui.signing = { id };
+    render(true);
+    let answer;
+    try {
+      answer = await invoke("evidence_sign", args);
+    } catch (error) {
+      answer = { outcome: "refused", error: { message: String((error && error.message) || error) } };
+    }
+    if (answer.outcome === "not_sent") showToast("warn", t(`decide.owner.${answer.owner}`));
+    else if (answer.outcome !== "done" || !answer.answer || !answer.answer.job) showRefusal(t("sign.failed", { id }), answer.error);
+    else {
+      const status = await followJob(answer.answer.job);
+      const outcome = logic.jobOutcome(status);
+      if (outcome && outcome.is === "signed" && status.state === "succeeded") {
+        // Another export of the same evidence may have been made meanwhile.
+        const now = ui.exports.get(id);
+        if (now && now.dir === entry.dir) keepExport(id, { ...now, signed: outcome });
+        showToast("ok", t("sign.done", { id }), outcome.identity);
+      } else showRefusal(t("sign.failed", { id }), status && status.error);
+    }
+    ui.signing = null;
+    render(true);
+  }
+
+  function replayFields(states) {
+    return [
+      { key: "bundle", label: t("replay.bundle"), hint: t("replay.bundle.hint"), placeholder: "/Users/…/sysemble-e7" },
+      { key: "stateId", label: t("replay.state"), hint: t("replay.state.hint"), options: states.map((one) => [one.id, `${one.workspace}:${one.checkpoint} (${one.id})`]) },
+      { key: "signers", label: t("replay.signers"), hint: t("replay.signers.hint") },
+      { key: "withheld", label: t("replay.withheld"), hint: t("replay.withheld.hint") },
+    ];
+  }
+
+  function askReplay(key, start) {
+    const states = list(ui.states && ui.states.states);
+    // What was typed before may name a state that was removed since.
+    const typed = ui.forms.get(`replay:${key}`);
+    if (typed && !states.some((one) => one.id === typed.stateId)) delete typed.stateId;
+    askPaths({
+      key: `replay:${key}`,
+      act: "replay",
+      names: {},
+      start: { bundle: "", signers: "", withheld: "", stateId: states.length > 0 ? states[0].id : "", ...start },
+      fields: replayFields(states),
+      draft: (form) => logic.replayDraft(form, userHome()),
+      effects: ["replay_machine", "replay_compares"],
+      undo: "replay",
+      run: (args) => carry(key, "verify_replay", args, "replay", `replay:${key}`),
+    });
+  }
+
+  function askCheckpointExport(node) {
+    const key = `checkpoint:${node.id}`;
+    const names = { name: node.workspace, id: node.checkpoint };
+    askPaths({
+      key,
+      act: "checkpoint_export",
+      names,
+      start: { out: proposed(`${node.workspace}-${node.checkpoint}.tar`) },
+      fields: [{ key: "out", label: t("carry.out"), hint: t("carry.out.hint"), placeholder: `/Users/…/${node.workspace}-${node.checkpoint}.tar` }],
+      draft: (form) => {
+        const { values, problems } = logic.pathDraft(form, { out: {} }, userHome());
+        return { problems, args: { env: node.workspace, checkpoint: node.checkpoint, out: values.out } };
+      },
+      effects: ["checkpoint_disk", "checkpoint_withheld"],
+      undo: "export",
+      run: (args) => carry(key, "checkpoint_export", args, "checkpoint", key),
+    });
+  }
+
+  function askImageExport(image) {
+    askPaths({
+      key: `image:${image || ""}`,
+      act: "image_export",
+      names: {},
+      start: { image: image || "", name: "", out: image ? proposed(`${image.replace(":", "-")}.tar`) : "" },
+      fields: [
+        { key: "image", label: t("carry.image"), hint: t("carry.image.hint"), placeholder: "sysemble-vm:0.5.0" },
+        { key: "name", label: t("carry.image.name"), hint: t("carry.image.name.hint"), placeholder: "debian:12.5.0", shown: (form) => /[/~]/.test(form.image) },
+        { key: "out", label: t("carry.out"), hint: t("carry.out.hint"), placeholder: "/Users/…/image.tar" },
+      ],
+      draft: (form) => logic.imageDraft(form, userHome()),
+      effects: ["image_copy"],
+      undo: null,
+      run: (args) => carry("image", "image_export", args, "image", `image:${image || ""}`),
+    });
+  }
+
+  // `what`: "image" or "state".
+  function askImport(what) {
+    askPaths({
+      key: `import:${what}`,
+      act: `import_${what}`,
+      names: {},
+      start: { file: "" },
+      fields: [{ key: "file", label: t("carry.file"), hint: t(`carry.file.hint.${what}`), placeholder: "/Users/…/file.tar" }],
+      draft: (form) => {
+        const { values, problems } = logic.pathDraft(form, { file: {} }, userHome());
+        return { problems, args: { file: values.file } };
+      },
+      effects: [`import_${what}`],
+      undo: null,
+      run: (args) => carry(what, what === "image" ? "image_import" : "replay_state_import", args, what, `import:${what}`),
+    });
+  }
+
+  // The way out for one piece of evidence: a bundle for somebody else, the
+  // person's signature on it, and the same verdict run again.
+  function outPart(state) {
     const manifest = state.got.manifest;
-    const origin = manifest.origin && manifest.origin.checkpoint ? `${manifest.origin.workspace}:${manifest.origin.checkpoint}` : manifest.workspace;
-    const head = viewHead(
-      `${manifest.id} · ${t(`verdict.${manifest.verdict}`)}`,
-      t("evidence.line", { node: origin, when: I.relative(manifest.created_at, now) }),
+    const id = manifest.id;
+    const done = ui.exports.get(id);
+    const signing = ui.signing && ui.signing.id === id;
+    const states = list(ui.states && ui.states.states);
+    const origin = manifest.origin || {};
+    const own = states.find((one) => one.workspace === origin.workspace && one.checkpoint === origin.checkpoint);
+    const key = `replay:${id}`;
+    return section(
+      t("out.title"),
+      h("p", { class: "sub", text: t("out.about") }),
+      h(
+        "div",
+        { class: "actions" },
+        button(t(ui.pending && ui.pending.action === "export" ? "action.working" : "out.export"), () => askExport(manifest), { disabled: Boolean(ui.pending || signing) }),
+        done && done.manifest && !done.signed ? button(t(signing ? "action.working" : "out.sign"), () => askSign(id, done), { symbol: "lock", disabled: Boolean(ui.signing) }) : null,
+        states.length > 0 ? button(t("out.replay"), () => askReplay(key, { bundle: done && done.manifest ? done.dir : "", stateId: (own || states[0]).id }), { disabled: carrying(key) }) : null,
+      ),
+      done ? copyable(done.dir, t("out.folder")) : null,
+      done ? facts([[t("out.format"), t(`out.format.${done.format}`)], [t("out.manifest"), done.manifest ? h("code", { text: done.manifest }) : null]]) : null,
+      signing ? h("p", { class: "sub", role: "status", text: t("sign.waiting") }) : null,
+      done && done.signed ? h("div", { class: "block" }, h("div", { class: "tick" }, icon("ok", "ok"), h("strong", { text: t("sign.signed") })), signedFacts(done.signed)) : null,
+      ui.states && ui.states.state === "ready" && states.length === 0 ? h("p", { class: "sub small", text: t("out.replay.none") }) : null,
+      carriedLine(key),
     );
+  }
+
+  // Evidence that a replay made says what the replay came to: from its job,
+  // or, when that is gone, from the record of the replays.
+  function replayPart(state, now) {
+    const manifest = state.got.manifest;
+    if (!String(manifest.workspace).startsWith("replay:")) return null;
+    const outcome = state.job && state.job.status ? logic.jobOutcome(state.job.status) : null;
+    const kept = list(ui.states && ui.states.replays).find((one) => one.evidence === manifest.id);
+    const view = outcome && outcome.is === "replay" ? outcome : kept ? logic.replayView(kept) : null;
+    return view ? section(t("replay.title"), replayBlock(view, now)) : null;
+  }
+
+  function evidenceDetail(id, now) {
+    const state = ui.evidence.get(id);
+    if (!state || (!state.got && !state.error)) return [detailTop(id, t("evidence.loading"))];
+    if (!state.got) return [detailTop(id), problem(state.error)];
+    const manifest = state.got.manifest;
+    const origin = manifest.origin && manifest.origin.checkpoint ? `${manifest.origin.workspace}:${manifest.origin.checkpoint}` : null;
     const file = manifest.inputs && manifest.inputs.check_file;
-    const label = manifest.baseline
+    const part = manifest.baseline
       ? t("evidence.baseline", { name: manifest.baseline.name, check: manifest.baseline.check })
       : manifest.matrix
         ? t("evidence.matrix", { cell: manifest.matrix.cell, cells: manifest.matrix.cells })
         : manifest.bisect
           ? t("evidence.bisect", { commit: String(manifest.bisect.commit).slice(0, 12) })
           : null;
-    const steps = h("div", { class: "card item stack" }, h("div", { class: "title", text: t("evidence.steps") }));
-    for (const run of list(manifest.runs)) {
-      if (list(manifest.runs).length > 1) steps.append(h("div", { class: "section-label", text: t("evidence.run", { n: run.run }) }));
-      for (const step of list(run.steps)) {
-        steps.append(
-          h(
-            "div",
-            { class: "line-row" },
-            h("span", { class: `verdict ${step.verdict}`, text: t(`verdict.${step.verdict}`) }),
-            h("span", { class: "text", text: `${step.index}. ${step.kind}${step.reason ? ` · ${step.reason}` : ""}${step.detail ? ` · ${step.detail}` : ""}` }),
-          ),
-        );
-      }
-    }
-    // The window cannot open a picture in a new one, so it is enlarged in
-    // place: a modal dialog that Esc, the button or a click outside closes.
-    const frame = state.frame
-      ? h(
-          "button",
-          { class: "frame-button", type: "button", title: t("evidence.frame.open"), onclick: () => zoomFrame(state.frame.data) },
-          h("img", { class: "evidence-frame", src: state.frame.data, alt: t("evidence.frame") }),
-        )
-      : null;
-    const serial = state.serial
-      ? details(
-          `evidence-serial:${manifest.id}`,
-          h("summary", { text: t(state.serial.truncated ? "evidence.serial.tail" : "evidence.serial") }),
-          h("pre", { class: "live-output", text: state.serial.data }),
-        )
-      : null;
+    const runs = list(manifest.runs);
+    const steps = section(
+      t("evidence.steps"),
+      ...runs.flatMap((run) => [
+        runs.length > 1 ? h("p", { class: "sub", text: t("evidence.run", { n: run.run }) }) : null,
+        h(
+          "ul",
+          { class: "steps-list" },
+          ...list(run.steps).map(stepItem),
+        ),
+      ]),
+    );
     const verify = state.verify;
-    const verifyRow = h(
-      "div",
-      { class: "row" },
-      h("button", { class: "button", type: "button", disabled: verify && verify.state === "checking", text: t("evidence.verify"), onclick: () => verifyEvidence(manifest.id) }),
-      verify && verify.state !== "checking"
-        ? h("span", { class: verify.state === "ok" ? "ok" : "problem", text: t(`evidence.verify.${verify.state}`) })
-        : null,
-    );
-    const inputs = details(
-      `evidence-inputs:${manifest.id}`,
-      h("summary", { text: t("evidence.inputs") }),
-      facts(list(manifest.inputs && manifest.inputs.files).map((input) => [input.path, `${input.role} · ${String(input.sha256).slice(0, 12)}…`])),
-    );
     const narrowing = logic.evidenceNarrowing(manifest);
-    const same = h(
-      "div",
-      { class: "chips" },
-      ...NARROWING.filter((key) => narrowing[key]).map((key) =>
-        h("button", { class: "chip-button", type: "button", text: t(`evidence.same.${key}`), onclick: () => narrowEvidence(key, narrowing[key]) }),
-      ),
-    );
+    const originNode = origin ? findNode(origin) : null;
+    const judged = logic.judgedState(manifest);
     return [
-      back,
-      head,
-      file ? h("p", { class: "muted" }, h("span", { text: t("evidence.check") }), h("code", { class: "quoted", title: t("quoted.check_file"), text: file })) : null,
-      label ? h("p", { class: "muted", text: label }) : null,
+      detailTop(file || t("evidence.unnamed", { id: manifest.id }), [manifest.id, manifest.workspace, I.relative(manifest.created_at, now)].filter(Boolean).join(" · "), mark(manifest.verdict)),
+      part || manifest.reason ? h("p", { class: "sub", text: [part, manifest.reason ? t(`reason.${manifest.reason}`, { reason: manifest.reason }) : null].filter(Boolean).join(" · ") }) : null,
+      pairRole(state.got) ? h("p", { class: "sub", text: t(`pair.role.${state.got.pair.role}.about`) }) : null,
+      judged ? section(t("evidence.judged"), judged.checkpoint ? h("p", { text: t("evidence.judged.at", { id: judged.checkpoint }) }) : null, h("div", null, h("span", { class: "sub", text: t("evidence.judged.sha") }), shortened(judged.sha256, judged.short, t("evidence.judged.sha")))) : null,
+      replayPart(state, now),
       steps,
-      frame,
-      serial,
-      jobCard(manifest),
-      baselineCard(manifest, now),
-      verifyRow,
-      inputs,
-      same,
+      section(
+        t("evidence.checksum"),
+        copyable(state.got.digest, t("evidence.checksum")),
+        h(
+          "div",
+          { class: "marks", role: "status" },
+          button(t("evidence.verify"), () => verifyEvidence(manifest.id), { small: true, disabled: Boolean(verify && verify.state === "checking") }),
+          verify && verify.state !== "checking" ? h("span", { class: verify.state === "ok" ? "" : "problem", text: t(`evidence.verify.${verify.state}`) }) : h("span", { class: "sub", text: t("evidence.verify.hint") }),
+        ),
+      ),
+      // The window cannot open a picture in a new one, so it is enlarged in
+      // place: a modal dialog that Esc, the button or a click outside closes.
+      state.frame
+        ? section(
+            t("evidence.frame"),
+            h("button", { class: "frame-button", type: "button", title: t("evidence.frame.open"), "aria-label": t("evidence.frame.open"), onclick: () => zoomFrame(state.frame.data) }, h("img", { class: "evidence-frame", src: state.frame.data, alt: t("evidence.frame") })),
+          )
+        : null,
+      pairPart(state),
+      softwarePart(state),
+      checkPart(manifest.workspace, file, manifest.inputs && manifest.inputs.check_sha256),
+      jobTables(manifest, state.job),
+      baselineTables(manifest, state.baseline, now),
+      state.serial ? details(`evidence-serial:${id}`, t(state.serial.truncated ? "evidence.serial.tail" : "evidence.serial"), h("pre", { class: "output", tabindex: "0", text: state.serial.data })) : null,
+      details(
+        `evidence-inputs:${id}`,
+        t("evidence.inputs"),
+        ...list(manifest.inputs && manifest.inputs.files).map((input) => section(`${input.path} · ${input.role}`, copyable(input.sha256, input.path))),
+        manifest.inputs && manifest.inputs.check_sha256 ? section(t("evidence.input.check"), copyable(manifest.inputs.check_sha256, t("evidence.input.check"))) : null,
+      ),
+      list(state.got.files).length > 0
+        ? details(`evidence-files:${id}`, t("evidence.files"), ...list(state.got.files).map((item) => section(item.path, copyable(item.sha256, item.path))))
+        : null,
+      outPart(state),
+      section(
+        t("evidence.more"),
+        h(
+          "div",
+          { class: "actions" },
+          origin && originNode && ui.view === "stations" ? button(t("evidence.origin", { id: origin }), () => showDetail({ kind: "node", id: origin }), { small: true }) : null,
+          machineLink(manifest.workspace),
+          ...NARROWING.filter((key) => narrowing[key]).map((key) => button(t(`evidence.same.${key}`), () => openRecords({ kind: "verdict", [key]: narrowing[key] }), { small: true })),
+        ),
+      ),
     ];
   }
 
-  function renderEvidence(now) {
-    const root = $("view-evidence");
-    if (!ui.evidence) {
-      ui.evidence = { filter: { ...EVIDENCE_FILTER }, list: null, open: null, stamp: 0, error: null };
-      readEvidenceList();
+  /* ---------------------------------------------------------------- Records */
+
+  function recordsState(filter) {
+    return { filter: logic.recordFilter(logic.RECORD_FILTER, filter || {}), evidence: [], history: [], reach: { evidence: null, history: [] }, read: false, loading: false, error: null, open: null, trail: [], seq: -1 };
+  }
+
+  // Read one page of each source: the newest, or what lies before what was
+  // read. A page read again because something new was recorded is put
+  // together with the older ones, unless there would be a hole in between.
+  async function readRecords(how) {
+    const state = ui.records;
+    if (!invoke || !state || state.loading) return;
+    state.loading = true;
+    state.seq = lastSeq();
+    if (how === "older") render(true);
+    const asked = logic.recordQueries(state.filter, how === "older" ? state.reach : null);
+    const [evidence, ...history] = await Promise.all([
+      asked.evidence ? read("evidence.list", asked.evidence) : null,
+      ...asked.history.map((query) => read("history.query", query.params)),
+    ]);
+    if (ui.records !== state) return;
+    state.loading = false;
+    state.read = true;
+    state.error = [evidence, ...history].filter((answer) => answer && !answer.ok).map((answer) => answer.error)[0] || null;
+    if (how === "first") Object.assign(state, { evidence: [], history: [], reach: { evidence: null, history: [] } });
+    // Put one page to what is there. `again`: when the newest page does not
+    // reach back to what was read before, that is dropped, not left with a
+    // hole; otherwise the reach stays that of the oldest page.
+    const put = (before, got, field, key, more) => {
+      const reach = logic.pageReach(got, field, more);
+      const hole = how === "again" && reach !== null && !before.some((row) => String(row[field]) >= reach);
+      return { rows: hole ? got : logic.mergeRows(before, got, key), reach: how === "again" && !hole ? undefined : reach };
+    };
+    if (evidence && evidence.ok) {
+      const got = list(evidence.data.evidence);
+      const made = put(state.evidence, got, "created_at", "id", got.length >= asked.evidence.limit);
+      state.evidence = made.rows;
+      if (made.reach !== undefined) state.reach.evidence = made.reach;
     }
-    if (ui.evidence.open) {
-      root.replaceChildren(...evidenceDetail(now).filter(Boolean));
+    history.forEach((answer, index) => {
+      if (!answer.ok) return;
+      const made = put(state.history, list(answer.data.records), "ts", "seq", Boolean(answer.data.truncated));
+      state.history = made.rows;
+      if (made.reach !== undefined) state.reach.history[asked.history[index].slot] = made.reach;
+    });
+    render(true);
+  }
+
+  function changeRecords(change) {
+    const state = ui.records;
+    const text = Object.keys(change).length === 1 && "text" in change;
+    state.filter = logic.recordFilter(state.filter, change);
+    if (text) {
+      // What is loaded is searched as one types; nothing new is asked for.
+      render(true);
       return;
     }
-    const filter = ui.evidence.filter;
-    const chip = (key, value, label) =>
-      h("button", {
-        class: "chip-button",
-        type: "button",
-        "aria-pressed": filter[key] === value ? "true" : "false",
-        text: label,
-        onclick: () => {
-          ui.evidence.filter = { ...filter, [key]: value };
-          readEvidenceList();
-        },
-      });
-    const workspaces = ["all", ...new Set(list(snapshot && snapshot.stations).map((view) => view.list.name))];
-    const narrowed = NARROWING.filter((key) => filter[key]);
-    const children = [
-      viewHead(t("evidence.title"), t("evidence.sub")),
-      h("div", { class: "chips", role: "group", "aria-label": t("evidence.filter.verdict") }, ...VERDICTS.map((value) => chip("verdict", value, value === "all" ? t("log.all") : t(`verdict.${value}`)))),
-      h("div", { class: "chips", role: "group", "aria-label": t("evidence.filter.workspace") }, ...workspaces.map((value) => chip("workspace", value, value === "all" ? t("log.all") : value))),
-      h("div", { class: "chips", role: "group", "aria-label": t("evidence.filter.since") }, ...SINCE_CHOICES.map((value) => chip("since", value, t(`evidence.since.${value}`)))),
-      narrowed.length > 0
-        ? h(
-            "div",
-            { class: "chips" },
-            ...narrowed.map((key) =>
-              h("button", {
-                class: "chip-button",
-                type: "button",
-                "aria-pressed": "true",
-                title: t("evidence.narrow.clear"),
-                text: `${t(`evidence.narrow.${key}`, { value: key === "job" ? filter[key] : `${filter[key].slice(0, 12)}…` })} ×`,
-                onclick: () => {
-                  ui.evidence.filter = { ...filter, [key]: null };
-                  readEvidenceList();
-                },
-              }),
-            ),
-          )
-        : null,
-    ];
-    if (ui.evidence.error) children.push(h("p", { class: "problem", text: ui.evidence.error.message || "" }));
-    const rows = ui.evidence.list;
-    if (rows === null) children.push(h("p", { class: "muted", text: t("evidence.loading") }));
-    else if (rows.length === 0) children.push(h("div", { class: "card empty-state" }, h("div", { class: "sub", text: t("evidence.none") })));
-    else {
-      children.push(
-        h(
-          "div",
-          { class: "card list" },
-          ...rows.map((row) =>
-            h(
-              "button",
-              { class: "line-row evidence-row", type: "button", onclick: () => openEvidence(row.id) },
-              h("span", { class: `verdict ${row.verdict}`, text: t(`verdict.${row.verdict}`) }),
-              h(
-                "span",
-                { class: "text" },
-                h("span", { text: t("evidence.row", { id: row.id, env: row.workspace }) + (row.reason ? ` · ${row.reason}` : "") }),
-                row.check_file ? h("code", { class: "evidence-file", title: t("quoted.check_file"), text: row.check_file }) : null,
-              ),
-              row.problem ? h("span", { class: "problem", text: row.problem }) : null,
-              h("span", { class: "when", text: I.relative(row.created_at, now) }),
-            ),
-          ),
-        ),
-      );
-    }
-    root.replaceChildren(...children.filter(Boolean));
+    ui.records = { ...recordsState(state.filter), evidence: state.evidence, history: state.history, open: null };
+    render(true);
+    readRecords("first");
+  }
+
+  // Records, narrowed: to one machine, or to the evidence of one check.
+  function openRecords(filter, open) {
+    ui.records = recordsState(filter || {});
+    if (open) ui.records.open = open;
+    ui.view = "records";
+    ui.chain = null;
+    render(true);
+    readRecords("first");
+    if (open) loadDetail(open);
   }
 
   // The record chain's check (design 0020 §7), read once per visit.
   async function readChain() {
     if (!invoke || ui.chain) return;
     ui.chain = { state: "loading" };
-    try {
-      const answer = await invoke("read_method", { method: "history.verify", params: {} });
-      ui.chain = answer.ok ? { state: "ready", result: answer.data } : { state: "error", error: answer.error };
-    } catch (error) {
-      ui.chain = { state: "error", error: { message: String(error) } };
-    }
+    const answer = await read("history.verify", {});
+    ui.chain = answer.ok ? { state: "ready", result: answer.data } : { state: "error", error: answer.error };
     render(true);
   }
 
-  function chainLine() {
+  function chainWords() {
     readChain();
     const chain = ui.chain;
-    if (!chain || chain.state === "loading") return h("p", { class: "muted", text: t("chain.loading") });
-    if (chain.state === "error") return h("p", { class: "problem", text: t("chain.unreadable") });
+    if (!chain || chain.state === "loading") return { text: t("chain.loading") };
+    if (chain.state === "error") return { text: t("chain.unreadable"), bad: true };
     const result = chain.result;
-    if (result.ok) return h("p", { class: "muted", text: t("chain.ok", { n: result.lines }) });
+    if (result.ok) return { text: t("chain.ok", { n: result.lines }) };
     const broken = result.first_break || {};
+    return { text: `${t("chain.broken.title", { line: broken.line || "?" })} ${t("chain.broken.sub")}`, bad: true };
+  }
+
+  // The words of a row, which are also what the search looks through.
+  function recordWords(row, endings) {
+    if (row.type === "evidence") {
+      const item = row.evidence;
+      return [t(`mark.${item.verdict}`), item.check_file, item.id, item.workspace, item.job, item.reason, item.problem, pairRole(item)].filter(Boolean).join(" ");
+    }
+    return [logSentence(row.record, endings), outcomeLabel(row.record), row.record.summary, row.record.method, row.machine].filter(Boolean).join(" ");
+  }
+
+  function recordRow(row, endings, now) {
+    const open = ui.records.open;
+    const detail = row.type === "evidence" ? { kind: "evidence", id: row.evidence.id } : { kind: "event", id: row.record.seq };
+    const here = open && open.kind === detail.kind && open.id === detail.id;
+    let symbol;
+    let text;
+    let state = null;
+    if (row.type === "evidence") {
+      const item = row.evidence;
+      symbol = icon("records", "muted");
+      const more = [pairRole(item), item.check_file ? item.id : null, item.reason ? t(`reason.${item.reason}`) : null].filter(Boolean);
+      text = [mark(item.verdict), checkName(item), more.length > 0 ? h("span", { class: "sub", text: more.join(" · ") }) : null];
+      if (item.problem) state = h("span", { class: "problem small", text: item.problem });
+    } else {
+      const record = row.record;
+      symbol = icon({ control: "window", decision: "gate", command: "terminal", machine: "machine" }[row.kind], "muted");
+      if (record.method === "env.takeover") symbol = markIcon("user");
+      if (record.method === "env.handback") symbol = markIcon("agent");
+      const what = record.method === "env.exec" || record.method === "env.run" ? String(record.summary || "").replace(/^[a-z]+: /, "") : "";
+      text = [h("span", { text: logSentence(record, endings) }), what && what !== String(record.summary || "") ? h("code", { class: "sub", text: what }) : null];
+      if (record.result !== "ok") state = h("span", { class: `small ${outcomeClass(record, "problem") === "refused" ? "muted" : "problem"}`, text: outcomeLabel(record) });
+    }
     return h(
-      "div",
-      { class: "card item" },
-      h("div", { class: "title problem", text: t("chain.broken.title", { line: broken.line || "?" }) }),
-      h("div", { class: "sub", text: t("chain.broken.sub") }),
+      "button",
+      { class: "row record", type: "button", "data-key": row.key, "aria-current": here ? "true" : null, onclick: () => pickRecord(detail) },
+      symbol,
+      h("span", { class: "where", text: String(row.machine || "—").startsWith("replay:") ? t("replay.place") : row.machine || "—", title: row.machine }),
+      h("span", { class: "text" }, ...text),
+      state || h("span"),
+      h("span", { class: "when", text: I.relative(row.at, now) }),
     );
   }
 
-  function renderLog(snap, now) {
-    const root = $("view-log");
-    const records = snap ? list(snap.history).slice().reverse() : [];
-    const endings = logic.heldEndings(snap ? snap.decided : []);
-    const place = (record) => logic.recordPlace(record, endings);
-    const targets = [];
-    for (const view of snap ? list(snap.stations) : []) targets.push(view.list.name);
-    for (const record of records) {
-      let where = "";
-      if (String(record.method).startsWith("env.")) where = record.target;
-      else if (record.method === "approval.decide") where = place(record);
-      if (where && !targets.includes(where)) targets.push(where);
-    }
-    // A workspace the History was opened for keeps its chip even when none
-    // of the newest records name it (the list then says so), until another
-    // chip is picked.
-    if (ui.logOpenedFor && !targets.includes(ui.logOpenedFor)) targets.unshift(ui.logOpenedFor);
-    if (ui.logFilter !== "all" && !targets.includes(ui.logFilter)) ui.logFilter = "all";
-    const chip = (id, label) =>
-      h("button", {
-        class: "chip-button",
-        type: "button",
-        text: label,
-        "aria-pressed": String(ui.logFilter === id),
-        onclick: () => {
-          ui.logFilter = id;
-          ui.logShown = LOG_FIRST;
-          if (id !== ui.logOpenedFor) ui.logOpenedFor = null;
-          render(true);
-        },
-      });
-    const filtered = records.filter((record) => ui.logFilter === "all" || place(record) === ui.logFilter);
-    const children = [viewHead(t("log.title")), chainLine()];
-    if (targets.length > 0) {
-      children.push(h("div", { class: "chips" }, chip("all", t("log.all")), ...targets.slice(0, 8).map((name) => chip(name, name))));
-    }
-    if (filtered.length === 0) {
-      children.push(h("div", { class: "card item muted", text: t("log.empty") }));
-    } else {
-      const box = h("div", { class: "card log-list" });
-      for (const record of filtered.slice(0, ui.logShown)) {
-        const failed = record.result !== "ok";
-        box.append(
-          details(
-            `log:${record.seq}`,
-            h(
-              "summary",
-              null,
-              h("span", { class: "when", text: I.relative(record.ts, now) }),
-              h("span", { class: "text", text: logSentence(record, endings) }),
-              failed ? h("span", { class: outcomeClass(record, "failed"), text: outcomeLabel(record) }) : null,
-            ),
-            facts([
-              [t("log.detail.method"), record.method],
-              [t("log.detail.result"), record.result],
-              [t("log.detail.duration"), `${record.duration_ms || 0} ms`],
-              [t("log.detail.seq"), record.seq],
-              ["", record.summary],
-            ]),
-          ),
-        );
-        box.lastChild.className = "log-row";
-      }
-      if (filtered.length > ui.logShown) {
-        box.append(
-          h("button", {
-            class: "show-more",
-            type: "button",
-            text: t("log.more"),
-            onclick: () => {
-              ui.logShown += LOG_PAGE;
-              render(true);
-            },
-          }),
-        );
-      }
-      children.push(box);
-    }
-    root.replaceChildren(...children);
+  function pickRecord(detail) {
+    ui.records.open = null;
+    ui.records.trail = [];
+    showDetail(detail);
   }
+
+  function renderRecords(snap, now) {
+    const root = $("view-records");
+    if (!ui.records) {
+      ui.records = recordsState();
+      readRecords("first");
+    } else if (ui.records.read && ui.records.seq !== lastSeq()) readRecords("again");
+    const state = ui.records;
+    const filter = state.filter;
+    const endings = logic.heldEndings(snap ? snap.decided : []);
+    const rows = logic.recordRows({ evidence: state.evidence, history: state.history, reach: state.reach, filter, endings, words: (row) => recordWords(row, endings) });
+    const chain = chainWords();
+    const older = Boolean(state.reach.evidence || state.reach.history.some(Boolean));
+
+    const machines = [...new Set([...list(snap && snap.stations).map((view) => view.list.name), ...rows.map((row) => row.machine), ...(filter.machine === "all" ? [] : [filter.machine])])].filter(Boolean).sort();
+    const all = [["all", t("filter.all")]];
+    const filters = h(
+      "div",
+      { class: "filters", role: "search" },
+      choice(t("filter.machine"), filter.machine, [...all, ...machines.map((name) => [name, name])], (value) => changeRecords({ machine: value }), "filter-machine"),
+      choice(t("filter.kind"), filter.kind, logic.RECORD_KINDS.map((kind) => [kind, t(`filter.kind.${kind}`)]), (value) => changeRecords({ kind: value }), "filter-kind"),
+      choice(t("filter.result"), filter.result, logic.resultChoices(filter.kind).map((value) => [value, t(value === "all" ? "filter.all" : value === "done" || value === "undone" ? `filter.result.${value}` : `mark.${value}`)]), (value) => changeRecords({ result: value }), "filter-result"),
+      choice(t("filter.since"), filter.since, ["all", "hour", "day", "week"].map((value) => [value, t(`filter.since.${value}`)]), (value) => changeRecords({ since: value }), "filter-since"),
+      h("input", {
+        type: "search",
+        "data-field": "filter-text",
+        value: filter.text,
+        placeholder: t("filter.text"),
+        "aria-label": t("filter.text"),
+        autocomplete: "off",
+        spellcheck: "false",
+        oninput: (event) => changeRecords({ text: event.target.value }),
+      }),
+    );
+    const narrowed = NARROWING.filter((key) => filter[key]);
+    const chips =
+      narrowed.length > 0
+        ? h(
+            "div",
+            { class: "narrowed" },
+            ...narrowed.map((key) =>
+              button(t(`evidence.narrow.${key}`, { value: key === "job" ? filter[key] : `${filter[key].slice(0, 12)}…` }), () => changeRecords({ [key]: null }), { small: true, symbol: "close", title: t("evidence.narrow.clear") }),
+            ),
+          )
+        : null;
+    const foot = h(
+      "div",
+      { class: "records-foot" },
+      older ? button(t(state.loading ? "action.working" : "records.older"), () => readRecords("older"), { disabled: state.loading }) : null,
+      state.read ? h("span", { text: t(older ? "records.partial" : "records.whole", { n: rows.length, when: rows.length > 0 ? exact(rows[rows.length - 1].at) : "—" }) }) : null,
+    );
+    const body = !state.read && rows.length === 0 ? h("p", { class: "records-foot", text: t("evidence.loading") }) : rows.length === 0 ? h("p", { class: "records-foot", text: t(older ? "records.none.loaded" : "records.none") }) : h("div", { class: "list" }, ...rows.map((row) => recordRow(row, endings, now)));
+    root.replaceChildren(
+      ...[
+        h("header", { class: "toolbar" }, h("h1", { text: t("nav.records") }), h("span", { class: `context${chain.bad ? " problem" : ""}`, role: "status", text: chain.text, title: chain.text })),
+        filters,
+        chips,
+        state.error ? h("div", { class: "banner error", role: "status", text: (state.error && state.error.message) || t("read.failed") }) : null,
+        h(
+          "div",
+          { class: `records${state.open ? " open" : ""}` },
+          scroll(`records:${JSON.stringify({ ...filter, text: "" })}`, "records-list", body, foot),
+          state.open ? h("aside", { class: "rail detail-pane", "aria-label": t("rail.detail"), "data-scroll": `records-detail:${state.open.kind}:${state.open.id}` }, ...detailPanel(state.open, now)) : null,
+        ),
+      ].filter(Boolean),
+    );
+  }
+
+  /* ---------------------------------------------------- Settings: health */
 
   function healthChecks(snap) {
     const runtime = snap.runtime || {};
     const setup = snap.setup || {};
     const provision = setup.provision || {};
     const checks = [
-      { name: t("check.runtime"), ok: runtime.ready === true, value: t(runtime.ready ? "check.ok" : "summary.starting") },
+      { kind: "runtime", name: t("check.runtime"), ok: runtime.ready === true, value: t(runtime.ready ? "check.ok" : "summary.starting") },
     ];
     for (const component of list(runtime.components)) {
       checks.push({
+        kind: component.kind,
         name: t(`check.${component.kind}`),
         ok: component.found === true,
         value: t(component.found ? "check.ok" : "check.missing"),
@@ -2805,6 +4018,7 @@
       const image = setup.image;
       const ready = image.status === "ready" || image.status === "installed";
       checks.push({
+        kind: "image",
         name: t("check.image"),
         ok: ready || image.status === "installing",
         value: ready
@@ -2818,6 +4032,7 @@
     if (provision.cli_link) {
       const link = provision.cli_link;
       checks.push({
+        kind: "cli",
         name: t("check.cli"),
         ok: link.status !== "error",
         value: LINK_OK.has(link.status) ? t("check.ok") : link.status === "user_owned" ? t("check.user_owned") : t("check.failed"),
@@ -2827,6 +4042,7 @@
     for (const skill of list(provision.skills)) {
       const fine = SKILL_OK.has(skill.status) || skill.status === "user_owned";
       checks.push({
+        kind: "skill",
         name: skillName(provision, skill),
         ok: fine,
         value:
@@ -2841,20 +4057,58 @@
       });
     }
     for (const error of list(snap.errors)) {
-      checks.push({ name: error.method || t("check.runtime"), ok: false, value: error.code || "", path: error.message });
+      // An error met while reading one workspace belongs to that workspace.
+      const from = list(snap.stations).find((view) => view.status_error && view.status_error.code === error.code && view.status_error.message === error.message);
+      checks.push({
+        kind: "error",
+        env: from ? from.list.name : null,
+        name: from ? t("check.station", { name: from.list.name }) : t("check.runtime"),
+        ok: false,
+        value: error.message || error.code || "",
+        path: [error.method, error.code].filter(Boolean).join(" · "),
+      });
     }
     return checks;
   }
 
-  function choiceSetting(name, value, options, onchange) {
-    const select = h("select", { "aria-label": name });
-    for (const [id, label] of options) {
-      const option = h("option", { value: id, text: label });
-      option.selected = id === value;
-      select.append(option);
-    }
-    select.addEventListener("change", () => onchange(select.value));
-    return h("div", { class: "setting" }, h("span", { class: "name", text: name }), select);
+  function healthBody(snap) {
+    const checks = healthChecks(snap);
+    const bad = checks.filter((check) => !check.ok);
+    const starting = !(snap.runtime && snap.runtime.ready);
+    const state = bad.length === 0 ? "ok" : starting && bad.length === 1 ? "starting" : "bad";
+    // What is wrong comes first, each with what to do; what is in order is
+    // one line that unfolds.
+    const row = (check) => {
+      const advice = logic.healthAdvice(check);
+      const station = check.kind === "error" && check.env && stationOf(check.env) ? check.env : null;
+      return h(
+        "div",
+        { class: "check-row" },
+        icon(check.ok ? "ok" : "err", check.ok ? "ok" : "err"),
+        h("span", { text: check.name }),
+        h("span", { class: check.ok ? "sub" : "problem", text: check.value }),
+        advice && state !== "starting" ? h("p", { class: "advice", text: t(`advice.${advice}`) }) : null,
+        check.path ? h("p", { class: "path", text: check.path }) : null,
+        station
+          ? h(
+              "div",
+              { class: "advice actions" },
+              logic.machineActions(stationOf(station)).primary === "start" ? button(t("palette.start", { name: station }), () => runStationAction(station, "start"), { small: true, disabled: Boolean(ui.pending) }) : null,
+              button(t("machine.open", { name: station }), () => openStation(station), { small: true }),
+            )
+          : null,
+        ["image", "cli", "skill", "restart"].includes(advice) && state !== "starting" && invoke
+          ? h("div", { class: "advice actions" }, button(t("palette.quit"), () => invoke("request_quit").then(refresh), { small: true }))
+          : null,
+      );
+    };
+    const good = checks.filter((check) => check.ok);
+    return [
+      h("div", { class: "tick" }, icon(state === "ok" ? "ok" : state === "bad" ? "err" : "run", state === "ok" ? "ok" : state === "bad" ? "err" : ""), h("strong", { text: t(`health.${state}.title`, { n: bad.length }) })),
+      state === "ok" ? null : h("p", { class: "sub", text: t(`health.${state}.sub`) }),
+      bad.length > 0 ? h("div", null, ...bad.map(row)) : null,
+      good.length > 0 ? details("health:good", t("health.good", { n: good.length }), ...good.map(row)) : null,
+    ];
   }
 
   /* ---------------------------------- M4: approval rules (design 0020 §8) */
@@ -2894,74 +4148,44 @@
     loadRules();
   }
 
-  function rulesCard() {
+  const tick = (text, checked, disabled, field, onchange) =>
+    h("label", { class: "tick" }, h("input", { type: "checkbox", "data-field": field, checked: checked ? "checked" : null, disabled, onchange }), h("span", { text }));
+
+  function rulesBody() {
     loadRules();
     const rules = ui.rules;
-    const head = h("div", null, h("div", { class: "title", text: t("rules.title") }), h("div", { class: "sub", text: t("rules.sub") }));
-    if (!rules || rules.state === "loading") return h("div", { class: "card item stack" }, head);
-    if (rules.state === "error") {
-      return h("div", { class: "card item stack" }, head, h("div", { class: "sub", text: (rules.error && rules.error.message) || "" }));
-    }
+    if (!rules || rules.state === "loading") return [h("p", { class: "sub", text: t("evidence.loading") })];
+    if (rules.state === "error") return [problem(rules.error || {})];
     const draft = rules.draft;
+    const saving = rules.state === "saving";
     const toggle = (gate) =>
-      h(
-        "label",
-        { class: "row" },
-        h("input", {
-          type: "checkbox",
-          checked: draft[gate] ? "checked" : null,
-          disabled: rules.state === "saving",
-          onchange: (event) => {
-            draft[gate] = event.target.checked;
-          },
-        }),
-        h("span", { text: t(`rules.gate.${gate}`) }),
-      );
-    const always = (gate) => h("div", { class: "sub", text: t(`rules.always.${gate}`) });
+      tick(t(`rules.gate.${gate}`), draft[gate], saving, `rule-${gate}`, (event) => {
+        draft[gate] = event.target.checked;
+      });
     const timeout = h(
       "select",
       {
+        "data-field": "rule-timeout",
         "aria-label": t("rules.timeout"),
-        disabled: rules.state === "saving",
+        disabled: saving,
         onchange: (event) => {
           draft.timeout = Number(event.target.value);
         },
       },
-      ...TIMEOUTS.map((seconds) =>
-        h("option", { value: String(seconds), selected: seconds === draft.timeout ? "selected" : null, text: I.duration(seconds * 1000) }),
-      ),
+      ...TIMEOUTS.map((seconds) => h("option", { value: String(seconds), selected: seconds === draft.timeout ? "selected" : null, text: I.duration(seconds * 1000) })),
     );
-    const outside =
-      rules.now && rules.now.source === "changed_outside" ? h("div", { class: "note", text: t("rules.changed_outside") }) : null;
-    return h(
-      "div",
-      { class: "card item stack" },
-      head,
-      outside,
-      toggle("rm"),
-      toggle("network"),
-      toggle("credential"),
-      always("waiver"),
-      always("release"),
-      h("label", { class: "row" }, h("span", { text: t("rules.timeout") }), timeout),
-      h(
-        "div",
-        { class: "row" },
-        h("button", {
-          class: "button primary",
-          type: "button",
-          disabled: rules.state === "saving",
-          text: t("rules.save"),
-          onclick: saveRules,
-        }),
-      ),
-    );
+    return [
+      rules.now && rules.now.source === "changed_outside" ? h("p", { class: "problem", role: "status", text: t("rules.changed_outside") }) : null,
+      h("div", null, toggle("network"), toggle("credential"), toggle("rm")),
+      h("p", { class: "sub", text: t("rules.always") }),
+      h("div", { class: "actions" }, h("label", { class: "choice" }, h("span", { text: t("rules.timeout") }), timeout), button(saving ? t("action.working") : t("rules.save"), saveRules, { kind: "primary", disabled: saving })),
+    ];
   }
 
   /* ------------------------------------ M4: credentials (design 0016 §2) */
 
-  // `credential.list` is read on Settings and on a workspace's page, at
-  // most every few seconds: attaching is the agent's doing, so it changes
+  // `credential.list` is read on Settings and on a machine's page, at most
+  // every few seconds: attaching is often the agent's doing, so it changes
   // without the user.
   const CREDENTIALS_FRESH_MS = 5000;
 
@@ -3045,121 +4269,82 @@
     render(true);
   }
 
-  async function detachCredential(env, name) {
+  // On or off one workspace: `credential_attach` and `credential_detach`.
+  async function carryCredential(env, name, on) {
     const creds = ui.creds;
     creds.busy = `${name}@${env}`;
     render(true);
     let answer;
     try {
-      answer = await invoke("credential_detach", { env, name });
+      answer = await (on ? invoke("credential_attach", { env, name }) : invoke("credential_detach", { env, name }));
     } catch (error) {
       answer = { ok: false, error: { message: String(error) } };
     }
     creds.busy = null;
-    if (answer.ok) showToast("ok", t("cred.detached", { name, env }));
-    else showFailure(t("cred.detach.failed"), answer.error);
+    if (answer.ok) showToast("ok", t(on ? "cred.attached.done" : "cred.detached", { name, env }));
+    else showRefusal(t(on ? "cred.attach.failed" : "cred.detach.failed", { name, env }), answer.error);
     loadCredentials(true);
     render(true);
   }
 
   function credentialRow(entry, now) {
     const creds = ui.creds;
-    const busy = creds.busy === entry.name;
     const attached = list(entry.attached_to);
-    const head = h(
+    const choices = logic.attachChoices(entry, list(snapshot && snapshot.stations), creds.list);
+    const names = (env) => ({ name: entry.name, env, hosts: list(entry.hosts).join(t("list.sep")) });
+    const attach =
+      choices.length === 0
+        ? null
+        : menuButton(
+            t("cred.attach"),
+            () =>
+              choices.map((item) => ({
+                label: t("cred.attach.to", { env: item.env }),
+                note: item.why ? t(`cred.attach.${item.why}`, { env: item.env, other: item.clash || "" }) : null,
+                disabled: Boolean(item.why),
+                run: () => ask("attach", {}, names(item.env), () => carryCredential(item.env, entry.name, true)),
+              })),
+            { small: true, disabled: Boolean(creds.busy) },
+          );
+    return h(
       "div",
-      { class: "row" },
+      { class: "cred" },
       h(
         "div",
-        { class: "grow" },
-        h(
-          "div",
-          { class: "title" },
-          h("span", { class: "mono", text: entry.name }),
-          h("span", { class: "chip cred-kind", text: t(`cred.kind.${entry.kind}`) }),
-        ),
-        h("div", { class: "sub", text: t("cred.hosts", { hosts: list(entry.hosts).join(t("list.sep")) }) }),
-        h("div", { class: "sub muted small", text: t("cred.added", { when: I.relative(entry.added_at, now) }) }),
+        { class: "cred-head" },
+        h("code", { class: "name", text: entry.name }),
+        h("span", { class: "sub grow", text: `${t(`cred.kind.${entry.kind}`)} · ${t("cred.hosts", names(""))} · ${t("cred.added", { when: I.relative(entry.added_at, now) })}` }),
+        button(creds.busy === entry.name ? t("action.working") : t("cred.remove"), () => ask("credential_rm", { attached: attached.length }, names(""), () => removeCredential(entry.name)), { small: true, kind: "danger", disabled: creds.busy === entry.name, "aria-label": t("ask.credential_rm.go", names("")) }),
       ),
-      creds.confirm === entry.name
-        ? null
-        : h("button", {
-            class: "button small danger",
-            type: "button",
-            disabled: busy,
-            text: busy ? t("action.working") : t("cred.remove"),
-            onclick: () => {
-              creds.confirm = entry.name;
-              render(true);
-            },
-          }),
+      h(
+        "div",
+        { class: "cred-on" },
+        h("span", { class: "sub", text: t(attached.length === 0 ? "cred.attached.none" : "cred.attached") }),
+        ...attached.map((env) =>
+          h(
+            "span",
+            { class: "held-by" },
+            h("span", { text: env }),
+            button(t("cred.detach"), () => carryCredential(env, entry.name, false), { small: true, kind: "quiet", disabled: creds.busy === `${entry.name}@${env}`, "aria-label": t("cred.detach.aria", names(env)) }),
+          ),
+        ),
+        attach,
+      ),
     );
-    const where =
-      attached.length === 0
-        ? h("div", { class: "sub muted", text: t("cred.attached.none") })
-        : h(
-            "div",
-            { class: "chips cred-on" },
-            h("span", { class: "sub", text: t("cred.attached") }),
-            ...attached.map((env) =>
-              h(
-                "span",
-                { class: "chip cred-env" },
-                h("span", { class: "mono", text: env }),
-                h("button", {
-                  class: "button quiet small",
-                  type: "button",
-                  disabled: creds.busy === `${entry.name}@${env}`,
-                  "aria-label": t("cred.detach.aria", { name: entry.name, env }),
-                  text: t("cred.detach"),
-                  onclick: () => detachCredential(env, entry.name),
-                }),
-              ),
-            ),
-          );
-    const confirm =
-      creds.confirm === entry.name
-        ? h(
-            "div",
-            { class: "row cred-confirm" },
-            h("span", { class: "grow", text: t("cred.remove.confirm", { name: entry.name }) }),
-            h("button", {
-              class: "button small",
-              type: "button",
-              text: t("cred.remove.cancel"),
-              onclick: () => {
-                creds.confirm = null;
-                render(true);
-              },
-            }),
-            h("button", { class: "button small danger", type: "button", text: t("cred.remove"), onclick: () => removeCredential(entry.name) }),
-          )
-        : null;
-    return h("div", { class: "cred-row stack" }, head, where, confirm);
   }
 
   function credentialFormBlock() {
     const creds = ui.creds;
     const form = creds.form;
-    const field = (key, label, control, hint) =>
-      h("label", { class: "cred-field" }, h("span", { class: "name", text: label }), control, hint ? h("span", { class: "sub muted small", text: hint }) : null);
     const keep = (key) => (event) => {
       form[key] = event.target.value;
     };
-    const name = h("input", {
-      class: "note-input mono",
-      type: "text",
-      "data-field": "cred-name",
-      value: form.name,
-      autocomplete: "off",
-      spellcheck: "false",
-      placeholder: "github",
-      disabled: form.saving,
-      oninput: keep("name"),
-    });
+    const text = (key, placeholder) =>
+      h("input", { class: "mono", type: "text", id: `cred-${key}`, "data-field": `cred-${key}`, value: form[key], autocomplete: "off", spellcheck: "false", placeholder, disabled: form.saving, oninput: keep(key) });
     const kind = h(
       "select",
       {
+        id: "cred-kind",
         "data-field": "cred-kind",
         disabled: form.saving,
         onchange: (event) => {
@@ -3170,120 +4355,62 @@
       },
       ...["token", "ssh"].map((value) => h("option", { value, selected: value === form.kind ? "selected" : null, text: t(`cred.kind.${value}`) })),
     );
-    const hosts = h("input", {
-      class: "note-input mono",
-      type: "text",
-      "data-field": "cred-hosts",
-      value: form.hosts,
-      autocomplete: "off",
-      spellcheck: "false",
-      placeholder: "github.com, git.example.com:8443",
-      disabled: form.saving,
-      oninput: keep("hosts"),
-    });
     // The value: never echoed, never kept anywhere but this form's state,
     // which is dropped when the form closes.
     const value =
       form.kind === "ssh"
-        ? h("textarea", {
-            class: "note-input mono cred-key",
-            rows: "6",
-            "data-field": "cred-value",
-            autocomplete: "off",
-            spellcheck: "false",
-            placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----",
-            disabled: form.saving,
-            oninput: keep("value"),
-          })
-        : h("input", {
-            class: "note-input mono",
-            type: "password",
-            "data-field": "cred-value",
-            autocomplete: "off",
-            spellcheck: "false",
-            disabled: form.saving,
-            oninput: keep("value"),
-          });
+        ? h("textarea", { class: "mono", rows: "5", id: "cred-value", "data-field": "cred-value", autocomplete: "off", spellcheck: "false", placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----", disabled: form.saving, oninput: keep("value") })
+        : h("input", { class: "mono", type: "password", id: "cred-value", "data-field": "cred-value", autocomplete: "off", spellcheck: "false", disabled: form.saving, oninput: keep("value") });
     value.value = form.value;
-    const problems = form.problems.length
-      ? h("ul", { class: "cred-problems" }, ...form.problems.map((problem) => h("li", { text: problemText(problem) })))
-      : null;
+    const field = (key, label, control, hint) => [h("label", { for: `cred-${key}`, text: label }), h("div", { class: "field" }, control, hint ? h("span", { class: "sub small", text: hint }) : null)];
     return h(
       "div",
-      { class: "cred-form stack" },
-      field("name", t("cred.form.name"), name, t("cred.form.name.hint")),
-      field("kind", t("cred.form.kind"), kind),
-      field("hosts", t("cred.form.hosts"), hosts, t("cred.form.hosts.hint")),
-      field("value", t(`cred.form.value.${form.kind}`), value, t(`cred.form.value.${form.kind}.hint`)),
-      problems,
-      h("div", { class: "sub muted small", text: t("cred.form.save.hint") }),
+      { class: "cred-form", role: "group", "aria-label": t("cred.add") },
+      ...field("name", t("cred.form.name"), text("name", "github"), t("cred.form.name.hint")),
+      ...field("kind", t("cred.form.kind"), kind),
+      ...field("hosts", t("cred.form.hosts"), text("hosts", "github.com, git.example.com:8443"), t("cred.form.hosts.hint")),
+      ...field("value", t(`cred.form.value.${form.kind}`), value, t(`cred.form.value.${form.kind}.hint`)),
+      form.problems.length > 0 ? h("ul", { class: "wide problem", role: "alert" }, ...form.problems.map((item) => h("li", { text: problemText(item) }))) : null,
       h(
         "div",
-        { class: "row" },
-        h("button", {
-          class: "button",
-          type: "button",
-          disabled: form.saving,
-          text: t("cred.form.cancel"),
-          onclick: () => {
+        { class: "wide actions" },
+        button(form.saving ? t("action.working") : t("cred.form.save"), saveCredential, { kind: "primary", disabled: form.saving }),
+        button(
+          t("sheet.cancel"),
+          () => {
             form.value = "";
             creds.form = null;
             render(true);
           },
-        }),
-        h("button", {
-          class: "button primary",
-          type: "button",
-          disabled: form.saving,
-          text: form.saving ? t("action.working") : t("cred.form.save"),
-          onclick: saveCredential,
-        }),
+          { disabled: form.saving },
+        ),
+        h("span", { class: "sub small grow", text: t("cred.form.save.hint") }),
       ),
     );
   }
 
-  function credentialsCard() {
+  function credentialsBody(now) {
     loadCredentials(false);
     const creds = ui.creds;
-    const head = h(
-      "div",
-      null,
-      h("div", { class: "title", text: t("cred.title") }),
-      h("div", { class: "sub", text: t("cred.sub") }),
-    );
-    if (!creds || creds.state === "loading") return h("div", { class: "card item stack" }, head);
-    if (creds.state === "error") {
-      return h("div", { class: "card item stack" }, head, h("div", { class: "sub", text: (creds.error && creds.error.message) || "" }));
-    }
-    const now = new Date();
+    if (!creds || creds.state === "loading") return [h("p", { class: "sub", text: t("evidence.loading") })];
+    if (creds.state === "error") return [problem(creds.error || {})];
     const entries = list(creds.list);
-    return h(
-      "div",
-      { class: "card item stack" },
-      head,
-      h("div", { class: "note cred-honest", text: t("cred.honest") }),
-      entries.length === 0 ? h("div", { class: "sub muted", text: t("cred.none") }) : null,
-      ...entries.map((entry) => credentialRow(entry, now)),
+    return [
       creds.form
         ? credentialFormBlock()
         : h(
             "div",
-            { class: "row" },
-            h("button", {
-              class: "button",
-              type: "button",
-              text: t("cred.add"),
-              onclick: () => {
-                creds.form = credentialForm();
-                render(true);
-                window.setTimeout(() => {
-                  const first = document.querySelector('[data-field="cred-name"]');
-                  if (first) first.focus();
-                }, 0);
-              },
+            null,
+            button(t("cred.add"), () => {
+              creds.form = credentialForm();
+              render(true);
+              const first = document.querySelector('[data-field="cred-name"]');
+              if (first) first.focus();
             }),
           ),
-    );
+      entries.length === 0 ? h("p", { class: "sub", text: t("cred.none") }) : h("div", null, ...entries.map((entry) => credentialRow(entry, now))),
+      details("cred:honest", t("cred.honest.title"), h("p", { class: "prose", text: t("cred.honest") })),
+    ];
   }
 
   /* ---------------------------------- M4: notifications (design 0020 §9) */
@@ -3315,105 +4442,24 @@
 
   // Each switch takes effect when it is flipped; there is nothing to approve
   // (turning one off only means hearing less).
-  function noticesCard() {
+  function noticesBody() {
     loadNotices();
     const notices = ui.notices;
-    const head = h("div", null, h("div", { class: "title", text: t("notices.title") }), h("div", { class: "sub", text: t("notices.sub") }));
-    if (!notices || notices.state === "loading") return h("div", { class: "card item stack" }, head);
-    if (notices.state === "error") {
-      return h("div", { class: "card item stack" }, head, h("div", { class: "sub", text: (notices.error && notices.error.message) || "" }));
-    }
+    if (!notices || notices.state === "loading") return [];
+    if (notices.state === "error") return [problem(notices.error || {})];
     const now = notices.now;
-    const toggle = (key) =>
-      h(
-        "label",
-        { class: "row" },
-        h("input", {
-          type: "checkbox",
-          checked: now[key] ? "checked" : null,
-          disabled: notices.state === "saving",
-          onchange: (event) => saveNotices({ ...now, [key]: event.target.checked }),
-        }),
-        h("span", { text: t(`notices.${key}`) }),
-      );
-    return h(
-      "div",
-      { class: "card item stack" },
-      head,
-      toggle("approvals"),
-      toggle("failures"),
-      notices.error ? h("div", { class: "note", text: notices.error.message || t("notices.failed") }) : null,
-    );
+    const toggle = (key) => tick(t(`notices.${key}`), now[key], notices.state === "saving", `notice-${key}`, (event) => saveNotices({ ...now, [key]: event.target.checked }));
+    return [h("div", null, h("p", { text: t("notices.sub") }), toggle("approvals"), toggle("failures")), notices.error ? h("p", { class: "problem", text: notices.error.message || t("notices.failed") }) : null];
   }
 
-  function renderSettings(snap) {
-    const root = $("view-settings");
-    // A redraw while the user types in a form keeps the field and the caret.
-    const active = document.activeElement;
-    const typing = active && root.contains(active) && active.dataset ? active.dataset.field : null;
-    const caret = typing && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
-    const children = [viewHead(t("settings.title"))];
-    if (snap) {
-      const checks = healthChecks(snap);
-      const bad = checks.filter((check) => !check.ok);
-      const starting = !(snap.runtime && snap.runtime.ready);
-      const state = bad.length === 0 ? "ok" : starting && bad.length === 1 ? "starting" : "bad";
-      const open = ui.healthOpen || state === "bad";
-      const health = h(
-        "div",
-        { class: "card item" },
-        h(
-          "div",
-          { class: "row" },
-          icon(state === "ok" ? "ok" : state === "bad" ? "err" : "run", `large ${state === "ok" ? "ok" : state === "bad" ? "err" : ""}`),
-          h(
-            "div",
-            { class: "grow" },
-            h("div", { class: "title", text: t(`health.${state}.title`, { n: bad.length }) }),
-            h("div", { class: "sub", text: t(`health.${state}.sub`) }),
-          ),
-          state === "bad"
-            ? null
-            : h("button", {
-                class: "button small",
-                type: "button",
-                text: t(open ? "health.toggle.close" : "health.toggle.open"),
-                onclick: () => {
-                  ui.healthOpen = !ui.healthOpen;
-                  render(true);
-                },
-              }),
-        ),
-      );
-      if (open) {
-        const box = h("div", { class: "check-list" });
-        for (const check of checks) {
-          box.append(
-            h(
-              "div",
-              { class: `check${check.ok ? "" : " bad"}` },
-              h("span", { class: "name", text: check.name }),
-              h("span", { class: "value", text: check.value }),
-              check.path ? h("span", { class: "path small", text: check.path }) : null,
-            ),
-          );
-        }
-        health.append(box);
-      }
-      children.push(health);
-      children.push(rulesCard());
-      children.push(credentialsCard());
-      children.push(noticesCard());
-      const hint = snap.setup && snap.setup.provision && snap.setup.provision.path_hint;
-      if (hint) children.push(pathHint(hint));
-    }
-
+  function generalBody(snap) {
     const runtime = (snap && snap.runtime) || {};
-    children.push(
+    const hint = snap && snap.setup && snap.setup.provision && snap.setup.provision.path_hint;
+    return [
       h(
         "div",
-        { class: "card setting-list" },
-        choiceSetting(
+        { class: "actions" },
+        choice(
           t("settings.language"),
           I.choice(),
           [
@@ -3427,8 +4473,9 @@
             tellLanguage();
             render(true);
           },
+          "language",
         ),
-        choiceSetting(
+        choice(
           t("settings.appearance"),
           I.stored("sysemble.theme") || "system",
           [
@@ -3440,52 +4487,162 @@
             I.store("sysemble.theme", value);
             applyTheme();
           },
+          "appearance",
         ),
-        h(
-          "div",
-          { class: "setting" },
-          h("span", { class: "name", text: t("settings.version") }),
-          h("span", { class: "value", text: runtime.app_version || "—" }),
-        ),
-        h(
-          "div",
-          { class: "setting" },
+      ),
+      ...noticesBody(),
+      hint ? h("div", { class: "block" }, h("p", { class: "prose", text: t("setup.path.text") }), copyable(hint, t("setup.path.name"))) : null,
+      h("div", { class: "row" }, h("div", { class: "text" }, h("div", { text: t("settings.builder") }), h("div", { class: "sub", text: t("settings.builder.sub") })), button(t("settings.builder.open"), () => go("builder"))),
+      facts([
+        [t("settings.version"), runtime.app_version || "—"],
+        [t("settings.socket"), runtime.socket],
+        [t("settings.home"), runtime.home],
+      ]),
+    ];
+  }
+
+  /* -------------------------- working offline, files in and out (0034) */
+
+  async function loadOffline() {
+    if (!invoke || ui.offline) return;
+    ui.offline = { state: "loading" };
+    try {
+      ui.offline = { state: "ready", now: await invoke("offline_get") };
+    } catch (error) {
+      ui.offline = { state: "error", error: { message: String((error && error.message) || error) } };
+    }
+    render(true);
+  }
+
+  async function saveOffline(offline) {
+    ui.offline = { ...ui.offline, state: "saving", error: null };
+    render(true);
+    const answer = await send("offline_save", { offline });
+    ui.offline = answer.ok ? { state: "ready", now: answer.data, error: null } : { ...ui.offline, state: "ready", error: answer.error || {} };
+    render(true);
+  }
+
+  function offlineBlock(snap) {
+    const offline = ui.offline;
+    if (!offline || offline.state === "loading") return [h("p", { class: "sub", text: t("evidence.loading") })];
+    if (offline.state === "error") return [problem(offline.error)];
+    const now = offline.now;
+    const connected = now.offline ? logic.onTheNetwork(snap && snap.stations) : [];
+    return [
+      h(
+        "div",
+        null,
+        tick(t("offline.switch"), now.offline, offline.state === "saving" || now.because === "environment", "offline", (event) => saveOffline(event.target.checked)),
+        h("p", { class: "sub", text: t("offline.sub") }),
+      ),
+      now.because === "environment" ? h("p", { class: "sub", text: t("offline.environment") }) : null,
+      now.because === "unreadable" ? h("p", { class: "problem", text: t("offline.unreadable", { why: now.detail || "" }) }) : null,
+      connected.length > 0 ? h("p", { class: "problem", text: t("offline.connected", { names: connected.join(t("list.sep")) }) }) : null,
+      offline.error ? h("p", { class: "problem", text: offline.error.message || t("offline.failed") }) : null,
+    ];
+  }
+
+  // The runtime refuses while a replay uses the state, and says so.
+  async function removeState(one) {
+    ui.removing = one.id;
+    render(true);
+    const answer = await send("state_rm", { stateId: one.id });
+    ui.removing = null;
+    if (answer.ok) {
+      ui.carried.delete(`state:${one.id}`);
+      showToast("ok", t("states.removed", { id: one.id }));
+    } else showRefusal(t("states.remove.failed", { id: one.id }), answer.error);
+    await loadStates(true);
+  }
+
+  function stateRow(one, now) {
+    const origin = `${one.workspace}:${one.checkpoint}`;
+    return h(
+      "div",
+      { class: "cred" },
+      h(
+        "div",
+        { class: "cred-head" },
+        h("code", { class: "name", text: origin }),
+        h("span", { class: "sub grow", text: [one.id, sizeWords(one.disk_bytes), t("states.exported", { when: I.relative(one.exported_at, now) })].join(" · ") }),
+        button(t("out.replay"), () => askReplay(`state:${one.id}`, { stateId: one.id }), { small: true, disabled: carrying(`state:${one.id}`), "aria-label": t("states.replay.aria", { name: origin }) }),
+        button(t(ui.removing === one.id ? "action.working" : "states.remove"), () => ask("state_rm", {}, { id: one.id, from: origin }, () => removeState(one)), { small: true, kind: "danger", disabled: Boolean(ui.removing), "aria-label": t("ask.state_rm.go", { from: origin }) }),
+      ),
+      h("p", { class: "sub small", text: list(one.evidence).length > 0 ? t("states.evidence", { ids: one.evidence.join(t("list.sep")) }) : t("states.evidence.none") }),
+      one.base_image_present === false ? h("p", { class: "problem small", text: t("states.image.missing", { image: one.base_image }) }) : null,
+      withheldBlock(one.withheld),
+      carriedLine(`state:${one.id}`),
+    );
+  }
+
+  function replayRow(result, now) {
+    const view = logic.replayView(result);
+    return h(
+      "button",
+      { class: "row", type: "button", disabled: !view.evidence, onclick: () => openEvidence(view.evidence) },
+      icon({ reproduced: "ok", differs: "warn", incomplete: "stop" }[view.outcome], { reproduced: "ok", differs: "warn", incomplete: "muted" }[view.outcome]),
+      h("span", { class: "text", text: t("states.replay.line", { outcome: t(`replay.${view.outcome}`), id: view.original || "—", state: view.state || "—" }) }),
+      h("span", { class: "when", text: I.relative(view.at, now) }),
+    );
+  }
+
+  function transferBody(snap, now) {
+    loadOffline();
+    loadStates();
+    const images = logic.knownImages(snap);
+    const states = ui.states || { state: "loading", states: [], replays: [] };
+    return [
+      ...offlineBlock(snap),
+      section(
+        t("images.title"),
+        h("p", { class: "sub", text: t("images.sub") }),
+        ...images.map((image) => h("div", { class: "row" }, h("code", { class: "text", text: image }), button(t("carry.export"), () => askImageExport(image), { small: true, disabled: carrying("image"), "aria-label": t("images.export.aria", { image }) }))),
+        h("div", { class: "actions" }, button(t("images.import"), () => askImport("image"), { disabled: carrying("image") }), button(t("images.other"), () => askImageExport(null), { kind: "quiet", disabled: carrying("image") })),
+        carriedLine("image"),
+      ),
+      section(
+        t("states.title"),
+        h("p", { class: "sub", text: t("states.sub") }),
+        states.state === "error" ? problem(states.error || {}) : null,
+        states.state === "loading" ? h("p", { class: "sub", text: t("evidence.loading") }) : null,
+        ...states.states.map((one) => stateRow(one, now)),
+        h("div", { class: "actions" }, button(t("states.import"), () => askImport("state"), { disabled: carrying("state") })),
+        carriedLine("state"),
+      ),
+      states.replays.length > 0 ? section(t("states.replays"), h("div", { class: "list" }, ...states.replays.slice(-10).reverse().map((one) => replayRow(one, now)))) : null,
+    ];
+  }
+
+  const SETTINGS = ["health", "rules", "credentials", "transfer", "general"];
+
+  function renderSettings(snap, now) {
+    const root = $("view-settings");
+    const bodies = { health: () => (snap ? healthBody(snap) : [h("p", { class: "sub", text: t("summary.starting") })]), rules: rulesBody, credentials: () => credentialsBody(now), transfer: () => transferBody(snap, now), general: () => generalBody(snap) };
+    root.replaceChildren(
+      h(
+        "header",
+        { class: "toolbar" },
+        h("h1", { text: t("nav.settings") }),
+        h("nav", { class: "actions", "aria-label": t("settings.sections") }, ...SETTINGS.map((name) => button(t(`settings.${name}`), () => jumpTo(name), { kind: "quiet" }))),
+      ),
+      scroll(
+        "settings",
+        null,
+        ...SETTINGS.map((name) =>
           h(
-            "span",
-            { class: "name" },
-            h("span", { text: t("settings.builder") }),
-            h("span", { class: "muted small", style: "display: block", text: t("settings.builder.sub") }),
+            "section",
+            { class: "setting-section", id: `settings-${name}`, "aria-labelledby": `settings-${name}-title` },
+            h("header", null, h("h2", { id: `settings-${name}-title`, text: t(`settings.${name}`) }), h("p", { class: "sub", text: t(`settings.${name}.sub`) })),
+            h("div", { class: "setting-body" }, ...bodies[name]().filter(Boolean)),
           ),
-          h("button", { class: "button small", type: "button", text: t("settings.open"), onclick: () => go("builder") }),
         ),
       ),
     );
-    if (snap) {
-      children.push(
-        details(
-          "settings:details",
-          h("summary", { text: t("settings.details") }),
-          facts([
-            [t("settings.socket"), runtime.socket],
-            [t("settings.home"), runtime.home],
-          ]),
-        ),
-      );
-    }
-    root.replaceChildren(...children);
-    if (typing) {
-      const again = root.querySelector(`[data-field="${typing}"]`);
-      if (again) {
-        again.focus();
-        if (caret) {
-          try {
-            again.setSelectionRange(caret[0], caret[1]);
-          } catch {
-            // Not every field has a caret.
-          }
-        }
-      }
-    }
+  }
+
+  function jumpTo(name) {
+    const node = $(`settings-${name}`);
+    if (node) node.scrollIntoView({ block: "start" });
   }
 
   function renderQuit(quit) {
@@ -3519,21 +4676,26 @@
     }
   }
 
-  // Re-render only when something visible changed, so focus, scroll position,
-  // open details and open menus survive the 1.5 s poll. What counts as a
-  // visible change is decided in logic.js.
+  /* -------------------------------------------------------------- redrawing */
+
   // A redraw replaces the view's elements, and the one that had the focus
-  // with them. Where it was inside the view, the focus goes to the element
-  // of the same kind and text in the same place (after a decision: the
-  // same button of the next item); else to the list of decisions or the
-  // view's first button, so a keyboard user does not start over at the top.
+  // with them. A field that is being typed in is found again by its name
+  // (`data-field`), with the caret; anything else by its kind and text in
+  // the same place (after a decision: the same button of the next item);
+  // else the focus goes to the list of decisions or the view's first
+  // button, so a keyboard user does not start over at the top.
   function focusText(element) {
-    return (element.innerText || element.value || element.getAttribute("aria-label") || "").trim();
+    return (element.innerText || element.getAttribute("aria-label") || "").trim();
   }
 
   function focusKey(root) {
     const active = document.activeElement;
     if (!root || !active || active === document.body || !root.contains(active)) return null;
+    if (active.dataset.field) {
+      const caret = typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
+      return { field: active.dataset.field, caret };
+    }
+    if (active.dataset.key) return { row: active.dataset.key };
     const text = focusText(active);
     const same = Array.from(root.querySelectorAll(active.tagName)).filter((element) => focusText(element) === text);
     return { tag: active.tagName, text, index: Math.max(0, same.indexOf(active)) };
@@ -3543,9 +4705,20 @@
     if (!root || !key) return;
     const active = document.activeElement;
     if (active && active !== document.body && document.contains(active)) return;
-    const same = Array.from(root.querySelectorAll(key.tag)).filter(
-      (element) => !element.disabled && focusText(element) === key.text,
-    );
+    if (key.field || key.row) {
+      const again = root.querySelector(key.field ? `[data-field="${key.field}"]` : `[data-key="${CSS.escape(key.row)}"]`);
+      if (!again) return;
+      again.focus({ preventScroll: true });
+      if (key.caret) {
+        try {
+          again.setSelectionRange(key.caret[0], key.caret[1]);
+        } catch {
+          // Not every field has a caret.
+        }
+      }
+      return;
+    }
+    const same = Array.from(root.querySelectorAll(key.tag)).filter((element) => !element.disabled && focusText(element) === key.text);
     const target =
       same[Math.min(key.index, same.length - 1)] ||
       root.querySelector(".decisions") ||
@@ -3553,6 +4726,21 @@
     if (target) target.focus({ preventScroll: true });
   }
 
+  // The parts that scroll keep their place while they show the same thing.
+  function scrollPlaces(root) {
+    return new Map([...root.querySelectorAll("[data-scroll]")].map((node) => [node.dataset.scroll, node.scrollTop]));
+  }
+
+  function restoreScroll(root, places) {
+    for (const node of root.querySelectorAll("[data-scroll]")) {
+      const top = places.get(node.dataset.scroll);
+      if (top) node.scrollTop = top;
+    }
+  }
+
+  // Re-render only when something visible changed, so focus, scroll position,
+  // open details and open menus survive the 1.5 s poll. What counts as a
+  // visible change is decided in logic.js.
   function render(force) {
     const now = new Date();
     const inbox = snapshot ? deriveInbox(snapshot, ui.dismissed, now, pending) : [];
@@ -3568,82 +4756,76 @@
         ui.compare ? `compare:${ui.compare.key}:${ui.compare.state}` : "",
       ],
       nowMs: now.getTime(),
-      trees,
     });
     if (!force && signature === lastSignature) return;
     lastSignature = signature;
     const viewRoot = $(`view-${ui.view}`);
     const kept = focusKey(viewRoot);
+    const places = scrollPlaces(viewRoot);
     renderShell(snapshot, inbox, decisions);
     if (ui.view === "inbox" && ui.compare) renderCompare();
-    else if (ui.view === "inbox") renderInbox(snapshot, inbox, decisions);
+    else if (ui.view === "inbox") renderInbox(snapshot, inbox, decisions, now);
     else if (ui.view === "stations") renderStations(snapshot, now);
-    else if (ui.view === "tree") renderTree(now);
-    else if (ui.view === "evidence") renderEvidence(now);
-    else if (ui.view === "log") renderLog(snapshot, now);
-    else if (ui.view === "settings") renderSettings(snapshot);
+    else if (ui.view === "records") renderRecords(snapshot, now);
+    else if (ui.view === "settings") renderSettings(snapshot, now);
     if (snapshot) renderQuit(snapshot.quit);
+    restoreScroll(viewRoot, places);
     restoreFocus(viewRoot, kept);
   }
 
   /* ---------------------------------------------------------------- actions */
 
-  function go(view) {
-    if (!VIEWS.includes(view)) return;
+  function go(name, part) {
+    const view = logic.viewOf(name);
+    if (!view) return;
     if (view !== "stations" && screenDrag) screenDragRelease();
-    // The chain is checked again on each visit to Records; the evidence
-    // list is read again on each visit to Evidence.
-    if (view === "log" && ui.view !== "log") ui.chain = null;
-    if (view === "evidence" && ui.view !== "evidence") ui.evidence = null;
+    // The chain is checked again, and the newest rows read again, on each
+    // visit to Records.
+    if (view === "records" && ui.view !== "records") {
+      ui.chain = null;
+      ui.records = null;
+    }
+    if (view === "inbox" && ui.view !== "inbox") ui.compare = null;
+    // The command line may have changed them since.
+    if (view === "settings" && ui.view !== "settings") {
+      ui.offline = null;
+      ui.states = null;
+    }
     ui.view = view;
-    ui.stopArmed = null;
     if (view === "builder" && window.SysembleBuilder) window.SysembleBuilder.ensureStarted();
     render(true);
-    $("main").scrollTop = 0;
-    if (view === "tree") refresh(); // do not wait for the next tick to read the trees
+    if (view === "stations") readLive();
+    if (part) jumpTo(part);
   }
 
-  function openStation(name) {
+  // A machine's page; `target`: one of its targets, "" for the workspace
+  // itself, nothing for whatever was shown last.
+  function openStation(name, target) {
     if (ui.selected && ui.selected !== name && screenDrag) screenDragRelease();
     ui.selected = name;
+    ui.detail = null;
+    ui.trail = [];
+    ui.claimsOpen = false;
+    if (target !== undefined) ui.picked.set(name, target);
     go("stations");
   }
 
-  // The History, narrowed to one workspace.
-  function openLog(name) {
-    ui.logFilter = name;
-    ui.logShown = LOG_FIRST;
-    ui.logOpenedFor = name;
-    go("log");
+  // A job, beside the machine it ran on; in Records when that is gone.
+  function openJob(job, env) {
+    if (env && stationOf(env)) {
+      if (ui.view !== "stations" || ui.selected !== env) openStation(env);
+      showDetail({ kind: "job", id: job });
+    } else openRecords({}, { kind: "job", id: job });
   }
 
-  // "Back to before the takeover" is asked twice, like stopping: the first
-  // press shows what it costs, the second does it.
-  function armDiscard(name) {
-    ui.discardArmed = name;
-    ui.stopArmed = null;
-    if (stopTimer) clearTimeout(stopTimer);
-    stopTimer = setTimeout(() => {
-      ui.discardArmed = null;
-      render(true);
-    }, STOP_CONFIRM_MS);
-    render(true);
-  }
-
-  function armStop(name) {
-    ui.discardArmed = null;
-    ui.stopArmed = name;
-    if (stopTimer) clearTimeout(stopTimer);
-    stopTimer = setTimeout(() => {
-      ui.stopArmed = null;
-      render(true);
-    }, STOP_CONFIRM_MS);
-    render(true);
+  // A piece of evidence, wherever it belongs: found from the palette.
+  function openEvidence(id) {
+    openRecords({ kind: "verdict" }, { kind: "evidence", id });
   }
 
   function showToast(level, title, sub, code) {
-    $("toast-icon").setAttribute("class", `icon large ${level}`);
-    $("toast-icon").firstElementChild.setAttribute("href", `#i-${level === "ok" ? "ok" : "err"}`);
+    $("toast-icon").setAttribute("class", `icon ${level}`);
+    $("toast-icon").firstElementChild.setAttribute("href", `#i-${level}`);
     $("toast-title").textContent = title;
     $("toast-sub").textContent = sub || "";
     $("toast-code").textContent = code || "";
@@ -3669,28 +4851,96 @@
     showToast("err", title, hint, [code, message].filter(Boolean).join(" · "));
   }
 
-  async function runStationAction(env, action) {
-    if (!invoke || ui.pending) return;
-    ui.pending = { env, action };
-    ui.stopArmed = null;
-    ui.discardArmed = null;
-    render(true);
+  // The same for a refusal that names what to do about it: the runtime's own
+  // message and `next`, which come in the interface's language.
+  function showRefusal(title, error) {
+    if (!error || typeof error !== "object" || !error.message) {
+      showFailure(title, error);
+      return;
+    }
+    showToast("err", title, [error.message, error.next].filter(Boolean).join(" · "), String(error.code || ""));
+  }
+
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Open or close a machine's native window, or change its full screen:
+  // the workspace's own (`name` null) or a target's. One command at a time
+  // for a machine; its buttons come back when the page has read the state
+  // the command left.
+  async function runWindow(env, name, act) {
+    const request = logic.windowRequest(act);
+    const key = logic.windowKey(env, name);
+    if (!invoke || !request || ui.pending || !logic.windowBegin(ui.windowSending, key)) return;
+    ui.windowActs.set(key, act);
+    ui.windowTurn += 1;
+    const title = t(`window.failed.${act}`, { name: name || env });
     try {
-      const result = await invoke("station_action", { env, action });
+      render(true);
+      if (name) {
+        // What was typed or dragged on the page goes out first, a button
+        // held down with its release: the target takes none of it later.
+        if (screenDrag && screenDrag.env === env && screenDrag.name === name) screenDragRelease();
+        while (screenSending) await pause(20);
+      }
+      const answer = await invoke(name ? "target_window" : "env_window", name ? { env, name, ...request } : { env, ...request });
+      if (!answer || answer.ok !== true) showRefusal(title, answer && answer.error);
+      else if (list(answer.data && answer.data.warnings).length > 0) {
+        showToast("ok", t(`window.${act}`), answer.data.warnings.join(" · "));
+      }
+    } catch (error) {
+      showRefusal(title, error);
+    } finally {
+      ui.windowTurn += 1;
+      if (name) await readTargetStatus(env, name);
+      else {
+        // A read already on its way may be from before the command.
+        while (polling) await pause(50);
+        await refresh();
+      }
+      ui.windowSending.delete(key);
+      ui.windowActs.delete(key);
+      render(true);
+    }
+  }
+
+  // One thing at a time to a workspace. `send` is the call; the words come
+  // from the action's name.
+  async function runOn(env, action, send) {
+    if (!invoke || ui.pending) return null;
+    ui.pending = { env, action };
+    render(true);
+    let result = null;
+    try {
+      result = await send();
       if (result && result.ok === true) {
         // A handover whose checkpoint could not be made still went through;
         // say so, in the interface's own words.
         const data = result.data || {};
         const unkept = (action === "takeover" || action === "handback") && !data.checkpoint && list(data.warnings).length > 0;
-        showToast("ok", t(`toast.done.${action}`, { name: env }), unkept ? t(`toast.unkept.${action}`) : "");
-      } else showFailure(t(`toast.failed.${action}`, { name: env }), result && result.error);
+        // Handing back is the moment to see what is claimed and what holds.
+        const claims = action === "handback" ? logic.claimsDigest({ counts: data.claims }) : null;
+        showToast("ok", t(`toast.done.${action}`, { name: env }), [unkept ? t(`toast.unkept.${action}`) : "", claims ? claimsText(claims) : ""].filter(Boolean).join(" "));
+      } else if (action === "start" || action === "restore") showRefusal(t(`toast.failed.${action}`, { name: env }), result && result.error);
+      else showFailure(t(`toast.failed.${action}`, { name: env }), result && result.error);
     } catch (error) {
       showFailure(t(`toast.failed.${action}`, { name: env }), error);
     } finally {
       ui.pending = null;
       await refresh();
+      readMachine(env, true);
       render(true);
     }
+    return result && result.ok === true ? result.data || {} : null;
+  }
+
+  async function runStationAction(env, action) {
+    const done = await runOn(env, action, () => invoke("station_action", { env, action }));
+    // The comparison is a job: its page shows it at work, then the result.
+    if (action === "changes" && done && done.job) openJob(done.job, env);
+  }
+
+  function runRestore(env, checkpoint) {
+    return runOn(env, "restore", () => invoke("env_restore", { env, checkpoint }));
   }
 
   async function cancelJob(job) {
@@ -3745,15 +4995,7 @@
         // Keep what was read last; the next tick tries again.
       }
       readLive();
-      if (ui.view === "tree") {
-        // Its own failure is not the runtime's: keep what was read last and
-        // try again on the next tick.
-        try {
-          trees = await invoke("tree_snapshot");
-        } catch {
-          if (!trees) trees = { trees: [], left_out: 0, errors: [{ method: "tree_snapshot" }] };
-        }
-      }
+      if (ui.view === "records" && ui.records && ui.records.open && ui.records.open.kind === "job") readJob(ui.records.open.id);
       if (stale) {
         stale = false;
         render(true);
@@ -3776,39 +5018,51 @@
 
   let paletteItems = [];
   let paletteIndex = 0;
+  let paletteEvidence = []; // the newest evidence, read when the palette opens
 
-  function paletteCommands() {
+  function paletteCommands(query) {
+    const place = (label, run, also) => ({ label, run, also, group: t("palette.group.go") });
     const commands = [
-      ["inbox", "nav.inbox"],
-      ["stations", "nav.stations"],
-      ["tree", "nav.tree"],
-      ["log", "nav.log"],
-      ["settings", "nav.settings"],
-      ["builder", "settings.builder"],
-    ].map(([view, key]) => ({ label: t("palette.go", { name: t(key) }), run: () => go(view) }));
-    for (const view of snapshot ? list(snapshot.stations) : []) {
+      place(t("nav.inbox"), () => go("inbox")),
+      place(t("nav.stations"), () => go("stations")),
+      place(t("nav.records"), () => openRecords({}), t("palette.also.records")),
+      place(t("nav.settings"), () => go("settings")),
+    ];
+    for (const view of sortedStations(snapshot)) {
       const name = view.list.name;
-      if (stateOf(view) === "ready") {
-        const action = userControls(view) ? "handback" : "takeover";
-        commands.push({ label: t(`palette.${action}`, { name }), run: () => runStationAction(name, action) });
-      }
-      if (stateOf(view) === "ready" || stateOf(view) === "failed") {
-        commands.push({
-          label: t("palette.down", { name }),
-          run: () => {
-            openStation(name);
-            armStop(name);
-          },
-        });
+      const act = (label, run) => ({ label, run, group: t("palette.group.do") });
+      commands.push(place(t("machine.open", { name }), () => openStation(name)));
+      for (const target of isLive(view) ? list(targetsOf(name)) : []) commands.push(place(t("target.of", { name: target.name, env: name }), () => openStation(name, target.name)));
+      const actions = logic.machineActions(view);
+      if (actions.primary) commands.push(act(t(`palette.${actions.primary}`, { name }), () => runStationAction(name, actions.primary)));
+      if (actions.terminal) commands.push(act(t("action.terminal.of", { name }), () => runStationAction(name, "terminal")));
+      if (actions.stop) commands.push(act(t("palette.down", { name }), () => askStop(name)));
+    }
+    for (const [env, answer] of ui.claims) {
+      if (!stationOf(env) || !logic.claimsDigest(answer)) continue;
+      commands.push(place(t("claims.of", { name: env }), () => openClaims(env)));
+      for (const claim of logic.claimRows(answer)) {
+        commands.push({ label: claim.text, also: `${claim.check} ${env}`, group: t("claims.of", { name: env }), deep: true, run: () => { openClaims(env); showDetail({ kind: "claim", id: `${env} ${claim.id}` }); } });
       }
     }
-    if (invoke) commands.push({ label: t("palette.quit"), run: () => invoke("request_quit").then(refresh) });
-    return commands;
+    for (const name of SETTINGS) commands.push({ ...place(`${t("nav.settings")}: ${t(`settings.${name}`)}`, () => go("settings", name)), deep: true });
+    commands.push(place(t("settings.builder"), () => go("builder")));
+    if (invoke) commands.push({ label: t("palette.quit"), group: t("palette.group.do"), run: () => invoke("request_quit").then(refresh) });
+    const known = new Set();
+    for (const item of paletteEvidence) {
+      known.add(item.id);
+      commands.push({ label: `${t("evidence.named", { id: item.id })} · ${t(`mark.${item.verdict}`)} · ${item.workspace}${item.check_file ? ` · ${item.check_file}` : ""}`, also: `${item.id} ${item.job}`, group: t("palette.group.evidence"), deep: true, run: () => openEvidence(item.id) });
+    }
+    const typed = query.trim();
+    // A number that is not among the newest can still be asked for.
+    if (/^e[0-9]+$/.test(typed) && !known.has(typed)) commands.push({ label: t("evidence.named", { id: typed }), also: typed, deep: true, group: t("palette.group.evidence"), run: () => openEvidence(typed) });
+    const found = logic.paletteMatches(commands, query);
+    if (typed) found.push({ label: t("palette.search", { text: typed }), group: t("palette.group.go"), run: () => openRecords({ text: typed }) });
+    return found;
   }
 
   function renderPalette() {
-    const query = $("palette-input").value.trim().toLowerCase();
-    paletteItems = paletteCommands().filter((command) => command.label.toLowerCase().includes(query));
+    paletteItems = paletteCommands($("palette-input").value);
     paletteIndex = Math.min(paletteIndex, Math.max(0, paletteItems.length - 1));
     const box = $("palette-list");
     if (paletteItems.length === 0) {
@@ -3817,28 +5071,41 @@
     }
     box.replaceChildren(
       ...paletteItems.map((command, index) =>
-        h("button", {
-          class: "palette-option",
-          type: "button",
-          role: "option",
-          text: command.label,
-          "aria-selected": String(index === paletteIndex),
-          onclick: () => runPalette(index),
-        }),
+        h(
+          "button",
+          { class: "palette-option", type: "button", role: "option", tabindex: "-1", id: `palette-${index}`, "aria-selected": String(index === paletteIndex), onclick: () => runPalette(index) },
+          h("span", { text: command.label }),
+          h("span", { class: "sub", text: command.group }),
+        ),
       ),
     );
+    const chosen = $(`palette-${paletteIndex}`);
+    if (chosen) chosen.scrollIntoView({ block: "nearest" });
+    $("palette-input").setAttribute("aria-activedescendant", `palette-${paletteIndex}`);
   }
 
+  let paletteFrom = null;
   function openPalette() {
+    closeMenu(false);
+    paletteFrom = document.activeElement;
     $("palette").hidden = false;
     $("palette-input").value = "";
     paletteIndex = 0;
     renderPalette();
     $("palette-input").focus();
+    if (invoke) {
+      read("evidence.list", { limit: 50 }).then((answer) => {
+        if (!answer.ok) return;
+        paletteEvidence = list(answer.data.evidence).slice().reverse();
+        if (!$("palette").hidden) renderPalette();
+      });
+    }
   }
 
   function closePalette() {
     $("palette").hidden = true;
+    if (paletteFrom && document.contains(paletteFrom)) paletteFrom.focus({ preventScroll: true });
+    paletteFrom = null;
   }
 
   function runPalette(index) {
@@ -3857,8 +5124,11 @@
     else delete document.documentElement.dataset.theme;
   }
 
+  // ⌘1 to ⌘3 for the areas, ⌘, for Settings as in every Mac app.
+  const VIEW_KEYS = { 1: "inbox", 2: "stations", 3: "records", 4: "settings", ",": "settings" };
+
   function bind() {
-    for (const button of document.querySelectorAll(".nav-item")) {
+    for (const button of document.querySelectorAll(".nav-item[data-view]")) {
       button.addEventListener("click", () => go(button.dataset.view));
     }
     $("builder-back").addEventListener("click", () => go("settings"));
@@ -3899,11 +5169,12 @@
         event.preventDefault();
         return;
       }
-      if (command && ["1", "2", "3", "4", "5"].includes(event.key)) {
+      if (command && VIEW_KEYS[event.key]) {
         event.preventDefault();
-        go(VIEWS[Number(event.key) - 1]);
-      } else if (event.key === "Escape" && !$("toast").hidden) {
-        hideToast();
+        go(VIEW_KEYS[event.key]);
+      } else if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
+        if (!$("toast").hidden) hideToast();
+        else if (event.target.id !== "screen-box" && (ui.view === "stations" ? ui.detail : ui.view === "records" && ui.records.open)) closeDetail();
       }
     });
   }
@@ -3955,14 +5226,12 @@
     });
   }
 
-  window.SysembleView = { deriveInbox, sentence, stationLine, healthChecks, go };
-
   applyTheme();
   I.apply();
   bind();
   const params = new URLSearchParams(window.location.search);
   const initial = params.get("view");
-  if (VIEWS.includes(initial)) ui.view = initial;
+  if (initial && logic.viewOf(initial)) ui.view = logic.viewOf(initial);
   const demo = params.get("demo");
   if (!invoke && demo) {
     loadDemo(demo).then(() => {

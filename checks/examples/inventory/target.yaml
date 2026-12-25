@@ -1,0 +1,11 @@
+# The machine the example looks at: put your own here. Any user that may log
+# in over SSH will do; the queries need no other rights.
+apiVersion: sysemble.dev/target/v1
+image: machine/disk.raw
+arch: aarch64
+backend: peer
+cpus: 2
+memory_mb: 2048
+network: ssh
+access:
+  ssh: {user: root, key: machine/id_ed25519}

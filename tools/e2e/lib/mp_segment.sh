@@ -39,11 +39,12 @@ MP_LOGIN_S=""
 # shifted symbol of the contract.
 MP_LINE='Ab1 XYZ !@#$%^&*()_+{}|:"<>?~'
 # What R502 types at the login prompt and reads back from the screen: the
-# same without what the recognizer is known to misread on this console font
-# (MP R502, 2026-12-14: Z as 2, ! as ?, @ as e, # as u, % as /, * as x, {
-# as 0, | as I, ~ as ", and ^ and } not read at all; $ and < read right in
-# one run and as S and ‹ in the next). Which characters arrive is R508's.
-MP_OCR_LINE='Ab1 XY &()_+:">?'
+# symbols the recognizer reads on this console font, each apart from the next.
+# Measured on macOS 27.3.1 (2026-12-25, MP contract revision 5): run together,
+# `:">?` comes back as Vietnamese letters, at any enlargement and with every
+# recognizer revision; apart they are read. Not in the line because they are
+# misread: ! @ $ % { } | ~ and Z. Which characters arrive is R508's.
+MP_OCR_LINE='Ab1 XY &()_+ : " > ?'
 MP_URL_BASE=https://cloud.debian.org/images/cloud/trixie/latest
 MP_IMAGE_NAME=debian-13-generic-arm64
 
@@ -751,9 +752,9 @@ steps:
 EOF
   run_cli_timeout 60 verify "$MP_ENV" --file mp/check-vexec.yaml --json
   [ "$(mp_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mp_add "verify.run assert exec code=$(mp_code): $(mp_show "$OUT" 300)"
-  [ "$(jq -cS '.error.details' "$OUT" 2>/dev/null)" = '{"available":"later","backend":"peer","method":"verify.run","package":"P2b","step":2}' ] \
+  [ "$(jq -cS '.error.details' "$OUT" 2>/dev/null)" = '{"available":"never","backend":"peer","method":"verify.run","package":null,"step":2}' ] \
     || mp_add "verify.run assert exec details=$(jq -cS '.error.details' "$OUT" 2>/dev/null)"
-  [ "$(jqr '.error.message // empty' "$OUT")" = '平级被测机的封闭判定还不能进被测系统（P2b）' ] \
+  [ "$(jqr '.error.message // empty' "$OUT")" = '这台被测机没有进出的通道' ] \
     || mp_add "verify.run assert exec message=$(jqr '.error.message' "$OUT")"
 
   run_cli_timeout 60 target exec "$MP_ENV" --name pa --json -- true
@@ -764,7 +765,7 @@ EOF
   run_cli_timeout 60 job list --json
   [ "$(jq '.data.jobs | length' "$OUT" 2>/dev/null)" = "$jobs_before" ] || mp_add "a job was made: $(mp_show "$OUT" 300)"
   [ "$(find "$SYSEMBLE_HOME/evidence" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')" = "$evidence_before" ] || mp_add "evidence was made"
-  mp_done "bisect and baseline verdict keep the old refusal; assert text in both entries and a sealed assert exec answer with the table; no job, no evidence"
+  mp_done "bisect and baseline verdict keep the old refusal; assert text in both entries and a sealed assert exec without a way in answer with the table; no job, no evidence"
 }
 
 # P1b (acceptance 14): until the guest has its address from the runtime's
@@ -1650,7 +1651,7 @@ mp_segment_run() {
   mp_check R508 "every character as the guest received it" r508
   mp_check R505 "third peer target refused" r505
   mp_check R506 "stop, start again, remove" r506
-  mp_check R507 "bisect, baseline, text and P2b refusals" r507
+  mp_check R507 "bisect, baseline, text and no-way-in refusals" r507
   mp_check R509 "in over SSH with a key" r509
   mp_check R510 "32 MiB each way" r510
   mp_check R511 "nothing gets out" r511
@@ -1667,5 +1668,6 @@ mp_segment_run() {
   mp_check R522 "virtualized verdict fixed cost" r522
   mp_check R523 "kill the runtime at verdict machine ready and recover" r523
   mp_check R524 "cancel a verdict after verdict machine ready" r524
+  mp2b_checks
   mp_end
 }

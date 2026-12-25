@@ -1,0 +1,11 @@
+# Security baseline, from outside: the SSH server, asked by the checker
+# machine of a sealed verdict which logins it takes, offers neither passwords
+# nor keyboard-interactive. No password is tried. It runs in `verify.run`
+# only (docs/design/0035-assert-probe.md).
+apiVersion: sysemble.dev/check/v1
+target: checks/baseline/target.yaml
+security_baseline: {id: ssh-keys-only-outside, title: "SSH accepts keys only, seen from outside"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - assert: {probe: {ssh_password: refused}}

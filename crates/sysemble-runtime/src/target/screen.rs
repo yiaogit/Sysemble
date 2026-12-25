@@ -323,7 +323,7 @@ impl Target<'_> {
         scale: Option<u32>,
     ) -> Result<TargetFrameResult, ApiError> {
         let invalid = |message: String| ApiError::new(ErrorCode::SysembleInvalidArgument, message);
-        let wanted = region.map(Region::parse).transpose().map_err(&invalid)?;
+        let wanted = region.map(Region::parse).transpose().map_err(invalid)?;
         let factor = scale.unwrap_or(1);
         if !(1..=4).contains(&factor) {
             return Err(invalid(format!(

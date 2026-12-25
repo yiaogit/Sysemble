@@ -8,8 +8,9 @@ steps:
   # directory, so a login user that is not root goes through `sudo -n`; where
   # that is not allowed, `sudo` says so and the step fails with it. A
   # directory `find` cannot read makes it end with another exit code instead
-  # of a silent "none".
+  # of a silent "none". All of it runs in `sh`: a login shell that does not
+  # split `$as` into words (zsh) would look for a program "sudo -n".
   - assert:
-      exec: "as=; [ \"$(id -u)\" -eq 0 ] || as='sudo -n'; $as find / -xdev -type d -perm -0002 ! -perm -1000 -print"
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as find / -xdev -type d -perm -0002 ! -perm -1000 -print'"
       expect_exit: 0
       expect_stdout: ""

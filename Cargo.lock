@@ -445,6 +445,7 @@ dependencies = [
  "sha2",
  "sysemble-api",
  "sysemble-env",
+ "sysemble-verify",
 ]
 
 [[package]]
@@ -455,6 +456,14 @@ dependencies = [
  "serde_json",
  "sysemble-api",
  "sysemble-runtime",
+]
+
+[[package]]
+name = "sysemble-verify"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

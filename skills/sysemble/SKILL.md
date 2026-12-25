@@ -18,8 +18,10 @@ version.
 
 The guide covers `backend: peer` targets: a `check/v1` check can be
 self-tested and given a sealed verdict on one. `check/v2`, matrices,
-bisection, baselines, `assert text`, and the sealed verdict's `copy`,
-`assert exec` and `assert file_sha256` (P2b) are not there yet.
+bisection, baselines and `assert text` are not there yet. A sealed verdict's
+`copy`, `sbom`, `assert exec` and `assert file_sha256` need the checker machine's image
+on the host. `assert probe`, that machine's own look from outside at a named TCP
+port or at the SSH logins on offer, works in a sealed verdict only.
 
 If the command is missing, or its output does not start with
 `sysemble skill v<version>` and end with `<!-- sysemble-skill-end -->`, stop and

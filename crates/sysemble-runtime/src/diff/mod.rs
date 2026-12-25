@@ -29,6 +29,7 @@ use sysemble_api::{ApiError, EnvDiffParams, EnvDiffResult, ErrorCode};
 use crate::jobs::HostJobContext;
 use crate::runner::{guest_disk, guest_tool_path, Runner, RunnerConfig, RunnerSpec};
 use crate::server::event::EventSink;
+use crate::supervisor::window::CloseReason;
 use crate::supervisor::{access_for, GUEST_TOOL};
 
 fn check_overall(started: Instant, limit: Duration) -> Result<(), ApiError> {
@@ -425,6 +426,7 @@ impl TemporarySnapshot {
             ));
         }
         if record.state == "ready" {
+            supervisor.close_windows(env, CloseReason::Diff)?;
             let access = access_for(supervisor.home(), record);
             supervisor.deliver_guest_tool(&access).map_err(|_| {
                 ApiError::new(

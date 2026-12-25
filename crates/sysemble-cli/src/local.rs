@@ -96,7 +96,7 @@ pub const WHEN_TO_USE: &str = "\
 用 `sysemble target up` 启动，用 `sysemble target wait` 等到某个启动阶段或某行文字；\
 看串口用 `sysemble target serial`，看屏幕用 `sysemble target ui` 或 `sysemble target frame`，\
 打字用 `sysemble target input`，登录后用 `sysemble target exec` 和 `sysemble target copy`。\
-arm64 云镜像要接近原生速度时，定义里写 `backend: peer`；这种被测机的 `check/v1` 检验可以做自测与封闭判定，判定时没有网卡；`check/v2`、矩阵、二分、基线、`assert text`、封闭判定里的 `copy`、`assert exec`、`assert file_sha256`（P2b）还不做，也没有存档与故障注入（`check/v1` 的 `power_cut` 除外）。
+arm64 云镜像要接近原生速度时，定义里写 `backend: peer`；这种被测机的 `check/v1` 检验可以做自测与封闭判定，判定时它出不了网（封闭判定里的 `copy`、`assert exec`、`assert file_sha256` 由另起的一台检验机来做，本机要有它的镜像；`assert probe` 由它从外面看：连点名的端口、问 SSH 收不收口令，只在封闭判定里有）；`check/v2`、矩阵、二分、基线、`assert text` 还不做，也没有存档与故障注入（`check/v1` 的 `power_cut` 除外）。
 4. **故意弄坏它。** 多台被测机放进没有出口的命名网络（`sysemble net create`）；\
 拔网线、加延迟和丢包用 `sysemble target link`；磁盘写错误、内存压力和拨表用 `sysemble target fault`；\
 检验文件里还能写断电。故障没能造成时，那一步的结果是“没有结论”，不会算作通过。
@@ -155,9 +155,11 @@ log in), start it with `sysemble target up`, and wait for a boot stage or a line
 with `sysemble target ui` or `sysemble target frame`, type with `sysemble target input`, and \
 once it is up use `sysemble target exec` and `sysemble target copy`. For an arm64 cloud image \
 at near-native speed, write `backend: peer` in the definition; such a target can be self-tested \
-and given a sealed verdict by a `check/v1` check, without a network card during a verdict. \
-`check/v2`, matrices, bisection, baselines, `assert text`, and the sealed verdict's `copy`, \
-`assert exec` and `assert file_sha256` (P2b) are not there yet; neither are checkpoints or \
+and given a sealed verdict by a `check/v1` check, with no way out during a verdict (a sealed verdict's `copy`, \
+`assert exec` and `assert file_sha256` go in from a separate checker machine, whose image has \
+to be on this host; `assert probe` is that machine's own look from outside, at a TCP port you \
+name or at whether SSH takes passwords, and exists in sealed verdicts only). `check/v2`, matrices, bisection, baselines and `assert text` are not there \
+yet; neither are checkpoints or \
 fault injection (except `check/v1`'s `power_cut`).
 4. **Break it on purpose.** Put several targets on named networks with no way out \
 (`sysemble net create`); pull a cable, or add delay and loss, with `sysemble target link`; \

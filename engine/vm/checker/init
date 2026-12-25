@@ -1,0 +1,62 @@
+#!/bin/busybox sh
+# The whole user space of the checker machine of a sealed verdict
+# (docs/plan/MP2b-contract.md item 5): its few drivers, one address on its
+# one network card, and the program that does what the runtime asks. There is
+# no login, no server but that program's, and nothing on disk that stays.
+#
+# The runtime reads the console (hvc0). What is printed here is noise to it
+# and kept, its end, in the evidence for a person to read.
+
+bb=/bin/busybox
+export PATH=/usr/bin:/bin
+export HOME=/root
+
+say() { echo "checker-init: $*"; }
+
+stop() {
+  say "$*"
+  $bb sync
+  # The machine ends, and the runtime sees at once that it has.
+  $bb poweroff -f
+  while :; do $bb sleep 60; done
+}
+
+$bb mount -t proc proc /proc
+$bb mount -t sysfs sysfs /sys
+$bb mount -t devtmpfs devtmpfs /dev
+$bb mount -t tmpfs -o mode=0755 tmpfs /run
+$bb mount -t tmpfs -o mode=1777 tmpfs /tmp
+exec </dev/console >/dev/console 2>&1
+
+# In the order they need each other; the build wrote the list. What the
+# kernel has built in is not in it.
+while read -r module; do
+  [ -n "$module" ] || continue
+  $bb insmod "/modules/$module" || say "cannot load $module"
+done </modules/list
+
+# The disk (its end carries what this verdict needs), the console and the
+# card appear a moment after their drivers.
+tries=0
+until [ -b /dev/vda ] && [ -c /dev/hvc0 ] && [ -d /sys/class/net/eth0 ]; do
+  tries=$((tries + 1))
+  [ "$tries" -le 200 ] || stop "no disk, console or network card within 10 s"
+  $bb sleep 0.05
+done
+
+# From here on the kernel prints only what ends the machine: the console is
+# the runtime's.
+echo 1 >/proc/sys/kernel/printk
+
+# The runtime's end of the card is 192.168.127.1. No route, no name server:
+# there is nowhere else to go.
+$bb ip link set lo up
+$bb ip addr add 192.168.127.2/24 dev eth0 || stop "no address"
+$bb ip link set eth0 up || stop "the network card does not come up"
+
+/bin/sysemble-guest target checker \
+  --console /dev/hvc0 \
+  --payload /dev/vda \
+  --listen 192.168.127.2:2222 \
+  --dir /run/checker
+stop "the checker's program ended with $?"

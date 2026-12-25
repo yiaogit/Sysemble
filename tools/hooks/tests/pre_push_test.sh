@@ -218,6 +218,8 @@ done
 mkdir -p "$WORK/tools/hooks"
 cp "$SRC/tools/hooks/pre-push" "$WORK/tools/hooks/pre-push"
 cp "$SRC/tools/hooks/install.sh" "$WORK/tools/hooks/install.sh"
+cp "$SRC/tools/hooks/e2e_common.sh" "$WORK/tools/hooks/e2e_common.sh"
+cp "$SRC/tools/e2e/nightly.sh" "$WORK/tools/e2e/nightly.sh"
 chmod +x "$WORK/tools/hooks/pre-push" "$WORK/tools/hooks/install.sh"
 
 mkdir -p "$WORK/engine/vm/image/build"
@@ -227,6 +229,19 @@ JSON
 
 git -C "$WORK" add -A
 git -C "$WORK" commit -qm "initial"
+
+# Sections 1 to 15 are about the smoke tier: the full suite passed just now on
+# the first commit, an ancestor of all that follow. Section 16 is about that
+# second record.
+full_record_file() {
+  printf '%s/.git/sysemble/e2e-full-pass' "$WORK"
+}
+set_full_record() { # hours-ago commit
+  mkdir -p "$WORK/.git/sysemble"
+  printf '%s %s\n' "$(($(date +%s) - $1 * 3600))" "$2" >"$(full_record_file)"
+}
+set_full_record 0 "$(git -C "$WORK" rev-parse HEAD)"
+unset SYSEMBLE_E2E_FULL_MAX_HOURS SYSEMBLE_E2E_FULL_CMD
 
 export FAKE_COUNTER_DIR="$COUNTERS"
 export SYSEMBLE_E2E_CMD="bash '$FAKE_E2E'"
@@ -832,6 +847,147 @@ SYSEMBLE_E2E_CMD=$OLD_E2E_CMD
 export SYSEMBLE_E2E_CMD
 export SYSEMBLE_E2E_CAFFEINATE="$FAKE_CAFFEINATE"
 unset SLEEPY_E2E_PID_FILE
+
+# ---------------------------------------------------------------------------
+# 16. The two tiers: the smoke tier's record and a fresh pass of the full suite.
+# ---------------------------------------------------------------------------
+
+unset SYSEMBLE_E2E_CAFFEINATE
+export SYSEMBLE_E2E_CAFFEINATE=
+FIRST_COMMIT=$(git -C "$WORK" rev-list --max-parents=0 HEAD)
+E2E_ARGS="$COUNTERS/e2e.args"
+
+refused() { # description; the last push was refused and says how to go on
+  if grep -q 'REFUSED' "$PUSH_LOG" && grep -q 'bash tools/e2e/nightly.sh' "$PUSH_LOG"; then
+    pass "$1"
+  else
+    fail "$1: $(tail -n 4 "$PUSH_LOG" | tr '\n' ' ')"
+  fi
+}
+push_is() { # allowed|refused branch smoke-runs description
+  local e result=refused
+  e=$(calls "$E2E_CALLS")
+  if run_git_push origin "HEAD:$2"; then result=allowed; fi
+  expect_eq "$4: $1" "$1" "$result"
+  expect_eq "$4: smoke runs" "$((e + $3))" "$(calls "$E2E_CALLS")"
+  [ "$1" = allowed ] || refused "$4: the message names the nightly script"
+}
+
+printf '\n--- 16a. both records ---\n'
+commit_file crates/placeholder.txt "crates change for the tiers"
+push_is allowed tiers-setup 1 "16a: no smoke pass, fresh full pass of an ancestor"
+push_is allowed tiers-both 0 "16a: smoke pass and fresh full pass"
+set_full_record 23 "$FIRST_COMMIT"
+push_is allowed tiers-23h 0 "16a: a full pass of 23 hours ago"
+
+printf '\n--- 16b. smoke pass, no usable full pass ---\n'
+set_full_record 25 "$FIRST_COMMIT"
+push_is refused tiers-stale 0 "16b: a full pass of 25 hours ago"
+export SYSEMBLE_E2E_FULL_MAX_HOURS=48
+push_is allowed tiers-48h 0 "16b: the same with a limit of 48 hours"
+export SYSEMBLE_E2E_FULL_MAX_HOURS=always
+push_is refused tiers-badlimit 0 "16b: a limit that is no number counts as 24"
+unset SYSEMBLE_E2E_FULL_MAX_HOURS
+set_full_record -2 "$FIRST_COMMIT"
+push_is refused tiers-future 0 "16b: a full pass from the future"
+printf 'garbage\n' >"$(full_record_file)"
+push_is refused tiers-garbage 0 "16b: a record that cannot be read"
+rm -f "$(full_record_file)"
+push_is refused tiers-missing 0 "16b: no full pass"
+expect_eq "16b: nothing reached the remote" "none" \
+  "$(git --git-dir="$REMOTE" rev-parse --verify refs/heads/tiers-missing 2>/dev/null || printf 'none\n')"
+
+printf '\n--- 16c. a full pass of a commit that is no ancestor ---\n'
+SIDE=$(git -C "$WORK" commit-tree -p "$FIRST_COMMIT" -m side "HEAD^{tree}")
+set_full_record 0 "$SIDE"
+push_is refused tiers-side 0 "16c: a full pass on a side branch"
+expect_ok "16c: the message says so" grep -q 'not an ancestor' "$PUSH_LOG"
+printf '%s %s\n' "$(date +%s)" "$FIRST_COMMIT" >"$(full_record_file)"
+printf '%s %s\n' "$(date +%s)" "$SIDE" >>"$(full_record_file)"
+push_is allowed tiers-two 0 "16c: an earlier fresh pass of an ancestor still counts"
+
+printf '\n--- 16d. neither record ---\n'
+rm -f "$(full_record_file)"
+commit_file crates/placeholder.txt "crates change with neither record"
+record_before=$(record_value)
+push_is refused tiers-neither 1 "16d: neither record"
+expect_ne "16d: the smoke pass was recorded" "$record_before" "$(record_value)"
+
+printf '\n--- 16e. the commit that is pushed, not the one checked out ---\n'
+set_full_record 0 "$FIRST_COMMIT"
+OLDER=$(git -C "$WORK" rev-parse HEAD~1)
+e=$(calls "$E2E_CALLS")
+if run_git_push origin "$OLDER:refs/heads/tiers-older"; then
+  fail "16e: a commit without a smoke pass was pushed on the pass of HEAD"
+else
+  pass "16e: a commit without a smoke pass is refused, whatever HEAD has"
+fi
+expect_eq "16e: nothing was run for it" "$e" "$(calls "$E2E_CALLS")"
+expect_ok "16e: the message says to check it out" grep -q 'Check that commit out' "$PUSH_LOG"
+
+printf '\n--- 16f. the default command is the smoke tier ---\n'
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s"\n' "$E2E_ARGS" >"$WORK/tools/e2e/runtime_real.sh"
+git -C "$WORK" add -A
+git -C "$WORK" commit -qm "test: a stand-in suite"
+OLD_E2E_CMD=$SYSEMBLE_E2E_CMD
+unset SYSEMBLE_E2E_CMD
+if run_git_push origin HEAD:tiers-default; then pass "16f: push succeeded"; else fail "16f: push failed"; fi
+expect_eq "16f: the suite was called with --smoke" "--smoke" "$(cat "$E2E_ARGS" 2>/dev/null)"
+export SYSEMBLE_E2E_CMD=$OLD_E2E_CMD
+
+printf '\n--- 16g. nightly.sh ---\n'
+NIGHTLY_OUT="$TEST_ROOT/nightly.out"
+FULL_OUTPUT="$TEST_ROOT/full-output"
+export SYSEMBLE_E2E_FULL_CMD="cat '$FULL_OUTPUT'"
+nightly_is() { # exit-code description
+  local rc
+  rm -f "$(full_record_file)"
+  bash "$WORK/tools/e2e/nightly.sh" >"$NIGHTLY_OUT" 2>&1; rc=$?
+  expect_eq "16g: $2: exit code" "$1" "$rc"
+  if [ "$1" -eq 0 ]; then
+    expect_eq "16g: $2: recorded for HEAD" "$(local_head)" "$(awk '{print $2}' "$(full_record_file)" 2>/dev/null)"
+  else
+    expect_ok "16g: $2: not recorded" test ! -e "$(full_record_file)"
+  fi
+}
+# FAKE_UNAME answers every question alike, which is fit for no host.
+export FAKE_UNAME=Linux
+nightly_is 2 "a host that cannot run it"
+unset FAKE_UNAME
+commit_file crates/placeholder.txt "crates change for the nightly"
+printf 'PASS R01 ok\nSKIP R108 waits 60 s, only with --long\nSKIP R610 opening: needs a person, only with --on-screen\n\nSUMMARY 1 passed, 0 failed, 2 skipped\n' >"$FULL_OUTPUT"
+nightly_is 0 "a pass with the skips that belong to --long and --on-screen"
+push_is allowed tiers-nightly 0 "16g: a push right after the nightly, which covers the smoke tier"
+printf 'PASS R01 ok\nSKIP R100 M2 segment: no image\n\nSUMMARY 1 passed, 0 failed, 1 skipped\n' >"$FULL_OUTPUT"
+nightly_is 1 "a segment that was skipped"
+printf 'SKIP another sysemble-vm is still running\n' >"$FULL_OUTPUT"
+nightly_is 1 "a run that did not start"
+printf 'PASS R01 ok\n\nSUMMARY 1 passed, 0 failed, 0 skipped\nSMOKE all listed checks passed: R01\n' >"$FULL_OUTPUT"
+nightly_is 1 "the smoke tier in its place"
+printf 'PASS R01 ok\n\nSUMMARY 1 passed, 0 failed, 0 skipped\n' >"$FULL_OUTPUT"
+OLD_FULL_CMD=$SYSEMBLE_E2E_FULL_CMD
+export SYSEMBLE_E2E_FULL_CMD="$OLD_FULL_CMD; exit 1"
+nightly_is 1 "a suite that failed"
+export SYSEMBLE_E2E_FULL_CMD="$OLD_FULL_CMD; git commit -q --allow-empty -m moved"
+nightly_is 1 "a checkout that moved meanwhile"
+export SYSEMBLE_E2E_FULL_CMD=$OLD_FULL_CMD
+printf 'dirty\n' >>"$WORK/crates/placeholder.txt"
+nightly_is 2 "uncommitted changes"
+git -C "$WORK" checkout -q -- crates/placeholder.txt
+unset SYSEMBLE_E2E_FULL_CMD SYSEMBLE_E2E_CAFFEINATE
+
+printf '\n--- 16h. the smoke list names checks the suite has ---\n'
+unknown_smoke_ids() { # list; the ids no script of the suite runs
+  local id
+  for id in $(printf '%s' "$1" | tr ',' ' '); do
+    grep -qE "^[[:space:]]*([a-z0-9]+_)?check $id \"" "$SRC/tools/e2e/runtime_real.sh" "$SRC"/tools/e2e/lib/*_segment.sh \
+      || printf '%s ' "$id"
+  done
+}
+SMOKE_LIST=$(sed -n 's/^SMOKE_IDS="\([^"]*\)"$/\1/p' "$SRC/tools/e2e/runtime_real.sh")
+expect_ne "16h: the list is there" "" "$SMOKE_LIST"
+expect_eq "16h: every listed id is a check of the suite" "" "$(unknown_smoke_ids "$SMOKE_LIST")"
+expect_eq "16h: an id that is gone is noticed" "R999 " "$(unknown_smoke_ids "R01,R999")"
 
 # ---------------------------------------------------------------------------
 # Summary

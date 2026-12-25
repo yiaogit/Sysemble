@@ -33,6 +33,7 @@ pub mod input;
 pub mod keys;
 pub mod launch;
 pub mod look;
+pub mod outside;
 pub mod peer;
 pub mod picture;
 pub mod progress;

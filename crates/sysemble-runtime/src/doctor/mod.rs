@@ -252,6 +252,37 @@ pub fn run(
             Box::new(move || artifacts_check(&home)),
         ));
     }
+    {
+        let supervisor = supervisor.clone();
+        plans.push(Plan::new(
+            "runtime-offline",
+            "import what is missing with `sysemble image import <file>`, and stop the workspaces \
+             that run with their network on",
+            Box::new(move || match supervisor {
+                Some(supervisor) => supervisor.offline_readiness(),
+                None => (true, "not known without a running supervisor".to_string()),
+            }),
+        ));
+    }
+
+    // Only where there is one: most homes have none.
+    if let Some(said) = crate::gc::carried::doctor_line(&crate::gc::carried::states(&home)) {
+        plans.push(Plan::new(
+            "runtime-replay-states",
+            "informational; remove one with `sysemble state rm <id>`",
+            Box::new(move || (true, said)),
+        ));
+    }
+
+    // Only when it is so: a runtime with room enough has nothing to say.
+    if let Some(complaint) = crate::files::complaint() {
+        plans.push(Plan::new(
+            "runtime-open-files",
+            "raise the hard limit of open files of the session the app is started from \
+             (`launchctl limit maxfiles`), then start it again",
+            Box::new(move || (false, complaint)),
+        ));
+    }
 
     let checks = plans
         .into_iter()
@@ -1551,7 +1582,7 @@ mod tests {
     fn every_check_passes_on_a_healthy_layout() {
         let base = baseline();
         let result = run(base.home.path(), None, options(&base));
-        assert_eq!(result.checks.len(), 12, "{:?}", result.checks);
+        assert_eq!(result.checks.len(), 13, "{:?}", result.checks);
         for check in &result.checks {
             assert!(check.ok, "{} failed: {}", check.name, check.detail);
             assert!(check.name.starts_with("runtime-"));
@@ -1876,7 +1907,7 @@ mod tests {
         for check in &result.checks {
             assert!(check.ok, "{} failed: {}", check.name, check.detail);
         }
-        assert_eq!(result.checks.len(), 12);
+        assert_eq!(result.checks.len(), 13);
     }
 
     #[test]
@@ -1999,7 +2030,7 @@ mod tests {
         assert!(!helper.ok);
         assert!(helper.detail.contains("timed out"), "{}", helper.detail);
         assert!(helper.detail.contains("fix:"));
-        assert_eq!(result.checks.len(), 12);
+        assert_eq!(result.checks.len(), 13);
         assert!(check(&result, "runtime-budget").ok);
     }
 
@@ -2034,7 +2065,7 @@ mod tests {
         let started = Instant::now();
         let result = run(base.home.path(), None, options(&base));
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert_eq!(result.checks.len(), 12);
+        assert_eq!(result.checks.len(), 13);
         // The record claims to be ready but has no live helper, which the
         // consistency check reports; doctor still returns.
         assert!(!check(&result, "runtime-workspaces").ok);

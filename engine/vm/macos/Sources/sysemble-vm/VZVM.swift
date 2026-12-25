@@ -234,6 +234,7 @@ enum VZVMBuilder {
         memoryMB: Int,
         mac: String?,
         display: DisplaySize? = nil,
+        netDescriptor: Int32? = nil,
         serialRead: FileHandle,
         serialWrite: FileHandle
     ) throws -> VZVirtualMachineConfiguration {
@@ -306,7 +307,7 @@ enum VZVMBuilder {
         directorySharingDevices.append(controlDevice)
 
         let network = VZVirtioNetworkDeviceConfiguration()
-        network.attachment = VZNATNetworkDeviceAttachment()
+        network.attachment = SealedCard.attachment(netDescriptor)
         if let mac {
             // `env up` persists one locally-administered address per
             // environment so restarting the guest keeps its DHCP lease/IP.

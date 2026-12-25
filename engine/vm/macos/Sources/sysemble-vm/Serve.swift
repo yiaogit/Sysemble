@@ -61,6 +61,9 @@ struct ServeOptions {
     /// --display <W>x<H>: the workspace has a display (design 0024); never in
     /// runner mode.
     let display: DisplaySize?
+    /// --net-fd: what the network card is attached to instead of the host's
+    /// network (SealedCard.swift); nil in every other machine.
+    let netDescriptor: Int32?
 }
 
 final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
@@ -106,6 +109,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     private var display: WorkspaceDisplay?
     /// The machine stopped and the display went with it.
     private var displayClosed = false
+    /// The last window state seen, for a failure reply after the display
+    /// object has been torn down.
+    private var lastWindowSnapshot: WindowSnapshot?
     private var serialRead: FileHandle?
     private var serialWrite: FileHandle?
     private var signalSources: [DispatchSourceSignal] = []
@@ -124,6 +130,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     private let control = ControlChannel()
     private var controlStarted = false
     private var stopRequested = false
+    private var servicingControl = false
 
     init(options: ServeOptions) {
         self.options = options
@@ -205,6 +212,22 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             vm = virtualMachine
             if let size = options.display {
                 display = WorkspaceDisplay(size: size, machine: virtualMachine)
+                display?.onWindowEvent = { [weak self] payload in
+                    self?.emitEvent(payload)
+                }
+                display?.onServiceTick = { [weak self] in
+                    guard let self else { return }
+                    self.serviceControl()
+                    if self.stopRequested || self.control.sawEOF || self.interruptedSignal != nil {
+                        self.display?.cancelMenuTrackingIfStopping()
+                    }
+                }
+                display?.onSystemTerminationRequest = { [weak self] in
+                    guard let self else { return }
+                    if self.interruptedSignal == nil {
+                        self.interruptedSignal = SIGTERM
+                    }
+                }
             }
 
             return runVM(virtualMachine)
@@ -363,6 +386,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 memoryMB: options.memoryMB,
                 mac: options.mac,
                 display: options.display,
+                netDescriptor: options.netDescriptor,
                 serialRead: readHandle,
                 serialWrite: writeHandle
             )
@@ -468,6 +492,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             guard writeState(.running) else {
                 return fail(HelperError.vm("cannot write \(stateURL.path)"), state: .failed)
             }
+            display?.markReady()
             emitReady(ip)
         case .failed(let reason):
             // A guest bootstrap failure is not a VM-lifecycle failure: the
@@ -629,6 +654,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
 
     /// Drain complete stdin command lines. Runs on the main thread only.
     private func serviceControl() {
+        guard !servicingControl else { return }
+        servicingControl = true
+        defer { servicingControl = false }
         guard controlStarted else { return }
         while let line = control.takeLine() {
             handleControlLine(line)
@@ -648,15 +676,31 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     private func handleControlLine(_ line: String) {
         let command = ControlCommand.parse(line)
         guard let action = command.action else {
-            emitControlError(
-                cmd: command.name,
-                error: command.error ?? "malformed command line"
-            )
+            if command.name == "window" {
+                if let id = command.windowID {
+                    emitWindowFailure(
+                        id: id, error: command.error ?? "malformed command line",
+                        snapshot: windowSnapshotOrInitial(), includeWindow: options.display != nil
+                    )
+                } else {
+                    emitControlError(
+                        cmd: command.name,
+                        error: command.error ?? "malformed command line"
+                    )
+                }
+            } else {
+                emitControlError(
+                    cmd: command.name,
+                    error: command.error ?? "malformed command line"
+                )
+            }
             return
         }
 
         switch action {
         case .pause:
+            // Before the pause: a paused machine takes no key releases.
+            display?.cancelTyping(.pause)
             let outcome = pauseVM()
             if outcome.ok {
                 if !writeState(.running) {
@@ -683,6 +727,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 )
             }
         case .stop:
+            display?.cancelTyping(.stop)
             let started = monotonicMillis()
             stopRequested = true
             emitControlReply(
@@ -692,13 +737,14 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         case .status:
             var extra: [String: Any] = ["ready": ready]
             if let display {
-                // `shown` must always be false: the picture is read, never
-                // put on the host's screen.
+                // `shown` is whether the window is actually on the host's
+                // screen now (never the application's active state).
                 extra["display"] = [
                     "width": display.size.width,
                     "height": display.size.height,
                     "shown": display.shown,
                 ]
+                extra["window"] = display.windowJSON()
             }
             emitControlReply(cmd: command.name, ms: 0, extra: extra)
         case .frame(let path, let known):
@@ -744,7 +790,73 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             case .failed(let reason):
                 emitControlError(cmd: command.name, error: reason)
             }
+        case .window(let windowCommand):
+            handleWindowCommand(windowCommand)
+        case .testWindow(let object):
+            guard let display else {
+                writeJSONLine([
+                    "ok": false, "cmd": "test-window", "do": object["do"] ?? "",
+                    "error": "no display for the test-window action",
+                ])
+                return
+            }
+            var reply = display.testWindowAction(object)
+            reply["cmd"] = "test-window"
+            writeJSONLine(reply)
         }
+    }
+
+    private func windowSnapshotOrInitial() -> WindowSnapshot {
+        if let display { return display.windowSnapshot }
+        if let lastWindowSnapshot { return lastWindowSnapshot }
+        let baseline = options.display ?? DisplaySize(width: 0, height: 0)
+        return WindowSnapshot(width: baseline.width, height: baseline.height)
+    }
+
+    private func handleWindowCommand(_ command: WindowCommand) {
+        if options.display == nil {
+            writeJSONLine([
+                "ok": false, "cmd": "window", "id": command.id,
+                "error": "this machine has no display",
+            ])
+            return
+        }
+        guard let display else {
+            emitWindowFailure(
+                id: command.id,
+                error: displayClosed ? "the machine has stopped" : "the machine is not ready",
+                snapshot: windowSnapshotOrInitial(), includeWindow: true
+            )
+            return
+        }
+        let started = monotonicMillis()
+        display.submitWindowCommand(command) { [weak self] outcome in
+            guard let self else { return }
+            self.lastWindowSnapshot = outcome.window
+            if outcome.ok {
+                self.writeJSONLine([
+                    "ok": true, "cmd": "window", "id": command.id,
+                    "ms": monotonicMillis() - started,
+                    "window": outcome.window.object,
+                ])
+            } else {
+                self.emitWindowFailure(
+                    id: command.id, error: outcome.error ?? "window command failed",
+                    snapshot: outcome.window, includeWindow: true
+                )
+            }
+        }
+    }
+
+    private func emitWindowFailure(id: Int, error: String, snapshot: WindowSnapshot,
+                                   includeWindow: Bool) {
+        var payload: [String: Any] = [
+            "ok": false, "cmd": "window", "id": id, "error": error,
+        ]
+        if includeWindow {
+            payload["window"] = snapshot.object
+        }
+        writeJSONLine(payload)
     }
 
     /// One success reply line; `state` is the helper lifecycle state (the same
@@ -893,6 +1005,8 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     /// resume if paused, request a graceful guest shutdown, bound the wait,
     /// force stop, record the outcome, exit 0.
     private func teardown(reason: String) -> Int32 {
+        display?.cancelTyping(.stop)
+        let endingDisplay = display
         let started = monotonicMillis()
         writeStderr(
             "sysemble-vm: teardown: \(reason); requesting a graceful guest shutdown "
@@ -912,9 +1026,11 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         let outcome = stopVM(grace: options.shutdownTimeout)
         let millis = monotonicMillis() - started
         paused = false
-        // The machine has stopped: the view lets go of it, then the window
-        // goes.
-        display?.close()
+        // The machine has stopped. First answer every window command that
+        // was still active or queued, then let the view go and finally the
+        // window.
+        display?.failPendingWindowCommands()
+        display?.destroy()
         display = nil
         displayClosed = true
         if let message = outcome.message {
@@ -938,6 +1054,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             "sysemble-vm: teardown done: graceful=\(outcome.graceful) "
                 + "ms=\(millis) state=\(outcome.state) reason=\(reason)"
         )
+        endingDisplay?.finishSystemTerminationIfWaiting()
         return 0
     }
 
@@ -1145,7 +1262,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     // MARK: - Results
 
     private func emitReady(_ ip: String) {
-        let fields: [String: Any] = [
+        var fields: [String: Any] = [
             "state": Lifecycle.running.rawValue,
             "name": options.name,
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
@@ -1155,6 +1272,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             "serial_log": serialLogURL.path,
             "started_at": startedAt,
         ]
+        if let display {
+            fields["window"] = display.windowJSON()
+        }
         if options.controlStdin {
             // stdout is a JSON-lines stream on the control channel: tag the
             // readiness object so it cannot be mistaken for a command reply.
@@ -1199,7 +1319,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         // teardown path uses --shutdown-timeout.
         let stopMessage = stopVM(grace: 20).message
         paused = false
-        display?.close()
+        display?.destroy()
         display = nil
         displayClosed = true
         if let stopMessage {

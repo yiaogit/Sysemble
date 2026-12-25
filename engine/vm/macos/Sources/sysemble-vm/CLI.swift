@@ -108,6 +108,8 @@ enum CLI {
       guest drops outbound traffic outside the host/subnet (K16). In runner
       mode the stricter runner rules already apply: --egress is accepted but
       the generic sysemble.egress=off marker is not added.
+      --net-fd <n> (runner only, with --mac) attaches the network card to a
+      datagram socket the caller holds the other end of, not to the host.
       Serve cmdline order: the frozen run cmdline, sysemble.mode=env, then
       [sysemble.repo=ro], [sysemble.norepo=1], [sysemble.egress=off],
       [sysemble.runner=1].
@@ -190,6 +192,14 @@ enum CLI {
             return try runRun(rest)
         case "serve":
             return try runServe(rest)
+        case "keymap":
+            // For vm_test.sh only, so it is not in the usage text: the table
+            // used for typing, in the shape of spec/keymap/us-ascii.json.
+            guard rest.isEmpty else {
+                throw HelperError.usage("keymap takes no arguments")
+            }
+            try emitJSON(TypingTable.jsonObject())
+            return 0
         default:
             throw HelperError.usage("unknown command: \(command)")
         }
@@ -468,9 +478,9 @@ enum CLI {
         if values["--disk"] != nil {
             throw HelperError.usage("--disk is only for --mode target")
         }
-        if values["--net-fd"] != nil {
-            throw HelperError.usage("--net-fd is only for --mode target")
-        }
+        let netDescriptor = try SealedCard.descriptor(
+            values["--net-fd"], mode: mode, mac: values["--mac"]
+        )
 
         for required in ["--image-dir", "--state-dir", "--name"]
         where values[required] == nil {
@@ -555,7 +565,8 @@ enum CLI {
             mode: mode,
             egress: egress,
             extraDisks: extraDisks,
-            display: display
+            display: display,
+            netDescriptor: netDescriptor
         )
         // Keep a strong reference for the whole run: VZ completion handlers
         // capture the runner weakly and must outlive this call.

@@ -1,0 +1,23 @@
+# Security baseline: SSH accepts keys and nothing else.
+#
+# guest.sh does the judging and params.conf has the site's values. Both are
+# held to the digests below, so that this file says exactly what is checked:
+# after a change to either, run `sh checks/baseline/pin.sh ssh-keys-only`.
+#
+# The same check as check.yaml, for a workspace itself instead of a peer
+# target: a copy of one of its checkpoints is judged, so that the state before
+# the work can be compared with the one after it (verify.compare).
+apiVersion: sysemble.dev/check/v1
+target: checks/baseline/target.workspace.yaml
+security_baseline: {id: ssh-keys-only, title: "SSH accepts keys only"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - copy: {to: /var/tmp/sysemble-baseline.sh, src: checks/baseline/ssh-keys-only/guest.sh}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.sh, sha256: "87c20765649b4b0ec6259fb230008a9f739047149719cdc80cb9093af8bf16a9"}}
+  - copy: {to: /var/tmp/sysemble-baseline.conf, src: checks/baseline/ssh-keys-only/params.conf}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.conf, sha256: "5210c30db49406d9ec6c8a0c8bcb48191cb64dc7d8992ed7fc0ede6c32cc2d7b"}}
+  - assert:
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh /var/tmp/sysemble-baseline.conf'"
+      expect_stdout_contains: "baseline: ok"
+      timeout: 600

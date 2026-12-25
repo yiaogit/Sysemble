@@ -18,6 +18,7 @@
 //! timeout or three duplicate acknowledgements, probes of a zero window).
 
 pub mod dhcp;
+pub mod ports;
 
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
@@ -439,12 +440,19 @@ pub struct Stack {
     /// A line for every frame each way, with the milliseconds since the
     /// start (a diagnosis).
     trace: Option<Box<dyn Write + Send>>,
+    /// Looks at single ports ([`ports`]): asked for, and under way.
+    ports: ports::Ports,
+    asks: std::sync::mpsc::Receiver<ports::Ask>,
+    looks: Vec<ports::Look>,
+    /// Frames that came from the guest's own address.
+    heard: u64,
 }
 
 impl Stack {
     pub fn new(config: Config, out: Box<dyn FrameOut>, stats: Arc<Mutex<Stats>>) -> Self {
         let mut conns = Vec::with_capacity(MAX_CONN);
         conns.resize_with(MAX_CONN, || None);
+        let (ports, asks) = ports::channel();
         Self {
             config,
             out,
@@ -460,7 +468,17 @@ impl Stack {
             test_drop: 0,
             test_drop_in: 0,
             trace: None,
+            ports,
+            asks,
+            looks: Vec::new(),
+            heard: 0,
         }
+    }
+
+    fn take_lport(&mut self) -> u16 {
+        let lport = self.next_lport;
+        self.next_lport = if lport >= 60000 { 40000 } else { lport + 1 };
+        lport
     }
 
     /// Write a line for every frame each way to `trace` (a diagnosis).
@@ -825,12 +843,7 @@ impl Stack {
             self.count(|stats| stats.conns_failed += 1);
             return;
         }
-        let lport = self.next_lport;
-        self.next_lport = if self.next_lport >= 60000 {
-            40000
-        } else {
-            self.next_lport + 1
-        };
+        let lport = self.take_lport();
         let iss = random_u32();
         let now = self.now();
         self.conns[index] = Some(Conn {
@@ -1041,6 +1054,7 @@ impl Stack {
         let sender_ip = ip_at(arp, 14);
         let target_ip = ip_at(arp, 24);
         if sender_ip == self.config.guest {
+            self.heard += 1;
             self.guest_mac = Some(sender_mac);
         }
         if op == 1 && target_ip == self.config.gateway {
@@ -1084,6 +1098,12 @@ impl Stack {
             self.count(|stats| stats.drop_outbound += 1);
             return;
         }
+        if src == self.config.guest {
+            self.heard += 1;
+        }
+        if protocol == 1 && src == self.config.guest && self.refuses_a_look(&ip[ihl..]) {
+            return;
+        }
         if protocol == 6 && src == self.config.guest {
             if self.guest_mac.is_none() {
                 self.guest_mac = frame[6..12].try_into().ok();
@@ -1108,6 +1128,9 @@ impl Stack {
         let window = u32::from(be16(tcp, 14));
         if header_len < 20 || header_len > tcp.len() {
             self.count(|stats| stats.drop_short += 1);
+            return;
+        }
+        if self.answers_a_look(tcp) {
             return;
         }
         let payload = &tcp[header_len..];
@@ -1398,6 +1421,7 @@ impl Stack {
             }
             self.maybe_done(index);
         }
+        self.look_at_ports();
         self.timers();
     }
 
@@ -1589,6 +1613,7 @@ pub struct Forwarder {
     thread: Option<std::thread::JoinHandle<()>>,
     stats: Arc<Mutex<Stats>>,
     socket: std::path::PathBuf,
+    ports: ports::Ports,
 }
 
 impl Forwarder {
@@ -1599,6 +1624,26 @@ impl Forwarder {
         let (ours, theirs) = frame_pair()?;
         let out = Box::new(ours.try_clone()?);
         let forwarder = Self::spawn(socket, port, std::os::fd::OwnedFd::from(ours), out, (0, 0))?;
+        Ok((forwarder, std::os::fd::OwnedFd::from(theirs)))
+    }
+
+    /// The same with other addresses than a peer target's: the machine made
+    /// from a workspace's checkpoint keeps the address and the gateway the
+    /// workspace has (MC contract item 4). It is just as alone on its wire.
+    pub fn start_as(
+        socket: &std::path::Path,
+        config: Config,
+    ) -> io::Result<(Self, std::os::fd::OwnedFd)> {
+        let (ours, theirs) = frame_pair()?;
+        let out = Box::new(ours.try_clone()?);
+        let forwarder = Self::spawn_as(
+            socket,
+            config,
+            std::os::fd::OwnedFd::from(ours),
+            out,
+            (0, 0),
+            None,
+        )?;
         Ok((forwarder, std::os::fd::OwnedFd::from(theirs)))
     }
 
@@ -1658,6 +1703,21 @@ impl Forwarder {
         lose: (u32, u32),
         trace: Option<Box<dyn Write + Send>>,
     ) -> io::Result<Self> {
+        let config = Config {
+            port,
+            ..Config::default()
+        };
+        Self::spawn_as(socket, config, frames, out, lose, trace)
+    }
+
+    fn spawn_as(
+        socket: &std::path::Path,
+        config: Config,
+        frames: std::os::fd::OwnedFd,
+        out: Box<dyn FrameOut>,
+        lose: (u32, u32),
+        trace: Option<Box<dyn Write + Send>>,
+    ) -> io::Result<Self> {
         use std::os::fd::AsFd as _;
         use std::os::unix::fs::PermissionsExt;
         match std::fs::remove_file(socket) {
@@ -1668,14 +1728,11 @@ impl Forwarder {
         let made = (|| {
             std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
             let stats = Arc::new(Mutex::new(Stats::default()));
-            let config = Config {
-                port,
-                ..Config::default()
-            };
             let mut stack = Stack::new(config, out, Arc::clone(&stats)).losing(lose.0, lose.1);
             if let Some(trace) = trace {
                 stack = stack.tracing(trace);
             }
+            let ports = stack.ports();
             let stop = Arc::new(AtomicBool::new(false));
             let thread = {
                 let stop = Arc::clone(&stop);
@@ -1690,12 +1747,18 @@ impl Forwarder {
                 thread: Some(thread),
                 stats,
                 socket: socket.to_path_buf(),
+                ports,
             })
         })();
         if made.is_err() {
             let _ = std::fs::remove_file(socket);
         }
         made
+    }
+
+    /// The way to look at single ports of the guest while this runs.
+    pub fn ports(&self) -> ports::Ports {
+        self.ports.clone()
     }
 
     pub fn stats(&self) -> Stats {

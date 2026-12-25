@@ -216,8 +216,15 @@ fn open_user_door(handle: &RuntimeHandle) {
             let id = request["id"].clone();
             let method = request["method"].as_str().unwrap_or("").to_string();
             let params = request["params"].clone();
-            let outcome =
-                runtime.call_in_process(&method, params, sysemble_runtime::InProcessIdentity::User);
+            let lang = request["client"]["lang"]
+                .as_str()
+                .and_then(sysemble_api::Lang::parse);
+            let outcome = runtime.call_in_process_in(
+                &method,
+                params,
+                sysemble_runtime::InProcessIdentity::User,
+                lang,
+            );
             drop(runtime);
             let frame = match outcome {
                 Ok(result) => json!({"id": id, "result": result}),
@@ -308,6 +315,125 @@ fn helper(home: &Path) -> PathBuf {
     target
 }
 
+/// The stand-in helper whose behaviour a test scripts, in a directory of its
+/// own (`tests/fixtures/scripted-helper.py` says what a script can hold).
+/// `name` below is the helper's name: `dev`, or `dev.t1` for a peer target.
+pub struct ScriptedHelper {
+    dir: PathBuf,
+    written: AtomicU64,
+}
+
+impl ScriptedHelper {
+    /// Put it in `<home>/stand-in`.
+    pub fn install(home: &Path) -> Self {
+        let source =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scripted-helper.py");
+        let dir = home.join("stand-in");
+        fs::create_dir_all(&dir).unwrap();
+        write_executable_from(&dir.join("scripted-helper.py"), &source);
+        Self {
+            dir,
+            written: AtomicU64::new(0),
+        }
+    }
+
+    /// What `SupervisorConfig::helper_program` is to be.
+    pub fn program(&self) -> PathBuf {
+        self.dir.join("scripted-helper.py")
+    }
+
+    fn write(&self, name: &str, kind: &str, what: &Value) {
+        let dir = self.dir.join("helpers").join(name).join(kind);
+        fs::create_dir_all(&dir).unwrap();
+        let number = self.written.fetch_add(1, Ordering::SeqCst);
+        let temporary = dir.join(format!("{number:04}.new"));
+        fs::write(&temporary, what.to_string()).unwrap();
+        fs::rename(&temporary, dir.join(format!("{number:04}.json"))).unwrap();
+    }
+
+    /// How helper `name` is to answer a command.
+    pub fn rule(&self, name: &str, rule: Value) {
+        self.write(name, "rules", &rule);
+    }
+
+    /// What helper `name` is to do without any command.
+    pub fn event(&self, name: &str, event: Value) {
+        self.write(name, "events", &event);
+    }
+
+    /// Let go of the answers that wait `until` this file is there.
+    pub fn let_go(&self, file: &str) {
+        fs::write(self.dir.join(file), "").unwrap();
+    }
+
+    /// The picture every helper gives from now on.
+    pub fn show(&self, png: &[u8]) {
+        fs::write(self.dir.join("frame.new"), png).unwrap();
+        fs::rename(self.dir.join("frame.new"), self.dir.join("frame.png")).unwrap();
+    }
+
+    /// Where every command received and every line sent is written down, in
+    /// order. A test may append lines of its own to it, each in one write.
+    pub fn timeline_path(&self) -> PathBuf {
+        self.dir.join("timeline.jsonl")
+    }
+
+    pub fn timeline(&self) -> Vec<Value> {
+        fs::read_to_string(self.timeline_path())
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// Where in the timeline the lines are that `wanted` picks.
+    pub fn places(&self, wanted: impl Fn(&Value) -> bool) -> Vec<usize> {
+        self.timeline()
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| wanted(line))
+            .map(|(place, _)| place)
+            .collect()
+    }
+
+    /// Where a freeze started ([`MarkingExecutor`] writes these lines).
+    pub fn freezes(&self) -> Vec<usize> {
+        self.places(|line| line["freeze"] == "started")
+    }
+
+    /// The commands helper `name` has received.
+    pub fn received(&self, name: &str) -> Vec<Value> {
+        self.timeline()
+            .into_iter()
+            .filter(|line| line["who"] == name)
+            .filter_map(|line| line.get("got").cloned())
+            .collect()
+    }
+
+    /// The `window` commands helper `name` has received.
+    pub fn window_commands(&self, name: &str) -> Vec<Value> {
+        let mut commands = self.received(name);
+        commands.retain(|command| command["cmd"] == "window");
+        commands
+    }
+
+    /// Those of them that a request of the user's caused.
+    pub fn app_commands(&self, name: &str) -> Vec<Value> {
+        let mut commands = self.window_commands(name);
+        commands.retain(|command| command["cause"] == "app");
+        commands
+    }
+
+    /// The kinds of the window events helper `name` has sent.
+    pub fn window_events(&self, name: &str) -> Vec<String> {
+        self.timeline()
+            .into_iter()
+            .filter(|line| line["who"] == name && line["sent"]["event"] == "window")
+            .map(|line| line["sent"]["kind"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
 pub struct Client {
     pub socket: PathBuf,
 }
@@ -344,7 +470,7 @@ impl Client {
             .unwrap();
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
         let mut request = json!({
-            "v": 9,"id":format!("r{id}"),"method":method,"params":params,
+            "v": 11,"id":format!("r{id}"),"method":method,"params":params,
             "client":{"cli":"test","session":session,"agent":"test","cwd":"/tmp","actor":actor}
         });
         if let Some(lang) = lang {
@@ -831,6 +957,149 @@ impl Executor for ScriptedExecutor {
         guest_tool: &str,
         thaw_ms: u64,
     ) -> Result<Box<dyn FreezeSession>, ExecError> {
+        self.inner.start_freeze(access, guest_tool, thaw_ms)
+    }
+}
+
+/// An executor that writes a line of its own to the helpers' timeline just
+/// before a freeze starts, and leaves everything to the one inside.
+pub struct MarkingExecutor {
+    inner: Arc<dyn Executor>,
+    timeline: PathBuf,
+    /// Called after the line is written and before the freeze starts.
+    before_freeze: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+impl MarkingExecutor {
+    pub fn over(inner: Arc<dyn Executor>, helpers: &ScriptedHelper) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            timeline: helpers.timeline_path(),
+            before_freeze: Mutex::new(None),
+        })
+    }
+
+    pub fn set_before_freeze(&self, hook: impl Fn() + Send + Sync + 'static) {
+        *self.before_freeze.lock().unwrap() = Some(Arc::new(hook));
+    }
+}
+
+impl Executor for MarkingExecutor {
+    fn connect(&self, access: &WorkspaceAccess) -> Result<(), ExecError> {
+        self.inner.connect(access)
+    }
+    fn exec(
+        &self,
+        access: &WorkspaceAccess,
+        request: &ExecRequest,
+        events: &EventSink,
+    ) -> Result<ExecResult, ExecError> {
+        self.inner.exec(access, request, events)
+    }
+    fn capture(
+        &self,
+        access: &WorkspaceAccess,
+        request: &ExecRequest,
+    ) -> Result<CapturedOutput, ExecError> {
+        self.inner.capture(access, request)
+    }
+    fn run_steps(
+        &self,
+        access: &WorkspaceAccess,
+        steps: &[Step],
+        subdir: &str,
+        env: &BTreeMap<String, String>,
+        events: &EventSink,
+    ) -> Result<Vec<StepResult>, ExecError> {
+        self.inner.run_steps(access, steps, subdir, env, events)
+    }
+    fn inspect(
+        &self,
+        access: &WorkspaceAccess,
+        script: &str,
+        events: &EventSink,
+    ) -> Result<String, ExecError> {
+        self.inner.inspect(access, script, events)
+    }
+    fn sync_clock(&self, access: &WorkspaceAccess) -> Result<(), ExecError> {
+        self.inner.sync_clock(access)
+    }
+    fn start_unit(&self, access: &WorkspaceAccess, spec: &UnitSpec) -> Result<(), ExecError> {
+        self.inner.start_unit(access, spec)
+    }
+    fn unit_status(&self, access: &WorkspaceAccess, unit: &str) -> Result<UnitStatus, ExecError> {
+        self.inner.unit_status(access, unit)
+    }
+    fn unit_result(
+        &self,
+        access: &WorkspaceAccess,
+        path: &str,
+    ) -> Result<Option<UnitResult>, ExecError> {
+        self.inner.unit_result(access, path)
+    }
+    fn cancel_unit(&self, access: &WorkspaceAccess, unit: &str) -> Result<(), ExecError> {
+        self.inner.cancel_unit(access, unit)
+    }
+    fn unit_logs(
+        &self,
+        access: &WorkspaceAccess,
+        unit: &str,
+        paths: &sysemble_runtime::exec::UnitLogPaths,
+        tail: Option<u32>,
+    ) -> Result<UnitLogs, ExecError> {
+        self.inner.unit_logs(access, unit, paths, tail)
+    }
+    fn deliver_tool(
+        &self,
+        access: &WorkspaceAccess,
+        local_tool: &Path,
+        guest_path: &str,
+    ) -> Result<bool, ExecError> {
+        self.inner.deliver_tool(access, local_tool, guest_path)
+    }
+    fn socket_dir(&self, access: &WorkspaceAccess) -> String {
+        self.inner.socket_dir(access)
+    }
+    fn forward_socket(
+        &self,
+        access: &WorkspaceAccess,
+        remote: &str,
+        local: &Path,
+    ) -> Result<Forward, ExecError> {
+        self.inner.forward_socket(access, remote, local)
+    }
+    fn cancel_socket(
+        &self,
+        access: &WorkspaceAccess,
+        remote: &str,
+        local: &Path,
+    ) -> Result<(), ExecError> {
+        self.inner.cancel_socket(access, remote, local)
+    }
+    fn open_socket(
+        &self,
+        access: &WorkspaceAccess,
+        guest_path: &str,
+    ) -> Result<sysemble_runtime::exec::SocketStream, ExecError> {
+        self.inner.open_socket(access, guest_path)
+    }
+    fn start_freeze(
+        &self,
+        access: &WorkspaceAccess,
+        guest_tool: &str,
+        thaw_ms: u64,
+    ) -> Result<Box<dyn FreezeSession>, ExecError> {
+        let line = format!("{}\n", json!({"who": "executor", "freeze": "started"}));
+        fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&self.timeline)
+            .and_then(|mut file| file.write_all(line.as_bytes()))
+            .unwrap();
+        let hook = self.before_freeze.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
         self.inner.start_freeze(access, guest_tool, thaw_ms)
     }
 }

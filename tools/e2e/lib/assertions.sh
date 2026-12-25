@@ -59,3 +59,15 @@ PY
   [ "$duration" -ge "$min" ] && [ "$duration" -le "$max" ] || return 1
   printf '%s' "$duration"
 }
+
+# own_tree_writable DIR
+# Give the owner back the right to list and change every directory under DIR
+# (the run's own temporary tree), which is what removing the tree takes; files
+# are left as they are. `find -P` follows no link, so nothing outside DIR is
+# reached; a DIR that is itself a link is left alone. One chmod for each
+# directory, before find goes into it: a directory without x opens in time.
+own_tree_writable() {
+  [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] || return 0
+  find -P "$1" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null
+  return 0
+}

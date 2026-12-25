@@ -1,0 +1,21 @@
+{"height":800,"kind":"window_moved","seq":0,"time":"2026-12-23T07:00:42.854Z","unix_ms":1798009242854,"width":1024,"x":223,"y":112}
+{"content_height":768,"content_width":1024,"kind":"show","reason":"startup","seq":1,"time":"2026-12-23T07:00:42.875Z","unix_ms":1798009242874}
+{"kind":"became_key","seq":2,"time":"2026-12-23T07:00:42.937Z","unix_ms":1798009242937}
+{"kind":"vm_started","seq":3,"time":"2026-12-23T07:00:43.010Z","unix_ms":1798009243010}
+{"kind":"desktop_ready","seq":4,"time":"2026-12-23T07:00:50.484Z","unix_ms":1798009250484}
+{"kind":"desktop_terminal_reader_ready","seq":5,"time":"2026-12-23T07:00:53.317Z","unix_ms":1798009253317}
+{"kind":"guest_input_ready","path":"<repo>/target/spike-logs/2026-12-22-part-b/desktop-regular-2/guest-input.raw","seq":6,"time":"2026-12-23T07:00:53.318Z","unix_ms":1798009253318}
+{"kind":"resigned_key","seq":7,"time":"2026-12-23T07:18:54.371Z","unix_ms":1798010334371}
+{"kind":"became_key","seq":8,"time":"2026-12-23T20:53:03.279Z","unix_ms":1798059183279}
+{"kind":"resigned_key","seq":9,"time":"2026-12-23T20:53:05.001Z","unix_ms":1798059185001}
+{"kind":"became_key","seq":10,"time":"2026-12-23T20:53:35.018Z","unix_ms":1798059215018}
+{"kind":"resigned_key","seq":11,"time":"2026-12-23T20:53:37.599Z","unix_ms":1798059217600}
+{"kind":"became_key","seq":12,"time":"2026-12-23T20:53:44.254Z","unix_ms":1798059224254}
+{"kind":"resigned_key","seq":13,"time":"2026-12-23T20:53:48.142Z","unix_ms":1798059228142}
+{"kind":"became_key","seq":14,"time":"2026-12-23T20:54:07.913Z","unix_ms":1798059247913}
+{"kind":"resigned_key","seq":15,"time":"2026-12-23T20:54:42.208Z","unix_ms":1798059282208}
+{"kind":"became_key","seq":16,"time":"2026-12-23T20:54:55.376Z","unix_ms":1798059295376}
+{"item":"Quit s36 show","kind":"menu_item_clicked","seq":17,"time":"2026-12-23T20:55:02.748Z","unix_ms":1798059302748}
+{"kind":"shutdown_started","reason":"applicationShouldTerminate","seq":18,"time":"2026-12-23T20:55:02.752Z","unix_ms":1798059302752}
+{"kind":"released_all_input","reason":"shutdown","seq":19,"time":"2026-12-23T20:55:02.753Z","unix_ms":1798059302753}
+{"kind":"shutdown_finished","seq":20,"time":"2026-12-23T20:55:02.938Z","unix_ms":1798059302938}

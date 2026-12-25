@@ -16,7 +16,7 @@ use super::Runtime;
 use crate::approval::{approval_required, summary_of, Held, HeldDecision};
 use crate::supervisor::Supervisor;
 
-fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, ApiError> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, ApiError> {
     serde_json::from_value(params.clone()).map_err(|error| {
         ApiError::internal(format!(
             "params passed validation but did not deserialize: {error}"
@@ -183,7 +183,7 @@ pub(crate) fn handle_approval_decide(context: &mut RequestContext<'_>) -> Result
         .clone()
         .expect("held() returns only held jobs");
     if params.decision == Decision::Approve
-        && matches!(held.gate, Gate::Waiver | Gate::Release)
+        && matches!(held.gate, Gate::Waiver | Gate::Release | Gate::EvidenceSign)
         && params.auth != Some(Auth::DeviceOwner)
     {
         return Err(ApiError::invalid(format!(
@@ -325,6 +325,7 @@ fn let_go(
                 })
                 .map(|_| ())
         }
+        "evidence.sign" => super::evidence_out::let_go(supervisor, job, held, decision),
         other => Err(ApiError::internal(format!(
             "no way to let a held `{other}` go yet"
         ))),

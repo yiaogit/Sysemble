@@ -10,6 +10,7 @@
 //! are recorded; `hello` and the read-only polling methods listed in
 //! [`crate::server::dispatch::should_record`] are not.
 
+mod excerpt;
 mod read;
 mod time;
 

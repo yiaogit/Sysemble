@@ -1260,3 +1260,6 @@ fn the_loop_carries_a_connection_from_the_socket_file_to_the_guest() {
     assert_eq!(seen.bytes_to_host, 15);
     drop(host);
 }
+
+#[path = "ports_tests.rs"]
+mod ports_tests;

@@ -9,15 +9,20 @@
 //! runtime's, inside the target's own store (`<store>/peer`): the clone of
 //! the image, the firmware's variables, the serial log, the last frame.
 //!
+//! * [`checker`] — the second machine of a sealed verdict, which holds the
+//!   SSH client (MP2b contract).
 //! * [`clone`] — taking the image without trusting the directory it is in.
 //! * [`keymap`] — the emulator's key names as the host's keys.
 //! * [`net`] — the network card's other end: SSH in, nothing out (P1b).
+//! * [`room`] — the memory of machines, counted from before their launch.
 //! * [`PeerDriver`] — the driver interface for a peer target.
 
+pub mod checker;
 pub mod clone;
 pub mod fake;
 pub mod keymap;
 pub mod net;
+pub mod room;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -25,14 +30,14 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sysemble_api::{
-    PeerNetworkMode, PeerNetworkStatus, PeerTargetStatus, PointerAction,
+    PeerNetworkMode, PeerNetworkStatus, PeerTargetStatus, PointerAction, TargetWindowStatus,
     PEER_SILENT_SERIAL_AFTER_S, PEER_SILENT_SERIAL_HINT, POINTER_ACTIONS_MAX,
 };
 
@@ -43,11 +48,16 @@ use super::driver::{
     POINTER_GAP_MS, SERIAL_WRITE_MAX,
 };
 use super::launch::{Instance, LaunchSpec};
+use crate::supervisor::window::{WindowKey, WindowLedger};
+use crate::supervisor::window_receipts::{WindowGone, WindowWaiter};
+use crate::supervisor::{WindowAction, WindowCause};
+use room::{Occupant, Room, Rooms, Stage};
 
 /// The name of a peer target's directory inside its store.
 pub const PEER_DIR: &str = "peer";
 
-/// The size of a peer target's screen (MP contract item 4).
+/// The size a peer target's screen starts with (MP contract item 4). The
+/// guest may change it: [`PeerDriver::screen_size`] is the size it has now.
 pub const PEER_DISPLAY: (u32, u32) = (1280, 800);
 
 /// How long the helper may take to have the machine running.
@@ -76,6 +86,9 @@ pub struct PeerSpec {
     /// A network card, its other end handed over with the launch (MP
     /// contract item 10); `false`: none.
     pub network: bool,
+    /// The target's key in the window ledger; `None`: it can have no window
+    /// (a verdict's own target).
+    pub window: Option<WindowKey>,
 }
 
 /// An answer the helper gave that was not `ok`.
@@ -106,6 +119,10 @@ pub trait PeerReach: Send + Sync {
         mark: &str,
         local: &Path,
     ) -> Result<(String, crate::exec::Forward), DriverError>;
+    /// How single ports of the target are looked at in this boot, told
+    /// before [`forward`](Self::forward). Only a sealed verdict's checker
+    /// takes it.
+    fn ports(&self, _ports: Arc<dyn net::ports::PortProbe>) {}
     /// The workspace's tool, logging in through `remote` (a path in the
     /// workspace) instead of a forwarded port.
     fn tool(&self, remote: &str) -> Result<Arc<dyn TargetDriver>, DriverError>;
@@ -122,6 +139,15 @@ pub trait PeerProcess: Send {
         question: &Value,
         timeout: Duration,
     ) -> Result<Value, Result<Refused, String>>;
+    /// Send a `window` command. The receipt is waited for at the waiter,
+    /// after the process has been let go of; the waiter tells a helper that
+    /// went away from one that did not answer in time.
+    fn send_window(
+        &mut self,
+        id: u64,
+        action: WindowAction<'_>,
+        cause: WindowCause,
+    ) -> Result<WindowWaiter, WindowGone>;
     /// `None` while it runs; its exit code once it has ended (`None` inside
     /// when a signal ended it).
     fn exited(&mut self) -> Option<Option<i32>>;
@@ -180,15 +206,34 @@ fn by_of(name: Option<&str>) -> ExitBy {
 struct Machine {
     process: Box<dyn PeerProcess>,
     boot: u32,
-    /// `workspace/target`, for the budget's list of who takes memory.
+    /// `workspace/target`: what its room is held under.
     label: String,
-    memory_mb: u64,
     /// The other end of its network card; dropped with the machine, which
     /// removes the socket file.
     net: Option<net::Forwarder>,
     /// Its socket file forwarded into the workspace, once it has been
     /// reached into: where, and what keeps it there.
     forward: Option<(String, crate::exec::Forward)>,
+    /// Its memory in the host's budget, until its helper is gone.
+    room: Option<Room>,
+}
+
+impl Machine {
+    /// Cut its power; its exit code. Its memory is free only then.
+    fn stop(&mut self) -> Option<i32> {
+        let code = self.process.stop();
+        self.room = None;
+        code
+    }
+
+    /// Whether its helper has ended, and how; one that has takes no memory.
+    fn exited(&mut self) -> Option<Option<i32>> {
+        let ended = self.process.exited();
+        if ended.is_some() {
+            self.room = None;
+        }
+        ended
+    }
 }
 
 /// The helpers of every peer target this runtime has started, by the
@@ -196,6 +241,7 @@ struct Machine {
 #[derive(Default)]
 pub struct PeerMachines {
     machines: Mutex<BTreeMap<String, Arc<Mutex<Machine>>>>,
+    rooms: Arc<Rooms>,
 }
 
 impl PeerMachines {
@@ -225,9 +271,14 @@ impl PeerMachines {
             .remove(instance.as_str())
     }
 
-    /// The running ones and the memory each was given, by
-    /// `workspace/target`, in that order.
-    pub fn occupants(&self) -> Vec<(String, u64)> {
+    /// Where the memory of these machines is held.
+    pub fn rooms(&self) -> &Arc<Rooms> {
+        &self.rooms
+    }
+
+    /// Everyone who takes memory: the machines that run or are being
+    /// started or stopped, and what is held for those to come.
+    pub fn takers(&self) -> Vec<Occupant> {
         let machines: Vec<_> = self
             .machines
             .lock()
@@ -235,21 +286,26 @@ impl PeerMachines {
             .values()
             .cloned()
             .collect();
-        let mut occupants: Vec<(String, u64)> = machines
-            .iter()
-            .filter_map(|machine| {
-                let mut machine = machine
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                machine
-                    .process
-                    .exited()
-                    .is_none()
-                    .then(|| (machine.label.clone(), machine.memory_mb))
-            })
-            .collect();
-        occupants.sort();
-        occupants
+        for machine in machines {
+            // One that ended by itself gives its room back when it is
+            // looked at. One that is being asked something, or is being
+            // stopped, is there still.
+            match machine.try_lock() {
+                Ok(mut machine) => drop(machine.exited()),
+                Err(TryLockError::Poisoned(poisoned)) => drop(poisoned.into_inner().exited()),
+                Err(TryLockError::WouldBlock) => {}
+            }
+        }
+        self.rooms.occupants()
+    }
+
+    /// The labels of [`takers`](Self::takers) and the memory of each, in
+    /// that order.
+    pub fn occupants(&self) -> Vec<(String, u64)> {
+        self.takers()
+            .into_iter()
+            .map(|one| (one.label, one.memory_mb))
+            .collect()
     }
 
     /// How many are running now.
@@ -267,7 +323,6 @@ impl PeerMachines {
                 machine
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .process
                     .exited()
                     .is_none()
             })
@@ -287,13 +342,49 @@ impl PeerMachines {
         .into_values()
         .collect();
         for machine in machines {
-            let mut machine = machine
+            stop_machine(&machine);
+        }
+    }
+
+    /// Stop every one that goes by `label` and let go of what it had open,
+    /// its socket file included. Goes by what is in memory alone: it opens
+    /// no file, so it works when none can be opened. How many there were.
+    pub fn stop_labelled(&self, label: &str) -> usize {
+        let machines: Vec<_> = self
+            .machines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|(instance, machine)| (instance.clone(), Arc::clone(machine)))
+            .collect();
+        let mut stopped = 0;
+        for (instance, machine) in machines {
+            let mine = machine
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if machine.process.exited().is_none() {
-                machine.process.stop();
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .label
+                == label;
+            if mine {
+                self.machines
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&instance);
+                stop_machine(&machine);
+                stopped += 1;
             }
         }
+        stopped
+    }
+}
+
+/// Cut its power if it runs; its exit code.
+fn stop_machine(machine: &Mutex<Machine>) -> Option<i32> {
+    let mut machine = machine
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match machine.exited() {
+        None => machine.stop(),
+        Some(code) => code,
     }
 }
 
@@ -343,6 +434,10 @@ pub struct PeerDriver {
     /// target is started: `up` starts it as it is instead of taking the
     /// image from a workspace again.
     preloaded: bool,
+    /// The window ledger and the target's key in it, when it is in it. The
+    /// ledger refers to nothing of the supervisor's, so holding it here
+    /// makes no cycle and reading it takes none of the supervisor's locks.
+    window: Option<(Arc<WindowLedger>, WindowKey)>,
 }
 
 impl PeerDriver {
@@ -364,6 +459,7 @@ impl PeerDriver {
             socket_stem: None,
             reach: None,
             preloaded: false,
+            window: None,
         }
     }
 
@@ -387,6 +483,87 @@ impl PeerDriver {
     pub fn with_reach(mut self, reach: Arc<dyn PeerReach>) -> Self {
         self.reach = Some(reach);
         self
+    }
+
+    /// The target may have a window, kept in `ledger` under `key`.
+    pub fn with_window(mut self, ledger: Arc<WindowLedger>, key: WindowKey) -> Self {
+        self.window = Some((ledger, key));
+        self
+    }
+
+    /// The size of the screen as the helper last reported it; the size it
+    /// starts with while the helper has not said, when it does not run, and
+    /// for a target without a place in the ledger.
+    ///
+    /// For what is reported about the target. The pointer does not use it:
+    /// the helper checks a position, converts it and answers with the size
+    /// from one reading of its own, which this could only lag behind.
+    pub fn screen_size(&self) -> (u32, u32) {
+        self.window
+            .as_ref()
+            .and_then(|(ledger, key)| ledger.snapshot(key))
+            .map_or(PEER_DISPLAY, |snapshot| {
+                (snapshot.state.width, snapshot.state.height)
+            })
+    }
+
+    /// What `target.status` says of the window. `answered`: whether the
+    /// helper has just answered the status question; `None` when the
+    /// machine does not run and was not asked (MV contract 2.2 item 8).
+    /// Read after the question, whose answer has updated the ledger.
+    fn window_status(&self, answered: Option<bool>) -> TargetWindowStatus {
+        let last = answered
+            .and(self.window.as_ref())
+            .and_then(|(ledger, key)| ledger.snapshot(key));
+        let known = answered.unwrap_or(true);
+        match last {
+            Some(last) => TargetWindowStatus {
+                known,
+                as_of: last.as_of,
+                open: last.state.open,
+                fullscreen: last.state.fullscreen,
+                resizes: last.state.resizes,
+                current_width: last.state.width,
+                current_height: last.state.height,
+            },
+            None => TargetWindowStatus {
+                known,
+                ..no_window_open()
+            },
+        }
+    }
+
+    /// Whether `instance`'s machine runs, without waiting for a question it
+    /// is being asked: one that is being asked something runs.
+    pub fn is_running(&self, instance: &Instance) -> bool {
+        let Some(machine) = self.machines.get(instance) else {
+            return false;
+        };
+        let ended = match machine.try_lock() {
+            Ok(mut machine) => machine.exited(),
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().exited(),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        if let Some(code) = ended {
+            self.ended(instance, code, ExitBy::Itself);
+        }
+        ended.is_none()
+    }
+
+    /// Send a `window` command to `instance`'s helper. The machine is held
+    /// only while the command is written, not while its receipt is awaited.
+    pub fn send_window(
+        &self,
+        instance: &Instance,
+        id: u64,
+        action: WindowAction<'_>,
+        cause: WindowCause,
+    ) -> Result<WindowWaiter, WindowGone> {
+        let machine = self.machines.get(instance).ok_or(WindowGone)?;
+        let mut machine = machine
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        machine.process.send_window(id, action, cause)
     }
 
     /// The disk is already in `self.dir` (a verdict's own clone from the
@@ -452,6 +629,17 @@ impl PeerDriver {
         Ok(PathBuf::from(name))
     }
 
+    /// The socket file through which `instance`'s network lets connections
+    /// in while it runs.
+    pub fn network_socket(&self, instance: &Instance) -> Result<PathBuf, DriverError> {
+        self.socket_of(instance)
+    }
+
+    /// The serial log of the present boot, where the helper writes it.
+    pub fn serial_path(&self) -> PathBuf {
+        self.dir.join(SERIAL_LOG)
+    }
+
     fn state_path(&self) -> PathBuf {
         self.dir.join(STATE_FILE)
     }
@@ -498,6 +686,7 @@ impl PeerDriver {
             display: PEER_DISPLAY,
             log: self.dir.join(HELPER_LOG),
             network: false,
+            window: self.window.as_ref().map(|(_, key)| key.clone()),
         }
     }
 
@@ -521,6 +710,12 @@ impl PeerDriver {
             }
             None => (None, None),
         };
+        // In the budget from here on; every return below gives it back,
+        // after the process.
+        let room = self
+            .machines
+            .rooms
+            .hold(&self.name, state.memory_mb, Stage::Starting);
         let mut process = self
             .host
             .launch(&spec, card)
@@ -547,15 +742,16 @@ impl PeerDriver {
             return Err(error);
         }
         let pid = process.pid();
+        room.becomes(&self.name, Stage::Running);
         self.machines.insert(
             instance,
             Machine {
                 process,
                 boot: state.boot,
                 label: self.name.clone(),
-                memory_mb: state.memory_mb,
                 net: forwarder,
                 forward: None,
+                room: Some(room),
             },
         );
         Ok(UpReport {
@@ -587,7 +783,6 @@ impl PeerDriver {
         let ended = machine
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .process
             .exited();
         if let Some(code) = ended {
             self.ended(instance, code, ExitBy::Itself);
@@ -649,7 +844,6 @@ impl PeerDriver {
                 if machine
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .process
                     .exited()
                     .is_some()
                 {
@@ -675,11 +869,11 @@ impl PeerDriver {
             )
         })?;
         let machine = self.running(instance)?;
-        let standing = {
+        let (standing, ports) = {
             let mut machine = machine
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if machine.net.is_none() {
+            let Some(ports) = machine.net.as_ref().map(net::Forwarder::ports) else {
                 return Err(driver_error(
                     DriverErrorKind::Invalid,
                     format!(
@@ -687,17 +881,18 @@ impl PeerDriver {
                         self.name
                     ),
                 ));
-            }
+            };
             let alive = machine
                 .forward
                 .as_mut()
                 .is_some_and(|(_, forward)| forward.alive());
-            if alive {
+            let standing = if alive {
                 machine.forward.as_ref().map(|(remote, _)| remote.clone())
             } else {
                 machine.forward = None;
                 None
-            }
+            };
+            (standing, ports)
         };
         let remote = match standing {
             Some(remote) => remote,
@@ -705,6 +900,7 @@ impl PeerDriver {
                 // Made without holding the machine: it takes a moment, and
                 // the target's status is served meanwhile.
                 let socket = self.socket_of(instance)?;
+                reach.ports(Arc::new(ports));
                 let (remote, forward) = reach.forward(&Self::mark(instance), &socket)?;
                 let mut machine = machine
                     .lock()
@@ -738,6 +934,7 @@ impl PeerDriver {
         running: bool,
         paused: bool,
         pid: Option<u32>,
+        window: TargetWindowStatus,
     ) -> PresentStatus {
         PresentStatus {
             running,
@@ -761,7 +958,23 @@ impl PeerDriver {
             balloon_mb: None,
             disk_errors: Vec::new(),
             links: Vec::new(),
+            window: Some(Box::new(window)),
         }
+    }
+}
+
+/// The window of a peer target that has none open, now, on the screen it
+/// starts with.
+pub(super) fn no_window_open() -> TargetWindowStatus {
+    let (current_width, current_height) = PEER_DISPLAY;
+    TargetWindowStatus {
+        known: true,
+        as_of: now(),
+        open: false,
+        fullscreen: false,
+        resizes: false,
+        current_width,
+        current_height,
     }
 }
 
@@ -870,7 +1083,6 @@ impl TargetDriver for PeerDriver {
             let ended = machine
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .process
                 .exited();
             match ended {
                 None => {
@@ -903,18 +1115,23 @@ impl TargetDriver for PeerDriver {
             let mut machine = machine
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            match machine.process.exited() {
+            match machine.exited() {
                 None => {
-                    let paused = machine
+                    // A helper that does not answer does not fail the
+                    // status: the report says it was not reached.
+                    let answer = machine
                         .process
                         .ask(&json!({"cmd": "status"}), ASK_TIMEOUT)
-                        .ok()
+                        .ok();
+                    let paused = answer
+                        .as_ref()
                         .and_then(|answer| answer.get("paused").and_then(Value::as_bool))
                         .unwrap_or(false);
                     let pid = Some(machine.process.pid());
                     let boot = machine.boot;
                     drop(machine);
-                    let mut present = self.present(&state, true, paused, pid);
+                    let window = self.window_status(Some(answer.is_some()));
+                    let mut present = self.present(&state, true, paused, pid, window);
                     present.boot = boot;
                     return Ok(StatusReport::Present(present));
                 }
@@ -925,9 +1142,13 @@ impl TargetDriver for PeerDriver {
             }
         }
         let state = self.state_of(instance).unwrap_or(state);
-        Ok(StatusReport::Present(
-            self.present(&state, false, false, None),
-        ))
+        Ok(StatusReport::Present(self.present(
+            &state,
+            false,
+            false,
+            None,
+            self.window_status(None),
+        )))
     }
 
     fn down(
@@ -937,10 +1158,28 @@ impl TargetDriver for PeerDriver {
         reason: StopReason,
     ) -> Result<DownReport, DriverError> {
         let Some(state) = self.state_of(instance) else {
+            // A machine that runs is stopped even when what is kept about it
+            // cannot be read (no file can be opened, say): it must not be
+            // left behind.
+            let Some(machine) = self.machines.remove(instance) else {
+                return Ok(DownReport {
+                    now_absent: true,
+                    was: Was::Absent,
+                    exit: None,
+                });
+            };
+            let code = stop_machine(&machine);
             return Ok(DownReport {
-                now_absent: true,
-                was: Was::Absent,
-                exit: None,
+                now_absent: false,
+                was: Was::Running,
+                exit: Some(ExitInfo {
+                    code,
+                    signal: None,
+                    by: match reason {
+                        StopReason::Down => ExitBy::Down,
+                        StopReason::Cut => ExitBy::Cut,
+                    },
+                }),
             });
         };
         let by = match reason {
@@ -957,9 +1196,9 @@ impl TargetDriver for PeerDriver {
             let mut machine = machine
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            match machine.process.exited() {
+            match machine.exited() {
                 None => {
-                    let code = machine.process.stop();
+                    let code = machine.stop();
                     was = Was::Running;
                     exit = Some(ExitInfo {
                         code,
@@ -1033,6 +1272,8 @@ impl TargetDriver for PeerDriver {
         })
     }
 
+    /// Always asked without `known`: no earlier frame is kept here, so the
+    /// helper writes the picture every time, at the size it has then.
     fn frame(&self, instance: &Instance) -> Result<Frame, DriverError> {
         let path = self.dir.join(FRAME_FILE);
         let answer = self.ask(
@@ -1240,6 +1481,15 @@ impl TargetDriver for PeerDriver {
     ) -> Result<Moved, DriverError> {
         self.reached(instance)?
             .file_sha256(instance, login, path, timeout)
+    }
+
+    fn look_from_outside(
+        &self,
+        instance: &Instance,
+        question: super::outside::Question,
+    ) -> Result<sysemble_api::OutsideProbeRecord, DriverError> {
+        self.reached(instance)?
+            .look_from_outside(instance, question)
     }
 }
 
@@ -1567,6 +1817,17 @@ mod tests {
         assert_eq!(spec[0].name, "dev.main");
         assert_eq!((spec[0].cpus, spec[0].memory_mb), (3, 1536));
         assert_eq!(spec[0].display, PEER_DISPLAY);
+        // It is in the window ledger only when it was given a key.
+        assert_eq!(spec[0].window, None);
+        let key = WindowKey::target("dev", "main");
+        assert_eq!(
+            driver
+                .with_window(WindowLedger::new(), key.clone())
+                .spec(1, 512)
+                .window,
+            Some(key)
+        );
+        let driver = bench.driver();
         let status = present(driver.status(&launch.instance).unwrap());
         assert!(status.running);
         assert_eq!(status.boot, 1);
@@ -1600,6 +1861,73 @@ mod tests {
         let error = driver.up(&bench.launch("images/a.img")).unwrap_err();
         assert_eq!(error.kind, DriverErrorKind::StartFailed);
         assert!(!bench.store().join(PEER_DIR).exists());
+    }
+
+    #[test]
+    fn a_machine_takes_memory_from_its_launch_and_runs_only_once_it_is_up() {
+        let bench = Bench::new("room");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        let taken = |starting| {
+            vec![Occupant {
+                label: "dev/main".to_string(),
+                memory_mb: 1536,
+                starting,
+            }]
+        };
+        bench.host.with(|state| state.starts_held = true);
+        std::thread::scope(|scope| {
+            let up = scope.spawn(|| driver.up(&launch).unwrap());
+            while bench.host.with(|state| state.launched.is_empty()) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(bench.machines.takers(), taken(true));
+            assert_eq!(bench.machines.running(), 0);
+            assert!(!bench.driver().is_running(&launch.instance));
+            bench.host.with(|state| state.starts_held = false);
+            up.join().unwrap();
+        });
+        assert_eq!(bench.machines.takers(), taken(false));
+        assert_eq!(bench.machines.running(), 1);
+
+        // One that ended by itself is let go of at the first look.
+        bench.host.with(|state| state.guest_stops = true);
+        assert!(bench.machines.takers().is_empty());
+        bench.host.with(|state| state.guest_stops = false);
+
+        // A start that fails, at the launch or after it, takes nothing.
+        for late in [false, true] {
+            bench.host.with(|state| {
+                state.never_up = late;
+                state.fail_start = (!late).then(|| "no virtualization".to_string());
+            });
+            let error = bench.driver().resume(&launch.instance).unwrap_err();
+            assert_eq!(error.kind, DriverErrorKind::StartFailed, "{late}");
+            assert!(bench.machines.takers().is_empty(), "{late}");
+        }
+    }
+
+    #[test]
+    fn a_machine_is_stopped_when_what_is_kept_about_it_cannot_be_read() {
+        let bench = Bench::new("unreadable");
+        let driver = bench.driver();
+        for by_label in [false, true] {
+            let launch = bench.launch("images/a.img");
+            driver.up(&launch).unwrap();
+            let label = bench.machines.occupants()[0].0.clone();
+            fs::remove_file(driver.state_path()).unwrap();
+            if by_label {
+                assert_eq!(bench.machines.stop_labelled("another"), 0);
+                assert_eq!(bench.machines.running(), 1);
+                assert_eq!(bench.machines.stop_labelled(&label), 1);
+            } else {
+                let down = driver
+                    .down(&launch.instance, false, StopReason::Down)
+                    .unwrap();
+                assert_eq!(down.was, Was::Running);
+            }
+            assert!(bench.machines.occupants().is_empty(), "{by_label}");
+        }
     }
 
     #[test]
@@ -1709,6 +2037,78 @@ mod tests {
         assert_eq!(error.kind, DriverErrorKind::Invalid);
         assert!(error.message.contains("paused"), "{}", error.message);
         assert!(present(driver.status(&launch.instance).unwrap()).paused);
+    }
+
+    #[test]
+    fn the_pointer_and_the_frame_follow_the_size_the_helper_has_now() {
+        let bench = Bench::new("resized");
+        let driver = bench.driver();
+        let launch = bench.launch("images/a.img");
+        driver.up(&launch).unwrap();
+        let send = |x, y| driver.pointer(&launch.instance, &[PointerAction::Move { x, y }]);
+        let picture = |width, height| {
+            bench
+                .host
+                .with(|state| state.picture = Some((b"png!".to_vec(), width, height)));
+        };
+
+        // The size it started with.
+        picture(1280, 800);
+        let before = send(1279, 799).unwrap();
+        assert_eq!((before.width, before.height), PEER_DISPLAY);
+        assert_eq!(send(1000, 1000).unwrap_err().kind, DriverErrorKind::Invalid);
+        let frame = driver.frame(&launch.instance).unwrap();
+        assert_eq!((frame.width, frame.height), PEER_DISPLAY);
+
+        // The guest changes it: narrower and taller.
+        bench.host.with(|state| state.screen = Some((1024, 1200)));
+        picture(1024, 1200);
+        let after = send(1000, 1000).unwrap();
+        assert_eq!((after.sent, after.width, after.height), (1, 1024, 1200));
+        let sent = bench.host.with(|state| state.pointer.last().cloned());
+        assert_eq!(sent, Some(json!({"action": "move", "x": 1000, "y": 1000})));
+        let outside = send(1279, 799).unwrap_err();
+        assert_eq!(outside.kind, DriverErrorKind::Invalid);
+        assert!(outside.message.contains("1024x1200"), "{}", outside.message);
+        // The frame of the same moment has the same size, and no frame is
+        // ever asked for by an earlier one's name.
+        let frame = driver.frame(&launch.instance).unwrap();
+        assert_eq!((frame.width, frame.height), (after.width, after.height));
+        let asked = bench.host.with(|state| state.asked.clone());
+        assert!(asked.iter().all(|question| question.get("known").is_none()));
+    }
+
+    #[test]
+    fn the_screen_size_is_the_ledgers_and_else_the_one_it_started_with() {
+        let bench = Bench::new("screen-size");
+        // Without a place in the ledger.
+        assert_eq!(bench.driver().screen_size(), PEER_DISPLAY);
+
+        let ledger = WindowLedger::new();
+        let key = WindowKey::target("dev", "main");
+        let driver = bench.driver().with_window(Arc::clone(&ledger), key.clone());
+        // No helper, then one that has not said.
+        assert_eq!(driver.screen_size(), PEER_DISPLAY);
+        let ticket = ledger.register(&key, "boot-1", PEER_DISPLAY);
+        assert_eq!(driver.screen_size(), PEER_DISPLAY);
+
+        let resized = |width: u32, height: u32| {
+            json!({"event": "window", "kind": "resize", "at": "2026-12-23T00:00:00Z", "window": {
+                "seq": 1, "open": false, "fullscreen": false, "resizes": false,
+                "width": width, "height": height,
+            }})
+        };
+        ledger.update(&ticket, &resized(1024, 768));
+        assert_eq!(driver.screen_size(), (1024, 768));
+        // Another target's size is not this one's.
+        let other = WindowKey::target("dev", "other");
+        let other_ticket = ledger.register(&other, "boot-2", PEER_DISPLAY);
+        ledger.update(&other_ticket, &resized(800, 600));
+        assert_eq!(driver.screen_size(), (1024, 768));
+
+        // Its helper has ended: the next start has the size it starts with.
+        ledger.retire(ticket);
+        assert_eq!(driver.screen_size(), PEER_DISPLAY);
     }
 
     #[test]

@@ -412,7 +412,7 @@ sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env> \
 | `--mode env\|runner` | `env` | `runner` keeps `sysemble.mode=env`, applies the stricter K9/K16 closed-runner rules, and appends `sysemble.runner=1` last. |
 | `--egress on\|off` | `on` | `off` appends `sysemble.egress=off` (K16). In runner mode the flag is accepted but the generic marker is not added, because `sysemble.runner=1` already implies stricter rules. |
 | `--extra-disk <path>[:ro]` | off | Repeatable. Attached after the root disk as `/dev/vdb`, `/dev/vdc`, ... in the order given. `:ro` attaches read-only. The path must be an existing regular file. |
-| `--display <W>x<H>` | none | The workspace gets a display of that size (even numbers, 640-1920 by 480-1080), a keyboard and a pointing device, and the kernel command line ends with `sysemble.display=1`; an image with a desktop starts it. Nothing is shown on the host: the picture is read with the `frame` command below. Refused with `--mode runner`. Without the option nothing about the helper changes. |
+| `--display <W>x<H>` | none | The workspace gets a display of that size (even numbers, 640-1920 by 480-1080), a keyboard and a pointing device, and the kernel command line ends with `sysemble.display=1`; an image with a desktop starts it. It starts hidden in a placeholder window; a `window` command below can show it, and `frame` can read its picture. Refused with `--mode runner`. Without the option nothing about the helper changes (including no `window`/`display` fields and no application object). |
 | `--control-stdin` | off | stdin is the K5 JSON command channel; stdout becomes a JSON-lines stream (see below). Without it stdin is never read. |
 | `--shutdown-timeout N` | `10` | Seconds to wait for the guest's graceful shutdown during teardown (stdin EOF, `stop`, SIGTERM/SIGINT) before forcing `stop()`. |
 | `--json` | off | Without `--control-stdin`: print the ready object as pretty JSON instead of `ready: <ip>`. With `--control-stdin`, stdout is already JSON lines. |
@@ -478,6 +478,7 @@ write end open. Commands are one JSON object per line:
 ```json
 {"cmd":"pause"}   {"cmd":"resume"}   {"cmd":"stop"}   {"cmd":"status"}
 {"cmd":"frame","path":"<a file directly in the state directory>","known":"<seed>"}
+{"cmd":"window","id":1,"action":"open","title":"work","lang":"zh","cause":"app"}
 ```
 
 Every command gets exactly one reply line. **stdout rule:** with
@@ -487,10 +488,13 @@ exactly one of:
 - `"cmd"` — a reply to a command. Success:
   `{"ok":true,"cmd":"pause","ms":3,"state":"running","paused":true}`;
   `status` also carries `"ready":bool`, and for a workspace with a display
-  `"display":{"width":…,"height":…,"shown":false}` (`shown` says whether the
-  window that holds the picture is on the host's screen, which it never is). `frame` (only with `--display`) writes
+  `"display":{"width":…,"height":…,"shown":bool}` and `"window":W`. The display
+  `width`/`height` remain the configured baseline; `shown` says whether the
+  window is actually visible on the host's screen now (it no longer includes
+  whether the application is active). `frame` (only with `--display`) writes
   the display's picture to `path` as a PNG and answers with `"seed"` (a
-  string that names this state of the picture), `"width"`, `"height"` and
+  string that names this state of the picture, including the surface identity
+  and the current width and height), `"width"`, `"height"` and
   `"bytes"`; when `known` is the seed of the picture as it still is, nothing
   is written and the answer carries `"unchanged":true`. Its failures:
   `no picture yet` (the guest has not lit the display), `this workspace has
@@ -500,7 +504,8 @@ exactly one of:
   time spent handling the command.
 - `"event"` — a lifecycle event. `{"event":"ready",…}` carries the same fields
   as the old ready object (`state`, `name`, `pid`, `boot_id`, `guest_ip`,
-  `ssh_port`, `serial_log`, `started_at`). `{"event":"teardown","reason":…,
+  `ssh_port`, `serial_log`, `started_at`), plus `"window":W` for a helper with
+  a display. `{"event":"teardown","reason":…,
   "graceful":…,"ms":…,"state":"stopped","paused":false}` is emitted once after
   the final `state.json` write.
 
@@ -517,6 +522,154 @@ with `stop_reason`/`shutdown_graceful`/`shutdown_ms`; exit 0. A parent that
 closes the helper's stdout pipe does not kill the helper: `SIGPIPE` is ignored
 while the control channel is active, so the final state write still happens.
 
+### Window command (`window`, MV contract 2.3–2.6)
+
+A helper started with `--display` also accepts window commands.  A helper
+without the option answers
+`{"ok":false,"cmd":"window","id":N,"error":"this machine has no display"}`
+without a `window` field, and its `status` reply has no `window`; everything
+else about a no-display helper is unchanged.
+
+```json
+{"cmd":"window","id":1,"action":"open","fullscreen":true,"cause":"app","title":"work","lang":"zh"}
+{"cmd":"window","id":2,"action":"close","cause":"app"}
+```
+
+`id` is the caller's number for this command, echoed in its reply.  `action`
+is `open` or `close`; an open takes a string `title`, `lang` (`zh` or `en`)
+and optional boolean `fullscreen`, and `cause` is `app` or `system`.  An empty
+title is accepted: the window title is then just the suffix sentence.
+A close takes neither `fullscreen` nor a title.  An open success reply is
+`{"ok":true,"cmd":"window","id":N,"ms":…,"window":W}`; a failure is
+`{"ok":false,"cmd":"window","id":N,"error":E,"window":W}` (both carry `W`
+when the helper has a display).  Besides invalid fields, the errors are
+`no screen` when there is no graphical session (the host has no screen
+object; the test switch below forces this), `the machine has stopped`, and
+`fullscreen did not settle` after the five-second limit.
+
+`W` is `{"seq":0,"open":false,"fullscreen":false,"resizes":false,
+"width":<current>, "height":<current>}`.  `seq` starts at 0 and goes up once
+per transition (and once per settled resize).  An open of a closed window
+emits `open`; an open with `fullscreen:true` is two transitions and two
+events, `open` then `fullscreen_enter`.  A repeated open is a success, brings
+the window forward, replaces the title/language and sends no event unless
+`fullscreen` differs.  Close from full screen emits `fullscreen_exit` then
+`close`; close while closed is a quick success with no event.  `resizes` is
+always false (the host never changes the guest display mode).  The guest's
+picture can change its own mode: after the same new width and height have
+been seen for 500 ms, `W` takes them and one `resize` transition is emitted;
+the view is laid out for the new picture.
+
+Events are
+`{"event":"window","kind":K,"cause":C,"at":"<RFC3339>","window":W}`;
+`cause` is omitted for `resize`, and `chars` is only for the typing events
+(`typed` and `type_cancelled`, below).  `cause` is the command's value, or `window` when a human closed or
+toggled full screen.  A command's events are written before its reply.
+Window commands execute one at a time (a waiting command also queues later
+window commands) and reply in that order, but do not hold up `status`,
+`frame`, `pause`, `resume` or `stop`: each of those answers within one
+second while a full-screen transition is waiting and while text is being
+typed.  A full-screen transition must settle within
+5 seconds; otherwise its command fails with `fullscreen did not settle` and
+`W` remains as it was.
+
+The full-screen machine has four phases: windowed, entering, fullscreen and
+exiting, and remembers the cause of the current transition.  Opposite-
+direction notifications are ignored.  The failure callbacks return to the
+stable state and fail the waiting command; success sets the new state only
+from the matching phase.  After a timeout the phase stays in flight (the
+cause is retained, so a late notification is still credited to the original
+command, not to the window), and a retry waits for that transition instead
+of toggling from a stale snapshot.  A close waits for an in-flight transition
+before deciding whether to exit full screen.
+
+The view starts in the hidden placeholder window and has four states: no
+view, hidden in the placeholder, on screen, destroyed (only when the machine
+stops; the old destroy function is now `destroy()`).  An on-screen window has
+a title bar and is resizable; its title is `title` followed by
+` — guest screen; input goes to the guest` (Chinese:
+` — 客户机画面，输入会送进客户机`), with the same text in a 22-point strip
+across the top in full screen.  The picture is scaled to the largest uniform
+size that fits, centred with black around it; the minimum content size is
+half the baseline.  The first open also fits a large baseline into the
+screen's visible area (still proportional, still not changing the guest
+resolution) and centres the window; later opens keep the user's placement.
+A minimized window is explicitly restored by open and deminiaturized before
+close.  No display-resolution API is called, and
+`automaticallyReconfiguresDisplay` stays false.  The close button hides the
+window without destroying it.  The window is a normal application only
+while open (Dock icon and menu bar): open switches to regular (and logs the
+return value), activates, then orders front and becomes main, focuses the
+view and checks `isVisible` before replying; a close instead restores
+accessory mode after the view is back in the placeholder and before its
+reply.  The menu bar has the app menu with only a no-shortcut Close Window
+item (no Quit: a user termination hides the window and cancels the quit), an
+Edit menu with the item that types the clipboard's text (below), and a View menu with the full-screen item; automatic tab-bar and injected
+Writing Tools/AutoFill/Start Dictation/Emoji menus are removed, and the
+dictation/character-palette defaults are set before launching finishes.  The
+main loop decides on every key event (including `flagsChanged`) before AppKit
+has it, and claims ⌃⌘F and ⌘⇧V.  A local, common-mode key monitor makes the
+same decision for the events that AppKit's own inner loops take (menus,
+dragging); an event is never decided on twice.  The monitor alone is not
+enough: on macOS 27.3.1 it is sometimes not called at all for the life of the
+process, and the shortcuts then went to the guest.  After claiming one it sends all eight
+modifier key-ups with the no-modifier raw flags and swallows the real
+modifier releases until all modifiers are up or a modifier is pressed anew;
+the claimed key code itself is swallowed until its key-up.  Every other
+Command combination passes.
+
+Closing first stops a typing run or takes its sheet away.  It makes the view
+cease to be first responder, releases every modifier and mouse button
+(mouse-ups at the last pointer location) to the view, exits full screen if
+needed, releases again immediately before moving the view back to the
+placeholder, and only then replies.  A failed exit restores the view as first
+responder.  Held ordinary keys are given key-ups and cleared from the
+one-second missing-key guard.  Losing main-window status also sends the same
+modifier release, controlled by the queryable `resignMainReleasesModifiers`
+property (true except while text is being typed).  The guard itself still
+sends a missing key-up only when `CGEventSource.keyState(.hidSystemState,
+key:)` says the physical key is not held.
+
+Before the ready event a picture-size change is adopted silently: `W` takes
+the new width/height with no event and no seq change, so ready still has
+seq 0.  The frame seed is `<surface id>:<change count>:<width>x<height>`, so
+a picture that changes size or moves to another surface changes its seed.  A
+target's pointer range check, coordinate conversion (using the view's own
+range) and reply width/height all use the one current size read at the start
+of that pointer command; `target.status` uses that current size too, and a
+remembered pointer is clamped after a shrink.  Closing a target window clears
+its remembered held-button state.
+
+### Typing the clipboard's text (MV contract 2.8)
+
+The Edit menu's item "Type the Clipboard's Text into the Guest" (Chinese:
+"把剪贴板里的文字敲进去"; shortcut ⌘⇧V) types the host clipboard's plain text
+into the guest as key presses, in a workspace's and in a peer target's
+window.  Its wording follows the `lang` of the latest open.  No control
+command starts it, and nothing starts it by itself.
+
+- **What can be typed:** the 95 printable ASCII characters, tab and newline,
+  as keys of a US keyboard; `\r\n` and `\r` count as one newline; at most 600
+  characters.  Otherwise no key is sent and a sheet on the window says why.
+  A clipboard that also has files counts as having no text.  A machine that is
+  not running is not typed into.
+- **Newlines ask first:** a sheet says the number of lines and that each will
+  be run as if Return were pressed, and shows the first 80 characters.
+  Declining sends nothing and emits no event.
+- **Pace:** 5 ms held and 5 ms between, one step at a time from timers on the
+  main run loop, so the control channel keeps answering.  The title and the
+  full-screen strip show the progress.
+- **Stopping:** a press of any physical key (which still goes on to the guest),
+  choosing the item again, hiding the window, `pause`, `stop` and every other
+  teardown.  The key and the modifiers that were down are released.  A run is
+  never followed by a second one from the same request.
+- **Events:** `typed` at the end, `type_cancelled` when stopped, both with
+  cause `window` and `chars`, the number of characters whose key was pressed.
+  `W.seq` stays as it is.  The text is never in an event or in the log.
+
+`sysemble-vm keymap` (not in `--help`) prints the helper's key table in the
+shape of `spec/keymap/us-ascii.json`, for the comparison in `vm_test.sh`.
+
 ### Test-only overrides (never used by the product)
 
 - `SYSEMBLE_VM_TEST_EXTRA_CMDLINE`: append the given fragment to the `serve`
@@ -527,6 +680,47 @@ while the control channel is active, so the final state write still happens.
 - `SYSEMBLE_VM_TEST_SERIAL_INPUT=<path>`: use that file (or FIFO) as the serial
   console input instead of `/dev/null`, so a test can type diagnostic commands
   into the guest. It has no effect when unset.
+- `SYSEMBLE_VM_TEST_WINDOW_OFFSCREEN=1`: a `window` open runs the same
+  window creation, view move, layout, state transitions, events and replies
+  and reports `W.open:true`, but skips putting the window on screen, activating
+  it and switching the application to regular; its internal record is written
+  to stderr with the `window-test:` prefix instead.  Full-screen changes also
+  happen internally with the same events and five-second limit.  This is what
+  `vm_test.sh --window` sets for every child; it never puts a window on the
+  host screen.
+- `SYSEMBLE_VM_TEST_WINDOW_NO_SCREEN=1`: pretend the host has no graphical
+  session; a `window` open answers `no screen` and changes no state.  Close
+  and status keep working.
+- `SYSEMBLE_VM_TEST_WINDOW_FULLSCREEN_UNSTABLE=1`: with the offscreen switch,
+  a requested full-screen transition never settles, so tests can exercise the
+  five-second timeout and still answer `status`/`frame`/`pause`/`resume`/
+  `stop` while it waits.
+- `SYSEMBLE_VM_TEST_WINDOW_ACTIONS=1`: adds the control command
+  `{"cmd":"test-window","do":…}`.  Without the variable it is an unknown
+  command as before.  Its actions are the test-only window injections used by
+  `tests/window_test.py`: `state` (phase, view host, frame, first responder,
+  window visibility/minimization, full-screen count, menu and default flags),
+  `events` (the view-delivered events; `{"clear":true}` empties them),
+  `clear-events`, `key` (`type` = `keyDown`/`keyUp`/`flagsChanged` or `down`;
+  `keyCode`, characters, `modifiers`, `isARepeat`) through the same stored
+  local-monitor closure, `pointer` (`x`,`y`), `close-button`,
+  `menu-fullscreen`, `menu-close`, `application-terminate`,
+  `will-power-off`, `system-terminate`, the `fullscreen-will-enter` /
+  `-did-enter` / `-will-exit` / `-did-exit` / `-failed-enter` / `-failed-exit`
+  notifications, `display-size` and `clear-display-size` (a simulated guest
+  mode change), `screen-size` (a visible-screen rectangle for first-open
+  fitting), `minimize`, `resign-main`, `set-resign-main-release` (`enabled`),
+  `menu-inject`, `menu-will-open`, `menu-inject-and-will-open`,
+  `event-tracking` (`seconds`), and unknown action refusal.  State replies
+  include `resignMainReleasesModifiers`, `displayIsReady`, `windowTitle`,
+  `barTitle`, and on a target also the test process's
+  `targetHeld`/`targetPointer`.
+  With this variable typing never reads the real clipboard: `typing-clipboard`
+  (`text`, absent for no plain text; `types`, the other type names) sets what
+  it finds, `typing-choose` is the menu item, `typing-answer` (`confirm`)
+  answers a sheet, which is not put up off screen, and `typing-state` changes
+  nothing.  Each replies with `typing`: `active`, `sent`, `total`, `releases`,
+  `cancelCause`, `sheet`, and for a sheet `sheetMessage` and `sheetConfirms`.
 
 ### serve exit codes
 
@@ -564,9 +758,10 @@ the runtime hands over as descriptor `<n>` (its forwarder lets SSH in and
 nothing out; without the two options there is no card). No shared
 directory, no control directory, no kernel command line of ours (the image's
 own boot loader decides), and no readiness handshake: `{"event":"ready",…}`
-(`state`, `name`, `pid`, `boot_id`, `started_at`) is sent once the machine has
-started. The picture is read from a window that is never shown, as for a
-workspace with a display.
+(`state`, `name`, `pid`, `boot_id`, `started_at`, and the initial `window` W)
+is sent once the machine has started. The picture starts in the same hidden
+placeholder window as a workspace and can be opened by the same `window`
+command.
 
 Refused with exit 2 before anything is touched: `--image-dir`, `--repo`,
 `--repo-ro`, `--no-repo`, `--egress`, `--extra-disk`,
@@ -574,10 +769,13 @@ Refused with exit 2 before anything is touched: `--image-dir`, `--repo`,
 `--name`, `--disk` or `--control-stdin`; `--net-fd` without `--mac` or the
 other way round, a descriptor of 2 or below, one that is not a datagram
 socket, an address that is not six two-digit hexadecimal groups. `--disk` and
-`--net-fd` are refused in the other modes.
+`--net-fd` are refused in the other modes, except that `--mode runner` takes
+`--net-fd <n>` with `--mac`: its one network card is then attached to that
+socket and not to the host (a machine made from a checkpoint, MC contract).
 
-Its control channel has `status`, `pause`, `resume`, `stop` and `frame` as
-above, and three more:
+Its control channel has `status`, `pause`, `resume`, `stop`, `frame` and
+`window` as above, and three more. `status` reports the current picture
+width/height (not the baseline) in both `display` and `window`:
 
 ```json
 {"cmd":"keys","presses":[{"mods":["shift"],"keys":[{"code":0,"chars":"A","plain":"a","fn":false}]}],"hold_ms":50,"gap_ms":50}
@@ -592,9 +790,13 @@ above, and three more:
   `"sent"`, after the last event.
 - `pointer`: `move`, `click` (with `x`, `y`, `button`), `press`, `release`
   (with `button`: `left`, `right`, `middle`), `scroll` (with `lines`, positive
-  scrolls down). Positions are pixels of the screen from its top left; one
-  outside it refuses the whole command before anything is sent. The answer
-  carries `"sent"`, `"width"`, `"height"`.
+  scrolls down). Positions are pixels of the current screen from its top
+  left; one outside it refuses the whole command before anything is sent.
+  The range check, conversion into the view's (possibly uniformly scaled)
+  coordinate range, and the answer's `"width"`/`"height"` all come from the
+  one current size read for that pointer command. A remembered pointer is
+  clamped after the picture shrinks. The answer carries `"sent"`, `"width"`,
+  `"height"`.
 - `serial`: the bytes are written to the console eight at a time, about a
   kilobyte a second (a console drops or doubles what comes in one burst). The
   answer carries `"sent"`.
@@ -624,7 +826,7 @@ The middle button has not been tried on a real guest yet.
 bash engine/vm/macos/tests/vm_test.sh
 ```
 
-The default suite (121 checks on this host) never starts a VM:
+The default suite (164 checks on this host) never starts a VM:
 
 - `probe --json` schema/types, host arch/macOS, self-consistency, exit 0;
 - `probe` `rosetta` field and the forced `installed/notInstalled/notSupported/
@@ -653,10 +855,21 @@ The default suite (121 checks on this host) never starts a VM:
   the `--repo` requirement, and a missing/non-regular `--extra-disk` exits 3;
   source checks cover the `sysemble.runner=1` marker, ordered read-only extra
   disks, the stdin channel, and the K2 `state.json` fields;
+- the pure `Window.swift` probe: the aspect-fit geometry table (larger,
+  smaller, both aspect mismatches, full screen minus the 22-point bar, the
+  half-baseline minimum), `seq` transitions and the 500 ms resize debounce,
+  the width/height-bearing frame seed, pointer conversion/clamping and the
+  one-second key-up guard;
+- the pure `Typing.swift` probe: newline normalisation, every refusal, the
+  confirmation, the key events of the whole table, the pace on a fake clock,
+  stopping at every step, the reported count; and the printed key table
+  against `spec/keymap/us-ascii.json`;
+- a source assertion confines screen, activation
+  and normal-app-policy calls to the open path's `presentOnScreen`;
 - `codesign --verify` and the virtualization entitlement;
 - `bash -n` for the shell scripts, including the Rosetta spike.
 
-`--boot` adds an opt-in E2E smoke test (3 more checks, 124 total when it runs).
+`--boot` adds an opt-in E2E smoke test (3 more checks, 167 total when it runs).
 It is **skipped by default** and only runs when `engine/vm/image/build/` has a
 complete E3a image and the E3a guest script exists:
 
@@ -691,12 +904,36 @@ teardown, and the K9 guest tooling. The M1-2d checks add the host-enforced
 combinations, and the tightened 0.4.1 runner with a second station VM on the
 same bridge (DNS/active-connect/cross-VM isolation). The suite adds 125
 checks; the full run on the 0.4.1 image was
-`246 passed, 0 failed, 0 skipped`. It never runs in CI:
+`291 passed, 0 failed, 0 skipped`. It never runs in CI:
 
 ```bash
 bash engine/vm/macos/tests/vm_test.sh --control
 # or against another image directory:
 bash engine/vm/macos/tests/vm_test.sh --control --image-dir /tmp/sysemble-m1-image
+```
+
+`--window` adds the opt-in offscreen window protocol suite implemented by
+[`tests/window_test.py`](tests/window_test.py): it sets
+`SYSEMBLE_VM_TEST_WINDOW_OFFSCREEN=1` for every child that can open a window,
+sets the action switch for the injected-event cases, boots one 2048 MiB,
+2-vCPU VM at a time and never puts a window on the host screen.  It checks
+acceptance rows 13–16 on the helper side plus every review-fix regression:
+ready/status `window` W, all four window states, duplicate commands, `seq`,
+events before their command's reply, the five-second fullscreen timeout,
+late notifications and opposite-direction notifications, failures and
+queued reply order, pre-ready silent size adoption, the helper-level resize,
+ten open/close application-mode cycles through the internal record, menu
+cleanup and close-menu/quit/‑shortcut/keys behavior, shutdown and polite
+termination, screen fitting, the minimization and main-window cases, typing
+from a pretended clipboard (order, refusals, sheet, every way to stop within
+100 ms, the shortcut, the channel during 600 characters), shortcuts taken from
+the event queue with and without the local monitor, and the same window
+command on a peer target.  The geometry table is the pure probe
+above.  Its run on the 0.4.1 image was
+`VM helper tests: 425 passed, 0 failed, 0 skipped`. It never runs in CI:
+
+```bash
+bash engine/vm/macos/tests/vm_test.sh --window
 ```
 
 The suite prints `VM helper tests: N passed, M failed, K skipped` and exits
@@ -716,6 +953,24 @@ signature, and probe still prove V3.
 
 ## Known limits
 
+- **The host presents the guest's picture at a bounded rate.** While the
+  window is on screen it presents at most about 28–29 frames a second; while
+  hidden in the placeholder it is about 14–15 frames a second. The guest can
+  submit faster (50–90 times a second) without a backlog; the display path,
+  not the helper, is the limit. Taking a frame while hidden is still normal.
+- **A synthetic key can still get stuck if the HID state cannot be read.**
+  The helper sends the missing key-up after one second only when
+  `CGEventSource.keyState(.hidSystemState, key:)` says the physical key is
+  not held (it leaves a really held key alone). If a host version makes that
+  hardware-state query unavailable or wrong, pressing the same key once on
+  the physical keyboard clears the stuck key.
+- **Typing assumes a US layout in the guest.** With another layout, or with
+  Caps Lock on in the guest, other characters arrive.
+- **Windows do not change the guest display mode.** The window scales the
+  existing picture uniformly, centres it and leaves black margins; it never
+  calls a display-resolution API (`resizes` is always false). A guest that
+  changes its own mode is followed after the change has been stable for
+  500 ms.
 - **No VM in CI.** Real boot is verified on a developer Mac (and the independent
   acceptance Mac), not on `macos-latest` runners. Do not turn the CI job into a boot
   gate.

@@ -8,6 +8,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sysemble_api::i18n::tr;
+
 use crate::error::CliError;
 
 /// The path named by `SYSEMBLE_APP`, checked before the fixed fallbacks.
@@ -188,9 +190,9 @@ pub fn app_not_running(socket: &Path, reason: &str) -> CliError {
         "the Sysemble runtime is not running (socket {}): {reason}",
         socket.display()
     ))
-    .with_next(format!(
-        "start the Sysemble app (or set {APP_ENV} to its path), then retry; \
-         set SYSEMBLE_NO_AUTOSTART=1 to skip the automatic launch"
+    .with_next(tr(
+        crate::lang::current(),
+        "先启动 App：`open -a Sysemble`（装在别处时把 SYSEMBLE_APP 设成它的路径），再重试",
     ))
 }
 

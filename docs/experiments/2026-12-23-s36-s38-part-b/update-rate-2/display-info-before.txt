@@ -1,0 +1,135 @@
+== date ==
+2026-12-23T21:28:47+00:00
+== xrandr --query ==
+Screen 0: minimum 320 x 200, current 1024 x 768, maximum 8192 x 8192
+Virtual-1 connected 1024x768+0+0 (normal left inverted right x axis y axis) 0mm x 0mm
+   1024x768      59.95*+  60.00  
+   4096x2160     60.00    59.94  
+   2560x1600     59.99    59.97  
+   1920x1440     60.00  
+   1856x1392     60.00  
+   1792x1344     60.00  
+   2048x1152     60.00  
+   1920x1200     59.88    59.95  
+   1920x1080     60.00  
+   1600x1200     60.00  
+   1680x1050     59.95    59.88  
+   1400x1050     59.98    59.95  
+   1600x900      60.00  
+   1280x1024     60.02  
+   1440x900      59.89    59.90  
+   1280x960      60.00  
+   1366x768      59.79    60.00  
+   1360x768      60.02  
+   1280x800      59.81    59.91  
+   1280x768      59.87    59.99  
+   1280x720      60.00  
+   800x600       60.32    56.25  
+   848x480       60.00  
+   640x480       59.94  
+== glxinfo -B ==
+glxinfo: command not found
+== xfconf-query -c xfwm4 -p /general/use_compositing ==
+Failed to init libxfconf: Cannot spawn a message bus without a machine-id: Invalid machine ID in /var/lib/dbus/machine-id or /etc/machine-id.
+== pgrep -a xfwm4 ==
+596 xfwm4
+xfwm4_cmdline=xfwm4 
+== xfce4-session env (selected) ==
+DISPLAY=:0
+XAUTHORITY=/home/dev/.Xauthority
+DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus-qBlvXdcmyZ,guid=e1ffcdaec4b005e068a2d9e96b2c3d09
+== xfconf-query via xfce4-session bus ==
+true
+== cat /proc/cpuinfo | grep -c processor ==
+2
+== uptime ==
+ 21:28:47 up 0 min,  0 users,  load average: 0.00, 0.00, 0.00
+== uname -r ==
+6.12.121+deb13-arm64
+== active vt ==
+tty7
+== drm devices and drivers ==
+card0
+card0-Virtual-1
+renderD128
+version
+/sys/class/drm/card0/device/driver -> ../../../../../bus/pci/drivers/virtio-pci
+== fb0 ==
+virtio_gpudrmfb
+1024,768
+== lsmod (gpu) ==
+virtio_gpu             81920  1
+virtio_dma_buf         12288  1 virtio_gpu
+drm_shmem_helper       32768  2 virtio_gpu
+drm_kms_helper        229376  2 drm_shmem_helper,virtio_gpu
+drm                   688128  5 drm_kms_helper,drm_shmem_helper,virtio_gpu
+== Xorg log (driver lines) ==
+-- /var/log/Xorg.0.log
+[     6.390] (II) LoadModule: "glx"
+[     6.393] (II) LoadModule: "modesetting"
+[     6.393] (II) LoadModule: "fbdev"
+[     6.394] (II) modeset(0): using drv /dev/dri/card0
+[     6.394] (II) modeset(0): Creating default Display subsection in Screen section
+[     6.394] (==) modeset(0): Depth 24, (==) framebuffer bpp 32
+[     6.394] (==) modeset(0): RGB weight 888
+[     6.394] (==) modeset(0): Default visual is TrueColor
+[     6.394] (II) Loading sub module "glamoregl"
+[     6.394] (II) LoadModule: "glamoregl"
+[     6.394] (II) Loading /usr/lib/xorg/modules/libglamoregl.so
+[     6.396] (II) Module glamoregl: vendor="X.Org Foundation"
+[     6.563] (II) modeset(0): Refusing to try glamor on llvmpipe
+[     6.564] (II) modeset(0): glamor initialization failed
+[     6.564] (II) modeset(0): ShadowFB: preferred NO, enabled NO
+[     6.564] (II) modeset(0): Output Virtual-1 has no monitor section
+[     6.564] (II) modeset(0): EDID for output Virtual-1
+[     6.564] (II) modeset(0): Printing probed modes for output Virtual-1
+[     6.564] (II) modeset(0): Modeline "1024x768"x59.9   63.53  1024 1072 1176 1328  768 771 775 798 -hsync +vsync (47.8 kHz P)
+[     6.564] (II) modeset(0): Modeline "4096x2160"x60.0  556.74  4096 4104 4136 4176  2160 2208 2216 2222 +hsync -vsync (133.3 kHz e)
+[     6.564] (II) modeset(0): Modeline "4096x2160"x59.9  556.19  4096 4104 4136 4176  2160 2208 2216 2222 +hsync -vsync (133.2 kHz e)
+[     6.564] (II) modeset(0): Modeline "2560x1600"x60.0  348.50  2560 2752 3032 3504  1600 1603 1609 1658 -hsync +vsync (99.5 kHz e)
+[     6.564] (II) modeset(0): Modeline "2560x1600"x60.0  268.50  2560 2608 2640 2720  1600 1603 1609 1646 +hsync -vsync (98.7 kHz e)
+[     6.564] (II) modeset(0): Modeline "1920x1440"x60.0  234.00  1920 2048 2256 2600  1440 1441 1444 1500 -hsync +vsync (90.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1856x1392"x60.0  218.25  1856 1952 2176 2528  1392 1393 1396 1439 -hsync +vsync (86.3 kHz e)
+[     6.564] (II) modeset(0): Modeline "1792x1344"x60.0  204.75  1792 1920 2120 2448  1344 1345 1348 1394 -hsync +vsync (83.6 kHz e)
+[     6.564] (II) modeset(0): Modeline "2048x1152"x60.0  162.00  2048 2074 2154 2250  1152 1153 1156 1200 +hsync +vsync (72.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1920x1200"x59.9  193.25  1920 2056 2256 2592  1200 1203 1209 1245 -hsync +vsync (74.6 kHz e)
+[     6.564] (II) modeset(0): Modeline "1920x1200"x60.0  154.00  1920 1968 2000 2080  1200 1203 1209 1235 +hsync -vsync (74.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1920x1080"x60.0  148.50  1920 2008 2052 2200  1080 1084 1089 1125 -hsync -vsync (67.5 kHz e)
+[     6.564] (II) modeset(0): Modeline "1600x1200"x60.0  162.00  1600 1664 1856 2160  1200 1201 1204 1250 +hsync +vsync (75.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1680x1050"x60.0  146.25  1680 1784 1960 2240  1050 1053 1059 1089 -hsync +vsync (65.3 kHz e)
+[     6.564] (II) modeset(0): Modeline "1680x1050"x59.9  119.00  1680 1728 1760 1840  1050 1053 1059 1080 +hsync -vsync (64.7 kHz e)
+[     6.564] (II) modeset(0): Modeline "1400x1050"x60.0  121.75  1400 1488 1632 1864  1050 1053 1057 1089 -hsync +vsync (65.3 kHz e)
+[     6.564] (II) modeset(0): Modeline "1400x1050"x59.9  101.00  1400 1448 1480 1560  1050 1053 1057 1080 +hsync -vsync (64.7 kHz e)
+[     6.564] (II) modeset(0): Modeline "1600x900"x60.0  108.00  1600 1624 1704 1800  900 901 904 1000 +hsync +vsync (60.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1280x1024"x60.0  108.00  1280 1328 1440 1688  1024 1025 1028 1066 +hsync +vsync (64.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1440x900"x59.9  106.50  1440 1520 1672 1904  900 903 909 934 -hsync +vsync (55.9 kHz e)
+[     6.564] (II) modeset(0): Modeline "1440x900"x59.9   88.75  1440 1488 1520 1600  900 903 909 926 +hsync -vsync (55.5 kHz e)
+[     6.564] (II) modeset(0): Modeline "1280x960"x60.0  108.00  1280 1376 1488 1800  960 961 964 1000 +hsync +vsync (60.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1366x768"x59.8   85.50  1366 1436 1579 1792  768 771 774 798 +hsync +vsync (47.7 kHz e)
+[     6.564] (II) modeset(0): Modeline "1366x768"x60.0   72.00  1366 1380 1436 1500  768 769 772 800 +hsync +vsync (48.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1360x768"x60.0   85.50  1360 1424 1536 1792  768 771 777 795 +hsync +vsync (47.7 kHz e)
+[     6.564] (II) modeset(0): Modeline "1280x800"x59.8   83.50  1280 1352 1480 1680  800 803 809 831 -hsync +vsync (49.7 kHz e)
+[     6.564] (II) modeset(0): Modeline "1280x800"x59.9   71.00  1280 1328 1360 1440  800 803 809 823 +hsync -vsync (49.3 kHz e)
+[     6.564] (II) modeset(0): Modeline "1280x768"x59.9   79.50  1280 1344 1472 1664  768 771 778 798 -hsync +vsync (47.8 kHz e)
+[     6.564] (II) modeset(0): Modeline "1280x768"x60.0   68.25  1280 1328 1360 1440  768 771 778 790 +hsync -vsync (47.4 kHz e)
+[     6.564] (II) modeset(0): Modeline "1280x720"x60.0   74.25  1280 1390 1430 1650  720 725 730 750 +hsync +vsync (45.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "1024x768"x60.0   65.00  1024 1048 1184 1344  768 771 777 806 -hsync -vsync (48.4 kHz e)
+[     6.564] (II) modeset(0): Modeline "800x600"x60.3   40.00  800 840 968 1056  600 601 605 628 +hsync +vsync (37.9 kHz e)
+[     6.564] (II) modeset(0): Modeline "800x600"x56.2   36.00  800 824 896 1024  600 601 603 625 +hsync +vsync (35.2 kHz e)
+[     6.564] (II) modeset(0): Modeline "848x480"x60.0   33.75  848 864 976 1088  480 486 494 517 +hsync +vsync (31.0 kHz e)
+[     6.564] (II) modeset(0): Modeline "640x480"x59.9   25.18  640 656 752 800  480 490 492 525 -hsync -vsync (31.5 kHz e)
+[     6.564] (II) modeset(0): Output Virtual-1 connected
+[     6.564] (II) modeset(0): Using exact sizes for initial modes
+[     6.564] (II) modeset(0): Output Virtual-1 using initial mode 1024x768 +0+0
+[     6.564] (==) modeset(0): Using gamma correction (1.0, 1.0, 1.0)
+[     6.564] (==) modeset(0): DPI set to (96, 96)
+[     6.564] (II) LoadModule: "fb"
+[     6.566] (==) modeset(0): Backing store enabled
+== kernel log (gpu) ==
+[    1.990316] [drm] pci: virtio-gpu-pci detected at 0000:00:09.0
+[    1.990367] [drm] features: -virgl -edid -resource_blob -host_visible
+[    1.990368] [drm] features: -context_init
+[    1.990515] [drm] number of scanouts: 1
+[    1.990533] [drm] number of cap sets: 0
+[    1.990918] [drm] Initialized virtio_gpu 0.1.0 for 0000:00:09.0 on minor 0
+[    1.992247] virtio-pci 0000:00:09.0: [drm] fb0: virtio_gpudrmfb frame buffer device

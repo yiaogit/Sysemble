@@ -1,0 +1,24 @@
+# Security baseline: only the declared TCP ports are listened on beyond the
+# loopback address, as the machine itself sees it.
+#
+# guest.sh does the judging and params.conf has the site's values. Both are
+# held to the digests below, so that this file says exactly what is checked:
+# after a change to either, run `sh checks/baseline/pin.sh declared-tcp-ports`.
+#
+# The same check as check.yaml, for a workspace itself instead of a peer
+# target: a copy of one of its checkpoints is judged, so that the state before
+# the work can be compared with the one after it (verify.compare).
+apiVersion: sysemble.dev/check/v1
+target: checks/baseline/target.workspace.yaml
+security_baseline: {id: declared-tcp-ports, title: "Only the declared TCP ports answer"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - copy: {to: /var/tmp/sysemble-baseline.sh, src: checks/baseline/declared-tcp-ports/guest.sh}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.sh, sha256: "dad7bd18e2698f849477e1afdf2e2ba154c01b6eb56f24000a5b3fa74de31613"}}
+  - copy: {to: /var/tmp/sysemble-baseline.conf, src: checks/baseline/declared-tcp-ports/params.conf}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.conf, sha256: "a07710beb47dec81ee9ce6ae3c54696f7c9ed23260b31d833185e65c5829ad62"}}
+  - assert:
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh /var/tmp/sysemble-baseline.conf'"
+      expect_stdout_contains: "baseline: ok"
+      timeout: 300

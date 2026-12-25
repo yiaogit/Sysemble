@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use sysemble_api::{
-    ApiError, BaseIs, CheckpointKind, ErrorCode, EvidenceManifest, InputRole, NodeName, NodeRef,
-    PackBase, PackCheck, PackOperation, PackSide, PackVerdict, Quoted, QuotedFrom,
+    ApiError, BaseIs, CheckStep, CheckpointKind, ErrorCode, EvidenceManifest, InputRole, NodeName,
+    NodeRef, PackBase, PackCheck, PackOperation, PackSide, PackVerdict, Quoted, QuotedFrom,
     ReviewDiffParams, ReviewDiffResult, ReviewPack, ReviewPackParams, ReviewPackResult,
     ReviewState, StepKind, TextSource, Verdict, PACK_OPERATIONS_MAX,
 };
@@ -437,8 +437,12 @@ fn side(
             runs: manifest.runs.iter().map(|run| run.verdict).collect(),
             passed_on_recognition: steps()
                 .any(|step| step.verdict == Verdict::Pass && step.source == Some(TextSource::Ocr)),
-            assert_passed: steps()
-                .any(|step| step.kind == StepKind::Assert && step.verdict == Verdict::Pass),
+            assert_passed: steps().any(|step| {
+                let asserts = step.kind == StepKind::Assert
+                        // An inventory that something was expected of.
+                        || (step.kind == StepKind::Sbom && !step.params["expect"].is_null());
+                asserts && step.verdict == Verdict::Pass
+            }),
         });
     }
     let side = PackSide {
@@ -471,7 +475,7 @@ fn evidence_number(id: &str) -> (u64, String) {
     (number, id.to_string())
 }
 
-/// `assert` steps in the copy of the check definition kept with the
+/// `assert` steps, and inventories that something is expected of, in the copy of the check definition kept with the
 /// evidence.
 fn asserts_in(supervisor: &Supervisor, id: &str) -> Option<u32> {
     let text = fs::read(supervisor.evidence().dir_of(id).join("check.yaml")).ok()?;
@@ -480,7 +484,11 @@ fn asserts_in(supervisor: &Supervisor, id: &str) -> Option<u32> {
         definition
             .steps
             .iter()
-            .filter(|step| step.kind() == StepKind::Assert)
+            .filter(|step| match step {
+                CheckStep::Assert(_) => true,
+                CheckStep::Sbom(sbom) => sbom.asserts(),
+                _ => false,
+            })
             .count() as u32,
     )
 }

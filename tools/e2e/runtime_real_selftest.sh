@@ -314,6 +314,16 @@ for n in $(seq 501 524); do
 done
 grep -q '^r500() {' "$segp" || missing="$missing r500()"
 [ -z "$missing" ] && pass "MP segment: R500 to R524 each have their function and are run once" || fail "MP segment:$missing"
+segb="$ROOT/tools/e2e/lib/mp2b_segment.sh"
+missing=""
+bash -n "$segb" 2>/dev/null || missing=" does not parse"
+for n in $(seq 530 539); do
+  grep -q "^r$n() {" "$segb" || missing="$missing r$n()"
+  [ "$(grep -c "mp_check R$n \"[^\"]*\" r$n\$" "$segb")" = "1" ] || missing="$missing R$n-not-listed-once"
+done
+grep -qF '. "$ROOT/tools/e2e/lib/mp2b_segment.sh"' "$ROOT/tools/e2e/runtime_real.sh" || missing="$missing not-sourced"
+[ "$(grep -c '^  mp2b_checks$' "$segp")" = 1 ] || missing="$missing not-run"
+[ -z "$missing" ] && pass "MP2b checks: R530 to R539 each have their function, are run once and are wired in" || fail "MP2b checks:$missing"
 python3 - "$TMP/mp-ok.txt" "$TMP/mp-bad.txt" <<'PY'
 import sys
 w, h = 1280, 800
@@ -331,6 +341,230 @@ ok=$(python3 "$ROOT/tools/e2e/fixtures/mp/mp-events-check.py" "$TMP/mp-ok.txt" 1
 bad=$(python3 "$ROOT/tools/e2e/fixtures/mp/mp-events-check.py" "$TMP/mp-bad.txt" 1280 800)
 case "$ok" in OK*) pass "MP pointer judge accepts the expected events" ;; *) fail "MP pointer judge: $ok" ;; esac
 case "$bad" in BAD*"(1279,0)"*"no left release"*) pass "MP pointer judge names a wrong corner and a missing release" ;; *) fail "MP pointer judge: $bad" ;; esac
+
+# OF segment: it parses, it is wired in, each check has its function, and its
+# judges tell this machine and its virtual network from elsewhere.
+segf="$ROOT/tools/e2e/lib/of_segment.sh"
+offix="$ROOT/tools/e2e/fixtures/of"
+parsed=1
+for sh in /bin/bash bash; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  "$sh" -n "$segf" 2>/dev/null || parsed=0
+done
+for py in "$offix/serial-disk.py"; do
+  python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$py" 2>/dev/null || parsed=0
+done
+[ "$parsed" -eq 1 ] && pass "OF segment and its fixtures parse" || fail "OF segment or a fixture does not parse"
+missing=""
+for n in $(seq 800 809); do grep -q "^r$n() {" "$segf" || missing="$missing r$n()"; done
+[ "$(grep -c 'then of_segment_run; fi$' "$ROOT/tools/e2e/runtime_real.sh")" = 1 ] || missing="$missing not-wired-in"
+[ "$(sed 's/;.*//' "$offix/deny-outbound.sb" | tr -cd '(' | wc -c)" = "$(sed 's/;.*//' "$offix/deny-outbound.sb" | tr -cd ')' | wc -c)" ] || missing="$missing profile-unbalanced"
+[ -z "$missing" ] && pass "OF segment: R800 to R809 are there and wired in" || fail "OF segment:$missing"
+# shellcheck source=tools/e2e/lib/of_segment.sh
+of_judged() { # judge input expected description
+  local said; said=$( . "$segf"; printf '%b' "$2" | "$1" 192.168.64. )
+  [ "$said" = "$3" ] && pass "OF judge: $4" || fail "OF judge: $4: said [$said], expected [$3]"
+}
+deny='kernel: (Sandbox) Sandbox: ssh(12) deny(1) network-outbound'
+of_judged of_judge_denials "$deny 192.168.64.200\n$deny 127.0.0.1:80\n$deny /private/tmp/x.sock\n" "" "refusals on this machine are none"
+of_judged of_judge_denials "$deny 192.0.2.1:443\n$deny 192.168.64.200:80\n" "192.0.2.1:443 " "an address elsewhere is named"
+of_judged of_judge_denials "$deny /private/var/run/mDNSResponder\n" "a name look-up (/private/var/run/mDNSResponder) " "a name look-up is an attempt"
+of_judged of_judge_denials "$deny remote:*:443\n" "remote:*:443 " "a refusal the log names by its port only is an attempt"
+# A refused ping is told by its process id: to a machine it is explained, elsewhere or unknown it stays.
+printf '41 -c 1 -W 1000 192.168.64.200\n42 -c 1 -W 1000 203.0.113.9\n' >"$TMP/of-pings"
+of_pings() { ( . "$segf"; printf '%s\n' "$1" | of_explain_pings 192.168.64. "$TMP/of-pings" | of_judge_denials 192.168.64. ); }
+ping_deny='kernel: Sandbox: ping(%s) deny(1) network-outbound remote:*:0\n'
+got=$(of_pings "$(printf "$ping_deny" 41)")
+if [ -z "$got" ]; then pass "OF judge: a refused ping to a machine is explained"; else fail "OF judge: a refused ping to a machine gave [$got]"; fi
+got=$(of_pings "$(printf "$ping_deny" 42)")
+if [ "$got" = "remote:*:0 " ]; then pass "OF judge: a refused ping elsewhere stays an attempt"; else fail "OF judge: a refused ping elsewhere gave [$got]"; fi
+got=$(of_pings "$(printf "$ping_deny" 43)")
+if [ "$got" = "remote:*:0 " ]; then pass "OF judge: a refused ping nobody recorded stays an attempt"; else fail "OF judge: an unrecorded ping gave [$got]"; fi
+of_judged of_judge_connections "p1\nn192.168.64.1:5->192.168.64.200:22\nn*:80\nn127.0.0.1:1->127.0.0.1:2\n" "" "connections to the machines"
+of_judged of_judge_connections "n10.0.0.2:5->203.0.113.9:22\n" "203.0.113.9:22 " "a connection elsewhere on the port the profile lets through"
+# As the command line gives it: its own checks, and the runtime's under `runtime`.
+of_doctor() { printf '{"data":{"checks":[{"name":"runtime","detail":"ready"}],"runtime":{"checks":[{"name":"runtime-offline","detail":"%s"}]}}}' "$1" >"$TMP/of-doctor.json"; ( . "$segf"; of_judge_doctor "$TMP/of-doctor.json" ); }
+[ -z "$(of_doctor 'offline (SYSEMBLE_OFFLINE is set); since the runtime started: 0 way(s) to the outside opened, 2 refused')" ] \
+  && [ -n "$(of_doctor 'offline (SYSEMBLE_OFFLINE is set); since the runtime started: 1 way(s) to the outside opened, 2 refused')" ] \
+  && [ -n "$(of_doctor 'not offline; since the runtime started: 0 way(s) to the outside opened, 0 refused')" ] \
+  && pass "OF judge: what doctor counts" || fail "OF judge: what doctor counts"
+
+# MV segment: it parses, it is wired in, each check is run once, and its
+# judges tell right answers from wrong ones. mv_segment_selftest.sh runs the
+# segment against a stand-in runtime.
+segv="$ROOT/tools/e2e/lib/mv_segment.sh"
+mvfix="$ROOT/tools/e2e/fixtures/mv"
+parsed=1
+for sh in /bin/bash bash; do
+  command -v "$sh" >/dev/null 2>&1 || continue
+  "$sh" -n "$segv" 2>/dev/null || parsed=0
+done
+sh -n "$mvfix/desktop-window.sh" 2>/dev/null || parsed=0
+python3 -m py_compile "$mvfix/mv-click-check.py" "$mvfix/mv-frame-rate.py" "$mvfix/fake_runtime.py" 2>/dev/null || parsed=0
+[ "$parsed" -eq 1 ] && pass "MV segment and its fixtures parse" || fail "MV segment or a fixture does not parse"
+missing=""
+for n in $(seq 601 621); do
+  grep -q "^r$n() {" "$segv" || missing="$missing r$n()"
+  [ "$(grep -c "mv_check R$n \"[^\"]*\" r$n\$" "$segv")" = "1" ] || missing="$missing R$n-not-listed-once"
+done
+grep -q '^r600() {' "$segv" || missing="$missing r600()"
+# Every check from R610 on asks for the switch before anything else.
+for n in $(seq 610 621); do
+  [ "$(grep -A1 "^r$n() {" "$segv" | tail -n 1 | grep -c '^  mv_stage ')" = 1 ] || missing="$missing r$n-without-the-switch"
+done
+[ -z "$missing" ] && pass "MV segment: R600 to R621 each have their function and are run once, R610 to R621 behind the switch" || fail "MV segment:$missing"
+main="$ROOT/tools/e2e/runtime_real.sh"
+{ grep -qF '. "$ROOT/tools/e2e/lib/mv_segment.sh"' "$main" && [ "$(grep -c 'then mv_segment_run; fi$' "$main")" = 1 ] \
+  && grep -qF -- '--on-screen) ON_SCREEN=1; shift ;;' "$main"; } \
+  && pass "MV segment is wired into runtime_real.sh" || fail "MV segment is not wired in"
+
+jqr() { jq -r "$1" "$2" 2>/dev/null; }
+# shellcheck source=tools/e2e/lib/mv_segment.sh
+. "$segv"
+judge() { # what expected-part said ('' for nothing to complain about)
+  if { [ -z "$2" ] && [ -z "$3" ]; } || { [ -n "$2" ] && case "$3" in *"$2"*) true ;; *) false ;; esac; }; then
+    pass "MV judge: $1"
+  else
+    fail "MV judge: $1: said [$3], expected [$2]"
+  fi
+}
+cat >"$TMP/mv-env.json" <<'JSON'
+{"ok":true,"data":{"display":{"width":1280,"height":800,"window_open":true,"fullscreen":false,"resizes":false,"current_width":1280,"current_height":800,"window_known":true,"window_as_of":"2026-12-24T10:00:00.123Z"}}}
+JSON
+printf '{"ok":true,"data":{"window":{"known":false,"as_of":"2026-12-24T10:00:00.123Z","open":false,"fullscreen":false,"resizes":false,"current_width":1024,"current_height":768}}}\n' >"$TMP/mv-target.json"
+printf '{"ok":true,"data":{"state":"ready"}}\n' >"$TMP/mv-none.json"
+state=$(mv_window_of env "$TMP/mv-env.json")
+judge "an open window of a workspace" "" "$(mv_judge_window "$state" true false 1280 800)"
+judge "a window that should be closed" "open=true, expected false" "$(mv_judge_window "$state" false false 1280 800)"
+judge "full screen that did not happen" "fullscreen=false, expected true" "$(mv_judge_window "$state" true true 1280 800)"
+state=$(mv_window_of target "$TMP/mv-target.json")
+judge "a state that is not known" "known=false" "$(mv_judge_window "$state" false false 1024 768)"
+judge "another current size" "current size 1024x768, expected 1280x800" "$(mv_judge_window "$state" false false 1280 800)"
+judge "a status without a display" "known=null" "$(mv_judge_window "$(mv_window_of env "$TMP/mv-none.json")" false false 1280 800)"
+
+printf '{"error":{"code":"SYSEMBLE_INVALID_ARGUMENT","message":"m","next":"先接管"}}\n' >"$TMP/mv-row5.json"
+printf '{"error":{"code":"SYSEMBLE_INVALID_ARGUMENT","message":"m","next":"n","details":{"method":"target.window","backend":"emulated","package":null,"available":"never"}}}\n' >"$TMP/mv-row4b.json"
+printf '{"result":{"open":true}}\n' >"$TMP/mv-opened.json"
+details='{"available":"never","backend":"emulated","method":"target.window","package":null}'
+judge "the refusal of a user without control" "" "$(mv_judge_refusal "$TMP/mv-row5.json" SYSEMBLE_INVALID_ARGUMENT '先接管' '' null)"
+judge "a refusal with another code" "expected SYSEMBLE_USER_IN_CONTROL" "$(mv_judge_refusal "$TMP/mv-row5.json" SYSEMBLE_USER_IN_CONTROL)"
+judge "a refusal with another next" "next=[先接管]" "$(mv_judge_refusal "$TMP/mv-row5.json" SYSEMBLE_INVALID_ARGUMENT 'n')"
+judge "the details of an emulated target's refusal" "" "$(mv_judge_refusal "$TMP/mv-row4b.json" SYSEMBLE_INVALID_ARGUMENT n m "$details")"
+judge "missing details" "details=null" "$(mv_judge_refusal "$TMP/mv-row5.json" SYSEMBLE_INVALID_ARGUMENT '' '' "$details")"
+judge "a success where a refusal belongs" "code=[]" "$(mv_judge_refusal "$TMP/mv-opened.json" SYSEMBLE_USER_IN_CONTROL)"
+
+rows='[{"seq":7,"session":"ui:window","actor":"user","method":"env.window","target":"mv-1","summary":"进入全屏","result":"ok"},{"seq":9,"session":"ui:window","actor":"user","method":"env.window","target":"mv-1","summary":"退出全屏","result":"ok"}]'
+judge "the two rows of full screen" "" "$(mv_judge_rows "$rows" env.window ui:window user mv-1 进入全屏 退出全屏)"
+judge "a row too many" "history says" "$(mv_judge_rows "$rows" env.window ui:window user mv-1 进入全屏)"
+judge "a row of another workspace" "row 7 is" "$(mv_judge_rows "$rows" env.window ui:window user mv-2 进入全屏 退出全屏)"
+judge "no rows where none belong" "" "$(mv_judge_rows '[]' env.window ui:window user mv-1)"
+judge "a history that could not be read" "not history rows" "$(mv_judge_rows '' env.window ui:window user mv-1)"
+[ "$(mv_event_digest close window)" = "$(python3 -c 'import hashlib,json; print(hashlib.sha256(json.dumps({"kind":"close","cause":"window"},sort_keys=True,separators=(",",":")).encode()).hexdigest())')" ] \
+  && pass "MV event digest is over the canonical JSON" || fail "MV event digest"
+
+printf 'one\nTwo' >"$TMP/mv-text"
+judge "a text whose line end arrived as Enter" "" "$(mv_judge_typed "$TMP/mv-text" 6f6e650d54776f)"
+judge "a lost character" "received 6 characters, expected 7; the first difference is at 1" "$(mv_judge_typed "$TMP/mv-text" 6f650d54776f)"
+judge "a character too many" "received 8 characters" "$(mv_judge_typed "$TMP/mv-text" 6f6e650d54776f56)"
+judge "a small letter for a capital" "difference is at 4" "$(mv_judge_typed "$TMP/mv-text" 6f6e650d74776f)"
+: >"$TMP/mv-nothing"
+judge "nothing typed" "" "$(mv_judge_typed "$TMP/mv-nothing" "")"
+judge "one byte where none belongs" "received 1 characters" "$(mv_judge_typed "$TMP/mv-nothing" 06)"
+judge "20 changes a second" "" "$(mv_judge_rate 20)"
+judge "19.9 changes a second" "at least 20" "$(mv_judge_rate 19.9)"
+judge "a rate that is no number" "not a number" "$(mv_judge_rate many)"
+mv_long_text "$TMP/mv-long"
+[ "$(wc -c <"$TMP/mv-long" | tr -d ' ')" = 600 ] && [ "$(fold -b -w1 "$TMP/mv-long" | LC_ALL=C sort -u | wc -l | tr -d ' ')" = 95 ] \
+  && pass "MV long text: 600 characters, all 95 of the table" || fail "MV long text"
+button=$(mv_button_pixels 1280 800 50 160 25 74)
+[ "$button" = "584 368 679 415" ] && pass "MV button: cells to pixels" || fail "MV button: $button"
+{
+  # As the serial console gives it: the reader is in the background, so the
+  # shell's prompt stands before its first line.
+  printf 'mp-events 60 & MVE=$!\r\n\033[?2004l\r\n[1] 613\r\n'
+  printf '\033[?2004hroot@localhost:~# MP-EV-READY /dev/input/event3 0 32767 0 32767\r\n'
+  printf 'E 3 0 16192\r\nE 3 1 16076\r\nE 1 272 1\r\nE 0 0 0\r\nE 1 272 0\r\nE 0 0 0\r\n'
+} >"$TMP/mv-click.txt"
+# shellcheck disable=SC2086 # the four pixels are four arguments
+case "$(python3 "$mvfix/mv-click-check.py" "$TMP/mv-click.txt" 1280 800 $button 1)" in OK*) pass "MV click judge accepts a click on the button" ;; *) fail "MV click judge refused a hit" ;; esac
+# shellcheck disable=SC2086
+case "$(python3 "$mvfix/mv-click-check.py" "$TMP/mv-click.txt" 1280 800 $button 2)" in BAD*"1 left press"*) pass "MV click judge misses a second click" ;; *) fail "MV click judge accepted one click for two" ;; esac
+case "$(python3 "$mvfix/mv-click-check.py" "$TMP/mv-click.txt" 1280 800 0 0 95 47 1)" in BAD*"(632,392) is outside"*) pass "MV click judge names a miss" ;; *) fail "MV click judge accepted a miss" ;; esac
+
+# 19. The clean-up of an interrupted run: read-only evidence goes, and what
+# lies outside the run's own tree, behind a link, keeps its mode.
+own="$TMP/own" outside="$TMP/outside"
+mkdir -p "$own/m3/home/evidence/e1/serial" "$own/mp/home/evidence/e2/shut/in" "$outside/kept"
+printf 'log\n' >"$own/m3/home/evidence/e1/serial/a.log"; printf 'x\n' >"$outside/kept/file"
+ln -s "$outside" "$own/m3/home/evidence/e1/away"
+ln -s "$outside" "$TMP/own-link"
+chmod 400 "$own/m3/home/evidence/e1/serial/a.log"
+chmod 500 "$own/m3/home/evidence/e1/serial" "$own/m3/home/evidence/e1" "$own/m3/home/evidence" "$outside/kept" "$outside"
+chmod 000 "$own/mp/home/evidence/e2/shut"
+own_tree_writable "$TMP/own-link"
+own_tree_writable "$own"
+left=$(find -P "$own" -type d ! -perm -700)
+[ -z "$left" ] && pass "clean-up: every directory of the run's tree is writable again" || fail "clean-up: still read-only: $left"
+[ "$(ls -ld "$outside" "$outside/kept" | cut -c1-10 | sort -u)" = "dr-x------" ] \
+  && pass "clean-up: nothing behind a link was changed" || fail "clean-up changed what is outside: $(ls -ld "$outside" "$outside/kept")"
+rm -rf "$own" 2>"$TMP/own.err"
+{ [ ! -e "$own" ] && [ ! -s "$TMP/own.err" ] && [ -f "$outside/kept/file" ]; } \
+  && pass "clean-up: the tree is removed, what the link names is not" || fail "clean-up: $(head -n 2 "$TMP/own.err" | tr '\n' ' ')"
+chmod 700 "$outside" "$outside/kept"
+own_tree_writable ""; own_tree_writable "$TMP/never-was" && pass "clean-up: no tree, nothing to do" || fail "clean-up without a tree"
+{ grep -A14 '^cleanup() {' "$ROOT/tools/e2e/runtime_real.sh" | grep -q 'own_tree_writable "\$TMP"'; } \
+  && pass "clean-up: runtime_real.sh uses it" || fail "runtime_real.sh does not use own_tree_writable"
+
+# 20. The search for a secret in the files of a home (R428).
+fb="$TMP/fb"; mkdir -p "$fb/home/sub" "$fb/out"
+python3 - "$fb" <<'PY'
+import os
+import sys
+
+home = sys.argv[1] + "/home/"
+needle = b"tok-0123456789abcdef"
+block = 8 << 20
+
+
+def sparse(name, size, writes):
+    with open(home + name, "wb") as f:
+        f.truncate(size)
+        for at, what in writes:
+            f.seek(at)
+            f.write(what)
+
+
+with open(home + "sub/log", "wb") as f:
+    f.write(b"a line\n" + needle + b"\nanother\n")
+sparse("sub/in-the-middle.img", 6 << 30, [(3 << 30, needle)])
+sparse("at-the-end.img", 2 << 30, [((2 << 30) - len(needle), needle)])
+# Across two blocks as they are read, in a file read whole and in a part of a
+# large one.
+sparse("across-small", 2 * block, [(block - 7, needle)])
+sparse("across-large.img", 1 << 30, [(0, b"x" * (3 * block)), (2 * block - 7, needle)])
+# What is not it: all but the last byte, the halves on both sides of a hole.
+sparse("almost.img", 1 << 30, [(5 << 20, needle[:-1] + b"X")])
+sparse("halves.img", 1 << 30, [((64 << 20) - 10, needle[:10]), (512 << 20, needle[10:])])
+sparse("nothing.img", 6 << 30, [])
+with open(sys.argv[1] + "/out/kept", "wb") as f:
+    f.write(needle)
+os.symlink("../out", home + "a-link")
+os.symlink("../out/kept", home + "a-file-link")
+os.mkfifo(home + "a-pipe")
+PY
+found=$(printf 'tok-0123456789abcdef' | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/home" 2>"$TMP/fb.err"; echo "rc=$?")
+want=$(printf '%s\n' "$fb/home/across-large.img" "$fb/home/across-small" "$fb/home/at-the-end.img" "$fb/home/sub/in-the-middle.img" "$fb/home/sub/log" "rc=0")
+[ "$found" = "$want" ] && pass "secret search: every file that has it, and no other" || fail "secret search: found [$found] $(head -c 200 "$TMP/fb.err")"
+found=$(printf 'tok-of-somebody-else' | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/home" 2>&1; echo "rc=$?")
+[ "$found" = "rc=0" ] && pass "secret search: nothing where there is none" || fail "secret search: found [$found]"
+python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/home" </dev/null >/dev/null 2>&1 && fail "secret search: looked for nothing" || pass "secret search: refuses to look for nothing"
+printf 'x' | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/no-such" >/dev/null 2>&1 && fail "secret search: a directory that is not there is clean" || pass "secret search: refuses a directory that is not there"
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$fb/home/sub/log"
+  printf 'tok-of-somebody-else' | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/home" >/dev/null 2>"$TMP/fb.err"
+  { [ $? -eq 3 ] && grep -q 'sub/log' "$TMP/fb.err"; } && pass "secret search: says which file it could not read" || fail "secret search: an unreadable file passed for a clean one"
+fi
+rm -rf "$fb"
 
 printf '\nSUMMARY %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

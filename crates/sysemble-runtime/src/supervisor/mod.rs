@@ -13,30 +13,48 @@ mod frame;
 mod handover;
 mod helper;
 mod verdicts;
+pub mod window;
+pub mod window_receipts;
 
-pub use checkpoint::{CheckpointMeta, CheckpointMs, GUEST_TOOL};
+pub use checkpoint::{clone_disk, CheckpointMeta, CheckpointMs, GUEST_TOOL};
 mod keys;
 mod leases;
 mod locks;
 mod nets;
 mod peers;
+mod probe_gate;
 mod record;
 mod slots;
 mod targets;
+mod verdict_checker;
+mod verdict_inventory;
+mod window_methods;
+
+mod claims;
+mod compare;
+mod portable;
+mod probe;
+mod replay;
+mod state_digest;
+mod states;
+pub(crate) use states::is_state_verdict;
 
 pub use awake::{AwakeState, PlatformSleepGuard, SleepAssertion, SleepGuard};
 pub use budget::BudgetLimits;
 pub use helper::{
     default_helper_program, default_helper_program_with_origin, helper_for_executable, Helper,
-    HelperError, HelperReady, HelperReply, HelperSpec,
+    HelperError, HelperReady, HelperReply, HelperSpec, WindowAction, WindowCause,
 };
 pub use keys::{KeyProvider, SshKeygenProvider, StaticKeyProvider, WorkspaceKey};
+pub use verdict_checker::CheckerSettings;
+
 pub use leases::{AddressProbe, HostNetwork, LeaseTable, NoAddressProbe, TcpAddressProbe};
 pub use locks::{Reservation, WorkspaceLocks};
 pub use record::{
     read_json, write_bytes_atomic, write_json_atomic, write_record, HelperStateRecord, ImageRecord,
     OriginRecord, OwnershipRecord, RepoConfig, SshRecord, WorkspacePaths, WorkspaceRecord,
 };
+pub(crate) use states::only_for_a_verdict;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -89,6 +107,11 @@ pub struct SupervisorConfig {
     /// config is built). What shows is the console.
     pub display_without_desktop: bool,
     pub recovery_delay: Duration,
+    /// How long a helper may take to answer a `window` command.
+    pub window_timeout: Duration,
+    /// How long a `window` command for a peer target waits for the input
+    /// that is being sent to it.
+    pub window_input_wait: Duration,
     /// Explicit image root (test host / development): either a direct image
     /// directory or a root containing `<version>/`.
     pub image_root: PathBuf,
@@ -124,6 +147,9 @@ pub struct SupervisorConfig {
     /// the file and wait this long before cloning, so the runtime can be
     /// killed inside that window.
     pub checkpoint_hold: Option<(Duration, PathBuf)>,
+    /// Test hook: during a handback, after control has been written as the
+    /// agent's and before the window gates are let go of.
+    pub handback_written: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Test hook: fail the meta.json stage.
     pub fail_checkpoint_meta: bool,
     /// Test hook: fail restore's clone before replacing the disk.
@@ -154,6 +180,9 @@ pub struct SupervisorConfig {
     /// Test hook: called with the runner directory once its state file is in
     /// it.
     pub peer_verdict_runner_dir_installed: Option<PeerDiskHook>,
+    /// The checker machines of sealed verdicts (MP2b contract): their image,
+    /// and how long they are waited for.
+    pub checker: CheckerSettings,
 }
 
 /// A test hook that runs between the stages of a peer verdict.
@@ -190,6 +219,8 @@ impl SupervisorConfig {
             display_without_desktop: std::env::var_os("SYSEMBLE_DISPLAY_WITHOUT_DESKTOP")
                 .is_some_and(|value| value == "1"),
             recovery_delay: Duration::ZERO,
+            window_timeout: Helper::WINDOW_TIMEOUT,
+            window_input_wait: Duration::from_secs(10),
             guest_tool: None,
             checkpoint_trace: None,
             up_test_pause: None,
@@ -198,6 +229,7 @@ impl SupervisorConfig {
             freeze_timeout: Duration::from_secs(10),
             fail_checkpoint_clone: false,
             checkpoint_hold: None,
+            handback_written: None,
             fail_checkpoint_meta: false,
             fail_restore_clone: false,
             target_driver: None,
@@ -210,6 +242,7 @@ impl SupervisorConfig {
             peer_verdict_disk_placed: None,
             peer_verdict_after_ready: None,
             peer_verdict_runner_dir_installed: None,
+            checker: CheckerSettings::default(),
         }
     }
 
@@ -417,6 +450,11 @@ pub struct Supervisor {
     /// Workspace names whose env.up job has been returned but whose record
     /// may not be written yet.
     pending_ups: std::sync::Mutex<BTreeMap<String, String>>,
+    /// The memory of workspaces whose `env.up` was let in, until its job is
+    /// over: in the budget before there is a record that says so.
+    starting_workspaces: Arc<crate::target::peer::room::Rooms>,
+    /// Held over a budget check and the room taken after it.
+    starting_gate: std::sync::Mutex<()>,
     /// Workspaces with a `target.*` call in progress (one at a time each).
     target_calls: std::sync::Mutex<std::collections::BTreeSet<String>>,
     /// Workspaces whose delivered tool has been checked since they last
@@ -456,6 +494,11 @@ pub struct Supervisor {
     /// The machines of peer targets this runtime started (design 0025).
     /// None outlives the supervisor: dropping it stops them.
     peers: Arc<crate::target::peer::PeerMachines>,
+    /// The windows of workspaces and peer targets.
+    windows: Arc<window::WindowLedger>,
+    /// Replay states in use, and the ways to the outside opened or refused
+    /// (design 0034).
+    carried: portable::Carried,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -529,6 +572,7 @@ impl Supervisor {
         // Nothing can be taking a file yet: what is in there was left by a
         // runtime that stopped half way.
         artifacts.sweep_incoming();
+        portable::sweep(&config.home);
         let evidence = crate::evidence::EvidenceStore::open(config.home.join("evidence")).map_err(
             |error| ApiError::internal(format!("cannot open the evidence directory: {error}")),
         )?;
@@ -550,6 +594,8 @@ impl Supervisor {
             frames: std::sync::Mutex::new(std::collections::HashMap::new()),
             frame_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
+            starting_workspaces: Arc::default(),
+            starting_gate: std::sync::Mutex::new(()),
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_tool_ready: Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new())),
             target_readings: std::sync::Mutex::new(BTreeMap::new()),
@@ -568,6 +614,8 @@ impl Supervisor {
                 &config.home,
             ),
             peers: Arc::new(crate::target::peer::PeerMachines::new()),
+            windows: window::WindowLedger::new(),
+            carried: portable::Carried::default(),
             config,
         });
         // No peer target runs yet: what one left behind that no record
@@ -582,9 +630,15 @@ impl Supervisor {
     /// log can say what is registered.
     pub fn attach_oplog(&self, oplog: Arc<crate::oplog::Oplog>) {
         if self.oplog.set(Arc::clone(&oplog)).is_ok() {
+            self.windows.attach_oplog(Arc::clone(&oplog));
             self.evidence.sweep(&oplog);
             let _ = self.evidence.sync_index(&oplog);
         }
+    }
+
+    /// The window ledger. Reading it asks no helper anything.
+    pub fn windows(&self) -> &Arc<window::WindowLedger> {
+        &self.windows
     }
 
     /// The operation log, once the runtime has handed it over.
@@ -809,9 +863,26 @@ impl Supervisor {
         let record = self.records().get(&name).cloned().ok_or_else(|| {
             ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
         })?;
-        let mut status = self.status_of(&record);
+        let mut status = self.status_of(&record, warning.is_none());
         if let Some(warning) = warning {
             status.warnings.push(warning);
+        }
+        if status
+            .display
+            .as_ref()
+            .is_some_and(|display| !display.window_known)
+        {
+            status
+                .warnings
+                .push(crate::i18n::tr("窗口状态未确认").to_string());
+        }
+        // Whichever workspace is asked about: the history is one.
+        let lost = self.windows.take_lost_records();
+        if lost > 0 {
+            status.warnings.push(crate::i18n::fill(
+                "有 {n} 条窗口记录没有写进历史",
+                &[("n", &lost)],
+            ));
         }
         Ok(status)
     }
@@ -862,7 +933,9 @@ impl Supervisor {
         }
     }
 
-    fn status_of(&self, record: &WorkspaceRecord) -> EnvStatusResult {
+    /// `answered`: whether the helper of a workspace that is `ready` has
+    /// just answered the status question (or is known to be gone).
+    fn status_of(&self, record: &WorkspaceRecord, answered: bool) -> EnvStatusResult {
         let paths = self.paths(&record.name);
         let state = paths.read_state();
         let ownership = paths.read_ownership();
@@ -935,13 +1008,8 @@ impl Supervisor {
             handover: handover::Handovers::new(&paths.dir)
                 .last()
                 .map(|last| last.info(&record.name)),
-            display: record.display.map(|display| sysemble_api::EnvDisplay {
-                width: display.width,
-                height: display.height,
-                // The window is not made yet (H3b); the field is, so that
-                // making it changes no shape.
-                window_open: false,
-            }),
+            display: self.display_status(record, answered),
+            claims: self.claim_counts(&record.name),
         }
     }
 
@@ -1124,13 +1192,18 @@ impl Supervisor {
         // The user's way to the targets' screens ends with the user's
         // control, before anything else of the handback (design 0023 §3).
         self.close_displays(name, None);
+        // So do the windows. Their gates are held until this returns, on
+        // whichever path: after control has been written, on the last one.
+        let mut warnings = Vec::new();
+        let _pinned = self.close_windows_for_handback(name, &mut warnings)?;
         if !user_controls(current) {
             return Ok(EnvHandbackResult {
                 env: name.to_string(),
                 owner: current,
                 checkpoint: None,
                 discarded: false,
-                warnings: Vec::new(),
+                warnings,
+                claims: self.claim_counts(name),
             });
         }
         let handovers = handover::Handovers::new(&paths.dir);
@@ -1150,7 +1223,6 @@ impl Supervisor {
                 .with_next("hand it back without discarding, or restore a checkpoint yourself"));
             }
         }
-        let mut warnings = Vec::new();
         let after = match self.handover_checkpoint(name, session, HANDOVER_AFTER) {
             Ok(id) => Some(id),
             // What the user did would be gone for good: not without a copy.
@@ -1194,6 +1266,9 @@ impl Supervisor {
             })?;
         }
         let (owner, _) = self.set_owner(name, Owner::Agent, session)?;
+        if let Some(hook) = &self.config.handback_written {
+            hook();
+        }
         if let Err(error) = handovers.end(&now_timestamp(), after.clone(), params.discard) {
             warnings.push(format!("the handover was not written down: {error}"));
         }
@@ -1203,6 +1278,7 @@ impl Supervisor {
             checkpoint: after,
             discarded: params.discard,
             warnings,
+            claims: self.claim_counts(name),
         })
     }
 
@@ -1271,6 +1347,7 @@ impl Supervisor {
     pub fn down(&self, params: &EnvDownParams, session: &str) -> Result<EnvDownResult, ApiError> {
         let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.down")?;
+        self.close_windows_to_stop(&name, None);
         self.stop_workspace(&name)?;
         Ok(EnvDownResult {
             env: name.clone(),
@@ -1308,6 +1385,7 @@ impl Supervisor {
     pub fn rm(&self, params: &EnvRmParams, session: &str) -> Result<EnvRmResult, ApiError> {
         let name = self.resolve_existing(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.rm")?;
+        self.close_windows_to_stop(&name, None);
         self.stop_workspace(&name)?;
         // Removed or archived: no disk is left for a target to run on.
         self.forget_target(&name);
@@ -1779,6 +1857,7 @@ impl Supervisor {
                 }
             }
         }
+        self.windows.reset(&window::WindowKey::workspace(name));
         let paths = self.paths(name);
         let mut record = self.records().get(name).cloned();
         if let Some(record) = record.as_mut() {
@@ -1939,6 +2018,7 @@ impl Supervisor {
     /// (only when its manifest ref matches).
     pub fn resolve_image(&self, reference: Option<&str>) -> Result<ResolvedImage, ApiError> {
         resolve_image_with_config(&self.config, reference)
+            .map_err(|error| self.image_missing(error))
     }
 
     /// Like [`resolve_image`](Self::resolve_image), also telling `doctor`
@@ -2162,6 +2242,9 @@ impl Supervisor {
             spec.source_hold = Some(self.reserve_shared(&source, "env.up --from")?);
         }
         let reservation = self.try_exclusive(&name, "env.up")?;
+        // The check that counts: another start may have been let in since
+        // `up_checks` looked.
+        let room = self.room_for_workspace(&name, spec.memory_mb)?;
         let pending = PendingUpGuard::new(
             Arc::clone(self),
             name.clone(),
@@ -2170,7 +2253,7 @@ impl Supervisor {
         );
         let supervisor = Arc::clone(self);
         let run = move |job: crate::jobs::HostJobContext| {
-            let _pending = pending;
+            let _pending = (pending, room);
             if let Some(pause) = supervisor.config.up_test_pause {
                 std::thread::sleep(pause);
             }
@@ -2405,9 +2488,7 @@ impl Supervisor {
         if let Some(memory_mb) = params.memory_mb {
             spec.memory_mb = memory_mb;
         }
-        if let Some(network) = params.network {
-            spec.network = network;
-        }
+        spec.network = self.network_asked(params.network, spec.network, &mut spec.warnings)?;
         // A display is not taken over from the source (MH contract Q3: off
         // unless asked for); who starts from a workspace with a desktop is
         // told that this one has none.
@@ -2492,7 +2573,7 @@ impl Supervisor {
         let cpus = params.cpus.or(file_cpus).unwrap_or(4);
         let memory_mb = params.memory_mb.or(file_memory_mb).unwrap_or(4096);
         let repo_mode = params.repo_mode.unwrap_or(RepoMode::Rw);
-        let network = params.network.unwrap_or(NetworkMode::On);
+        let network = self.network_asked(params.network, NetworkMode::On, &mut warnings)?;
         let name = match name {
             Some(name) => name,
             None => resolve_name(None, &repo_path),
@@ -2687,6 +2768,15 @@ impl Supervisor {
         if self.config.up_test_fail_before_record {
             return Err(ApiError::internal("injected env.up failure before record"));
         }
+        // An existing machine that goes on running opens nothing new; it is
+        // answered below.
+        if !self
+            .records()
+            .get(&spec.name)
+            .is_some_and(|record| record.state == "ready")
+        {
+            self.network_allowed(&spec.name, spec.network)?;
+        }
         let paths = self.paths(&spec.name);
         paths.ensure().map_err(|error| {
             ApiError::internal(format!("cannot create workspace directory: {error}"))
@@ -2717,8 +2807,8 @@ impl Supervisor {
                             let _ = write_record(&paths, &updated);
                             self.records().insert(spec.name.clone(), updated.clone());
                         }
-                        let mut status =
-                            serde_json::to_value(self.status_of(existing)).unwrap_or(Value::Null);
+                        let mut status = serde_json::to_value(self.status_of(existing, true))
+                            .unwrap_or(Value::Null);
                         if let Some(object) = status.as_object_mut() {
                             object.insert("state".to_string(), json!("ready"));
                         }
@@ -2884,12 +2974,21 @@ impl Supervisor {
             shutdown_timeout: self.config.helper_shutdown_timeout,
             log_path: paths.helper_log(),
             display: spec.display.map(|display| (display.width, display.height)),
+            window: spec.display.map(|display| window::WindowSeat {
+                ledger: Arc::clone(&self.windows),
+                key: window::WindowKey::workspace(&spec.name),
+                baseline: (display.width, display.height),
+            }),
         };
         if job.is_some_and(|job| job.cancelled()) {
             return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
         }
         if let Some(job) = job {
             job.progress("starting helper")?;
+        }
+        // The one place every start of a workspace goes through.
+        if let Err(error) = self.network_opens(&spec.name, spec.network) {
+            return Err(cleanup(error));
         }
         let mut helper = match Helper::launch(&helper_spec) {
             Ok(helper) => helper,
@@ -3007,7 +3106,7 @@ impl Supervisor {
             drop(helpers);
         }
         self.records().insert(spec.name.clone(), record.clone());
-        serde_json::to_value(self.status_of(&record))
+        serde_json::to_value(self.status_of(&record, true))
             .map_err(|error| ApiError::internal(format!("cannot encode status: {error}")))
     }
 
@@ -3410,6 +3509,9 @@ impl Supervisor {
         })?;
         let paths = self.paths(&name);
         let running = record.state == "ready";
+        // Keys held down in a window must not be in the state that is kept.
+        // Nothing has been made yet that a failure would have to undo.
+        self.close_windows(&name, window::CloseReason::Checkpoint)?;
         let id = format!("c{}", record.checkpoint_seq.saturating_add(1));
         let directory = self.checkpoint_paths(&name);
         fs::create_dir_all(&directory).map_err(|error| {
@@ -3733,6 +3835,10 @@ impl Supervisor {
             source_hold: None,
         };
         self.ensure_image_matches(&record, &spec)?;
+        self.restart_allowed(&record)?;
+        // A window that cannot be closed: nothing is stopped, and the disk
+        // stays as it is.
+        self.close_windows(&name, window::CloseReason::Restore)?;
         let was_ready = record.state == "ready";
         if was_ready || record.helper.is_some() {
             self.stop_workspace(&name)?;
@@ -3859,6 +3965,10 @@ impl Supervisor {
             source_hold: None,
         };
         self.ensure_image_matches(&record, &spec)?;
+        self.restart_allowed(&record)?;
+        // A window that cannot be closed: nothing is stopped, and the disk
+        // stays as it is.
+        self.close_windows(&name, window::CloseReason::Reset)?;
         let was_ready = record.state == "ready";
         if was_ready || record.helper.is_some() {
             self.stop_workspace(&name)?;
@@ -3927,6 +4037,7 @@ impl Supervisor {
         if !self.config.recovery_delay.is_zero() {
             std::thread::sleep(self.config.recovery_delay);
         }
+        self.settle_runs();
         if let Ok(entries) = fs::read_dir(self.config.home.join("runners")) {
             for entry in entries.flatten() {
                 let _ = fs::remove_dir_all(entry.path());
@@ -4022,13 +4133,31 @@ impl Supervisor {
         // Whatever peer target is still running stops with the runtime
         // (MP contract item 8).
         self.peers.stop_all();
+        // What the helpers said on their way out belongs in the history too:
+        // first every reader comes to the end, then the writer (MV contract
+        // 2.3 item 15).
+        if !self
+            .windows
+            .wait_readers(window::WindowLedger::DRAIN_TIMEOUT)
+        {
+            eprintln!("sysemble-runtime: the output of a stopped helper has not ended");
+        }
+        self.windows.drain(window::WindowLedger::DRAIN_TIMEOUT);
     }
 }
 
-/// What stays of an archived workspace: its record, who controls it, and its
-/// checkpoints. Everything else in its directory — the live disk, the
+/// What stays of an archived workspace: its record, who controls it, its
+/// checkpoints, and what was claimed, compared and confirmed about it (MC
+/// contract item 31). Everything else in its directory — the live disk, the
 /// helper's state, keys, logs, the control directory — is removed.
-const ARCHIVE_KEEPS: [&str; 3] = ["workspace.json", "ownership.json", "checkpoints"];
+const ARCHIVE_KEEPS: [&str; 6] = [
+    "workspace.json",
+    "ownership.json",
+    "checkpoints",
+    claims::CLAIMS_FILE,
+    claims::RUNS_FILE,
+    claims::CONFIRMED_DIR,
+];
 
 fn remove_live_files(paths: &WorkspacePaths) -> std::io::Result<()> {
     let mut first_error = None;
@@ -4436,3 +4565,11 @@ mod checkpoint_marker_tests {
         assert!(!dir.0.join("held.tmp").exists());
     }
 }
+
+#[cfg(test)]
+mod baseline_check_files;
+#[cfg(test)]
+mod baseline_workspace_files;
+
+#[cfg(test)]
+mod example_check_tests;

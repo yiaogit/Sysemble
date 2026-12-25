@@ -111,13 +111,27 @@ impl DisplayRequest {
 }
 
 /// The display of a workspace, in `env.status`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvDisplay {
+    /// 起机时的画面宽度（基线），单位像素。
     pub width: u32,
+    /// 起机时的画面高度（基线），单位像素。
     pub height: u32,
-    /// 桌面的窗口此刻是否开着。原生窗口还没有做，这一项现在恒为 `false`。
+    /// 这台工位的窗口是否开着。先看 `window_known`：它是 `false` 时，这个值不代表现在。
     pub window_open: bool,
+    /// 窗口是否全屏。
+    pub fullscreen: bool,
+    /// 客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。
+    pub resizes: bool,
+    /// 客户机当前画面的宽度，单位像素。
+    pub current_width: u32,
+    /// 客户机当前画面的高度，单位像素。
+    pub current_height: u32,
+    /// 窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。
+    pub window_known: bool,
+    /// 窗口的各项是什么时候的，UTC，毫秒精度。
+    pub window_as_of: String,
 }
 
 impl EnvUpParams {
@@ -293,6 +307,9 @@ pub struct EnvStatusResult {
     /// 这台工位的显示；没开 `display` 的工位没有这一项。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<EnvDisplay>,
+    /// 声明的计数（`claim.list` 的 `counts`）；没有未撤回的声明时没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claims: Option<super::ClaimCounts>,
 }
 
 // ---------------------------------------------------------------------------
@@ -881,6 +898,75 @@ pub struct EnvFinishResult {
 }
 
 // ---------------------------------------------------------------------------
+// env.window
+// ---------------------------------------------------------------------------
+
+/// What `env.window` and `target.window` do with the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowAction {
+    Open,
+    Close,
+}
+
+/// Parameters of `env.window` (MV contract 2.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnvWindowParams {
+    /// 工位名。
+    #[schemars(regex(pattern = "^[a-z][a-z0-9-]{0,31}$"))]
+    pub env: String,
+    /// `open`：打开窗口，已经开着就提到最前；`close`：收起窗口。
+    pub action: WindowAction,
+    /// 进入（`true`）或退出（`false`）全屏；只能和 `open` 一起给。不给时，新开的窗口不全屏，开着的窗口不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fullscreen: Option<bool>,
+}
+
+impl MethodParams for EnvWindowParams {
+    fn example() -> Value {
+        json!({"env": "dev", "action": "open"})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        window_param_problems(params)
+    }
+}
+
+/// The rule between the fields of `env.window` and `target.window`: closing
+/// says nothing about full screen.
+pub(super) fn window_param_problems(params: &Value) -> Vec<String> {
+    let closing = params.get("action").and_then(Value::as_str) == Some("close");
+    let fullscreen = params
+        .get("fullscreen")
+        .is_some_and(|value| !value.is_null());
+    if closing && fullscreen {
+        vec!["/params/fullscreen: only goes with `action: open`".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Result of `env.window`: the window after the command, as the helper
+/// reported it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnvWindowResult {
+    /// 窗口是否开着。
+    pub open: bool,
+    /// 窗口是否全屏。
+    pub fullscreen: bool,
+    /// 客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。
+    pub resizes: bool,
+    /// 客户机当前画面的宽度，单位像素。
+    pub width: u32,
+    /// 客户机当前画面的高度，单位像素。
+    pub height: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------
 // env.takeover / env.handback
 // ---------------------------------------------------------------------------
 
@@ -946,6 +1032,9 @@ pub struct EnvHandbackResult {
     pub discarded: bool,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// 声明的计数（`claim.list` 的 `counts`）；没有未撤回的声明时没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claims: Option<super::ClaimCounts>,
 }
 
 /// One time the user took a workspace over and (later) handed it back
@@ -1140,5 +1229,123 @@ mod node_param_tests {
             crate::validate::check_params(spec, &json!({"env": "dev", "stage": "Kernel 6"}));
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("/params/stage"), "{problems:?}");
+    }
+}
+
+#[cfg(test)]
+mod window_param_tests {
+    use super::*;
+    use crate::validate::check_params;
+
+    fn problems(method: &str, params: &Value) -> Vec<String> {
+        check_params(crate::find(method).expect(method), params)
+    }
+
+    #[test]
+    fn both_window_methods_take_open_and_close_and_full_screen_only_with_open() {
+        for (method, extra) in [
+            ("env.window", json!({})),
+            ("target.window", json!({})),
+            ("target.window", json!({"name": "t1"})),
+        ] {
+            let with = |fields: Value| {
+                let mut params = json!({"env": "dev"});
+                for part in [&extra, &fields] {
+                    for (key, value) in part.as_object().unwrap() {
+                        params[key] = value.clone();
+                    }
+                }
+                params
+            };
+            for good in [
+                json!({"action": "open"}),
+                json!({"action": "open", "fullscreen": true}),
+                json!({"action": "open", "fullscreen": false}),
+                json!({"action": "close"}),
+            ] {
+                let params = with(good);
+                assert_eq!(problems(method, &params), Vec::<String>::new(), "{params}");
+            }
+            for (bad, word) in [
+                (json!({}), "missing required field `action`"),
+                (json!({"action": null}), "/params/action"),
+                (json!({"action": "toggle"}), "/params/action"),
+                (json!({"action": true}), "/params/action"),
+                (
+                    json!({"action": "open", "fullscreen": "yes"}),
+                    "/params/fullscreen",
+                ),
+                (
+                    json!({"action": "open", "fullscreen": 1}),
+                    "/params/fullscreen",
+                ),
+                (
+                    json!({"action": "close", "fullscreen": true}),
+                    "/params/fullscreen",
+                ),
+                (
+                    json!({"action": "close", "fullscreen": false}),
+                    "/params/fullscreen",
+                ),
+                (json!({"action": "open", "title": "x"}), "/params/title"),
+                (json!({"action": "open", "env": 3}), "/params/env"),
+                (json!({"action": "open", "env": "No Such"}), "/params/env"),
+            ] {
+                let params = with(bad);
+                let found = problems(method, &params);
+                assert!(
+                    found.iter().any(|problem| problem.contains(word)),
+                    "{method} {params}: {found:?}"
+                );
+            }
+            let found = problems(method, &json!({"action": "open"}));
+            assert!(
+                found.iter().any(|problem| problem.contains("`env`")),
+                "{found:?}"
+            );
+        }
+        // Only a target has a name, and it is text.
+        assert!(!problems(
+            "env.window",
+            &json!({"env": "dev", "action": "open", "name": "t1"})
+        )
+        .is_empty());
+        assert!(!problems(
+            "target.window",
+            &json!({"env": "dev", "action": "open", "name": 1})
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn the_window_methods_are_the_users_own_and_have_no_command_line_entry() {
+        for method in ["env.window", "target.window"] {
+            let spec = crate::find(method).expect(method);
+            assert!(spec.requires_user, "{method}");
+            assert!(!spec.read_only, "{method}");
+            assert!(spec.cli.is_none() && spec.cli_args.is_empty(), "{method}");
+            assert_eq!(spec.target_param, Some("env"), "{method}");
+        }
+    }
+
+    #[test]
+    fn a_window_result_leaves_out_warnings_it_does_not_have() {
+        let result = EnvWindowResult {
+            open: true,
+            fullscreen: false,
+            resizes: false,
+            width: 1280,
+            height: 800,
+            warnings: Vec::new(),
+        };
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            value,
+            json!({"open": true, "fullscreen": false, "resizes": false, "width": 1280, "height": 800})
+        );
+        assert_eq!(
+            serde_json::from_value::<EnvWindowResult>(value).unwrap(),
+            result
+        );
     }
 }

@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use sysemble_api::PointerAction;
+use sysemble_api::{PointerAction, TargetWindowStatus};
 
 use super::launch::{Instance, LaunchSpec};
 
@@ -304,6 +304,10 @@ pub struct PresentStatus {
     pub disk_errors: Vec<u32>,
     /// Each interface on a named network.
     pub links: Vec<LinkSeen>,
+    /// A peer target's window; `None` from every other driver. Its `known`
+    /// says whether the helper answered this time: when it did not, the
+    /// status is still given, and the window is the last one reported.
+    pub window: Option<Box<TargetWindowStatus>>,
 }
 
 /// One interface on a named network, as `status` reports it.
@@ -605,6 +609,19 @@ pub trait TargetDriver: Send + Sync {
         Err(DriverError::new(
             DriverErrorKind::Unsupported,
             "this driver cannot reach into its target",
+        ))
+    }
+
+    /// Look at the running target from outside (design 0035). Only a
+    /// checker machine can.
+    fn look_from_outside(
+        &self,
+        _instance: &Instance,
+        _question: super::outside::Question,
+    ) -> Result<sysemble_api::OutsideProbeRecord, DriverError> {
+        Err(DriverError::new(
+            DriverErrorKind::Unsupported,
+            "only the checker machine of a sealed verdict looks at a target from outside",
         ))
     }
 
