@@ -105,6 +105,34 @@ fn runner_dirs(home: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Said before anything starts: nothing there would read what the step waits
+/// for, and the target is not to be blamed for that.
+#[cfg(target_os = "linux")]
+#[test]
+fn waiting_for_text_on_the_screen_is_refused_where_nothing_reads_it() {
+    let (bench, client) = Bench::new("peer-no-reading");
+    let check = "apiVersion: sysemble.dev/check/v1\ntarget: peer.yaml\nsteps:\n  - boot: {}\n  - wait: {text: \"host login:\"}\n";
+    fs::write(bench.fixture.repo.join("check.yaml"), check).unwrap();
+    for method in ["check.run", "verify.run"] {
+        let said = client.call(method, json!({"env": "dev", "file": "check.yaml"}));
+        assert_eq!(error_code(&said), "SYSEMBLE_INVALID_ARGUMENT", "{said}");
+        assert!(
+            error_message(&said).contains("没有识别画面文字的程序"),
+            "{said}"
+        );
+        let details = json!({
+            "backend": "peer", "method": method, "available": "later", "package": null, "step": 2,
+        });
+        assert_eq!(said["error"]["details"], details, "{said}");
+        assert!(said["error"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("`wait serial`"));
+    }
+    assert!(bench.host.with(|state| state.launched.is_empty()));
+    assert!(evidence_dirs(bench.fixture.home.path()).is_empty());
+}
+
 /// The host's own processor or none: told by every way to a peer target, in
 /// the same words, before there is a job or a machine.
 #[test]
@@ -306,13 +334,15 @@ fn a_virtualized_verdict_passes_and_fails_and_its_evidence_is_virtualized() {
         "efi, new variable store"
     };
     assert_eq!(machine["boot"], boot, "{got}");
-    assert!(
-        machine["recognizer"]
-            .as_str()
-            .unwrap()
-            .starts_with(&format!("host text recognition, {os} ")),
-        "{got}"
-    );
+    let recognizer = machine["recognizer"].as_str().unwrap();
+    if linux {
+        assert_eq!(recognizer, "none", "{got}");
+    } else {
+        assert!(
+            recognizer.starts_with(&format!("host text recognition, {os} ")),
+            "{got}"
+        );
+    }
     let limitations = manifest["limitations"].as_array().unwrap();
     assert!(
         limitations

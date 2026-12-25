@@ -805,6 +805,12 @@ impl Supervisor {
         }
     }
 
+    /// Whether anything on this host reads text off frames: the helper of a
+    /// Mac does, with the system's own recognition.
+    pub(super) fn reads_screens(&self) -> bool {
+        self.config.recognizer.is_some() || cfg!(target_os = "macos")
+    }
+
     /// What reads text off frames on this host: the helper's `recognize`,
     /// where there is a helper.
     pub(super) fn recognizer(&self) -> Arc<dyn Recognizer> {

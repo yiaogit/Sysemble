@@ -85,11 +85,13 @@ pub(super) fn check_v2_peer_refusal(gate: PeerGate) -> ApiError {
 /// hits for a peer `target` (MP2 contract item 2), in step order: the
 /// first step that matches, and within it the first row that matches.
 /// `None` when no row does (a `verify.run` then refuses for its own
-/// reason; a `check.run` may go on).
+/// reason; a `check.run` may go on). `reads_screens`: whether this host has
+/// anything that reads text off a picture.
 pub(super) fn peer_step_refusal(
     gate: PeerGate,
     definition: &CheckDefinition,
     target: &TargetDefinition,
+    reads_screens: bool,
 ) -> Option<ApiError> {
     let no_way_in = target.network() != Some(PeerNetworkMode::Ssh)
         || !target
@@ -102,6 +104,19 @@ pub(super) fn peer_step_refusal(
             .saturating_add(1);
         let into_or_out_of_the_target = match step {
             CheckStep::Copy(_) | CheckStep::Sbom(_) => true,
+            // A peer target has no text buffer, so its text is only read
+            // off its picture. Where nothing does that, the step would wait
+            // for nothing and fail the target for it.
+            CheckStep::Wait(wait) if wait.text.is_some() && !reads_screens => {
+                return Some(peer_refusal(
+                    gate,
+                    "later",
+                    None,
+                    Some(number),
+                    "这台宿主没有识别画面文字的程序，这一步等不到画面上的字",
+                    "改用 `wait serial`，或在 Mac 上执行这份检验",
+                ));
+            }
             CheckStep::Assert(assert) => match assert.kind() {
                 Some(AssertKind::Text) => {
                     return Some(peer_refusal(

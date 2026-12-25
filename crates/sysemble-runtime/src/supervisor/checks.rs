@@ -144,7 +144,12 @@ impl Supervisor {
             return Err(error);
         }
         if target.is_peer() {
-            if let Some(error) = peer_step_refusal(PeerGate::CheckRun, &definition, &target) {
+            if let Some(error) = peer_step_refusal(
+                PeerGate::CheckRun,
+                &definition,
+                &target,
+                self.reads_screens(),
+            ) {
                 return Err(error);
             }
         }

@@ -385,7 +385,12 @@ impl Supervisor {
                 }
             } else if let Some((_, target)) = targets.values().find(|(_, target)| target.is_peer())
             {
-                if let Some(error) = peer_step_refusal(PeerGate::VerifyRun, &definition, target) {
+                if let Some(error) = peer_step_refusal(
+                    PeerGate::VerifyRun,
+                    &definition,
+                    target,
+                    self.reads_screens(),
+                ) {
                     return Err(error);
                 }
             }
@@ -1742,10 +1747,14 @@ impl Supervisor {
                 version: helper_version,
                 sha256: helper_sha256.to_string(),
             },
-            recognizer: format!(
-                "host text recognition, {} {} ({})",
-                host.os, host.version, host.build
-            ),
+            recognizer: if self.reads_screens() {
+                format!(
+                    "host text recognition, {} {} ({})",
+                    host.os, host.version, host.build
+                )
+            } else {
+                "none".to_string()
+            },
             host,
             arch: self.arch_beside(definition),
             cpus: definition.cpus(),

@@ -17,7 +17,7 @@ fn the_inventory_example_can_be_run_and_can_pass() {
     assert!(definition.has_assert());
     assert!(crate::inventory::wanted_by(&definition));
     for gate in [PeerGate::CheckRun, PeerGate::VerifyRun] {
-        assert!(peer_step_refusal(gate, &definition, &target).is_none());
+        assert!(peer_step_refusal(gate, &definition, &target, false).is_none());
     }
     // Each language says what is not in an inventory.
     for (name, words) in [
