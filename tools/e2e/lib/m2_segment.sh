@@ -204,18 +204,26 @@ r103() {
   m2_want text || { fail "$M2_WHY"; return 0; }
   local out="$M2_DIR/out"
   M2_PROBLEMS=""
-  rm -f "$out/whole.png" "$out/part.png" "$out/x.png" "$out/y.png"
-  run_cli_timeout 60 target frame "$M2_ENV" --out "$out/whole.png" --json
-  [ "$RC" -eq 0 ] || m2_add "whole frame rc=$RC"
-  run_cli_timeout 60 target frame "$M2_ENV" --out "$out/part.png" --region 0,0,360,200 --scale 2 --json
-  [ "$RC" -eq 0 ] || m2_add "region frame rc=$RC"
-  local cmp; cmp=$(m2_tool pixels "$out/whole.png" "$out/part.png" 0 0 360 200 2 2>&1) || m2_add "pixels: $cmp"
+  # The cursor of a text screen blinks, and the two pictures are not taken at
+  # the same moment: of up to five pairs one has to match in every pixel. A
+  # region from the wrong place matches in none.
+  local cmp="" look
+  for look in 1 2 3 4 5; do
+    rm -f "$out/whole.png" "$out/part.png" "$out/x.png" "$out/y.png"
+    run_cli_timeout 60 target frame "$M2_ENV" --out "$out/whole.png" --json
+    [ "$RC" -eq 0 ] || { m2_add "whole frame rc=$RC"; break; }
+    run_cli_timeout 60 target frame "$M2_ENV" --out "$out/part.png" --region 0,0,360,200 --scale 2 --json
+    [ "$RC" -eq 0 ] || { m2_add "region frame rc=$RC"; break; }
+    if cmp=$(m2_tool pixels "$out/whole.png" "$out/part.png" 0 0 360 200 2 2>&1); then break; fi
+    [ "$look" -lt 5 ] || m2_add "pixels, five times: $cmp"
+    sleep 0.15
+  done
   case "$cmp" in "whole 720x400 "*) ;; *) m2_add "the text-mode frame is not 720x400 ($cmp)" ;; esac
   run_cli_timeout 60 target frame "$M2_ENV" --out "$out/x.png" --region 700,0,100,100 --json
   { [ "$RC" -eq 64 ] && [ ! -e "$out/x.png" ]; } || m2_add "a region outside the frame: rc=$RC, file written: $([ -e "$out/x.png" ] && echo yes || echo no)"
   run_cli_timeout 60 target frame "$M2_ENV" --out "$out/y.png" --scale 5 --json
   { [ "$RC" -eq 64 ] && [ ! -e "$out/y.png" ]; } || m2_add "--scale 5: rc=$RC, file written: $([ -e "$out/y.png" ] && echo yes || echo no)"
-  m2_done "region 0,0,360,200 at scale 2 is 720x400 and matches the frame pixel for pixel; a region outside and --scale 5 are refused, nothing written"
+  m2_done "region 0,0,360,200 at scale 2 is 720x400 and matches the frame pixel for pixel (pair $look); a region outside and --scale 5 are refused, nothing written"
 }
 
 # Item 14, first half.

@@ -39,12 +39,14 @@ pub fn now_timestamp() -> String {
     format_timestamp(SystemTime::now())
 }
 
-/// Seconds since the Unix epoch (for guest clock synchronisation).
-pub fn epoch_seconds() -> u64 {
-    SystemTime::now()
+/// The time since the Unix epoch as `date -s @` takes it, to the microsecond: a
+/// guest set to whole seconds is up to one behind, and what the host has just
+/// written into the shared directory comes from its future.
+pub fn epoch_time() -> String {
+    let since = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+        .unwrap_or_default();
+    format!("{}.{:06}", since.as_secs(), since.subsec_micros())
 }
 
 /// One request to append. `seq`, `ts`, `prev` and `hash` are assigned here.

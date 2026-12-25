@@ -1445,17 +1445,22 @@ SCRIPT
 
 r19() {
   require_up || return 0
-  local host_s; host_s=$(date +%s)
-  run_cli env exec --json -- date +%s
-  local guest_s; guest_s=$(jqr '.data.stdout' "$OUT")
-  case "$guest_s" in
+  # Between two looks at the host's own clock, in milliseconds: how far the
+  # guest's is before the first (behind) or after the second (ahead).
+  local first guest_ms last behind ahead
+  first=$(now_ms)
+  run_cli env exec --json -- date +%s%3N
+  last=$(now_ms)
+  guest_ms=$(jqr '.data.stdout' "$OUT")
+  case "$guest_ms" in
     ''|*[!0-9]*) fail "guest clock command failed (rc=$RC, out=$(head -c 200 "$OUT" | tr '\n' ' '))"; return 0 ;;
   esac
-  local delta=$((guest_s - host_s)); [ "$delta" -lt 0 ] && delta=$((-delta))
-  if [ "$delta" -le 2 ]; then
-    pass "guest clock is within ${delta}s of the host"
+  behind=$((first - guest_ms)); [ "$behind" -gt 0 ] || behind=0
+  ahead=$((guest_ms - last)); [ "$ahead" -gt 0 ] || ahead=0
+  if [ "$behind" -le 2000 ] && [ "$ahead" -le 2000 ]; then
+    pass "the guest's clock is at most $behind ms behind and $ahead ms ahead of the host's"
   else
-    fail "guest clock differs by ${delta}s (host=$host_s guest=$guest_s)"
+    fail "the guest's clock is $behind ms behind, $ahead ms ahead (host=$first..$last guest=$guest_ms)"
   fi
 }
 
