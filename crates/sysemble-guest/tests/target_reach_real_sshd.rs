@@ -99,6 +99,23 @@ fn current_user() -> Option<String> {
     }
 }
 
+/// What sshd has `user`'s commands run by, as in `/etc/passwd` or wherever
+/// this system has it.
+fn login_shell(user: &str) -> Option<String> {
+    let output = Command::new("getent")
+        .args(["passwd", user])
+        .output()
+        .ok()?;
+    let line = String::from_utf8(output.stdout).ok()?;
+    let shell = line.trim_end().split(':').nth(6)?;
+    (!shell.is_empty()).then(|| shell.to_string())
+}
+
+fn is_posix(shell: &str) -> bool {
+    let name = shell.rsplit('/').next().unwrap_or(shell);
+    ["sh", "ash", "bash", "dash", "ksh", "mksh", "zsh"].contains(&name)
+}
+
 fn free_port() -> Option<u16> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     listener.local_addr().ok().map(|address| address.port())
@@ -137,7 +154,16 @@ impl RealSshd {
         })
     }
 
-    fn start(&mut self, sshd: &Path, keygen: &Path, port: u16) -> Result<(), String> {
+    /// `shell`: the user's login shell when it is not one the commands of
+    /// this test are written for. It then hands each of them to `/bin/sh`,
+    /// in whose place it is, so that their ends reach sshd unchanged.
+    fn start(
+        &mut self,
+        sshd: &Path,
+        keygen: &Path,
+        port: u16,
+        shell: Option<&str>,
+    ) -> Result<(), String> {
         let host_key = self.dir.join("host_key");
         let user_key = self.dir.join("user_key");
         for key in [&host_key, &user_key] {
@@ -162,7 +188,7 @@ impl RealSshd {
         fs::set_permissions(&authorized_keys, fs::Permissions::from_mode(0o600))
             .map_err(|error| format!("cannot protect authorized_keys: {error}"))?;
         let config = self.dir.join("sshd_config");
-        let contents = format!(
+        let mut contents = format!(
             "ListenAddress 127.0.0.1\n\
              Port {port}\n\
              HostKey {host}\n\
@@ -178,6 +204,10 @@ impl RealSshd {
             pid = self.dir.join("sshd.pid").display(),
             authorized = authorized_keys.display(),
         );
+        if let Some(shell) = shell {
+            eprintln!("the login shell here is {shell}: the commands go through /bin/sh");
+            contents.push_str("ForceCommand exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"\n");
+        }
         fs::write(&config, contents)
             .map_err(|error| format!("cannot write sshd_config: {error}"))?;
         fs::set_permissions(&config, fs::Permissions::from_mode(0o600))
@@ -482,7 +512,8 @@ fn real_sshd_private_key_flow() {
             return;
         }
     };
-    if let Err(error) = service.start(&sshd, &keygen, port) {
+    let shell = login_shell(&user).filter(|shell| !is_posix(shell));
+    if let Err(error) = service.start(&sshd, &keygen, port, shell.as_deref()) {
         skip(&format!("{error}; {}", service.sshd_error()));
         return;
     }

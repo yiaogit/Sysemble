@@ -69,8 +69,10 @@ if [ -w /proc/self/fd/9 ]; then
         for arg in "$@"; do
             printf 'ARG=%s\n' "$arg"
         done
-        if [ -r /proc/self/environ ]; then
-            /bin/cat /proc/self/environ | /usr/bin/tr '\0' '\n' | while IFS= read -r line; do
+        # What this script was started with, before its shell added anything
+        # of its own (PWD; bash also SHLVL and _).
+        if [ -r "/proc/$$/environ" ]; then
+            /bin/cat "/proc/$$/environ" | /usr/bin/tr '\0' '\n' | while IFS= read -r line; do
                 printf 'ENV=%s\n' "$line"
             done
         fi

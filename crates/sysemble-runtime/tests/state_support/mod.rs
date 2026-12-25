@@ -142,6 +142,9 @@ impl Executor for StateExecutor {
         for (name, value) in [
             ("DISK", dir.join("vm-disk.img").display().to_string()),
             ("TMPDIR", dir.display().to_string()),
+            // The login shell of the machine's user, not that of whoever
+            // runs the tests.
+            ("SHELL", "/bin/sh".to_string()),
             ("PATH", format!("{}:{path}", bin.display())),
         ] {
             request.env.insert(name.to_string(), value);

@@ -12,6 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -137,9 +138,36 @@ impl Run {
     }
 }
 
+/// The tool under test. It puts its own path on command lines and has only a
+/// path of plain characters for that, as the one in a workspace is
+/// (`/run/sysemble-tools/`). Where the build directory's is another, the tests
+/// run a copy in the temporary directory, which goes when they end.
 pub fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_sysemble-guest")
+    static BIN: OnceLock<String> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let built = env!("CARGO_BIN_EXE_sysemble-guest");
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte);
+        if built.bytes().all(plain) {
+            return built.to_string();
+        }
+        let _ = COPIED.set(TempDir::new("bin"));
+        extern "C" fn at_the_end() {
+            if let Some(dir) = COPIED.get() {
+                remove_tree(dir.path());
+            }
+        }
+        // SAFETY: the function may be called at any time and does not unwind.
+        unsafe { libc::atexit(at_the_end) };
+        let copy = COPIED.get().unwrap().join("sysemble-guest");
+        // By another program: a file this process has open for writing cannot
+        // be run, nor while a child that was started meanwhile still has it.
+        let copied = Command::new("cp").arg(built).arg(&copy).status();
+        assert!(copied.is_ok_and(|status| status.success()), "copy the tool");
+        copy.to_str().unwrap().to_string()
+    })
 }
+
+static COPIED: OnceLock<TempDir> = OnceLock::new();
 
 pub fn run<I, S>(args: I) -> Run
 where
