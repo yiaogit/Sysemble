@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
-# Build the static aarch64 Linux binary of sysemble-guest with Docker.
+# Build the static Linux binary of sysemble-guest with Docker.
 #
-#   tools/build-guest.sh
+#   tools/build-guest.sh [--arch aarch64|x86_64]
+#
+# The default is aarch64, the guest of an Apple Silicon host. An x86_64 Linux
+# host runs x86_64 guests and needs --arch x86_64. Nothing is emulated when the
+# host has the same architecture; any other combination needs a container engine
+# that can run the foreign platform.
 #
 # Output (the path the runtime expects, contract K8):
-#   target/guest/aarch64/sysemble-guest
-#   target/guest/aarch64/sysemble-guest.sha256
+#   target/guest/<arch>/sysemble-guest
+#   target/guest/<arch>/sysemble-guest.sha256
 #
 # The host toolchain lives next to the repository in ../.tools; the sandbox
 # cannot add a cross-compilation target there, so the build happens inside an
-# arm64 rust:1.100 container:
+# rust:1.100 container of the guest's architecture:
 #   * the repository is mounted read-only at /src;
 #   * the host cargo registry is mounted read-only and copied to a writable
 #     CARGO_HOME inside the container so `--offline --locked` can resolve the
 #     dependency crates without network access;
 #   * the build target directory is /tmp/build inside the container;
-#   * only the finished binary is copied back into target/guest/aarch64/.
+#   * only the finished binary is copied back into target/guest/<arch>/.
+#
+# `docker` may also be podman's stand-in (podman-docker), without root.
 #
 # The script also verifies the artifact: `file` must report a statically linked
-# ARM aarch64 ELF, and the binary must run `--version` and a directory diff in
+# ELF of the requested architecture, and the binary must run `--version` and a directory diff in
 # clean debian:trixie-slim and alpine containers.
 #
 # The script is safe to re-run: it replaces the previous artifact, leaves no
@@ -27,17 +34,31 @@
 
 set -euo pipefail
 
+say() { printf 'build-guest: %s\n' "$*"; }
+die() { printf 'build-guest: error: %s\n' "$*" >&2; exit 2; }
+
+arch="aarch64"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --arch) [[ $# -ge 2 ]] || die "--arch requires a value (aarch64 or x86_64)"; arch="$2"; shift 2 ;;
+        -h | --help) printf 'Usage: tools/build-guest.sh [--arch aarch64|x86_64]\n'; exit 0 ;;
+        *) die "unknown argument: $1 (usage: tools/build-guest.sh [--arch aarch64|x86_64])" ;;
+    esac
+done
+case "$arch" in
+    aarch64) platform="linux/arm64"; machine_pattern='ARM aarch64|AArch64' ;;
+    x86_64) platform="linux/amd64"; machine_pattern='x86-64' ;;
+    *) die "--arch must be aarch64 or x86_64, got '$arch'" ;;
+esac
+rust_target="$arch-unknown-linux-musl"
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-out_dir="$repo_root/target/guest/aarch64"
+out_dir="$repo_root/target/guest/$arch"
 binary="$out_dir/sysemble-guest"
 image="${SYSEMBLE_GUEST_RUST_IMAGE:-rust:1.100}"
-platform="linux/arm64"
 tool_root="${SYSEMBLE_TOOLS:-$repo_root/../.tools}"
 cargo_home="${CARGO_HOME:-$tool_root/cargo}"
 registry="$cargo_home/registry"
-
-say() { printf 'build-guest: %s\n' "$*"; }
-die() { printf 'build-guest: error: %s\n' "$*" >&2; exit 2; }
 
 command -v docker >/dev/null 2>&1 || die "Docker is required for the cross build but was not found in PATH"
 docker info >/dev/null 2>&1 || die "cannot talk to the Docker daemon (is it running?)"
@@ -49,7 +70,7 @@ docker info >/dev/null 2>&1 || die "cannot talk to the Docker daemon (is it runn
 
 # Build into a staging directory and only then rename the finished file into
 # place: another process (the runtime, or a real-machine test) may be executing
-# target/guest/aarch64/sysemble-guest right now, so that path must never be
+# target/guest/<arch>/sysemble-guest right now, so that path must never be
 # missing or half-written.
 mkdir -p "$out_dir"
 staging_dir="$(mktemp -d "$repo_root/target/guest/.build.XXXXXX")"
@@ -62,23 +83,24 @@ docker run --rm --platform "$platform" \
     -v "$repo_root":/src:ro \
     -v "$registry":/registry:ro \
     -v "$staging_dir":/out \
+    -e RUST_TARGET="$rust_target" \
     -w /tmp \
     "$image" bash -euc '
         export CARGO_HOME=/tmp/cargo-home
         export CARGO_NET_OFFLINE=true
         mkdir -p "$CARGO_HOME"
         cp -a /registry "$CARGO_HOME/registry"
-        if ! rustup target list --installed | grep -qx aarch64-unknown-linux-musl; then
-            echo "build-guest: adding the aarch64-unknown-linux-musl target" >&2
-            rustup target add aarch64-unknown-linux-musl
+        if ! rustup target list --installed | grep -qx "$RUST_TARGET"; then
+            echo "build-guest: adding the $RUST_TARGET target" >&2
+            rustup target add "$RUST_TARGET"
         fi
         cargo build \
             --manifest-path /src/Cargo.toml \
             --package sysemble-guest \
             --release --locked --offline \
-            --target aarch64-unknown-linux-musl \
+            --target "$RUST_TARGET" \
             --target-dir /tmp/build
-        install -m 0755 /tmp/build/aarch64-unknown-linux-musl/release/sysemble-guest /out/sysemble-guest
+        install -m 0755 "/tmp/build/$RUST_TARGET/release/sysemble-guest" /out/sysemble-guest
     ' || die "the Docker build failed (see the compiler output above)"
 
 [[ -x "$staged" ]] || die "the build finished but $staged is missing"
@@ -87,8 +109,10 @@ say "verifying the artifact"
 file_output="$(file "$staged")"
 printf '  file: %s\n' "$file_output"
 printf '%s\n' "$file_output" | grep -q 'ELF 64-bit' || die "not an ELF file: $file_output"
-printf '%s\n' "$file_output" | grep -Eq 'ARM aarch64|AArch64' || die "not an aarch64 binary: $file_output"
-printf '%s\n' "$file_output" | grep -q 'statically linked' || die "not statically linked: $file_output"
+printf '%s\n' "$file_output" | grep -Eq "$machine_pattern" || die "not an $arch binary: $file_output"
+# On x86_64 the toolchain makes a position-independent static binary, which
+# file(1) calls "static-pie linked"; it needs no dynamic loader either.
+printf '%s\n' "$file_output" | grep -Eq 'statically linked|static-pie linked' || die "not statically linked: $file_output"
 
 if command -v sha256sum >/dev/null 2>&1; then
     hash="$(sha256sum "$staged" | awk '{print $1}')"
