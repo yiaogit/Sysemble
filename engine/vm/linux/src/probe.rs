@@ -165,8 +165,9 @@ struct Program {
 enum NoVersion {
     /// It does not run: a missing library, a wrong architecture.
     Broken(String),
-    /// It did not answer in time. A first start from a cold disk can be slow,
-    /// so this alone says nothing against it.
+    /// It did not answer in time, or ran and said nothing, as some releases of
+    /// passt do when nobody watches on a terminal. A first start from a cold
+    /// disk can be slow, so neither says anything against it.
     Silent,
 }
 
@@ -239,6 +240,9 @@ fn understand(status: ExitStatus, output: &str) -> Result<String, NoVersion> {
     let first = output.lines().next().unwrap_or_default().trim();
     if !status.success() {
         return Err(NoVersion::Broken(format!("{status}: {first}")));
+    }
+    if first.is_empty() {
+        return Err(NoVersion::Silent);
     }
     let word = first
         .split_whitespace()
@@ -412,6 +416,24 @@ mod tests {
         );
         let [unknown] = Program::ask([&Some(unknown)]);
         assert_eq!(version(&unknown), "passt unknown version");
+    }
+
+    /// passt 2025_05_03, which is in Debian 13, ends without flushing its answer.
+    #[test]
+    fn a_program_that_says_nothing_has_no_version_and_no_problem() {
+        let directory = TempDir::new("mute");
+        let mute = program(&directory, "mute", "exit 0");
+        let programs = Programs {
+            passt: Some(mute.clone()),
+            ..Programs::default()
+        };
+        let report = Report::gather(None, &programs, BuildMode::default());
+        assert_eq!(
+            report.to_json()["passt"],
+            json!({"path": mute.to_str().expect("text"), "version": null})
+        );
+        assert!(!report.reason.contains("does not run"), "{}", report.reason);
+        assert!(report.to_text().contains("(unknown version)"));
     }
 
     #[test]
