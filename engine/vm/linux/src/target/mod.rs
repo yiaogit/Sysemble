@@ -1,6 +1,6 @@
 //! `serve --mode target`: a machine under test beside the workspaces (design
-//! 0025, design 0037 §6.1). It boots the one disk it is given through UEFI,
-//! shares no directory and is not waited for; it has a screen that can be
+//! 0025, design 0037 §6.1), and one that a system is being installed on
+//! (design 0031). It boots its disk or its disc through UEFI, shares no directory and is not waited for; it has a screen that can be
 //! looked at, a keyboard and a pointer. Commands, answers, events and exit
 //! codes are the macOS helper's (`Target.swift`). What this one does not have
 //! it refuses by name: a window, sound, saving the memory.
@@ -10,6 +10,7 @@
 mod firmware;
 mod input;
 mod machine;
+pub mod storage;
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -51,6 +52,8 @@ pub struct TargetOptions {
     pub network: Option<(RawFd, MacAddress)>,
     /// The address of a second card that reaches out.
     pub outbound: Option<MacAddress>,
+    /// The disks beside `disk`, in the guest's order; usually none.
+    pub storage: Vec<storage::Disk>,
 }
 
 impl TargetOptions {
@@ -111,6 +114,14 @@ fn begin<'a>(options: &'a TargetOptions, programs: &Programs) -> Result<Begun<'a
         options.disk.display(),
         options.serial_log().display()
     ));
+    for disk in &options.storage {
+        crate::sys::write_stderr(&format!(
+            "vm: target {}: {} {}",
+            options.name,
+            disk.kind.option(),
+            disk.path.display()
+        ));
+    }
     let started = state::utc_now();
     let guest = machine::start(options, programs, &firmware)?;
     let boot_id = state::new_boot_id().map_err(unexpected)?;
@@ -364,6 +375,7 @@ impl<'a, G: Guest> Server<'a, G> {
                 self.stop_requested = true;
                 Ok(Some(Map::new()))
             }
+            "shutdown" => self.press_power().map(|()| Some(Map::new())),
             "frame" => self.frame(&object).map(Some),
             "keys" => input::keys(&object)
                 .map_err(|error| refuse("invalid", error))
@@ -426,6 +438,15 @@ impl<'a, G: Guest> Server<'a, G> {
         }
         self.paused = pause;
         Ok(())
+    }
+
+    /// The answer says that it was pressed. Whether the guest does anything
+    /// about it is seen when the machine ends, or does not.
+    fn press_power(&mut self) -> Result<(), Refusal> {
+        if self.paused {
+            return Err(refuse("paused", "the machine is paused"));
+        }
+        Ok(self.guest.press_power()?)
     }
 
     fn begin(&mut self, command: &str, plan: Plan) -> Result<Option<Map<String, Value>>, Refusal> {
@@ -561,6 +582,10 @@ mod tests {
             self.script().state = MachineState::Running;
             Ok(())
         }
+        fn press_power(&mut self) -> Result<(), String> {
+            self.script().told.push("power".into());
+            Ok(())
+        }
         fn send(&mut self, events: &[Value]) -> Result<(), String> {
             let mut script = self.script();
             if script.state != MachineState::Running {
@@ -626,6 +651,7 @@ mod tests {
                 display: (1280, 800),
                 network: None,
                 outbound: None,
+                storage: Vec::new(),
             };
             let guest = Pretend(Arc::clone(&script));
             let server = std::thread::spawn(move || {
@@ -740,6 +766,28 @@ mod tests {
             json!({"event": "teardown", "reason": "stop-command", "state": "stopped", "paused": false})
         );
         assert_eq!(code, 0);
+    }
+
+    #[test]
+    fn the_power_button_is_pressed_and_the_guest_does_the_rest() {
+        let mut bench = Bench::begun();
+        bench.ask(json!({"cmd": "pause"}));
+        let refused = bench.ask(json!({"cmd": "shutdown"}));
+        assert_eq!(
+            (&refused["ok"], &refused["kind"]),
+            (&json!(false), &json!("paused"))
+        );
+        bench.ask(json!({"cmd": "resume"}));
+        assert!(bench.told().is_empty(), "{:?}", bench.told());
+        assert_eq!(
+            bench.ask(json!({"cmd": "shutdown"})),
+            json!({"ok": true, "cmd": "shutdown", "state": "running", "paused": false})
+        );
+        assert_eq!(bench.told(), ["power"]);
+        assert_eq!(bench.ask(json!({"cmd": "status"}))["ok"], true);
+        bench.set(|script| script.state = MachineState::Stopped);
+        let (last, code) = bench.end();
+        assert_eq!((&last["reason"], code), (&json!("guest-stopped"), 0));
     }
 
     #[test]

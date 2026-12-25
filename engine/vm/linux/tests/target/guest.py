@@ -5,6 +5,7 @@ import fcntl
 import glob
 import json
 import os
+import re
 import select
 import struct
 import subprocess
@@ -28,6 +29,29 @@ def read(path):
         return str(error)
 
 
+def disks():
+    """Every disk but the main one: its size, whether it can be written to,
+    where it is on USB, how it begins, and what comes of writing to it."""
+    subprocess.run(["udevadm", "settle"], check=False)
+    found = {}
+    for path in sorted(glob.glob("/sys/block/[vs]*")):
+        name = os.path.basename(path)
+        usb = re.search(r"/usb\d+/(?:[^/]+/)*?\d+-([\d.]+):", os.path.realpath(path))
+        one = {"bytes": int(read(path + "/size")) * 512, "ro": read(path + "/ro") == "1", "usb": usb and usb.group(1)}
+        if name != "vda":
+            try:
+                with open("/dev/" + name, "rb") as handle:
+                    one["begins"] = handle.read(8).decode("latin-1")
+                with open("/dev/" + name, "r+b", buffering=0) as handle:
+                    handle.write(b"WRITTEN!".ljust(4096, b"\0"))
+                    os.fsync(handle.fileno())
+                one["wrote"] = True
+            except OSError as error:
+                one["wrote"] = error.strerror
+        found[name] = one
+    return found
+
+
 console = os.open("/dev/tty8", os.O_RDWR | os.O_NOCTTY)
 fcntl.ioctl(console, 0x5606, 8)  # VT_ACTIVATE
 fcntl.ioctl(console, 0x5607, 8)  # VT_WAITACTIVE
@@ -39,7 +63,7 @@ for path in sorted(glob.glob("/dev/input/event*")):
     devices[os.open(path, os.O_RDONLY | os.O_NONBLOCK)] = name
 say(ready=True, efi=os.path.isdir("/sys/firmware/efi"), screen=read("/sys/class/graphics/fb0/virtual_size"),
     uuid=read("/sys/class/dmi/id/product_uuid"), devices=sorted(devices.values()),
-    cards=[read(path) for path in glob.glob("/sys/class/net/e*/address")])
+    cards=[read(path) for path in glob.glob("/sys/class/net/e*/address")], started=read("/proc/cmdline"))
 line = b""
 while True:
     for fd in select.select([console, port, *devices], [], [])[0]:
@@ -47,6 +71,8 @@ while True:
         if fd == port:
             line += data
             say(serial=data.decode("latin-1"))
+            if line.endswith(b"disks\n"):
+                say(disks=disks())
             if line.endswith(b"poweroff\n"):
                 subprocess.run(["systemctl", "poweroff"], check=False)
             if line.endswith(b"reboot\n"):

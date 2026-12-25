@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::error::HelperError;
 use crate::options::{Command, ExtraDisk, MacAddress, Mode, ServeOptions};
-use crate::target::TargetOptions;
+use crate::target::{storage, TargetOptions};
 
 pub const USAGE: &str = "\
 sysemble-vm - Linux VM helper for Sysemble (QEMU and KVM)
@@ -27,6 +27,8 @@ Usage:
   sysemble-vm serve --mode target --state-dir <dir> --name <target>
                 --disk <raw image> [--cpus 2] [--memory-mb 2048]
                 [--display 1280x800] [--net-fd <n> --mac <addr>]
+                [--outbound-mac <addr>] [--data-disk <file>]...
+                [--disc <file>] [--usb-disk <file> | --usb-disk-ro <file>]...
                 --control-stdin
   sysemble-vm connect <socket>
   sysemble-vm --help
@@ -88,9 +90,16 @@ serve --mode target:
   --net-fd and --mac give it a network card whose other end the runtime holds;
   without them it has none. --outbound-mac <addr> gives it another one that
   reaches out, through passt; nothing leads in through it.
+  --data-disk, --disc, --usb-disk and --usb-disk-ro attach more raw images
+  beside --disk, which stays /dev/vda: the data disks (virtio, read-write),
+  then the one installation disc (a CD-ROM drive on USB), then the sticks (USB
+  mass storage, \"-ro\" read-only), each kind in the order given. Every path
+  must name an existing regular file whose length is a positive multiple of 512
+  bytes, and no file may be given twice.
   Commands besides pause, resume, stop and status: frame (the picture as a PNG
-  in the state directory), keys, pointer and serial. Stopping it cuts its
-  power. A guest that powers off ends the helper with exit 0.
+  in the state directory), keys, pointer, serial and shutdown, which presses
+  the power button and does not wait. Stopping it cuts its power. A guest that
+  powers off ends the helper with exit 0.
   --sound and --restore are not available on Linux yet.
 
 connect:
@@ -200,6 +209,10 @@ const SERVE: Grammar = Grammar {
         "--net-fd",
         "--outbound-mac",
         "--restore",
+        "--data-disk",
+        "--disc",
+        "--usb-disk",
+        "--usb-disk-ro",
     ],
 };
 
@@ -413,6 +426,12 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
             "--outbound-mac is only for --mode target",
         ));
     }
+    if let Some(disk) = storage::KINDS.iter().find(|kind| given.has(kind.option())) {
+        return Err(HelperError::usage(format!(
+            "{} is only for --mode target",
+            disk.option()
+        )));
+    }
     for option in ["--image-dir", "--state-dir", "--name"] {
         given.required(option)?;
     }
@@ -526,7 +545,10 @@ fn target(given: &Given) -> Result<Command, HelperError> {
             "--egress",
             "a target's network card lets SSH in and nothing out",
         ),
-        ("--extra-disk", "a target has one disk, --disk"),
+        (
+            "--extra-disk",
+            "a target's disks beside --disk are --data-disk",
+        ),
         ("--ready-timeout", "a target is not waited for"),
         ("--shutdown-timeout", "stopping a target cuts its power"),
         ("--json", "a target answers on the control channel only"),
@@ -567,6 +589,7 @@ fn target(given: &Given) -> Result<Command, HelperError> {
         .map(|mac| card_address("--outbound-mac", &mac))
         .transpose()?;
     let options = TargetOptions {
+        storage: further_disks(given)?,
         state_dir,
         name,
         disk: absolute(given.required("--disk")?)?,
@@ -580,6 +603,20 @@ fn target(given: &Given) -> Result<Command, HelperError> {
         Some(what) => Command::Unavailable { what },
         None => Command::Target(Box::new(options)),
     })
+}
+
+fn further_disks(given: &Given) -> Result<Vec<storage::Disk>, HelperError> {
+    let mut disks = Vec::new();
+    for (name, value) in &given.0 {
+        let kind = storage::KINDS
+            .into_iter()
+            .find(|kind| kind.option() == *name);
+        if let (Some(kind), Some(value)) = (kind, value) {
+            let path = absolute(value)?;
+            disks.push(storage::Disk { kind, path });
+        }
+    }
+    storage::in_order(disks)
 }
 
 fn card_address(option: &str, text: &str) -> Result<MacAddress, HelperError> {
@@ -1168,6 +1205,43 @@ mod tests {
             refused(&format!("{TARGET} --outbound-mac x")),
             "--outbound-mac must be six two-digit hexadecimal groups, got 'x'"
         );
+    }
+
+    #[test]
+    fn a_target_can_have_more_disks_in_an_order_of_their_own() {
+        let options = targeted("--disc /i.iso --data-disk /a --usb-disk-ro /u --data-disk=b/../c");
+        let said: Vec<String> = options
+            .storage
+            .iter()
+            .map(|disk| format!("{} {}", disk.kind.option(), disk.path.display()))
+            .collect();
+        let here = std::env::current_dir().expect("a directory").join("c");
+        assert_eq!(
+            said,
+            [
+                "--data-disk /a".to_owned(),
+                format!("--data-disk {}", here.display()),
+                "--disc /i.iso".to_owned(),
+                "--usb-disk-ro /u".to_owned(),
+            ]
+        );
+        assert!(targeted("").storage.is_empty());
+        assert_eq!(
+            refused(&format!("{TARGET} --disc /a --disc /b")),
+            "--disc may be given only once: there is one installation disc"
+        );
+        for option in ["--data-disk", "--disc", "--usb-disk", "--usb-disk-ro"] {
+            assert_eq!(
+                refused(&format!("{TARGET} {option}")),
+                format!("{option} requires a value")
+            );
+            assert_eq!(
+                refused(&format!(
+                    "serve --image-dir /i --state-dir /s --name dev --no-repo {option} /a"
+                )),
+                format!("{option} is only for --mode target")
+            );
+        }
     }
 
     #[test]

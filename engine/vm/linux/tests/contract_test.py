@@ -536,6 +536,8 @@ def usage_errors_exit_2_and_touch_nothing(box):
     }
     for name in ("--image-dir", "--state-dir", "--name"):
         cases["no " + name] = serve(without=(name,))
+    for name in ("--data-disk", "--disc", "--usb-disk", "--usb-disk-ro"):
+        cases[name + " outside target mode"] = serve(name, os.path.join(box.image, "disk.img"))
     for name in ("--image-dir", "--repo", "--state-dir", "--name", "--cpus", "--memory-mb", "--ready-timeout", "--mac",
                  "--shutdown-timeout", "--mode", "--egress", "--extra-disk", "--net-fd", "--display", "--disk"):
         cases["%s without a value" % name] = serve(name, without=(name,))
@@ -1839,6 +1841,56 @@ def a_target_reaches_out_through_a_card_of_its_own(box):
         XDG_CONFIG_HOME=firmware(box), SYSEMBLE_VM_PASST="/nonexistent/passt")
     box.check(code == 3 and "passt" in error and len(box.records("qemu")) == started and os.listdir(state) == ["disk.img"],
               "without passt it is refused before anything is touched", "exit %d: %s" % (code, tail(error)))
+
+
+@machine_test
+def a_target_with_more_disks_a_disc_and_sticks(box):
+    if without_targets(box):
+        return
+    files = box.make("disks")
+
+    def image(name, size=4096):
+        path = os.path.join(files, name)
+        with open(path, "wb") as handle:
+            handle.truncate(size)
+        return path
+    data, other, disc, stick, fixed = (image(name) for name in ("a", "b", "disc.iso", "stick", "fixed"))
+    helper = target(box, "--disc", disc, "--data-disk", data, "--usb-disk-ro", fixed, "--data-disk", other,
+                    "--usb-disk", stick, scenario={"button_before_ready": "seen"})
+    helper.event("ready")
+    record = box.record()
+    box.check([(disk["file"], disk["read_only"]) for disk in record["disks"]] == [
+        (os.path.join(helper.state_dir, "disk.img"), False), (data, False), (other, False)],
+        "the main disk is the first, the data disks follow", record["disks"])
+    box.check([(disk["device"], disk["file"], disk["read_only"]) for disk in record["removable"]] == [
+        ("scsi-cd", disc, True), ("usb-storage", fixed, True), ("usb-storage", stick, False)],
+        "then the disc, then the sticks, on USB", record["removable"])
+    helper.ask("pause")
+    refused_ = helper.ask("shutdown")
+    box.check(refused_["ok"] is False and refused_["kind"] == "paused", "the power button does nothing while paused",
+              refused_)
+    helper.ask("resume")
+    pressed = helper.ask("shutdown")
+    box.fields("the power button is pressed", pressed,
+               {"ok": True, "cmd": "shutdown", "state": "running", "paused": False})
+    helper.ends_with("guest-stopped", 0, "the guest powers off")
+
+    started = len(box.records("qemu"))
+    empty, odd = image("empty", 0), image("odd", 4097)
+    link = os.path.join(files, "link")
+    os.symlink(data, link)
+    for what, words, code, said in (
+            ("a file that is not there", ["--disc", files + "/nothing"], 3, "--disc is not a regular file"),
+            ("a directory", ["--data-disk", files], 3, "--data-disk is not a regular file"),
+            ("an empty one", ["--usb-disk", empty], 3, "not a positive multiple of 512"),
+            ("a length no disk has", ["--usb-disk-ro", odd], 3, "not a positive multiple of 512"),
+            ("one file twice", ["--data-disk", data, "--disc", link], 2, "is given already, as --data-disk"),
+            ("two discs", ["--disc", disc, "--disc", stick], 2, "only once")):
+        helper = target(box, *words)
+        found = helper.exit_code()
+        box.check(found == code and said in helper.stderr() and len(box.records("qemu")) == started
+                  and os.listdir(helper.state_dir) == ["disk.img"], "%s: exit %d before anything is made" % (what, code),
+                  "exit %d: %s" % (found, tail(helper.stderr())))
 
 
 @machine_test
