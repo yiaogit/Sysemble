@@ -695,13 +695,17 @@ def nothing(value):
     return value is None
 
 
+def sentences(value):
+    return isinstance(value, list) and bool(value) and all(isinstance(text, str) and text for text in value)
+
+
 def state_fields(helper, **changes):
     """Every field of state.json for a machine that runs."""
     return {
         "state": "running", "pid": helper.pid, "boot_id": is_uuid, "ready": True, "paused": False,
         "stop_reason": nothing, "shutdown_graceful": nothing, "shutdown_ms": nothing, "guest_ip": ADDRESS,
         "ssh_port": 22, "serial_log": os.path.join(helper.state_dir, "logs", "serial.log"), "started_at": is_now,
-        "ssh_socket": lambda value: isinstance(value, str), **changes,
+        "ssh_socket": lambda value: isinstance(value, str), "warnings?": sentences, **changes,
     }
 
 
@@ -716,8 +720,13 @@ def the_ready_event_and_state_json(box):
     box.fields("the event's fields", event, {
         "event": "ready", "state": "running", "name": "one", "pid": helper.pid, "boot_id": state.get("boot_id"),
         "guest_ip": ADDRESS, "ssh_port": 22, "serial_log": os.path.join(helper.state_dir, "logs", "serial.log"),
-        "started_at": state.get("started_at"), "ssh_socket": lambda value: isinstance(value, str)})
+        "started_at": state.get("started_at"), "ssh_socket": lambda value: isinstance(value, str),
+        "warnings?": sentences})
     box.fields("state.json's fields", state, state_fields(helper))
+    box.check(state.get("warnings") == event.get("warnings"), "both have the same warnings", state.get("warnings"))
+    said = "copied from the image" in str(event.get("warnings"))
+    box.check(said == ("full copy" in helper.stderr()), "a disk that had to be copied is one of them",
+              (event.get("warnings"), helper.stderr()))
     box.check(list(state) == sorted(state), "state.json's keys are sorted", list(state))
     box.check(state.get("ssh_socket") == event.get("ssh_socket"), "both name the same socket", state)
     path = event.get("ssh_socket") or ""
@@ -1376,6 +1385,8 @@ def an_older_qemu_and_a_host_without_user_namespaces(box):
     box.check({share["sandbox"] for share in box.records("virtiofsd")[-2:]} == {"none"},
               "virtiofsd runs without its sandbox where it cannot have one",
               [share["argv"] for share in box.records("virtiofsd")])
+    said = [warning for warning in helper.state().get("warnings", []) if "without its sandbox" in warning]
+    box.check(len(said) == 1, "and says so to the user, once for both", helper.state().get("warnings"))
     ended_well(helper)
 
 

@@ -29,6 +29,11 @@ root never include it.
   `sysemble-vm connect <socket>` joins its stdin and stdout to it; `ssh` uses
   that as its ProxyCommand. The guest's address is reported as before, but the
   host cannot connect to it directly.
+- The same two places may have an optional field `warnings`, a list of strings:
+  what the user should know about this start although it worked, in words meant
+  for the user. Without any the field is absent. Today: virtiofsd had to run
+  without its sandbox; the disk was copied, because the file system cannot share
+  blocks. The runtime adds them to the workspace's `warnings` unchanged.
 - `--egress off` also cuts the guest off from the host.
 - When the host's disk is full, the machine stops by itself and loses nothing;
   `resume` tries the write again.

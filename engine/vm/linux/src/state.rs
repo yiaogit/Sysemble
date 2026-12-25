@@ -53,6 +53,9 @@ pub struct Record {
     pub guest_ip: Option<Ipv4Addr>,
     /// Only while there is a machine that has one.
     pub ssh_socket: Option<PathBuf>,
+    /// What the user should know about this start though it worked. The runtime
+    /// shows them as they are.
+    pub warnings: Vec<String>,
     /// `None` while the machine lives, and after a failure.
     pub ending: Option<Ending>,
     pub error: Option<String>,
@@ -69,6 +72,7 @@ impl Record {
             paused: false,
             guest_ip: None,
             ssh_socket: None,
+            warnings: Vec::new(),
             ending: None,
             error: None,
             serial_log,
@@ -84,7 +88,7 @@ impl Record {
     }
 
     /// The fixed fields are always there, as `null` where there is nothing to
-    /// say yet; only `error` and `ssh_socket` come and go.
+    /// say yet; only `error`, `ssh_socket` and `warnings` come and go.
     fn to_json(&self) -> Value {
         let ending = self.ending.as_ref();
         let mut object = self.identity();
@@ -136,6 +140,9 @@ impl Record {
         object.insert("started_at".into(), json!(self.started_at));
         if let Some(socket) = &self.ssh_socket {
             object.insert("ssh_socket".into(), json!(socket.to_string_lossy()));
+        }
+        if !self.warnings.is_empty() {
+            object.insert("warnings".into(), json!(self.warnings));
         }
         object
     }
@@ -237,14 +244,16 @@ mod tests {
     }
 
     #[test]
-    fn the_socket_and_the_error_are_there_only_when_there_is_one() {
+    fn the_socket_the_error_and_warnings_are_there_only_when_there_are_any() {
         let mut record = record();
         record.ssh_socket = Some("/run/user/1000/sysemble/ab.ssh".into());
         record.error = Some("it broke".into());
+        record.warnings = vec!["It works, but slowly.".into()];
         let value = record.to_json();
         assert_eq!(value["ssh_socket"], "/run/user/1000/sysemble/ab.ssh");
         assert_eq!(value["error"], "it broke");
-        assert_eq!(keys(&value).len(), FIXED.len() + 2);
+        assert_eq!(value["warnings"], json!(["It works, but slowly."]));
+        assert_eq!(keys(&value).len(), FIXED.len() + 3);
     }
 
     #[test]

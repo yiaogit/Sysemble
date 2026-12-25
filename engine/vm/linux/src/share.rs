@@ -25,6 +25,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub struct Share {
     tag: &'static str,
+    sandbox: Sandbox,
     daemon: ManagedChild,
     /// QEMU's end, until QEMU has it.
     connection: Option<UnixStream>,
@@ -104,6 +105,7 @@ impl Share {
         match greet(&connection) {
             Ok(()) => Ok(Self {
                 tag,
+                sandbox,
                 daemon,
                 connection: Some(connection),
             }),
@@ -139,6 +141,14 @@ impl Share {
     /// notice when QEMU ends.
     pub fn handed_over(&mut self) {
         self.connection = None;
+    }
+
+    /// What there is to say about it though it works.
+    pub fn warning(&self) -> Option<&'static str> {
+        (self.sandbox == Sandbox::None).then_some(
+            "virtiofsd shares directories with the guest without its sandbox, which this system \
+             does not allow: only the permissions of this user limit what it can reach",
+        )
     }
 
     /// Why the share no longer works, if it does not. Never blocks.
@@ -422,6 +432,10 @@ pub(crate) mod tests {
             echo 'Error entering sandbox: Unshare' >&2; exit 1;; esac";
         let mut share = start(&directory, refuse).expect("a share all the same");
         assert_eq!(share.failure(), None);
+        let warning = share.warning().expect("a warning");
+        assert!(warning.contains("without its sandbox"), "{warning}");
+        let share = start(&directory, "").expect("a share");
+        assert_eq!(share.warning(), None);
     }
 
     #[test]

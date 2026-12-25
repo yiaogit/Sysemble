@@ -66,4 +66,7 @@ pub trait Machine {
     /// Where `sysemble-vm connect` reaches the guest's port 22. `None` when the
     /// runtime brought its own network (`--net-fd`).
     fn ssh_socket(&self) -> Option<&Path>;
+
+    /// What the user should know about how it runs.
+    fn warnings(&self) -> Vec<String>;
 }

@@ -43,6 +43,11 @@ const STOP_TICK: Duration = Duration::from_millis(20);
 const SERVE_TICK: Duration = Duration::from_secs(1);
 const SERVE_TICK_WITHOUT_EVENTS: Duration = Duration::from_millis(200);
 
+/// The runtime says the same about the copies it makes, and leaves it out when
+/// these words are there already.
+const DISK_WAS_COPIED: &str = "the file system cannot share blocks between files, so the disk was \
+     copied from the image: every checkpoint takes the time and the room of a whole copy, too";
+
 /// Returns the exit code; every failure has been reported by then.
 pub fn run(options: &ServeOptions, launcher: &dyn Launcher) -> i32 {
     let input = io::stdin().as_fd().try_clone_to_owned().map(File::from);
@@ -316,11 +321,14 @@ impl<'a> Server<'a> {
         Ok(())
     }
 
-    fn prepare_disk(&self) -> Result<PathBuf, HelperError> {
+    fn prepare_disk(&mut self) -> Result<PathBuf, HelperError> {
         let image = self.options.image_dir.join("disk.img");
         let disk = self.options.disk();
         let origin = (self.host.prepare_disk)(&image, &disk)?;
         let (from, to) = (image.display(), disk.display());
+        if let Origin::Copied { .. } = origin {
+            self.record.warnings.push(DISK_WAS_COPIED.into());
+        }
         self.log(&match origin {
             Origin::Reused => format!("disk: reusing {to}"),
             Origin::Reflinked => format!("disk: reflink clone {from} -> {to}"),
@@ -387,6 +395,7 @@ impl<'a> Server<'a> {
         match self.launcher.launch(&plan) {
             Ok(machine) => {
                 self.record.ssh_socket = machine.ssh_socket().map(Path::to_owned);
+                self.record.warnings.extend(machine.warnings());
                 self.machine = Some(machine);
                 Ok(())
             }
@@ -1023,6 +1032,7 @@ mod tests {
         command_line: String,
         serial_input: Option<PathBuf>,
         ssh_socket: Option<PathBuf>,
+        warnings: Vec<String>,
         /// `None`: a machine without an event descriptor.
         bell: Option<UnixStream>,
     }
@@ -1161,6 +1171,10 @@ mod tests {
         fn ssh_socket(&self) -> Option<&Path> {
             self.ssh_socket.as_deref()
         }
+
+        fn warnings(&self) -> Vec<String> {
+            self.world.lock().warnings.clone()
+        }
     }
 
     /// A workspace that could be started, on files of its own.
@@ -1210,6 +1224,7 @@ mod tests {
                     command_line: String::new(),
                     serial_input: None,
                     ssh_socket: Some("/run/user/1000/sysemble/ab.ssh".into()),
+                    warnings: Vec::new(),
                     bell: Some(bell),
                 }))),
                 extra_command_line: None,
@@ -2164,6 +2179,26 @@ mod tests {
         assert_eq!(run.exit_code(), 0);
         assert_eq!(run.bench.state()["stop_reason"], "stdin-eof");
         assert_eq!(run.bench.state()["shutdown_graceful"], true);
+    }
+
+    #[test]
+    fn what_the_user_should_know_is_in_the_event_and_in_the_state_to_the_end() {
+        let bench = Bench::new();
+        bench.world.lock().disk = Ok(Origin::Copied { bytes: 1 });
+        bench.world.lock().warnings = vec!["no sandbox".into()];
+        let mut run = bench.start();
+        let expected = json!([DISK_WAS_COPIED, "no sandbox"]);
+        assert_eq!(run.become_ready()["warnings"], expected);
+        assert_eq!(run.bench.state()["warnings"], expected);
+        run.close_stdin();
+        let bench = run.torn_down("stdin-eof", true);
+        assert_eq!(bench.state()["warnings"], expected);
+
+        let mut run = Bench::new().start();
+        assert_eq!(run.become_ready().get("warnings"), None);
+        assert_eq!(run.bench.state().get("warnings"), None);
+        run.close_stdin();
+        run.torn_down("stdin-eof", true);
     }
 
     #[test]

@@ -751,6 +751,12 @@ impl<L: Link> Machine for QemuMachine<L> {
     fn ssh_socket(&self) -> Option<&Path> {
         self.link.ssh_socket()
     }
+
+    fn warnings(&self) -> Vec<String> {
+        // The same for every share, so once is enough.
+        let warning = self.shares.iter().find_map(Share::warning);
+        warning.map(str::to_owned).into_iter().collect()
+    }
 }
 
 impl<L: Link> Drop for QemuMachine<L> {
