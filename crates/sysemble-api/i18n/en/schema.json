@@ -25,7 +25,7 @@
   "不给就是到覆盖层当前的内容。": "If not given, up to the overlay's current content.",
   "不给就核对全部。": "If not given, all are checked.",
   "为什么这条偏离可以不算（至多 2000 字符）。": "Why this deviation may be set aside (at most 2000 characters).",
-  "五个闸门各是否开着（`waiver`、`release` 恒为开）。": "Whether each of the five gates is on (`waiver` and `release` are always on).",
+  "各个闸门是否开着（`waiver`、`release` 恒为开）。": "Whether each gate is on (`waiver` and `release` are always on).",
   "交还时的冻结点；没打成、或者本来就不是用户在控制时为 `null`。": "The freeze point at the handback; `null` if it could not be taken, or if the user was not in control.",
   "从一个节点另起一台，写成 `<工位>:<检查点>`（例如 `dev:c4`）。新工位的磁盘是那个检查点的写时复制克隆。 给了它：必须同时给 `name`；不能与 `file` 同用；`repo`、`cpus`、`memory_mb`、`repo_mode`、`network` 省略时取来源工位的；永远是新建，名字已被占用时拒绝（contract L12）。": "Start a new workspace from a node, written `<workspace>:<checkpoint>` (for example `dev:c4`). The new workspace's disk is a copy-on-write clone of that checkpoint. When given: `name` is required as well; it cannot be combined with `file`; `repo`, `cpus`, `memory_mb`, `repo_mode` and `network`, if omitted, are taken from the source workspace; it always creates a new workspace, and a name already in use is refused (contract L12).",
   "从这个偏移开始（上一次返回的 `offset`）。超过末尾时返回空内容。": "Start at this offset (the `offset` returned last time). Past the end, empty content is returned.",

@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 
 use super::MethodParams;
 
-/// The five gates (Q4), and signing evidence (design 0032). `waiver`,
-/// `release` and `evidence_sign` are always on.
+/// The gates (Q4), signing evidence (design 0032) and port forwards (design
+/// 0029). `waiver`, `release` and `evidence_sign` are always on.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -15,7 +15,8 @@ use super::MethodParams;
 pub enum Gate {
     /// `env.rm` that would remove a workspace entirely.
     Rm,
-    /// `env.up` of a workspace with its network on.
+    /// `env.up` of a workspace with its network on; `target.up` of a peer
+    /// target that may reach out (design 0029 §3).
     Network,
     /// `credential.attach`.
     Credential,
@@ -25,6 +26,8 @@ pub enum Gate {
     Release,
     /// `evidence.sign`. Always on, like the two before it.
     EvidenceSign,
+    /// `env.forward` and `target.forward` opening a way into a machine.
+    Forward,
 }
 
 impl Gate {
@@ -36,6 +39,7 @@ impl Gate {
             Gate::Waiver => "waiver",
             Gate::Release => "release",
             Gate::EvidenceSign => "evidence_sign",
+            Gate::Forward => "forward",
         }
     }
 }
@@ -48,13 +52,21 @@ pub enum Auth {
     DeviceOwner,
 }
 
-/// The three gates the user may switch off.
+/// The gates the user may switch off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GateSwitches {
     pub rm: bool,
     pub network: bool,
     pub credential: bool,
+    /// 转发（设计 0029）。没写就是开。
+    #[serde(default = "on")]
+    pub forward: bool,
+}
+
+/// Rules saved before there were forwards say nothing of them: on.
+fn on() -> bool {
+    true
 }
 
 impl Default for GateSwitches {
@@ -63,6 +75,7 @@ impl Default for GateSwitches {
             rm: false,
             network: false,
             credential: true,
+            forward: true,
         }
     }
 }
@@ -74,6 +87,7 @@ impl GateSwitches {
             rm: true,
             network: true,
             credential: true,
+            forward: true,
         }
     }
 
@@ -83,6 +97,7 @@ impl GateSwitches {
             Gate::Network => self.network,
             Gate::Credential => self.credential,
             Gate::Waiver | Gate::Release | Gate::EvidenceSign => true,
+            Gate::Forward => self.forward,
         }
     }
 }
@@ -152,7 +167,7 @@ pub enum PolicySource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GateState {
-    /// 五个闸门各是否开着（`waiver`、`release` 恒为开）。
+    /// 各个闸门是否开着（`waiver`、`release` 恒为开）。
     pub gates: GateStateSwitches,
     pub approval_timeout_s: u64,
     pub source: PolicySource,
@@ -160,7 +175,7 @@ pub struct GateState {
     pub saved_with: Option<Auth>,
 }
 
-/// All five gates, for reading.
+/// All the gates, for reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GateStateSwitches {
@@ -169,6 +184,7 @@ pub struct GateStateSwitches {
     pub credential: bool,
     pub waiver: bool,
     pub release: bool,
+    pub forward: bool,
 }
 
 impl From<GateSwitches> for GateStateSwitches {
@@ -179,6 +195,7 @@ impl From<GateSwitches> for GateStateSwitches {
             credential: switches.credential,
             waiver: true,
             release: true,
+            forward: switches.forward,
         }
     }
 }
@@ -309,7 +326,8 @@ mod tests {
         assert!(switches.is_on(Gate::Waiver));
         assert!(switches.is_on(Gate::Release));
         let all = GateSwitches::all_on();
-        for gate in [Gate::Rm, Gate::Network, Gate::Credential] {
+        assert!(switches.is_on(Gate::Forward));
+        for gate in [Gate::Rm, Gate::Network, Gate::Credential, Gate::Forward] {
             assert!(all.is_on(gate));
         }
     }
@@ -319,6 +337,8 @@ mod tests {
         let parsed: GateSetParams =
             serde_json::from_value(GateSetParams::example()).expect("example");
         assert_eq!(parsed.approval_timeout_s, 86_400);
+        // Not named: on.
+        assert!(parsed.gates.forward);
         assert!(serde_json::from_value::<GateSetParams>(json!({
             "gates": {"rm": true, "network": true, "credential": true},
             "waiver": false

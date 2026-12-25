@@ -217,6 +217,7 @@ impl StateMachine {
             log_path: self.paths.logs.join("helper.log"),
             display: None,
             window: None,
+            sound: false,
         };
         let helper = Helper::launch_on(&spec, card).map_err(|error| unreachable_because(&error))?;
         register_at_exit(AtExitEntry {

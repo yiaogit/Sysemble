@@ -24,6 +24,7 @@ use sysemble_api::{
     MAX_TIMEOUT_S,
 };
 
+use super::forwards::ForwardEnd;
 use super::window::WindowKey;
 use super::{checkpoint, Supervisor};
 use crate::exec::{CapturedOutput, ExecError, ExecRequest, Executor, WorkspaceAccess};
@@ -33,6 +34,7 @@ use crate::target::change::{ClockChange, LinkChange, Probe};
 use crate::target::exchange::Exchange;
 use crate::target::guest::{GuestDriver, ToolRunner, EXCHANGE_NAME, GUEST_EXCHANGE_DIR, STATE_DIR};
 use crate::target::launch::in_workspace;
+use crate::target::peer::devices::OutboundGrant;
 use crate::target::reach::{self, Outcome, Reach, Reaching};
 use crate::target::recognize::{HelperRecognizer, Recognizer};
 use crate::target::roster::{state_dir_of, NetworkEntry, Roster};
@@ -55,6 +57,56 @@ pub(super) fn peer_network_port(definition: &TargetDefinition) -> Option<u16> {
             .and_then(|access| access.ssh.as_ref())
             .map_or(22, |ssh| ssh.port())
     })
+}
+
+/// How `target.up` is called (design 0029 §3).
+pub(crate) enum UpAs<'a> {
+    /// Nobody said yes to a card that reaches out: a definition that wants
+    /// one is refused rather than started, with it or without.
+    Unasked,
+    /// Only look whether starting it needs the user's yes, after every
+    /// check that comes before the start; start nothing.
+    Checking,
+    /// The user said yes. `definition`: to the definition with this digest
+    /// and to no other; `None` when the user asked in person.
+    Allowed {
+        grant: OutboundGrant,
+        definition: Option<&'a str>,
+    },
+}
+
+/// What came of it.
+pub(crate) enum UpOutcome {
+    Started(TargetUpResult),
+    /// (`Checking`) Nothing about it needs a yes.
+    NothingToAsk,
+    /// (`Checking`) It would be started with a card that reaches out.
+    ToAsk {
+        env: String,
+        target: String,
+        definition: String,
+    },
+}
+
+fn definition_digest(text: &[u8]) -> String {
+    crate::oplog::sha256_hex(text)
+}
+
+/// `target.up` of a definition that asks for a card that reaches out, by
+/// somebody whose request did not wait for the user.
+fn outbound_needs_a_yes() -> ApiError {
+    ApiError::new(
+        ErrorCode::SysembleApprovalRequired,
+        crate::i18n::tr("能出网的被测机要用户批准才能起"),
+    )
+    .with_next(crate::i18n::tr(
+        "从命令行或接口发出请求，等用户在 App 里批准",
+    ))
+}
+
+fn definition_changed() -> ApiError {
+    ApiError::invalid(crate::i18n::tr("等批准期间被测机的定义变了，没有起"))
+        .with_next(crate::i18n::tr("按现在的定义重新请求一次"))
 }
 
 /// What a failed call into the target was about, for a check to judge it by.
@@ -883,6 +935,21 @@ impl Supervisor {
         network_port: Option<u16>,
         repo: Option<PathBuf>,
     ) -> Arc<dyn TargetDriver> {
+        // A self-test's target among them: no way out, no sound.
+        self.peer_driver_with(name, target, access, network_port, repo, (None, false))
+    }
+
+    /// The same, for the start of a target somebody uses: what the user
+    /// said yes to, and sound (design 0029).
+    fn peer_driver_with(
+        &self,
+        name: &str,
+        target: &str,
+        access: &WorkspaceAccess,
+        network_port: Option<u16>,
+        repo: Option<PathBuf>,
+        (outbound, sound): (Option<OutboundGrant>, bool),
+    ) -> Arc<dyn TargetDriver> {
         let reach = WorkspaceReach {
             executor: Arc::clone(&self.config.executor),
             access: access.clone(),
@@ -893,6 +960,7 @@ impl Supervisor {
         Arc::new(
             self.peer_driver(name, target, repo)
                 .with_network(network_port)
+                .with_devices(outbound, sound)
                 .with_reach(Arc::new(reach)),
         )
     }
@@ -1003,11 +1071,59 @@ impl Supervisor {
     /// `target.up` (contract N4, N5): a new target from a definition, or the
     /// stopped one started again; either must fit beside the targets that
     /// run, and its networks are made first.
+    ///
+    /// A definition that asks for a card that reaches out is not started
+    /// this way: see [`target_up_as`](Self::target_up_as).
     pub fn target_up(
         &self,
         params: &TargetUpParams,
         session: &str,
     ) -> Result<TargetUpResult, ApiError> {
+        match self.target_up_as(params, session, UpAs::Unasked)? {
+            UpOutcome::Started(result) => Ok(result),
+            _ => Err(ApiError::internal("target.up answered without starting")),
+        }
+    }
+
+    /// Whether `target.up` with these parameters names a definition that
+    /// asks for a card that reaches out. A look and nothing more: what
+    /// cannot be read is for the call itself to report.
+    pub(crate) fn target_up_mentions_outbound(
+        &self,
+        params: &TargetUpParams,
+        session: &str,
+    ) -> bool {
+        let look = || -> Option<bool> {
+            let name = self
+                .resolve_for_operation(params.env.as_deref(), session)
+                .ok()?;
+            let text = match &params.file {
+                Some(file) => {
+                    let record = self.record(&name)?;
+                    self.read_definition(&record.repo.host, file).ok()?
+                }
+                None => {
+                    let roster = self.roster(&name).ok()?;
+                    let which = roster
+                        .resolve(params.name.as_deref())
+                        .ok()?
+                        .unwrap_or_else(|| DEFAULT_TARGET_NAME.to_string());
+                    roster.store(&which).definition().ok()?
+                }
+            };
+            Some(parse_definition(&text).ok()?.wants_outbound())
+        };
+        look().unwrap_or(false)
+    }
+
+    /// `target.up`, with what the user has said about a card that reaches
+    /// out.
+    pub(crate) fn target_up_as(
+        &self,
+        params: &TargetUpParams,
+        session: &str,
+        how: UpAs<'_>,
+    ) -> Result<UpOutcome, ApiError> {
         let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let (record, access) = self.ready_access(&name)?;
         let _reservation = self.reserve_shared(&name, "target.up")?;
@@ -1043,21 +1159,25 @@ impl Supervisor {
             (None, Some(definition)) => definition.is_peer(),
             (None, None) => false,
         };
+        let mut wants_outbound = false;
+        let mut digest = String::new();
         let driver: Arc<dyn TargetDriver> = if peer {
             let repo = (!record.repo.host.is_empty()).then(|| PathBuf::from(&record.repo.host));
             // A new one gets the network its definition says (MP contract
             // item 10); one started again gets the definition it has on
             // disk.
-            let stored_definition = roster
-                .store(&which)
-                .definition()
-                .ok()
-                .and_then(|text| parse_definition(&text).ok());
-            let network_port = written
-                .as_ref()
-                .or(stored_definition.as_ref())
-                .and_then(peer_network_port);
-            self.peer_driver_for(&name, &which, &access, network_port, repo)
+            let stored = roster.store(&which).definition().ok();
+            let stored_definition = stored.as_ref().and_then(|text| parse_definition(text).ok());
+            let starts = written.as_ref().or(stored_definition.as_ref());
+            let network_port = starts.and_then(peer_network_port);
+            wants_outbound = starts.is_some_and(TargetDefinition::wants_outbound);
+            let sound = starts.is_some_and(TargetDefinition::wants_sound);
+            digest = definition_digest(text.as_deref().or(stored.as_deref()).unwrap_or_default());
+            let grant = match &how {
+                UpAs::Allowed { grant, .. } if wants_outbound => Some(grant.clone()),
+                _ => None,
+            };
+            self.peer_driver_with(&name, &which, &access, network_port, repo, (grant, sound))
         } else {
             self.target_driver(&name, &which, &access)?
         };
@@ -1084,6 +1204,29 @@ impl Supervisor {
             }
             _ => None,
         };
+        // One that runs is answered (busy) by the call itself: nothing is
+        // started, and nobody is asked.
+        let starts_reaching_out = wants_outbound
+            && !existing.as_ref().is_some_and(|record| {
+                self.peer_driver(&name, &which, None)
+                    .is_running(&record.instance)
+            });
+        match how {
+            UpAs::Unasked if starts_reaching_out => return Err(outbound_needs_a_yes()),
+            UpAs::Checking if starts_reaching_out => {
+                return Ok(UpOutcome::ToAsk {
+                    env: name,
+                    target: which,
+                    definition: digest,
+                });
+            }
+            UpAs::Checking => return Ok(UpOutcome::NothingToAsk),
+            UpAs::Allowed {
+                definition: Some(approved),
+                ..
+            } if approved != digest => return Err(definition_changed()),
+            UpAs::Unasked | UpAs::Allowed { .. } => {}
+        }
         let networks = roster.networks().map_err(|error| {
             ApiError::internal(format!(
                 "the networks of workspace `{name}` cannot be read: {error}"
@@ -1110,7 +1253,7 @@ impl Supervisor {
             None => target.up_again_placed(Some(MadeBy::Agent), &placement)?,
         };
         self.adopt_networks(&roster, &target.store);
-        Ok(result)
+        Ok(UpOutcome::Started(result))
     }
 
     /// `target.list` (contract N8): every target in the workspace, with
@@ -1364,7 +1507,13 @@ impl Supervisor {
             params.name.as_deref(),
             session,
             "target.status",
-            |target, _| target.status(),
+            |target, _| {
+                let mut status = target.status()?;
+                status.forwards = self
+                    .forwards
+                    .into_machine(&WindowKey::target(target.name, target.store.target_name()));
+                Ok(status)
+            },
         )
     }
 
@@ -1387,6 +1536,7 @@ impl Supervisor {
                 // The window goes with the machine, closed or not.
                 let which = target.store.target_name();
                 self.close_windows_to_stop(target.name, Some(which));
+                self.close_forwards(target.name, Some(which), ForwardEnd::Stop);
                 let result = target.down(params.keep)?;
                 self.windows.reset(&WindowKey::target(target.name, which));
                 if named_and_absent {

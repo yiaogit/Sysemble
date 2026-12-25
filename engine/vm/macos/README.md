@@ -393,7 +393,7 @@ sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env> \
                   [--cpus 4] [--memory-mb 4096] [--ready-timeout 180] \
                   [--mac 02:xx:xx:xx:xx:xx] [--mode env|runner] \
                   [--egress on|off] [--extra-disk <path>[:ro]]... \
-                  [--display <width>x<height>] \
+                  [--display <width>x<height> [--sound]] \
                   [--control-stdin] [--shutdown-timeout 10] [--json]
 ```
 
@@ -413,6 +413,7 @@ sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env> \
 | `--egress on\|off` | `on` | `off` appends `sysemble.egress=off` (K16). In runner mode the flag is accepted but the generic marker is not added, because `sysemble.runner=1` already implies stricter rules. |
 | `--extra-disk <path>[:ro]` | off | Repeatable. Attached after the root disk as `/dev/vdb`, `/dev/vdc`, ... in the order given. `:ro` attaches read-only. The path must be an existing regular file. |
 | `--display <W>x<H>` | none | The workspace gets a display of that size (even numbers, 640-1920 by 480-1080), a keyboard and a pointing device, and the kernel command line ends with `sysemble.display=1`; an image with a desktop starts it. It starts hidden in a placeholder window; a `window` command below can show it, and `frame` can read its picture. Refused with `--mode runner`. Without the option nothing about the helper changes (including no `window`/`display` fields and no application object). |
+| `--sound` | off | Sound output through the host's output device, no microphone (design 0029). Only together with `--display`; refused with `--mode runner`. |
 | `--control-stdin` | off | stdin is the K5 JSON command channel; stdout becomes a JSON-lines stream (see below). Without it stdin is never read. |
 | `--shutdown-timeout N` | `10` | Seconds to wait for the guest's graceful shutdown during teardown (stdin EOF, `stop`, SIGTERM/SIGINT) before forcing `stop()`. |
 | `--json` | off | Without `--control-stdin`: print the ready object as pretty JSON instead of `ready: <ip>`. With `--control-stdin`, stdout is already JSON lines. |
@@ -742,7 +743,8 @@ that the v3 guest bootstrap implements.
 ```sh
 sysemble-vm serve --mode target --state-dir <dir> --name <target> \
     --disk <raw image> [--cpus 2] [--memory-mb 2048] [--display 1280x800] \
-    --control-stdin [--net-fd 3 --mac 02:33:00:00:00:02]
+    --control-stdin [--net-fd 3 --mac 02:33:00:00:00:02] \
+    [--outbound-mac 02:34:00:00:00:02] [--sound]
 ```
 
 A peer target: a target under test that runs on the host beside the
@@ -755,7 +757,11 @@ in `<state-dir>/machine-id` (both kept between starts). Devices: the disk
 the given size, a USB keyboard and a USB pointer, and with `--net-fd <n>
 --mac <address>` a virtio network card whose other end is the datagram socket
 the runtime hands over as descriptor `<n>` (its forwarder lets SSH in and
-nothing out; without the two options there is no card). No shared
+nothing out; without the two options there is no card). `--outbound-mac
+<address>` adds a second card, on the host's shared network: this one reaches
+out, and the runtime gives it only after a person said yes (design 0029).
+`--sound` adds sound output through the host's output device; there is no
+microphone. No shared
 directory, no control directory, no kernel command line of ours (the image's
 own boot loader decides), and no readiness handshake: `{"event":"ready",…}`
 (`state`, `name`, `pid`, `boot_id`, `started_at`, and the initial `window` W)
@@ -768,8 +774,8 @@ Refused with exit 2 before anything is touched: `--image-dir`, `--repo`,
 `--ready-timeout`, `--shutdown-timeout`, `--json`; a missing `--state-dir`,
 `--name`, `--disk` or `--control-stdin`; `--net-fd` without `--mac` or the
 other way round, a descriptor of 2 or below, one that is not a datagram
-socket, an address that is not six two-digit hexadecimal groups. `--disk` and
-`--net-fd` are refused in the other modes, except that `--mode runner` takes
+socket, an address that is not six two-digit hexadecimal groups. `--disk`,
+`--outbound-mac` and `--net-fd` are refused in the other modes, except that `--mode runner` takes
 `--net-fd <n>` with `--mac`: its one network card is then attached to that
 socket and not to the host (a machine made from a checkpoint, MC contract).
 

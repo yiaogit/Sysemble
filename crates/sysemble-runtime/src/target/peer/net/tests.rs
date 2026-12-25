@@ -1261,5 +1261,113 @@ fn the_loop_carries_a_connection_from_the_socket_file_to_the_guest() {
     drop(host);
 }
 
+/// A connection the runtime asks for goes to the port it names, is not
+/// mixed up with one to another port, and does not take every place.
+#[test]
+fn a_dialed_connection_goes_to_the_port_asked_for() {
+    let (mut stack, wire, stats) = stack();
+    stack.frame_in(&arp(1, GUEST_MAC, GUEST, GW));
+    wire.take();
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    theirs.set_nonblocking(true).unwrap();
+    stack.open_dialed(ours, 8080);
+    let syn = tcp_of(&wire.take()[0]).unwrap();
+    assert_eq!((syn.flags, syn.dport), (F_SYN, 8080));
+    let from = |port: u16, seq: u32, ack: u32, flags: u8, options: &[u8], payload: &[u8]| {
+        let segment = tcp_bytes(
+            GUEST, GW, port, syn.sport, seq, ack, flags, 65535, options, payload,
+        );
+        from_guest(GW, 6, &segment)
+    };
+    let next = syn.seq.wrapping_add(1);
+    // An answer from the SSH port to the same port of ours is nobody's.
+    stack.frame_in(&from(22, 7, next, F_SYN | F_ACK, &SYN_ACK_OPTIONS, &[]));
+    assert_eq!(stats_of(&stats).drop_to_gateway, 1);
+    stack.frame_in(&from(8080, 7, next, F_SYN | F_ACK, &SYN_ACK_OPTIONS, &[]));
+    stack.turn();
+    theirs.write_all(b"GET /").unwrap();
+    stack.host_ready(0, true, false, false);
+    let sent = wire.take();
+    let data = tcp_of(sent.last().unwrap()).unwrap();
+    assert_eq!((data.dport, &data.payload[..]), (8080, &b"GET /"[..]));
+    stack.frame_in(&from(
+        8080,
+        8,
+        next.wrapping_add(5),
+        F_ACK | F_PSH,
+        &[],
+        b"200",
+    ));
+    stack.turn();
+    assert_eq!(read_some(&mut theirs), b"200");
+
+    // A port nobody listens on: the guest resets, our side sees the end.
+    let (ours, mut refused) = UnixStream::pair().unwrap();
+    wire.take();
+    stack.open_dialed(ours, 81);
+    let other = tcp_of(&wire.take()[0]).unwrap();
+    let reset = tcp_bytes(
+        GUEST,
+        GW,
+        81,
+        other.sport,
+        0,
+        other.seq.wrapping_add(1),
+        F_RST | F_ACK,
+        0,
+        &[],
+        &[],
+    );
+    stack.frame_in(&from_guest(GW, 6, &reset));
+    assert_eq!(refused.read(&mut [0u8; 1]).unwrap(), 0);
+
+    // Places stay free for SSH.
+    let mut held = Vec::new();
+    for _ in 0..MAX_CONN {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        stack.open_dialed(ours, 8080);
+        held.push(theirs);
+    }
+    assert_eq!(stack.dialed(), dial::DIALED_MAX);
+    let failed = stats_of(&stats).conns_failed;
+    let (ours, _ssh) = UnixStream::pair().unwrap();
+    stack.open(ours);
+    assert_eq!(stats_of(&stats).conns_failed, failed);
+}
+
+/// A guest with another card that reaches out is not told that this one
+/// does.
+#[test]
+fn beside_a_way_out_the_guest_gets_an_address_and_no_route() {
+    for offer_route in [true, false] {
+        let wire = Wire(Arc::new(Mutex::new(Vec::new())));
+        let mut stack = Stack::new(
+            Config {
+                offer_route,
+                ..Config::default()
+            },
+            Box::new(Wire(Arc::clone(&wire.0))),
+            Arc::new(Mutex::new(Stats::default())),
+        );
+        let message = dhcp::client_message(3, GUEST_MAC, Some(GUEST));
+        let mut packet = from_guest(GW, 17, &udp_bytes(68, 67, &message));
+        packet[0..6].copy_from_slice(&[0xff; 6]);
+        stack.frame_in(&packet);
+        let frames = wire.take();
+        let answer = &frames[0][14 + 20 + 8..];
+        assert_eq!(&answer[16..20], &GUEST.octets());
+        let mut route = None;
+        let mut at = 240;
+        while answer[at] != 255 {
+            let len = usize::from(answer[at + 1]);
+            if answer[at] == 3 {
+                route = Some(answer[at + 2..at + 2 + len].to_vec());
+            }
+            at += 2 + len;
+        }
+        assert_eq!(route, offer_route.then(|| GW.octets().to_vec()));
+    }
+}
+
 #[path = "ports_tests.rs"]
 mod ports_tests;

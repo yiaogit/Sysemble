@@ -51,6 +51,11 @@ struct TargetOptions {
     let display: DisplaySize
     /// `nil`: no network card (`network: none`).
     let network: TargetNetwork?
+    /// The address of a second card, one that reaches out (design 0029);
+    /// `nil`: there is none.
+    let outboundMAC: String?
+    /// Sound output (design 0029).
+    let sound: Bool
 }
 
 /// A target's network card: a datagram socket handed over by the runtime,
@@ -249,6 +254,10 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         configuration.graphicsDevices = [graphics]
         configuration.keyboards = [VZUSBKeyboardConfiguration()]
         configuration.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
+        if options.sound {
+            configuration.audioDevices = [ExtraDevices.sound()]
+        }
+        var cards: [VZNetworkDeviceConfiguration] = []
         // A network card only when the runtime handed over its other end
         // (MP contract item 10).
         if let network = options.network {
@@ -261,10 +270,14 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             let card = VZVirtioNetworkDeviceConfiguration()
             card.macAddress = mac
             card.attachment = attachment
-            configuration.networkDevices = [card]
-        } else {
-            configuration.networkDevices = []
+            cards.append(card)
         }
+        // And one that reaches out only when a person said yes to it: the
+        // runtime gives the address then and only then (design 0029 §3).
+        if let outboundMAC = options.outboundMAC {
+            cards.append(try ExtraDevices.outboundCard(mac: outboundMAC))
+        }
+        configuration.networkDevices = cards
         try configuration.validate()
         return configuration
     }

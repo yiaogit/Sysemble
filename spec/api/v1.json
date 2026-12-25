@@ -656,7 +656,7 @@
                   "type": "string"
                 },
                 "gate": {
-                  "description": "The five gates (Q4), and signing evidence (design 0032). `waiver`, `release` and `evidence_sign` are always on.",
+                  "description": "The gates (Q4), signing evidence (design 0032) and port forwards (design 0029). `waiver`, `release` and `evidence_sign` are always on.",
                   "oneOf": [
                     {
                       "description": "`env.rm` that would remove a workspace entirely.",
@@ -666,7 +666,7 @@
                       "type": "string"
                     },
                     {
-                      "description": "`env.up` of a workspace with its network on.",
+                      "description": "`env.up` of a workspace with its network on; `target.up` of a peer target that may reach out (design 0029 §3).",
                       "enum": [
                         "network"
                       ],
@@ -697,6 +697,13 @@
                       "description": "`evidence.sign`. Always on, like the two before it.",
                       "enum": [
                         "evidence_sign"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "`env.forward` and `target.forward` opening a way into a machine.",
+                      "enum": [
+                        "forward"
                       ],
                       "type": "string"
                     }
@@ -3973,6 +3980,193 @@
       "summary": "收尾：关掉本会话创建的、不在 --keep 里的工位。",
       "target_param": null
     },
+    "env.forward": {
+      "cli": "env forward",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [
+            "add",
+            "remove"
+          ],
+          "default": null,
+          "field": "action",
+          "help": "add 开一条转发，remove 收掉一条",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--action",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "add|remove"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "guest_port",
+          "help": "客户机里的 TCP 端口；add 必须给",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--guest-port",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "P"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "host_port",
+          "help": "宿主 127.0.0.1 上的端口；add 不写时由系统分配，remove 必须给",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--host-port",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "P"
+        }
+      ],
+      "description": "宿主 `127.0.0.1` 上的一个 TCP 端口转到工位里的 `guest_port`；只绑回环，别的地址没有办法给。`add`：`host_port` 是 0 或不写时由系统分配，被占时拒绝；`forward` 闸门开着时，从套接字来的请求先等用户在 App 里批准。`remove`：按 `host_port` 收掉一条，不要批准。工位里的服务要听在工位的网卡地址上（例如 0.0.0.0），只听工位自己的 127.0.0.1 时连不上。工位停机、恢复、重置、交还时转发全部收掉，不自动重开（设计 0029）。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_APPROVAL_REQUIRED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.forward` (design 0029 §2).",
+        "properties": {
+          "action": {
+            "description": "`add`：开一条转发；`remove`：收掉一条。",
+            "enum": [
+              "add",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "guest_port": {
+            "description": "客户机里的 TCP 端口；`add` 必须给。",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "host_port": {
+            "description": "宿主 `127.0.0.1` 上的端口：0 或不写由系统分配，否则 1024 到 65535。`remove` 必须给，按它找是哪一条。",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.forward` and `target.forward`.",
+        "properties": {
+          "changed": {
+            "description": "`false`：`add` 时已经有完全相同的一条，什么也没做。",
+            "type": "boolean"
+          },
+          "forward": {
+            "additionalProperties": false,
+            "description": "开的（或收掉的）那一条。",
+            "properties": {
+              "by": {
+                "description": "谁要的。",
+                "enum": [
+                  "agent",
+                  "user"
+                ],
+                "type": "string"
+              },
+              "env": {
+                "type": "string"
+              },
+              "guest_port": {
+                "format": "uint16",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "host": {
+                "description": "恒为 `127.0.0.1`。",
+                "type": "string"
+              },
+              "host_port": {
+                "format": "uint16",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "since": {
+                "description": "什么时候开的，UTC。",
+                "type": "string"
+              },
+              "target": {
+                "description": "被测机名；工位自己的转发是 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "by",
+              "env",
+              "guest_port",
+              "host",
+              "host_port",
+              "since"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "changed",
+          "forward"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "开或收一条从宿主回环到工位里一个端口的转发。",
+      "target_param": "env"
+    },
     "env.frame": {
       "cli": "env frame",
       "cli_args": [
@@ -5390,6 +5584,61 @@
               "null"
             ]
           },
+          "forwards": {
+            "description": "现在开着的、进这台工位的转发（不含它名下被测机的）；没有时没有这一项。",
+            "items": {
+              "additionalProperties": false,
+              "description": "One forward that is open now.",
+              "properties": {
+                "by": {
+                  "description": "谁要的。",
+                  "enum": [
+                    "agent",
+                    "user"
+                  ],
+                  "type": "string"
+                },
+                "env": {
+                  "type": "string"
+                },
+                "guest_port": {
+                  "format": "uint16",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "host": {
+                  "description": "恒为 `127.0.0.1`。",
+                  "type": "string"
+                },
+                "host_port": {
+                  "format": "uint16",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "since": {
+                  "description": "什么时候开的，UTC。",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "被测机名；工位自己的转发是 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "by",
+                "env",
+                "guest_port",
+                "host",
+                "host_port",
+                "since"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "handover": {
             "additionalProperties": false,
             "default": null,
@@ -5585,6 +5834,10 @@
           },
           "session": {
             "type": "string"
+          },
+          "sound": {
+            "description": "这台工位有声音输出；没有时没有这一项。",
+            "type": "boolean"
           },
           "ssh": {
             "additionalProperties": false,
@@ -6190,6 +6443,19 @@
           "required": false,
           "trailing": false,
           "value_name": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "sound",
+          "help": "给工位声音输出；要同时有显示",
+          "key_value": false,
+          "kind": "bool",
+          "option": "--sound",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": null
         }
       ],
       "description": "同名工位已存在时直接返回它当前的信息，不重复创建。不给名字时由运行时按仓库目录名推导。带 `--from <工位>:<检查点>` 时永远是新建：新工位的磁盘是那个检查点的写时复制克隆，必须给 `--name`，名字已被占用就拒绝，其余参数省略时取来源工位的。耗时操作，返回任务号；命令行 `--wait` 通过 job.wait 等待。",
@@ -6323,6 +6589,13 @@
             ],
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "sound": {
+            "description": "声音输出（设计 0029）：要有 `display`；没有麦克风。省略时依次取 `env.yaml`、这台工位上次的设置、关。",
+            "type": [
+              "boolean",
               "null"
             ]
           }
@@ -9176,10 +9449,119 @@
       "summary": "核对证据目录与链上登记的摘要是否一致。",
       "target_param": null
     },
+    "forward.list": {
+      "cli": "forward list",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "每一条：哪台工位、哪台被测机（工位自己的是 `null`）、宿主回环上的端口、客户机里的端口、什么时候开的、谁要的。只读，不进操作记录。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `forward.list`.",
+        "properties": {
+          "env": {
+            "description": "只列这台工位（和它名下被测机）的；省略时列全部。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `forward.list`.",
+        "properties": {
+          "forwards": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One forward that is open now.",
+              "properties": {
+                "by": {
+                  "description": "谁要的。",
+                  "enum": [
+                    "agent",
+                    "user"
+                  ],
+                  "type": "string"
+                },
+                "env": {
+                  "type": "string"
+                },
+                "guest_port": {
+                  "format": "uint16",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "host": {
+                  "description": "恒为 `127.0.0.1`。",
+                  "type": "string"
+                },
+                "host_port": {
+                  "format": "uint16",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "since": {
+                  "description": "什么时候开的，UTC。",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "被测机名；工位自己的转发是 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "by",
+                "env",
+                "guest_port",
+                "host",
+                "host_port",
+                "since"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "forwards"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出现在开着的转发。",
+      "target_param": "env"
+    },
     "gate.get": {
       "cli": "gate get",
       "cli_args": [],
-      "description": "五个闸门各是否开着（`waiver`、`release` 恒为开）、等批准的时限、规则从哪来（`ok`、`defaults`、`changed_outside`：在 App 之外被改过时一律按全开）。只读。规则只能在 App 里改（M4 契约 Q4）。",
+      "description": "各个闸门是否开着（`waiver`、`release`、`evidence_sign` 恒为开）、等批准的时限、规则从哪来（`ok`、`defaults`、`changed_outside`：在 App 之外被改过时一律按全开）。只读。规则只能在 App 里改（M4 契约 Q4）。",
       "errors": [
         "SYSEMBLE_INTERNAL",
         "SYSEMBLE_NOT_READY"
@@ -9203,9 +9585,12 @@
           },
           "gates": {
             "additionalProperties": false,
-            "description": "五个闸门各是否开着（`waiver`、`release` 恒为开）。",
+            "description": "各个闸门是否开着（`waiver`、`release` 恒为开）。",
             "properties": {
               "credential": {
+                "type": "boolean"
+              },
+              "forward": {
                 "type": "boolean"
               },
               "network": {
@@ -9223,6 +9608,7 @@
             },
             "required": [
               "credential",
+              "forward",
               "network",
               "release",
               "rm",
@@ -9314,9 +9700,14 @@
           },
           "gates": {
             "additionalProperties": false,
-            "description": "The three gates the user may switch off.",
+            "description": "The gates the user may switch off.",
             "properties": {
               "credential": {
+                "type": "boolean"
+              },
+              "forward": {
+                "default": true,
+                "description": "转发（设计 0029）。没写就是开。",
                 "type": "boolean"
               },
               "network": {
@@ -9352,9 +9743,12 @@
           },
           "gates": {
             "additionalProperties": false,
-            "description": "五个闸门各是否开着（`waiver`、`release` 恒为开）。",
+            "description": "各个闸门是否开着（`waiver`、`release` 恒为开）。",
             "properties": {
               "credential": {
+                "type": "boolean"
+              },
+              "forward": {
                 "type": "boolean"
               },
               "network": {
@@ -9372,6 +9766,7 @@
             },
             "required": [
               "credential",
+              "forward",
               "network",
               "release",
               "rm",
@@ -14606,6 +15001,214 @@
       "summary": "对被测机制造存储写错误、内存压力或拨表。",
       "target_param": "env"
     },
+    "target.forward": {
+      "cli": "target forward",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "被测机名；工位里只有一台时可以不给（带 --file 新建时不给就是 main）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--name",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "被测机"
+        },
+        {
+          "choices": [
+            "add",
+            "remove"
+          ],
+          "default": null,
+          "field": "action",
+          "help": "add 开一条转发，remove 收掉一条",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--action",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "add|remove"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "guest_port",
+          "help": "客户机里的 TCP 端口；add 必须给",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--guest-port",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "P"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "host_port",
+          "help": "宿主 127.0.0.1 上的端口；add 不写时由系统分配，remove 必须给",
+          "key_value": false,
+          "kind": "integer",
+          "option": "--host-port",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "P"
+        }
+      ],
+      "description": "只对 `backend: peer`、有网卡的被测机；模拟的被测机在工位里，改用 `env.forward` 转到工位。其余与 `env.forward` 相同。被测机停下、它的工位停机或交还时转发收掉，不自动重开（设计 0029）。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_APPROVAL_REQUIRED",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.forward`.",
+        "properties": {
+          "action": {
+            "description": "`add`：开一条转发；`remove`：收掉一条。",
+            "enum": [
+              "add",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "guest_port": {
+            "description": "客户机里的 TCP 端口；`add` 必须给。",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "host_port": {
+            "description": "宿主 `127.0.0.1` 上的端口：0 或不写由系统分配，否则 1024 到 65535。`remove` 必须给，按它找是哪一条。",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.forward` and `target.forward`.",
+        "properties": {
+          "changed": {
+            "description": "`false`：`add` 时已经有完全相同的一条，什么也没做。",
+            "type": "boolean"
+          },
+          "forward": {
+            "additionalProperties": false,
+            "description": "开的（或收掉的）那一条。",
+            "properties": {
+              "by": {
+                "description": "谁要的。",
+                "enum": [
+                  "agent",
+                  "user"
+                ],
+                "type": "string"
+              },
+              "env": {
+                "type": "string"
+              },
+              "guest_port": {
+                "format": "uint16",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "host": {
+                "description": "恒为 `127.0.0.1`。",
+                "type": "string"
+              },
+              "host_port": {
+                "format": "uint16",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "since": {
+                "description": "什么时候开的，UTC。",
+                "type": "string"
+              },
+              "target": {
+                "description": "被测机名；工位自己的转发是 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "by",
+              "env",
+              "guest_port",
+              "host",
+              "host_port",
+              "since"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "changed",
+          "forward"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "开或收一条从宿主回环到一台平级被测机里一个端口的转发。",
+      "target_param": "env"
+    },
     "target.frame": {
       "cli": "target frame",
       "cli_args": [
@@ -15940,6 +16543,61 @@
               "null"
             ]
           },
+          "forwards": {
+            "description": "现在开着的、进这台被测机的转发；没有时没有这一项。",
+            "items": {
+              "additionalProperties": false,
+              "description": "One forward that is open now.",
+              "properties": {
+                "by": {
+                  "description": "谁要的。",
+                  "enum": [
+                    "agent",
+                    "user"
+                  ],
+                  "type": "string"
+                },
+                "env": {
+                  "type": "string"
+                },
+                "guest_port": {
+                  "format": "uint16",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "host": {
+                  "description": "恒为 `127.0.0.1`。",
+                  "type": "string"
+                },
+                "host_port": {
+                  "format": "uint16",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "since": {
+                  "description": "什么时候开的，UTC。",
+                  "type": "string"
+                },
+                "target": {
+                  "description": "被测机名；工位自己的转发是 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "by",
+                "env",
+                "guest_port",
+                "host",
+                "host_port",
+                "since"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "interfaces": {
             "description": "具名网卡（M3 N8）：网络、MAC、是否拔着、现在的链路条件。没有具名网卡时是空的。",
             "items": {
@@ -16115,8 +16773,16 @@
                 ],
                 "type": "object"
               },
+              "outbound": {
+                "description": "这一次启动给了能出网的网卡（设计 0029）；没有给时没有这一项。",
+                "type": "boolean"
+              },
               "serial_seen": {
                 "description": "这次启动串口上是否有过输出。",
+                "type": "boolean"
+              },
+              "sound": {
+                "description": "这一次启动有声音输出；没有时没有这一项。",
                 "type": "boolean"
               }
             },

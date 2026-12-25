@@ -19,6 +19,7 @@
 
 pub mod checker;
 pub mod clone;
+pub mod devices;
 pub mod fake;
 pub mod keymap;
 pub mod net;
@@ -89,6 +90,8 @@ pub struct PeerSpec {
     /// The target's key in the window ledger; `None`: it can have no window
     /// (a verdict's own target).
     pub window: Option<WindowKey>,
+    /// A card that reaches out and sound (design 0029); none by default.
+    pub devices: devices::MachineDevices,
 }
 
 /// An answer the helper gave that was not `ok`.
@@ -211,6 +214,9 @@ struct Machine {
     /// The other end of its network card; dropped with the machine, which
     /// removes the socket file.
     net: Option<net::Forwarder>,
+    /// This start's card that reaches out, and its sound.
+    outbound: bool,
+    sound: bool,
     /// Its socket file forwarded into the workspace, once it has been
     /// reached into: where, and what keeps it there.
     forward: Option<(String, crate::exec::Forward)>,
@@ -274,6 +280,17 @@ impl PeerMachines {
     /// Where the memory of these machines is held.
     pub fn rooms(&self) -> &Arc<Rooms> {
         &self.rooms
+    }
+
+    /// What asks `instance`'s forwarding loop for connections (a port
+    /// forward); `None` when it does not run or has no network card.
+    pub fn dialer(&self, instance: &Instance) -> Option<net::dial::Dialer> {
+        self.get(instance)?
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .net
+            .as_ref()
+            .map(net::Forwarder::dialer)
     }
 
     /// Everyone who takes memory: the machines that run or are being
@@ -438,6 +455,10 @@ pub struct PeerDriver {
     /// ledger refers to nothing of the supervisor's, so holding it here
     /// makes no cycle and reading it takes none of the supervisor's locks.
     window: Option<(Arc<WindowLedger>, WindowKey)>,
+    /// The person's yes to a card that reaches out, for the start this
+    /// driver makes; and whether to give it sound (design 0029).
+    outbound: Option<devices::OutboundGrant>,
+    sound: bool,
 }
 
 impl PeerDriver {
@@ -460,6 +481,8 @@ impl PeerDriver {
             reach: None,
             preloaded: false,
             window: None,
+            outbound: None,
+            sound: false,
         }
     }
 
@@ -473,6 +496,28 @@ impl PeerDriver {
     pub fn with_network(mut self, port: Option<u16>) -> Self {
         self.network_port = port;
         self
+    }
+
+    /// What the start this driver makes gives the machine beyond the usual
+    /// devices. Nothing of it is kept: the next start is asked anew. A
+    /// verdict's machine gets none of it whatever is said here.
+    pub fn with_devices(mut self, outbound: Option<devices::OutboundGrant>, sound: bool) -> Self {
+        self.outbound = outbound;
+        self.sound = sound;
+        self
+    }
+
+    fn devices(&self, instance: &Instance) -> devices::MachineDevices {
+        if self.preloaded {
+            return devices::MachineDevices::default();
+        }
+        devices::MachineDevices {
+            outbound: self
+                .outbound
+                .clone()
+                .map(|grant| devices::OutboundCard::new(grant, instance.as_str())),
+            sound: self.sound,
+        }
     }
 
     pub fn with_socket_stem(mut self, stem: PathBuf) -> Self {
@@ -687,6 +732,7 @@ impl PeerDriver {
             log: self.dir.join(HELPER_LOG),
             network: false,
             window: self.window.as_ref().map(|(_, key)| key.clone()),
+            devices: devices::MachineDevices::default(),
         }
     }
 
@@ -698,13 +744,19 @@ impl PeerDriver {
         let _ = fs::remove_file(self.dir.join(SERIAL_LOG));
         let _ = fs::remove_file(self.dir.join(FRAME_FILE));
         let mut spec = self.spec(state.cpus, state.memory_mb);
+        spec.devices = self.devices(instance);
+        let (outbound, sound) = (spec.devices.outbound.is_some(), spec.devices.sound);
         // The forwarder is there before the machine: its card is attached
         // to it from the first frame.
         let (forwarder, card) = match state.network_port {
             Some(port) => {
                 let socket = self.socket_of(instance)?;
-                let (forwarder, card) = net::Forwarder::start(&socket, port)
-                    .map_err(|error| io_error("the peer target's network cannot be made", error))?;
+                let (forwarder, card) = if outbound {
+                    net::Forwarder::start_beside_a_way_out(&socket, port)
+                } else {
+                    net::Forwarder::start(&socket, port)
+                }
+                .map_err(|error| io_error("the peer target's network cannot be made", error))?;
                 spec.network = true;
                 (Some(forwarder), Some(card))
             }
@@ -750,6 +802,8 @@ impl PeerDriver {
                 boot: state.boot,
                 label: self.name.clone(),
                 net: forwarder,
+                outbound,
+                sound,
                 forward: None,
                 room: Some(room),
             },
@@ -1399,12 +1453,14 @@ impl TargetDriver for PeerDriver {
         // What its forwarder has seen this boot; nothing while it is not
         // running.
         let mut seen = net::Stats::default();
+        let (mut outbound, mut sound) = (false, false);
         let helper_running = self.machines.get(instance).is_some_and(|machine| {
             let mut machine = machine
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let running = machine.process.exited().is_none();
             if running {
+                (outbound, sound) = (machine.outbound, machine.sound);
                 if let Some(forwarder) = &machine.net {
                     seen = forwarder.stats();
                 }
@@ -1434,6 +1490,8 @@ impl TargetDriver for PeerDriver {
             serial_seen,
             hint,
             network,
+            outbound,
+            sound,
         })
     }
 

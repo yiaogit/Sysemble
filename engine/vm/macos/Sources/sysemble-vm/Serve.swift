@@ -61,6 +61,8 @@ struct ServeOptions {
     /// --display <W>x<H>: the workspace has a display (design 0024); never in
     /// runner mode.
     let display: DisplaySize?
+    /// --sound: sound output (ExtraDevices.swift); only with a display.
+    let sound: Bool
     /// --net-fd: what the network card is attached to instead of the host's
     /// network (SealedCard.swift); nil in every other machine.
     let netDescriptor: Int32?
@@ -386,6 +388,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 memoryMB: options.memoryMB,
                 mac: options.mac,
                 display: options.display,
+                sound: options.sound,
                 netDescriptor: options.netDescriptor,
                 serialRead: readHandle,
                 serialWrite: writeHandle

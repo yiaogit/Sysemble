@@ -31,7 +31,7 @@
   "丢包百分比，0–100，最多一位小数": "Packet loss in percent, 0–100, at most one decimal place",
   "为什么这条偏离可以不算（给人看，至多 2000 字符）": "Why this deviation may be set aside (for the person, at most 2000 characters)",
   "二分：沿第一父提交找一个最早让判定失败的提交。": "Bisect: along first parents, find the earliest commit that makes the verdict fail.",
-  "五个闸门各是否开着（`waiver`、`release` 恒为开）、等批准的时限、规则从哪来（`ok`、`defaults`、`changed_outside`：在 App 之外被改过时一律按全开）。只读。规则只能在 App 里改（M4 契约 Q4）。": "Whether each of the five gates is on (`waiver` and `release` are always on), how long a request waits for approval, and where the rules come from (`ok`, `defaults`, `changed_outside`: changed outside the app, in which case every gate counts as on). Read-only. The rules can only be changed in the app (M4 contract Q4).",
+  "各个闸门是否开着（`waiver`、`release`、`evidence_sign` 恒为开）、等批准的时限、规则从哪来（`ok`、`defaults`、`changed_outside`：在 App 之外被改过时一律按全开）。只读。规则只能在 App 里改（M4 契约 Q4）。": "Whether each gate is on (`waiver`, `release` and `evidence_sign` are always on), how long a request waits for approval, and where the rules come from (`ok`, `defaults`, `changed_outside`: changed outside the app, in which case every gate counts as on). Read-only. The rules can only be changed in the app (M4 contract Q4).",
   "人把工位交还给 agent。": "A person hands a workspace back to the agent.",
   "人接管一个工位（硬停）。": "A person takes over a workspace (hard stop).",
   "人操作被测机画面的快路：模拟器自带的远程画面，经一个套接字文件。": "The fast way for a person to work on a target's screen: the emulator's own remote screen, through a socket file.",

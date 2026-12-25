@@ -234,6 +234,7 @@ enum VZVMBuilder {
         memoryMB: Int,
         mac: String?,
         display: DisplaySize? = nil,
+        sound: Bool = false,
         netDescriptor: Int32? = nil,
         serialRead: FileHandle,
         serialWrite: FileHandle
@@ -350,6 +351,9 @@ enum VZVMBuilder {
             configuration.graphicsDevices = [graphics]
             configuration.keyboards = [VZUSBKeyboardConfiguration()]
             configuration.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
+            if sound {
+                configuration.audioDevices = [ExtraDevices.sound()]
+            }
         }
 
         do {

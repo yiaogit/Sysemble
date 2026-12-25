@@ -12,6 +12,7 @@ use sysemble_api::{
     ApiError, AssertKind, CheckDefinition, CheckStep, ErrorCode, PeerNetworkMode, TargetDefinition,
 };
 
+use super::forwards::ForwardEnd;
 use super::window::WindowKey;
 use super::Supervisor;
 use crate::home::HomeLayout;
@@ -437,6 +438,7 @@ impl Supervisor {
             let Some(record) = record.filter(|record| record.is_peer()) else {
                 continue;
             };
+            self.close_forwards(name, Some(&target), ForwardEnd::Stop);
             // The one driver not handed out by `peer_driver_for`: stopping
             // a peer target needs neither its network card nor its reach
             // into the workspace's tool, so there is nothing to choose by

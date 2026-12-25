@@ -147,6 +147,21 @@ pub fn answer(message: &Message, kind: Answer, address: Ipv4Addr, server: Ipv4Ad
     out
 }
 
+/// Take the gateway out of an [`answer`]: the guest gets an address on this
+/// card and no way out by it.
+pub fn without_route(answer: &mut Vec<u8>) {
+    let mut at = BOOTP_LEN + MAGIC.len();
+    while at + 1 < answer.len() && answer[at] != 255 {
+        let end = at + 2 + usize::from(answer[at + 1]);
+        if answer[at] == 3 && end <= answer.len() {
+            answer.drain(at..end);
+            answer.resize(answer.len().max(300), 0);
+            return;
+        }
+        at = end;
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn client_message(kind: u8, chaddr: [u8; 6], requested: Option<Ipv4Addr>) -> Vec<u8> {
     let mut out = vec![0u8; BOOTP_LEN];
@@ -197,6 +212,22 @@ mod tests {
             codes
         };
         assert_eq!(codes, vec![53, 54, 51, 1, 3]);
+
+        // The same without a way out by this card.
+        let mut routeless = offer.clone();
+        without_route(&mut routeless);
+        assert_eq!(routeless.len(), offer.len());
+        let rest: Vec<u8> = offer[BOOTP_LEN + 4..]
+            .windows(6)
+            .position(|window| window[..2] == [3, 4])
+            .map(|at| {
+                let mut options = options.to_vec();
+                options.drain(at..at + 6);
+                options.resize(options.len() + 6, 0);
+                options
+            })
+            .unwrap();
+        assert_eq!(&routeless[BOOTP_LEN + 4..], &rest[..]);
 
         let request = parse(&client_message(3, MAC, Some(GIVEN))).unwrap();
         assert_eq!(decide(&request, GIVEN), Some(Answer::Ack));

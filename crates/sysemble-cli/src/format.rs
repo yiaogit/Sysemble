@@ -95,6 +95,8 @@ pub fn method_lines(method: &str, data: &Value) -> Vec<String> {
         "gate.get" | "gate.set" => gate_lines(data),
         "approval.list" => approval_list(data),
         "credential.list" => credential_list(data),
+        "env.forward" | "target.forward" => forward_result(data),
+        "forward.list" => forward_list(data),
         "credential.attach" | "credential.detach" => kv(&[
             ("env", text(data, "env")),
             ("name", text(data, "name")),
@@ -649,12 +651,54 @@ fn gate_lines(data: &Value) -> Vec<String> {
         ("source", text(data, "source")),
         ("saved_with", text(data, "saved_with")),
     ]);
+    if let Some(forward) = gates.get("forward").and_then(Value::as_bool) {
+        lines.extend(kv(&[("forward", on_off(forward))]));
+    }
     match text(data, "source") {
         source if source == "changed_outside" => lines.push("note: the rules file was changed outside the app, so every gate is on until the app saves them".to_string()),
         source if source == "defaults" => lines.push("note: no rules have been saved; these are the defaults".to_string()),
         _ => {}
     }
     lines
+}
+
+/// `127.0.0.1:18000 -> dev/main:80`.
+fn forward_line(forward: &Value) -> String {
+    let machine = match forward.get("target").and_then(Value::as_str) {
+        Some(target) => format!("{}/{target}", text(forward, "env")),
+        None => text(forward, "env"),
+    };
+    format!(
+        "{}:{} -> {machine}:{}",
+        text(forward, "host"),
+        number(forward, "host_port"),
+        number(forward, "guest_port")
+    )
+}
+
+fn forward_result(data: &Value) -> Vec<String> {
+    match data.get("forward") {
+        Some(forward) => vec![forward_line(forward)],
+        None => fallback(data),
+    }
+}
+
+fn forward_list(data: &Value) -> Vec<String> {
+    match data.get("forwards").and_then(Value::as_array) {
+        None => fallback(data),
+        Some(forwards) if forwards.is_empty() => vec!["no forwards".to_string()],
+        Some(forwards) => forwards
+            .iter()
+            .map(|forward| {
+                format!(
+                    "{}  since {}  by {}",
+                    forward_line(forward),
+                    text(forward, "since"),
+                    text(forward, "by")
+                )
+            })
+            .collect(),
+    }
 }
 
 /// Names, kinds, hosts and where each is attached; never a value (Q7).
@@ -3571,6 +3615,34 @@ mod tests {
         assert_eq!(
             method_lines("gate.get", &defaults).last().unwrap(),
             "note: no rules have been saved; these are the defaults"
+        );
+    }
+
+    #[test]
+    fn forward_lines_name_the_two_ends() {
+        let data = json!({"forwards": [
+            {"env": "dev", "target": null, "host": "127.0.0.1", "host_port": 18000,
+             "guest_port": 8000, "since": "T", "by": "agent"},
+            {"env": "dev", "target": "main", "host": "127.0.0.1", "host_port": 40001,
+             "guest_port": 80, "since": "T", "by": "user"}
+        ]});
+        assert_eq!(
+            method_lines("forward.list", &data),
+            [
+                "127.0.0.1:18000 -> dev:8000  since T  by agent",
+                "127.0.0.1:40001 -> dev/main:80  since T  by user"
+            ]
+        );
+        assert_eq!(
+            method_lines("forward.list", &json!({"forwards": []})),
+            ["no forwards"]
+        );
+        assert_eq!(
+            method_lines(
+                "env.forward",
+                &json!({"forward": data["forwards"][0], "changed": true})
+            ),
+            ["127.0.0.1:18000 -> dev:8000"]
         );
     }
 

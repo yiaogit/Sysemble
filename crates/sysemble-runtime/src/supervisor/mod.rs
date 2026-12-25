@@ -9,9 +9,11 @@ mod checkpoint;
 mod checks;
 mod credentials;
 mod display;
+pub mod forwards;
 mod frame;
 mod handover;
 mod helper;
+pub mod relay;
 mod verdicts;
 pub mod window;
 pub mod window_receipts;
@@ -56,6 +58,7 @@ pub use record::{
     OriginRecord, OwnershipRecord, RepoConfig, SshRecord, WorkspacePaths, WorkspaceRecord,
 };
 pub(crate) use states::only_for_a_verdict;
+pub(crate) use targets::{UpAs, UpOutcome};
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -186,6 +189,8 @@ pub struct SupervisorConfig {
     /// The checker machines of sealed verdicts (MP2b contract): their image,
     /// and how long they are waited for.
     pub checker: CheckerSettings,
+    /// Test hook: how a port forward connects to a workspace's address.
+    pub forward_dial: Option<forwards::ForwardDial>,
 }
 
 /// A test hook that runs between the stages of a peer verdict.
@@ -247,6 +252,7 @@ impl SupervisorConfig {
             peer_verdict_after_ready: None,
             peer_verdict_runner_dir_installed: None,
             checker: CheckerSettings::default(),
+            forward_dial: None,
         }
     }
 
@@ -339,6 +345,18 @@ struct UpSpec {
     /// The display the workspace is to have (design 0024): its size, or
     /// none.
     display: Option<record::DisplayRecord>,
+    /// Sound output (design 0029 §4).
+    sound: bool,
+}
+
+/// Whether a workspace is to have sound: what was `asked`, else what it had.
+/// Sound goes with a display; one that is only kept goes away with it.
+fn sound_asked(asked: Option<bool>, kept: bool, display: bool) -> Result<bool, ApiError> {
+    if asked == Some(true) && !display {
+        return Err(ApiError::invalid(crate::i18n::tr("声音要有显示"))
+            .with_next(crate::i18n::tr("加上 `display`，或去掉 `sound`")));
+    }
+    Ok(asked.unwrap_or(kept) && display)
 }
 
 /// A path as it can be pasted into a shell: as it is when it has nothing a
@@ -508,6 +526,9 @@ pub struct Supervisor {
     /// Replay states in use, and the ways to the outside opened or refused
     /// (design 0034).
     carried: portable::Carried,
+    /// The open port forwards (design 0029). Dropped with the supervisor:
+    /// nothing listens after it.
+    forwards: Arc<forwards::ForwardLedger>,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -624,6 +645,7 @@ impl Supervisor {
                 &config.home,
             ),
             peers: Arc::new(crate::target::peer::PeerMachines::new()),
+            forwards: Arc::new(forwards::ForwardLedger::default()),
             windows: window::WindowLedger::new(),
             carried: portable::Carried::default(),
             config,
@@ -641,6 +663,7 @@ impl Supervisor {
     pub fn attach_oplog(&self, oplog: Arc<crate::oplog::Oplog>) {
         if self.oplog.set(Arc::clone(&oplog)).is_ok() {
             self.windows.attach_oplog(Arc::clone(&oplog));
+            self.forwards.attach_oplog(Arc::clone(&oplog));
             self.evidence.sweep(&oplog);
             let _ = self.evidence.sync_index(&oplog);
         }
@@ -936,6 +959,7 @@ impl Supervisor {
                     .unwrap_or_else(|p| p.into_inner())
                     .remove(name);
                 self.records().insert(name.to_string(), failed);
+                self.close_forwards(name, None, forwards::ForwardEnd::Gone);
                 // The machine is gone, and what was attached to it with it.
                 self.credentials_off(name);
                 Ok(false)
@@ -1020,6 +1044,10 @@ impl Supervisor {
                 .map(|last| last.info(&record.name)),
             display: self.display_status(record, answered),
             claims: self.claim_counts(&record.name),
+            sound: record.sound,
+            forwards: self
+                .forwards
+                .into_machine(&window::WindowKey::workspace(&record.name)),
         }
     }
 
@@ -1233,6 +1261,9 @@ impl Supervisor {
                 .with_next("hand it back without discarding, or restore a checkpoint yourself"));
             }
         }
+        // What was opened into the machines ends with this control (design
+        // 0029 §6): whoever wants one after it asks again.
+        self.close_forwards(name, None, forwards::ForwardEnd::Handback);
         let after = match self.handover_checkpoint(name, session, HANDOVER_AFTER) {
             Ok(id) => Some(id),
             // What the user did would be gone for good: not without a copy.
@@ -1829,6 +1860,8 @@ impl Supervisor {
     }
 
     fn stop_workspace(&self, name: &str) -> Result<(), ApiError> {
+        // The ways in go first, those of its targets too (design 0029 §6).
+        self.close_forwards(name, None, forwards::ForwardEnd::Stop);
         // Attached credentials come off whatever the reason for the stop:
         // down, restore, reset, rm, finish, shutdown (M4 contract Q7 item 3).
         self.credentials_off(name);
@@ -2524,6 +2557,8 @@ impl Supervisor {
                 node.workspace
             )));
         }
+        // Nor is its sound.
+        spec.sound = sound_asked(params.sound, false, spec.display.is_some())?;
         spec.repo_mode = repo_mode;
         spec.repo = if repo_mode == RepoMode::None {
             None
@@ -2545,6 +2580,7 @@ impl Supervisor {
         let mut file_cpus = None;
         let mut file_memory_mb = None;
         let mut file_display = None;
+        let mut file_sound = None;
         let mut image_override = None;
         let mut warnings = Vec::new();
         if let Some(file) = &params.file {
@@ -2570,6 +2606,7 @@ impl Supervisor {
             file_cpus = Some(loaded.file.resources.cpus);
             file_memory_mb = Some(u64::from(loaded.file.resources.memory_mb));
             image_override = loaded.file.image.clone();
+            file_sound = loaded.file.sound;
             file_display = loaded.file.display.map(|display| match display.size() {
                 Some(size) => DisplayRequest::Size(DisplaySize {
                     width: size.width,
@@ -2636,8 +2673,11 @@ impl Supervisor {
                 }
             }
         };
+        let kept_sound = self.records().get(&name).is_some_and(|record| record.sound);
+        let sound = sound_asked(params.sound.or(file_sound), kept_sound, display.is_some())?;
         Ok(UpSpec {
             display,
+            sound,
             name,
             cpus,
             memory_mb,
@@ -2708,6 +2748,7 @@ impl Supervisor {
     fn record_for(&self, spec: &UpSpec) -> WorkspaceRecord {
         WorkspaceRecord {
             display: spec.display,
+            sound: spec.sound,
             name: spec.name.clone(),
             id: String::new(),
             state: "ready".to_string(),
@@ -2987,6 +3028,7 @@ impl Supervisor {
                 key: window::WindowKey::workspace(&spec.name),
                 baseline: (display.width, display.height),
             }),
+            sound: spec.sound,
         };
         if job.is_some_and(|job| job.cancelled()) {
             return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
@@ -3779,6 +3821,7 @@ impl Supervisor {
             from: None,
             source_hold: None,
             display: record.display,
+            sound: record.sound,
         })
     }
 
@@ -3818,6 +3861,7 @@ impl Supervisor {
             .unwrap_or_default();
         let spec = UpSpec {
             display: record.display,
+            sound: record.sound,
             name: name.clone(),
             cpus: record.cpus,
             memory_mb: record.memory_mb,
@@ -3953,6 +3997,7 @@ impl Supervisor {
             .unwrap_or_default();
         let spec = UpSpec {
             display: record.display,
+            sound: record.sound,
             name: name.clone(),
             cpus: record.cpus,
             memory_mb: record.memory_mb,
@@ -4131,6 +4176,8 @@ impl Supervisor {
             .shutdown_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // First the ways in: nothing is let in while the machines stop.
+        self.forwards.close_everything();
         let names: Vec<String> = self
             .helpers
             .lock()
@@ -4220,6 +4267,7 @@ fn load_workspaces(home: &Path) -> BTreeMap<String, WorkspaceRecord> {
                 .unwrap_or_default();
             let record = WorkspaceRecord {
                 display: None,
+                sound: false,
                 name: name.to_string(),
                 id: String::new(),
                 state: if state.state.is_empty() {

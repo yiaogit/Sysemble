@@ -358,6 +358,7 @@ fn start(
         log: dir.join("helper.log"),
         network: card.is_some(),
         window: None,
+        devices: Default::default(),
     };
     let mut boot = Boot {
         variant: variant.to_string(),

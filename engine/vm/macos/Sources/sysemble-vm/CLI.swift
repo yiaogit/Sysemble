@@ -38,7 +38,7 @@ enum CLI {
                     [--repo <dir> [--repo-ro] | --no-repo]
                     [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
                     [--mac <addr>] [--mode env|runner] [--egress on|off]
-                    [--display <width>x<height>]
+                    [--display <width>x<height> [--sound]]
                     [--extra-disk <path>[:ro]]... [--control-stdin]
                     [--shutdown-timeout 10] [--json]
       sysemble-vm serve --mode target --state-dir <dir> --name <target>
@@ -108,6 +108,8 @@ enum CLI {
       guest drops outbound traffic outside the host/subnet (K16). In runner
       mode the stricter runner rules already apply: --egress is accepted but
       the generic sysemble.egress=off marker is not added.
+      --sound (with --display, never in runner mode) adds sound output; there
+      is no microphone.
       --net-fd <n> (runner only, with --mac) attaches the network card to a
       datagram socket the caller holds the other end of, not to the host.
       Serve cmdline order: the frozen run cmdline, sysemble.mode=env, then
@@ -132,8 +134,11 @@ enum CLI {
       serial console in <state-dir>/serial.log, no network card, no shared
       directory, no control directory and no readiness handshake. It needs
       --control-stdin and refuses --image-dir, --repo, --repo-ro, --no-repo,
-      --mac, --egress, --extra-disk, --ready-timeout, --shutdown-timeout and
-      --json. Its control channel adds keys, pointer and serial to status,
+      --egress, --extra-disk, --ready-timeout, --shutdown-timeout and --json.
+      --net-fd <n> --mac <addr> gives it a network card whose other end is the
+      caller's datagram socket; --outbound-mac <addr> a second card on the
+      host's shared network, which reaches out; --sound sound output. Without
+      them it has none of these. Its control channel adds keys, pointer and serial to status,
       pause, resume, stop and frame; keys and the pointer are refused while
       the machine is paused. "ready" is sent once the machine has started;
       stopping cuts its power. Exit 0 when told to stop or when the guest
@@ -390,6 +395,7 @@ enum CLI {
         var controlStdin = false
         var noRepo = false
         var repoReadOnly = false
+        var sound = false
 
         var index = 0
         while index < arguments.count {
@@ -403,7 +409,7 @@ enum CLI {
                 }
                 print(usageText)
                 return 0
-            case "--json", "--control-stdin", "--no-repo", "--repo-ro":
+            case "--json", "--control-stdin", "--no-repo", "--repo-ro", "--sound":
                 if inlineValue != nil {
                     throw HelperError.usage("\(name) does not take a value")
                 }
@@ -411,6 +417,7 @@ enum CLI {
                 case "--json": json = true
                 case "--control-stdin": controlStdin = true
                 case "--repo-ro": repoReadOnly = true
+                case "--sound": sound = true
                 default: noRepo = true
                 }
                 index += 1
@@ -435,7 +442,7 @@ enum CLI {
             case "--image-dir", "--repo", "--state-dir", "--name",
                  "--cpus", "--memory-mb", "--ready-timeout", "--mac",
                  "--shutdown-timeout", "--mode", "--egress", "--display", "--disk",
-                 "--net-fd":
+                 "--net-fd", "--outbound-mac":
                 if let inlineValue {
                     guard !inlineValue.isEmpty else {
                         throw HelperError.usage("\(name) requires a non-empty value")
@@ -473,10 +480,21 @@ enum CLI {
             if noRepo { given.insert("--no-repo") }
             if repoReadOnly { given.insert("--repo-ro") }
             if !extraDiskValues.isEmpty { given.insert("--extra-disk") }
-            return try runTarget(values, given: given, controlStdin: controlStdin)
+            return try runTarget(values, given: given, controlStdin: controlStdin, sound: sound)
         }
         if values["--disk"] != nil {
             throw HelperError.usage("--disk is only for --mode target")
+        }
+        if values["--outbound-mac"] != nil {
+            throw HelperError.usage("--outbound-mac is only for --mode target")
+        }
+        if sound {
+            guard mode != .runner else {
+                throw HelperError.usage("--sound is not available with --mode runner")
+            }
+            guard values["--display"] != nil else {
+                throw HelperError.usage("--sound needs --display")
+            }
         }
         let netDescriptor = try SealedCard.descriptor(
             values["--net-fd"], mode: mode, mac: values["--mac"]
@@ -566,6 +584,7 @@ enum CLI {
             egress: egress,
             extraDisks: extraDisks,
             display: display,
+            sound: sound,
             netDescriptor: netDescriptor
         )
         // Keep a strong reference for the whole run: VZ completion handlers
@@ -580,7 +599,8 @@ enum CLI {
     private static func runTarget(
         _ values: [String: String],
         given: Set<String>,
-        controlStdin: Bool
+        controlStdin: Bool,
+        sound: Bool
     ) throws -> Int32 {
         let refused: [(String, String)] = [
             ("--image-dir", "a target boots its own disk, not an image directory"),
@@ -642,6 +662,12 @@ enum CLI {
         default:
             throw HelperError.usage("--net-fd and --mac go together")
         }
+        let outboundMAC = values["--outbound-mac"]
+        if let outboundMAC, !isMACAddress(outboundMAC) {
+            throw HelperError.usage(
+                "--outbound-mac must be six two-digit hexadecimal groups, got '\(outboundMAC)'"
+            )
+        }
         let options = TargetOptions(
             stateDir: URL(fileURLWithPath: stateDir),
             name: name,
@@ -649,7 +675,9 @@ enum CLI {
             cpus: try positiveInt(values, "--cpus", default: 2),
             memoryMB: try positiveInt(values, "--memory-mb", default: 2048),
             display: display,
-            network: network
+            network: network,
+            outboundMAC: outboundMAC,
+            sound: sound
         )
         // Kept for the whole run: the machine's completion handlers hold it
         // weakly.

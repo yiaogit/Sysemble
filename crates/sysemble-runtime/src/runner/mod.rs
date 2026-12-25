@@ -328,6 +328,7 @@ impl Runner {
             // A sealed verifier never has a display (design 0024 §6).
             display: None,
             window: None,
+            sound: false,
         };
         let started = Instant::now();
         let mut helper = Helper::launch(&spec).map_err(|error| {

@@ -884,6 +884,7 @@ fn a_helper_without_a_display_refuses_a_window_command() {
         log_path: state.join("helper.log"),
         display: None,
         window: None,
+        sound: false,
     })
     .unwrap();
     helper.wait_ready(LONG).unwrap();

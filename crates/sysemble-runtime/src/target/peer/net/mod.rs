@@ -18,6 +18,7 @@
 //! timeout or three duplicate acknowledgements, probes of a zero window).
 
 pub mod dhcp;
+pub mod dial;
 pub mod ports;
 
 use std::io::{self, Read, Write};
@@ -63,6 +64,10 @@ pub struct Config {
     pub gateway_mac: [u8; 6],
     pub port: u16,
     pub mtu: usize,
+    /// Tell the guest that the gateway is its way out. Not when it has
+    /// another card that reaches out: this one leads nowhere, and a guest
+    /// with two ways out may take the wrong one (design 0029 §7).
+    pub offer_route: bool,
 }
 
 impl Default for Config {
@@ -73,6 +78,7 @@ impl Default for Config {
             gateway_mac: [0x02, 0x33, 0, 0, 0, 1],
             port: 22,
             mtu: 1500,
+            offer_route: true,
         }
     }
 }
@@ -326,6 +332,11 @@ struct Segment {
 struct Conn {
     state: State,
     host: UnixStream,
+    /// The guest's port.
+    port: u16,
+    /// Asked for by the runtime (a port forward), not accepted on the
+    /// socket file.
+    dialed: bool,
     lport: u16,
     iss: u32,
     snd_una: u32,
@@ -613,7 +624,10 @@ impl Stack {
         let Some(kind) = dhcp::decide(&message, self.config.guest) else {
             return;
         };
-        let bootp = dhcp::answer(&message, kind, self.config.guest, self.config.gateway);
+        let mut bootp = dhcp::answer(&message, kind, self.config.guest, self.config.gateway);
+        if !self.config.offer_route {
+            dhcp::without_route(&mut bootp);
+        }
         let udp_len = 8 + bootp.len();
         let broadcast = kind == dhcp::Answer::Nak || message.flags[0] & 0x80 != 0;
         let (mac, ip) = if broadcast {
@@ -764,7 +778,7 @@ impl Stack {
         };
         let lport = conn.lport;
         let mss = (self.config.mtu - 40) as u16;
-        let port = self.config.port;
+        let port = conn.port;
         let guest = self.config.guest;
 
         let tcp_len = header_len + data.len();
@@ -835,6 +849,29 @@ impl Stack {
 
     /// A connection accepted on the socket file.
     pub fn open(&mut self, host: UnixStream) {
+        self.open_to(host, self.config.port, false);
+    }
+
+    /// A connection the runtime asked for, to the guest's `port`. Beyond
+    /// [`dial::DIALED_MAX`] at once it is closed again.
+    pub fn open_dialed(&mut self, host: UnixStream, port: u16) {
+        if self.dialed() >= dial::DIALED_MAX {
+            self.count(|stats| stats.conns_failed += 1);
+            return;
+        }
+        self.open_to(host, port, true);
+    }
+
+    /// How many of the connections the runtime asked for are open.
+    fn dialed(&self) -> usize {
+        self.conns
+            .iter()
+            .flatten()
+            .filter(|conn| conn.dialed)
+            .count()
+    }
+
+    fn open_to(&mut self, host: UnixStream, port: u16, dialed: bool) {
         let Some(index) = self.conns.iter().position(Option::is_none) else {
             self.count(|stats| stats.conns_failed += 1);
             return;
@@ -849,6 +886,8 @@ impl Stack {
         self.conns[index] = Some(Conn {
             state: State::SynSent,
             host,
+            port,
+            dialed,
             lport,
             iss,
             snd_una: iss,
@@ -1138,13 +1177,10 @@ impl Stack {
             self.count(|stats| stats.test_dropped_in += 1);
             return;
         }
-        let index = (sport == self.config.port)
-            .then(|| {
-                self.conns
-                    .iter()
-                    .position(|conn| conn.as_ref().is_some_and(|conn| conn.lport == dport))
-            })
-            .flatten();
+        let index = self.conns.iter().position(|conn| {
+            conn.as_ref()
+                .is_some_and(|conn| conn.lport == dport && conn.port == sport)
+        });
         let Some(index) = index else {
             self.count(|stats| stats.drop_to_gateway += 1);
             return;
@@ -1473,9 +1509,20 @@ impl Stack {
 /// frame a read: a datagram socket, or a tap device), connections from
 /// `listener`. The stack sends its frames through what it was built with.
 pub fn run(
+    stack: Stack,
+    frames: std::os::fd::BorrowedFd<'_>,
+    listener: &UnixListener,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    run_dialed(stack, frames, listener, None, stop)
+}
+
+/// [`run`], with the connections asked for through `dialed` as well.
+pub fn run_dialed(
     mut stack: Stack,
     frames: std::os::fd::BorrowedFd<'_>,
     listener: &UnixListener,
+    dialed: Option<&dial::Dialed>,
     stop: &AtomicBool,
 ) -> io::Result<()> {
     use std::os::fd::AsRawFd as _;
@@ -1486,7 +1533,7 @@ pub fn run(
     let mut buffer = vec![0u8; 65600];
     while !stop.load(Ordering::Relaxed) && !stack.gone() {
         let hosts = stack.host_interest();
-        let mut fds: Vec<libc::pollfd> = Vec::with_capacity(2 + hosts.len());
+        let mut fds: Vec<libc::pollfd> = Vec::with_capacity(3 + hosts.len());
         fds.push(libc::pollfd {
             fd: frames,
             events: libc::POLLIN,
@@ -1508,6 +1555,14 @@ pub fn run(
             fds.push(libc::pollfd {
                 fd: *fd,
                 events,
+                revents: 0,
+            });
+        }
+        // Last, so that the places of the others are what they were.
+        if let Some(dialed) = dialed {
+            fds.push(libc::pollfd {
+                fd: dialed.bell(),
+                events: libc::POLLIN,
                 revents: 0,
             });
         }
@@ -1574,8 +1629,16 @@ pub fn run(
                     revents & (libc::POLLHUP | libc::POLLERR) != 0,
                 );
             }
+            if let Some(dialed) = dialed.filter(|_| fds[2 + hosts.len()].revents != 0) {
+                for (host, port) in dialed.take() {
+                    stack.open_dialed(host, port);
+                }
+            }
         }
         stack.turn();
+        if let Some(dialed) = dialed {
+            dialed.carrying(stack.dialed());
+        }
     }
     Ok(())
 }
@@ -1614,6 +1677,7 @@ pub struct Forwarder {
     stats: Arc<Mutex<Stats>>,
     socket: std::path::PathBuf,
     ports: ports::Ports,
+    dialer: dial::Dialer,
 }
 
 impl Forwarder {
@@ -1645,6 +1709,36 @@ impl Forwarder {
             None,
         )?;
         Ok((forwarder, std::os::fd::OwnedFd::from(theirs)))
+    }
+
+    /// [`start`](Self::start) for a guest that has another card, one that
+    /// reaches out: this one does not call itself the way out.
+    pub fn start_beside_a_way_out(
+        socket: &std::path::Path,
+        port: u16,
+    ) -> io::Result<(Self, std::os::fd::OwnedFd)> {
+        let (ours, theirs) = frame_pair()?;
+        let out = Box::new(ours.try_clone()?);
+        let config = Config {
+            port,
+            offer_route: false,
+            ..Config::default()
+        };
+        let forwarder = Self::spawn_as(
+            socket,
+            config,
+            std::os::fd::OwnedFd::from(ours),
+            out,
+            (0, 0),
+            None,
+        )?;
+        Ok((forwarder, std::os::fd::OwnedFd::from(theirs)))
+    }
+
+    /// What asks this forwarder for connections to other ports of the guest
+    /// (design 0029 §6). It outlives the forwarder and says when that ended.
+    pub fn dialer(&self) -> dial::Dialer {
+        self.dialer.clone()
     }
 
     /// The same, for a diagnosis: every frame each way written to `trace`,
@@ -1734,12 +1828,13 @@ impl Forwarder {
             }
             let ports = stack.ports();
             let stop = Arc::new(AtomicBool::new(false));
+            let (dialer, dialed) = dial::dialer()?;
             let thread = {
                 let stop = Arc::clone(&stop);
                 std::thread::Builder::new()
                     .name("sysemble-peer-net".to_string())
                     .spawn(move || {
-                        let _ = run(stack, frames.as_fd(), &listener, &stop);
+                        let _ = run_dialed(stack, frames.as_fd(), &listener, Some(&dialed), &stop);
                     })?
             };
             Ok(Self {
@@ -1748,6 +1843,7 @@ impl Forwarder {
                 stats,
                 socket: socket.to_path_buf(),
                 ports,
+                dialer,
             })
         })();
         if made.is_err() {

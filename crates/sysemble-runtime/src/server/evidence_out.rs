@@ -31,6 +31,7 @@ pub(crate) fn handle_evidence_export(context: &mut RequestContext<'_>) -> Result
             params,
             client: context.client,
             actor: context.actor,
+            origin: context.origin,
             events: EventSink::discard("evidence-export"),
         })
         .ok()

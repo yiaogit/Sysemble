@@ -87,6 +87,9 @@ pub struct WorkspaceRecord {
     /// record written before there were displays reads this way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<DisplayRecord>,
+    /// Sound output (design 0029); only with a display.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sound: bool,
 }
 
 /// The size of a workspace's display, in pixels.
@@ -153,6 +156,14 @@ impl WorkspaceRecord {
                 "display {} -> {}",
                 show(&self.display),
                 show(&other.display)
+            ));
+        }
+        if self.sound != other.sound {
+            let show = |sound: bool| if sound { "on" } else { "off" };
+            differences.push(format!(
+                "sound {} -> {}",
+                show(self.sound),
+                show(other.sound)
             ));
         }
         if self.image.reference != other.image.reference || self.image.dir != other.image.dir {
