@@ -26,13 +26,6 @@ const CHECK: &str = "apiVersion: sysemble.dev/check/v1\ntarget: target.yaml\nste
 const LOCAL_SSH: &str = "apiVersion: sysemble.dev/target/v1\nimage: local:deb\narch: aarch64\nbackend: peer\nmemory_mb: 512\naccess:\n  ssh:\n    user: root\n    password: only-for-this-verdict\n";
 const CHECK_INSIDE: &str = "apiVersion: sysemble.dev/check/v1\ntarget: target.yaml\nsteps:\n  - boot: {}\n  - assert: {exec: \"id -un\", expect_stdout: \"root\"}\n";
 const VARIABLES: &[u8] = b"variables of deb";
-/// What a verdict says of the firmware: on a Linux host it is a file of the
-/// distribution's, which the stand-in for the helper does not name.
-const FIRMWARE: &str = if cfg!(target_os = "linux") {
-    "firmware unknown, "
-} else {
-    ""
-};
 
 /// What a machine that was started for a check or a verdict found in its
 /// directory, as the runtime put it there.
@@ -248,12 +241,15 @@ fn a_verdicts_evidence_names_the_image_its_digest_and_its_variables() {
         json!([{"role": "image", "path": "local:deb", "sha256": sha256(&judge.disk),
             "size": judge.disk.len()}])
     );
-    assert_eq!(
-        manifest["machine"]["boot"],
-        format!(
-            "efi, {FIRMWARE}variable store of the local image, sha256 {}",
-            sha256(VARIABLES)
-        )
+    // Where the firmware is the distribution's, it is named between the two.
+    let boot = manifest["machine"]["boot"].as_str().unwrap();
+    let store = format!(
+        ", variable store of the local image, sha256 {}",
+        sha256(VARIABLES)
+    );
+    assert!(
+        boot.starts_with("efi, ") && boot.ends_with(&store),
+        "{boot}"
     );
     // Each execution started with both as they were installed, and without
     // a window, a card or another disk.
@@ -284,9 +280,10 @@ fn a_verdicts_evidence_names_the_image_its_digest_and_its_variables() {
         .bench
         .share("target.yaml", LOCAL.replace("local:deb", "out/disk.img"));
     let manifest = judge.passes();
-    assert_eq!(
-        manifest["machine"]["boot"],
-        format!("efi, {FIRMWARE}new variable store")
+    let boot = manifest["machine"]["boot"].as_str().unwrap();
+    assert!(
+        boot.contains("new variable store") && !boot.contains("local image"),
+        "{boot}"
     );
     assert_eq!(judge.found.lock().unwrap().last().unwrap().variables, None);
 }

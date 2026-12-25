@@ -266,15 +266,15 @@
   "挂起（连同内存）": "suspend with its memory",
   "继续运行": "resume",
   "丢弃挂起的内存": "discard the suspended memory",
+  "安装机暂停着，按电源键没有用；它还是原来那样": "the installation machine is paused, so its power button does nothing; it is as it was",
+  "明确要求断电（没落盘的数据会丢）": "ask for the power to be cut (what is not on the disk yet is lost)",
+  "保留：本机镜像 {count} 份（{names}），占用磁盘 {bytes} 字节；不自动回收。不要了，由用户在 App 里删": "kept: {count} local image(s) ({names}), {bytes} bytes on disk; never reclaimed automatically. The user removes them in the App",
+  "保留：没有做完的安装 {count} 个（{names}），占用磁盘 {bytes} 字节；不自动回收。由用户在 App 里完成或放弃": "kept: {count} installation(s) not finished ({names}), {bytes} bytes on disk; never reclaimed automatically. The user finishes them or gives them up in the App",
   "这台宿主没有识别画面文字的程序，这一步等不到画面上的字": "this host has nothing that recognises text on the screen, so this step would wait for it in vain",
   "改用 `wait serial`，或在 Mac 上执行这份检验": "use `wait serial`, or run this check on a Mac",
   "Linux 宿主上还不能保存机器的内存": "a machine's memory cannot be saved on a Linux host yet",
   "Linux 宿主上的平级被测机还没有声音": "a peer target on a Linux host cannot have sound yet",
   "Linux 宿主上的机器还没有原生窗口": "a machine on a Linux host has no window of its own yet",
   "看画面用 `target ui`，或 App 里这台机器的画面": "look at the screen with `target ui`, or at the machine's picture in the app",
-  "去掉 `sound: true`": "remove `sound: true`",
-  "安装机暂停着，按电源键没有用；它还是原来那样": "the installation machine is paused, so its power button does nothing; it is as it was",
-  "明确要求断电（没落盘的数据会丢）": "ask for the power to be cut (what is not on the disk yet is lost)",
-  "保留：本机镜像 {count} 份（{names}），占用磁盘 {bytes} 字节；不自动回收。不要了，由用户在 App 里删": "kept: {count} local image(s) ({names}), {bytes} bytes on disk; never reclaimed automatically. The user removes them in the App",
-  "保留：没有做完的安装 {count} 个（{names}），占用磁盘 {bytes} 字节；不自动回收。由用户在 App 里完成或放弃": "kept: {count} installation(s) not finished ({names}), {bytes} bytes on disk; never reclaimed automatically. The user finishes them or gives them up in the App"
+  "去掉 `sound: true`": "remove `sound: true`"
 }

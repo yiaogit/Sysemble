@@ -249,13 +249,13 @@ pub struct TargetDefinition {
     #[serde(rename = "apiVersion")]
     pub api_version: String,
     /// 磁盘镜像（raw 或 qcow2）或 iso；路径相对于工位的 `/work`。是 iso 时从光驱启动。
-    /// `backend: peer` 时只能是带 EFI 分区的裸盘，处理器架构与宿主相同；或 `local:<名字>`：用户在 App 里从安装盘装出来的本机镜像。
+    /// `backend: peer` 时只能是带 EFI 分区的裸盘，处理器架构与宿主相同，或 `local:<名字>`：用户在 App 里从安装盘装出来的本机镜像。
     pub image: String,
     /// 处理器架构：`x86_64` 或 `aarch64`。只有 `backend: workspace` 可以不写，不写就是工位自己的；写了就必须与它相同。`backend: peer` 时必须与宿主相同。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arch: Option<Arch>,
     /// 默认 `emulated`：在工位里模拟。`peer`：在宿主上作为与工位平级的虚拟机运行，只接受与宿主同架构的裸盘，
-    /// 总有画面与指点设备，没有具名网络与时钟；判定还不能用它。写了 `emulated` 与不写相同。
+    /// 总有画面与指点设备，没有具名网络与时钟。写了 `emulated` 与不写相同。
     /// `workspace`：工位自己，只用于判定；`image` 写 `checkpoint`，另外只能写 `arch`、`cpus`、`memory_mb`、`boot_timeout_s`。
     #[serde(
         default,

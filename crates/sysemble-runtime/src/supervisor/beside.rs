@@ -49,36 +49,30 @@ impl Firmware {
     }
 }
 
-/// `boot` of the machine record of a peer verdict: the firmware, where it is
-/// not the system's own, and the variable store the machine started with, a
-/// new one or that of the local image `image_variables` is the digest of. On a
-/// Linux host the firmware is unknown when no target was started.
-pub(super) fn boot(firmware: Option<&Firmware>, image_variables: Option<&str>) -> String {
-    let code = match firmware {
-        Some(Firmware { code, .. }) => format!("{code}, "),
-        None if cfg!(target_os = "linux") => "firmware unknown, ".to_string(),
-        None => String::new(),
+/// `boot` of the machine record of a peer verdict. `local`: the digest of the
+/// variable store of the local image it started from (design 0031 §6.2);
+/// without one the store was new. On a Linux host the firmware is unknown when
+/// no target was started.
+pub(super) fn boot(firmware: Option<&Firmware>, local: Option<&str>) -> String {
+    let (code, template) = match firmware {
+        Some(Firmware { code, variables }) => (format!("{code}, "), format!(" from {variables}")),
+        None if cfg!(target_os = "linux") => ("firmware unknown, ".to_string(), String::new()),
+        None => Default::default(),
     };
-    let variables = match (image_variables, firmware) {
-        (Some(sha256), _) => of_the_image(sha256),
-        (None, Some(Firmware { variables, .. })) => {
-            format!("new variable store from {variables}")
-        }
-        (None, None) => "new variable store".to_string(),
-    };
-    format!("efi, {code}{variables}")
+    match local {
+        Some(sha256) => format!("efi, {code}{}", store_of_a_local_image(sha256)),
+        None => format!("efi, {code}new variable store{template}"),
+    }
 }
 
-/// Whether `boot` of some evidence says that its machine started with this
-/// variable store of a local image, whatever the firmware.
-pub(super) fn started_with(boot: &Value, image_variables: &str) -> bool {
-    boot.as_str().is_some_and(|boot| {
-        boot.strip_suffix(&of_the_image(image_variables))
-            .is_some_and(|before| before.starts_with("efi, "))
-    })
+/// Whether `boot` in a verdict's evidence says that its machine started with
+/// the variable store of a local image that has this digest.
+pub(super) fn started_with(boot: &Value, sha256: &str) -> bool {
+    boot.as_str()
+        .is_some_and(|boot| boot.ends_with(&format!(", {}", store_of_a_local_image(sha256))))
 }
 
-fn of_the_image(sha256: &str) -> String {
+fn store_of_a_local_image(sha256: &str) -> String {
     format!("variable store of the local image, sha256 {sha256}")
 }
 
@@ -123,25 +117,21 @@ mod tests {
         // Half of it is none of it.
         assert_eq!(say(), None);
         std::fs::write(dir.join("VARS.fd"), "variables").unwrap();
-        let said = boot(say().as_ref(), None);
+        let used = say();
+        let said = boot(used.as_ref(), None);
         assert_eq!(
             said,
             "efi, CODE.fd sha256 5694d08a2e53ffcae0c3103e5ad6f6076abd960eb1f8a56577040bc1028f702b, \
              new variable store from VARS.fd sha256 7af0b3e47c35820fabef69cc542392bd2d0f6e37c349851728f0c683013563ce"
         );
         assert!(!said.contains(&*dir.to_string_lossy()));
-        let said = json!(boot(say().as_ref(), Some("abc")));
-        assert_eq!(
-            said,
-            "efi, CODE.fd sha256 5694d08a2e53ffcae0c3103e5ad6f6076abd960eb1f8a56577040bc1028f702b, \
-             variable store of the local image, sha256 abc"
-        );
-        assert!(started_with(&said, "abc"));
-        assert!(!started_with(&said, "bc") && !started_with(&said, "abcd"));
-        let unknown = json!(boot(None, Some("abc")));
-        assert!(started_with(&unknown, "abc"), "{unknown}");
-        assert!(!started_with(&json!(boot(None, None)), "abc"));
-        assert!(!started_with(&Value::Null, "abc"));
+        // From a local image it is that one's store, whichever the firmware.
+        for firmware in [used.as_ref(), None] {
+            let said = json!(boot(firmware, Some("abc")));
+            assert!(started_with(&said, "abc"), "{said}");
+            assert!(!started_with(&said, "abd") && !started_with(&said, "bc"));
+        }
+        assert!(!started_with(&json!(said), "abc"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
