@@ -553,6 +553,9 @@ r501() {
   mp_done "login prompt on the screen ${MP_LOGIN_S}s after up; status backend=peer, helper running, network ssh, graphics"
 }
 
+# Whether the login prompt's line, as it was read, ends in a lit cursor.
+mp_cursor_lit() { printf '%s\n' "$1" | grep -q 'login:.*_$'; }
+
 # Acceptance 9: a line typed at the login prompt is read back from the
 # screen character for character (without the known misreadings; R508 has
 # every character, as the guest itself saw it).
@@ -561,18 +564,20 @@ r502() {
   MP_PROBLEMS=""
   run_cli_timeout 60 target input "$MP_ENV" --name pa --type "$MP_OCR_LINE" --json
   [ "$RC" -eq 0 ] || { fail "typing rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
-  # The recognizer does not read the same picture the same way every time
-  # (the cursor blinks, too): up to three readings, one of which must be
-  # exact.
-  local lines="" reading
-  for reading in 1 2 3; do
-    sleep 1
+  # One of three readings must be exact. A picture with the cursor in it does
+  # not count: whenever the cursor stands lit after the line, the recognizer
+  # reads the `+` as `*` (measured, MP contract revision 5), and it blinks.
+  local lines="" reading=0 counted=0
+  while [ "$counted" -lt 3 ] && [ "$reading" -lt 12 ]; do
+    reading=$((reading + 1))
+    sleep 0.7
     run_cli_timeout 60 target ui "$MP_ENV" --name pa --json
     lines=$(jq -r '.data.lines[]?.text' "$OUT" 2>/dev/null)
     printf '%s\n' "$lines" >"$MP_DIR/out/r502-screen-$reading.txt"
     printf '%s\n' "$lines" | grep -qF -- "$MP_OCR_LINE" && break
+    mp_cursor_lit "$lines" || counted=$((counted + 1))
   done
-  printf '%s\n' "$lines" | grep -qF -- "$MP_OCR_LINE" || mp_add "in three readings the screen did not show [$MP_OCR_LINE]; the last shows: $(printf '%s' "$lines" | tr '\n' '|' | head -c 400)"
+  printf '%s\n' "$lines" | grep -qF -- "$MP_OCR_LINE" || mp_add "in $reading readings, $counted of them without the cursor, the screen did not show [$MP_OCR_LINE]; the last shows: $(printf '%s' "$lines" | tr '\n' '|' | head -c 400)"
   # Leave the prompt empty for what follows.
   run_cli_timeout 30 target input "$MP_ENV" --name pa --key ctrl-u --json >/dev/null 2>&1 || true
   mp_done "typed [$MP_OCR_LINE] and read it back from the screen (reading $reading)"

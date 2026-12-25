@@ -566,5 +566,36 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 rm -rf "$fb"
 
+# 21. R502 reads the typed line back: a picture with the cursor in it does not
+# count, three without it do. Every picture is canned.
+r502_said() { # one recognized line per picture; the last one stays
+  (
+    # shellcheck source=tools/e2e/lib/mp_segment.sh
+    . "$ROOT/tools/e2e/lib/mp_segment.sh"
+    MP_READY=1; MP_ENV=x; MP_DIR="$TMP/r502"; OUT="$MP_DIR/out/answer"; RC=0; ID=R502
+    rm -rf "$MP_DIR"; mkdir -p "$MP_DIR/out"
+    pictures=("$@"); taken=0
+    sleep() { :; }
+    pass() { printf 'PASS %s' "$*"; }
+    fail() { printf 'FAIL %s' "$*"; }
+    mp_keep_failure_logs() { :; }
+    run_cli_timeout() {
+      [ "$3" = ui ] || return 0
+      local line=${pictures[$taken]}
+      [ "$taken" -ge $((${#pictures[@]} - 1)) ] || taken=$((taken + 1))
+      jq -n --arg line "localhost login: $line" '{data: {lines: [{text: "Debian"}, {text: $line}]}}' >"$OUT"
+    }
+    r502
+  )
+}
+right='Ab1 XY &()_+ : " > ?'
+lit='Ab1 XY &()_* : " > ?_'
+said=$(r502_said "$lit" "$lit" "$lit" "$lit" "$right")
+[[ "$said" == PASS*"(reading 5)" ]] && pass "R502: pictures with the cursor do not count" || fail "R502 with the cursor lit four times: [$said]"
+said=$(r502_said 'Ab1 XY &()_* : " > ?')
+[[ "$said" == FAIL*"in 3 readings, 3 of them without the cursor"* ]] && pass "R502: three wrong readings without the cursor fail" || fail "R502 read wrong: [$said]"
+said=$(r502_said "$lit")
+[[ "$said" == FAIL*"in 12 readings, 0 of them"* ]] && pass "R502: a cursor that never goes out ends it" || fail "R502 always lit: [$said]"
+
 printf '\nSUMMARY %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
