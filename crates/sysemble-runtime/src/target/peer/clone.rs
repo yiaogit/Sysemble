@@ -303,7 +303,8 @@ pub fn place_verdict(
     }
 }
 
-/// Copy `file` into `target` keeping holes, at most `length` bytes. Asks
+/// Copy `file` into `target` keeping holes, at most `length` bytes, and say
+/// how many the file had: fewer when it was cut short meanwhile. Asks
 /// `keep_going` before work starts and after every 64 MiB; `None` when it
 /// said no.
 fn sparse_copy(
@@ -352,13 +353,18 @@ fn sparse_copy(
         let mut at = done;
         while at < stop {
             let want = (stop - at).min(CHUNK) as usize;
-            let read = file.read_at(&mut buffer[..want], at)?;
+            let read = match file.read_at(&mut buffer[..want], at) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
             if read == 0 {
                 out.set_len(at)?;
                 out.sync_all()?;
                 return Ok(Some(at));
             }
-            out.write_at(&buffer[..read], at)?;
+            // All of it: on a disk that fills up, one write takes a part and
+            // says so, and only the next one fails.
+            out.write_all_at(&buffer[..read], at)?;
             at += read as u64;
             if at - checked >= CHECK {
                 if !keep_going() {
@@ -369,9 +375,12 @@ fn sparse_copy(
         }
         done = stop;
     }
-    out.set_len(length)?;
+    // A file cut short in a hole has no more data either, and nothing was
+    // read that could have shown it.
+    let end = file.metadata()?.len().min(length);
+    out.set_len(end)?;
     out.sync_all()?;
-    Ok(Some(length))
+    Ok(Some(end))
 }
 
 /// The next stretch with data at or after `from`: `None` when the file
@@ -626,6 +635,72 @@ mod tests {
                 );
                 assert!(!grown_out.0.join(DISK_NAME).exists());
             }
+        }
+    }
+
+    #[test]
+    fn a_file_cut_short_in_a_hole_is_noticed_too() {
+        const MIB: u64 = 1024 * 1024;
+        let repo = Dir::new("hole-cut");
+        let out = Dir::new("hole-cut-out");
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(repo.0.join("a.img"))
+            .unwrap();
+        file.write_all_at(&disk(4096, 5), 0).unwrap();
+        // It was 8 MiB when it was checked, most of it a hole.
+        file.set_len(3 * MIB).unwrap();
+        let placed = place_verdict(&file, 8 * MIB, 4096, &out.0, &|| true, true, None);
+        let Err(VerdictPlaceError::Failed(why)) = placed else {
+            panic!("{placed:?}");
+        };
+        assert!(why.contains("3145728 when copied"), "{why}");
+        assert!(!out.0.join(DISK_NAME).exists());
+    }
+
+    /// The copy fails here, on a file system of 2.5 MiB: what counts is that
+    /// it says so. One write that finds less room than it needs takes a part.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_that_the_disk_has_no_room_for_does_not_pass_for_one() {
+        const SMALL: &str = "SYSEMBLE_TEST_SMALL_DISK";
+        let bytes = 3 * 1024 * 1024;
+        if let Some(small) = std::env::var_os(SMALL) {
+            let small = Path::new(&small);
+            let file = File::open(small.with_extension("source")).unwrap();
+            let copied = sparse_copy(&file, &small.join("copy"), bytes, &|| true, None);
+            let error = copied.expect_err("there was no room for all of it");
+            assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+            return;
+        }
+        let dir = Dir::new("small-disk");
+        let small = dir.0.join("small");
+        fs::create_dir(&small).unwrap();
+        fs::write(small.with_extension("source"), disk(bytes as usize, 6)).unwrap();
+        let name = module_path!().split_once("::").unwrap().1;
+        let run = std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg("mount -t tmpfs -o size=2560k small \"$1\" || exit 77; shift; exec \"$@\"")
+            .arg("sh")
+            .arg(&small)
+            .arg(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!(
+                "{name}::a_copy_that_the_disk_has_no_room_for_does_not_pass_for_one"
+            ))
+            .env(SMALL, &small)
+            .output();
+        match run {
+            Ok(run) if run.status.success() => {
+                let said = String::from_utf8_lossy(&run.stdout);
+                assert!(said.contains("1 passed"), "{said}");
+            }
+            Ok(run) if run.status.code() == Some(101) => {
+                panic!("{}", String::from_utf8_lossy(&run.stdout));
+            }
+            other => eprintln!("skipping: this host lets nobody mount a small disk: {other:?}"),
         }
     }
 
