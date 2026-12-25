@@ -50,6 +50,7 @@ pub use verdict_checker::CheckerSettings;
 
 pub use leases::{AddressProbe, HostNetwork, LeaseTable, NoAddressProbe, TcpAddressProbe};
 pub use locks::{Reservation, WorkspaceLocks};
+pub(crate) use peers::comparison_label;
 pub use record::{
     read_json, write_bytes_atomic, write_json_atomic, write_record, HelperStateRecord, ImageRecord,
     OriginRecord, OwnershipRecord, RepoConfig, SshRecord, WorkspacePaths, WorkspaceRecord,
@@ -153,6 +154,9 @@ pub struct SupervisorConfig {
     pub fail_checkpoint_meta: bool,
     /// Test hook: fail restore's clone before replacing the disk.
     pub fail_restore_clone: bool,
+    /// Test hook: while `env.restore` or `env.reset` has the workspace
+    /// stopped and its disk replaced, before it is started again.
+    pub restart_disk_replaced: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The driver the `target.*` methods use instead of the real one (the
     /// tool run inside the workspace). Tests put a stand-in here.
     pub target_driver: Option<Arc<dyn crate::target::TargetDriver>>,
@@ -231,6 +235,7 @@ impl SupervisorConfig {
             handback_written: None,
             fail_checkpoint_meta: false,
             fail_restore_clone: false,
+            restart_disk_replaced: None,
             target_driver: None,
             recognizer: None,
             bisect_workbench: None,
@@ -452,6 +457,11 @@ pub struct Supervisor {
     /// The memory of workspaces whose `env.up` was let in, until its job is
     /// over: in the budget before there is a record that says so.
     starting_workspaces: Arc<crate::target::peer::room::Rooms>,
+    /// The memory of the validation machines (`runner`): the verifier of a
+    /// verdict on emulated targets, and the machine that compares two disks.
+    /// Apart from the peers' because a verdict that is asked for beside one
+    /// is answered with busy, not with the budget.
+    verifiers: Arc<crate::target::peer::room::Rooms>,
     /// Held over a budget check and the room taken after it.
     starting_gate: std::sync::Mutex<()>,
     /// Workspaces with a `target.*` call in progress (one at a time each).
@@ -594,6 +604,7 @@ impl Supervisor {
             frame_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             pending_ups: std::sync::Mutex::new(BTreeMap::new()),
             starting_workspaces: Arc::default(),
+            verifiers: Arc::default(),
             starting_gate: std::sync::Mutex::new(()),
             target_calls: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             target_tool_ready: Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new())),
@@ -3827,10 +3838,15 @@ impl Supervisor {
         };
         self.ensure_image_matches(&record, &spec)?;
         self.restart_allowed(&record)?;
+        let was_ready = record.state == "ready";
+        // Its place in the budget stays its own while it is stopped; without
+        // one nothing is stopped either.
+        let _room = was_ready
+            .then(|| self.room_for_workspace(&name, record.memory_mb))
+            .transpose()?;
         // A window that cannot be closed: nothing is stopped, and the disk
         // stays as it is.
         self.close_windows(&name, window::CloseReason::Restore)?;
-        let was_ready = record.state == "ready";
         if was_ready || record.helper.is_some() {
             self.stop_workspace(&name)?;
         }
@@ -3865,6 +3881,9 @@ impl Supervisor {
         record.head = Some(params.checkpoint.clone());
         record.host_public_key = None;
         if was_ready {
+            if let Some(hook) = &self.config.restart_disk_replaced {
+                hook();
+            }
             let spec = self.spec_from_record(&record, true)?;
             self.run_up(spec, None)?;
             record = self.records().get(&name).cloned().unwrap_or(record);
@@ -3954,10 +3973,14 @@ impl Supervisor {
         };
         self.ensure_image_matches(&record, &spec)?;
         self.restart_allowed(&record)?;
+        let was_ready = record.state == "ready";
+        // As for `env.restore`.
+        let _room = was_ready
+            .then(|| self.room_for_workspace(&name, record.memory_mb))
+            .transpose()?;
         // A window that cannot be closed: nothing is stopped, and the disk
         // stays as it is.
         self.close_windows(&name, window::CloseReason::Reset)?;
-        let was_ready = record.state == "ready";
         if was_ready || record.helper.is_some() {
             self.stop_workspace(&name)?;
         }
@@ -3993,6 +4016,9 @@ impl Supervisor {
             .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
         self.records().insert(name.clone(), record.clone());
         if was_ready {
+            if let Some(hook) = &self.config.restart_disk_replaced {
+                hook();
+            }
             let spec = self.spec_from_record(&record, true)?;
             self.run_up(spec, None)?;
             record = self.records().get(&name).cloned().unwrap_or(record);

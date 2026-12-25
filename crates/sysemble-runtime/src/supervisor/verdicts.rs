@@ -39,7 +39,8 @@ use sysemble_api::{
 
 use super::checks::parse_check;
 use super::peers::{
-    check_v2_peer_refusal, checker_label, peer_step_refusal, verdict_label, PeerGate,
+    check_v2_peer_refusal, checker_label, kept_for_verdict, peer_step_refusal, verdict_label,
+    PeerGate,
 };
 use super::probe_gate::no_checker_for_a_probe;
 use super::targets::{about_of, peer_network_port};
@@ -513,7 +514,7 @@ impl Supervisor {
             if peer {
                 room = Some(self.peer_verdict_room(targets_memory_mb, with_checker)?);
             } else {
-                self.budget_fits(None, memory_mb)?;
+                self.verifier_would_fit(memory_mb)?;
             }
         }
 
@@ -550,6 +551,11 @@ impl Supervisor {
         } else {
             None
         };
+        // The check that counts for a verifier: now that no other validation
+        // machine can be under way. Held for the whole verdict.
+        let verifier = (definition.matrix.is_empty() && !peer)
+            .then(|| self.verifier_room(memory_mb))
+            .transpose()?;
 
         let plan = Plan {
             workspace: name.clone(),
@@ -574,6 +580,7 @@ impl Supervisor {
                 let _held = held;
                 let _verdict_slot = verdict_slot;
                 let _room = room.map(|room| room.of_job(&job.job, &supervisor));
+                let _verifier = verifier.inspect(|room| kept_for_verdict(room, &job.job));
                 work(&supervisor, &plan, after.as_ref(), &job)
             })?;
         place.named(&job);
@@ -986,13 +993,21 @@ impl Supervisor {
                 .collect();
             let memory_mb =
                 verifier_memory_mb(definitions.values().map(TargetDefinition::memory_mb).sum());
-            if matrix {
-                let fits = self.budget_fits(None, memory_mb);
-                if let Err(error) = fits {
-                    say(&format!("cell {cell}/{count}: no room: {}", error.message));
-                    done.push((not_started("budget"), None));
-                    continue;
+            // Held until the cell is over; without a matrix whoever asked for
+            // the verdict holds it.
+            let _room = if matrix {
+                match self.validation_room(&verdict_label(&job.job), memory_mb, true) {
+                    Ok(room) => Some(room),
+                    Err(error) => {
+                        say(&format!("cell {cell}/{count}: no room: {}", error.message));
+                        done.push((not_started("budget"), None));
+                        continue;
+                    }
                 }
+            } else {
+                None
+            };
+            if matrix {
                 say(&format!(
                     "cell {cell}/{count}: {}",
                     settings
@@ -1153,6 +1168,7 @@ impl Supervisor {
                 .max(2),
             ..RunnerConfig::default()
         };
+        spec.label = Some(verdict_label(&job.job));
         let runner = Runner::start(self, spec)?;
         let access = runner
             .access()

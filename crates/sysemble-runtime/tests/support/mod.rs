@@ -1103,3 +1103,20 @@ impl Executor for MarkingExecutor {
         self.inner.start_freeze(access, guest_tool, thaw_ms)
     }
 }
+
+/// Who takes memory now, as a refusal for want of it says: the largest
+/// workspace there is is asked for, on a host with a budget below that, and
+/// never made.
+pub fn taking_memory(client: &Client, repo: &Path) -> String {
+    let frame = client.call(
+        "env.up",
+        json!({"name": "asks", "repo": repo.display().to_string(), "memory_mb": 16_384}),
+    );
+    assert_eq!(error_code(&frame), "SYSEMBLE_BUDGET_EXCEEDED", "{frame}");
+    let message = error_message(&frame);
+    message
+        .split_once("occupied by: ")
+        .expect("a refusal with the occupants")
+        .1
+        .to_string()
+}

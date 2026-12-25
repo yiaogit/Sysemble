@@ -47,12 +47,19 @@ struct Bench {
 }
 
 fn new(tag: &str) -> (Bench, Client) {
+    with_limit(tag, None)
+}
+
+fn with_limit(tag: &str, max_memory_mb: Option<u64>) -> (Bench, Client) {
     let fixture = Fixture::new(tag);
     val_support::write_runtime_key(fixture.home.path());
     let driver = Arc::new(FakeTarget::new());
     let executor = ValExecutor::new("");
     let mut config = fixture.config().with_target_driver(driver.clone());
     config.executor = executor.clone();
+    if let Some(limit) = max_memory_mb {
+        config.limits.max_memory_mb = limit;
+    }
     let runtime = fixture.start_with(config, true, false, None);
     let client = Client::new(runtime.socket_path());
     let waited = client.up("dev", &fixture.repo, json!({}));
@@ -244,4 +251,33 @@ fn a_target_on_a_network_comes_back_after_a_power_cut() {
         kinds.iter().all(|(_, verdict)| verdict == "pass"),
         "{kinds:?}"
     );
+}
+
+#[test]
+fn a_cell_has_the_room_of_its_verifier_and_one_without_room_says_so() {
+    // The workspace, and a verifier of 2048 MiB but not one of 2304.
+    let (bench, client) = with_limit("m3v-room", Some(4096 + 2048 + 100));
+    let check = CHECK.replace("[256, 512]", "[256, 1024]");
+    fs::write(bench._fixture.repo.join("check.yaml"), check).unwrap();
+    bench._driver.sibling("client").set_command(
+        "cat /etc/version",
+        b"1.0\n",
+        b"",
+        0,
+        Duration::from_secs(2),
+    );
+    let started = client.call("verify.run", json!({"env": "dev", "file": "check.yaml"}));
+    let job = result(&started)["job"].as_str().unwrap().to_string();
+    let taking = || taking_memory(&client, &bench._fixture.repo);
+    let expected = format!("dev (4096 MiB), verdict:{job} (2048 MiB)");
+    assert!(
+        wait_until(Duration::from_secs(20), || taking() == expected),
+        "{}",
+        taking()
+    );
+    let waited = result(&client.wait_job(&job, 120)).clone();
+    let cells = waited["result"]["cells"].as_array().unwrap();
+    assert_eq!(cells[0]["verdict"], "pass", "{waited}");
+    assert_eq!(cells[1]["not_started"], "budget", "{waited}");
+    assert_eq!(taking(), "dev (4096 MiB)");
 }

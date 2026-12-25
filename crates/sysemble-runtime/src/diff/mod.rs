@@ -30,7 +30,7 @@ use crate::jobs::HostJobContext;
 use crate::runner::{guest_disk, guest_tool_path, Runner, RunnerConfig, RunnerSpec};
 use crate::server::event::EventSink;
 use crate::supervisor::window::CloseReason;
-use crate::supervisor::{access_for, GUEST_TOOL};
+use crate::supervisor::{access_for, comparison_label, GUEST_TOOL};
 
 fn check_overall(started: Instant, limit: Duration) -> Result<(), ApiError> {
     if started.elapsed() > limit {
@@ -221,6 +221,7 @@ pub(crate) fn compare_disks(
         extra_disks: vec![old.to_path_buf(), new.to_path_buf()],
         share: None,
         config: runner_config,
+        label: Some(comparison_label(&job.job)),
     };
     let runner = Runner::start(supervisor, spec)?;
     let runner_start_ms = runner_started.elapsed().as_millis() as u64;

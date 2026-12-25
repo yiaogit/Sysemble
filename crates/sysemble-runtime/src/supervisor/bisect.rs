@@ -20,6 +20,7 @@ use sysemble_api::{
     BISECT_BUILD_TIMEOUT_DEFAULT_S, BISECT_CANDIDATES_MAX,
 };
 
+use super::peers::kept_for_verdict;
 use super::verdicts::{
     not_an_input, verifier_memory_mb, wanted, Definitions, DefinitionsEntry, Plan, Tag,
 };
@@ -28,6 +29,7 @@ use crate::artifacts::{self, TakeError};
 use crate::bisect::workbench::{source_below, tail_of, tail_with, BisectOf, WorkError, Workbench};
 use crate::bisect::{At, Ending, Next, Search};
 use crate::jobs::{HostJobContext, Judged};
+use crate::target::peer::room::Room;
 
 const KIND: &str = "bisect.run";
 
@@ -603,13 +605,14 @@ impl Supervisor {
     }
 
     /// Wait until the verdict's place is free, no comparison uses the
-    /// verifier and the verifier fits; then hold the place. `None` when the
-    /// job was cancelled while waiting (design 0015 §5.2).
+    /// verifier and the verifier fits; then hold the place and the memory
+    /// (given back in the other order). `None` when the job was cancelled
+    /// while waiting (design 0015 §5.2).
     fn wait_for_verifier(
         &self,
         fixed: &Fixed,
         job: &HostJobContext,
-    ) -> Result<Option<super::slots::Guard<()>>, ApiError> {
+    ) -> Result<Option<(Room, super::slots::Guard<()>)>, ApiError> {
         let memory_mb = self.bisect_verifier_mb(fixed);
         let mut said: Option<String> = None;
         loop {
@@ -622,15 +625,20 @@ impl Supervisor {
                     None => "a verdict is just starting".to_string(),
                 },
                 Ok(place) => {
-                    let fits = self.budget_fits(None, memory_mb);
                     if crate::runner::active_count(self.home()) > 0 {
                         "a comparison (`env diff`) is using the verifier".to_string()
-                    } else if let Err(error) = fits {
-                        format!("no room for the verifier yet: {}", error.message)
                     } else {
-                        let guard = place.guard();
-                        place.named(&job.job);
-                        return Ok(Some(guard));
+                        match self.verifier_room(memory_mb) {
+                            Err(error) => {
+                                format!("no room for the verifier yet: {}", error.message)
+                            }
+                            Ok(room) => {
+                                kept_for_verdict(&room, &job.job);
+                                let guard = place.guard();
+                                place.named(&job.job);
+                                return Ok(Some((room, guard)));
+                            }
+                        }
                     }
                 }
             };

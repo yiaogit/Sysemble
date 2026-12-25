@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use sysemble_api::{ApiError, EnvState, ErrorCode};
+use sysemble_api::{ApiError, ErrorCode};
 use sysemble_env::ResolvedImage;
 
 use crate::exec::{ExecError, ExecRequest, WorkspaceAccess};
@@ -41,6 +41,7 @@ use crate::server::event::EventSink;
 use crate::supervisor::{
     write_json_atomic, Helper, HelperSpec, HostNetwork, RunnerPaths, Supervisor, GUEST_TOOL,
 };
+use crate::target::peer::room::{Room, Stage};
 
 /// Fixed size of a validation machine (K9 asks for a configuration item).
 #[derive(Debug, Clone)]
@@ -89,6 +90,9 @@ pub struct RunnerSpec {
     /// Read-only is enforced by the host side of the share.
     pub share: Option<PathBuf>,
     pub config: RunnerConfig,
+    /// What it goes by in the host's memory budget (MP contract item 6);
+    /// its own id when nothing is said.
+    pub label: Option<String>,
 }
 
 impl RunnerSpec {
@@ -97,6 +101,7 @@ impl RunnerSpec {
             extra_disks,
             share: None,
             config: RunnerConfig::default(),
+            label: None,
         }
     }
 }
@@ -177,6 +182,10 @@ pub struct Runner {
     access: Option<WorkspaceAccess>,
     helper: Option<Helper>,
     key: PathBuf,
+    /// Its memory in the host's budget, from before its helper is launched
+    /// until after that is gone. Given back before the slot: who gets the
+    /// slot must not find this machine's memory still taken.
+    room: Option<Room>,
     _slot: ConcurrencySlot,
     cleaned: bool,
     registered: bool,
@@ -197,6 +206,7 @@ impl Runner {
             access: None,
             helper: None,
             key: PathBuf::new(),
+            room: None,
             _slot: slot,
             cleaned: false,
             registered: false,
@@ -204,7 +214,10 @@ impl Runner {
         // The id depends on the atomically generated name above; fill the
         // paths before creating anything.
         runner.paths = supervisor.runner_paths(&runner.id);
-        match runner.start_inner(spec.extra_disks, spec.share) {
+        let label = spec
+            .label
+            .unwrap_or_else(|| format!("runner:{}", runner.id));
+        match runner.start_inner(spec.extra_disks, spec.share, &label) {
             Ok(()) => Ok(runner),
             Err(error) => {
                 runner.cleanup();
@@ -229,6 +242,7 @@ impl Runner {
         &mut self,
         extra_disks: Vec<PathBuf>,
         share: Option<PathBuf>,
+        label: &str,
     ) -> Result<(), ApiError> {
         if let Some(share) = &share {
             let is_directory = fs::symlink_metadata(share)
@@ -258,7 +272,7 @@ impl Runner {
                 )));
             }
         }
-        self.check_memory_budget()?;
+        self.take_room(label)?;
         self.paths.ensure().map_err(|error| {
             ApiError::internal(format!("cannot create runner directory: {error}"))
         })?;
@@ -373,6 +387,9 @@ impl Runner {
         self.connect_with_retry(&access, started)?;
         self.access = Some(access);
         self.helper = Some(helper);
+        if let Some(room) = &self.room {
+            room.becomes(label, Stage::Running);
+        }
         register_at_exit(AtExitEntry {
             home: self.supervisor.home().to_path_buf(),
             dir: self.paths.dir.clone(),
@@ -420,26 +437,21 @@ impl Runner {
         Ok(())
     }
 
-    fn check_memory_budget(&self) -> Result<(), ApiError> {
-        let settings = self.supervisor.settings();
-        let used: u64 = self
+    /// Its place in the host's memory budget, asked for and taken in one
+    /// step. It takes none in the count of workspaces.
+    fn take_room(&mut self, label: &str) -> Result<(), ApiError> {
+        let memory_mb = self.config.memory_mb;
+        let room = self
             .supervisor
-            .list()
-            .envs
-            .into_iter()
-            .filter(|env| is_active(env.state))
-            .map(|env| env.memory_mb)
-            .sum();
-        if used.saturating_add(self.config.memory_mb) > settings.max_memory_mb {
-            return Err(ApiError::new(
-                ErrorCode::SysembleBudgetExceeded,
-                format!(
-                    "the validation machine needs {} MiB, but {} MiB of the {} MiB guest memory budget are in use",
-                    self.config.memory_mb, used, settings.max_memory_mb
-                ),
-            )
-            .with_next("stop or remove a workspace, or raise the memory budget"));
-        }
+            .validation_room(label, memory_mb, false)
+            .map_err(|mut error| {
+                error.message = format!(
+                    "the validation machine needs {memory_mb} MiB: {}",
+                    error.message
+                );
+                error
+            })?;
+        self.room = Some(room);
         Ok(())
     }
 
@@ -575,6 +587,7 @@ impl Runner {
         if let Some(mut helper) = self.helper.take() {
             let _ = helper.stop(self.config.shutdown_timeout);
         }
+        self.room = None;
         if let Some(access) = &self.access {
             crate::exec::ssh::remove_control_socket(access);
         }
@@ -618,13 +631,6 @@ impl Drop for Runner {
     fn drop(&mut self) {
         self.cleanup();
     }
-}
-
-fn is_active(state: EnvState) -> bool {
-    matches!(
-        state,
-        EnvState::Creating | EnvState::Starting | EnvState::Ready | EnvState::Checkpointing
-    )
 }
 
 fn ssh_target(image: &ResolvedImage) -> (String, u16) {
