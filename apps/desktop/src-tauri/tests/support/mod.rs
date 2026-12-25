@@ -194,6 +194,14 @@ fn helper(home: &Path) -> PathBuf {
     target
 }
 
+/// What an image for this host says its architecture is: the runtime starts
+/// no workspace from one for the other.
+const IMAGE_ARCH: &str = if cfg!(target_arch = "x86_64") {
+    "amd64"
+} else {
+    "arm64"
+};
+
 pub fn image(root: &Path) {
     let dir = root.join("sysemble-vm-0.4.0");
     fs::create_dir_all(&dir).unwrap();
@@ -202,7 +210,8 @@ pub fn image(root: &Path) {
     fs::write(dir.join("disk.img"), b"disk").unwrap();
     fs::write(
         dir.join("sysemble-vm.json"),
-        r#"{"schema":1,"name":"sysemble-vm","version":"0.4.0","ref":"sysemble-vm:0.4.0","arch":"arm64","disk":{"path":"disk.img","sha256":"abc","size_bytes":4},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}"#,
+        r#"{"schema":1,"name":"sysemble-vm","version":"0.4.0","ref":"sysemble-vm:0.4.0","arch":"ARCH","disk":{"path":"disk.img","sha256":"abc","size_bytes":4},"dev":{"modes":["env"],"ssh":{"port":22,"user":"dev"}}}"#
+            .replace("ARCH", IMAGE_ARCH),
     )
     .unwrap();
 }
@@ -238,7 +247,7 @@ pub fn synthetic_bundle(dir: &Path, version: &str) -> PathBuf {
         "name": "sysemble-vm",
         "version": version,
         "ref": format!("sysemble-vm:{version}"),
-        "arch": "arm64",
+        "arch": IMAGE_ARCH,
         "kernel": { "path": "vmlinuz", "sha256": sha(vmlinuz) },
         "initrd": { "path": "initrd.img", "sha256": sha(initrd) },
         "disk": { "path": "disk.img", "sha256": sha(&disk), "size_bytes": disk.len() },
