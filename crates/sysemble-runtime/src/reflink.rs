@@ -45,6 +45,26 @@ fn clone_or_copy_with(
     Ok(placed)
 }
 
+/// Make `target`, which must not exist, a clone of the open file `source`,
+/// for the owner alone. `false` when this file system, or this pair, cannot;
+/// nothing has the name then, nor after an error.
+pub(crate) fn clone_to(source: &File, target: &Path) -> io::Result<bool> {
+    clone_to_with(source, target, ficlone)
+}
+
+fn clone_to_with(
+    source: &File,
+    target: &Path,
+    ficlone: impl Fn(&File, &File) -> io::Result<()>,
+) -> io::Result<bool> {
+    let new = New::create(target)?;
+    let cloned = share_blocks(source, &new.file, ficlone)?;
+    if cloned {
+        new.keep();
+    }
+    Ok(cloned)
+}
+
 /// A file made here. It is removed again when this is dropped before
 /// [`keep`](Self::keep).
 struct New<'a> {
@@ -303,6 +323,34 @@ pub(crate) mod tests {
         let error = clone_or_copy(&dir.0, &dir.0.join("new.img")).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(dir.names().is_empty());
+    }
+
+    #[test]
+    fn a_clone_alone_is_made_or_leaves_nothing() {
+        let dir = Dir::new("alone");
+        let (disk, new) = (dir.0.join("disk.img"), dir.0.join("new.img"));
+        sparse_disk(&disk);
+        let source = File::open(&disk).unwrap();
+        assert!(!clone_to_with(&source, &new, fails(libc::EOPNOTSUPP)).unwrap());
+        assert_eq!(dir.names(), ["disk.img"]);
+        let error = clone_to_with(&source, &new, fails(libc::ENOSPC)).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+        assert_eq!(dir.names(), ["disk.img"]);
+
+        assert!(clone_to_with(&source, &new, |_, _| Ok(())).unwrap());
+        let mode = fs::metadata(&new).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o600);
+        // Now the name is taken.
+        let error = clone_to(&source, &new).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        fs::remove_file(&new).unwrap();
+
+        let cloned = clone_to(&source, &new).unwrap();
+        assert_eq!(cloned, can_clone(&dir.0));
+        assert_eq!(new.exists(), cloned);
+        if cloned {
+            assert_same_disk(&disk, &new);
+        }
     }
 
     #[test]
