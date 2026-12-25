@@ -280,7 +280,7 @@ git 提交、编译、SQLite（WAL）、共享内存映射都正常。已知的�
 | LX13 | 不能共享块的文件系统（整盘复制） | **成立。** 1.4 GB 的盘，检查点约 0.8 秒，恢复 7.9 秒，内容都对，[记录](../experiments/2026-12-25-lx13-without-reflink.md) |
 | LX14 | 经运行时以 `--mode runner --net-fd` 起的封闭机：判定、前后对照、缺陷探测、断电再判、导出与签名 | **成立。** `runtime_real.sh` 的 EV、CL、BLW 三段在 Linux 上全过，其中 BLW 是六份基线检验；磁盘自己的启动脚本放行，封闭机也出不去。导出的包在 Mac 上核对过，成立；同一份检验在两种宿主上的比较见[交换记录](../experiments/2026-12-25-evidence-exchange.md) |
 | LX15 | 平级被测机：OVMF 启动、画面、键盘、指点、断电、自己重启和关机 | **成立**，键盘改用 PS/2，见 §6.1，[记录](../experiments/2026-12-25-lx15-peer-target.md) |
-| LX16 | 平级被测机经运行时：`runtime_real.sh` 的 MP、EV、BL 三段 | **成立。** 整套 140 过、1 失败；失败的 R794 是因为没有用真的 Debian 云镜像，替代的盘里多了没有申报的程序，[记录](../experiments/2026-12-25-lx16-peers-through-the-runtime.md) |
+| LX16 | 平级被测机经运行时：`runtime_real.sh` 的 MP、EV、BL、SB、PRB、NW 六段 | **成立。** 整套 140 过、1 失败；失败的 R794 是因为没有用真的 Debian 云镜像，替代的盘里多了没有申报的程序，[记录](../experiments/2026-12-25-lx16-peers-through-the-runtime.md) |
 
 passt 的手册说，关掉网关映射后，从 `127.0.0.1` 转发进来的连接会被丢掉。实测 2026_12_04 与 2025_05_03 两个版本都不会，而是换成网关地址送进客户机。这件事要起一台虚拟机才验得出来，`probe` 做不了，由真机验收（`engine/vm/linux/tests/control_test.py`）覆盖。
 
