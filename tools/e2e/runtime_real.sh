@@ -37,8 +37,8 @@
 # It never touches ~/Library/Application Support/Sysemble.
 #
 # Or x86_64 Linux with KVM (docs/design/0037-linux-host.md), with the same
-# things built for it. There R01-R69 run and the segments EV, CL and BLW; the
-# others only when asked for. What differs between the hosts is in
+# things built for it. There R01-R69 run and the segments MP, EV, BL, CL and
+# BLW; the others only when asked for. What differs between the hosts is in
 # tools/e2e/lib/host.sh.
 
 set -u
@@ -165,8 +165,8 @@ Usage: bash tools/e2e/runtime_real.sh [options]
 The script uses a fresh mktemp directory as SYSEMBLE_HOME by default. It never
 touches ~/Library/Application Support/Sysemble.
 
-On an x86_64 Linux host R01-R69 run and the segments EV, CL and BLW; the others
-run only when --only or --m2-only, --m3-only, --m4-only asks for one. The temporary
+On an x86_64 Linux host R01-R69 run and the segments MP, EV, BL, CL and BLW; the
+others run only when --only or --m2-only, --m3-only, --m4-only asks for one. The temporary
 directory is made in /var/tmp there. With --tmp, choose a file system that can
 clone files (Btrfs, XFS): on another one every checkpoint copies the disk.
 
@@ -264,7 +264,7 @@ fi
 
 host_supported || exit 0
 if [ "$SMOKE" -eq 1 ] && [ "$HOST_OS" = "Linux" ]; then
-  printf 'SKIP the smoke tier needs peer targets and a display, which a Linux host does not have yet\n'
+  printf 'SKIP the smoke tier needs a workspace with a display, which a Linux host does not have yet\n'
   exit 0
 fi
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -2904,8 +2904,8 @@ check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
 # On a Linux host the segments after R69 run only when asked for, but for
-# the three that judge the workspace itself: the others need peer targets or a
-# display.
+# those that judge a peer target or the workspace itself: the others need a
+# workspace with a display, or have not been tried there.
 later_segments() {
   [ "$HOST_OS" = "Linux" ] || return 0
   [ "$((M2_ONLY + M3_ONLY + M4_ONLY))" -eq 0 ] || return 0
@@ -2933,11 +2933,13 @@ if later_segments; then
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then nw_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then vs_segment_run; fi
 elif [ "$ONLY_SET" -eq 0 ]; then
+  mp_segment_run
   ev_segment_run
+  bl_segment_run
   cl_segment_run
   blw_segment_run
   ID="R100-R859"
-  skip "of the segments after R69 only EV, CL and BLW run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
+  skip "of the segments after R69 only MP, EV, BL, CL and BLW run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
 fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"

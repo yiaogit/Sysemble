@@ -860,7 +860,14 @@ mp_clear_workspace_sockets() {
     'rm -f /tmp/sysemble/peer-*.sock 2>/dev/null || true' >/dev/null 2>&1 || true
 }
 
-mp_sockets() { find "$SYSEMBLE_HOME/run" -maxdepth 1 -name 'peer-*.sock' 2>/dev/null; }
+# In run/, or, where that makes too long a path, in the user's short directory
+# under a mark of this home (K16).
+mp_sockets() {
+  local mark
+  mark=$(printf '%s' "$(cd "$SYSEMBLE_HOME" && pwd -P)" | $SHA256 | cut -c1-8)
+  find "$SYSEMBLE_HOME/run" -maxdepth 1 -name 'peer-*.sock' 2>/dev/null
+  find "/tmp/sysemble-$(id -u)" -maxdepth 1 -name "peer-$mark-*.sock" 2>/dev/null
+}
 
 # A peer target removed, its serial log kept first in out/ for whoever reads
 # a failure.
@@ -885,9 +892,9 @@ r509() {
   [ "$RC" -eq 0 ] || { fail "target up ps rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
   mp_wait_address ps 120 || { fail "no address from DHCP in 120 s: $(jq -cS '.data.peer' "$OUT" 2>/dev/null) $(mp_serial_tail ps)"; return 0; }
   local address_s; address_s=$(python3 -c "print(round(($(now_ms) - $started) / 1000, 1))")
-  # One socket file in run/, for this running peer target, the user's alone.
+  # One socket file, for this running peer target, the user's alone.
   local sockets; sockets=$(mp_sockets)
-  [ "$(printf '%s\n' "$sockets" | grep -c .)" = 1 ] || mp_add "socket files in run/: $(printf '%s' "$sockets" | tr '\n' ' ')"
+  [ "$(printf '%s\n' "$sockets" | grep -c .)" = 1 ] || mp_add "socket files: $(printf '%s' "$sockets" | tr '\n' ' ')"
   [ "$(file_mode "$sockets" 2>/dev/null)" = 600 ] || mp_add "the socket file has mode $(file_mode "$sockets" 2>/dev/null)"
   local deadline=$(( $(date +%s) + 90 )) got=""
   while :; do
