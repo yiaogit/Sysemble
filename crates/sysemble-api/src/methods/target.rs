@@ -282,7 +282,7 @@ pub struct TargetDefinition {
     /// 它改变被测机的硬件，所以要写在定义里；需要有画面。`peer` 总有指点设备（默认 `true`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<bool>,
-    /// 额外的盘，按顺序接在主盘后面。`peer` 至多 4 块；其中的 `image` 当作 U 盘挂上，被测机写的是它的一份克隆，所以也可以写 `readonly: false`。
+    /// 额外的盘，按顺序接在主盘后面。`peer` 至多 4 块；其中的 `image` 当作 U 盘挂上，被测机写的是它的一份克隆，所以也可以写 `readonly: false`。U 盘之间谁是 `sda` 谁是 `sdb` 每次起机可能不同，按卷标或大小认。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<TargetDisk>,
     /// 整个启动的上限，单位秒，默认 300。
