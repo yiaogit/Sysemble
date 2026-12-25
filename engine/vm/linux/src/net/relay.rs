@@ -196,3 +196,79 @@ pub fn poll(entries: &mut [libc::pollfd], timeout_ms: libc::c_int) -> io::Result
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    fn turn(flow: &mut Flow) {
+        let mut entries = flow.interest();
+        poll(&mut entries, 0).expect("a poll");
+        flow.advance(&entries);
+    }
+
+    #[test]
+    fn a_blocking_pipe_that_is_full_does_not_block_the_caller() {
+        let (mut near, from) = UnixStream::pair().expect("a pair");
+        let (mut reader, to) = io::pipe().expect("a pipe");
+        let mut flow = Flow::new(from.as_raw_fd(), to.as_raw_fd());
+        near.set_nonblocking(true).expect("a mode");
+        let mut sent = 0;
+        for _ in 0..200 {
+            // Nobody reads; at some point nothing more is taken.
+            sent += near.write(&[7; 4096]).unwrap_or(0);
+            turn(&mut flow);
+        }
+        drop(near);
+        let received = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            reader.read_to_end(&mut all).expect("the end");
+            all.len()
+        });
+        while !flow.done() {
+            turn(&mut flow);
+        }
+        drop(to);
+        assert_eq!(received.join().expect("no panic"), sent);
+    }
+
+    #[test]
+    fn a_sink_that_has_gone_ends_the_flow_and_the_source_hears_of_it() {
+        let (mut near, from) = UnixStream::pair().expect("a pair");
+        let (to, far) = UnixStream::pair().expect("a pair");
+        let mut flow = Flow::new(from.as_raw_fd(), to.as_raw_fd());
+        turn(&mut flow);
+        assert!(!flow.done());
+        drop(far);
+        turn(&mut flow);
+        assert!(flow.done());
+        assert!(near.write(b"for nobody").is_err());
+        assert_eq!(flow.interest().map(|entry| entry.fd), [-1, -1]);
+    }
+
+    #[test]
+    fn a_source_that_only_stops_sending_keeps_its_own_way_back() {
+        let (near, from) = UnixStream::pair().expect("a pair");
+        let (to, mut far) = UnixStream::pair().expect("a pair");
+        let mut flow = Flow::new(from.as_raw_fd(), to.as_raw_fd());
+        let mut back = Flow::new(to.as_raw_fd(), from.as_raw_fd());
+        (&near).write_all(b"over").expect("room");
+        near.shutdown(std::net::Shutdown::Write).expect("an end");
+        for _ in 0..3 {
+            turn(&mut flow);
+            turn(&mut back);
+        }
+        assert!(flow.done() && !back.done());
+        let mut heard = String::new();
+        far.read_to_string(&mut heard).expect("the end");
+        assert_eq!(heard, "over");
+        far.write_all(b"and").expect("room");
+        turn(&mut back);
+        let mut answer = [0; 3];
+        (&near).read_exact(&mut answer).expect("the answer");
+        assert_eq!(&answer, b"and");
+    }
+}
