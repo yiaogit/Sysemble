@@ -13,7 +13,9 @@
 # checkpoints carried away, replays (R800-R819, tools/e2e/lib/of_segment.sh;
 # docs/design/0034-offline-and-replay.md), and the PRB segment: the checker
 # machine's look from outside (R820-R829, tools/e2e/lib/prb_segment.sh;
-# docs/design/0035-assert-probe.md).
+# docs/design/0035-assert-probe.md), and the NW segment: port forwards, a
+# peer target that reaches out, sound (R850-R859,
+# tools/e2e/lib/nw_segment.sh; docs/design/0029-network-and-devices.md).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -65,6 +67,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/cl_segment.sh"
 # shellcheck source=tools/e2e/lib/prb_segment.sh
 . "$ROOT/tools/e2e/lib/prb_segment.sh"
+# shellcheck source=tools/e2e/lib/nw_segment.sh
+. "$ROOT/tools/e2e/lib/nw_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -2849,6 +2853,7 @@ if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then of
 if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then cl_segment_run; fi
 if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then blw_segment_run; fi
 if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then prb_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then nw_segment_run; fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ -n "$FAILED_IDS" ] && printf 'FAILED:%s\n' "$FAILED_IDS"
