@@ -1326,7 +1326,7 @@ impl Supervisor {
         let first_arch = definitions
             .values()
             .next()
-            .map(|definition| definition.arch)
+            .map(TargetDefinition::written_arch)
             .unwrap_or(Arch::X86_64);
         let emulator = match definitions.keys().find_map(|name| seen_of(name)) {
             Some(seen) => EmulatorInfo {
@@ -1368,9 +1368,9 @@ impl Supervisor {
                             version: seen.version.clone(),
                             machine: seen.machine.clone(),
                             accel: seen.accel.clone(),
-                            arch: definition.arch,
+                            arch: definition.written_arch(),
                         },
-                        None => unknown_emulator(definition.arch),
+                        None => unknown_emulator(definition.written_arch()),
                     },
                     argv: seen.map(|seen| seen.argv).unwrap_or_default(),
                     clock_offset_ms: facts.get(name).map_or(0, |(_, offset)| *offset),
@@ -1725,7 +1725,7 @@ impl Supervisor {
         definition: &TargetDefinition,
         helper_sha256: &str,
     ) -> MachineRecord {
-        let (host_version, host_build) = host_os_version();
+        let host = host_system();
         let (default, origin) = super::helper::default_helper_program_with_origin(None);
         let helper_version = peer_helper_version(
             &self.config.helper_program,
@@ -1739,12 +1739,12 @@ impl Supervisor {
                 version: helper_version,
                 sha256: helper_sha256.to_string(),
             },
-            host: MachineHost {
-                os: "macOS".to_string(),
-                version: host_version.clone(),
-                build: host_build.clone(),
-            },
-            arch: definition.arch,
+            recognizer: format!(
+                "host text recognition, {} {} ({})",
+                host.os, host.version, host.build
+            ),
+            host,
+            arch: self.arch_beside(definition),
             cpus: definition.cpus(),
             memory_mb: definition.memory_mb(),
             display: MachineDisplay {
@@ -1759,7 +1759,6 @@ impl Supervisor {
                 network: None,
             },
             boot: "efi, new variable store".to_string(),
-            recognizer: format!("host text recognition, macOS {host_version} ({host_build})"),
             checkpoint_sha256: None,
         }
     }
@@ -2037,14 +2036,40 @@ fn sysctl_string(name: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn sysctl_string(_name: &str) -> Option<String> {
     None
 }
 
-pub(super) fn host_os_version() -> (String, String) {
+/// The host's system as evidence names it: on macOS the product's version
+/// and build, on Linux the kernel's release and what the distribution calls
+/// itself.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn host_system() -> MachineHost {
     let read = |name: &str| sysctl_string(name).unwrap_or_else(|| "unknown".to_string());
-    (read("kern.osproductversion"), read("kern.osversion"))
+    MachineHost {
+        os: "macOS".to_string(),
+        version: read("kern.osproductversion"),
+        build: read("kern.osversion"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn host_system() -> MachineHost {
+    let unknown = || "unknown".to_string();
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|text| text.trim().to_string())
+        .ok()
+        .filter(|text| !text.is_empty());
+    let distribution = ["/etc/os-release", "/usr/lib/os-release"]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .map(|text| crate::inventory::parse::os_release(&text).shown());
+    MachineHost {
+        os: "Linux".to_string(),
+        version: kernel.unwrap_or_else(unknown),
+        build: distribution.unwrap_or_else(unknown),
+    }
 }
 
 pub(super) fn make_private_dir(dir: &std::path::Path) -> Result<(), ApiError> {

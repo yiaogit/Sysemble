@@ -691,7 +691,7 @@ impl Target<'_> {
             version: RECORD_VERSION,
             instance: instance.clone(),
             definition_sha256: hex(&Sha256::digest(text)),
-            arch: definition.arch,
+            arch: definition.written_arch(),
             memory_mb: definition.memory_mb(),
             display: definition.display(),
             pointer: definition.pointer(),
@@ -1416,7 +1416,7 @@ mod tests {
     #[test]
     fn a_definition_is_read_from_yaml_and_every_problem_is_named() {
         let definition = parse_definition(DEFINITION.as_bytes()).unwrap();
-        assert_eq!(definition.arch, Arch::X86_64);
+        assert_eq!(definition.arch, Some(Arch::X86_64));
         assert_eq!(definition.channel(), Some(AccessChannel::Ssh));
         let error = parse_definition(
             b"apiVersion: sysemble.dev/target/v1\nimage: /abs.img\narch: aarch64\nfirmware: bios\n",

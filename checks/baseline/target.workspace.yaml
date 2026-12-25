@@ -1,9 +1,9 @@
 # The machine the check.workspace.yaml files judge: a sealed copy of a
 # checkpoint of the workspace itself. Nothing has to be filled in; only the
-# size may be changed (cpus, memory_mb, boot_timeout_s).
+# size may be changed (cpus, memory_mb, boot_timeout_s). `arch` is left out:
+# it is the workspace's own, so the file serves arm64 and x86_64 hosts alike.
 apiVersion: sysemble.dev/target/v1
 backend: workspace
 image: checkpoint
-arch: aarch64
 cpus: 2
 memory_mb: 2048

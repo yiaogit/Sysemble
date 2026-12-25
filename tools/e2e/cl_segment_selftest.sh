@@ -25,6 +25,8 @@ if [ -z "$missing" ]; then pass "R760 to R771 each have their function and are r
 if grep -qF '. "$ROOT/tools/e2e/lib/cl_segment.sh"' "$main" && [ "$(grep -c 'then cl_segment_run; fi$' "$main")" = 1 ]; then
   pass "the segment is wired into runtime_real.sh"; else fail "the segment is not wired in"; fi
 
+# shellcheck source=tools/e2e/lib/host.sh
+. "$ROOT/tools/e2e/lib/host.sh"
 # shellcheck source=tools/e2e/lib/cl_segment.sh
 . "$seg"
 judge() { # what expected-part said ('' for nothing to complain about)

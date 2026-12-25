@@ -1087,7 +1087,7 @@ fn the_app_lists_claims_shows_a_check_and_confirms_what_was_shown() {
         .expect("job.wait");
     std::fs::write(
         fixture.repo.join("target.yaml"),
-        "apiVersion: sysemble.dev/target/v1\nbackend: workspace\nimage: checkpoint\narch: aarch64\n",
+        "apiVersion: sysemble.dev/target/v1\nbackend: workspace\nimage: checkpoint\n",
     )
     .unwrap();
     let text = "apiVersion: sysemble.dev/check/v1\ntarget: target.yaml\nsteps:\n  - boot: {}\n  - assert: {exec: \"true\"}\n";

@@ -32,6 +32,7 @@
   "machine.checkpoint": "Saved state",
   "machine.checkpoint_sha256": "Saved state SHA-256",
   "machine.workspace_state": "The system under test was the workspace itself: a copy of its disk as of the saved state ran in a separate virtual machine without shared folders, made for this one check and removed afterwards. Its only network card led to Sysemble, which used it to give the commands of the check and let nothing out.",
+  "machine.arch": "Processor architecture",
   "machine.base_image": "Base image",
   "machine.base_image_sha256": "Base image SHA-256",
   "machine.image": "Disk image",

@@ -1266,7 +1266,7 @@ impl CheckDefinition {
                     }
                     ("firmware", MatrixValue::Text(text)) => match text.as_str() {
                         "uefi" => None,
-                        "bios" if definition.arch == super::target::Arch::Aarch64 => {
+                        "bios" if definition.arch == Some(super::target::Arch::Aarch64) => {
                             Some("aarch64 targets can only use `uefi`".to_string())
                         }
                         "bios" => None,

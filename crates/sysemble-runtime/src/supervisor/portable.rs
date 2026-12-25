@@ -643,6 +643,19 @@ impl Supervisor {
                 ),
             ));
         }
+        // A bare disk is for a target, and says itself which it is for.
+        let why = super::arch::wrong_image(Some(&manifest.arch), self.config.arch)
+            .filter(|_| manifest.kind != "disk");
+        if let Some(why) = why {
+            return Err(ApiError::new(
+                ErrorCode::SysembleHostUnsupported,
+                format!("`{}` is not imported: {why}", manifest.reference),
+            )
+            .with_next(format!(
+                "get the archive of `{}` that was made for a host like this one",
+                manifest.reference
+            )));
+        }
         room_for(&path, self.home())?;
         let supervisor = Arc::clone(self);
         let job = self

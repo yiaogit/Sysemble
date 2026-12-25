@@ -1,6 +1,7 @@
 //! Workspace supervision: definitions, helper lifecycle, addresses, budget,
 //! recovery, ownership and per-workspace serialisation.
 
+mod arch;
 mod awake;
 mod bisect;
 mod bisect_guest;
@@ -107,6 +108,9 @@ pub struct SupervisorConfig {
     pub keys: Arc<dyn KeyProvider>,
     pub probe: Arc<dyn AddressProbe>,
     pub network: HostNetwork,
+    /// The processor of the host, and so of its workspaces. `None` is one
+    /// that is not known, and nothing is refused for it.
+    pub arch: Option<sysemble_api::Arch>,
     pub sleep: Arc<AwakeState>,
     pub limits: BudgetLimits,
     pub ready_timeout: Duration,
@@ -231,6 +235,7 @@ impl SupervisorConfig {
             keys: Arc::new(SshKeygenProvider),
             probe: leases::default_probe(),
             network: HostNetwork::from_env(),
+            arch: arch::of_this_host(),
             sleep: Arc::new(AwakeState::new(Box::new(PlatformSleepGuard))),
             limits: BudgetLimits::default(),
             ready_timeout: Duration::from_secs(180),
@@ -4482,7 +4487,13 @@ fn resolve_image_with_config(
                    failures: &mut Vec<String>| {
         searched.push(directory.display().to_string());
         match load_image_dir(directory, source, Some(&reference)) {
-            Ok(image) => Some(image),
+            Ok(image) => match arch::wrong_image(image.manifest.arch.as_deref(), config.arch) {
+                None => Some(image),
+                Some(why) => {
+                    failures.push(format!("{}: {why}", directory.display()));
+                    None
+                }
+            },
             Err(error) => {
                 failures.push(format!("{}: {error}", directory.display()));
                 None

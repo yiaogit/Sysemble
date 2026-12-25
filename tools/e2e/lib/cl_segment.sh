@@ -85,7 +85,8 @@ cl_material() {
   local rule="$settled sudo -n nft list table inet e2e_cl | grep -q 'tcp dport 8099 drop'"
   local again
   again=$(printf '  - fault: {power_cut: {after_s: 0}}\n  - boot: {}\n  - assert: {exec: %s, timeout: 120}' "$(jq -n --arg c "$rule" '$c')")
-  printf 'apiVersion: sysemble.dev/target/v1\nbackend: workspace\nimage: checkpoint\narch: aarch64\nmemory_mb: 2048\n' >"$CL_REPO/target.yaml"
+  # No `arch`: it is the workspace's own, on either host.
+  printf 'apiVersion: sysemble.dev/target/v1\nbackend: workspace\nimage: checkpoint\nmemory_mb: 2048\n' >"$CL_REPO/target.yaml"
   cl_check firewall.yaml "$rule" "$again"
   cl_check root.yaml 'test "$(id -u root)" = 0'
   cl_check never.yaml 'test -e /etc/e2e-cl-never-made'

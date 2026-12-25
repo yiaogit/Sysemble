@@ -367,6 +367,28 @@ fn what_cannot_be_compared_is_refused_with_no_job_and_no_evidence() {
 }
 
 #[test]
+fn a_definition_that_names_another_processor_is_refused_with_the_right_one() {
+    let bench = Bench::new("cl-arch");
+    bench.write("target.yaml", &TARGET.replace("aarch64", "x86_64"));
+    let checkpoint = bench.checkpoint();
+    for (method, asked) in [
+        ("verify.run", json!({"env": "dev", "file": "firewall.yaml"})),
+        (
+            "verify.compare",
+            json!({"env": "dev", "check": "firewall.yaml", "base": checkpoint}),
+        ),
+    ] {
+        let answer = bench.ask(method, asked);
+        assert_eq!(error_code(&answer), INVALID, "{method}: {answer}");
+        let why = "arch: the workspace is `aarch64`, and its definition says `x86_64`";
+        assert!(error_message(&answer).contains(why), "{answer}");
+        let next = "write `arch: aarch64` or leave it out";
+        assert_eq!(answer["error"]["next"], next, "{answer}");
+    }
+    assert!(bench.evidence().is_empty());
+}
+
+#[test]
 fn a_side_without_a_conclusion_leaves_the_pair_without_one() {
     let (bench, base) = Bench::worked("cl-inconclusive");
     // In the first machine the command never gets through: the shell that

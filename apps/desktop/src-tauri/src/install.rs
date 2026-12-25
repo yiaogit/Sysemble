@@ -80,8 +80,13 @@ const CHUNK_SIZE: usize = 1024 * 1024;
 /// Prefix reserved for in-flight installations and the broken-version swap.
 const TEMP_PREFIX: &str = ".tmp-";
 
-/// `bundler` target version.
-const VM_ARCH: &str = "arm64";
+/// What the bundled image has to say its architecture is: the host's own,
+/// for the runtime starts no workspace from another.
+const VM_ARCH: &str = if cfg!(target_arch = "x86_64") {
+    "amd64"
+} else {
+    "arm64"
+};
 
 /// Image name used when a bundle does not record one (older `bundle.json`).
 const DEFAULT_IMAGE_NAME: &str = "sysemble-vm";
@@ -1491,7 +1496,7 @@ mod tests {
             "schema": 1,
             "name": "sysemble-vm",
             "version": "0.2.0",
-            "arch": "arm64",
+            "arch": VM_ARCH,
             "kernel": { "path": "vmlinuz", "sha256": sha256_bytes(vmlinuz) },
             "initrd": { "path": "initrd.img", "sha256": sha256_bytes(initrd) },
             "disk": {

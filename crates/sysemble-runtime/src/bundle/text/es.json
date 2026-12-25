@@ -32,6 +32,7 @@
   "machine.checkpoint": "Estado guardado",
   "machine.checkpoint_sha256": "SHA-256 del estado guardado",
   "machine.workspace_state": "El sistema probado fue el propio puesto de trabajo: una copia de su disco en el estado guardado se ejecutó en una máquina virtual aparte, sin carpetas compartidas, creada solo para esta comprobación y eliminada después. Su única tarjeta de red llevaba a Sysemble, que la usó para dar las órdenes de la comprobación y no dejó salir nada.",
+  "machine.arch": "Arquitectura del procesador",
   "machine.base_image": "Imagen base",
   "machine.base_image_sha256": "SHA-256 de la imagen base",
   "machine.image": "Imagen de disco",

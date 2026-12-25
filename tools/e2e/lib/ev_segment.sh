@@ -3,9 +3,10 @@
 # segment; it uses the MP segment's image and helpers.
 #
 # The segment has a workspace of its own and one real sealed verdict on a
-# peer target. The check is written to fail in its last step, so that every
-# format has a failure to show. The rest works on the exported folder with
-# the standalone verifier, ssh-keygen, shasum and python3.
+# peer target, or, where the host has none yet, on the workspace's own state.
+# The check is written to fail in its last step, so that every format has a
+# failure to show. The rest works on the exported folder with the standalone
+# verifier, ssh-keygen, the host's SHA-256 program and python3.
 #
 # `--only EV` runs all of it; the setup runs whenever one of its checks does.
 
@@ -117,7 +118,31 @@ r780() {
   fi
   [ -x "$EV_VERIFY" ] || { fail "there is no sysemble-verify at $EV_VERIFY"; return 0; }
   if ! ev_begin; then fail "a workspace for the EV segment did not start: $(ev_show "$OUT" 300) $(ev_show "$HOST_LOG" 300)"; return 0; fi
-  if ! mp_material; then fail "the arm64 image: ${MP_WHY:-unknown}"; return 0; fi
+  local judged
+  if [ "$HOST_PEERS" -eq 1 ]; then
+    if ! mp_material; then fail "the arm64 image: ${MP_WHY:-unknown}"; return 0; fi
+    ev_peer_check
+    judged="a peer target"
+  else
+    ev_state_check
+    judged="its own state"
+  fi
+  run_cli_timeout 30 verify "$EV_ENV" --file mp/check-out.yaml --json
+  local job; job=$(ev_value '.data.job // empty')
+  [ -n "$job" ] || { fail "the verdict did not start rc=$RC $(ev_code): $(ev_show "$OUT" 400)"; return 0; }
+  wait_job_terminal "$job" 600 >/dev/null || true
+  run_cli_timeout 30 job status "$job" --json
+  EV_ID=$(ev_value '.data.result.evidence // empty')
+  if [ -z "$EV_ID" ] || [ "$(ev_value '.data.result.verdict')" != fail ]; then
+    fail "the verdict left no evidence of a failure: $(ev_show "$OUT" 600)"
+    return 0
+  fi
+  EV_READY=1
+  pass "sealed verdict of $EV_ENV on $judged failed as written; evidence $EV_ID"
+}
+
+# Four steps each, of which the last fails.
+ev_peer_check() {
   cat >"$EV_REPO/mp/peer-out.yaml" <<'TARGET'
 apiVersion: sysemble.dev/target/v1
 image: mp/debian.raw
@@ -136,18 +161,26 @@ steps:
   - assert: {stage: login}
   - assert: {serial: "NEVER-PRINTED-BY-THE-EV-TARGET"}
 CHECK
-  run_cli_timeout 30 verify "$EV_ENV" --file mp/check-out.yaml --json
-  local job; job=$(ev_value '.data.job // empty')
-  [ -n "$job" ] || { fail "the verdict did not start rc=$RC $(ev_code): $(ev_show "$OUT" 400)"; return 0; }
-  wait_job_terminal "$job" 600 >/dev/null || true
-  run_cli_timeout 30 job status "$job" --json
-  EV_ID=$(ev_value '.data.result.evidence // empty')
-  if [ -z "$EV_ID" ] || [ "$(ev_value '.data.result.verdict')" != fail ]; then
-    fail "the verdict left no evidence of a failure: $(ev_show "$OUT" 600)"
-    return 0
-  fi
-  EV_READY=1
-  pass "sealed verdict of $EV_ENV on a peer target failed as written; evidence $EV_ID"
+}
+ev_state_check() {
+  cat >"$EV_REPO/mp/state-out.yaml" <<TARGET
+apiVersion: sysemble.dev/target/v1
+backend: workspace
+image: checkpoint
+arch: $GUEST_ARCH
+cpus: 2
+memory_mb: 2048
+TARGET
+  cat >"$EV_REPO/mp/check-out.yaml" <<'CHECK'
+apiVersion: sysemble.dev/check/v1
+target: mp/state-out.yaml
+security_baseline: {id: ev-never-printed, title: "The console prints a line that nothing prints", level: warning}
+steps:
+  - boot: {}
+  - assert: {exec: "systemctl is-system-running --wait >/dev/null 2>&1; true", timeout: 180}
+  - assert: {exec: "test $(id -u root) = 0"}
+  - assert: {exec: "sudo -n dmesg | grep NEVER-PRINTED-BY-THE-EV-TARGET"}
+CHECK
 }
 
 r781() {
@@ -160,13 +193,13 @@ r781() {
     cmp -s "$dir/evidence/check.yaml" "$EV_REPO/mp/check-out.yaml" || ev_add "the check file in the bundle is another"
     [ "$(jqr '"\(.format) \(.evidence) \(.verdict) \(.machine.workspace)"' "$dir/verdict.json")" = "sysemble.dev/evidence-bundle/v1 $EV_ID fail $EV_ENV" ] \
       || ev_add "verdict.json says $(jq -c '{format, evidence, verdict, machine}' "$dir/verdict.json" 2>/dev/null | head -c 400)"
-    ( cd "$dir" && shasum -a 256 -c MANIFEST.sha256 ) >"$EV_DIR/shasum.out" 2>&1 \
-      || ev_add "shasum does not accept the manifest: $(ev_show "$EV_DIR/shasum.out")"
+    ( cd "$dir" && $SHA256 -c MANIFEST.sha256 ) >"$EV_DIR/shasum.out" 2>&1 \
+      || ev_add "$SHA256 does not accept the manifest: $(ev_show "$EV_DIR/shasum.out")"
     grep -Eqi '<script|https?://|<img|<link' "$dir/report.html" && ev_add "the report loads something or has a script"
     run_cli_timeout 60 evidence verify --json
     [ "$RC" -eq 0 ] || ev_add "the runtime's own evidence does not verify after the export: $(ev_show "$OUT")"
   fi
-  ev_done "bundle of $EV_ID: its files are there, shasum accepts the manifest, the report stands alone"
+  ev_done "bundle of $EV_ID: its files are there, $SHA256 accepts the manifest, the report stands alone"
 }
 
 r782() {
@@ -207,7 +240,7 @@ r783() {
 # Give one file of $EV_COPY its new digest in the copy's manifest.
 ev_relist() { # file
   local digest
-  digest=$(shasum -a 256 "$EV_COPY/$1" | cut -d' ' -f1)
+  digest=$($SHA256 "$EV_COPY/$1" | cut -d' ' -f1)
   sed "s#^[0-9a-f]*  $1\$#$digest  $1#" "$EV_DIR/out/bundle/MANIFEST.sha256" >"$EV_COPY/MANIFEST.sha256"
 }
 

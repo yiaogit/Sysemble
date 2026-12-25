@@ -243,6 +243,7 @@ impl Supervisor {
             };
             let text = bundle.read(&kept)?;
             let parsed = parse_definition(&text)?;
+            self.refuse_replay_of_other_arch(&parsed, &evidence["machine"]["arch"])?;
             if parsed.is_workspace() {
                 own_disk = true;
                 if let Some(refused) =

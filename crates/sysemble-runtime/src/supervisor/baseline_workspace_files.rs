@@ -52,6 +52,8 @@ fn checks() -> BTreeMap<String, PathBuf> {
 fn every_check_has_a_form_that_a_verdict_on_a_workspace_takes() {
     let target = target();
     assert!(target.is_workspace());
+    // For a workspace of either processor.
+    assert_eq!(target.arch, None);
     assert_eq!(checks().len(), 6);
     for (name, check) in checks() {
         let definition = parsed(&check.join(FILE));

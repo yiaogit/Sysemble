@@ -366,6 +366,9 @@ pub(super) fn render(facts: &Facts, lang: ReportLang) -> String {
     if let Some(sha256) = facts.checkpoint_sha256() {
         rows.push(("machine.checkpoint_sha256", code(sha256)));
     }
+    if let Some(machine) = &manifest.machine {
+        rows.push(("machine.arch", code(&wire(machine.arch))));
+    }
     if let Some(image) = &inputs.base_image {
         rows.push(("machine.base_image", code(image)));
     }

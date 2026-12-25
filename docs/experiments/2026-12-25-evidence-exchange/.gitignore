@@ -1,0 +1,2 @@
+# The repository leaves *.raw out; a bundle without one of its files does not verify.
+!*.raw

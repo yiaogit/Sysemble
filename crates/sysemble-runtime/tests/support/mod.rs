@@ -92,6 +92,9 @@ pub struct Fixture {
     pub image_root: PathBuf,
     pub helper: PathBuf,
     pub executor: Arc<LocalExecutor>,
+    /// The processor the host is to have. The fixture's image is for this
+    /// one, on whatever host the tests run.
+    pub arch: Mutex<sysemble_api::Arch>,
 }
 
 impl Fixture {
@@ -108,6 +111,7 @@ impl Fixture {
             image_root,
             helper,
             executor: Arc::new(LocalExecutor::new()),
+            arch: Mutex::new(sysemble_api::Arch::Aarch64),
         }
     }
 
@@ -124,6 +128,7 @@ impl Fixture {
             image_root,
             helper,
             executor: Arc::new(LocalExecutor::new()),
+            arch: Mutex::new(sysemble_api::Arch::Aarch64),
         }
     }
 
@@ -142,6 +147,7 @@ impl Fixture {
         );
         config.probe = Arc::new(NoAddressProbe);
         config.network = HostNetwork::default();
+        config.arch = Some(*self.arch.lock().unwrap());
         config.limits = BudgetLimits {
             max_count: 10,
             max_memory_mb: 100_000,
