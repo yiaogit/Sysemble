@@ -157,11 +157,23 @@ pub fn resolve_helper(explicit: Option<&OsStr>, executable: &Path) -> Result<Pat
 
 /// The exact text shown when the helper cannot be found.
 pub fn helper_missing_message() -> String {
-    "sysemble-vm helper not found. Set SYSEMBLE_VM_HELPER to the helper binary, or build it:\n  \
-     bash engine/vm/macos/build.sh\n\
-     The release binary is engine/vm/macos/.build/release/sysemble-vm.\n\
-     (looked next to the CLI, in ../Helpers/sysemble-vm, and on PATH)"
-        .to_string()
+    let (build, binary) = if cfg!(target_os = "linux") {
+        (
+            "cargo build --release --manifest-path engine/vm/linux/Cargo.toml",
+            "engine/vm/linux/target/release/sysemble-vm",
+        )
+    } else {
+        (
+            "bash engine/vm/macos/build.sh",
+            "engine/vm/macos/.build/release/sysemble-vm",
+        )
+    };
+    format!(
+        "sysemble-vm helper not found. Set SYSEMBLE_VM_HELPER to the helper binary, or build it:\n  \
+         {build}\n\
+         The release binary is {binary}.\n\
+         (looked next to the CLI, in ../Helpers/sysemble-vm, and on PATH)"
+    )
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -288,7 +300,28 @@ mod tests {
     fn missing_helper_is_readable() {
         let message = helper_missing_message();
         assert!(message.contains("SYSEMBLE_VM_HELPER"));
+        #[cfg(not(target_os = "linux"))]
         assert!(message.contains("engine/vm/macos/build.sh"));
+        #[cfg(target_os = "linux")]
+        assert!(message.contains("engine/vm/linux/target/release/sysemble-vm"));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_missing_helper_says_how_to_build_the_macos_one() {
+        assert_eq!(
+            helper_missing_message(),
+            "sysemble-vm helper not found. Set SYSEMBLE_VM_HELPER to the helper binary, or build it:\n  bash engine/vm/macos/build.sh\nThe release binary is engine/vm/macos/.build/release/sysemble-vm.\n(looked next to the CLI, in ../Helpers/sysemble-vm, and on PATH)"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_helper_says_how_to_build_the_linux_one() {
+        assert_eq!(
+            helper_missing_message(),
+            "sysemble-vm helper not found. Set SYSEMBLE_VM_HELPER to the helper binary, or build it:\n  cargo build --release --manifest-path engine/vm/linux/Cargo.toml\nThe release binary is engine/vm/linux/target/release/sysemble-vm.\n(looked next to the CLI, in ../Helpers/sysemble-vm, and on PATH)"
+        );
     }
 
     #[test]
