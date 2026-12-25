@@ -408,12 +408,25 @@ fn clone_from(file: &File, dir: &Path) -> io::Result<bool> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn clone_from(file: &File, dir: &Path) -> io::Result<bool> {
+    crate::reflink::clone_to(file, &dir.join(DISK_NAME))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn clone_from(_file: &File, _dir: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
 /// The number of bytes copied: `bytes`, or fewer when the file ended first.
+/// The holes stay holes.
+#[cfg(target_os = "linux")]
+fn copy_from(file: &File, target: &Path, bytes: u64) -> io::Result<u64> {
+    crate::reflink::copy_to(file, target, bytes)
+}
+
+/// The number of bytes copied: `bytes`, or fewer when the file ended first.
+#[cfg(not(target_os = "linux"))]
 fn copy_from(file: &File, target: &Path, bytes: u64) -> io::Result<u64> {
     let mut out = std::fs::OpenOptions::new()
         .write(true)
@@ -472,6 +485,16 @@ mod tests {
         vec![fill; bytes]
     }
 
+    /// What an image put in `dir` comes to on a host that is not a Mac.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    fn elsewhere(dir: &Path, bytes: u64) -> Placed {
+        #[cfg(target_os = "linux")]
+        if crate::reflink::tests::can_clone(dir) {
+            return Placed::Cloned;
+        }
+        Placed::Copied(bytes)
+    }
+
     fn refused(root: &Path, path: &str) -> String {
         open_image(root, path).unwrap_err().0
     }
@@ -489,7 +512,7 @@ mod tests {
             // Either is right: it depends on the file system under /tmp.
             assert!(matches!(placed, Placed::Cloned | Placed::Copied(4096)));
         } else {
-            assert_eq!(placed, Placed::Copied(4096));
+            assert_eq!(placed, elsewhere(&out.0, 4096));
         }
         let clone = out.0.join(DISK_NAME);
         assert_eq!(fs::read(&clone).unwrap(), disk(4096, 7));
@@ -502,6 +525,50 @@ mod tests {
         let again = Dir::new("again");
         assert_eq!(place(&image, &again.0, true).unwrap(), Placed::Copied(4096));
         assert_eq!(fs::read(again.0.join(DISK_NAME)).unwrap(), disk(4096, 7));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_with_holes_has_them_after_it_was_put_in_place_in_any_way() {
+        use crate::reflink::tests::{assert_same_disk, sparse_disk};
+        let repo = Dir::new("holes");
+        let disk = repo.0.join("a.img");
+        sparse_disk(&disk);
+        let image = open_image(&repo.0, "a.img").unwrap();
+        for force_copy in [false, true] {
+            let out = Dir::new("holes-out");
+            let placed = place(&image, &out.0, force_copy).unwrap();
+            assert_same_disk(&disk, &out.0.join(DISK_NAME));
+            let out = Dir::new("holes-verdict");
+            let on_disk = image.file.metadata().unwrap().blocks() * 512;
+            let verdict = place_verdict(
+                &image.file,
+                image.bytes,
+                on_disk,
+                &out.0,
+                &|| true,
+                force_copy,
+                None,
+            );
+            assert_eq!(verdict, Ok(placed));
+            assert_same_disk(&disk, &out.0.join(DISK_NAME));
+            let mode = fs::metadata(out.0.join(DISK_NAME)).unwrap().permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_that_is_in_place_already_is_neither_replaced_nor_removed() {
+        let repo = Dir::new("in-place");
+        let out = Dir::new("in-place-out");
+        fs::write(repo.0.join("a.img"), disk(4096, 7)).unwrap();
+        let image = open_image(&repo.0, "a.img").unwrap();
+        let there = out.0.join(DISK_NAME);
+        fs::write(&there, b"another's").unwrap();
+        let error = place(&image, &out.0, false).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&there).unwrap(), b"another's");
     }
 
     #[test]

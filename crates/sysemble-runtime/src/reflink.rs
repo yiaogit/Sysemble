@@ -65,6 +65,19 @@ fn clone_to_with(
     Ok(cloned)
 }
 
+/// Copy the first `length` bytes of the open file `source` to `target`, which
+/// must not exist, for the owner alone and with the same holes. The result is
+/// the length of the copy: less than `length` when the source has become
+/// shorter meanwhile. The copy is on the disk when this returns, and nothing
+/// has the name after an error.
+pub(crate) fn copy_to(source: &File, target: &Path, length: u64) -> io::Result<u64> {
+    let new = New::create(target)?;
+    let copied = copy_keeping_holes(source, &new.file, length)?;
+    new.file.sync_all()?;
+    new.keep();
+    Ok(copied)
+}
+
 /// A file made here. It is removed again when this is dropped before
 /// [`keep`](Self::keep).
 struct New<'a> {
