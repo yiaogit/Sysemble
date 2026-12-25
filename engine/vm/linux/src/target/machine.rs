@@ -154,7 +154,9 @@ fn arguments(
         "-device",
         os(format!("bochs-display,xres={width},yres={height}")),
     );
-    add("-device", os("qemu-xhci,id=usb"));
+    // Room for the pointer and four sticks: with too few ports QEMU puts a hub
+    // in between, and a slow one.
+    add("-device", os("qemu-xhci,id=usb,p2=8,p3=8"));
     add("-device", os("usb-tablet,bus=usb.0"));
     let console = format!(
         "file,id=console,input-path=/proc/self/fd/{},path=",
@@ -545,7 +547,7 @@ mod tests {
              -blockdev driver=qcow2,node-name=variables,read-only=off,file.driver=file,\
              file.filename=/state/one,,two/efi-vars.fd \
              -device bochs-display,xres=1280,yres=800 \
-             -device qemu-xhci,id=usb -device usb-tablet,bus=usb.0 \
+             -device qemu-xhci,id=usb,p2=8,p3=8 -device usb-tablet,bus=usb.0 \
              -chardev file,id=console,input-path=/proc/self/fd/6,path=/state/one,,two/serial.log \
              -device virtio-serial-pci -device virtconsole,chardev=console \
              -device virtio-rng-pci \

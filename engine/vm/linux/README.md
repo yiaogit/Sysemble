@@ -41,9 +41,9 @@ root never include it.
   loses releases when the guest does not take its events for a while. It has no
   window (`window` is refused), and its memory cannot be saved. `--sound` and
   `--restore` are refused with exit 3.
-- The disc of `--disc` is a CD-ROM drive on USB (`/dev/sr0` in a Linux guest),
-  not a disk: a disc that was not also made to be written to a stick starts from
-  nothing else. `--data-disk`, `--usb-disk` and `--usb-disk-ro` are as on a Mac.
+- The disc of `--disc` is in a CD-ROM drive (SATA, `/dev/sr0` in a Linux guest)
+  and not a USB disk. `--data-disk`, `--usb-disk` and `--usb-disk-ro` are as on a
+  Mac.
 - `run`, `recognize`, and `--display` for a workspace are refused with exit 3.
 
 ## The programs it runs

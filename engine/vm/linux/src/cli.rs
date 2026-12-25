@@ -92,8 +92,8 @@ serve --mode target:
   reaches out, through passt; nothing leads in through it.
   --data-disk, --disc, --usb-disk and --usb-disk-ro attach more raw images
   beside --disk, which stays /dev/vda: the data disks (virtio, read-write),
-  then the one installation disc (a CD-ROM drive on USB), then the sticks (USB
-  mass storage, \"-ro\" read-only), each kind in the order given. Every path
+  then the one installation disc (in a CD-ROM drive), then the sticks (USB mass
+  storage, \"-ro\" read-only), each kind in the order given. Every path
   must name an existing regular file whose length is a positive multiple of 512
   bytes, and no file may be given twice.
   Commands besides pause, resume, stop and status: frame (the picture as a PNG

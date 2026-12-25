@@ -432,13 +432,16 @@ def more_disks(box):
         virtio = {disk: one["bytes"] for disk, one in found.items() if disk.startswith("vd")}
         note(virtio == {"vda": size, "vdb": 32 * MIB, "vdc": 48 * MIB}, "the main disk is vda, the data disks vdb and vdc",
              virtio)
-        usb = {one["bytes"] // MIB: (disk, one) for disk, one in found.items() if one["usb"]}
-        note(sorted(usb) == [8, 16, 24] and usb[8][0] == "sr0" and usb[16][0].startswith("sd"),
-             "a disc in a drive and two sticks, all on USB", {key: value[0] for key, value in usb.items()})
-        places = [usb[mib][1]["usb"] for mib in (8, 16, 24) if mib in usb]
-        note(places == sorted(places), "the disc first, then the sticks as they were given", places)
+        usb = {one["bytes"] // MIB: one for one in found.values() if one["usb"]}
+        disc_ = found.get("sr0", {})
+        note(disc_.get("bytes") == 8 * MIB and sorted(usb) == [16, 24], "a disc in a drive and two sticks on USB",
+             sorted(found))
+        places = [usb[mib]["usb"] for mib in (16, 24) if mib in usb]
+        note(places == sorted(places) and not any("." in place for place in places),
+             "the sticks as they were given, and no hub in between", places)
         note([found.get(disk, {}).get("begins") for disk in ("vdb", "vdc")] == ["DATA---A", "DATA---B"]
-             and [usb[mib][1].get("begins") for mib in (8, 16, 24) if mib in usb] == ["THE-DISC", "STICK--1", "STICK-RO"],
+             and [one.get("begins") for one in (disc_, usb.get(16, {}), usb.get(24, {}))]
+             == ["THE-DISC", "STICK--1", "STICK-RO"],
              "each has the content of its file")
         wrote = [one["bytes"] // MIB for disk, one in found.items() if one.get("wrote") is True]
         note(sorted(wrote) == [16, 32, 48], "the guest writes to the data disks and the one stick only",

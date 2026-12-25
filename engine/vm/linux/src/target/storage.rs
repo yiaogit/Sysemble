@@ -98,9 +98,10 @@ pub fn check(main: &Path, disks: &[Disk]) -> Result<(), HelperError> {
     Ok(())
 }
 
-/// For a machine that has a USB controller `usb`. The disc is a CD-ROM drive on
-/// USB: a disc that was not also made to be written to a stick starts from
-/// nothing else.
+/// For a q35 machine, which has SATA, and that has a USB controller `usb`. The
+/// disc is in a SATA CD-ROM drive, which every firmware and installer knows. In
+/// one on USB, OVMF takes it for writable, and a boot loader that tries to write
+/// to it goes no further (LX18).
 pub fn qemu_arguments(disks: &[Disk]) -> Vec<OsString> {
     let mut line = Vec::new();
     for (index, Disk { kind, path }) in disks.iter().enumerate() {
@@ -113,19 +114,12 @@ pub fn qemu_arguments(disks: &[Disk]) -> Vec<OsString> {
             ),
             path.as_os_str(),
         ));
-        let devices = match kind {
-            Kind::Data => vec![format!("virtio-blk-pci,drive={node}")],
-            Kind::Disc => vec![
-                "usb-bot,id=disc,bus=usb.0".to_owned(),
-                format!("scsi-cd,bus=disc.0,scsi-id=0,lun=0,drive={node}"),
-            ],
-            Kind::Stick | Kind::ReadOnlyStick => {
-                vec![format!("usb-storage,bus=usb.0,drive={node}")]
-            }
+        let device = match kind {
+            Kind::Data => "virtio-blk-pci",
+            Kind::Disc => "ide-cd,bus=ide.0",
+            Kind::Stick | Kind::ReadOnlyStick => "usb-storage,bus=usb.0",
         };
-        for device in devices {
-            line.extend([os("-device"), os(device)]);
-        }
+        line.extend([os("-device"), os(format!("{device},drive={node}"))]);
     }
     line
 }
@@ -218,8 +212,7 @@ mod tests {
             line.to_str().expect("text"),
             format!(
                 "{} -device virtio-blk-pci,drive=disk1 \
-                 {} -device usb-bot,id=disc,bus=usb.0 \
-                 -device scsi-cd,bus=disc.0,scsi-id=0,lun=0,drive=disk2 \
+                 {} -device ide-cd,bus=ide.0,drive=disk2 \
                  {} -device usb-storage,bus=usb.0,drive=disk3 \
                  {} -device usb-storage,bus=usb.0,drive=disk4",
                 node(1, "off"),

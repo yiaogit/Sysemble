@@ -1863,8 +1863,8 @@ def a_target_with_more_disks_a_disc_and_sticks(box):
         (os.path.join(helper.state_dir, "disk.img"), False), (data, False), (other, False)],
         "the main disk is the first, the data disks follow", record["disks"])
     box.check([(disk["device"], disk["file"], disk["read_only"]) for disk in record["removable"]] == [
-        ("scsi-cd", disc, True), ("usb-storage", fixed, True), ("usb-storage", stick, False)],
-        "then the disc, then the sticks, on USB", record["removable"])
+        ("ide-cd", disc, True), ("usb-storage", fixed, True), ("usb-storage", stick, False)],
+        "then the disc in a drive, then the sticks on USB", record["removable"])
     helper.ask("pause")
     refused_ = helper.ask("shutdown")
     box.check(refused_["ok"] is False and refused_["kind"] == "paused", "the power button does nothing while paused",
