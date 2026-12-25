@@ -7,6 +7,7 @@
 use sysemble_api::{ApiError, Arch, ErrorCode, TargetDefinition};
 
 use super::Supervisor;
+use crate::target::service::parse_definition_on;
 
 /// The architecture `name` stands for: an image has Debian's names, a
 /// definition and Rust the processor's own.
@@ -23,14 +24,6 @@ pub(super) fn of_this_host() -> Option<Arch> {
     named(std::env::consts::ARCH)
 }
 
-/// As a definition writes it.
-pub(super) fn written(arch: Arch) -> &'static str {
-    match arch {
-        Arch::Aarch64 => "aarch64",
-        Arch::X86_64 => "x86_64",
-    }
-}
-
 /// Why an image that says `image` of itself is of no use on a host of
 /// `host`. One that says nothing, or nothing known, is not judged.
 pub(super) fn wrong_image(image: Option<&str>, host: Option<Arch>) -> Option<String> {
@@ -38,8 +31,8 @@ pub(super) fn wrong_image(image: Option<&str>, host: Option<Arch>) -> Option<Str
     (image != host).then(|| {
         format!(
             "it is an image for {} hosts, and this one is {}",
-            written(image),
-            written(host)
+            image.as_str(),
+            host.as_str()
         )
     })
 }
@@ -61,6 +54,13 @@ impl Supervisor {
         self.config.arch.or(target.arch).unwrap_or(Arch::Aarch64)
     }
 
+    /// The definition of a target that is to be made, or judged, here. One
+    /// beside the workspace has this host's processor or is refused, before
+    /// anything is touched.
+    pub(super) fn definition_for_here(&self, text: &[u8]) -> Result<TargetDefinition, ApiError> {
+        parse_definition_on(text, self.config.arch)
+    }
+
     /// A workspace is what the host's own processor runs, so its definition
     /// says that or nothing.
     pub(super) fn refuse_other_arch(&self, target: &TargetDefinition) -> Result<(), ApiError> {
@@ -68,10 +68,10 @@ impl Supervisor {
             (Some(here), Some(other)) if target.is_workspace() && other != here => {
                 Err(ApiError::invalid(format!(
                     "arch: the workspace is `{}`, and its definition says `{}`",
-                    written(here),
-                    written(other)
+                    here.as_str(),
+                    other.as_str()
                 ))
-                .with_next(format!("write `arch: {}` or leave it out", written(here))))
+                .with_next(format!("write `arch: {}` or leave it out", here.as_str())))
             }
             _ => Ok(()),
         }
@@ -96,11 +96,11 @@ impl Supervisor {
                 ErrorCode::SysembleHostUnsupported,
                 format!(
                     "the verdict was given on a machine with {}, and this host runs only {} ones; nothing was run",
-                    written(other),
-                    written(here)
+                    other.as_str(),
+                    here.as_str()
                 ),
             )
-            .with_next(format!("replay it on a {} host", written(other)))),
+            .with_next(format!("replay it on a {} host", other.as_str()))),
             None => Ok(()),
         }
     }
@@ -121,7 +121,7 @@ mod tests {
             assert_eq!(wrong_image(Some(wrong), None), None, "{wrong}");
         }
         for arch in [Arch::Aarch64, Arch::X86_64] {
-            assert_eq!(named(written(arch)), Some(arch));
+            assert_eq!(named(arch.as_str()), Some(arch));
         }
     }
 

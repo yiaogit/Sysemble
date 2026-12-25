@@ -1112,7 +1112,7 @@ impl Supervisor {
                     roster.store(&which).definition().ok()?
                 }
             };
-            Some(parse_definition(&text).ok()?.wants_outbound())
+            Some(self.definition_for_here(&text).ok()?.wants_outbound())
         };
         look().unwrap_or(false)
     }
@@ -1155,7 +1155,7 @@ impl Supervisor {
         let existing = roster.store(&which).load().ok().flatten();
         let written = text
             .as_ref()
-            .and_then(|text| crate::target::service::parse_definition(text).ok());
+            .and_then(|text| self.definition_for_here(text).ok());
         let peer = match (&existing, &written) {
             (Some(record), _) => record.is_peer(),
             (None, Some(definition)) => definition.is_peer(),
@@ -1192,7 +1192,10 @@ impl Supervisor {
         // targets and the networks are looked at: a list that cannot be
         // read must not hide a definition that is wrong.
         let definition = match &text {
-            Some(text) => Some(target.before_placing(text, record.memory_mb)?),
+            Some(text) => {
+                self.definition_for_here(text)?;
+                Some(target.before_placing(text, record.memory_mb)?)
+            }
             None => None,
         };
         // A peer target takes room in the host's budget, not the

@@ -38,7 +38,10 @@ impl Bench {
     }
 
     fn with(tag: &str, change: impl FnOnce(&mut SupervisorConfig)) -> (Bench, Client) {
-        let fixture = Fixture::new(tag);
+        Bench::on(Fixture::new(tag), change)
+    }
+
+    fn on(fixture: Fixture, change: impl FnOnce(&mut SupervisorConfig)) -> (Bench, Client) {
         let host = FakePeerHost::new();
         host.with(|state| state.serial_on_start = SERIAL.to_vec());
         let driver = Arc::new(FakeTarget::new());
@@ -100,6 +103,74 @@ fn runner_dirs(home: &Path) -> Vec<PathBuf> {
     fs::read_dir(home.join("runners"))
         .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
         .unwrap_or_default()
+}
+
+/// The host's own processor or none: told by every way to a peer target, in
+/// the same words, before there is a job or a machine.
+#[test]
+fn a_peer_target_for_another_processor_is_refused_by_every_way_to_one() {
+    use sysemble_api::Arch;
+    for (here, other) in [(Arch::Aarch64, Arch::X86_64), (Arch::X86_64, Arch::Aarch64)] {
+        let (bench, client) = Bench::on(Fixture::of("peer-arch", here), |config| {
+            config.baselines = Some(config.home.join("app-baselines"));
+        });
+        fs::create_dir_all(bench.fixture.repo.join(".git")).unwrap();
+        let baseline = bench.fixture.home.path().join("app-baselines/mini");
+        fs::create_dir_all(baseline.join("checks")).unwrap();
+        for (file, text) in [
+            ("baseline.yaml", "apiVersion: sysemble.dev/baseline/v1\nname: mini\ndescription: a test baseline\nchecks: [one]\n"),
+            ("checks/one.yaml", "apiVersion: sysemble.dev/check/v2\ntargets: [main]\nsteps:\n  - boot: {}\n"),
+        ] {
+            fs::write(baseline.join(file), text).unwrap();
+        }
+        let write = |arch: Arch| {
+            let text = TARGET.replace("aarch64", arch.as_str());
+            fs::write(bench.fixture.repo.join("peer.yaml"), text).unwrap();
+        };
+        write(other);
+        let jobs = client.call("job.list", json!({}))["result"].clone();
+        let check = json!({"env": "dev", "file": "check.yaml"});
+        let with_a_baseline = json!({"env": "dev", "file": "check.yaml", "baseline": "mini"});
+        let compared = json!({"env": "dev", "check": "check.yaml", "base": "c1"});
+        let probed = json!({"env": "dev", "check": "check.yaml"});
+        let bisected = json!({
+            "env": "dev", "file": "check.yaml", "good": "a", "bad": "b", "build": "true",
+        });
+        for (method, params) in [
+            ("target.up", json!({"env": "dev", "file": "peer.yaml"})),
+            ("check.run", check.clone()),
+            ("verify.run", check),
+            ("verify.run", with_a_baseline),
+            ("verify.compare", compared),
+            ("verify.probe", probed),
+            ("bisect.run", bisected),
+        ] {
+            let said = client.call(method, params);
+            assert_eq!(
+                error_code(&said),
+                "SYSEMBLE_INVALID_ARGUMENT",
+                "{method}: {said}"
+            );
+            let why = format!(
+                "arch: a `backend: peer` target runs on the host's own processor, so it must be `{0}`; write `arch: {0}`, or leave out `backend` to emulate it",
+                here.as_str()
+            );
+            assert!(error_message(&said).contains(&why), "{method}: {said}");
+        }
+        assert!(bench.host.with(|state| state.launched.is_empty()));
+        assert_eq!(client.call("job.list", json!({}))["result"], jobs);
+        assert!(evidence_dirs(bench.fixture.home.path()).is_empty());
+
+        // For this one it is judged, and the evidence says which it was.
+        write(here);
+        let job = start_verify(&client);
+        let record = client.wait_job(&job, 60)["result"].clone();
+        assert_eq!(record["result"]["verdict"], "pass", "{record}");
+        let id = record["result"]["evidence"].as_str().unwrap();
+        let got = client.call("evidence.get", json!({"id": id}));
+        let manifest = &got["result"]["manifest"];
+        assert_eq!(manifest["machine"]["arch"], here.as_str(), "{got}");
+    }
 }
 
 /// Wait for a peer verdict target's `target.json`. The check must hold the

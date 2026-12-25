@@ -78,6 +78,16 @@ pub enum Arch {
     Aarch64,
 }
 
+impl Arch {
+    /// As a definition writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Arch::X86_64 => "x86_64",
+            Arch::Aarch64 => "aarch64",
+        }
+    }
+}
+
 /// Firmware a target starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -95,7 +105,7 @@ pub enum TargetBackend {
     #[default]
     Emulated,
     /// On the host, beside the workspace, by the host's virtualization:
-    /// arm64 images only, near native speed.
+    /// images for the host's own processor only, near native speed.
     Peer,
     /// The workspace itself, as one of its checkpoints has it: only for a
     /// sealed verdict (MC contract, section 1).
@@ -239,12 +249,12 @@ pub struct TargetDefinition {
     #[serde(rename = "apiVersion")]
     pub api_version: String,
     /// 磁盘镜像（raw 或 qcow2）或 iso；路径相对于工位的 `/work`。是 iso 时从光驱启动。
-    /// `backend: peer` 时只能是带 EFI 分区的 arm64 裸盘。
+    /// `backend: peer` 时只能是带 EFI 分区的裸盘，处理器架构与宿主相同。
     pub image: String,
-    /// 处理器架构：`x86_64` 或 `aarch64`。只有 `backend: workspace` 可以不写，不写就是工位自己的；写了就必须与它相同。
+    /// 处理器架构：`x86_64` 或 `aarch64`。只有 `backend: workspace` 可以不写，不写就是工位自己的；写了就必须与它相同。`backend: peer` 时必须与宿主相同。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arch: Option<Arch>,
-    /// 默认 `emulated`：在工位里模拟。`peer`：在宿主上作为与工位平级的虚拟机运行，只接受 arm64 裸盘，
+    /// 默认 `emulated`：在工位里模拟。`peer`：在宿主上作为与工位平级的虚拟机运行，只接受与宿主同架构的裸盘，
     /// 总有画面与指点设备，没有额外的盘、具名网络与时钟；判定还不能用它。写了 `emulated` 与不写相同。
     /// `workspace`：工位自己，只用于判定；`image` 写 `checkpoint`，另外只能写 `arch`、`cpus`、`memory_mb`、`boot_timeout_s`。
     #[serde(
@@ -583,6 +593,13 @@ impl TargetDefinition {
     /// separate check ([`TargetDefinition::memory_problem`]) because it needs
     /// to know where the target will run.
     pub fn problems(&self) -> Vec<String> {
+        self.problems_on(None)
+    }
+
+    /// The same, and what is wrong with it on a host with the processor
+    /// `host`: a peer target runs on that one or not at all. `None` when
+    /// there is no host to go by.
+    pub fn problems_on(&self, host: Option<Arch>) -> Vec<String> {
         if self.is_workspace() {
             return self.workspace_problems();
         }
@@ -677,7 +694,7 @@ impl TargetDefinition {
             problems.push("firmware: aarch64 targets can only use `uefi`".to_string());
         }
         if self.is_peer() {
-            problems.extend(self.peer_problems());
+            problems.extend(self.peer_problems(host));
         } else if self.network.is_some() {
             problems.push(
                 "network: only a `backend: peer` target has `network`; remove it (an emulated target has the emulator's own network)"
@@ -839,19 +856,21 @@ impl TargetDefinition {
     /// What a `backend: peer` target cannot have (MP contract item 2), each
     /// naming its field, why, and what to do. Whether the image is a raw
     /// disk is looked at where the file can be read.
-    fn peer_problems(&self) -> Vec<String> {
+    fn peer_problems(&self, host: Option<Arch>) -> Vec<String> {
         let mut problems = Vec::new();
-        if self.arch == Some(Arch::X86_64) {
+        if let (Some(here), Some(arch)) = (host.map(Arch::as_str), self.arch) {
+            if arch.as_str() != here {
+                problems.push(format!(
+                    "arch: a `backend: peer` target runs on the host's own processor, so it must be `{here}`; write `arch: {here}`, or leave out `backend` to emulate it"
+                ));
+            }
+        }
+        // Of an aarch64 one it has been said already.
+        if self.firmware() == Firmware::Bios && self.arch != Some(Arch::Aarch64) {
             problems.push(
-                "arch: a `backend: peer` target runs on the host's own processor, so it must be `aarch64`; write `arch: aarch64`, or leave out `backend` to emulate it"
+                "firmware: a `backend: peer` target starts from `uefi`; write `firmware: uefi` or leave it out"
                     .to_string(),
             );
-            if self.firmware() == Firmware::Bios {
-                problems.push(
-                    "firmware: a `backend: peer` target starts from `uefi`; write `firmware: uefi` or leave it out"
-                        .to_string(),
-                );
-            }
         }
         if self.main_is_cdrom() {
             problems.push(
@@ -2523,7 +2542,7 @@ mod tests {
         let of = |change: &dyn Fn(&mut TargetDefinition)| {
             let mut target = peer();
             change(&mut target);
-            target.problems()
+            target.problems_on(Some(Arch::Aarch64))
         };
         let cases: Vec<(Vec<String>, &str, &str)> = vec![
             (
@@ -2596,6 +2615,28 @@ mod tests {
         });
         assert_eq!(both.len(), 2, "{both:?}");
         assert!(both[1].starts_with("firmware:"), "{both:?}");
+        // On a host with that processor only the firmware is wrong, and it
+        // is said once, whichever the processor.
+        for (arch, host) in [
+            (Arch::X86_64, Some(Arch::X86_64)),
+            (Arch::X86_64, None),
+            (Arch::Aarch64, Some(Arch::Aarch64)),
+        ] {
+            let mut target = peer();
+            target.arch = Some(arch);
+            assert_eq!(target.problems_on(host), Vec::<String>::new());
+            target.firmware = Some(Firmware::Bios);
+            let problems = target.problems_on(host);
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(problems[0].starts_with("firmware:"), "{problems:?}");
+        }
+        // And there an aarch64 one is the wrong one.
+        let problems = peer().problems_on(Some(Arch::X86_64));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains("write `arch: x86_64`, or leave out `backend`"),
+            "{problems:?}"
+        );
         // The same definition without `backend: peer` has none of them.
         let mut emulated = peer();
         emulated.backend = None;

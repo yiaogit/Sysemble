@@ -30,7 +30,7 @@ use crate::target::reach::{self, Reach, Reaching};
 use crate::target::recognize::Recognizer;
 use crate::target::roster::Roster;
 use crate::target::screen::LastReading;
-use crate::target::service::{parse_definition, Target};
+use crate::target::service::Target;
 use crate::target::store::{MadeBy, TargetStore};
 
 /// A `check/v1` has one target, and it is `main` (contract N9).
@@ -124,7 +124,7 @@ impl Supervisor {
             )));
         }
         let target_text = self.read_definition(&record.repo.host, target_path)?;
-        let target = parse_definition(&target_text)?;
+        let target = self.definition_for_here(&target_text)?;
         if target.is_workspace() {
             return Err(super::states::only_for_a_verdict());
         }
@@ -470,7 +470,7 @@ impl Supervisor {
                 )));
             }
             let text = self.read_definition(&record.repo.host, &path)?;
-            let parsed = parse_definition(&text).map_err(|error| {
+            let parsed = self.definition_for_here(&text).map_err(|error| {
                 ApiError::new(error.code, format!("targets.{target}: {}", error.message))
             })?;
             if parsed.is_workspace() {

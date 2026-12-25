@@ -234,18 +234,6 @@ fn a_verdict_from_a_host_with_another_processor_is_told_from_one_that_differs() 
     assert_eq!(result(&listed)["evidence"], json!([]), "{listed}");
 }
 
-/// A host with `arch`, and its image for that.
-fn host_with(tag: &str, arch: sysemble_api::Arch) -> Fixture {
-    let fixture = Fixture::new(tag);
-    if arch == sysemble_api::Arch::X86_64 {
-        let manifest = fixture.image_root.join("0.5.0/sysemble-vm.json");
-        let text = fs::read_to_string(&manifest).unwrap();
-        fs::write(&manifest, text.replace("arm64", "amd64")).unwrap();
-    }
-    *fixture.arch.lock().unwrap() = arch;
-    fixture
-}
-
 /// One definition for workspaces of either processor: what it leaves out is
 /// in the evidence, and a replay goes by that.
 #[test]
@@ -256,7 +244,7 @@ fn a_definition_without_an_architecture_fits_both_and_the_evidence_has_the_real_
         (Arch::Aarch64, "aarch64", Arch::X86_64),
         (Arch::X86_64, "x86_64", Arch::Aarch64),
     ] {
-        let (from, _) = Host::worked_on(host_with("own-any", arch));
+        let (from, _) = Host::worked_on(Fixture::of("own-any", arch));
         from.write("target.yaml", &TARGET.replace("arch: aarch64\n", ""));
         let id = from.verified();
         let manifest = from.manifest(&id);
@@ -271,7 +259,7 @@ fn a_definition_without_an_architecture_fits_both_and_the_evidence_has_the_real_
         assert!(report.contains(name), "{report}");
 
         for (here, exit_code) in [(arch, Some(0)), (other, None)] {
-            let to = Host::on(host_with("own-any-to", here));
+            let to = Host::on(Fixture::of("own-any-to", here));
             let state = to.take(&file);
             let asked = json!({"bundle": bundle, "state": state});
             if let Some(exit_code) = exit_code {

@@ -132,6 +132,18 @@ impl Fixture {
         }
     }
 
+    /// On a host with the processor `arch`, and its image for that.
+    pub fn of(tag: &str, arch: sysemble_api::Arch) -> Self {
+        let fixture = Self::new(tag);
+        if arch == sysemble_api::Arch::X86_64 {
+            let manifest = fixture.image_root.join("0.5.0/sysemble-vm.json");
+            let text = fs::read_to_string(&manifest).unwrap();
+            fs::write(&manifest, text.replace("arm64", "amd64")).unwrap();
+        }
+        *fixture.arch.lock().unwrap() = arch;
+        fixture
+    }
+
     pub fn set_mode(&self, mode: &str) {
         fs::write(self.repo.join("fake-mode"), mode).unwrap();
     }

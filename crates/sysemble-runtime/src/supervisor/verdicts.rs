@@ -64,7 +64,7 @@ use crate::target::reach::{self, Reach, Reaching};
 use crate::target::recognize::Recognizer;
 use crate::target::roster::{NetworkBook, NetworkEntry};
 use crate::target::screen::LastReading;
-use crate::target::service::{parse_definition, Target};
+use crate::target::service::Target;
 use crate::target::service::{Placement, SlotChoice};
 use crate::target::store::MadeBy;
 use crate::target::store::{EmulatorSeen, TargetStore};
@@ -337,7 +337,7 @@ impl Supervisor {
                 )));
             }
             let text = self.read_definition(host, &path)?;
-            let parsed = parse_definition(&text).map_err(|error| {
+            let parsed = self.definition_for_here(&text).map_err(|error| {
                 if definition.is_v2() {
                     ApiError::new(error.code, format!("{field}: {}", error.message))
                 } else {
@@ -3641,7 +3641,7 @@ mod tests {
     }
 
     fn definitions(target: &str, steps: serde_json::Value) -> (TargetDefinition, CheckDefinition) {
-        let target = parse_definition(target.as_bytes()).unwrap();
+        let target = crate::target::service::parse_definition(target.as_bytes()).unwrap();
         let check: CheckDefinition = serde_json::from_value(serde_json::json!({
             "apiVersion": "sysemble.dev/check/v1",
             "target": "target.yaml",

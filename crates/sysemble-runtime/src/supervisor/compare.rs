@@ -74,7 +74,10 @@ impl Supervisor {
             ))
             .with_next(format!(
                 "write its target as the workspace itself: `backend: workspace`, `image: checkpoint`, `arch: {}`",
-                super::arch::written(self.config.arch.unwrap_or(sysemble_api::Arch::Aarch64))
+                self.config
+                    .arch
+                    .unwrap_or(sysemble_api::Arch::Aarch64)
+                    .as_str()
             ))
         })
     }
