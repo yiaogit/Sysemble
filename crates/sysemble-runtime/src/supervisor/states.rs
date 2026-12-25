@@ -643,7 +643,7 @@ impl Supervisor {
             memory_mb: plan.target.memory_mb(),
             display: MachineDisplay::default(),
             devices: MachineDevices {
-                disk: "virtio-blk cached+fsync".to_string(),
+                disk: super::beside::DISK.to_string(),
                 keyboard: "none".to_string(),
                 pointer: "none".to_string(),
                 serial: "virtio-console".to_string(),

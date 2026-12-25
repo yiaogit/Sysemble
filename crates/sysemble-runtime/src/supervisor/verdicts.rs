@@ -37,6 +37,7 @@ use sysemble_api::{
     Protection, Reason, Sealed, TargetDefinition, Verdict, VerifyRunParams, COPY_MAX_BYTES,
 };
 
+use super::beside;
 use super::checks::parse_check;
 use super::peers::{
     check_v2_peer_refusal, checker_label, kept_for_verdict, peer_step_refusal, verdict_label,
@@ -1684,7 +1685,8 @@ impl Supervisor {
             runtime_version: env!("CARGO_PKG_VERSION").to_string(),
             emulator: None,
         };
-        let mut machine = self.peer_machine_record(definition, &helper_sha256);
+        let firmware = shared.borrow().firmware.clone();
+        let mut machine = self.peer_machine_record(definition, &helper_sha256, firmware.as_ref());
         if with_checker {
             machine.devices.network = Some(INTERNAL_LINK.to_string());
         }
@@ -1724,6 +1726,7 @@ impl Supervisor {
         &self,
         definition: &TargetDefinition,
         helper_sha256: &str,
+        firmware: Option<&beside::Firmware>,
     ) -> MachineRecord {
         let host = host_system();
         let (default, origin) = super::helper::default_helper_program_with_origin(None);
@@ -1752,13 +1755,13 @@ impl Supervisor {
                 height: display.1,
             },
             devices: MachineDevices {
-                disk: "virtio-blk cached+fsync".to_string(),
-                keyboard: "usb".to_string(),
+                disk: beside::DISK.to_string(),
+                keyboard: beside::KEYBOARD.to_string(),
                 pointer: "usb".to_string(),
                 serial: "virtio-console".to_string(),
                 network: None,
             },
-            boot: "efi, new variable store".to_string(),
+            boot: beside::boot(firmware),
             checkpoint_sha256: None,
         }
     }
@@ -2243,6 +2246,8 @@ struct SharedKept {
     frame_bytes: u64,
     /// Files being brought out: `dst` → the name to take it by.
     coming_out: BTreeMap<String, String>,
+    /// What the first start of a peer target went through.
+    firmware: Option<beside::Firmware>,
     limitations: Vec<String>,
     /// Limitations that are said once however often they apply.
     said: BTreeSet<&'static str>,
@@ -3268,6 +3273,9 @@ impl Site for PeerVerdictSite<'_> {
         placement.clocks = clocks;
         placement.slot = SlotChoice::Known(self.slot);
         target.up_placed(text, &placement, MadeBy::Check)?;
+        if self.shared.borrow().firmware.is_none() {
+            self.shared.borrow_mut().firmware = beside::Firmware::used(&self.peer_dir);
+        }
         self.note_emulator();
         Ok(())
     }

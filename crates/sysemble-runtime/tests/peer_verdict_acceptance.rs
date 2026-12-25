@@ -269,11 +269,8 @@ fn a_virtualized_verdict_passes_and_fails_and_its_evidence_is_virtualized() {
         64,
         "{got}"
     );
-    let os = if cfg!(target_os = "linux") {
-        "Linux"
-    } else {
-        "macOS"
-    };
+    let linux = cfg!(target_os = "linux");
+    let os = if linux { "Linux" } else { "macOS" };
     assert_eq!(machine["host"]["os"], os, "{got}");
     assert!(
         !machine["host"]["version"].as_str().unwrap().is_empty(),
@@ -294,15 +291,21 @@ fn a_virtualized_verdict_passes_and_fails_and_its_evidence_is_virtualized() {
     assert_eq!(
         machine["devices"],
         json!({
-            "disk": "virtio-blk cached+fsync",
-            "keyboard": "usb",
+            "disk": if linux { "virtio-blk cached+fdatasync" } else { "virtio-blk cached+fsync" },
+            "keyboard": if linux { "ps/2" } else { "usb" },
             "pointer": "usb",
             "serial": "virtio-console",
             "network": null,
         }),
         "{got}"
     );
-    assert_eq!(machine["boot"], "efi, new variable store", "{got}");
+    // The stand-in for the helper names no firmware.
+    let boot = if linux {
+        "efi, firmware unknown, new variable store"
+    } else {
+        "efi, new variable store"
+    };
+    assert_eq!(machine["boot"], boot, "{got}");
     assert!(
         machine["recognizer"]
             .as_str()

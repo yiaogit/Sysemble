@@ -3,6 +3,7 @@
 
 pub(crate) mod arch;
 mod awake;
+mod beside;
 mod bisect;
 mod bisect_guest;
 mod budget;
