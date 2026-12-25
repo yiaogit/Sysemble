@@ -2614,7 +2614,7 @@ impl Site for VerifierSite<'_> {
             let about = about_of(&outcome, reaching);
             (target.reach_error(outcome, reaching), about)
         };
-        let prepared = target.reach_prepare().map_err(&told)?;
+        let prepared = target.reach_prepare().map_err(told)?;
         run(&target, &prepared).map_err(|outcome| told(target.reach_settle(&prepared, outcome)))
     }
 
@@ -3164,7 +3164,7 @@ impl Site for PeerVerdictSite<'_> {
             let about = about_of(&outcome, reaching);
             (target.reach_error(outcome, reaching), about)
         };
-        let prepared = target.reach_prepare().map_err(&told)?;
+        let prepared = target.reach_prepare().map_err(told)?;
         let checker = self.checker.map(|one| &one.checker);
         if let Some(checker) = checker {
             match checker.wait_ready(self.keep_going) {
