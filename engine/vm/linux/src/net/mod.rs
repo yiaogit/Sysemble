@@ -115,7 +115,10 @@ impl Network {
                     card: Some(card),
                 }
             }
-            _ => Kind::Isolated { net },
+            _ => {
+                net.write_if_missing(options)?;
+                Kind::Isolated { net }
+            }
         };
         Ok(Self {
             kind,

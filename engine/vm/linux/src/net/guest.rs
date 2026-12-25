@@ -52,6 +52,22 @@ impl GuestNet {
         Ok((net, complaint))
     }
 
+    /// QEMU's isolated network gives the guest an address by DHCP, but names no
+    /// gateway, and without one the guest's firewall fails the start. So a
+    /// machine that was started by hand, without a `net` file, gets one.
+    pub fn write_if_missing(&self, options: &ServeOptions) -> Result<(), HelperError> {
+        let path = options.control_dir().join("net");
+        if path.symlink_metadata().is_ok() {
+            return Ok(());
+        }
+        let text = format!(
+            "address={}/{}\ngateway={}\ndns={}\n",
+            self.address, self.prefix, self.gateway, self.dns
+        );
+        std::fs::write(&path, text)
+            .map_err(|error| HelperError::paths(format!("{}: {error}", path.display())))
+    }
+
     fn read(path: &Path) -> Result<Self, String> {
         // The guest asks for DHCP when `net` is not a regular file.
         if !path.is_file() {
@@ -222,6 +238,19 @@ mod tests {
             Ok((GuestNet::default(), None))
         );
         assert_eq!(GuestNet::default().usable(), Ok(()));
+    }
+
+    #[test]
+    fn a_file_is_written_only_where_there_is_none() {
+        let directory = TempDir::new("net-write");
+        let options = options(&directory, None);
+        let net = GuestNet::default();
+        net.write_if_missing(&options).expect("a new file");
+        let path = options.control_dir().join("net");
+        assert_eq!(GuestNet::read(&path), Ok(net.clone()));
+        std::fs::write(&path, GOOD).expect("the runtime's file");
+        net.write_if_missing(&options).expect("nothing to do");
+        assert_eq!(std::fs::read_to_string(&path).expect("the file"), GOOD);
     }
 
     #[test]
