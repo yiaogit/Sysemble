@@ -14,6 +14,8 @@ bad() { BAD=$((BAD + 1)); printf 'FAIL %s\n' "$*"; }
 
 segment="$ROOT/tools/e2e/lib/prb_segment.sh"
 runner="$ROOT/tools/e2e/runtime_real.sh"
+# shellcheck source=tools/e2e/lib/host.sh
+. "$ROOT/tools/e2e/lib/host.sh"
 # shellcheck source=tools/e2e/lib/prb_segment.sh
 . "$segment"
 # What runtime_real.sh and the MP segment give it.

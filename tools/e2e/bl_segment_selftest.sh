@@ -11,6 +11,8 @@ GOOD=0; BAD=0
 good() { GOOD=$((GOOD + 1)); printf 'PASS %s\n' "$*"; }
 bad() { BAD=$((BAD + 1)); printf 'FAIL %s\n' "$*"; }
 
+# shellcheck source=tools/e2e/lib/host.sh
+. "$ROOT/tools/e2e/lib/host.sh"
 # shellcheck source=tools/e2e/lib/bl_segment.sh
 . "$ROOT/tools/e2e/lib/bl_segment.sh"
 # What runtime_real.sh and the MP segment give it.
