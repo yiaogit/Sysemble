@@ -137,6 +137,7 @@ impl Report {
             format!("  os:        {}", self.os),
             format!("  kernel:    {}", self.kernel),
             format!("  cpus:      {}", self.cpus),
+            "  rosetta:   notSupported".to_owned(),
         ];
         for (name, program) in &self.programs {
             let found = match program {
@@ -270,13 +271,14 @@ impl Question {
 }
 
 /// `QEMU emulator version 11.2.0`, `virtiofsd 1.15.0`, `passt 2026_12_04.…`:
-/// the first word that begins with a digit, or else the first line.
+/// the first word that begins with a digit, or else the whole line. The lines
+/// below are about the licence, whose version is not the program's.
 fn understand(status: ExitStatus, output: &str) -> Result<String, NoVersion> {
     let first = output.lines().next().unwrap_or_default().trim();
     if !status.success() {
         return Err(NoVersion::Broken(format!("{status}: {first}")));
     }
-    let word = output
+    let word = first
         .split_whitespace()
         .find(|word| word.starts_with(|first: char| first.is_ascii_digit()));
     Ok(word.unwrap_or(first).to_owned())
@@ -439,6 +441,15 @@ mod tests {
         assert_eq!(version(&virtiofsd), "1.15.0");
         assert_eq!(version(&passt), "2026_12_04.abc-1");
         assert!(none.is_none());
+
+        // What passt built without a version really says.
+        let unknown = program(
+            &directory,
+            "unknown",
+            "echo passt unknown version; echo GNU General Public License, version 2 or later",
+        );
+        let [unknown] = Program::ask([&Some(unknown)]);
+        assert_eq!(version(&unknown), "passt unknown version");
     }
 
     #[test]
