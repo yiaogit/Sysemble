@@ -55,14 +55,9 @@ pub struct CheckpointMeta {
 
 /// Clone `src` to `dst`. macOS uses `clonefile(2)` and falls back to a copy;
 /// Linux uses `FICLONE` and falls back to a copy that keeps the holes; other
-/// hosts copy. `dst` must not exist.
-pub fn clone_disk(src: &Path, dst: &Path) -> io::Result<()> {
-    clone_disk_how(src, dst).map(|_| ())
-}
-
-/// [`clone_disk`], saying which of the two it came to: a copy takes time and
-/// room, and the user should learn of it.
-pub fn clone_disk_how(src: &Path, dst: &Path) -> io::Result<Placed> {
+/// hosts copy. `dst` must not exist. The result says which of the two it came
+/// to: a copy takes time and room, and the user should learn of it.
+pub fn clone_disk(src: &Path, dst: &Path) -> io::Result<Placed> {
     if !src.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -99,6 +94,20 @@ pub fn clone_disk_how(src: &Path, dst: &Path) -> io::Result<Placed> {
     }
 }
 
+/// On a Linux host, whose file system may well be one that cannot share
+/// blocks, a workspace says so in its warnings, once.
+pub(super) fn say_if_copied(warnings: &mut Vec<String>, placed: Placed) {
+    const COPIED: &str = "the file system of the Sysemble home cannot share blocks between files, \
+         so the disk was copied: every checkpoint, restore and reset takes the time and the room \
+         of a whole copy";
+    if cfg!(target_os = "linux")
+        && matches!(placed, Placed::Copied(_))
+        && !warnings.iter().any(|warning| warning == COPIED)
+    {
+        warnings.push(COPIED.to_string());
+    }
+}
+
 #[cfg(target_os = "macos")]
 extern "C" {
     fn clonefile(
@@ -123,11 +132,22 @@ mod tests {
         let dir = Dir::new("checkpoint");
         let disk = dir.0.join("disk.img");
         sparse_disk(&disk);
-        let how = clone_disk_how(&disk, &dir.0.join("c1.img")).unwrap();
+        let how = clone_disk(&disk, &dir.0.join("c1.img")).unwrap();
         assert_eq!(how == Placed::Cloned, can_clone(&dir.0));
         assert_same_disk(&disk, &dir.0.join("c1.img"));
         clone_disk(&disk, &dir.0.join("c2.img")).unwrap();
         assert_same_disk(&disk, &dir.0.join("c2.img"));
+    }
+
+    #[test]
+    fn a_copy_is_said_once_and_a_clone_not_at_all() {
+        let mut warnings = vec!["another".to_string()];
+        say_if_copied(&mut warnings, Placed::Cloned);
+        assert_eq!(warnings.len(), 1);
+        say_if_copied(&mut warnings, Placed::Copied(1));
+        say_if_copied(&mut warnings, Placed::Copied(2));
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[1].contains("copied"));
     }
 
     #[test]

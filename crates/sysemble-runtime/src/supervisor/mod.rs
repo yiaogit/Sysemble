@@ -68,6 +68,7 @@ use crate::names::resolve_name;
 use crate::nodes::{self, keep::RmPlan, NodeMeta, WorkspaceNodes};
 use crate::oplog::now_timestamp;
 use crate::server::event::EventSink;
+use crate::target::peer::clone::Placed;
 
 pub struct SupervisorConfig {
     pub home: PathBuf,
@@ -2191,7 +2192,7 @@ impl Supervisor {
         &self,
         origin: &OriginRecord,
         paths: &WorkspacePaths,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Placed, ApiError> {
         // The caller holds the source (`up` takes the hold when it accepts
         // the request), so nothing is reserved here: a second hold on top of
         // the first could be refused for no reason when the source is busy
@@ -2210,7 +2211,7 @@ impl Supervisor {
         let target = paths.helper_disk();
         let temp = target.with_extension("img.from-tmp");
         let _ = fs::remove_file(&temp);
-        checkpoint::clone_disk(&source, &temp).map_err(|error| {
+        let placed = checkpoint::clone_disk(&source, &temp).map_err(|error| {
             let _ = fs::remove_file(&temp);
             ApiError::internal(format!(
                 "cannot clone checkpoint {}:{}: {error}",
@@ -2220,7 +2221,8 @@ impl Supervisor {
         fs::rename(&temp, &target).map_err(|error| {
             let _ = fs::remove_file(&temp);
             ApiError::internal(format!("cannot put the cloned disk in place: {error}"))
-        })
+        })?;
+        Ok(placed)
     }
 
     fn connect_with_retry(
@@ -2856,8 +2858,9 @@ impl Supervisor {
         // disk was there.
         if let Some(origin) = &record.origin {
             if !paths.helper_disk().exists() {
-                if let Err(error) = self.clone_origin_disk(origin, &paths) {
-                    return Err(cleanup(error));
+                match self.clone_origin_disk(origin, &paths) {
+                    Ok(placed) => checkpoint::say_if_copied(&mut record.warnings, placed),
+                    Err(error) => return Err(cleanup(error)),
                 }
             }
         }
@@ -3489,14 +3492,14 @@ impl Supervisor {
                 ));
             }
             let clone_started = Instant::now();
-            checkpoint::clone_disk(&paths.helper_disk(), &temp.join("disk.img")).map_err(
-                |error| {
+            let placed = checkpoint::clone_disk(&paths.helper_disk(), &temp.join("disk.img"))
+                .map_err(|error| {
                     ApiError::internal(format!(
                         "checkpoint clone failed from {}: {error}",
                         paths.helper_disk().display()
                     ))
-                },
-            )?;
+                })?;
+            checkpoint::say_if_copied(&mut record.warnings, placed);
             clone_ms = clone_started.elapsed().as_millis() as u64;
             self.trace("clone");
             if self.config.fail_checkpoint_meta {
@@ -3741,12 +3744,12 @@ impl Supervisor {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        if let Err(error) = checkpoint::clone_disk(&source, &temp) {
+        let placed = checkpoint::clone_disk(&source, &temp).map_err(|error| {
             let _ = fs::remove_file(&temp);
-            return Err(ApiError::internal(format!(
+            ApiError::internal(format!(
                 "cannot clone checkpoint disk: {error}; the original vm-disk.img is unchanged"
-            )));
-        }
+            ))
+        })?;
         if let Err(error) = fs::rename(&temp, paths.helper_disk()) {
             let _ = fs::remove_file(&temp);
             return Err(ApiError::internal(format!(
@@ -3758,8 +3761,11 @@ impl Supervisor {
         self.forget_target(&name);
         record.head = Some(params.checkpoint.clone());
         record.host_public_key = None;
+        checkpoint::say_if_copied(&mut record.warnings, placed);
         if was_ready {
-            let spec = self.spec_from_record(&record, true)?;
+            let mut spec = self.spec_from_record(&record, true)?;
+            // The start replaces the warnings of the record with these.
+            checkpoint::say_if_copied(&mut spec.warnings, placed);
             self.run_up(spec, None)?;
             record = self.records().get(&name).cloned().unwrap_or(record);
             record.head = Some(params.checkpoint.clone());
@@ -3860,13 +3866,13 @@ impl Supervisor {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        if let Err(error) = checkpoint::clone_disk(&base_disk, &temp) {
+        let placed = checkpoint::clone_disk(&base_disk, &temp).map_err(|error| {
             let _ = fs::remove_file(&temp);
-            return Err(ApiError::internal(format!(
+            ApiError::internal(format!(
                 "cannot clone the base disk {}: {error}",
                 base_disk.display()
-            )));
-        }
+            ))
+        })?;
         if let Err(error) = fs::rename(&temp, paths.helper_disk()) {
             let _ = fs::remove_file(&temp);
             return Err(ApiError::internal(format!(
@@ -3882,8 +3888,11 @@ impl Supervisor {
         write_record(&paths, &record)
             .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
         self.records().insert(name.clone(), record.clone());
+        checkpoint::say_if_copied(&mut record.warnings, placed);
         if was_ready {
-            let spec = self.spec_from_record(&record, true)?;
+            let mut spec = self.spec_from_record(&record, true)?;
+            // The start replaces the warnings of the record with these.
+            checkpoint::say_if_copied(&mut spec.warnings, placed);
             self.run_up(spec, None)?;
             record = self.records().get(&name).cloned().unwrap_or(record);
             record.head = None;
