@@ -1,0 +1,53 @@
+== cache policy: (default of virtiofsd: auto)
+sysemble-repo on /work type virtiofs (rw,relatime)
+guest clock minus host clock (after ssh returned): -0.479 s
+
+-- replaced-by-rename
+    READ old-content -> [(0.0, 'old-content'), (1.003, 'new-content-longer')]
+    READ old-content -> [(0.0, 'old-content'), (1.003, 'new-content-longer')]
+    READ old-content -> [(0.0, 'old-content'), (1.003, 'new-content-longer')]
+    READ old-content -> [(0.0, 'old-content'), (1.002, 'new-content-longer')]
+    READ old-content -> [(0.0, 'old-content'), (1.001, 'new-content-longer')]
+
+-- same-length-by-rename
+    READ old-content -> [(0.0, 'old-content'), (1.005, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'old-content'), (1.003, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'old-content'), (1.003, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'old-content'), (1.005, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'old-content'), (1.001, 'NEW-CONTENT')]
+
+-- overwritten-in-place
+    READ old-content -> [(0.0, 'new-content-longer')]
+    READ old-content -> [(0.0, 'new-content-longer')]
+    READ old-content -> [(0.0, 'new-content-longer')]
+    READ old-content -> [(0.0, 'new-content-longer')]
+    READ old-content -> [(0.0, 'new-content-longer')]
+
+-- same-length-in-place
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+
+-- created
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+
+-- deleted
+    READ old-content -> [(0.0, 'old-content'), (1.004, 'FileNotFoundError')]
+    READ old-content -> [(0.0, 'old-content'), (1.003, 'FileNotFoundError')]
+    READ old-content -> [(0.0, 'old-content'), (1.003, 'FileNotFoundError')]
+    READ old-content -> [(0.0, 'old-content'), (1.004, 'FileNotFoundError')]
+    READ old-content -> [(0.0, 'old-content'), (1.003, 'FileNotFoundError')]
+
+-- saved ten times, every 0.45 s
+    [('v2 size=2', -0.377), ('v4 size=2', -0.273), ('v6 size=2', -0.171), ('v8 size=2', -0.066), ('v10 size=3', 0.037), ('END reads=2582', 0.0)]
+   find /work/tree -type f -exec stat -c %s {} + | wc -l          ms: [67, 10, 9, 9]
+   cat $(find /work/tree -type f) | wc -c                         ms: [141, 165, 214, 122]
+   grep -rl zzz /work/tree | wc -l                                ms: [124, 118, 101, 102]
+   300 MB read three times: ['1.6 GB/s', '2.9 GB/s', '3.5 GB/s']
+left: none

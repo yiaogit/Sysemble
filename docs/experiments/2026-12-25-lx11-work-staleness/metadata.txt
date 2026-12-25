@@ -1,0 +1,53 @@
+== cache policy: metadata
+sysemble-repo on /work type virtiofs (rw,relatime)
+guest clock minus host clock (after ssh returned): -0.226 s
+
+-- replaced-by-rename
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+
+-- same-length-by-rename
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+
+-- overwritten-in-place
+    READ old-content -> [(0.0, 'new-content-longer')]
+    READ old-content -> [(0.0, 'new-content-longer')]
+    READ old-content -> [(0.0, 'new-content-longer')]
+    READ old-content -> [(0.0, 'new-content-longer')]
+    READ old-content -> [(0.0, 'new-content-longer')]
+
+-- same-length-in-place
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+    READ old-content -> [(0.0, 'NEW-CONTENT')]
+
+-- created
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+    READ FileNotFoundError -> [(0.0, 'new-content-longer')]
+
+-- deleted
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+    READ old-content -> [(0.0, 'old-content')]
+
+-- saved ten times, every 0.45 s
+    [('END reads=2582', 0.0)]
+   find /work/tree -type f -exec stat -c %s {} + | wc -l          ms: [83, 5, 4, 6]
+   cat $(find /work/tree -type f) | wc -c                         ms: [267, 316, 287, 274]
+   grep -rl zzz /work/tree | wc -l                                ms: [167, 182, 143, 169]
+   300 MB read three times: ['5.4 GB/s', '5.0 GB/s', '5.1 GB/s']
+left: none
