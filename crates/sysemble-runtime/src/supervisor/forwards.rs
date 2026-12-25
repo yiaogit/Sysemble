@@ -277,7 +277,8 @@ impl ForwardLedger {
 
 /// Into a workspace: to its own address, as SSH goes, and where nothing
 /// takes the connection there, to its loopback over SSH. A server that
-/// listens on `localhost` alone is reached that way.
+/// listens on `localhost` alone is reached that way, and any server while
+/// the system does not let this program onto the local network.
 struct IntoWorkspace {
     /// `None`: the machine is on no network of the host's, and SSH reaches
     /// it by a socket file.
@@ -300,11 +301,25 @@ impl IntoWorkspace {
     }
 }
 
+/// Whether another way in is worth trying. Refused: no server at that
+/// address. The others are what macOS answers an app that the user has not
+/// (yet) allowed to reach devices on the local network, which the guests are
+/// to it; `ssh` is let through all the same.
+fn turned_away(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkUnreachable
+            | io::ErrorKind::PermissionDenied
+    )
+}
+
 impl Way for IntoWorkspace {
     fn connect(&self) -> io::Result<GuestStream> {
         if let Some(address) = self.address {
             match self.direct(address) {
-                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
+                Err(error) if turned_away(error.kind()) => {}
                 answered => return answered.map(GuestStream::Tcp),
             }
         }

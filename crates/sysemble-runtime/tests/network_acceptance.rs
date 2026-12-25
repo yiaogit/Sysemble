@@ -35,8 +35,8 @@ struct Bench {
     host: FakePeerHost,
     client: Client,
     dialled: Dialled,
-    /// The guest's server listens on its loopback alone.
-    on_loopback: Arc<AtomicBool>,
+    /// Why the guest's own address does not answer; `None` when it does.
+    unanswered: Arc<Mutex<Option<std::io::ErrorKind>>>,
 }
 
 /// A server that sends back what it gets.
@@ -70,14 +70,14 @@ impl Bench {
             .with_peer_host(Arc::new(host.clone()))
             .with_target_driver(Arc::new(FakeTarget::new()));
         config.display_without_desktop = true;
-        let on_loopback: Arc<AtomicBool> = Arc::default();
+        let unanswered: Arc<Mutex<Option<std::io::ErrorKind>>> = Arc::default();
         config.forward_dial = Some({
             let dialled = Arc::clone(&dialled);
-            let on_loopback = Arc::clone(&on_loopback);
+            let unanswered = Arc::clone(&unanswered);
             Arc::new(move |address, port| {
                 dialled.lock().unwrap().push((address, port));
-                if on_loopback.load(Ordering::SeqCst) {
-                    return Err(std::io::ErrorKind::ConnectionRefused.into());
+                if let Some(why) = *unanswered.lock().unwrap() {
+                    return Err(why.into());
                 }
                 TcpStream::connect((Ipv4Addr::LOCALHOST, guest))
             })
@@ -93,7 +93,7 @@ impl Bench {
             host,
             client,
             dialled,
-            on_loopback,
+            unanswered,
         };
         bench.up();
         bench
@@ -410,7 +410,7 @@ fn a_server_on_the_workspaces_loopback_alone_is_reached_over_ssh() {
     let bench = Bench::new("fwd-loopback");
     // The workspace of the stand-in executor is this host.
     let server = echo();
-    bench.on_loopback.store(true, Ordering::SeqCst);
+    *bench.unanswered.lock().unwrap() = Some(std::io::ErrorKind::ConnectionRefused);
     let sockets = || {
         let mine = format!("fwd-{}-", std::process::id());
         fs::read_dir(sysemble_runtime::exec::ssh::control_dir())
@@ -438,6 +438,33 @@ fn a_server_on_the_workspaces_loopback_alone_is_reached_over_ssh() {
         wait_until(Duration::from_secs(5), || sockets() == 0),
         "its socket file is gone with it"
     );
+}
+
+/// macOS answers an app that may not reach the local network as if there were
+/// no way to the guest; SSH gets there all the same. What says nothing of the
+/// kind is not tried twice.
+#[test]
+fn where_the_system_keeps_the_app_off_the_local_network_ssh_carries_the_forward() {
+    let bench = Bench::new("fwd-kept-off");
+    let server = echo();
+    let port = bench.open(json!({"guest_port": server}));
+    for why in [
+        std::io::ErrorKind::HostUnreachable,
+        std::io::ErrorKind::NetworkUnreachable,
+        std::io::ErrorKind::PermissionDenied,
+    ] {
+        *bench.unanswered.lock().unwrap() = Some(why);
+        drop(talk(port));
+    }
+    *bench.unanswered.lock().unwrap() = Some(std::io::ErrorKind::TimedOut);
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut rest = Vec::new();
+    let _ = stream.read_to_end(&mut rest);
+    assert!(rest.is_empty());
+    assert!(!refused(port), "the forward itself stays open");
 }
 
 #[test]
