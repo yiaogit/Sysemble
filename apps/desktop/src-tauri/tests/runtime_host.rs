@@ -778,6 +778,64 @@ fn the_app_opens_and_closes_a_workspace_window_in_the_language_of_the_interface(
 }
 
 #[test]
+fn the_user_opens_a_port_of_a_workspace_from_the_app_and_closes_it() {
+    let fixture = support::Fixture::new("forward");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    host.set_lang(Lang::En);
+    let up = host
+        .call(
+            "env.up",
+            json!({"name": "dev", "repo": fixture.repo.display().to_string(), "network": "off"}),
+        )
+        .expect("env.up");
+    let waited = host
+        .call("job.wait", json!({"job": up["job"], "timeout_s": 30}))
+        .expect("job.wait");
+    assert_eq!(waited["state"], "succeeded", "{waited}");
+
+    // The gate is on, and the user is not held by it: asking here is the yes.
+    let opened = host.env_forward("dev", "add", Some(8000), None);
+    assert!(opened.ok, "{:?}", opened.error);
+    let opened = opened.data.unwrap();
+    assert_eq!(opened["changed"], true);
+    let forward = opened["forward"].clone();
+    assert_eq!(forward["host"], "127.0.0.1");
+    assert_eq!(forward["by"], "user");
+    let port = u16::try_from(forward["host_port"].as_u64().unwrap()).unwrap();
+    assert!(host.pending().approvals.is_empty());
+
+    // It is in the snapshot the window draws from, whole.
+    let shown = || {
+        let snapshot = serde_json::to_value(host.snapshot()).unwrap();
+        snapshot["stations"][0]["status"]["forwards"].clone()
+    };
+    assert_eq!(shown(), json!([forward]));
+
+    // What the runtime refuses says what is wrong and what to do about it.
+    let taken = host.env_forward("dev", "add", Some(9000), Some(port));
+    let taken = taken.error.expect("the port is taken");
+    assert_eq!(taken.method, "env.forward");
+    assert_eq!(taken.code, "SYSEMBLE_BUSY");
+    assert!(
+        taken.message.contains(&port.to_string()),
+        "{}",
+        taken.message
+    );
+    assert!(taken.next.is_some());
+    let missing = host.target_forward("dev", "t1", "add", Some(80), None);
+    let missing = missing.error.expect("no such target");
+    assert_eq!(missing.method, "target.forward");
+    assert_eq!(missing.code, "SYSEMBLE_NOT_FOUND");
+
+    let closed = host.env_forward("dev", "remove", None, Some(port));
+    assert!(closed.ok, "{:?}", closed.error);
+    assert!(shown().is_null(), "{}", shown());
+
+    host.shutdown();
+}
+
+#[test]
 fn a_person_goes_back_to_a_checkpoint_and_starts_a_stopped_workspace_as_it_was() {
     let fixture = support::Fixture::new("restore");
     let host = fixture.start();

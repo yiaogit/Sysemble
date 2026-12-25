@@ -1407,6 +1407,24 @@ kbd {
   max-height: 46vh;
 }
 
+/* the ports of the machine that are open on this Mac */
+.forwards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.forwards .ends {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s2);
+}
+
+.forwards .ends code {
+  user-select: all;
+}
+
 .reach {
   display: flex;
   flex-wrap: wrap;

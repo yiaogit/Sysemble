@@ -14,7 +14,7 @@
   const I = window.I18N;
   const t = I.t;
   const logic = window.SysembleLogic;
-  const { h, svg, icon, mark, markIcon, button, segmented, choice, facts, section, empty, copyText, copyable, shortened, menuButton, closeMenu, sheet, formFields } = window.SysembleParts;
+  const { h, svg, icon, mark, markIcon, button, segmented, choice, facts, section, empty, copyText, copyButton, copyable, shortened, menuButton, closeMenu, sheet, formFields } = window.SysembleParts;
 
   const tauri = window.__TAURI__;
   let invoke =
@@ -61,14 +61,15 @@
     chainMissing: false, // this app has no commands for claims
     comparing: null, // the claim whose check is being run before and now
     claimsOpen: false, // the machine's page shows its claims in place of the picture
-    backends: new Map(), // by "workspace/target": what kind of machine it is
+    backends: new Map(), // by "workspace/target": { backend, devices }, what kind of machine it is
     budget: null, // { text, at }: the runtime's summary, for the memory budget
     pending: null, // { env, action } while something is done to a workspace
     fastWanted: true, // the live picture of a target opens when it can
-    backend: null, // { env, name, backend, window, at } from target.status
+    backend: null, // { env, name, backend, window, devices, forwards, at } from target.status
+    closing: new Set(), // the forwards being closed, by their key
     windowSending: new Set(), // machines with a window command on its way
     windowActs: new Map(), // which command that is, by machine
-    windowTurn: 0, // counts up when one starts and ends: an answer read across that is old
+    windowTurn: 0, // counts up when one starts and ends, and when a forward was opened or closed: an answer read across that is old
     desk: null, // the last picture of the workspace's own display (design 0024)
     openDetails: new Set(),
     dismissed: loadDismissed(),
@@ -420,7 +421,7 @@
       target: record.target || "",
       method: record.method || "",
     }).trim();
-    const what = windowWords(record);
+    const what = windowWords(record) || forwardWords(record);
     return what ? `${said} · ${what}` : said;
   }
 
@@ -430,6 +431,14 @@
     if (!what) return "";
     if (what.text) return what.text;
     return (what.name ? `${what.name}: ` : "") + t(`window.asked.${what.act}`);
+  }
+
+  // Which forward was opened or closed, for the rows of the two methods.
+  function forwardWords(record) {
+    const what = logic.forwardRecord(record);
+    if (!what) return "";
+    const ends = [what.target, what.address || t("forward.free"), what.guestPort ? `→ ${what.guestPort}` : ""].filter(Boolean).join(" ");
+    return t(`forward.did.${what.act}`, { ends });
   }
 
   // A History row in words. A decision on a held request says which way it
@@ -625,11 +634,23 @@
   // What a held request asks for, in one line: "删除工位 dev", "dev 想通网".
   // `item` is an approval as `approval.list` gives it, or a Pending item.
   function gateTitle(item) {
-    const asked = item.gate === "credential" ? logic.credentialAsked(item.summary) : null;
-    return asked
-      ? t("decide.gate.credential.named", { env: item.env || asked.env, name: asked.name })
-      : t(`decide.gate.${item.gate}`, { env: item.env || "" });
+    const gate = logic.grantOf(item);
+    const asked = askedOf(item);
+    if (!asked) return t(`decide.gate.${gate}`, { env: item.env || "" });
+    const env = item.env || asked.env;
+    if (gate === "forward") return t(asked.address ? "decide.gate.forward.named" : "decide.gate.forward.free", { machine: machineName(env, asked.target), address: asked.address, port: asked.guestPort });
+    return t(`decide.gate.${gate}.named`, { env, name: asked.name || asked.target });
   }
+
+  // What the runtime's sentence about a request names, for the gates whose
+  // sentence says more than the workspace; null when it is not such a one.
+  function askedOf(item) {
+    const read = { credential: logic.credentialAsked, forward: logic.forwardAsked, outbound: logic.outboundAsked }[logic.grantOf(item)];
+    return read ? read(item.summary) : null;
+  }
+
+  // "dev", or "target main of dev", within a sentence.
+  const machineName = (env, target) => (target ? t("machine.target", { name: target, env }) : env);
 
   // How long the request itself waits: how long it has, and until when.
   function waitedText(item, now) {
@@ -645,19 +666,24 @@
   function grantFacts(item, now) {
     const grant = logic.approvalFacts(item);
     if (!grant) return null;
-    const asked = item.gate === "credential" ? logic.credentialAsked(item.summary) : null;
+    const asked = askedOf(item);
     const env = item.env || (asked && asked.env) || "—";
     const view = stationOf(env);
-    const names = { env, name: asked ? asked.name : "", hosts: asked ? asked.hosts.join(t("list.sep")) : "", kind: asked ? t(`cred.kind.${asked.kind}`) : "" };
+    const names = { env, name: asked ? asked.name || asked.target : "" };
+    if (asked && grant.gate === "credential") Object.assign(names, { hosts: asked.hosts.join(t("list.sep")), kind: t(`cred.kind.${asked.kind}`) });
+    if (asked && grant.gate === "forward") Object.assign(names, { address: asked.address, port: asked.guestPort });
+    const form = !asked ? "" : grant.gate === "forward" && !asked.address ? ".free" : ".named";
     const pairs = [
       // A signature is about a bundle, not about a machine; which one and
-      // with which key stands in the request's own sentence.
-      grant.gate === "evidence_sign" ? ["grant.asked", item.summary] : ["grant.machine", view ? `${env} · ${t(`state.${stateOf(view)}`)}` : t("grant.machine.absent", names)],
-      ["grant.allows", t(asked ? "grant.allows.credential.named" : `grant.allows.${grant.gate}`, names)],
+      // with which key stands in the request's own sentence. The same where
+      // that sentence cannot be taken apart.
+      grant.gate === "evidence_sign" || (!asked && (grant.gate === "forward" || grant.gate === "outbound")) ? ["grant.asked", item.summary] : null,
+      grant.gate === "evidence_sign" ? null : ["grant.machine", asked && asked.target ? machineName(env, asked.target) : view ? `${env} · ${t(`state.${stateOf(view)}`)}` : t("grant.machine.absent", names)],
+      ["grant.allows", t(`grant.allows.${grant.gate}${form}`, names)],
       ["grant.until", [t(`grant.until.${grant.until}`, names), t(`grant.back.${grant.back}`, names)].join(I.lang() === "zh" ? "" : " ").trim()],
       ["grant.request", waitedText(item, now)],
     ];
-    return h("dl", { class: "grant" }, ...pairs.flatMap(([key, text]) => [h("dt", { text: t(key) }), h("dd", { text })]));
+    return h("dl", { class: "grant" }, ...pairs.filter(Boolean).flatMap(([key, text]) => [h("dt", { text: t(key) }), h("dd", { text })]));
   }
 
   function decisionRow(item, index, now) {
@@ -1152,7 +1178,7 @@
   }
 
   // Everything else that can be done to the machine. What later packages add
-  // to a machine (suspend, disks, forwarded ports) goes into this list.
+  // to a machine (suspend, disks) goes into this list.
   function moreItems(view, actions, target) {
     const name = view.list.name;
     const busy = Boolean(ui.pending);
@@ -1161,11 +1187,13 @@
       items.push({ label: t("action.discard"), disabled: busy, run: () => ask("discard", {}, { name, id: actions.discard }, () => runStationAction(name, "discard")) }, null);
     }
     if (actions.changes) items.push({ label: t("action.changes"), note: t("cost.changes"), disabled: busy, run: () => runStationAction(name, "changes") });
-    if (target && screenBackend(name, target.name) === "emulated" && userControls(view) && target.state === "running") {
+    if (target && target.display && screenBackend(name, target.name) === "emulated" && userControls(view) && target.state === "running") {
       items.push({ label: t(ui.fastWanted ? "screen.fast.turnoff" : "screen.fast.turnon"), run: toggleFast });
     }
+    const offer = logic.forwardOffer(view, target, target ? targetKind(name, target.name) : null);
+    if (offer) items.push({ label: t("forward.menu"), note: offer.enabled ? null : t("forward.menu.off"), disabled: !offer.enabled, run: () => askForward(name, target ? target.name : null) });
     items.push(null);
-    items.push({ label: t("machine.about"), run: () => showDetail({ kind: "about", id: name }) });
+    items.push({ label: t("machine.about"), run: () => showDetail({ kind: "about", id: target ? `${name} ${target.name}` : name }) });
     items.push({ label: t("machine.records"), run: () => openRecords({ machine: name }) });
     items.push({ label: t("machine.credentials"), run: () => go("settings", "credentials") });
     return items;
@@ -1176,7 +1204,7 @@
     const doing = ui.pending && ui.pending.env === name ? ui.pending.action : null;
     const busy = Boolean(ui.pending) || [...ui.windowSending].some((key) => key.split("/")[0] === name);
     const line = target
-      ? windowLine(view, target.name, screenWindow(name, target.name), target.state === "running")
+      ? windowLine(view, target.name, target.display ? screenWindow(name, target.name) : null, target.state === "running")
       : windowLine(view, null, logic.envWindow(view.status), stateOf(view) === "ready");
     const buttons = [...(line ? line.buttons : [])];
     if (actions.terminal) {
@@ -1203,23 +1231,44 @@
   const SCREEN_MIN_GAP_MS = 67; // at most 15 pictures a second
   const SCREEN_IDLE_MS = 400;
 
+  // The target the page of this workspace shows, whether it has a display or
+  // not; null while it shows the workspace itself.
+  function pageTarget(name) {
+    const view = stationOf(name);
+    const shown = view ? shownTarget(view) : null;
+    return (shown && list(targetsOf(name)).find((target) => target.name === shown)) || null;
+  }
+
   // The target whose picture is on the page: the one the page shows, when it
   // has a display. A stopped one keeps its last picture.
   function screenTarget(name) {
-    const view = stationOf(name);
-    const shown = view ? shownTarget(view) : null;
-    return (shown && list(targetsOf(name)).find((target) => target.name === shown && target.display)) || null;
+    const target = pageTarget(name);
+    return target && target.display ? target : null;
+  }
+
+  // What the status of the target on the page said last; null while it has
+  // not been read, or the target does not run.
+  function targetRead(env, name) {
+    const known = ui.backend;
+    return known && known.env === env && known.name === name ? known : null;
+  }
+
+  // What sort of machine a target is: as last read for the page, else as it
+  // was when it was first seen running. What it was given for this start is
+  // only in the first.
+  function targetKind(env, name) {
+    return targetRead(env, name) || ui.backends.get(`${env}/${name}`) || null;
   }
 
   function screenBackend(env, name) {
-    const known = ui.backend;
-    return known && known.env === env && known.name === name ? known.backend : null;
+    const known = targetRead(env, name);
+    return known ? known.backend : null;
   }
 
   // The window of a target, when the page knows of one.
   function screenWindow(env, name) {
-    const known = ui.backend;
-    return known && known.env === env && known.name === name ? known.window || null : null;
+    const known = targetRead(env, name);
+    return (known && known.window) || null;
   }
 
   // Whether the page may send the person's clicks and keys to this target.
@@ -1952,7 +2001,7 @@
   }
 
   // Read a target's status into `ui.backend`. An answer that a window
-  // command overtook is from before it and is dropped.
+  // command or a forward overtook is from before it and is dropped.
   let targetReading = null; // the machine whose status is being read by the poll
   async function readTargetStatus(env, name) {
     const turn = ui.windowTurn;
@@ -1964,10 +2013,10 @@
     }
     if (ui.selected !== env || ui.windowTurn !== turn) return;
     // Another target took its place on the page meanwhile.
-    if ((screenTarget(env) || {}).name !== name) return;
+    if ((pageTarget(env) || {}).name !== name) return;
     const shown = (known) =>
       known
-        ? JSON.stringify([known.env, known.name, known.backend, known.window && [known.window.known, known.window.open, known.window.fullscreen]])
+        ? JSON.stringify([known.env, known.name, known.backend, known.window && [known.window.known, known.window.open, known.window.fullscreen], known.devices, known.forwards])
         : "null";
     const before = shown(ui.backend);
     ui.backend = logic.targetKnown(ui.backend, env, name, answer, Date.now());
@@ -1984,9 +2033,9 @@
       const key = `${env}/${target.name}`;
       if (target.state === "running" && !ui.backends.has(key)) {
         const status = await read("target.status", { env, name: target.name });
-        if (status.ok && status.data.backend) ui.backends.set(key, status.data.backend);
+        if (status.ok && status.data.backend) ui.backends.set(key, { backend: status.data.backend, devices: logic.targetDevices(status.data) });
       }
-      target.peer = ui.backends.get(key) === "peer";
+      target.peer = (ui.backends.get(key) || {}).backend === "peer";
     }
     ui.targets.set(env, { list: targets, at: Date.now() });
     return JSON.stringify(targetsOf(env)) !== before;
@@ -2087,7 +2136,7 @@
       if (await readTargets(env)) render(true);
     }
     if (ui.selected === env) {
-      const target = screenTarget(env);
+      const target = pageTarget(env);
       if (!target || target.state !== "running") {
         if (ui.backend && ui.backend.env === env) {
           ui.backend = null;
@@ -2230,8 +2279,42 @@
       .map((line) => t(`boundary.${line.key}.${line.value}`, { n: line.count || 0, names: (line.names || []).join(t("list.sep")) }));
   }
 
-  function reachBlock(view) {
-    return h("section", { class: "block" }, h("h3", { class: "block-title", text: t("station.boundary") }), h("ul", { class: "reach" }, ...boundaryLines(view).map((text) => h("li", { text }))));
+  // The ports of this machine that are open on this Mac (design 0029): the
+  // workspace's own from its status, a target's from the status read for the
+  // page. Nothing at all when there are none.
+  function forwardsBlock(view, target, now) {
+    const env = view.list.name;
+    const known = target ? targetRead(env, target.name) : view.status;
+    const rows = logic.forwardRows(known && known.forwards);
+    if (rows.length === 0) return null;
+    return h(
+      "section",
+      { class: "forwards", "aria-label": t("forward.title") },
+      h("h3", { class: "block-title", text: t("forward.title") }),
+      h(
+        "div",
+        { class: "list" },
+        ...rows.map((row) =>
+          h(
+            "div",
+            { class: "row" },
+            h("span", { class: "ends" }, h("code", { text: row.address }), t("forward.to", { port: row.guestPort })),
+            h("span", { class: "text sub", title: exact(row.since), text: [t(`forward.by.${row.by}`), I.relative(row.since, now)].filter(Boolean).join(" · ") }),
+            copyButton(row.address, row.address),
+            button(ui.closing.has(row.key) ? t("action.working") : t("forward.close"), () => closeForward(env, target ? target.name : null, row), { small: true, disabled: ui.closing.has(row.key), "aria-label": t("forward.close.of", { address: row.address }) }),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // The lines are the workspace's. A target on the page that was let out says
+  // so among them: "Network: off" is not true of it.
+  function reachBlock(view, target) {
+    const said = target && targetRead(view.list.name, target.name);
+    const lines = boundaryLines(view);
+    if (said && said.devices && said.devices.outbound) lines.unshift(t("boundary.outbound", { name: target.name }));
+    return h("section", { class: "block" }, h("h3", { class: "block-title", text: t("station.boundary") }), h("ul", { class: "reach" }, ...lines.map((text) => h("li", { text }))));
   }
 
   function latestOf(name) {
@@ -2315,8 +2398,9 @@
       head,
       picture,
       ...list(view.status && view.status.warnings).map((warning) => h("p", { class: "problem", text: warning })),
+      forwardsBlock(view, target, now),
       nowBlock(view, now),
-      view.status ? reachBlock(view) : null,
+      view.status ? reachBlock(view, target) : null,
     );
   }
 
@@ -3012,23 +3096,45 @@
 
   /* the machine itself */
 
-  function aboutDetail(name, now) {
+  // `id` is the workspace, or "workspace target" for one of its targets: what
+  // is known of that one, then the workspace it belongs to.
+  function aboutDetail(id, now) {
+    const [name, targetName] = id.split(" ");
     const view = stationOf(name);
-    if (!view) return [h("p", { class: "sub", text: t("detail.gone") })];
+    const target = targetName ? list(targetsOf(name)).find((one) => one.name === targetName) : null;
+    if (!view || (targetName && !target)) return [h("p", { class: "sub", text: t("detail.gone") })];
     const status = view.status || {};
     return [
-      detailTop(name, t("machine.about")),
+      ...(target ? aboutTarget(name, target) : [detailTop(name, t("machine.about"))]),
       section(t("station.boundary"), ...boundaryLines(view).map((text) => h("p", { text }))),
       facts([
         [t("detail.repo"), status.repo && status.repo.access !== "none" ? status.repo.host : null],
         [t("detail.address"), view.list.address || status.address],
         [t("detail.memory"), status.memory_mb || view.list.memory_mb ? t("unit.mib", { n: status.memory_mb || view.list.memory_mb }) : ""],
         [t("detail.cpus"), status.cpus],
+        [t("detail.sound"), status.sound ? t("detail.sound.on") : null],
         [t("detail.image"), status.image],
         [t("detail.created"), status.created_at ? I.relative(status.created_at, now) : ""],
         [t("detail.session"), view.list.session],
         [t("detail.id"), status.id ? copyable(status.id, t("detail.id")) : null],
       ]),
+    ];
+  }
+
+  // What a target was given for this start is said only when it was given.
+  function aboutTarget(env, target) {
+    const kind = targetKind(env, target.name);
+    const said = targetRead(env, target.name);
+    const given = (said && said.devices) || {};
+    return [
+      detailTop(target.name, t("machine.about")),
+      facts([
+        [t("detail.backend"), kind ? t(`detail.backend.${kind.backend}`) : null],
+        [t("detail.memory"), target.memory_mb ? t("unit.mib", { n: target.memory_mb }) : null],
+        [t("detail.network"), given.outbound ? t("detail.network.outbound") : null],
+        [t("detail.sound"), given.sound ? t("detail.sound.on") : null],
+      ]),
+      h("h2", { class: "title", text: t("detail.of_workspace", { name: env }) }),
     ];
   }
 
@@ -3348,6 +3454,59 @@
         run(draft(form).args);
       },
     });
+  }
+
+  // Open a port of a machine on this Mac (design 0029). Asked for here it is
+  // the person's own doing, which is the approval; what the runtime refuses
+  // it says in the sheet, which stays with what was typed. Into a target it
+  // goes to the network card, so a program that listens only on the target's
+  // own loopback is not reached; into a workspace such a one is.
+  function askForward(env, target) {
+    const machine = machineName(env, target);
+    const form = { guest: "", host: "" };
+    const labels = { guest: t("forward.guest"), host: t("forward.host") };
+    sheet({
+      title: t("forward.ask.title", { machine }),
+      body: formFields(form, [
+        { key: "guest", label: labels.guest, placeholder: "1–65535", hint: target ? t("forward.guest.hint.target") : null },
+        { key: "host", label: labels.host, placeholder: t("forward.host.free"), hint: t("forward.host.hint") },
+      ]),
+      effects: [t("forward.effect.anyone"), t("forward.effect.ends")],
+      label: t("forward.ask.go"),
+      check: () => logic.forwardDraft(form).problems.map((item) => t(`forward.problem.${item.code}`, { field: labels[item.field] })),
+      attempt: async (waiting) => {
+        const answer = await sendForward(env, target, { action: "add", ...logic.forwardDraft(form).args });
+        if (answer.ok) {
+          const { forward, changed } = answer.data;
+          showToast("ok", t(changed ? "forward.done" : "forward.done.already", { address: `${forward.host}:${forward.host_port}`, port: forward.guest_port, machine }));
+          return [];
+        }
+        // Nobody is left to read it in the sheet.
+        if (!waiting()) showRefusal(t("forward.failed", { machine }), answer.error);
+        return [(answer.error && answer.error.message) || t("read.failed"), answer.error && answer.error.next].filter(Boolean);
+      },
+    });
+  }
+
+  async function closeForward(env, target, row) {
+    if (!invoke || ui.closing.has(row.key)) return;
+    ui.closing.add(row.key);
+    render(true);
+    const answer = await sendForward(env, target, { action: "remove", guestPort: null, hostPort: row.hostPort });
+    ui.closing.delete(row.key);
+    render(true);
+    if (answer.ok) showToast("ok", t("forward.closed", { address: row.address }));
+    else showRefusal(t("forward.close.failed", { address: row.address }), answer.error);
+  }
+
+  // One request about a forward; when it returns the page has read what is
+  // open now.
+  async function sendForward(env, target, args) {
+    const answer = await send(target ? "target_forward" : "env_forward", target ? { env, name: target, ...args } : { env, ...args });
+    ui.windowTurn += 1;
+    await readAgain(env, target);
+    render(true);
+    return answer;
   }
 
   async function send(command, args) {
@@ -4121,7 +4280,8 @@
     try {
       const answer = await invoke("read_method", { method: "gate.get", params: {} });
       ui.rules = answer.ok
-        ? { state: "ready", now: answer.data, draft: { ...answer.data.gates, timeout: answer.data.approval_timeout_s } }
+        ? // Rules that say nothing of forwards have that gate on.
+          { state: "ready", now: answer.data, draft: { ...answer.data.gates, forward: answer.data.gates.forward !== false, timeout: answer.data.approval_timeout_s } }
         : { state: "error", error: answer.error };
     } catch (error) {
       ui.rules = { state: "error", error: { message: String(error) } };
@@ -4135,7 +4295,7 @@
     render(true);
     try {
       const answer = await invoke("gates_save", {
-        gates: { rm: draft.rm, network: draft.network, credential: draft.credential },
+        gates: { rm: draft.rm, network: draft.network, credential: draft.credential, forward: draft.forward },
         approvalTimeoutS: draft.timeout,
       });
       if (answer.outcome === "not_sent") showToast("warn", t(`decide.owner.${answer.owner}`));
@@ -4176,8 +4336,9 @@
     );
     return [
       rules.now && rules.now.source === "changed_outside" ? h("p", { class: "problem", role: "status", text: t("rules.changed_outside") }) : null,
-      h("div", null, toggle("network"), toggle("credential"), toggle("rm")),
+      h("div", null, toggle("network"), toggle("forward"), toggle("credential"), toggle("rm")),
       h("p", { class: "sub", text: t("rules.always") }),
+      h("p", { class: "sub", text: t("rules.always.outbound") }),
       h("div", { class: "actions" }, h("label", { class: "choice" }, h("span", { text: t("rules.timeout") }), timeout), button(saving ? t("action.working") : t("rules.save"), saveRules, { kind: "primary", disabled: saving })),
     ];
   }
@@ -4891,16 +5052,23 @@
       showRefusal(title, error);
     } finally {
       ui.windowTurn += 1;
-      if (name) await readTargetStatus(env, name);
-      else {
-        // A read already on its way may be from before the command.
-        while (polling) await pause(50);
-        await refresh();
-      }
+      await readAgain(env, name);
       ui.windowSending.delete(key);
       ui.windowActs.delete(key);
       render(true);
     }
+  }
+
+  // Read again what a command changed: the status of a target, or of a
+  // workspace (`name` null) with everything else.
+  async function readAgain(env, name) {
+    if (name) {
+      await readTargetStatus(env, name);
+      return;
+    }
+    // A read already on its way may be from before the command.
+    while (polling) await pause(50);
+    await refresh();
   }
 
   // One thing at a time to a workspace. `send` is the call; the words come

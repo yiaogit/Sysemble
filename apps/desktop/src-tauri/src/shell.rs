@@ -180,6 +180,8 @@ pub fn run(host: DesktopApp) {
             target_input,
             env_window,
             target_window,
+            env_forward,
+            target_forward,
             display_open,
             display_poll,
             display_touch,
@@ -1087,6 +1089,42 @@ async fn target_window(
     })
     .await
     .map_err(|error| format!("target window task failed: {error}"))
+}
+
+/// A port of a workspace on this Mac's loopback (design 0029).
+#[tauri::command]
+async fn env_forward(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    action: String,
+    guest_port: Option<u16>,
+    host_port: Option<u16>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.host.env_forward(&env, &action, guest_port, host_port)
+    })
+    .await
+    .map_err(|error| format!("workspace forward task failed: {error}"))
+}
+
+#[tauri::command]
+async fn target_forward(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    name: String,
+    action: String,
+    guest_port: Option<u16>,
+    host_port: Option<u16>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .host
+            .target_forward(&env, &name, &action, guest_port, host_port)
+    })
+    .await
+    .map_err(|error| format!("target forward task failed: {error}"))
 }
 
 #[tauri::command]

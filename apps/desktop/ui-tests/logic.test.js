@@ -1145,7 +1145,7 @@ test("window: opening is offered only in the user's hands, on a running machine 
   assert.equal(logic.envWindow(null), null);
   const window = { known: true, as_of: "2026-12-24T10:00:00.000Z", open: false, fullscreen: false, resizes: false, current_width: 1280, current_height: 800 };
   const peer = logic.targetKnown(null, "dev", "t1", { ok: true, data: { backend: "peer", window } }, 5);
-  assert.deepEqual(peer, { env: "dev", name: "t1", backend: "peer", window: openable, at: 5 });
+  assert.deepEqual(peer, { env: "dev", name: "t1", backend: "peer", window: openable, devices: { network: null, outbound: false, sound: false }, forwards: [], at: 5 });
   const emulated = logic.targetKnown(null, "dev", "t1", { ok: true, data: { backend: "emulated" } }, 5);
   assert.equal(emulated.window, null);
 });
@@ -1880,4 +1880,148 @@ test("states: removing one is asked first and cannot be undone", () => {
   assert.deepEqual([what.danger, what.undo], [true, "none"]);
   const keys = [...what.effects.map((code) => `effect.${code}`), "ask.state_rm.title", "ask.state_rm.go", ...["open", "closed.reset", "closed.unreachable", "closed.plain", "no_answer", "methods", "let_in", "other", "wanted.open", "wanted.closed", "wanted.refused"].map((one) => `look.${one}`), "software.added", "software.removed", "software.changed", "reason.no_inventory"];
   for (const lang of ["zh", "en"]) assert.deepEqual(keys.filter((key) => !interfaceText(lang).has(key)), [], lang);
+});
+
+/* ------------------------------ ports opened on this Mac, sound (design 0029) */
+
+const opening = (host_port, guest_port, since, more) => ({ env: "dev", target: null, host: "127.0.0.1", host_port, guest_port, since: `2026-12-25T10:0${since}:00Z`, by: "agent", ...more });
+
+test("forwards: listed newest first with their address, and nothing where there are none", () => {
+  const given = [opening(18000, 8000, 1), opening(49213, 5432, 3, { by: "user" }), opening(18081, 81, 1)];
+  const before = JSON.stringify(given);
+  const rows = L.forwardRows(given);
+  assert.deepEqual(rows.map((row) => [row.address, row.guestPort, row.by]), [
+    ["127.0.0.1:49213", 5432, "user"],
+    ["127.0.0.1:18000", 8000, "agent"],
+    ["127.0.0.1:18081", 81, "agent"],
+  ]);
+  assert.equal(JSON.stringify(given), before, "the snapshot is left as it was");
+  // The same port numbers in two machines are two forwards.
+  assert.notEqual(rows[1].key, L.forwardRows([opening(18000, 8000, 1, { target: "main" })])[0].key);
+  // `env.status` has no `forwards` when there are none.
+  for (const none of [undefined, null, []]) assert.deepEqual(L.forwardRows(none), []);
+});
+
+test("forwards: offered where one can get in, and only while the machine runs", () => {
+  const view = (state) => ({ list: { name: "dev", state } });
+  assert.deepEqual(L.forwardOffer(view("ready"), null, null), { enabled: true });
+  for (const state of ["stopped", "starting", "stopping", "checkpointing", "failed"]) assert.deepEqual(L.forwardOffer(view(state), null, null), { enabled: false }, state);
+
+  const running = { name: "main", state: "running" };
+  const sort = (backend, mode) => ({ backend, devices: L.targetDevices({ backend, peer: mode ? { network: { mode } } : undefined }) });
+  assert.deepEqual(L.forwardOffer(view("ready"), running, sort("peer", "ssh")), { enabled: true });
+  assert.deepEqual(L.forwardOffer(view("ready"), { ...running, state: "stopped" }, sort("peer", "ssh")), { enabled: false });
+  // Never: no network card, inside the workspace, or not known what it is.
+  assert.equal(L.forwardOffer(view("ready"), running, sort("peer", "none")), null);
+  assert.equal(L.forwardOffer(view("ready"), running, sort("emulated")), null);
+  assert.equal(L.forwardOffer(view("ready"), running, null), null);
+});
+
+test("forwards: the ports as typed, each wrong one named", () => {
+  const draft = (guest, host) => L.forwardDraft({ guest, host });
+  assert.deepEqual(draft("8000", ""), { problems: [], args: { guestPort: 8000, hostPort: null } });
+  assert.deepEqual(draft(" 1 ", "65535"), { problems: [], args: { guestPort: 1, hostPort: 65535 } });
+  assert.deepEqual(draft("65535", "1024").args, { guestPort: 65535, hostPort: 1024 });
+  // Digits as a Chinese input method types them.
+  assert.deepEqual(draft("８０００", "").args, { guestPort: 8000, hostPort: null });
+  const codes = (guest, host) => draft(guest, host).problems.map((item) => `${item.field}:${item.code}`);
+  assert.deepEqual(codes("", ""), ["guest:empty"]);
+  for (const wrong of ["0", "65536", "80a", "-1", "8.0", "1e3", "8000 9000", "0x50"]) assert.deepEqual(codes(wrong, ""), ["guest:guest"], wrong);
+  // Below 1024 needs privileges; 0 is said by leaving it empty.
+  for (const wrong of ["0", "80", "1023", "65536", "auto"]) assert.deepEqual(codes("80", wrong), ["host:host"], wrong);
+  assert.deepEqual(codes("", "80"), ["guest:empty", "host:host"]);
+  assert.deepEqual(L.forwardDraft(undefined).problems.length, 1);
+});
+
+test("approvals: a forward and a target that reaches out are read from the runtime's own sentence", () => {
+  assert.deepEqual(L.forwardAsked("open 127.0.0.1:18000 on this Mac to port 8000 of workspace dev"), { address: "127.0.0.1:18000", guestPort: 8000, target: null, env: "dev" });
+  assert.deepEqual(L.forwardAsked("open a free port of 127.0.0.1 on this Mac to port 80 of target main of workspace dev"), { address: null, guestPort: 80, target: "main", env: "dev" });
+  assert.deepEqual(L.outboundAsked("start target main of workspace dev with a network card that reaches out"), { target: "main", env: "dev" });
+  // Anything else is not taken apart; the page then shows the sentence whole.
+  for (const other of ["", null, "open 0.0.0.0:18000 on this Mac to port 8000 of workspace dev", "start workspace dev with its network on"]) {
+    assert.equal(L.forwardAsked(other), null);
+    assert.equal(L.outboundAsked(other), null);
+  }
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    for (const key of ["decide.gate.forward.named", "decide.gate.forward.free", "decide.gate.outbound.named", "grant.allows.forward.named", "grant.allows.forward.free", "grant.allows.outbound.named"]) assert.ok(words.has(key), `${lang} ${key}`);
+  }
+  // These are the sentences the runtime writes.
+  const runtime = (file) => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "crates", "sysemble-runtime", "src", file), "utf8");
+  assert.ok(runtime("supervisor/forwards.rs").includes('"open {from} on this Mac to port {guest_port} of {machine}"'));
+  assert.ok(runtime("server/approvals.rs").includes('"start target {target} of workspace {env} with a network card that reaches out"'));
+});
+
+test("approvals: the network gate holds two different things, and each says how far it goes", () => {
+  const items = L.pendingItems({ approvals: [
+    { job: "j1", gate: "network", method: "env.up", env: "dev", summary: "s", requested_at: "1" },
+    { job: "j2", gate: "network", method: "target.up", env: "dev", summary: "s", requested_at: "2" },
+    { job: "j3", gate: "forward", method: "env.forward", env: "dev", summary: "s", requested_at: "3" },
+  ] }, 0);
+  assert.deepEqual(items.map(L.grantOf), ["network", "outbound", "forward"]);
+  assert.deepEqual(items.map((item) => L.approvalFacts(item).until), ["stopped", "this_start", "closed_with"]);
+  assert.ok(items.every((item) => !item.needsOwner), "approving these does not ask the device owner");
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    for (const item of items) {
+      const facts = L.approvalFacts(item);
+      for (const key of [`decide.gate.${facts.gate}`, `grant.allows.${facts.gate}`, `grant.until.${facts.until}`, `grant.back.${facts.back}`]) assert.ok(words.has(key), `${lang} ${key}`);
+    }
+  }
+});
+
+test("records: a forward's row says which one was opened or closed", () => {
+  const read = (summary, method) => L.forwardRecord({ method: method || "env.forward", summary });
+  assert.deepEqual(read("forward: add 127.0.0.1:18000 -> 8000 (approved)"), { act: "open", target: null, address: "127.0.0.1:18000", guestPort: 8000 });
+  // Asked for without a port, and not opened yet.
+  assert.deepEqual(read("forward: add main 127.0.0.1:0 -> 80", "target.forward"), { act: "open", target: "main", address: null, guestPort: 80 });
+  assert.deepEqual(read("forward: remove 127.0.0.1:18000"), { act: "close", target: null, address: "127.0.0.1:18000", guestPort: null });
+  assert.deepEqual(read("forward: closed main 127.0.0.1:18080 -> 80 (the machine is stopped)", "target.forward"), { act: "close", target: "main", address: "127.0.0.1:18080", guestPort: 80 });
+  assert.equal(read("something new"), null);
+  assert.equal(read("forward: add 127.0.0.1:18000 -> 8000", "env.up"), null);
+  assert.equal(L.forwardRecord(null), null);
+  assert.equal(L.recordKind({ method: "env.forward" }), L.recordKind({ method: "target.forward" }));
+});
+
+test("targets: what this start was given is known only of a peer, and only when it was given", () => {
+  assert.deepEqual(L.targetDevices({ backend: "peer", peer: { network: { mode: "ssh" }, outbound: true, sound: true } }), { network: "ssh", outbound: true, sound: true });
+  assert.deepEqual(L.targetDevices({ backend: "peer", peer: { network: { mode: "none" } } }), { network: "none", outbound: false, sound: false });
+  assert.equal(L.targetDevices({ backend: "emulated" }), null);
+  const answer = { ok: true, data: { backend: "peer", window: null, forwards: [opening(18080, 80, 1, { target: "main" })] } };
+  const known = L.targetKnown(null, "dev", "main", answer, 5);
+  assert.equal(known.forwards.length, 1);
+  // One read that failed does not take the forwards off the page.
+  assert.equal(L.targetKnown(known, "dev", "main", null, 6).forwards.length, 1);
+});
+
+test("texts: both languages have the same entries, those for forwards and sound among them", () => {
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", "i18n.js"), "utf8");
+  const [zh, en] = [["  const zh = {", "  const en = {"], ["  const en = {", "  const DICTS"]].map(([from, to]) =>
+    [...source.slice(source.indexOf(from), source.indexOf(to)).matchAll(/^ {4}"([^"]+)":/gm)].map((found) => found[1]),
+  );
+  assert.ok(zh.length > 1000);
+  assert.deepEqual(zh.filter((key) => !en.includes(key)), [], "only in Chinese");
+  assert.deepEqual(en.filter((key) => !zh.includes(key)), [], "only in English");
+  assert.equal(new Set(zh).size, zh.length, "no entry stands twice");
+  const wanted = [
+    ...["guest", "host"].flatMap((one) => [`forward.${one}`, `forward.problem.${one}`]),
+    ...["forward.guest.hint.target", "forward.host.hint"],
+    ...["forward.problem.empty", "forward.menu", "forward.title", "forward.by.agent", "forward.by.user", "forward.did.open", "forward.did.close", "rules.gate.forward", "detail.sound.on", "detail.network.outbound"],
+    ...["env.forward", "target.forward"].flatMap((one) => [`op.${one}`, `op.${one}.tried`, `job.kind.${one}`]),
+    ...["peer", "emulated"].map((one) => `detail.backend.${one}`),
+  ];
+  assert.deepEqual(wanted.filter((key) => !zh.includes(key)), []);
+  // Design 0029 §8: what a program in a target has to listen on.
+  for (const lang of ["zh", "en"]) assert.ok(interfaceText(lang).t("forward.guest.hint.target").includes("0.0.0.0"), lang);
+});
+
+test("forwards: the page asks logic.js for every one of these decisions", () => {
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", "app.js"), "utf8");
+  const count = (text) => app.split(text).length - 1;
+  assert.equal(count("logic.forwardRows("), 1, "the rows");
+  assert.equal(count("logic.forwardOffer("), 1, "whether it is offered");
+  assert.equal(count('"env_forward"'), 1, "one place sends the requests");
+  assert.equal(count("forward.list"), 0, "no reading of its own: the forwards come with the status");
+  // A program that listens only on loopback is out of reach in a target, not in a workspace.
+  assert.equal(count('hint: target ? t("forward.guest.hint.target") : null'), 1);
 });

@@ -5,7 +5,7 @@
 // The shapes follow `DashboardSnapshot` in src-tauri/src/host/dashboard.rs,
 // filled only as far as the window reads them; names and ids are made up.
 // Scenarios: claims, busy, calm, empty, setup, trouble, quit, many, flaky, down, rules,
-// starting.
+// starting, peer, unconfirmed, network.
 (() => {
   "use strict";
 
@@ -174,6 +174,20 @@
         { ...record(7, "user", "env.window", "dev"), session: "ui:window", summary: "window closed (close button)", duration_ms: 0 },
         { ...record(5, "user", "target.window", "dev", "SYSEMBLE_BUSY"), session: "app", summary: "window: main open fullscreen on" },
         { ...record(4, "system", "target.window", "dev"), session: "system", summary: "main: window closed (checkpoint)", duration_ms: 0 },
+      );
+      return snap;
+    },
+    // Ways in and out (design 0029): `dev` has sound and two forwards; its
+    // targets are a peer that may reach out (`main`), one without a network
+    // card (`sealed`) and an emulated one (`box`).
+    network() {
+      const snap = scenarios.peer();
+      snap.stations[0].status.sound = true;
+      snap.history.push(
+        { ...record(58, "agent", "env.forward", "dev", "SYSEMBLE_APPROVAL_REQUIRED"), summary: "forward: add 127.0.0.1:18000 -> 8000" },
+        { ...record(55, "agent", "env.forward", "dev"), summary: "forward: add 127.0.0.1:18000 -> 8000 (approved)" },
+        { ...record(6, "user", "env.forward", "dev"), session: "app", summary: "forward: add 127.0.0.1:49213 -> 5432" },
+        { ...record(3, "system", "target.forward", "dev"), session: "system", summary: "forward: closed main 127.0.0.1:18081 -> 443 (the machine is stopped)" },
       );
       return snap;
     },
@@ -564,7 +578,7 @@
     ],
   };
   const rules = {
-    gates: { rm: true, network: false, credential: true, waiver: true, release: true },
+    gates: { rm: true, network: false, credential: true, waiver: true, release: true, forward: true },
     approval_timeout_s: 86400,
     source: "ok",
     saved_with: null,
@@ -798,10 +812,61 @@
     const desk = pretendDesk();
     // The native windows (MV contract): `dev`'s own lives in its status, the
     // peer target's here. Nothing opens; only the state changes.
-    const peer = name === "peer" || name === "unconfirmed";
+    const peer = name === "peer" || name === "unconfirmed" || name === "network";
     const targetWindow = {
       known: name !== "unconfirmed", as_of: ago(2), open: name === "unconfirmed", fullscreen: false, resizes: false,
       current_width: 720, current_height: 400,
+    };
+    // The forwards that are open, by machine ("dev" or "dev/main").
+    const forwards = new Map();
+    const forwardsInto = (env, target) => forwards.get(target ? `${env}/${target}` : env) || [];
+    const keepForwards = (env, target, rows) => {
+      forwards.set(target ? `${env}/${target}` : env, rows);
+      const view = find(env);
+      if (!target && view && view.status) {
+        if (rows.length > 0) view.status.forwards = rows;
+        else delete view.status.forwards;
+      }
+    };
+    const forward = (env, target, host_port, guest_port, by, minutes) => ({ env, target, host: "127.0.0.1", host_port, guest_port, since: ago(minutes), by });
+    if (name === "network") {
+      keepForwards("dev", null, [forward("dev", null, 18000, 8000, "agent", 55), forward("dev", null, 49213, 5432, "user", 6)]);
+      keepForwards("dev", "main", [forward("dev", "main", 18080, 80, "agent", 52)]);
+      const held = (job, gate, method, env, summary, minutes) => ({ job, gate, method, env, summary, requested_at: ago(minutes), expires_at: new Date(Date.now() + 23 * 3600000).toISOString(), state: "waiting", decided_at: null, note: null, auth: null });
+      waiting.approvals = [
+        held("jfwd0000001", "forward", "env.forward", "dev", "open 127.0.0.1:18443 on this Mac to port 8443 of workspace dev", 48),
+        held("jfwd0000002", "forward", "target.forward", "dev", "open a free port of 127.0.0.1 on this Mac to port 22 of target main of workspace dev", 46),
+        held("jout0000001", "network", "target.up", "dev", "start target router of workspace dev with a network card that reaches out", 44),
+        waiting.approvals[0],
+      ];
+      waiting.reviews = [];
+    }
+    // Port 8080 of the Mac is taken by something else.
+    async function moveForward(method, args) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const target = args.name || null;
+      const rows = forwardsInto(args.env, target);
+      const summary = (one) => `forward: ${args.action} ${target ? `${target} ` : ""}127.0.0.1:${one.host_port} -> ${one.guest_port}`;
+      if (args.action === "remove") {
+        const gone = rows.find((one) => one.host_port === args.hostPort);
+        if (!gone) return refusal(method, "SYSEMBLE_NOT_FOUND", said(`宿主端口 ${args.hostPort} 上没有这台机器的转发`, `there is no forward of this machine on host port ${args.hostPort}`), said("看现在开着哪些：sysemble forward list", "see which are open: sysemble forward list"));
+        keepForwards(args.env, target, rows.filter((one) => one !== gone));
+        snap.history.push({ ...record(0, "user", method, args.env), session: "app", summary: summary(gone) });
+        return { ok: true, data: { forward: gone, changed: true }, error: null };
+      }
+      const same = args.hostPort && rows.find((one) => one.host_port === args.hostPort && one.guest_port === args.guestPort);
+      if (same) return { ok: true, data: { forward: same, changed: false }, error: null };
+      if (args.hostPort === 8080 || [...forwards.values()].flat().some((one) => one.host_port === args.hostPort)) {
+        return refusal(method, "SYSEMBLE_BUSY", said(`宿主端口 ${args.hostPort} 已经被占`, `host port ${args.hostPort} is taken`), said("换一个端口，或不给 `host_port` 由系统分配", "use another port, or leave out `host_port` to have one assigned"));
+      }
+      const made = forward(args.env, target, args.hostPort || 49300 + (seq % 600), args.guestPort, "user", 0);
+      keepForwards(args.env, target, [...rows, made]);
+      snap.history.push({ ...record(0, "user", method, args.env), session: "app", summary: summary(made) });
+      return { ok: true, data: { forward: made, changed: true }, error: null };
+    }
+    // What closes a machine's forwards closes those of its targets too.
+    const closeForwards = (env) => {
+      for (const key of [...forwards.keys()]) if (key.split("/")[0] === env) keepForwards(env, key.split("/")[1] || null, []);
     };
     // The comparison after a handback: a job that takes a moment.
     async function startDiff(env, kind) {
@@ -849,6 +914,8 @@
         if (!display) return refusal("env.window", "SYSEMBLE_INVALID_ARGUMENT", "this workspace has no display", "start it again with a definition that has display");
         return moveWindow("env.window", args, display, "window_open");
       }
+      if (command === "env_forward") return moveForward("env.forward", args);
+      if (command === "target_forward") return moveForward("target.forward", args);
       if (command === "target_window") return moveWindow("target.window", args, targetWindow, "open");
       if (command === "display_open") {
         if (new URLSearchParams(location.search).get("fast") === "off") {
@@ -915,6 +982,7 @@
           snap.history.push(record(0, "user", "env.takeover", args.env, "ok", `takeover: ${args.env} -> c11`));
         } else if (args.action === "handback") {
           screen.close();
+          closeForwards(args.env);
           const display = view.status && view.status.display;
           if (display) Object.assign(display, { window_open: false, fullscreen: false });
           Object.assign(targetWindow, { open: false, fullscreen: false });
@@ -922,6 +990,7 @@
           if (view.status.handover) Object.assign(view.status.handover, { after: "c12", returned_at: ago(0), discarded: false });
           snap.history.push(record(0, "user", "env.handback", args.env));
         } else if (args.action === "down") {
+          closeForwards(args.env);
           view.list.state = "stopped";
           view.status.state = "stopped";
           for (const entry of credentials) entry.attached_to = entry.attached_to.filter((env) => env !== args.env);
@@ -1062,10 +1131,22 @@
       if (command === "read_method" && args.method === "target.list") {
         const at = find(args.params.env);
         if (!at || at.list.state !== "ready" || args.params.env !== "dev") return { ok: true, data: { targets: [] }, error: null };
-        return { ok: true, data: { targets: [{ name: "main", state: "running", memory_mb: 1024, networks: [], made_by: "agent", display: true, pointer: true }] }, error: null };
+        const target = (id, display) => ({ name: id, state: "running", memory_mb: 1024, networks: [], made_by: "agent", display, pointer: display });
+        return { ok: true, data: { targets: name === "network" ? [target("box", false), target("main", true), target("sealed", false)] : [target("main", true)] }, error: null };
       }
       if (command === "read_method" && args.method === "target.status") {
-        return { ok: true, data: peer ? { backend: "peer", window: { ...targetWindow } } : { backend: "emulated" }, error: null };
+        const { env, name: asked } = args.params;
+        if (!peer || asked === "box") return { ok: true, data: { backend: "emulated" }, error: null };
+        const card = asked === "sealed" ? "none" : "ssh";
+        const open = forwardsInto(env, asked);
+        return {
+          ok: true,
+          data: {
+            backend: "peer", window: { ...targetWindow }, ...(open.length > 0 ? { forwards: JSON.parse(JSON.stringify(open)) } : {}),
+            peer: { helper_running: true, serial_seen: true, hint: null, network: { mode: card, address: null, dropped_outbound: 0, dropped_to_gateway: 0 }, ...(name === "network" && asked === "main" ? { outbound: true, sound: true } : {}) },
+          },
+          error: null,
+        };
       }
       if (command === "read_method" && args.method === "job.logs") {
         const kind = (snap.jobs.find((item) => item.job === args.params.job) || {}).kind || "";
@@ -1189,7 +1270,7 @@
         return { ok: true, data: { ...notices }, error: null };
       }
       if (command === "gates_save") {
-        const loosened = ["rm", "network", "credential"].some((gate) => rules.gates[gate] && !args.gates[gate]);
+        const loosened = ["rm", "network", "credential", "forward"].some((gate) => rules.gates[gate] && !args.gates[gate]);
         if (loosened) return { outcome: "not_sent", owner: "unavailable" };
         rules.gates = { ...rules.gates, ...args.gates };
         rules.approval_timeout_s = args.approvalTimeoutS;

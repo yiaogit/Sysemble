@@ -223,6 +223,7 @@
         id: `approval:${approval.job}`,
         job: approval.job,
         gate: approval.gate,
+        method: approval.method || null,
         env: approval.env || null,
         summary: approval.summary || "",
         waitedMs: waited(approval.requested_at),
@@ -642,7 +643,8 @@
   }
 
   // What the page knows of a target from an answer of `target.status`:
-  // `{env, name, backend, window, at}`. Only a peer target has a window.
+  // `{env, name, backend, window, devices, forwards, at}`. Only a peer target
+  // has a window, devices of its own (`targetDevices`) and forwards.
   // When it could not be read, what was known stays, with its window no
   // longer confirmed; `before` for another target counts for nothing.
   function targetKnown(before, env, name, answer, nowMs) {
@@ -652,15 +654,24 @@
       const window = said
         ? { known: said.known === true, open: Boolean(said.open), fullscreen: Boolean(said.fullscreen), asOf: said.as_of || null }
         : null;
-      return { env, name, backend: data.backend, window, at: nowMs };
+      return { env, name, backend: data.backend, window, devices: targetDevices(data), forwards: Array.isArray(data.forwards) ? data.forwards : [], at: nowMs };
     }
     if (!before || before.env !== env || before.name !== name) return null;
     return before.window ? { ...before, window: { ...before.window, known: false } } : before;
   }
 
+  // What a peer target was given for this start (design 0029): `network`,
+  // whether it has a card at all ("ssh" or "none"); `outbound`, the card that
+  // reaches out; `sound`. Null for a target that is emulated.
+  function targetDevices(status) {
+    if (!status || status.backend !== "peer") return null;
+    const peer = status.peer || {};
+    return { network: (peer.network && peer.network.mode) || null, outbound: peer.outbound === true, sound: peer.sound === true };
+  }
+
   // Whether to read a target's status again. A peer target's window can be
-  // closed in the window itself, so it is read on every turn; the backend
-  // of the others does not change under the page.
+  // closed in the window itself, and its forwards come and go, so it is read
+  // on every turn; the backend of the others does not change under the page.
   const TARGET_FRESH_MS = 10000;
   function targetStale(known, env, name, nowMs) {
     if (!known || known.env !== env || known.name !== name) return true;
@@ -735,6 +746,79 @@
     if (!asked || record.session === "ui:window" || record.session === "system") return { text: summary };
     const act = asked[3] ? (asked[3] === "on" ? "enter_fullscreen" : "leave_fullscreen") : asked[2];
     return { name: asked[1] || null, act };
+  }
+
+  /* ----------------------------------- ports opened on this Mac (0029) */
+
+  // The forwards into one machine as the page lists them, the newest first.
+  // `forwards` is what `env.status` or `target.status` carries: absent when
+  // there are none.
+  function forwardRows(forwards) {
+    return (Array.isArray(forwards) ? forwards : [])
+      .slice()
+      .sort((a, b) => String(b.since || "").localeCompare(String(a.since || "")) || a.host_port - b.host_port)
+      .map((one) => ({
+        key: `${one.env}/${one.target || ""}:${one.host_port}`,
+        address: `${one.host}:${one.host_port}`,
+        hostPort: one.host_port,
+        guestPort: one.guest_port,
+        by: one.by === "user" ? "user" : "agent",
+        since: one.since || null,
+      }));
+  }
+
+  // Whether "Forward a port" is offered for a machine: `{enabled}`, or null
+  // where a forward can never get in: an emulated target (it is inside the
+  // workspace), a peer target without a network card, and one of which the
+  // page does not know the sort. `target` is null for the workspace itself;
+  // `known` is `{backend, devices}` of the target.
+  function forwardOffer(view, target, known) {
+    const ready = Boolean(view && view.list && view.list.state === "ready");
+    if (!target) return { enabled: ready };
+    if (!known || known.backend !== "peer" || !known.devices || known.devices.network === "none") return null;
+    return { enabled: ready && target.state === "running" };
+  }
+
+  // What was typed for a new forward, as the two ports to ask for. Nothing in
+  // `host` lets the system choose one; below 1024 the Mac wants privileges.
+  // `problems`: [{field, code}] as for the forms that ask for paths.
+  const PORT_MAX = 65535;
+  const HOST_PORT_MIN = 1024;
+  function forwardDraft(form) {
+    const typed = (field) => String((form && form[field]) || "").normalize("NFKC").trim();
+    const port = (text, least) => (/^[0-9]{1,5}$/.test(text) && Number(text) >= least && Number(text) <= PORT_MAX ? Number(text) : null);
+    const problems = [];
+    const guestPort = port(typed("guest"), 1);
+    if (guestPort === null) problems.push({ field: "guest", code: typed("guest") ? "guest" : "empty" });
+    const hostPort = typed("host") ? port(typed("host"), HOST_PORT_MIN) : null;
+    if (typed("host") && hostPort === null) problems.push({ field: "host", code: "host" });
+    return { problems, args: { guestPort, hostPort } };
+  }
+
+  // What a held `env.forward` or `target.forward` asks for, read from the
+  // sentence the runtime writes (design 0029 §5): `address` is null when the
+  // system is to choose the port, `target` when it is the workspace's own.
+  // Its names have no spaces.
+  function forwardAsked(summary) {
+    const asked = /^open (?:(127\.0\.0\.1:[0-9]+)|a free port of 127\.0\.0\.1) on this Mac to port ([0-9]+) of (?:target (\S+) of )?workspace (\S+)$/.exec(String(summary || ""));
+    return asked ? { address: asked[1] || null, guestPort: Number(asked[2]), target: asked[3] || null, env: asked[4] } : null;
+  }
+
+  // Which target a held `target.up` wants to start with a card that reaches
+  // out.
+  function outboundAsked(summary) {
+    const asked = /^start target (\S+) of workspace (\S+) with a network card that reaches out$/.exec(String(summary || ""));
+    return asked ? { target: asked[1], env: asked[2] } : null;
+  }
+
+  // What a History row says of a forward: opened, closed on request, or
+  // closed with its machine (`act`), and which (`ends`). Null for any other
+  // row, and for one that does not read as expected.
+  function forwardRecord(record) {
+    if (!record || (record.method !== "env.forward" && record.method !== "target.forward")) return null;
+    const said = /^forward: (add|remove|closed) (?:([a-z][a-z0-9-]*) )?127\.0\.0\.1:([0-9]+)(?: -> ([0-9]+))?/.exec(String(record.summary || ""));
+    if (!said) return null;
+    return { act: said[1] === "add" ? "open" : "close", target: said[2] || null, address: said[3] === "0" ? null : `127.0.0.1:${said[3]}`, guestPort: said[4] ? Number(said[4]) : null };
   }
 
   /* ------------------------------------------------- the target's screen */
@@ -1202,6 +1286,7 @@
     if (method === "env.takeover" || method === "env.handback") return "control";
     if (method === "env.window" || method === "target.window" || method === "target.input" || method === "target.display") return "control";
     if (/^(approval|review|gate|credential)\./.test(method) || method === "baseline.waive" || method === "check.confirm" || method === "evidence.sign") return "decision";
+    if (method === "target.forward") return "machine"; // as `env.forward`
     if (method === "env.exec" || method === "env.run" || /^(target|job|check|claim|verify|bisect|net|evidence|image|checkpoint|state)\./.test(method)) return "command";
     return "machine";
   }
@@ -1372,19 +1457,28 @@
 
   // What an approval grants, to which machine and until when, as codes.
   // `until` is about what is granted; how long the request itself waits is
-  // `leftMs` of the pending item.
+  // `leftMs` of the pending item. The network gate holds two things: a
+  // workspace's network, and a peer target's card that reaches out
+  // (`outbound`, design 0029 §3).
   const GRANTS = {
     network: { until: "stopped", back: "stop" },
+    outbound: { until: "this_start", back: "stop_env" },
+    forward: { until: "closed_with", back: "close" },
     credential: { until: "stopped_or_detached", back: "detach" },
     rm: { until: "forever", back: "none" },
     waiver: { until: "this_result", back: "none" },
     release: { until: "forever", back: "none" },
     evidence_sign: { until: "forever", back: "none" },
   };
+  function grantOf(item) {
+    return item.gate === "network" && item.method === "target.up" ? "outbound" : item.gate;
+  }
+
   function approvalFacts(item) {
-    const grant = GRANTS[item && item.gate];
+    const gate = item && grantOf(item);
+    const grant = GRANTS[gate];
     if (!grant) return null;
-    return { gate: item.gate, env: item.env || null, ...grant };
+    return { gate, env: item.env || null, ...grant };
   }
 
   // The running workspaces a credential can be attached to. The runtime
@@ -2087,6 +2181,13 @@
     restoreOffer,
     confirmation,
     approvalFacts,
+    grantOf,
+    forwardRows,
+    forwardOffer,
+    forwardDraft,
+    forwardAsked,
+    outboundAsked,
+    forwardRecord,
     attachChoices,
     RECORD_KINDS,
     RECORD_FILTER,
@@ -2137,6 +2238,7 @@
     liveTarget,
     envWindow,
     targetKnown,
+    targetDevices,
     targetStale,
     windowKey,
     windowBegin,
