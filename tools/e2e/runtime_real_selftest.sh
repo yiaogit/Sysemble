@@ -249,11 +249,11 @@ printf '{"ssh":{"command":"ssh -i /k -p 22 dev@192.168.64.200"}}\n' >"$w/workspa
 got=$(on_linux guest_ssh "$w/ssh/known_hosts" -i key dev@192.168.64.200 true 2>/dev/null); rc=$?
 { [ -z "$got" ] && [ "$rc" -eq 255 ]; } && pass "host: on Linux a workspace that is down is not looked for on the user's network" || fail "host: Linux ssh without a way in rc=$rc [$got]"
 
-# After R68: everything on a Mac, on Linux what was asked for.
+# After R69: everything on a Mac, on Linux what was asked for.
 eval "$(sed -n '/^later_segments() {/,/^}/p' "$main")"
 later() { ( HOST_OS=$1 ONLY=$2 M2_ONLY=${3:-0} M3_ONLY=0 M4_ONLY=0; later_segments ); }
-{ later Darwin "" && later Darwin R05 && ! later Linux "" && ! later Linux R05,R68 && later Linux R05,R101 && later Linux MP && later Linux "" 1; } \
-  && pass "host: on Linux the segments after R68 wait to be asked for" || fail "host: later segments"
+{ later Darwin "" && later Darwin R05 && ! later Linux "" && ! later Linux R05,R69 && later Linux R05,R101 && later Linux MP && later Linux "" 1; } \
+  && pass "host: on Linux the segments after R69 wait to be asked for" || fail "host: later segments"
 
 # 17. The M2 segment: its file helpers, without a virtual machine.
 m2tool() { python3 "$ROOT/tools/e2e/lib/m2_tool.py" "$@"; }

@@ -87,24 +87,16 @@ pub fn shell_quote(value: &str) -> String {
 
 /// Has the workspace forget which files the directories it shares with the
 /// host hold, before a command looks: for a second after it last looked at a
-/// file it remembers the one that was there, and says `No such file` when the
-/// host has put another in its place, as every editor does when it saves
-/// (docs/experiments/2026-12-25-s42-shared-names.md). A remount changes nothing
-/// else, and what is open stays open. Measured with the shares of the macOS
-/// helper; what those of a Linux host do, and what a remount costs there, is
-/// another matter.
+/// file it remembers the one that was there. When the host has put another in
+/// its place, as every editor does when it saves, it says `No such file` on a
+/// macOS host (docs/experiments/2026-12-25-s42-shared-names.md); on a Linux
+/// host it reads the old one, writes into it, and says nothing
+/// (docs/experiments/2026-12-25-lx12-forget-names.md). A remount changes
+/// nothing else, and what is open stays open.
 const FORGET_NAMES: &str = r#"while read -r _ at type _; do case "$at $type" in "/work virtiofs"|"/run/sysemble virtiofs") mount -o remount "$at" </dev/null ;; esac; done </proc/mounts"#;
 
 /// What goes in front of a command that may read what the host just wrote.
 pub fn forget_names() -> String {
-    if cfg!(target_os = "macos") {
-        forgetting()
-    } else {
-        String::new()
-    }
-}
-
-fn forgetting() -> String {
     format!(
         "sudo -n sh -c {} </dev/null >/dev/null 2>&1; ",
         shell_quote(FORGET_NAMES)
@@ -180,7 +172,7 @@ mod tests {
              /dev/vdb /work ext4 rw 0 0\n",
         )
         .unwrap();
-        let script = forgetting().replace("/proc/mounts", &format!("{at}/mounts"));
+        let script = forget_names().replace("/proc/mounts", &format!("{at}/mounts"));
         let output = std::process::Command::new("sh")
             .args(["-c", &format!("echo input | {{ {script}cat; }}")])
             .env(

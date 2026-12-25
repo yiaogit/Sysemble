@@ -37,7 +37,7 @@
 # It never touches ~/Library/Application Support/Sysemble.
 #
 # Or x86_64 Linux with KVM (docs/design/0037-linux-host.md), with the same
-# things built for it. There R01-R68 run; the segments after them only when
+# things built for it. There R01-R69 run; the segments after them only when
 # asked for. What differs between the hosts is in tools/e2e/lib/host.sh.
 
 set -u
@@ -164,7 +164,7 @@ Usage: bash tools/e2e/runtime_real.sh [options]
 The script uses a fresh mktemp directory as SYSEMBLE_HOME by default. It never
 touches ~/Library/Application Support/Sysemble.
 
-On an x86_64 Linux host R01-R68 run; the segments after them run only when
+On an x86_64 Linux host R01-R69 run; the segments after them run only when
 --only or --m2-only, --m3-only, --m4-only asks for one. The temporary
 directory is made in /var/tmp there. With --tmp, choose a file system that can
 clone files (Btrfs, XFS): on another one every checkpoint copies the disk.
@@ -2613,7 +2613,8 @@ r69() {
     [ "$text" = "new $n" ] && replaced=$((replaced + 1)) || problems="$problems read-$n:[$text]$(jqr '.data.stderr' "$OUT" | head -c 120)"
     run_cli env exec --json -- sh -c "echo there >/work/r69-b$n && cat /work/r69-b$n"
     text=$(jqr '.data.stdout' "$OUT")
-    [ "$text" = there ] && again=$((again + 1)) || problems="$problems write-$n:[$text]$(jqr '.data.stderr' "$OUT" | head -c 120)"
+    # The guest may well read back what it wrote into the file that has gone.
+    [ "$text" = there ] && [ "$(cat "$TMP/repo/r69-b$n" 2>/dev/null)" = there ] && again=$((again + 1)) || problems="$problems write-$n:[$text]$(jqr '.data.stderr' "$OUT" | head -c 120)"
   done
   # A command that is left running, too.
   run_cli env exec --json -- cat /work/r69-1
@@ -2896,7 +2897,7 @@ check R39 "network off" r39
 check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
-# On a Linux host the segments after R68 run only when asked for.
+# On a Linux host the segments after R69 run only when asked for.
 later_segments() {
   [ "$HOST_OS" = "Linux" ] || return 0
   [ "$((M2_ONLY + M3_ONLY + M4_ONLY))" -eq 0 ] || return 0
@@ -2925,7 +2926,7 @@ if later_segments; then
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then vs_segment_run; fi
 elif [ "$ONLY_SET" -eq 0 ]; then
   ID="R100-R844"
-  skip "the segments after R68 are off on a Linux host; --only, --m2-only, --m3-only or --m4-only runs one"
+  skip "the segments after R69 are off on a Linux host; --only, --m2-only, --m3-only or --m4-only runs one"
 fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
