@@ -179,9 +179,8 @@
   "这台宿主没有识别画面文字的程序，这一步等不到画面上的字": "this host has nothing that recognises text on the screen, so this step would wait for it in vain",
   "改用 `wait serial`，或在 Mac 上执行这份检验": "use `wait serial`, or run this check on a Mac",
   "Linux 宿主上还不能保存机器的内存": "a machine's memory cannot be saved on a Linux host yet",
-  "Linux 宿主上的平级被测机还没有能出网的网卡": "a peer target on a Linux host cannot have a network card that reaches out yet",
   "Linux 宿主上的平级被测机还没有声音": "a peer target on a Linux host cannot have sound yet",
-  "去掉 `{field}: true`": "remove `{field}: true`",
   "Linux 宿主上的机器还没有原生窗口": "a machine on a Linux host has no window of its own yet",
-  "看画面用 `target ui`，或 App 里这台机器的画面": "look at the screen with `target ui`, or at the machine's picture in the app"
+  "看画面用 `target ui`，或 App 里这台机器的画面": "look at the screen with `target ui`, or at the machine's picture in the app",
+  "去掉 `sound: true`": "remove `sound: true`"
 }

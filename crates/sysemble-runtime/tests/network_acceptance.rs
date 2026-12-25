@@ -880,25 +880,26 @@ fn without_a_yes_the_runtime_itself_does_not_start_it() {
     assert!(given(&bench).is_empty());
 }
 
-/// A host whose machines have neither: nobody is asked for what cannot be.
+/// Nobody is asked to approve what then could not start.
 #[test]
-fn where_there_is_no_such_card_nobody_is_asked_and_nothing_starts() {
-    let bench = Bench::with("out-none", |config| config.reaching_out_and_sound = false);
-    for field in ["outbound", "sound"] {
-        bench.write("out.yaml", &format!("{PEER}{field}: true\n"));
+fn where_a_target_has_no_sound_nobody_is_asked_and_nothing_starts() {
+    let bench = Bench::with("out-no-sound", |config| config.target_sound = false);
+    for more in ["", "outbound: true\n"] {
+        bench.write("out.yaml", &format!("{PEER}{more}sound: true\n"));
         for by in ["agent", "user"] {
             let said = bench.ask(by, "target.up", json!({"env": "dev", "file": "out.yaml"}));
             assert_eq!(error_code(&said), "SYSEMBLE_HOST_UNSUPPORTED", "{said}");
-            assert!(error_message(&said).starts_with(field), "{said}");
+            assert!(error_message(&said).starts_with("sound: "), "{said}");
         }
     }
     let listed = bench.ask("agent", "approval.list", json!({}));
     assert_eq!(ok(&listed)["approvals"], json!([]));
     assert!(given(&bench).is_empty());
-    bench.write("plain.yaml", PEER);
-    let up = json!({"env": "dev", "file": "plain.yaml"});
-    ok(&bench.ask("agent", "target.up", up));
-    assert_eq!(given(&bench), [(false, false)]);
+    // The card alone is another matter.
+    bench.write("out.yaml", &format!("{PEER}outbound: true\n"));
+    let up = json!({"env": "dev", "file": "out.yaml"});
+    ok(&bench.ask("user", "target.up", up));
+    assert_eq!(given(&bench), [(true, false)]);
 }
 
 #[test]

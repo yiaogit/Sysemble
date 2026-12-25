@@ -16,7 +16,7 @@ use super::forwards::ForwardEnd;
 use super::window::WindowKey;
 use super::Supervisor;
 use crate::home::HomeLayout;
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 use crate::target::peer::room::{Occupant, Room, Stage};
 use crate::target::peer::{self, checker, PeerDriver};
 use crate::target::roster::Roster;
@@ -69,18 +69,14 @@ fn peer_refusal(
         .with_details(details)
 }
 
-/// What a definition asks for and a peer target cannot have on this host
-/// yet, whatever the person in front of it says.
-pub(super) fn not_on_this_host(field: &str) -> ApiError {
-    let what = match field {
-        "outbound" => tr("Linux 宿主上的平级被测机还没有能出网的网卡"),
-        _ => tr("Linux 宿主上的平级被测机还没有声音"),
-    };
+/// A definition asks for sound, and a target has none on this host yet. Said
+/// before the user is asked about a card that reaches out.
+pub(super) fn no_sound_on_this_host() -> ApiError {
     ApiError::new(
         ErrorCode::SysembleHostUnsupported,
-        format!("{field}: {what}"),
+        format!("sound: {}", tr("Linux 宿主上的平级被测机还没有声音")),
     )
-    .with_next(fill("去掉 `{field}: true`", &[("field", &field)]))
+    .with_next(tr("去掉 `sound: true`"))
 }
 
 /// The first row of the MP2 refusal table: a `check/v2` definition that
