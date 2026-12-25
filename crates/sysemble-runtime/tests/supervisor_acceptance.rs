@@ -1037,7 +1037,7 @@ fn a_workspace_behind_a_socket_keeps_its_address_and_shows_a_command_that_works(
     assert_eq!(status["ssh"]["host"], address);
     let command = status["ssh"]["command"].as_str().unwrap();
     assert!(
-        command.contains("ProxyCommand=exec")
+        command.contains("ProxyCommand=")
             && command.contains("fake-helper.sh")
             && command.contains(" connect ")
             && command.contains("/run/user/1000/sysemble/ab.ssh")

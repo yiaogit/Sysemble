@@ -160,17 +160,19 @@ fn destination(command: &mut Command, access: &WorkspaceAccess) {
 }
 
 /// The option that carries a connection over the socket file `socket`.
-/// OpenSSH expands `%` and hands the rest to a shell.
+/// OpenSSH expands `%` and hands the rest to a shell, with an `exec` of its
+/// own in front.
 pub fn proxy_option(socket: &str, connector: Option<&Path>) -> String {
     let words = match connector {
+        // Without a second `exec`, which zsh accepts and `sh` does not.
         Some(helper) => format!(
             "{} connect {}",
             shell_quote(&helper.to_string_lossy()),
             shell_quote(socket)
         ),
-        None => format!("nc -U {}", shell_quote(socket)),
+        None => format!("exec nc -U {}", shell_quote(socket)),
     };
-    format!("ProxyCommand=exec {}", words.replace('%', "%%"))
+    format!("ProxyCommand={}", words.replace('%', "%%"))
 }
 
 /// How long a forward may take to be listening in the workspace.
@@ -1179,7 +1181,7 @@ mod option_tests {
             assert_eq!(host, "dev@sysemble-sealed");
             assert_eq!(
                 options.last().unwrap(),
-                "ProxyCommand=exec '/仓库/it'\\''s 5%%/sysemble-vm' connect \
+                "ProxyCommand='/仓库/it'\\''s 5%%/sysemble-vm' connect \
                  '/run/user/1000/sysemble/ab.ssh'"
             );
             let shell = command.get_envs().find(|(name, _)| *name == "SHELL");
