@@ -78,6 +78,13 @@ done
 [ -z "$wrong" ] && good "with the screen locked the checks are skipped and say so" || bad "locked:$wrong"
 ioreg() { printf '    "IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes})\n'; }
 vs_locked && bad "an unlocked screen" || good "an unlocked screen"
+VS_LOCKED=0; SAID=""; vs_fail "nothing came back"
+[[ "$SAID" == FAIL*"nothing came back"* ]] && good "a failure with the screen unlocked" || bad "unlocked: $SAID"
+ioreg() { printf '    "CGSSessionScreenIsLocked"=Yes\n'; }
+VS_LOCKED=0; SAID=""; vs_fail "nothing came back"
+[[ "$SAID" == SKIP*"screen of this Mac is locked"*"nothing came back"* ]] && [ "$VS_LOCKED" -eq 1 ] && good "locked in the middle: still to be run, with what was found" || bad "locked in the middle: $SAID"
+ioreg() { printf '    "IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes})\n'; }
+VS_LOCKED=0
 VS_READY=0
 wrong=""
 for n in 701 702 703 704 705 706 707 708 709; do

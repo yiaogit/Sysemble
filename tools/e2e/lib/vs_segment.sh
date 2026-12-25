@@ -25,7 +25,17 @@ vs_done() {
     pass "$1"
   else
     mp_keep_failure_logs "$ID"
-    fail "$VS_PROBLEMS"
+    vs_fail "$VS_PROBLEMS"
+  fi
+}
+# A failure, unless the screen was locked while the check ran: then what it
+# found says nothing, and the check is one of those still to be run.
+vs_fail() {
+  if [ "$VS_LOCKED" -eq 0 ] && vs_locked; then
+    VS_LOCKED=1
+    skip "the screen of this Mac is locked: since this check began; it had found: $*"
+  else
+    fail "$*"
   fi
 }
 # Not `ioreg | grep -q`: grep leaves at the match, and with pipefail what ioreg
@@ -196,14 +206,14 @@ r702() {
   vs_run_peer "$VS_COUNT" >/dev/null
   before=$(vs_run_peer "$VS_LOOK")
   vs_user target.suspend "$(vs_peer suspend)"
-  [ "$(vs_value '.result.suspended')" = true ] || { fail "suspend: $(vs_show "$VS_ANSWER" 500)"; return 0; }
+  [ "$(vs_value '.result.suspended')" = true ] || { vs_fail "suspend: $(vs_show "$VS_ANSWER" 500)"; return 0; }
   saved_ms=$(vs_value '.result.ms'); bytes=$(vs_value '.result.bytes')
   [ "$(ps -axww -o args= | grep '[s]ysemble-vm serve' | grep -c -- '--mode target')" = 0 ] || vs_add "its helper still runs"
   vs_user target.status "{\"env\":\"$VS_ENV\",\"name\":\"vp\"}"
   [ "$(vs_value '.result.suspend | "\(.suspended) \(.resumable)"')" = "true true" ] || vs_add "status: $(jq -c '.result.suspend' "$VS_ANSWER")"
   sleep 8
   vs_user target.suspend "$(vs_peer resume)"
-  [ "$(vs_value '.result.suspended')" = false ] || { fail "resume: $(vs_show "$VS_ANSWER" 500)"; return 0; }
+  [ "$(vs_value '.result.suspended')" = false ] || { vs_fail "resume: $(vs_show "$VS_ANSWER" 500)"; return 0; }
   resumed_ms=$(vs_value '.result.ms')
   after=$(vs_run_peer "$VS_LOOK")
   why=$(vs_judge "$before" "$after")
@@ -230,7 +240,7 @@ r703() {
   vs_user env.status "{\"env\":\"$VS_ENV\"}"; address=$(vs_value '.result.address')
   vs_user env.forward "{\"env\":\"$VS_ENV\",\"action\":\"add\",\"guest_port\":22}"
   vs_user env.suspend "$(vs_env suspend)"
-  [ "$(vs_value '.result.suspended')" = true ] || { fail "suspend: $(vs_show "$VS_ANSWER" 500)"; return 0; }
+  [ "$(vs_value '.result.suspended')" = true ] || { vs_fail "suspend: $(vs_show "$VS_ANSWER" 500)"; return 0; }
   saved_ms=$(vs_value '.result.ms'); bytes=$(vs_value '.result.bytes')
   [ "$(vs_helpers)" = 0 ] || vs_add "$(vs_helpers) helpers still run"
   vs_user forward.list '{}'
@@ -242,7 +252,7 @@ r703() {
   printf 'changed meanwhile\n' >"$VS_REPO/vs/shared.txt"
   sleep 8
   vs_user env.suspend "$(vs_env resume)"
-  [ "$(vs_value '.result.suspended')" = false ] || { fail "resume: $(vs_show "$VS_ANSWER" 500)"; return 0; }
+  [ "$(vs_value '.result.suspended')" = false ] || { vs_fail "resume: $(vs_show "$VS_ANSWER" 500)"; return 0; }
   resumed_ms=$(vs_value '.result.ms')
   after=$(vs_run "$VS_LOOK")
   why=$(vs_judge "$before" "$after")
@@ -276,7 +286,7 @@ r704() {
   vs_quiet_peer
   vs_user env.suspend "$(vs_env suspend)"
   vs_user env.suspend "$(vs_env resume)"
-  [ "$(vs_value '.result.suspended')" = false ] || { fail "suspend and resume: $(vs_show "$VS_ANSWER" 500)"; return 0; }
+  [ "$(vs_value '.result.suspended')" = false ] || { vs_fail "suspend and resume: $(vs_show "$VS_ANSWER" 500)"; return 0; }
   after=$(vs_picture after)
   [ "$before" = "$after" ] && [ "${before%%x*}" -gt 0 ] 2>/dev/null || vs_add "the picture was $before and is $after"
   vs_user env.frame "{\"env\":\"$VS_ENV\"}"
@@ -320,13 +330,13 @@ r706() {
   before=$(vs_run "$VS_LOOK")
   vs_quiet_peer
   vs_user env.suspend "$(vs_env suspend)"
-  [ "$(vs_value '.result.suspended')" = true ] || { fail "suspend: $(vs_show "$VS_ANSWER")"; return 0; }
+  [ "$(vs_value '.result.suspended')" = true ] || { vs_fail "suspend: $(vs_show "$VS_ANSWER")"; return 0; }
   kill -KILL "$HOST_PID" 2>/dev/null; wait "$HOST_PID" 2>/dev/null; HOST_PID=""
-  host_start 1 || { fail "the runtime did not start again"; VS_READY=0; return 0; }
+  host_start 1 || { vs_fail "the runtime did not start again"; VS_READY=0; return 0; }
   vs_user env.status "{\"env\":\"$VS_ENV\"}"
   [ "$(vs_value '.result.suspend.suspended')" = true ] || vs_add "after the kill: $(jq -c '.result.suspend' "$VS_ANSWER" 2>/dev/null)"
   vs_user env.suspend "$(vs_env resume)"
-  [ "$(vs_value '.result.suspended')" = false ] || { fail "resume after the kill: $(vs_show "$VS_ANSWER" 500)"; return 0; }
+  [ "$(vs_value '.result.suspended')" = false ] || { vs_fail "resume after the kill: $(vs_show "$VS_ANSWER" 500)"; return 0; }
   after=$(vs_run "$VS_LOOK")
   why=$(vs_judge "$before" "$after")
   [ -z "$why" ] || vs_add "$why"
@@ -337,7 +347,7 @@ r706() {
   kill -KILL "$HOST_PID" 2>/dev/null; wait "$HOST_PID" 2>/dev/null; HOST_PID=""
   wait "$asking" 2>/dev/null
   wait_no_vm || vs_add "a machine outlives the runtime"
-  host_start 1 || { fail "the runtime did not start again"; VS_READY=0; return 0; }
+  host_start 1 || { vs_fail "the runtime did not start again"; VS_READY=0; return 0; }
   [ ! -e "$SYSEMBLE_HOME/workspaces/$VS_ENV/suspending" ] || vs_add "half a memory was left"
   vs_user env.status "{\"env\":\"$VS_ENV\"}"
   local state; state=$(vs_value '"\(.result.state) \(.result.suspend.suspended)"')
@@ -356,11 +366,11 @@ r707() {
   vs_run 'echo kept >/home/dev/vs-kept; sync' >/dev/null
   vs_quiet_peer
   vs_user env.suspend "$(vs_env suspend)"
-  [ "$(vs_value '.result.suspended')" = true ] || { fail "suspend: $(vs_show "$VS_ANSWER")"; return 0; }
+  [ "$(vs_value '.result.suspended')" = true ] || { vs_fail "suspend: $(vs_show "$VS_ANSWER")"; return 0; }
   vs_user env.suspend "$(vs_env discard)"
   [ "$(vs_value '.result.suspended')" = false ] || vs_add "discard: $(vs_show "$VS_ANSWER")"
   [ -z "$(ls "$SYSEMBLE_HOME/workspaces/$VS_ENV" | grep -i suspend)" ] || vs_add "left: $(ls "$SYSEMBLE_HOME/workspaces/$VS_ENV" | grep -i suspend | tr '\n' ' ')"
-  vs_up || { fail "the workspace does not start after a discard: $(vs_show "$VS_ANSWER") $(vs_show "$OUT")"; VS_READY=0; return 0; }
+  vs_up || { vs_fail "the workspace does not start after a discard: $(vs_show "$VS_ANSWER") $(vs_show "$OUT")"; VS_READY=0; return 0; }
   [ "$(vs_run 'cat /home/dev/vs-kept')" = kept ] || vs_add "the file is not on the disk"
   local bad; bad=$(vs_run 'sudo -n dmesg | grep -i "ext4.*error\|I/O error" | head -n 3; true')
   [ -z "$bad" ] || vs_add "the kernel says: $bad"
@@ -374,7 +384,7 @@ r708() {
   vs_need || return 0
   local home="$VS_DIR/k" image="$VS_REPO/mp/debian-ssh.raw" rc
   [ -f "$image" ] || { skip "no image of R700"; return 0; }
-  rm -rf "$home"; mkdir -p "$home/suspending" || { fail "no directory"; return 0; }
+  rm -rf "$home"; mkdir -p "$home/suspending" || { vs_fail "no directory"; return 0; }
   cp -c "$image" "$home/disk.img" 2>/dev/null || cp "$image" "$home/disk.img"
   python3 - "$HELPER" "$home" >"$VS_DIR/out/r708.txt" 2>&1 <<'PY'
 import json, subprocess, sys, time

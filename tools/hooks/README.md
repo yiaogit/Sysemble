@@ -19,8 +19,12 @@ A commit that is not checked out and has no smoke pass is refused: only the
 worktree can be tested. The smoke list and the reason for each check are at
 `SMOKE_IDS` in `runtime_real.sh`. `nightly.sh` is not scheduled by anything; it
 records a pass only for a clean checkout, and only when nothing was skipped but
-the checks that ask for `--long` or `--on-screen`. It records the smoke tier
-too, whose checks the full suite holds.
+the checks that ask for `--long` or `--on-screen`, and the checks of suspend and
+resume when the screen is locked: the system then gives out no key for a
+machine's memory. Those are named in a warning; run them by themselves, with the
+screen unlocked, when what they check has changed
+(`bash tools/e2e/runtime_real.sh --only VS`, about two minutes). It records the
+smoke tier too, whose checks the full suite holds.
 
 The hook does not run on hosts that cannot run Virtualization.framework (or do
 not have `cargo`/`swift`); it says so, lets the push go on and never records a
