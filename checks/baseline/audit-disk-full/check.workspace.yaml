@@ -1,0 +1,24 @@
+# Security baseline: audit records keep being written when the disk is full.
+# The machine is left with a full disk; it is a copy that is thrown away.
+#
+# guest.sh does the judging and params.conf has the site's values. Both are
+# held to the digests below, so that this file says exactly what is checked:
+# after a change to either, run `sh checks/baseline/pin.sh audit-disk-full`.
+#
+# The same check as check.yaml, for a workspace itself instead of a peer
+# target: a copy of one of its checkpoints is judged, so that the state before
+# the work can be compared with the one after it (verify.compare).
+apiVersion: sysemble.dev/check/v1
+target: checks/baseline/target.workspace.yaml
+security_baseline: {id: audit-disk-full, title: "Audit records are written with the disk full"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - copy: {to: /var/tmp/sysemble-baseline.sh, src: checks/baseline/audit-disk-full/guest.sh}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.sh, sha256: "cee4a777494201402a169f1203d522f1ea612dfaa6f69c719a450365c0ae5fbd"}}
+  - copy: {to: /var/tmp/sysemble-baseline.conf, src: checks/baseline/audit-disk-full/params.conf}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.conf, sha256: "becc398b71a08b40f7ac507f66b91752ebecf492ec9047eae2d040fc69b3dbe3"}}
+  - assert:
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh /var/tmp/sysemble-baseline.conf'"
+      expect_stdout_contains: "baseline: ok"
+      timeout: 900

@@ -1,0 +1,15 @@
+# Example: which software is installed in the sealed copy.
+#
+# `sbom` asks the package managers of the running system (dpkg, rpm, pacman,
+# apk). The queries are the tool's own; this file cannot add to them. With
+# `expect` the step is an assertion about names of packages; `- sbom: {}`
+# alone only records, and a check with nothing else in it has no conclusion.
+apiVersion: sysemble.dev/check/v1
+target: checks/examples/inventory/target.yaml
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - sbom:
+      expect:
+        absent: [telnetd, rsh-server]
+        present: [openssh-server]

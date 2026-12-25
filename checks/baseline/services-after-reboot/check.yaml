@@ -1,0 +1,27 @@
+# Security baseline: after a reboot every declared service is active and no
+# unit has failed. The reboot is a power cut, the hardest one there is.
+#
+# guest.sh does the judging and params.conf has the site's values. Both are
+# held to the digests below, so that this file says exactly what is checked:
+# after a change to either, run `sh checks/baseline/pin.sh services-after-reboot`.
+apiVersion: sysemble.dev/check/v1
+target: checks/baseline/target.yaml
+security_baseline: {id: services-after-reboot, title: "Declared services are active after a reboot, no unit has failed"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - copy: {to: /var/tmp/sysemble-baseline.sh, src: checks/baseline/services-after-reboot/guest.sh}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.sh, sha256: "a4c50210d5905927009843e671f404765ce54f4252a29d4adb86acd6753e8d46"}}
+  - copy: {to: /var/tmp/sysemble-baseline.conf, src: checks/baseline/services-after-reboot/params.conf}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.conf, sha256: "96af9307fdbd8d2b1fcc31fa3c77029359f11a27fda7752194ed0c8ee6c27c5e"}}
+  - assert:
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh before /var/tmp/sysemble-baseline.conf'"
+      expect_stdout_contains: "baseline: ok"
+      timeout: 300
+  - fault: {power_cut: {after_s: 1}}
+  - boot: {}
+  - wait: {stage: login}
+  - assert:
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh after /var/tmp/sysemble-baseline.conf'"
+      expect_stdout_contains: "baseline: ok"
+      timeout: 300

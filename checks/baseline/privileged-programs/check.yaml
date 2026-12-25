@@ -1,0 +1,20 @@
+# Security baseline: no setuid or setgid program and no file capability beyond
+# the declared list.
+#
+# guest.sh does the judging and params.conf has the site's values. Both are
+# held to the digests below, so that this file says exactly what is checked:
+# after a change to either, run `sh checks/baseline/pin.sh privileged-programs`.
+apiVersion: sysemble.dev/check/v1
+target: checks/baseline/target.yaml
+security_baseline: {id: privileged-programs, title: "No privileged program beyond the declared list"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - copy: {to: /var/tmp/sysemble-baseline.sh, src: checks/baseline/privileged-programs/guest.sh}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.sh, sha256: "c798f57b619a07ac0f0dace2d1f8d6d97b38faca9bc21c8edba7def6496efa87"}}
+  - copy: {to: /var/tmp/sysemble-baseline.conf, src: checks/baseline/privileged-programs/params.conf}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.conf, sha256: "15a76038d002462dffad0d7f1052935847b2fd66487500879ba426fcf6d03adf"}}
+  - assert:
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh /var/tmp/sysemble-baseline.conf'"
+      expect_stdout_contains: "baseline: ok"
+      timeout: 900

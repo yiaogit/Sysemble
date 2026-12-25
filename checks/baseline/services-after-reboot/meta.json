@@ -1,0 +1,11 @@
+{
+  "format": "sysemble.dev/check-meta/v1",
+  "name": "services-after-reboot",
+  "title": "Declared services are active after a reboot, no unit has failed",
+  "security_baseline": true,
+  "check": "check.yaml",
+  "outside_check": null,
+  "params": "params.conf",
+  "defect": "defect.sh",
+  "workspace_check": "check.workspace.yaml"
+}

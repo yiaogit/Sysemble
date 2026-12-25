@@ -1,0 +1,23 @@
+# Security baseline, from outside: the declared TCP ports answer and the ones
+# named here as closed do not, as the checker machine of a sealed verdict
+# sees it. It has no scripts of its own and runs in `verify.run` only
+# (docs/design/0035-assert-probe.md).
+#
+# The probe is no scan: a port that is not named is not judged. The ports are
+# the site's, as PORT in params.conf, and are written here by hand; 47021 is
+# the one the planted defect opens. `or_silent: true` takes a packet filter
+# that drops as well as a port that refuses; take it out where only a refusal
+# is good enough.
+apiVersion: sysemble.dev/check/v1
+target: checks/baseline/target.yaml
+security_baseline: {id: declared-tcp-ports-outside, title: "Only the declared TCP ports answer, seen from outside"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - assert: {probe: {tcp: 22, expect: open}}
+  - assert: {probe: {tcp: 23, expect: closed, or_silent: true}}
+  - assert: {probe: {tcp: 80, expect: closed, or_silent: true}}
+  - assert: {probe: {tcp: 111, expect: closed, or_silent: true}}
+  - assert: {probe: {tcp: 443, expect: closed, or_silent: true}}
+  - assert: {probe: {tcp: 5355, expect: closed, or_silent: true}}
+  - assert: {probe: {tcp: 47021, expect: closed, or_silent: true}}

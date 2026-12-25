@@ -1,0 +1,13 @@
+# The machine the checks judge: put your own here. The login user must be root
+# or may `sudo` without a password. The checks wait for the login prompt and
+# then go in over SSH, so the machine should not offer a login before its SSH
+# server answers. Keep the login a key: ssh-keys-only judges password logins.
+apiVersion: sysemble.dev/target/v1
+image: machine/disk.raw
+arch: aarch64
+backend: peer
+cpus: 2
+memory_mb: 2048
+network: ssh
+access:
+  ssh: {user: root, key: machine/id_ed25519}

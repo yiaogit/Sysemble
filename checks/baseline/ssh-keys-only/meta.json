@@ -1,0 +1,11 @@
+{
+  "format": "sysemble.dev/check-meta/v1",
+  "name": "ssh-keys-only",
+  "title": "SSH accepts keys only",
+  "security_baseline": true,
+  "check": "check.yaml",
+  "outside_check": "check.outside.yaml",
+  "params": "params.conf",
+  "defect": "defect.sh",
+  "workspace_check": "check.workspace.yaml"
+}
