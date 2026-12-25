@@ -577,19 +577,20 @@ class Machine:
             # The real one starts, and its guest finds the share dead. Sooner is kinder.
             self.die("Failed initializing vhost-user memory map, consider using -object "
                      "memory-backend-file share=on")
-        back_end["socket"].settimeout(5)
-        line = b""
+        connection = back_end["socket"]
+        connection.settimeout(5)
+        answer = None
         try:
-            while not line.endswith(b"\n"):
-                byte = back_end["socket"].recv(1)
-                if not byte:
+            for request in (fakelib.GET_FEATURES, fakelib.WHAT_DO_YOU_SHARE):
+                fakelib.send_vhost_user(connection, request)
+                answer = fakelib.vhost_user_message(connection)
+                if answer is None or answer[0] != request:
                     raise OSError
-                line += byte
         except OSError:
             self.die("Failed to read msg header. Read 0 instead of 12.\n%s: "
                      "vhost_backend_init failed" % NAME)
-        back_end["socket"].settimeout(None)
-        return json.loads(line)
+        connection.settimeout(None)
+        return json.loads(answer[1])
 
     def describe(self):
         options = self.options

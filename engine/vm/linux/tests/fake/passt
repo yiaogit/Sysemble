@@ -136,6 +136,13 @@ def main():
     if "--foreground" not in options and os.fork():
         os._exit(0)  # the daemon the real one becomes, out of its parent's reach
     record.save(forwards=ports, options=options, socket=path, daemon="--foreground" not in options)
+    # Like the real one, only now: whoever waits for this file may count on the ports.
+    for name in options.get("--pid", []):
+        try:
+            with open(name, "w", encoding="ascii") as handle:
+                handle.write("%d\n" % os.getpid())
+        except OSError as error:
+            die("PID file open: %s" % os.strerror(error.errno))
     if play.get("exit_ms") is not None:
         signal.setitimer(signal.ITIMER_REAL, play["exit_ms"] / 1000)
     while True:

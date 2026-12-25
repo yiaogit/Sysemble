@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import socket
+import struct
 import sys
 import time
 
@@ -141,15 +142,17 @@ def main():
     log("INFO", "Waiting for vhost-user socket connection...")
     client, _ = listener.accept()
     log("INFO", "Client connected, servicing requests")
-    client.sendall(json.dumps({
-        "pretend": "virtiofsd", "pid": os.getpid(), "directory": os.path.realpath(directory),
-        "read_only": bool(options.get("--readonly")),
-    }).encode() + b"\n")
     if play.get("exit_ms") is not None:
         signal.setitimer(signal.ITIMER_REAL, play["exit_ms"] / 1000)
     try:
-        while client.recv(4096):
-            pass
+        while message := fakelib.vhost_user_message(client):
+            if message[0] == fakelib.GET_FEATURES:
+                fakelib.send_vhost_user(client, message[0], struct.pack("=Q", 1 << 30), reply=True)
+            elif message[0] == fakelib.WHAT_DO_YOU_SHARE:
+                fakelib.send_vhost_user(client, message[0], json.dumps({
+                    "pretend": "virtiofsd", "pid": os.getpid(), "directory": os.path.realpath(directory),
+                    "read_only": bool(options.get("--readonly")),
+                }).encode(), reply=True)
     except OSError:
         pass
     log("INFO", "Client disconnected, shutting down")

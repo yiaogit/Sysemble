@@ -44,7 +44,7 @@ is about the helper.
 `SYSEMBLE_VM_VIRTIOFSD` and `SYSEMBLE_VM_PASST`. They refuse what the real ones refuse, in the same words (taken from
 QEMU 11.2.0, virtiofsd 1.15.0 and passt 2026_12_04), and note in `SYSEMBLE_FAKE_DIR` how they were started and what
 happened. The pretend QEMU answers QMP on whatever monitor its arguments describe, and plays the guest: it learns from
-the pretend virtiofsd where the control directory is, writes there what the image's bootstrap writes, writes the
+the pretend virtiofsd, by a request of their own, where the control directory is, writes there what the image's bootstrap writes, writes the
 serial log, reacts to the power button, and has an "sshd" on port 22 that says a banner, returns what it gets, and says
 `goodbye` at the end. Its clock stops while the machine is paused. A device or an option that it does not know is an
 error; add it there when the helper has a reason to use it.

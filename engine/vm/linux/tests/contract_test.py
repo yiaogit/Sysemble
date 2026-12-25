@@ -1204,14 +1204,15 @@ def ended_well(helper):
 
 @machine_test
 def the_machine_is_built_as_asked(box):
-    helper = box.start("--cpus", "3", "--memory-mb", "1536")
+    # One processor: not the default, and there on every host.
+    helper = box.start("--cpus", "1", "--memory-mb", "1536")
     qemu = box.record()
     box.check(qemu["append"] == FROZEN, "the kernel command line is the frozen one", qemu["append"])
     box.check([qemu["kernel"], qemu["initrd"]] == [os.path.join(box.image, name) for name in ("vmlinuz", "initrd.img")],
               "kernel and initrd are the image's", (qemu["kernel"], qemu["initrd"]))
     box.check(qemu["memory_mib"] == 1536 and qemu["shared_memory"], "the memory, shared for virtiofs",
               qemu["memory_mib"])
-    box.check(qemu["smp"].get("cpus") == "3", "the processors", qemu["smp"])
+    box.check(qemu["smp"].get("cpus") == "1", "the processors", qemu["smp"])
     box.check({**qemu["machine"], **qemu["accel"]}.get("accel") == "kvm" and qemu["machine"].get("type") == "q35",
               "q35 with KVM", (qemu["machine"], qemu["accel"]))
     box.check(qemu["cpu"] and qemu["cpu"].split(",")[0] == "host", "the host's processor", qemu["cpu"])

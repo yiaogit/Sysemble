@@ -5,6 +5,7 @@ import ctypes
 import json
 import os
 import signal
+import struct
 import sys
 import threading
 import time
@@ -120,6 +121,36 @@ def words(text):
             current += text[index]
         index += 1
     return parts + [current]
+
+
+GET_FEATURES = 1
+# No request of vhost-user: how the pretend QEMU asks which directory it got.
+WHAT_DO_YOU_SHARE = 0x70726574
+
+
+def vhost_user_message(connection):
+    """The next (request, payload), or None when the other side is gone. Both
+    pretend programs talk like the real ones do: QEMU's side asks, virtiofsd's
+    answers and never speaks first."""
+    def exactly(length):
+        data = b""
+        while len(data) < length:
+            more = connection.recv(length - len(data))
+            if not more:
+                return None
+            data += more
+        return data
+    header = exactly(12)
+    if header is None:
+        return None
+    request, _, length = struct.unpack("=III", header)
+    payload = exactly(length)
+    return None if payload is None else (request, payload)
+
+
+def send_vhost_user(connection, request, payload=b"", reply=False):
+    flags = 1 | (4 if reply else 0)  # version 1; bit 2 marks an answer
+    connection.sendall(struct.pack("=III", request, flags, len(payload)) + payload)
 
 
 class Bad(Exception):
