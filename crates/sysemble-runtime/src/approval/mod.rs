@@ -172,6 +172,7 @@ pub fn summary_of(gate: Gate, env: Option<&str>) -> String {
         Gate::Credential => format!("attach a credential to workspace {env}"),
         Gate::Waiver => format!("waive a deviation from a baseline (workspace {env})"),
         Gate::Release => format!("sign a release statement (workspace {env})"),
+        Gate::EvidenceSign => "sign an exported evidence bundle".to_string(),
     }
 }
 

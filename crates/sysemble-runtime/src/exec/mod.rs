@@ -35,6 +35,15 @@ impl WorkspaceAccess {
     pub fn guest_control(&self) -> &'static str {
         "/run/sysemble"
     }
+
+    /// The socket file the machine is reached through, when `address` is
+    /// one: a sealed machine made from a checkpoint has no address on any
+    /// network of the host's (MC contract item 3).
+    pub fn socket(&self) -> Option<&str> {
+        self.address
+            .starts_with('/')
+            .then_some(self.address.as_str())
+    }
 }
 
 #[derive(Debug, Clone)]

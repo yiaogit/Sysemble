@@ -357,6 +357,7 @@ fn start(
         display: (1280, 800),
         log: dir.join("helper.log"),
         network: card.is_some(),
+        window: None,
     };
     let mut boot = Boot {
         variant: variant.to_string(),
@@ -371,7 +372,7 @@ fn start(
         notes: Vec::new(),
         hashed: None,
     };
-    match Helper::launch_target(program, &spec, card) {
+    match Helper::launch_target(program, &spec, card, None) {
         Ok(mut helper) => match helper.wait_started(Duration::from_secs(60)) {
             Ok(_) => boot.helper = Some(helper),
             Err(error) => {

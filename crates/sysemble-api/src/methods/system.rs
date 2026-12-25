@@ -26,7 +26,7 @@ impl MethodParams for HelloParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HelloResult {
-    /// 协议版本；当前为 1。
+    /// 协议版本。
     pub protocol: u32,
     /// 运行时版本。
     pub app_version: String,

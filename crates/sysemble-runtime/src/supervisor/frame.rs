@@ -32,6 +32,19 @@ pub(super) struct Kept {
     info: FrameInfo,
 }
 
+impl Kept {
+    /// Whether an answer's width and height are this frame's. An answer
+    /// that carries neither has nothing to compare.
+    fn has_the_size_in(&self, answer: &Value) -> bool {
+        let same = |name: &str, kept: u32| {
+            answer
+                .get(name)
+                .is_none_or(|value| value.as_u64() == Some(u64::from(kept)))
+        };
+        same("width", self.info.width) && same("height", self.info.height)
+    }
+}
+
 /// Remove what a helper that died midway may have left of a frame.
 pub(super) fn clear_files(paths: &WorkspacePaths) {
     let _ = std::fs::remove_file(paths.dir.join(FRAME_FILE));
@@ -165,11 +178,18 @@ impl Supervisor {
                         })
                         .unwrap_or_default();
                     if answer.get("unchanged").and_then(Value::as_bool) == Some(true) {
-                        if let Some(known) = known {
+                        let Some(known) = known else {
+                            // Asked without a name, it has nothing to call
+                            // the same; asking again would not end.
+                            return Err(ApiError::internal(format!(
+                                "the helper of `{name}` says the picture has not changed, but it was not told of one"
+                            )));
+                        };
+                        if known.has_the_size_in(&answer) {
                             return Ok(known);
                         }
-                        // It says "the same" of something never given: ask
-                        // again without naming any.
+                        // The screen has another size now, whatever the
+                        // seed says: ask once more without naming any.
                         self.forget_frame(name);
                         continue;
                     }

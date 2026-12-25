@@ -106,6 +106,10 @@ pub enum Reaching<'a> {
         path: &'a str,
         timeout: Duration,
     },
+    /// A look from outside (`assert: {probe: …}`); nobody logs in.
+    Outside {
+        timeout: Duration,
+    },
 }
 
 /// What the first part of a call established.
@@ -319,6 +323,17 @@ impl Target<'_> {
             .map_err(|error| copy_outcome(error, false))
     }
 
+    /// Look at the target from outside, for the check executor.
+    pub fn reach_look(
+        &self,
+        reach: &Reach,
+        question: super::outside::Question,
+    ) -> Result<sysemble_api::OutsideProbeRecord, Outcome> {
+        self.driver
+            .look_from_outside(&reach.instance, question)
+            .map_err(exec_outcome)
+    }
+
     /// Finish an outcome by looking at the target once more. The caller
     /// holds the target-call lock again.
     ///
@@ -431,7 +446,12 @@ impl Target<'_> {
             }
             Outcome::Unreachable(said) => ApiError::new(
                 ErrorCode::SysembleGuestUnreachable,
-                format!("could not log in to the target of `{name}`: {said}"),
+                match reaching {
+                    Reaching::Outside { .. } => {
+                        format!("the target of `{name}` could not be looked at from outside: {said}")
+                    }
+                    _ => format!("could not log in to the target of `{name}`: {said}"),
+                },
             )
             .with_next(format!(
                 "see how far it has booted: sysemble target status {workspace}{named}; sysemble target serial {workspace}{named} --tail 50",
@@ -455,6 +475,10 @@ impl Target<'_> {
                     Reaching::Digest { path, timeout } => (
                         timeout.as_secs(),
                         format!("the digest of `{path}` in the target was not obtained"),
+                    ),
+                    Reaching::Outside { timeout } => (
+                        timeout.as_secs(),
+                        "the look from outside gave no answer".to_string(),
                     ),
                 };
                 ApiError::new(

@@ -95,6 +95,30 @@ fn err(frame: &Value) -> &Value {
     &frame["error"]
 }
 
+/// `target.status` of a peer target with no window open: confirmed, as of
+/// now, on the screen it starts with.
+fn assert_no_window_open(status: &Value) {
+    let mut window = status["window"].clone();
+    let as_of = window
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("no window in {status}"))
+        .remove("as_of")
+        .unwrap();
+    let as_of = as_of.as_str().unwrap();
+    let now = sysemble_runtime::oplog::now_timestamp();
+    assert!(
+        as_of.len() == now.len() && as_of.ends_with('Z') && as_of <= now.as_str(),
+        "{as_of}"
+    );
+    assert_eq!(
+        window,
+        json!({
+            "known": true, "open": false, "fullscreen": false, "resizes": false,
+            "current_width": 1280, "current_height": 800
+        })
+    );
+}
+
 #[test]
 fn a_peer_target_goes_up_is_seen_stops_and_is_removed() {
     let bench = Bench::new("peer-life", None);
@@ -114,9 +138,24 @@ fn a_peer_target_goes_up_is_seen_stops_and_is_removed() {
         p["network"],
         json!({"mode":"ssh","address":null,"dropped_outbound":0,"dropped_to_gateway":0})
     );
+    assert_no_window_open(s);
     assert_eq!(bench.host.with(|s| s.launched.len()), 1);
+    // Its place in the window ledger.
+    let window = bench.host.with(|s| s.launched[0].window.clone()).unwrap();
+    assert_eq!(
+        (window.env.as_str(), window.target.as_deref()),
+        ("dev", Some("main"))
+    );
     ok(&c.call("target.down", json!({"env":"dev","keep":true})));
-    assert_eq!(ok(&bench.status())["state"], "stopped");
+    let stopped = bench.status();
+    assert_eq!(ok(&stopped)["state"], "stopped");
+    assert_no_window_open(ok(&stopped));
+    // The workspace stopped too: answered from the record, the same.
+    ok(&c.call("env.down", json!({"env":"dev"})));
+    let from_record = bench.status();
+    assert!(ok(&from_record).get("peer").is_none(), "{from_record}");
+    assert_no_window_open(ok(&from_record));
+    bench.workspace();
     assert!(bench
         .fixture
         .home
@@ -134,6 +173,53 @@ fn a_peer_target_goes_up_is_seen_stops_and_is_removed() {
         .exists());
 }
 
+/// MV contract item 29, acceptance 10: once the guest has changed its screen,
+/// the range of the pointer and the size in the receipt are the new ones, and
+/// the frame of the same moment has that size.
+#[test]
+fn the_pointer_of_a_peer_target_follows_the_size_of_its_screen() {
+    let bench = Bench::new("peer-resized", None);
+    let c = bench.workspace();
+    bench.write("pointer.yaml", &format!("{PEER}pointer: true\n"));
+    ok(&bench.up("pointer.yaml"));
+    let show = |width: u32, height: u32| {
+        let rgb = vec![40; (width * height * 3) as usize];
+        let png = Picture::from_rgb(width, height, rgb).unwrap().encode();
+        bench.host.with(|state| {
+            state.screen = Some((width, height));
+            state.picture = Some((png, width, height));
+        });
+    };
+    let click = |at: &str| {
+        c.call(
+            "target.input",
+            json!({"env": "dev", "pointer": [format!("click:{at}")]}),
+        )
+    };
+    // At each size: a point only this one has, and one only the other has.
+    for (width, height, inside, outside) in [
+        (1280, 800, "1279,799", "1000,1000"),
+        (1024, 1200, "1000,1000", "1279,799"),
+    ] {
+        show(width, height);
+        let sent = click(inside);
+        assert_eq!(
+            ok(&sent)["screen"],
+            json!({"width": width, "height": height}),
+            "{sent}"
+        );
+        let refused = click(outside);
+        assert_eq!(
+            err(&refused)["code"],
+            "SYSEMBLE_INVALID_ARGUMENT",
+            "{refused}"
+        );
+        let frame = c.call("target.frame", json!({"env": "dev"}));
+        assert_eq!(ok(&frame)["frame"]["width"], width, "{frame}");
+        assert_eq!(ok(&frame)["frame"]["height"], height, "{frame}");
+    }
+}
+
 #[test]
 fn an_emulated_target_has_no_peer_block() {
     let bench = Bench::new("peer-emu", None);
@@ -141,6 +227,7 @@ fn an_emulated_target_has_no_peer_block() {
     ok(&bench.up("emulated.yaml"));
     let st = bench.status();
     assert_eq!(ok(&st)["backend"], "emulated");
+    assert!(ok(&st).get("window").is_none(), "{st}");
     assert!(ok(&st).get("peer").is_none(), "{st}");
 }
 
@@ -940,45 +1027,32 @@ fn the_peer_refusal_table_answers_every_row_for_both_entries() {
         );
     }
 
-    // Row 3: the three steps that enter the target, refused by verify.run
-    // until P2b, each at the step number it is written at.
+    // The three steps that enter the target have a way in here, and a
+    // verdict takes it from a checker machine (MP2b contract): on a host
+    // without that machine's image each is refused before anything begins.
     let sha = "0".repeat(64);
-    let verify_steps = [
-        (
-            "  - boot: {}\n  - copy: {to: /tmp/tool.sh, src: tool.sh}\n".to_string(),
-            2,
+    bench.write("peer-way-in.yaml", &format!("{PEER}{ssh}"));
+    for steps in [
+        "  - boot: {}\n  - copy: {to: /tmp/tool.sh, src: tool.sh}\n".to_string(),
+        "  - boot: {}\n  - assert: {exec: \"true\"}\n".to_string(),
+        format!(
+            "  - boot: {{}}\n  - assert: {{file_sha256: {{path: /etc/x, sha256: \"{sha}\"}}}}\n"
         ),
-        (
-            "  - boot: {}\n  - wait: {serial: \"booted\"}\n  - assert: {exec: \"true\"}\n"
-                .to_string(),
-            3,
-        ),
-        (
-            format!(
-                "  - boot: {{}}\n  - wait: {{serial: \"booted\"}}\n  - wait: {{serial: \"again\"}}\n  - assert: {{file_sha256: {{path: /etc/x, sha256: \"{sha}\"}}}}\n"
-            ),
-            4,
-        ),
-    ];
-    for (steps, step) in &verify_steps {
-        bench.write_check(&check_v1("peer.yaml", steps));
+    ] {
+        bench.write_check(&check_v1("peer-way-in.yaml", &steps));
         let frame = c.call("verify.run", json!({"env": "dev", "file": "check.yaml"}));
-        assert_peer_refusal(
-            &frame,
-            "verify.run",
-            "later",
-            Some("P2b"),
-            Some(*step),
-            "平级被测机的封闭判定还不能进被测系统（P2b）",
-        );
-        assert_eq!(
-            frame["error"]["next"], "先在自测里做这一步，或改用 `emulated` 判定",
+        assert_eq!(error_code(&frame), "SYSEMBLE_HOST_UNSUPPORTED", "{frame}");
+        assert!(
+            error_message(&frame).contains(&format!(
+                "sysemble-checker:{}",
+                sysemble_runtime::target::peer::checker::image::IMAGE_VERSION
+            )),
             "{frame}"
         );
     }
 
-    // Row 4: check.run with no way in (network: none, or no access.ssh),
-    // for each of the three steps.
+    // Row 4: no way in (network: none, or no access.ssh), for each of the
+    // three steps, the same answer at both entries (MP2b contract item 2).
     bench.write("peer-none.yaml", &format!("{PEER}network: none\n{ssh}"));
     bench.write(
         "peer-serial.yaml",
@@ -1000,20 +1074,22 @@ fn the_peer_refusal_table_answers_every_row_for_both_entries() {
     for (target, _name) in [("peer-none.yaml", "none"), ("peer-serial.yaml", "no-ssh")] {
         for (label, steps, step) in &step_kinds {
             bench.write_check(&check_v1(target, steps));
-            let frame = c.call("check.run", json!({"env": "dev", "file": "check.yaml"}));
-            assert_peer_refusal(
-                &frame,
-                "check.run",
-                "never",
-                None,
-                Some(*step),
-                "这台被测机没有进出的通道",
-            );
-            assert_eq!(
-                frame["error"]["next"],
-                "log in at its serial console (`target input --to serial`); for SSH, remove `network: none` and write `access.ssh`",
-                "{target}: {label}: {frame}"
-            );
+            for method in ["check.run", "verify.run"] {
+                let frame = c.call(method, json!({"env": "dev", "file": "check.yaml"}));
+                assert_peer_refusal(
+                    &frame,
+                    method,
+                    "never",
+                    None,
+                    Some(*step),
+                    "这台被测机没有进出的通道",
+                );
+                assert_eq!(
+                    frame["error"]["next"],
+                    "log in at its serial console (`target input --to serial`); for SSH, remove `network: none` and write `access.ssh`",
+                    "{target}: {label}: {frame}"
+                );
+            }
         }
     }
 
@@ -1615,26 +1691,6 @@ fn the_peer_refusal_table_answers_in_english_after_translation() {
     assert_eq!(
         frame["error"]["next"],
         en("改用 `assert serial`，或用 `emulated` 判定画面上的字"),
-        "{frame}"
-    );
-
-    bench.write_check(&check_v1(
-        "peer.yaml",
-        "  - boot: {}\n  - copy: {to: /tmp/tool.sh, src: tool.sh}\n",
-    ));
-    let frame = c.call_in_lang(
-        "verify.run",
-        json!({"env": "dev", "file": "check.yaml"}),
-        "en",
-    );
-    assert_eq!(
-        error_message(&frame),
-        en("平级被测机的封闭判定还不能进被测系统（P2b）"),
-        "{frame}"
-    );
-    assert_eq!(
-        frame["error"]["next"],
-        en("先在自测里做这一步，或改用 `emulated` 判定"),
         "{frame}"
     );
 

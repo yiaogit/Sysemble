@@ -9,33 +9,45 @@ mod approval;
 mod baseline;
 mod bisect;
 mod check;
+mod check_probe;
 #[cfg(test)]
 mod check_v2_tests;
 mod credential;
 mod env;
 mod evidence;
+mod evidence_out;
 mod history;
+mod inventory;
 mod job;
 mod net;
 mod nodes;
+mod portable;
 mod review;
 mod system;
 mod target;
+
+mod claim;
 
 pub use approval::*;
 pub use baseline::*;
 pub use bisect::*;
 pub use check::*;
+pub use check_probe::*;
 pub use credential::*;
 pub use env::*;
 pub use evidence::*;
+pub use evidence_out::*;
 pub use history::*;
+pub use inventory::*;
 pub use job::*;
 pub use net::*;
 pub use nodes::*;
+pub use portable::*;
 pub use review::*;
 pub use system::*;
 pub use target::*;
+
+pub use claim::*;
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;

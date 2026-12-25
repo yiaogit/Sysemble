@@ -452,7 +452,7 @@
     "approval.decide": {
       "cli": null,
       "cli_args": [],
-      "description": "批准：任务按留下的参数执行原来的方法，执行前把检查重做一遍。拒绝：任务失败，`SYSEMBLE_APPROVAL_DENIED`，带人写的说明。`waiver`、`release` 的批准要 `auth: device_owner`。从套接字来一律拒绝（M4 契约 Q3、Q4）。",
+      "description": "批准：任务按留下的参数执行原来的方法，执行前把检查重做一遍。拒绝：任务失败，`SYSEMBLE_APPROVAL_DENIED`，带人写的说明。`waiver`、`release`、`evidence_sign` 的批准要 `auth: device_owner`。从套接字来一律拒绝（M4 契约 Q3、Q4）。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -467,7 +467,7 @@
         "properties": {
           "auth": {
             "default": null,
-            "description": "`waiver` 与 `release` 的批准必须是 `device_owner`（Q3 第 3 条）。",
+            "description": "`waiver`、`release` 与 `evidence_sign` 的批准必须是 `device_owner`（Q3 第 3 条）。",
             "enum": [
               "device_owner"
             ],
@@ -656,7 +656,7 @@
                   "type": "string"
                 },
                 "gate": {
-                  "description": "The five gates (Q4). `waiver` and `release` are always on.",
+                  "description": "The five gates (Q4), and signing evidence (design 0032). `waiver`, `release` and `evidence_sign` are always on.",
                   "oneOf": [
                     {
                       "description": "`env.rm` that would remove a workspace entirely.",
@@ -690,6 +690,13 @@
                       "description": "`release.run`.",
                       "enum": [
                         "release"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "`evidence.sign`. Always on, like the two before it.",
+                      "enum": [
+                        "evidence_sign"
                       ],
                       "type": "string"
                     }
@@ -949,6 +956,13 @@
                             "baseline_target_missing"
                           ],
                           "type": "string"
+                        },
+                        {
+                          "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                          "enum": [
+                            "no_inventory"
+                          ],
+                          "type": "string"
                         }
                       ]
                     },
@@ -1058,6 +1072,13 @@
                           "description": "A baseline check names a target the agent's check has none of (M4 contract Q8 item 2).",
                           "enum": [
                             "baseline_target_missing"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                          "enum": [
+                            "no_inventory"
                           ],
                           "type": "string"
                         }
@@ -1531,6 +1552,89 @@
       "summary": "二分：沿第一父提交找一个最早让判定失败的提交。",
       "target_param": "env"
     },
+    "check.confirm": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。记下文件内容的 SHA-256、时间与路径；带 `sha256`（给人看过的那份内容）时，与现在的内容不同就拒绝。文件一改，确认就不再成立。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `check.confirm`.",
+        "properties": {
+          "env": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "path": {
+            "description": "检验定义的路径，相对于工位的 `/work`。",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "给人看过的那份内容的 SHA-256；与现在的内容不同时拒绝。",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "env",
+          "path"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Whether a person has confirmed a check file as it is now: the result of `check.status` and of `check.confirm`.",
+        "properties": {
+          "changed_since_confirmed": {
+            "description": "确认过，但之后文件改了。",
+            "type": "boolean"
+          },
+          "confirmed": {
+            "description": "现在的内容是否由人确认过。",
+            "type": "boolean"
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed_sha256": {
+            "description": "最近一次确认的内容；从没确认过时是 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "description": "文件现在的内容的 SHA-256。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "changed_since_confirmed",
+          "confirmed",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "由人确认一份检验：它检查的正是该检查的。",
+      "target_param": "env"
+    },
     "check.run": {
       "cli": "check run",
       "cli_args": [
@@ -1574,7 +1678,7 @@
           "value_name": "次数"
         }
       ],
-      "description": "检验定义（`check/v1`）有六种步骤：启动（boot）、等待（wait）、输入（input）、送取文件（copy）、故障（fault）、断言（assert）。结果只有三种：`pass`、`fail`、`inconclusive`（带原因）；一个断言都没有的定义不会是 `pass`。每次执行都从定义指的被测机定义新建一台被测机；结束后它留在最后的样子，可以接着用 `target.*` 去看，下一次自测把它换掉。工位里已有一台不是自测留下的被测机时返回 `SYSEMBLE_BUSY`，先 `target.down`。定义不合法、引用的文件不在，当场拒绝，不开始。耗时操作，返回任务号，结果在任务结果里；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。取消在正在做的那一步做完时生效，已经做完的步骤的结果仍在任务结果里。这是自测：被测机在工位里，你够得着它，结果的保护级别是 `self_test`，不产生证据。被测机是 `backend: peer` 时，`check/v1` 仍走这个执行器：`assert text` 与 `check/v2` 拒绝，`copy`、`assert exec`、`assert file_sha256` 在自测里可做（要 `network: ssh` 与 `access.ssh`），其余照 MP2 契约。",
+      "description": "检验定义（`check/v1`）有六种步骤：启动（boot）、等待（wait）、输入（input）、送取文件（copy）、故障（fault）、断言（assert）。结果只有三种：`pass`、`fail`、`inconclusive`（带原因）；一个断言都没有的定义不会是 `pass`。每次执行都从定义指的被测机定义新建一台被测机；结束后它留在最后的样子，可以接着用 `target.*` 去看，下一次自测把它换掉。工位里已有一台不是自测留下的被测机时返回 `SYSEMBLE_BUSY`，先 `target.down`。定义不合法、引用的文件不在，当场拒绝，不开始。耗时操作，返回任务号，结果在任务结果里；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。取消在正在做的那一步做完时生效，已经做完的步骤的结果仍在任务结果里。这是自测：被测机在工位里，你够得着它，结果的保护级别是 `self_test`，不产生证据。被测机是 `backend: peer` 时，`check/v1` 仍走这个执行器：`assert text` 与 `check/v2` 拒绝，`copy`、`assert exec`、`assert file_sha256` 在自测里可做（要 `network: ssh` 与 `access.ssh`）；`assert probe`（从外面连一个端口、问 SSH 收不收口令）要有检验机，只在 `verify.run` 里做，自测里拒绝；其余照 MP2 契约。另有一种步骤 `sbom: {}`：问被测机的包管理器装着哪些软件包；可以写 `expect: {absent: […], present: […]}`，不写时只记录、从不判为不通过，也不算断言；封闭判定把清单写进证据（`sbom.cdx.json`，CycloneDX 1.5），自测不留文件（设计 0036）。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -1634,6 +1738,912 @@
       },
       "streaming": false,
       "summary": "自测：在工位里按检验定义一步一步执行，给出通过、不通过或没有结论。",
+      "target_param": "env"
+    },
+    "check.show": {
+      "cli": "check show",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "path",
+          "help": "检验定义，路径相对于工位的 /work",
+          "key_value": false,
+          "kind": "string",
+          "option": "--file",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "check.yaml"
+        }
+      ],
+      "description": "给人在确认之前读。`content` 是现在的全文，`confirmed_content` 是最近一次确认的那一版（与现在不同时才有），其余各项同 `check.status`。从不截短：不是文本、或超过 64 KiB 的文件拒绝。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `check.status`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "检验定义的路径，相对于工位的 `/work`。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "description": "The content of a check file, for a person to read before confirming it, and the content confirmed last when that is another. Neither is ever shortened: a file too large to show whole is refused.",
+        "properties": {
+          "changed_since_confirmed": {
+            "description": "确认过，但之后文件改了。",
+            "type": "boolean"
+          },
+          "confirmed": {
+            "description": "现在的内容是否由人确认过。",
+            "type": "boolean"
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed_content": {
+            "description": "最近一次确认的内容，全文；与现在的相同、从没确认过、或留底不在了时是 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed_sha256": {
+            "description": "最近一次确认的内容；从没确认过时是 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "description": "文件现在的内容，全文。",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "文件现在的内容的 SHA-256。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "changed_since_confirmed",
+          "confirmed",
+          "content",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "一份检验的全文，以及最近一次确认的那一版。",
+      "target_param": "env"
+    },
+    "check.status": {
+      "cli": "check status",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "path",
+          "help": "检验定义，路径相对于工位的 /work",
+          "key_value": false,
+          "kind": "string",
+          "option": "--file",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "check.yaml"
+        }
+      ],
+      "description": "只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `check.status`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "检验定义的路径，相对于工位的 `/work`。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Whether a person has confirmed a check file as it is now: the result of `check.status` and of `check.confirm`.",
+        "properties": {
+          "changed_since_confirmed": {
+            "description": "确认过，但之后文件改了。",
+            "type": "boolean"
+          },
+          "confirmed": {
+            "description": "现在的内容是否由人确认过。",
+            "type": "boolean"
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed_sha256": {
+            "description": "最近一次确认的内容；从没确认过时是 `null`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "description": "文件现在的内容的 SHA-256。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "changed_since_confirmed",
+          "confirmed",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "一份检验现在的内容是否由人确认过。",
+      "target_param": "env"
+    },
+    "checkpoint.export": {
+      "cli": "checkpoint export",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "checkpoint",
+          "help": "检查点编号：c 加递增整数",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "编号"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "out",
+          "help": "写到这个文件；已经存在时不覆盖",
+          "key_value": false,
+          "kind": "path",
+          "option": "--out",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "FILE"
+        }
+      ],
+      "description": "文件里有检查点的盘、由哪个镜像来的（引用与摘要；镜像本身不在里面，用 `image.export` 带）、工位的处理器、内存、显示等定义，以及以这个检查点为来源的封闭判定所取的输入。私钥与口令不放进去，结果的 `withheld` 里列出来；盘是原样的，盘里有什么秘密文件里就有什么，所以文件只有自己能读。已归档的工位的检查点也可以导出。不覆盖已有的文件。耗时操作，返回任务号。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `checkpoint.export`.",
+        "properties": {
+          "checkpoint": {
+            "description": "检查点编号。",
+            "type": "string"
+          },
+          "env": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "out": {
+            "description": "写到哪个文件；已经存在时不覆盖。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkpoint",
+          "out"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "The job that does the work. What it came to is the job's result.",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把一个检查点写成一个文件，让别人能在同一个状态上重放判定。",
+      "target_param": "env"
+    },
+    "checkpoint.import": {
+      "cli": "checkpoint import",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "file",
+          "help": "checkpoint export 写出的文件",
+          "key_value": false,
+          "kind": "path",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "FILE"
+        }
+      ],
+      "description": "它不是工位：不在 `env.list` 与树里，不能启动、不能恢复，只给 `verify.replay` 用。每个成员都核对摘要，全部对上之后状态才出现。同一份归档再导入一次，成功且不变。耗时操作，返回任务号；任务的结果里有状态的编号。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `checkpoint.import`.",
+        "properties": {
+          "file": {
+            "description": "`checkpoint.export` 写出的文件。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "The job that does the work. What it came to is the job's result.",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "收进 `checkpoint export` 写出的文件，成为一个只能用来重放的状态。",
+      "target_param": null
+    },
+    "claim.add": {
+      "cli": "claim add",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "text",
+          "help": "一句关于机器状态的话",
+          "key_value": false,
+          "kind": "string",
+          "option": "--text",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "TEXT"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "check",
+          "help": "能证明它的检验定义，路径相对于工位的 /work",
+          "key_value": false,
+          "kind": "string",
+          "option": "--check",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "check.yaml"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "base",
+          "help": "动手之前的检查点（c3）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--base",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "C"
+        }
+      ],
+      "description": "一句话、一份检验定义、可选的动手之前的检查点。结果由工具从证据里算，不由声明的人说。写上 `base`，再用 `verify.compare` 判过，才看得出这件事是不是这次工作造成的。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `claim.add`.",
+        "properties": {
+          "base": {
+            "description": "动手之前的检查点，例如 `c3`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "check": {
+            "description": "能证明它的检验定义，相对于工位的 `/work`。",
+            "type": "string"
+          },
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "一句关于机器状态的话，一行，1–500 字符。",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "check",
+          "text"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "声明一件关于机器状态的事，并指明能证明它的检验。",
+      "target_param": "env"
+    },
+    "claim.list": {
+      "cli": "claim list",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        }
+      ],
+      "description": "每条现算。`effect`：`caused`（之前不过、现在过）、`already_true`（之前就过）、`refuted`（现在不过）、`regressed`（之前过、现在不过）、`no_evidence`（这份检验现在的内容在当前状态上没有有结论的判定，或者只知道现在过、不知道之前）、`unconfirmed_check`（本来是前两种，但检验还没有被人确认）。改过检验文件之后，以前的判定不再算数，直到重跑。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `claim.list`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "claims": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One claim, with what the evidence makes of it now.",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "baseline": {
+                  "additionalProperties": false,
+                  "description": "这份检验在动手之前的状态上的判定。",
+                  "properties": {
+                    "checkpoint": {
+                      "description": "所判的检查点；判的不是工位的状态、当时又没有检查点时是 `null`。",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "evidence": {
+                      "description": "证据的编号。",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "The only three results there are (L9).",
+                      "enum": [
+                        "pass",
+                        "fail",
+                        "inconclusive"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "evidence",
+                    "result"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "by": {
+                  "description": "谁说的：`agent` 或 `user`。",
+                  "oneOf": [
+                    {
+                      "description": "An AI agent (the default when the field is absent).",
+                      "enum": [
+                        "agent"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The human, usually through the app's own interface.",
+                      "enum": [
+                        "user"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Sysemble itself (recovery, scheduled work).",
+                      "enum": [
+                        "system"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "check": {
+                  "type": "string"
+                },
+                "check_confirmed": {
+                  "type": "boolean"
+                },
+                "check_sha256": {
+                  "description": "检验文件现在的内容的 SHA-256；读不出时是 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "effect": {
+                  "description": "What a claim comes to, from the evidence there is. Never stated by whoever made it.",
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "caused",
+                        "already_true",
+                        "refuted",
+                        "regressed"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "No conclusive verdict of the check as it is now on the current state, or it passes and nothing says what it came to before.",
+                      "enum": [
+                        "no_evidence"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Would be `caused` or `already_true`, but no person has confirmed the check.",
+                      "enum": [
+                        "unconfirmed_check"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "head": {
+                  "additionalProperties": false,
+                  "description": "这份检验在当前状态上最新的一次判定。",
+                  "properties": {
+                    "checkpoint": {
+                      "description": "所判的检查点；判的不是工位的状态、当时又没有检查点时是 `null`。",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "evidence": {
+                      "description": "证据的编号。",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "The only three results there are (L9).",
+                      "enum": [
+                        "pass",
+                        "fail",
+                        "inconclusive"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "evidence",
+                    "result"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "sensitive": {
+                  "description": "探测是否证明过这份检验查得出毛病；没有探测过、或没有结论时是 `null`。",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "withdrawn": {
+                  "description": "是否已撤回；撤回的不进计数。",
+                  "type": "boolean"
+                },
+                "withdrawn_at": {
+                  "description": "撤回的时间与谁；没有撤回时两项都没有。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "withdrawn_by": {
+                  "anyOf": [
+                    {
+                      "description": "Who caused a request. The contract's control rules and the operation log both need this; it rides along in the request's `client` object.",
+                      "oneOf": [
+                        {
+                          "description": "An AI agent (the default when the field is absent).",
+                          "enum": [
+                            "agent"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The human, usually through the app's own interface.",
+                          "enum": [
+                            "user"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "Sysemble itself (recovery, scheduled work).",
+                          "enum": [
+                            "system"
+                          ],
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "at",
+                "by",
+                "check",
+                "check_confirmed",
+                "effect",
+                "id",
+                "text",
+                "withdrawn"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": false,
+            "description": "How many claims (not withdrawn) come to what.",
+            "properties": {
+              "already_true": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "caused": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_evidence": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refuted": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "regressed": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unconfirmed_check": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "already_true",
+              "caused",
+              "no_evidence",
+              "refuted",
+              "regressed",
+              "unconfirmed_check"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "claims",
+          "counts"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出声明，以及证据现在对每一条怎么说。",
+      "target_param": "env"
+    },
+    "claim.withdraw": {
+      "cli": "claim withdraw",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "id",
+          "help": "声明的编号（k1）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--id",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "K"
+        }
+      ],
+      "description": "撤回的声明仍然列出，标明何时由谁撤回，不进计数。重复撤回成功且不变。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `claim.withdraw`.",
+        "properties": {
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "声明的编号，例如 `k1`。",
+            "pattern": "^k[1-9][0-9]{0,8}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "withdrawn_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "withdrawn_at"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "撤回一条声明。",
       "target_param": "env"
     },
     "credential.add": {
@@ -3200,6 +4210,54 @@
               "null"
             ]
           },
+          "claims": {
+            "additionalProperties": false,
+            "description": "声明的计数（`claim.list` 的 `counts`）；没有未撤回的声明时没有这一项。",
+            "properties": {
+              "already_true": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "caused": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_evidence": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refuted": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "regressed": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unconfirmed_check": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "already_true",
+              "caused",
+              "no_evidence",
+              "refuted",
+              "regressed",
+              "unconfirmed_check"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "discarded": {
             "default": false,
             "description": "是否撤回了用户的改动。",
@@ -4208,6 +5266,54 @@
             ],
             "type": "object"
           },
+          "claims": {
+            "additionalProperties": false,
+            "description": "声明的计数（`claim.list` 的 `counts`）；没有未撤回的声明时没有这一项。",
+            "properties": {
+              "already_true": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "caused": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_evidence": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refuted": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "regressed": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unconfirmed_check": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "already_true",
+              "caused",
+              "no_evidence",
+              "refuted",
+              "regressed",
+              "unconfirmed_check"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "cpus": {
             "format": "uint32",
             "minimum": 0,
@@ -4223,24 +5329,60 @@
             "additionalProperties": false,
             "description": "这台工位的显示；没开 `display` 的工位没有这一项。",
             "properties": {
-              "height": {
+              "current_height": {
+                "description": "客户机当前画面的高度，单位像素。",
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "current_width": {
+                "description": "客户机当前画面的宽度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "fullscreen": {
+                "description": "窗口是否全屏。",
+                "type": "boolean"
+              },
+              "height": {
+                "description": "起机时的画面高度（基线），单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "resizes": {
+                "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                "type": "boolean"
               },
               "width": {
+                "description": "起机时的画面宽度（基线），单位像素。",
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
               },
+              "window_as_of": {
+                "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                "type": "string"
+              },
+              "window_known": {
+                "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                "type": "boolean"
+              },
               "window_open": {
-                "description": "桌面的窗口此刻是否开着。原生窗口还没有做，这一项现在恒为 `false`。",
+                "description": "这台工位的窗口是否开着。先看 `window_known`：它是 `false` 时，这个值不代表现在。",
                 "type": "boolean"
               }
             },
             "required": [
+              "current_height",
+              "current_width",
+              "fullscreen",
               "height",
+              "resizes",
               "width",
+              "window_as_of",
+              "window_known",
               "window_open"
             ],
             "type": [
@@ -5214,6 +6356,329 @@
       "summary": "创建并启动一个工位（幂等）；带 --from 时从一个节点另起一台。",
       "target_param": "name"
     },
+    "env.window": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；工位要开了 `display`。`open`：没开时打开，带 `fullscreen: true` 时打开并全屏；已经开着时提到最前，不带 `fullscreen` 时全屏与否不变，带了就进入或退出全屏。`close`：收起。重复的请求成功且不变。窗口可以拉大，画面等比缩放，客户机的分辨率不变。结果是这次命令之后窗口的状态与客户机当前画面的大小。交还、做检查点、恢复、停机之前窗口会自动收起，之后不自动重开。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.window` (MV contract 2.1).",
+        "properties": {
+          "action": {
+            "description": "`open`：打开窗口，已经开着就提到最前；`close`：收起窗口。",
+            "enum": [
+              "open",
+              "close"
+            ],
+            "type": "string"
+          },
+          "env": {
+            "description": "工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "fullscreen": {
+            "description": "进入（`true`）或退出（`false`）全屏；只能和 `open` 一起给。不给时，新开的窗口不全屏，开着的窗口不变。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "env"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.window`: the window after the command, as the helper reported it.",
+        "properties": {
+          "fullscreen": {
+            "description": "窗口是否全屏。",
+            "type": "boolean"
+          },
+          "height": {
+            "description": "客户机当前画面的高度，单位像素。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "open": {
+            "description": "窗口是否开着。",
+            "type": "boolean"
+          },
+          "resizes": {
+            "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "width": {
+            "description": "客户机当前画面的宽度，单位像素。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fullscreen",
+          "height",
+          "open",
+          "resizes",
+          "width"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "打开或收起工位的原生窗口。",
+      "target_param": "env"
+    },
+    "evidence.export": {
+      "cli": "evidence export",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "id",
+          "help": "证据的编号，例如 e7",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "证据编号"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "out",
+          "help": "证据包写到哪个目录；不存在，或是空的",
+          "key_value": false,
+          "kind": "path",
+          "option": "--out",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "DIR"
+        },
+        {
+          "choices": [
+            "bundle",
+            "junit",
+            "sarif"
+          ],
+          "default": "bundle",
+          "field": "format",
+          "help": "写什么：整个包、只写 JUnit、或只写 SARIF",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--format",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "F"
+        },
+        {
+          "choices": [
+            "zh",
+            "en",
+            "es"
+          ],
+          "default": null,
+          "field": "lang",
+          "help": "报告的语言；省略时用这次请求的语言",
+          "key_value": false,
+          "kind": "enum",
+          "option": "--lang",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "L"
+        }
+      ],
+      "description": "`bundle`（默认）写出一个目录：`report.html`（给人看的一份报告，`lang` 是 `zh`、`en` 或 `es`）、`verdict.json`、证据目录的逐字节副本 `evidence/`、覆盖这次判定的一段操作记录 `history.jsonl`、有声明指向它时的 `claims.json`，和 `MANIFEST.sha256`。收到的人用 `sysemble-verify` 或 `shasum`、`ssh-keygen` 核对，不需要装这个软件。`junit` 只写 `junit.xml`，`sarif` 只写 `results.sarif`；`sarif` 要求检验文件带 `security_baseline`，否则返回 `SYSEMBLE_INVALID_ARGUMENT`。只读运行时自己的记录；`out` 不能在运行时自己的目录里，已经存在时必须是空目录。导出前核对证据与登记的摘要，对不上返回 `SYSEMBLE_INTEGRITY`；证据里出现了现在挂着的凭据的值时返回 `SYSEMBLE_PROTECTED`，什么都不写。格式见设计 0032。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `evidence.export`.",
+        "properties": {
+          "format": {
+            "anyOf": [
+              {
+                "description": "What `evidence.export` writes.",
+                "oneOf": [
+                  {
+                    "description": "The whole bundle.",
+                    "enum": [
+                      "bundle"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "`junit.xml` alone.",
+                    "enum": [
+                      "junit"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "`results.sarif` alone.",
+                    "enum": [
+                      "sarif"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "默认 `bundle`。"
+          },
+          "id": {
+            "pattern": "^e[1-9][0-9]*$",
+            "type": "string"
+          },
+          "lang": {
+            "description": "报告用的语言；不给就用请求的语言。",
+            "enum": [
+              "en",
+              "zh",
+              "es"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "out": {
+            "description": "写到哪个目录（宿主路径，相对路径以调用者所在的目录为准）；要么还不存在，要么是空的。",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "out"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `evidence.export`.",
+        "properties": {
+          "dir": {
+            "description": "写好的目录的绝对路径。",
+            "type": "string"
+          },
+          "files": {
+            "description": "写了哪些文件，相对于 `dir`。",
+            "items": {
+              "additionalProperties": false,
+              "description": "One file of an evidence directory.",
+              "properties": {
+                "path": {
+                  "description": "Relative to the evidence directory.",
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "size": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "path",
+                "sha256",
+                "size"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "format": {
+            "description": "What `evidence.export` writes.",
+            "oneOf": [
+              {
+                "description": "The whole bundle.",
+                "enum": [
+                  "bundle"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "`junit.xml` alone.",
+                "enum": [
+                  "junit"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "`results.sarif` alone.",
+                "enum": [
+                  "sarif"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "manifest_sha256": {
+            "description": "清单 `MANIFEST.sha256` 自己的摘要；只有 `bundle` 有。签的就是它。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "dir",
+          "files",
+          "format",
+          "id"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把一条证据带出去：报告、原始记录、历史片段和清单。",
+      "target_param": null
+    },
     "evidence.get": {
       "cli": "evidence show",
       "cli_args": [
@@ -5521,6 +6986,13 @@
                   "boot": {
                     "default": "",
                     "type": "string"
+                  },
+                  "checkpoint_sha256": {
+                    "description": "SHA-256 of the disk that was judged, holes counted as zeros, when it was a workspace's own as of a checkpoint. Other verdicts have none, and neither has evidence from before this field.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "cpus": {
                     "default": 0,
@@ -5848,6 +7320,13 @@
                           "baseline_target_missing"
                         ],
                         "type": "string"
+                      },
+                      {
+                        "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                        "enum": [
+                          "no_inventory"
+                        ],
+                        "type": "string"
                       }
                     ]
                   },
@@ -5933,6 +7412,13 @@
                               "description": "A baseline check names a target the agent's check has none of (M4 contract Q8 item 2).",
                               "enum": [
                                 "baseline_target_missing"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                              "enum": [
+                                "no_inventory"
                               ],
                               "type": "string"
                             }
@@ -6059,14 +7545,15 @@
                             "type": "integer"
                           },
                           "kind": {
-                            "description": "The six kinds of step.",
+                            "description": "The kinds of step.",
                             "enum": [
                               "boot",
                               "wait",
                               "input",
                               "copy",
                               "fault",
-                              "assert"
+                              "assert",
+                              "sbom"
                             ],
                             "type": "string"
                           },
@@ -6074,41 +7561,141 @@
                             "description": "The step as written. A password never appears here: steps do not carry one."
                           },
                           "probe": {
-                            "additionalProperties": false,
-                            "description": "端口断言：从探针连的结果（N11）。",
-                            "properties": {
-                              "address": {
-                                "type": "string"
+                            "anyOf": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "description": "How a port assertion's connection went (N11).",
+                                    "properties": {
+                                      "address": {
+                                        "type": "string"
+                                      },
+                                      "elapsed_ms": {
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "net": {
+                                        "type": "string"
+                                      },
+                                      "outcome": {
+                                        "description": "`open`：连上了；`refused`：被拒绝；`timeout`：时限内没有回音；`error`：探针自己出错。",
+                                        "type": "string"
+                                      },
+                                      "port": {
+                                        "format": "uint16",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "address",
+                                      "elapsed_ms",
+                                      "net",
+                                      "outcome",
+                                      "port"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "description": "What an outside probe saw, in the record of its step.",
+                                    "properties": {
+                                      "by": {
+                                        "description": "凭什么这么说：`syn_ack`、`reset`，或 `icmp_3_<代码>`（被测机回的“不可达”）。",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "elapsed_ms": {
+                                        "format": "uint64",
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "from": {
+                                        "description": "总是 `checker`：从检验机看的，不是被测机自己说的。",
+                                        "enum": [
+                                          "checker"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "offered": {
+                                        "description": "SSH 服务报出的登录方式，照它给的次序。",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": [
+                                          "array",
+                                          "null"
+                                        ]
+                                      },
+                                      "seen": {
+                                        "description": "What the checker saw.",
+                                        "oneOf": [
+                                          {
+                                            "description": "The port took the connection.",
+                                            "enum": [
+                                              "open"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          {
+                                            "description": "The other side refused it.",
+                                            "enum": [
+                                              "closed"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          {
+                                            "description": "The machine was there, and nothing came back from the port.",
+                                            "enum": [
+                                              "no_answer"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          {
+                                            "description": "The SSH service said which ways to log in it offers.",
+                                            "enum": [
+                                              "methods"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          {
+                                            "description": "The SSH service let the checker in without any credentials.",
+                                            "enum": [
+                                              "let_in"
+                                            ],
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "tcp": {
+                                        "description": "连了哪个端口；问 SSH 登录方式时没有这一项。",
+                                        "format": "uint16",
+                                        "minimum": 0,
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "elapsed_ms",
+                                      "from",
+                                      "seen"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ],
+                                "description": "What a step that connects somewhere saw: the port assertion of `check/v2` from the probe of a network, or the checker from outside."
                               },
-                              "elapsed_ms": {
-                                "format": "uint64",
-                                "minimum": 0,
-                                "type": "integer"
-                              },
-                              "net": {
-                                "type": "string"
-                              },
-                              "outcome": {
-                                "description": "`open`：连上了；`refused`：被拒绝；`timeout`：时限内没有回音；`error`：探针自己出错。",
-                                "type": "string"
-                              },
-                              "port": {
-                                "format": "uint16",
-                                "minimum": 0,
-                                "type": "integer"
+                              {
+                                "type": "null"
                               }
-                            },
-                            "required": [
-                              "address",
-                              "elapsed_ms",
-                              "net",
-                              "outcome",
-                              "port"
                             ],
-                            "type": [
-                              "object",
-                              "null"
-                            ]
+                            "description": "端口断言：从探针连的结果（N11）；`probe` 断言：检验机从外面看到的。"
                           },
                           "reason": {
                             "anyOf": [
@@ -6184,12 +7771,124 @@
                                       "baseline_target_missing"
                                     ],
                                     "type": "string"
+                                  },
+                                  {
+                                    "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                                    "enum": [
+                                      "no_inventory"
+                                    ],
+                                    "type": "string"
                                   }
                                 ]
                               },
                               {
                                 "type": "null"
                               }
+                            ]
+                          },
+                          "sbom": {
+                            "additionalProperties": false,
+                            "description": "`sbom` 步骤：清单在哪、有多少、怎么得来的（设计 0036）；别的步骤没有这一项。",
+                            "properties": {
+                              "components": {
+                                "description": "清单里有多少个软件包。",
+                                "format": "uint32",
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "file": {
+                                "description": "清单文件（CycloneDX 1.5 JSON）在证据目录里的路径；自测不留文件，是 `null`。",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "os": {
+                                "description": "系统自己在 os-release 里写的名字；没有这个文件时是 `null`。",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sha256": {
+                                "description": "清单文件的 SHA-256。",
+                                "type": "string"
+                              },
+                              "sources": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "description": "One package manager that was asked.",
+                                  "properties": {
+                                    "left_out": {
+                                      "description": "它列出而没有写进清单的条数：只剩配置文件的 dpkg 包、rpm 库里的签名公钥。",
+                                      "format": "uint32",
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "name": {
+                                      "description": "`dpkg`、`rpm`、`pacman` 或 `apk`。",
+                                      "type": "string"
+                                    },
+                                    "output_sha256": {
+                                      "description": "它的原始输出的 SHA-256；原文在这一步的 `sbom/` 目录里。",
+                                      "type": "string"
+                                    },
+                                    "packages": {
+                                      "description": "它报告的、写进清单的软件包数。",
+                                      "format": "uint32",
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "query": {
+                                      "description": "实际问的那条命令。",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "left_out",
+                                    "name",
+                                    "output_sha256",
+                                    "packages",
+                                    "query"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "statement": {
+                                "description": "这份清单是什么、里面没有什么。",
+                                "type": "string"
+                              },
+                              "via": {
+                                "description": "The way the queries went.",
+                                "oneOf": [
+                                  {
+                                    "description": "As every other command of the check goes there, without a machine between: into a sealed copy of a workspace, or from the tool in the machine that runs the target.",
+                                    "enum": [
+                                      "guest"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "The checker machine of a sealed verdict, over the target's SSH.",
+                                    "enum": [
+                                      "checker"
+                                    ],
+                                    "type": "string"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "components",
+                              "sha256",
+                              "sources",
+                              "statement",
+                              "via"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
                             ]
                           },
                           "serial_range": {
@@ -6451,6 +8150,119 @@
               "workspace"
             ],
             "type": "object"
+          },
+          "pair": {
+            "additionalProperties": false,
+            "description": "这份证据属于哪一次对照或探测；普通的判定没有这一项。",
+            "properties": {
+              "effect": {
+                "anyOf": [
+                  {
+                    "description": "What the same check on two states says about the work between them.",
+                    "oneOf": [
+                      {
+                        "description": "Fails before, passes after.",
+                        "enum": [
+                          "caused"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "Passes on both.",
+                        "enum": [
+                          "already_true"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "Fails on both.",
+                        "enum": [
+                          "refuted"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "Passes before, fails after.",
+                        "enum": [
+                          "regressed"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "description": "One side has no conclusion, or was not judged.",
+                        "enum": [
+                          "inconclusive"
+                        ],
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "对照的结论；探测没有这一项。"
+              },
+              "id": {
+                "description": "对照或探测的记录的编号，例如 `x1`；同一对的两份证据相同。",
+                "type": "string"
+              },
+              "other": {
+                "description": "同一对里另一份证据的编号；没有时是 `null`。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "role": {
+                "description": "Which part of a comparison or a probe a verdict was.",
+                "oneOf": [
+                  {
+                    "description": "The state before the work.",
+                    "enum": [
+                      "base"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "The state after it.",
+                    "enum": [
+                      "head"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A probe's run without the defect.",
+                    "enum": [
+                      "control"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "description": "A probe's run with it: meant to fail.",
+                    "enum": [
+                      "defect"
+                    ],
+                    "type": "string"
+                  }
+                ]
+              },
+              "sensitive": {
+                "description": "探测的结论；对照没有这一项，探测没有结论时也没有。",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "role"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -6665,6 +8477,119 @@
                 "job": {
                   "type": "string"
                 },
+                "pair": {
+                  "additionalProperties": false,
+                  "description": "这份证据属于哪一次对照或探测；普通的判定没有这一项。",
+                  "properties": {
+                    "effect": {
+                      "anyOf": [
+                        {
+                          "description": "What the same check on two states says about the work between them.",
+                          "oneOf": [
+                            {
+                              "description": "Fails before, passes after.",
+                              "enum": [
+                                "caused"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "Passes on both.",
+                              "enum": [
+                                "already_true"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "Fails on both.",
+                              "enum": [
+                                "refuted"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "Passes before, fails after.",
+                              "enum": [
+                                "regressed"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "description": "One side has no conclusion, or was not judged.",
+                              "enum": [
+                                "inconclusive"
+                              ],
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "对照的结论；探测没有这一项。"
+                    },
+                    "id": {
+                      "description": "对照或探测的记录的编号，例如 `x1`；同一对的两份证据相同。",
+                      "type": "string"
+                    },
+                    "other": {
+                      "description": "同一对里另一份证据的编号；没有时是 `null`。",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "role": {
+                      "description": "Which part of a comparison or a probe a verdict was.",
+                      "oneOf": [
+                        {
+                          "description": "The state before the work.",
+                          "enum": [
+                            "base"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The state after it.",
+                          "enum": [
+                            "head"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "A probe's run without the defect.",
+                          "enum": [
+                            "control"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "A probe's run with it: meant to fail.",
+                          "enum": [
+                            "defect"
+                          ],
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "sensitive": {
+                      "description": "探测的结论；对照没有这一项，探测没有结论时也没有。",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "role"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "problem": {
                   "default": null,
                   "description": "这条证据登记在链上，但它的目录不在了、或清单读不了时，这里写明是哪一种； 这时上面几项来自链上那一行（`reason` 为空）。没有问题时为 `null`。",
@@ -6747,6 +8672,13 @@
                             "baseline_target_missing"
                           ],
                           "type": "string"
+                        },
+                        {
+                          "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                          "enum": [
+                            "no_inventory"
+                          ],
+                          "type": "string"
                         }
                       ]
                     },
@@ -6787,6 +8719,397 @@
       },
       "streaming": false,
       "summary": "列出登记过的证据。",
+      "target_param": null
+    },
+    "evidence.sbom_diff": {
+      "cli": "evidence sbom-diff",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "base",
+          "help": "之前的那条证据的编号",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "BASE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "head",
+          "help": "之后的那条证据的编号",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "HEAD"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "target",
+          "help": "比哪一台被测机的清单；证据里不止一份时必须写",
+          "key_value": false,
+          "kind": "string",
+          "option": "--target",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "NAME"
+        }
+      ],
+      "description": "清单由检验里的 `sbom` 步骤留下：封闭副本运行时，它的包管理器（dpkg、rpm、pacman、apk）报告装着的软件包。按包管理器、名字与体系结构对照，返回 `added`、`removed`、`changed`（`from`、`to`）与 `same`（相同的个数）。手工拷进去的文件、容器里的内容、各语言自己的包管理器装的包都不在清单里，也就不在这份比较里。读之前核对证据的摘要与清单文件的摘要，对不上返回 `SYSEMBLE_INTEGRITY`；没有清单返回 `SYSEMBLE_NOT_FOUND`；一条证据里有几台被测机的清单时要写 `target`。重复执行的判定取第一次执行的那一份。只读。格式见设计 0036。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `evidence.sbom_diff`.",
+        "properties": {
+          "base": {
+            "description": "之前的那条证据。",
+            "pattern": "^e[1-9][0-9]*$",
+            "type": "string"
+          },
+          "head": {
+            "description": "之后的那条证据。",
+            "pattern": "^e[1-9][0-9]*$",
+            "type": "string"
+          },
+          "target": {
+            "description": "比哪一台被测机的清单；证据里不止一份时必须写。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "base",
+          "head"
+        ],
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `evidence.sbom_diff`.",
+        "properties": {
+          "added": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A package that only one side has.",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "purl": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "purl",
+                "version"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "base": {
+            "additionalProperties": false,
+            "description": "The inventory one side of a comparison has.",
+            "properties": {
+              "components": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "file": {
+                "description": "清单文件在证据目录里的路径。",
+                "type": "string"
+              },
+              "os": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "components",
+              "evidence",
+              "file",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "changed": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A package that both sides have, in different versions.",
+              "properties": {
+                "arch": {
+                  "description": "体系结构；包管理器没有报告时是 `null`。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "from": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "name",
+                "to"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "head": {
+            "additionalProperties": false,
+            "description": "The inventory one side of a comparison has.",
+            "properties": {
+              "components": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "file": {
+                "description": "清单文件在证据目录里的路径。",
+                "type": "string"
+              },
+              "os": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "components",
+              "evidence",
+              "file",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "removed": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A package that only one side has.",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "purl": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "purl",
+                "version"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "same": {
+            "description": "两边完全相同的软件包数。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "statement": {
+            "description": "这份比较说的是什么、里面没有什么。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "added",
+          "base",
+          "changed",
+          "head",
+          "removed",
+          "same",
+          "statement"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "比较两条证据里的软件清单：多了什么、少了什么、换了什么版本。",
+      "target_param": null
+    },
+    "evidence.sign": {
+      "cli": "evidence sign",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "dir",
+          "help": "evidence export 写出的目录",
+          "key_value": false,
+          "kind": "path",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "DIR"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "key",
+          "help": "公钥文件（.pub），或旁边有 .pub 的钥匙文件",
+          "key_value": false,
+          "kind": "path",
+          "option": "--key",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "FILE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "identity",
+          "help": "签名人的名字；省略时用公钥里的注释",
+          "key_value": false,
+          "kind": "string",
+          "option": "--identity",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "NAME"
+        }
+      ],
+      "description": "对 `MANIFEST.sha256` 做 SSH 签名（命名空间 `sysemble-evidence`），写出 `MANIFEST.sha256.sig` 与 `SIGNERS`。签名由用户自己的 `ssh-keygen` 做，代理里的钥匙和硬件钥匙都行；运行时不读私钥。签名是一次授权：总是返回 `SYSEMBLE_APPROVAL_REQUIRED`，`details.job` 是等批准的任务，批准要设备主人验证；批准之后任务的结果里有签名文件、身份与钥匙的指纹。只签这个运行时导出过、导出之后没有变过的包，批准的是请求那一刻的清单与钥匙。格式见设计 0032。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_APPROVAL_REQUIRED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `evidence.sign`.",
+        "properties": {
+          "dir": {
+            "description": "`evidence.export` 写出的目录。",
+            "minLength": 1,
+            "type": "string"
+          },
+          "identity": {
+            "description": "签名人写进 `SIGNERS` 的名字；不给就用公钥里的注释。",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "公钥文件（`.pub`），或旁边有 `.pub` 的钥匙文件。运行时只读公钥；签名由用户自己的 `ssh-keygen` 做。",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "dir",
+          "key"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "What signing produced: the result of the job that waited for approval.",
+        "properties": {
+          "dir": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "key_fingerprint": {
+            "description": "`SHA256:…`，与 `ssh-keygen -l` 给的一样。",
+            "type": "string"
+          },
+          "manifest_sha256": {
+            "type": "string"
+          },
+          "signature": {
+            "description": "签名文件的绝对路径。",
+            "type": "string"
+          },
+          "signers": {
+            "description": "签名人名单文件的绝对路径。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dir",
+          "evidence",
+          "identity",
+          "key_fingerprint",
+          "manifest_sha256",
+          "signature",
+          "signers"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "用客户自己的钥匙给导出的证据包签名。",
       "target_param": null
     },
     "evidence.verify": {
@@ -7288,7 +9611,7 @@
             "type": "string"
           },
           "protocol": {
-            "description": "协议版本；当前为 1。",
+            "description": "协议版本。",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -7663,6 +9986,188 @@
       },
       "streaming": false,
       "summary": "核对整条操作记录链。",
+      "target_param": null
+    },
+    "image.export": {
+      "cli": "image export",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "image",
+          "help": "镜像的引用（名字:x.y.z），或一块原始盘的路径（要含 /，例如 ./disk.raw）",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "REF|FILE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "out",
+          "help": "写到这个文件；已经存在时不覆盖",
+          "key_value": false,
+          "kind": "path",
+          "option": "--out",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "FILE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "name",
+          "help": "只用于原始盘：在另一台机器上叫什么",
+          "key_value": false,
+          "kind": "string",
+          "option": "--as",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "NAME:X.Y.Z"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "arch",
+          "help": "只用于原始盘：它的架构，缺省 aarch64",
+          "key_value": false,
+          "kind": "string",
+          "option": "--arch",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "ARCH"
+        }
+      ],
+      "description": "`image` 是镜像的引用（`名字:x.y.z`），或平级被测机用的一块原始盘的路径（要含 `/`；这时要用 `name` 给它起名）。判定用的检验机镜像（`sysemble-checker:x.y.z`）同样可以。写出的是一个 tar：第一个成员是清单，写着名字、版本、架构和每个成员的大小与 SHA-256；盘里的空洞不占地方。不覆盖已有的文件；写不完就删掉写了一半的。耗时操作，返回任务号；任务的结果里有文件的长度与清单的摘要。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `image.export`.",
+        "properties": {
+          "arch": {
+            "description": "只用于原始盘：它的架构；缺省 `aarch64`。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "description": "镜像的引用（`名字:x.y.z`），或一块原始盘的路径（含 `/`）。",
+            "type": "string"
+          },
+          "name": {
+            "description": "只用于原始盘：在另一台机器上叫什么（`名字:x.y.z`）。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "out": {
+            "description": "写到哪个文件；已经存在时不覆盖。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image",
+          "out"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "The job that does the work. What it came to is the job's result.",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把一份镜像写成一个文件，带到不联网的机器上。",
+      "target_param": null
+    },
+    "image.import": {
+      "cli": "image import",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "file",
+          "help": "image export 写出的文件",
+          "key_value": false,
+          "kind": "path",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "FILE"
+        }
+      ],
+      "description": "只读本机的文件，不联网，不需要批准。每个成员的大小与摘要都与清单核对，镜像自己的清单再核对一遍，全部对上之后镜像才出现；中途失败什么都不留下。同一份镜像已经在时成功且不变（`already_there`）；同名而内容不同时拒绝，不覆盖。`disk` 类的镜像（平级被测机的盘）放在结果的 `dir` 里，复制到工位共享的目录再用。耗时操作，返回任务号。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `image.import`.",
+        "properties": {
+          "file": {
+            "description": "`image.export` 写出的文件。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "The job that does the work. What it came to is the job's result.",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "收进 `image export` 写出的镜像，逐个核对摘要。",
       "target_param": null
     },
     "job.cancel": {
@@ -9618,6 +12123,13 @@
                                     "baseline_target_missing"
                                   ],
                                   "type": "string"
+                                },
+                                {
+                                  "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                                  "enum": [
+                                    "no_inventory"
+                                  ],
+                                  "type": "string"
                                 }
                               ]
                             },
@@ -10157,6 +12669,13 @@
                                     "baseline_target_missing"
                                   ],
                                   "type": "string"
+                                },
+                                {
+                                  "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                                  "enum": [
+                                    "no_inventory"
+                                  ],
+                                  "type": "string"
                                 }
                               ]
                             },
@@ -10540,6 +13059,500 @@
       "streaming": false,
       "summary": "请人确认工位上的一个节点（不挡住 agent）。",
       "target_param": "env"
+    },
+    "state.list": {
+      "cli": "state list",
+      "cli_args": [],
+      "description": "每个状态：编号、来自哪台工位的哪个检查点、盘的摘要、基础镜像以及它在不在本机、缺了哪些输入。只读；不记操作记录。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `state.list`.",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "The result of `state.list`.",
+        "properties": {
+          "replays": {
+            "description": "The replays made here, oldest first.",
+            "items": {
+              "description": "What a job of `verify.replay` came to, and the record of it.",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "check_sha256": {
+                  "type": "string"
+                },
+                "environment_differences": {
+                  "description": "In what the two machines differ, one line each. They are said whatever the outcome.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "evidence": {
+                  "description": "The replay's own evidence.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "first_difference": {
+                  "description": "The first place where a replay came out otherwise.",
+                  "properties": {
+                    "field": {
+                      "description": "What differs: `verdict`, `reason`, `exit_code`, `steps`, `runs`.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "The kind of the step, as in the definition.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "may_vary": {
+                      "description": "Why such a step may come out otherwise on the same state: `time`, `hardware`, `command`. It explains nothing away: the outcome is still `differs`.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "original": true,
+                    "replayed": true,
+                    "run": {
+                      "description": "Which execution and which step, from 1; `null` when no step differs and the difference is in the whole.",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "step": {
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "original",
+                    "replayed"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "format": {
+                  "description": "`sysemble.dev/replay-record/v1`.",
+                  "type": "string"
+                },
+                "job": {
+                  "type": "string"
+                },
+                "original": {
+                  "description": "The verdict a replay ran again.",
+                  "properties": {
+                    "evidence": {
+                      "type": "string"
+                    },
+                    "manifest_sha256": {
+                      "description": "SHA-256 of the bundle's `MANIFEST.sha256`.",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "registered_hash": {
+                      "description": "The hash of the line the original evidence is registered by.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "signature": {
+                      "description": "How the bundle of a replay was signed.",
+                      "properties": {
+                        "signed": {
+                          "description": "Whether the bundle has a signature. One that does not hold ends the replay before anything runs.",
+                          "type": "boolean"
+                        },
+                        "signer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "signers": {
+                          "description": "Whose list of signers it was checked against: `given` or `bundle`. The bundle's own list says only who claims to have signed.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "signed"
+                      ],
+                      "type": "object"
+                    },
+                    "verdict": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "evidence",
+                    "manifest_sha256",
+                    "signature",
+                    "verdict"
+                  ],
+                  "type": "object"
+                },
+                "outcome": {
+                  "description": "What a replay came to.",
+                  "oneOf": [
+                    {
+                      "description": "The same result, and step by step the same outcomes.",
+                      "enum": [
+                        "reproduced"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Something came out otherwise.",
+                      "enum": [
+                        "differs"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Stopped before it was through; nothing can be said.",
+                      "enum": [
+                        "incomplete"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "description": "Why something is inconclusive. The set is closed (L9).",
+                      "oneOf": [
+                        {
+                          "description": "Only an approximate source was available.",
+                          "enum": [
+                            "approximate_only"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "No `access` that can do this, or the login failed.",
+                          "enum": [
+                            "no_access"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The target was not running and the step needed it to be.",
+                          "enum": [
+                            "target_exited"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The tool's own failure: anything no other reason covers.",
+                          "enum": [
+                            "tool_error"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The verifier ran out of memory (L8).",
+                          "enum": [
+                            "verifier_memory"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The run was cancelled by the time this step was due: it was waiting and stopped, or it had not begun.",
+                          "enum": [
+                            "cancelled"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "Not executed: an earlier step failed, or the run was cancelled.",
+                          "enum": [
+                            "not_run"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "The whole definition contains no assertion. Only ever on a run, never on a step.",
+                          "enum": [
+                            "no_assert"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "A fault could not be brought about, for example the balloon did not take the memory back (M3 contract N7.3, N9: the amendment to L9). Only on a step. Not a reason that stops the run.",
+                          "enum": [
+                            "fault_not_applied"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "A baseline check names a target the agent's check has none of (M4 contract Q8 item 2).",
+                          "enum": [
+                            "baseline_target_missing"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "description": "No inventory of the installed software could be taken: no package manager that is known, or one that did not answer whole (design 0036). Only on an `sbom` step. Not a reason that stops the run.",
+                          "enum": [
+                            "no_inventory"
+                          ],
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "description": "The state a replay ran on.",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state_sha256": {
+                      "type": "string"
+                    },
+                    "tied_by": {
+                      "description": "What ties the bundle to the state: `state_digest` (the bundle has the digest of the checkpoint's disk), `input_digests` (it has the digests of the files that were judged, and the state holds them), `names` (only the workspace, the checkpoint and the base image's digest agree).",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state_sha256",
+                    "tied_by"
+                  ],
+                  "type": "object"
+                },
+                "verdict": {
+                  "description": "The only three results there are (L9).",
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "inconclusive"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "check_sha256",
+                "environment_differences",
+                "format",
+                "job",
+                "original",
+                "outcome",
+                "state",
+                "verdict"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "states": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One replay state.",
+              "properties": {
+                "base_image": {
+                  "description": "The image its disk comes from.",
+                  "type": "string"
+                },
+                "base_image_present": {
+                  "description": "Whether that image is here; a replay may need it.",
+                  "type": "boolean"
+                },
+                "base_image_sha256": {
+                  "type": "string"
+                },
+                "checkpoint": {
+                  "type": "string"
+                },
+                "disk_bytes": {
+                  "description": "Bytes it takes up on disk.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "evidence": {
+                  "description": "The verdicts that came from it, as the exporting machine numbers their evidence.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "exported_at": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "state_sha256": {
+                  "type": "string"
+                },
+                "withheld": {
+                  "items": {
+                    "description": "An input of a verdict that an archive does not hold.",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "description": "`secret` or `missing`.",
+                        "type": "string"
+                      },
+                      "role": {
+                        "description": "What an input file was used as.",
+                        "enum": [
+                          "image",
+                          "disk",
+                          "key",
+                          "copy_src"
+                        ],
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "reason",
+                      "role",
+                      "sha256"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "workspace": {
+                  "description": "Of which workspace, on the machine it was exported on.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "base_image",
+                "base_image_present",
+                "base_image_sha256",
+                "checkpoint",
+                "disk_bytes",
+                "evidence",
+                "exported_at",
+                "id",
+                "state_sha256",
+                "withheld",
+                "workspace"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "replays",
+          "states"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出收进来的重放状态与做过的重放。",
+      "target_param": null
+    },
+    "state.rm": {
+      "cli": "state rm",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "state",
+          "help": "重放状态的编号：rs- 加 12 位十六进制",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "STATE"
+        }
+      ],
+      "description": "已经做过的重放的证据与记录都留着。正在被重放使用时返回 `SYSEMBLE_BUSY`。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `state.rm`.",
+        "properties": {
+          "state": {
+            "description": "重放状态的编号：`rs-` 加 12 位十六进制。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "The result of `state.rm`.",
+        "properties": {
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "删除一个重放状态。",
+      "target_param": null
     },
     "summary": {
       "cli": "summary",
@@ -12836,6 +15849,13 @@
                   "peer"
                 ],
                 "type": "string"
+              },
+              {
+                "description": "The workspace itself, as one of its checkpoints has it: only for a sealed verdict (MC contract, section 1).",
+                "enum": [
+                  "workspace"
+                ],
+                "type": "string"
               }
             ]
           },
@@ -13209,11 +16229,62 @@
             ]
           },
           "warnings": {
-            "description": "工位停着、用记录回答时的说明；其他时候没有。",
+            "description": "工位停着、用记录回答时的说明，或窗口状态这一次没有确认的说明；其他时候没有。",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "window": {
+            "additionalProperties": false,
+            "description": "只有 `backend` 是 `peer` 时才有：这台被测机的窗口与当前画面的大小。",
+            "properties": {
+              "as_of": {
+                "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                "type": "string"
+              },
+              "current_height": {
+                "description": "客户机当前画面的高度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "current_width": {
+                "description": "客户机当前画面的宽度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "fullscreen": {
+                "description": "窗口是否全屏。",
+                "type": "boolean"
+              },
+              "known": {
+                "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                "type": "boolean"
+              },
+              "open": {
+                "description": "窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。",
+                "type": "boolean"
+              },
+              "resizes": {
+                "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "as_of",
+              "current_height",
+              "current_width",
+              "fullscreen",
+              "known",
+              "open",
+              "resizes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -13575,6 +16646,13 @@
                   "peer"
                 ],
                 "type": "string"
+              },
+              {
+                "description": "The workspace itself, as one of its checkpoints has it: only for a sealed verdict (MC contract, section 1).",
+                "enum": [
+                  "workspace"
+                ],
+                "type": "string"
               }
             ]
           },
@@ -13851,6 +16929,463 @@
       "summary": "等到串口或画面上出现一段文字，或者到达一个启动阶段。",
       "target_param": "env"
     },
+    "target.window": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只有平级被测机（`backend: peer`）有窗口，模拟的被测机用工位页里的画面。其余与 `env.window` 相同：只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；`open` 打开或提到最前，`fullscreen` 进入或退出全屏，`close` 收起。被测机停下之前窗口会自动收起。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.window` (MV contract 2.1).",
+        "properties": {
+          "action": {
+            "description": "`open`：打开窗口，已经开着就提到最前；`close`：收起窗口。",
+            "enum": [
+              "open",
+              "close"
+            ],
+            "type": "string"
+          },
+          "env": {
+            "description": "工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "fullscreen": {
+            "description": "进入（`true`）或退出（`false`）全屏；只能和 `open` 一起给。不给时，新开的窗口不全屏，开着的窗口不变。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "env"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.window`: the window after the command, as the helper reported it.",
+        "properties": {
+          "fullscreen": {
+            "description": "窗口是否全屏。",
+            "type": "boolean"
+          },
+          "height": {
+            "description": "客户机当前画面的高度，单位像素。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "open": {
+            "description": "窗口是否开着。",
+            "type": "boolean"
+          },
+          "resizes": {
+            "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "width": {
+            "description": "客户机当前画面的宽度，单位像素。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fullscreen",
+          "height",
+          "open",
+          "resizes",
+          "width"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "打开或收起一台平级被测机的原生窗口。",
+      "target_param": "env"
+    },
+    "verify.compare": {
+      "cli": "verify compare",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "check",
+          "help": "检验定义，路径相对于工位的 /work",
+          "key_value": false,
+          "kind": "string",
+          "option": "--check",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "check.yaml"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "base",
+          "help": "动手之前的检查点（c3）",
+          "key_value": false,
+          "kind": "string",
+          "option": "--base",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "C"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "head",
+          "help": "动手之后的检查点；省略时现在打一个",
+          "key_value": false,
+          "kind": "string",
+          "option": "--head",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "C"
+        }
+      ],
+      "description": "判的是工位自己的状态：检验的被测机定义必须写 `backend: workspace`（`image: checkpoint`、`arch: aarch64`）。`base` 是动手之前的检查点，必须是 `head` 的祖先；`head` 省略时现在打一个。检验内容只读一次，两边用同一份；两台封闭的机器一前一后，各留一份普通的证据，另有一条记录把这一对连起来。`effect`：之前不过、之后过是 `caused`；两边都过是 `already_true`；之前过、之后不过是 `regressed`；两边都不过是 `refuted`；任一边没有结论是 `inconclusive`。这样的检验只能有 `boot`、`wait stage`、送进去的 `copy`、`assert exec`、`assert file_sha256` 与带 `after_s` 的 `fault power_cut`。耗时操作，返回任务号；任务的退出码是 0（`caused`、`already_true`）、1（`refuted`、`regressed`）、2（`inconclusive`）。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `verify.compare`.",
+        "properties": {
+          "base": {
+            "description": "动手之前的检查点，例如 `c3`；必须是 `head` 的祖先。",
+            "type": "string"
+          },
+          "check": {
+            "description": "检验定义的路径，相对于工位的 `/work`；它的被测机必须是 `backend: workspace`。",
+            "type": "string"
+          },
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head": {
+            "description": "动手之后的检查点；省略时现在打一个。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "base",
+          "check"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "What `check.run` and `verify.run` return at once: the job that carries the [`CheckResult`].",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "对照：同一份检验，在动手之前与之后的状态上各判一次。",
+      "target_param": "env"
+    },
+    "verify.probe": {
+      "cli": "verify probe",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "env",
+          "help": "工位名；省略时如果本会话只有一个工位就用它",
+          "key_value": false,
+          "kind": "string",
+          "option": null,
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "N"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "check",
+          "help": "检验定义，路径相对于工位的 /work",
+          "key_value": false,
+          "kind": "string",
+          "option": "--check",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "check.yaml"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "defect",
+          "help": "缺陷脚本，路径相对于工位的 /work；省略时取检验旁边 meta.json 里写的",
+          "key_value": false,
+          "kind": "string",
+          "option": "--defect",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "defect.sh"
+        }
+      ],
+      "description": "先不带缺陷地判一次（`control`），它过了，再在同一状态的另一份副本里、第一次启动之后以 root 执行缺陷脚本，然后判。不过是 `sensitive: true`；照样过是 `false`；`control` 没过、缺陷没造成或没有结论是 `null`，`why` 说明原因。工位与镜像不受影响。被测机可以是 `backend: workspace`（工位现在的状态），也可以是镜像。`defect` 省略时取检验旁边 `meta.json` 的 `defect`。缺陷脚本开头的注释里要有 `# defect: <名字>` 与 `# breaks: <一行说明>`，不超过 32 KiB。只接受 `check/v1`。耗时操作，返回任务号；任务的退出码依次是 0、1、2。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_USER_IN_CONTROL",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `verify.probe`.",
+        "properties": {
+          "check": {
+            "description": "检验定义的路径，相对于工位的 `/work`；只能是 `check/v1`。",
+            "type": "string"
+          },
+          "defect": {
+            "description": "缺陷脚本的路径，相对于工位的 `/work`；省略时取检验旁边的 `meta.json` 里写的那一个。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env": {
+            "description": "工位名；省略规则同 `env.status`。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "check"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "What `check.run` and `verify.run` return at once: the job that carries the [`CheckResult`].",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "探测：在当前状态的一份副本里造一个已知的缺陷，看检验查不查得出来。",
+      "target_param": "env"
+    },
+    "verify.replay": {
+      "cli": "verify replay",
+      "cli_args": [
+        {
+          "choices": [],
+          "default": null,
+          "field": "bundle",
+          "help": "导出的证据包的目录",
+          "key_value": false,
+          "kind": "path",
+          "option": "--bundle",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "DIR"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "state",
+          "help": "重放状态的编号：rs- 加 12 位十六进制",
+          "key_value": false,
+          "kind": "string",
+          "option": "--state",
+          "repeatable": false,
+          "required": true,
+          "trailing": false,
+          "value_name": "STATE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "signers",
+          "help": "自己手里的签名人名单（OpenSSH 的 allowed signers）；不给就用包里带的那一份",
+          "key_value": false,
+          "kind": "path",
+          "option": "--signers",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "FILE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "field": "withheld",
+          "help": "归档没有带的私钥与带口令的定义放在哪个目录，路径与检验定义里写的相同；按摘要核对",
+          "key_value": false,
+          "kind": "path",
+          "option": "--withheld",
+          "repeatable": false,
+          "required": false,
+          "trailing": false,
+          "value_name": "DIR"
+        }
+      ],
+      "description": "先核对证据包：清单里每个文件的摘要、有签名时的签名、检验文件的摘要、包与状态是不是一回事；有一样对不上就停在这里，什么都不跑。然后照原来的规矩起一台封闭的检验机，执行包里那份检验，执行的次数与原来相同。结果是 `reproduced`（结论相同，每一步的结果也相同）或 `differs`，后者带第一处不同；那一步若取决于时间、硬件或命令自己，`may_vary` 写明，但结果仍是 `differs`。两台机器有什么不同（运行时、模拟器、系统版本）逐条列出。重放留下自己的证据，另有一条记录把它与原来的包连起来。同一时间只有一次判定。耗时操作，返回任务号；退出码 0（`reproduced`）、1（`differs`）、2（没有做完）。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTEGRITY",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_TIMEOUT",
+        "SYSEMBLE_CANCELLED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": true,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `verify.replay`.",
+        "properties": {
+          "bundle": {
+            "description": "导出的证据包的目录。",
+            "type": "string"
+          },
+          "signers": {
+            "description": "自己手里的签名人名单（OpenSSH 的 allowed signers）；不给就用包里带的那一份。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "重放状态的编号（`checkpoint.import` 的结果，`state.list` 列出）。",
+            "type": "string"
+          },
+          "withheld": {
+            "description": "归档没有带的东西（私钥、带口令的被测机定义）放在哪个目录，路径与检验定义里写的相同；按摘要核对。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bundle",
+          "state"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": false,
+      "result": {
+        "additionalProperties": false,
+        "description": "The job that does the work. What it came to is the job's result.",
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "在导入的状态上把一份证据包里的判定再跑一遍，比较结果。",
+      "target_param": null
+    },
     "verify.run": {
       "cli": "verify",
       "cli_args": [
@@ -13907,7 +17442,7 @@
           "value_name": "名字"
         }
       ],
-      "description": "与 `check.run` 执行的是同一份检验定义、同一套规则，区别在被测机在哪：这里它在工具自己起的一台封闭的检验机里，agent 没有任何办法进去或改动它；被测机是 `backend: peer` 时，运行时自己起一台没有网卡、没有共享目录的平级虚拟机（MP2 契约）。开始时，定义点名的文件（主盘镜像、现成的盘、私钥、要送进去的文件）由运行时从工位的共享目录里取出一份、算出摘要；之后检验的、证据里记的都是这一份，工位里的文件再怎么变与这一次判定无关。这些文件必须是普通文件、不在符号链接后面、只有一个名字（不是硬链接）；主盘与现成的盘各不超过 64 GiB。不要求工位在运行；工位在运行时会先给它打一个自动保存点，证据的来源指向它。被测机不是 `backend: peer` 时，检验机的内存是被测机的 `memory_mb` 加 1024 MiB（不少于 2048）；`backend: peer` 时没有检验机，只接受单台 `check/v1`、不带 `baseline`，内存只按被测机的 `memory_mb` 算，证据的 `environment` 是 `virtualized`，不能有 `assert text`，封闭判定里的 `copy`、`assert exec`、`assert file_sha256` 也还没有（P2b）；放不进预算返回 `SYSEMBLE_BUDGET_EXCEEDED`；同一时间只有一次判定，检验机也不与 `env.diff` 同时用，否则返回 `SYSEMBLE_BUSY`。耗时操作，返回任务号；任务的结果与 `check.run` 的形状相同，保护级别是 `sealed`，`evidence` 是证据的编号；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。检验机起来之前失败（取文件超过 600 秒、文件又不见了、检验机没起来、这时被取消）的任务以那个错误结束，没有证据；起来之后无论怎样结束——含被取消——都写证据并登记。证据用 `evidence.get` 看、`evidence.verify` 核对。带 `baseline`（随 App 发的基线，只认名字，不存在返回 `SYSEMBLE_NOT_FOUND`）时，不论自己的检验结果如何，再逐份判定基线里的检验，每份各有证据；任务结果的 `verdict` 仍是自己那份检验的，另加 `baseline`：每份基线检验的判定与证据编号、偏离的列表（`<基线检验名>:<步骤序号>`）。总的结果与豁免看 `baseline.result`（M4 契约 Q8）。",
+      "description": "与 `check.run` 执行的是同一份检验定义、同一套规则，区别在被测机在哪：这里它在工具自己起的一台封闭的检验机里，agent 没有任何办法进去或改动它；被测机是 `backend: peer` 时，运行时自己起一台没有共享目录、没有网卡的平级虚拟机（MP2 契约）；检验里有 `copy`、`sbom`、`assert exec`、`assert file_sha256`、`assert probe` 时，另起一台拿着 SSH 客户端的检验机（`assert probe` 由它从外面看：只连检验里点名的 TCP 端口，或不带凭据问 SSH 服务肯收哪几种登录），被测机唯一的网卡只接到它（MP2b 契约）。开始时，定义点名的文件（主盘镜像、现成的盘、私钥、要送进去的文件）由运行时从工位的共享目录里取出一份、算出摘要；之后检验的、证据里记的都是这一份，工位里的文件再怎么变与这一次判定无关。这些文件必须是普通文件、不在符号链接后面、只有一个名字（不是硬链接）；主盘与现成的盘各不超过 64 GiB。不要求工位在运行；工位在运行时会先给它打一个自动保存点，证据的来源指向它。被测机不是 `backend: peer` 时，检验机的内存是被测机的 `memory_mb` 加 1024 MiB（不少于 2048）；`backend: peer` 时只接受单台 `check/v1`、不带 `baseline`，内存按被测机的 `memory_mb` 算，另起检验机时加 512 MiB，证据的 `environment` 是 `virtualized`，不能有 `assert text`；要另起检验机而本机没有它的镜像时返回 `SYSEMBLE_HOST_UNSUPPORTED`；放不进预算返回 `SYSEMBLE_BUDGET_EXCEEDED`；同一时间只有一次判定，检验机也不与 `env.diff` 同时用，否则返回 `SYSEMBLE_BUSY`。耗时操作，返回任务号；任务的结果与 `check.run` 的形状相同，保护级别是 `sealed`，`evidence` 是证据的编号；任务的退出码是 0（`pass`）、1（`fail`）、2（`inconclusive`）。检验机起来之前失败（取文件超过 600 秒、文件又不见了、检验机没起来、这时被取消）的任务以那个错误结束，没有证据；起来之后无论怎样结束——含被取消——都写证据并登记。证据用 `evidence.get` 看、`evidence.verify` 核对。带 `baseline`（随 App 发的基线，只认名字，不存在返回 `SYSEMBLE_NOT_FOUND`）时，不论自己的检验结果如何，再逐份判定基线里的检验，每份各有证据；任务结果的 `verdict` 仍是自己那份检验的，另加 `baseline`：每份基线检验的判定与证据编号、偏离的列表（`<基线检验名>:<步骤序号>`）。总的结果与豁免看 `baseline.result`（M4 契约 Q8）。被测机是 `backend: workspace` 时，判的是工位自己现在的状态：打一个检查点，把它的盘的副本在一台没有出口的机器里起来判（能写的步骤见 `verify.compare`）。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -13980,5 +17515,5 @@
       "target_param": "env"
     }
   },
-  "protocol_version": 9
+  "protocol_version": 11
 }

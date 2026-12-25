@@ -112,6 +112,12 @@ pub fn take_flag(args: &[String]) -> Result<(Vec<String>, Option<Lang>), String>
             rest.push(arg.clone());
             continue;
         };
+        // The report of `evidence export` has one language more than the
+        // command line: that one is the method's own argument.
+        if value == "es" && exports_evidence(args) {
+            rest.push(format!("--lang={value}"));
+            continue;
+        }
         let parsed = Lang::parse(&value)
             .ok_or_else(|| format!("unknown language `{value}` for `--lang`; use en or zh"))?;
         if lang.is_some_and(|earlier| earlier != parsed) {
@@ -120,6 +126,15 @@ pub fn take_flag(args: &[String]) -> Result<(Vec<String>, Option<Lang>), String>
         lang = Some(parsed);
     }
     Ok((rest, lang))
+}
+
+/// Whether the command is `evidence export`.
+fn exports_evidence(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|pair| pair[0] == "evidence" && pair[1] == "export")
 }
 
 /// Choose the language: the flag, `SYSEMBLE_LANG`, the setting, English.
@@ -215,6 +230,25 @@ pub fn write_setting(lang: Option<Lang>) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Write (`Some`) or remove (`None`) the `offline` setting the runtime reads
+/// (design 0034 §5), keeping the file's other keys.
+pub fn write_offline(offline: Option<bool>) -> Result<PathBuf, String> {
+    let path = settings_path();
+    let mut map = read_settings()?;
+    match offline {
+        Some(offline) => {
+            map.insert("offline".to_string(), Value::Bool(offline));
+        }
+        None => {
+            map.remove("offline");
+        }
+    }
+    let mut text = serde_json::to_string_pretty(&Value::Object(map)).expect("settings JSON");
+    text.push('\n');
+    write_settings_file(&path, &text)?;
+    Ok(path)
+}
+
 fn write_settings_file(path: &Path, text: &str) -> Result<(), String> {
     let dir = path
         .parent()
@@ -286,6 +320,15 @@ mod tests {
     fn a_bad_flag_is_a_usage_error() {
         assert!(take_flag(&strings(&["--lang"])).is_err());
         assert!(take_flag(&strings(&["--lang", "es", "env", "list"])).is_err());
+        // Spanish is a language of the exported report only.
+        let (rest, lang) = take_flag(&strings(&[
+            "evidence", "export", "e1", "--out", "x", "--lang", "es",
+        ]))
+        .unwrap();
+        assert_eq!(lang, None);
+        assert_eq!(rest[5], "--lang=es");
+        let (_, lang) = take_flag(&strings(&["evidence", "export", "e1", "--lang=zh"])).unwrap();
+        assert_eq!(lang, Some(Lang::Zh));
         assert!(take_flag(&strings(&["--lang=zh", "--lang=en"])).is_err());
         assert!(take_flag(&strings(&["--lang=zh", "--lang", "zh"])).is_ok());
     }

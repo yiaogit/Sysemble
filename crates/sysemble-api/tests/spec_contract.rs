@@ -136,3 +136,66 @@ fn k14_env_up_schema_has_no_resource_defaults() {
         );
     }
 }
+
+/// MV contract, acceptance 12: the exported description has the two window
+/// methods and the fields the status results gained.
+#[test]
+fn the_exported_description_has_the_window_methods_and_status_fields() {
+    let document: serde_json::Value =
+        serde_json::from_str(&sysemble_api::export::render()).expect("the export is JSON");
+    for method in ["env.window", "target.window"] {
+        let entry = &document["methods"][method];
+        assert!(entry.is_object(), "{method} is not in the export");
+        assert_eq!(entry["requires_user"], true, "{method}");
+        assert_eq!(entry["read_only"], false, "{method}");
+    }
+    let fields = |method: &str, pointer: &str| -> Vec<String> {
+        let schema = (sysemble_api::find(method).expect(method).result_schema)();
+        let mut names: Vec<String> = schema
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_object)
+            .unwrap_or_else(|| panic!("{method} has nothing at {pointer}: {schema}"))
+            .keys()
+            .cloned()
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        fields("env.status", "/properties/display/properties"),
+        [
+            "current_height",
+            "current_width",
+            "fullscreen",
+            "height",
+            "resizes",
+            "width",
+            "window_as_of",
+            "window_known",
+            "window_open"
+        ]
+    );
+    assert_eq!(
+        fields("target.status", "/properties/window/properties"),
+        [
+            "as_of",
+            "current_height",
+            "current_width",
+            "fullscreen",
+            "known",
+            "open",
+            "resizes"
+        ]
+    );
+    assert_eq!(
+        fields("env.window", "/properties"),
+        [
+            "fullscreen",
+            "height",
+            "open",
+            "resizes",
+            "warnings",
+            "width"
+        ]
+    );
+}

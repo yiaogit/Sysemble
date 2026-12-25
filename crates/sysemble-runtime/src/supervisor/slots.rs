@@ -43,6 +43,12 @@ pub(super) struct Guard<K: Ord + Clone> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Occupied(pub Option<String>);
 
+impl<K: Ord + Clone> Default for Slots<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<K: Ord + Clone> Slots<K> {
     pub fn new() -> Self {
         Self {

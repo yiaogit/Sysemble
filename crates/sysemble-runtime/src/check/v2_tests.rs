@@ -77,7 +77,9 @@ fn each_step_acts_on_the_target_it_names_and_says_so() {
     assert_eq!(step(&record, 2).target.as_deref(), Some("client"));
     // A port assertion is about a network, not a target.
     assert_eq!(step(&record, 3).target, None);
-    let probe = step(&record, 3).probe.as_ref().unwrap();
+    let Some(sysemble_api::StepProbe::Port(probe)) = &step(&record, 3).probe else {
+        panic!("no probe in the record of a port assertion");
+    };
     assert_eq!(
         (
             probe.net.as_str(),

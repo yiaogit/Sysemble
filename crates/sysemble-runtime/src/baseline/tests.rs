@@ -172,6 +172,7 @@ fn step(index: u32, verdict: Verdict, reason: Option<Reason>) -> StepRecord {
         target: None,
         fault: None,
         probe: None,
+        sbom: None,
     }
 }
 
@@ -195,6 +196,7 @@ fn result(verdict: Verdict, reason: Option<Reason>, runs: Vec<Vec<StepRecord>>) 
         limitations: Vec::new(),
         cells: Vec::new(),
         baseline: None,
+        check_confirmed: None,
     }
 }
 
@@ -311,4 +313,52 @@ fn the_baseline_shipped_with_the_app_reads() {
         );
     }
     assert_eq!(list(Some(&root)).len(), 1);
+}
+
+/// `line` without what stands in `sh -c '…'`.
+fn outside_sh(line: &str) -> String {
+    let mut outside = String::new();
+    let mut rest = line;
+    while let Some((before, inside)) = rest.split_once("sh -c '") {
+        outside.push_str(before);
+        rest = inside.split_once('\'').map_or("", |(_, after)| after);
+    }
+    outside + rest
+}
+
+#[test]
+fn no_shipped_check_leaves_the_splitting_of_a_variable_to_the_login_shell() {
+    // zsh does not split `$as` into `sudo` and `-n`.
+    assert!(outside_sh("exec: \"as=; $as find /\"").contains("$as "));
+    assert!(outside_sh("exec: \"sh -c 'as=; $as id'; $as id\"").contains("$as "));
+    assert!(!outside_sh("exec: \"sh -c 'as=; $as find /'\"").contains("$as "));
+
+    fn look(dir: &Path, seen: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                look(&path, seen);
+            } else if path.extension().is_some_and(|end| end == "yaml") {
+                let text = fs::read_to_string(&path).unwrap();
+                for (number, line) in text.lines().enumerate() {
+                    let code = !line.trim_start().starts_with('#');
+                    assert!(
+                        !(code && outside_sh(line).contains("$as ")),
+                        "{}:{}: {line}",
+                        path.display(),
+                        number + 1
+                    );
+                }
+                seen.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut seen = Vec::new();
+    for dir in ["checks", "apps/desktop/baselines"] {
+        look(&root.join(dir), &mut seen);
+    }
+    for name in ["world-writable.yaml", "check.workspace.yaml"] {
+        assert!(seen.iter().any(|one| one == name), "{name}: {seen:?}");
+    }
 }

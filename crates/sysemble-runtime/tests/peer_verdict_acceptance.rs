@@ -160,6 +160,7 @@ fn a_virtualized_verdict_passes_and_fails_and_its_evidence_is_virtualized() {
     assert_eq!(launches.len(), 1, "{launches:?}");
     assert_eq!(launches[0].name, format!("verdict:{job}"), "{launches:?}");
     assert!(!launches[0].network, "{launches:?}");
+    assert!(launches[0].window.is_none(), "{launches:?}");
     assert_eq!(launches[0].display, (1280, 800), "{launches:?}");
     assert_eq!(launches[0].memory_mb, 512, "{launches:?}");
     assert_eq!(launches[0].cpus, 2, "{launches:?}");

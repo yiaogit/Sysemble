@@ -15,7 +15,11 @@
 //! the user may call are refused from the socket even then (M4 contract Q3):
 //! with this flag the test host also opens `user-door.sock` next to the
 //! socket, which hands each request to the runtime's in-process entry as the
-//! user, the way the app does.
+//! user, the way the app does. The door also answers `testhost.window`
+//! (parameters `env` and, for a peer target, `target`), which is no method of
+//! the interface: it reads the runtime's window ledger as it is, asking no
+//! helper — `{"snapshot": .. or null, "gate": "closed|pending|open",
+//! "inputs": n}`.
 //!
 //! This binary links no GUI framework (no AppKit, WebKit or Tauri); it is the
 //! K12 "protocol and kernel" test host.
@@ -247,11 +251,18 @@ fn open_user_door(handle: &sysemble_runtime::RuntimeHandle) {
             };
             let id = request["id"].clone();
             let method = request["method"].as_str().unwrap_or("").to_string();
-            let outcome = runtime.call_in_process(
-                &method,
-                request["params"].clone(),
-                sysemble_runtime::InProcessIdentity::User,
-            );
+            let outcome = if method == "testhost.window" {
+                Ok(window_in_the_ledger(&runtime, &request["params"]))
+            } else {
+                runtime.call_in_process_in(
+                    &method,
+                    request["params"].clone(),
+                    sysemble_runtime::InProcessIdentity::User,
+                    request["client"]["lang"]
+                        .as_str()
+                        .and_then(sysemble_api::Lang::parse),
+                )
+            };
             drop(runtime);
             let frame = match outcome {
                 Ok(result) => serde_json::json!({"id": id, "result": result}),
@@ -261,4 +272,39 @@ fn open_user_door(handle: &sysemble_runtime::RuntimeHandle) {
             let _ = stream.write_all(format!("{frame}\n").as_bytes());
         }
     });
+}
+
+/// What the window ledger holds about one machine at this moment.
+fn window_in_the_ledger(
+    runtime: &sysemble_runtime::Runtime,
+    params: &serde_json::Value,
+) -> serde_json::Value {
+    use sysemble_runtime::supervisor::window::{WindowGate, WindowKey};
+    let Some(supervisor) = runtime.supervisor() else {
+        return serde_json::Value::Null;
+    };
+    let env = params["env"].as_str().unwrap_or("");
+    let key = match params["target"].as_str() {
+        Some(target) => WindowKey::target(env, target),
+        None => WindowKey::workspace(env),
+    };
+    let ledger = supervisor.windows();
+    serde_json::json!({
+        "snapshot": ledger.snapshot(&key).map(|last| serde_json::json!({
+            "seq": last.state.seq,
+            "open": last.state.open,
+            "fullscreen": last.state.fullscreen,
+            "resizes": last.state.resizes,
+            "width": last.state.width,
+            "height": last.state.height,
+            "as_of": last.as_of,
+            "boot_id": last.boot_id,
+        })),
+        "gate": match ledger.gate(&key) {
+            WindowGate::Closed => "closed",
+            WindowGate::Pending => "pending",
+            WindowGate::Open => "open",
+        },
+        "inputs": ledger.inputs(&key),
+    })
 }

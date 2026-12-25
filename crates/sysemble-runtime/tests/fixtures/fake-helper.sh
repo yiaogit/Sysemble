@@ -184,12 +184,16 @@ while IFS= read -r line; do
                 printf '{"ok":false,"cmd":"frame","error":"no picture yet"}\n'
             else
                 seed=$(cat "$repo_dir/fake-frame-seed" 2>/dev/null || echo 1)
+                # Its size, as the real helper answers it: from the PNG's header.
+                # Every number of every line is taken: some `od`s end their
+                # output with a line of blanks.
+                size=$(od -An -tu1 -j16 -N8 "$repo_dir/fake-frame.png" | awk '{ for (i = 1; i <= NF; i++) v[++n] = $i } END { if (n >= 8) printf "\"width\":%d,\"height\":%d", (v[1]*256+v[2])*65536+v[3]*256+v[4], (v[5]*256+v[6])*65536+v[7]*256+v[8] }')
                 if [ -n "$known" ] && [ "$known" = "$seed" ]; then
-                    printf '{"ok":true,"cmd":"frame","ms":0,"unchanged":true,"seed":"%s"}\n' "$seed"
+                    printf '{"ok":true,"cmd":"frame","ms":0,"unchanged":true,"seed":"%s",%s}\n' "$seed" "$size"
                 else
                     cp "$repo_dir/fake-frame.png" "$frame_path.tmp" && mv "$frame_path.tmp" "$frame_path"
                     printf 'x' >> "$state_dir/frames-written.txt"
-                    printf '{"ok":true,"cmd":"frame","ms":1,"seed":"%s"}\n' "$seed"
+                    printf '{"ok":true,"cmd":"frame","ms":1,"seed":"%s",%s}\n' "$seed" "$size"
                 fi
             fi
             ;;

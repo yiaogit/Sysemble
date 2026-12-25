@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 
 use super::MethodParams;
 
-/// The five gates (Q4). `waiver` and `release` are always on.
+/// The five gates (Q4), and signing evidence (design 0032). `waiver`,
+/// `release` and `evidence_sign` are always on.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -22,6 +23,8 @@ pub enum Gate {
     Waiver,
     /// `release.run`.
     Release,
+    /// `evidence.sign`. Always on, like the two before it.
+    EvidenceSign,
 }
 
 impl Gate {
@@ -32,6 +35,7 @@ impl Gate {
             Gate::Credential => "credential",
             Gate::Waiver => "waiver",
             Gate::Release => "release",
+            Gate::EvidenceSign => "evidence_sign",
         }
     }
 }
@@ -78,7 +82,7 @@ impl GateSwitches {
             Gate::Rm => self.rm,
             Gate::Network => self.network,
             Gate::Credential => self.credential,
-            Gate::Waiver | Gate::Release => true,
+            Gate::Waiver | Gate::Release | Gate::EvidenceSign => true,
         }
     }
 }
@@ -272,7 +276,7 @@ pub struct ApprovalDecideParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 2000))]
     pub note: Option<String>,
-    /// `waiver` 与 `release` 的批准必须是 `device_owner`（Q3 第 3 条）。
+    /// `waiver`、`release` 与 `evidence_sign` 的批准必须是 `device_owner`（Q3 第 3 条）。
     #[serde(default)]
     pub auth: Option<Auth>,
 }

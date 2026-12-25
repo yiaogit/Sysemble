@@ -173,6 +173,11 @@ pub struct MachineRecord {
     pub boot: String,
     #[serde(default)]
     pub recognizer: String,
+    /// SHA-256 of the disk that was judged, holes counted as zeros, when it
+    /// was a workspace's own as of a checkpoint. Other verdicts have none,
+    /// and neither has evidence from before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_sha256: Option<String>,
 }
 
 fn machine_arch_default() -> Arch {
@@ -413,6 +418,9 @@ pub struct EvidenceSummary {
     /// 这时上面几项来自链上那一行（`reason` 为空）。没有问题时为 `null`。
     #[serde(default)]
     pub problem: Option<String>,
+    /// 这份证据属于哪一次对照或探测；普通的判定没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<super::EvidencePair>,
 }
 
 /// Result of `evidence.list`, oldest first.
@@ -457,6 +465,9 @@ pub struct EvidenceGetResult {
     pub digest: String,
     /// The evidence directory on the host.
     pub dir: String,
+    /// 这份证据属于哪一次对照或探测；普通的判定没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<super::EvidencePair>,
 }
 
 /// Parameters of `evidence.verify`.
@@ -631,6 +642,7 @@ mod tests {
                 job: "jabcdefghij".to_string(),
                 check_file: None,
                 problem: None,
+                pair: None,
             }],
         };
         let value = serde_json::to_value(&list).unwrap();

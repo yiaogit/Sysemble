@@ -8,6 +8,8 @@
 
 pub mod bench;
 pub mod fake;
+mod inventory_step;
+mod outside;
 pub mod site;
 pub mod steps;
 
@@ -116,6 +118,7 @@ fn params_of(step: &CheckStep) -> Value {
         CheckStep::Copy(step) => serde_json::to_value(step),
         CheckStep::Fault(step) => serde_json::to_value(step),
         CheckStep::Assert(step) => serde_json::to_value(step),
+        CheckStep::Sbom(step) => serde_json::to_value(step),
     };
     written.unwrap_or(Value::Null)
 }
@@ -135,10 +138,12 @@ fn kind_text(step: &CheckStep) -> String {
                 Some(sysemble_api::AssertKind::Exec) => "assert exec",
                 Some(sysemble_api::AssertKind::FileSha256) => "assert file_sha256",
                 Some(sysemble_api::AssertKind::Port) => "assert port",
+                Some(sysemble_api::AssertKind::Probe) => "assert probe",
                 None => "assert",
             }
             .to_string()
         }
+        CheckStep::Sbom(_) => "sbom",
     };
     kind.to_string()
 }
@@ -175,6 +180,7 @@ fn unexecuted(index: u32, step: &CheckStep, reason: Reason, detail: Option<Strin
         target: None,
         fault: None,
         probe: None,
+        sbom: None,
     }
 }
 
@@ -349,6 +355,7 @@ impl RigExecutor<'_> {
                 target: None,
                 fault: done.fault,
                 probe: done.probe,
+                sbom: done.sbom,
             },
             done.limitation,
         )
@@ -408,6 +415,7 @@ impl RigExecutor<'_> {
             limitations,
             cells: Vec::new(),
             baseline: None,
+            check_confirmed: None,
         }
     }
 }
@@ -420,3 +428,6 @@ mod cells;
 
 #[cfg(test)]
 mod v2_tests;
+
+#[cfg(test)]
+mod inventory_step_tests;

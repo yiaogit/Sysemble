@@ -11,9 +11,11 @@
 //! by the app, by the headless test host and by the tests.
 
 pub mod approval;
+pub mod archive;
 pub mod artifacts;
 pub mod baseline;
 pub mod bisect;
+pub mod bundle;
 pub mod check;
 pub mod control;
 pub mod credential;
@@ -21,14 +23,18 @@ pub mod diff;
 pub mod doctor;
 pub mod evidence;
 pub mod exec;
+pub mod files;
 pub mod gc;
 pub mod home;
 pub mod i18n;
 pub mod inspect;
+pub mod inventory;
 pub mod jobs;
 pub mod names;
 pub mod nodes;
+pub mod offline;
 pub mod oplog;
+pub mod replay;
 pub mod review;
 pub mod runner;
 pub mod server;

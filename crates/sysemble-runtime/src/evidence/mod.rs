@@ -45,10 +45,10 @@ const MANIFEST_MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// What the staging directory of a job is called.
 const STAGING_PREFIX: &str = ".staging-";
 
-/// The method under which the request for a verdict is in the operation
+/// The methods under which the request for a verdict is in the operation
 /// log. A directory nobody registered is only removed when the log shows
 /// the verdict it belongs to was asked for here.
-const VERDICT_METHOD: &str = "verify.run";
+const VERDICT_METHODS: [&str; 3] = ["verify.run", "verify.compare", "verify.probe"];
 
 /// One `evidence.seal` line of the operation log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,17 +338,16 @@ impl EvidenceStore {
             return;
         };
         let registered: BTreeSet<&str> = registered.iter().map(|one| one.id.as_str()).collect();
-        let Ok(asked) = oplog.query(&QueryFilters {
-            method: Some(VERDICT_METHOD.to_string()),
-            ..QueryFilters::default()
-        }) else {
-            return;
-        };
-        let asked: BTreeSet<&str> = asked
-            .records
-            .iter()
-            .filter_map(|record| record.job.as_deref())
-            .collect();
+        let mut asked: BTreeSet<String> = BTreeSet::new();
+        for method in VERDICT_METHODS {
+            let Ok(found) = oplog.query(&QueryFilters {
+                method: Some(method.to_string()),
+                ..QueryFilters::default()
+            }) else {
+                return;
+            };
+            asked.extend(found.records.into_iter().filter_map(|record| record.job));
+        }
         for (_, id) in &numbered {
             if registered.contains(id.as_str()) {
                 continue;
@@ -388,6 +387,7 @@ impl EvidenceStore {
                         job: manifest.job,
                         check_file: manifest.inputs.check_file,
                         problem: None,
+                        pair: None,
                     },
                     None => {
                         let (verdict, workspace) = from_summary(&one.summary);
@@ -407,6 +407,7 @@ impl EvidenceStore {
                                 }
                                 .to_string(),
                             ),
+                            pair: None,
                         }
                     }
                 }
@@ -446,6 +447,7 @@ impl EvidenceStore {
             files,
             digest: one.digest,
             dir: dir.to_string_lossy().into_owned(),
+            pair: None,
         })
     }
 

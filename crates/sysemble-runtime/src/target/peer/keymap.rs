@@ -6,7 +6,10 @@
 //! each into the event a real keyboard sends for it (S33-K). This module
 //! only maps names; nothing here talks to a target.
 
+use serde::Serialize;
 use serde_json::{json, Value};
+
+use crate::target::keys::presses_for_text;
 
 /// A modifier, as the helper names it.
 pub fn modifier_of(code: &str) -> Option<&'static str> {
@@ -167,10 +170,57 @@ pub fn press_on_the_wire(press: &[String]) -> Result<Value, NoKey> {
     Ok(json!({"mods": modifiers, "keys": keys}))
 }
 
+/// How one character is typed on a US keyboard, as `spec/keymap/us-ascii.json`
+/// has it. The order of the fields here is their order in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TypedCharacter {
+    pub char: char,
+    pub mac_key_code: u16,
+    pub shift: bool,
+}
+
+/// Every character that can be typed into a guest's window: the 95 printable
+/// ASCII characters in the order of their codes, then tab and newline. Taken
+/// from the table that `target.input` types text with.
+pub fn us_ascii() -> Vec<TypedCharacter> {
+    (0x20_u8..=0x7e)
+        .map(char::from)
+        .chain(['\t', '\n'])
+        .map(|character| {
+            let presses = presses_for_text(&character.to_string())
+                .expect("every one of these is on a US keyboard");
+            // One press: the key, with shift before it or not.
+            let (key, modifiers) = presses[0].split_last().expect("a press has a key");
+            TypedCharacter {
+                char: character,
+                mac_key_code: host_key(key).expect("every key has a host key").code,
+                shift: modifiers.iter().any(|modifier| modifier == "shift"),
+            }
+        })
+        .collect()
+}
+
+/// The text of `spec/keymap/us-ascii.json`; its format is described at the
+/// program that writes it, `src/bin/export-keymap.rs`.
+pub fn render_us_ascii() -> String {
+    #[derive(Serialize)]
+    struct Document {
+        layout: &'static str,
+        entries: Vec<TypedCharacter>,
+    }
+    let document = Document {
+        layout: "us",
+        entries: us_ascii(),
+    };
+    let mut text = serde_json::to_string_pretty(&document).expect("the table serializes");
+    text.push('\n');
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::target::keys::{every_key_code, presses_for_text};
+    use crate::target::keys::every_key_code;
 
     #[test]
     fn every_key_the_tool_can_press_has_a_host_key_and_no_two_share_one() {

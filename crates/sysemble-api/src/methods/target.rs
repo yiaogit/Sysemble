@@ -97,13 +97,21 @@ pub enum TargetBackend {
     /// On the host, beside the workspace, by the host's virtualization:
     /// arm64 images only, near native speed.
     Peer,
+    /// The workspace itself, as one of its checkpoints has it: only for a
+    /// sealed verdict (MC contract, section 1).
+    Workspace,
 }
+
+/// What a `backend: workspace` definition writes as its `image`: the disk of
+/// the checkpoint being judged.
+pub const CHECKPOINT_IMAGE: &str = "checkpoint";
 
 impl TargetBackend {
     pub fn as_str(self) -> &'static str {
         match self {
             TargetBackend::Emulated => "emulated",
             TargetBackend::Peer => "peer",
+            TargetBackend::Workspace => "workspace",
         }
     }
 }
@@ -236,6 +244,7 @@ pub struct TargetDefinition {
     pub arch: Arch,
     /// 默认 `emulated`：在工位里模拟。`peer`：在宿主上作为与工位平级的虚拟机运行，只接受 arm64 裸盘，
     /// 总有画面与指点设备，没有额外的盘、具名网络与时钟；判定还不能用它。写了 `emulated` 与不写相同。
+    /// `workspace`：工位自己，只用于判定；`image` 写 `checkpoint`，另外只能写 `cpus`、`memory_mb`、`boot_timeout_s`。
     #[serde(
         default,
         deserialize_with = "backend_normalized",
@@ -459,6 +468,11 @@ impl TargetDefinition {
         self.backend() == TargetBackend::Peer
     }
 
+    /// The workspace itself, at a checkpoint (MC contract, section 1).
+    pub fn is_workspace(&self) -> bool {
+        self.backend() == TargetBackend::Workspace
+    }
+
     /// A peer target's network: `ssh` unless `none` is written. `None` for
     /// an emulated target, which has the emulator's own.
     pub fn network(&self) -> Option<PeerNetworkMode> {
@@ -526,6 +540,9 @@ impl TargetDefinition {
     /// separate check ([`TargetDefinition::memory_problem`]) because it needs
     /// to know where the target will run.
     pub fn problems(&self) -> Vec<String> {
+        if self.is_workspace() {
+            return self.workspace_problems();
+        }
         let mut problems = Vec::new();
         if self.api_version != TARGET_API_VERSION && self.api_version != TARGET_API_VERSION_V2 {
             // What was found is not repeated: a value in the wrong place
@@ -700,6 +717,55 @@ impl TargetDefinition {
         problems
     }
 
+    /// What a `backend: workspace` definition may say (MC contract, item 1):
+    /// its size, and nothing about what the workspace already is.
+    fn workspace_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.api_version != TARGET_API_VERSION {
+            problems.push(format!("apiVersion: expected `{TARGET_API_VERSION}`"));
+        }
+        if self.image != CHECKPOINT_IMAGE {
+            problems.push(format!(
+                "image: with `backend: workspace` write `image: {CHECKPOINT_IMAGE}`: the disk judged is the checkpoint's"
+            ));
+        }
+        if self.arch != Arch::Aarch64 {
+            problems.push("arch: a workspace is `aarch64`".to_string());
+        }
+        for (written, field) in [
+            (self.firmware.is_some(), "firmware"),
+            (self.display.is_some(), "display"),
+            (self.pointer.is_some(), "pointer"),
+            (!self.disks.is_empty(), "disks"),
+            (self.access.is_some(), "access"),
+            (!self.networks.is_empty(), "networks"),
+            (self.clock.is_some(), "clock"),
+            (self.network.is_some(), "network"),
+        ] {
+            if written {
+                problems.push(format!(
+                    "{field}: a `backend: workspace` target is the workspace as it is; remove `{field}`"
+                ));
+            }
+        }
+        if !(1..=8).contains(&self.cpus()) {
+            problems.push(format!("cpus: {} is outside 1–8", self.cpus()));
+        }
+        if self.memory_mb() < 512 {
+            problems.push(format!(
+                "memory_mb: {} is below the minimum of 512 for a workspace",
+                self.memory_mb()
+            ));
+        }
+        if !(1..=MAX_TIMEOUT_S).contains(&self.boot_timeout_s()) {
+            problems.push(format!(
+                "boot_timeout_s: {} is outside 1–{MAX_TIMEOUT_S}",
+                self.boot_timeout_s()
+            ));
+        }
+        problems
+    }
+
     /// What a `backend: peer` target cannot have (MP contract item 2), each
     /// naming its field, why, and what to do. Whether the image is a raw
     /// disk is looked at where the file can be read.
@@ -794,6 +860,9 @@ impl TargetDefinition {
     /// Every file under `/work` the definition refers to: the main image,
     /// existing disk images, and the private key.
     pub fn referenced_files(&self) -> Vec<&str> {
+        if self.is_workspace() {
+            return Vec::new();
+        }
         let mut files = vec![self.image.as_str()];
         files.extend(self.disks.iter().filter_map(|disk| disk.image.as_deref()));
         if let Some(key) = self
@@ -1299,9 +1368,32 @@ pub struct TargetStatusResult {
     /// 只有 `backend` 是 `peer` 时才有：宿主上那台虚拟机的情况。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<PeerTargetStatus>,
-    /// 工位停着、用记录回答时的说明；其他时候没有。
+    /// 只有 `backend` 是 `peer` 时才有：这台被测机的窗口与当前画面的大小。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<TargetWindowStatus>,
+    /// 工位停着、用记录回答时的说明，或窗口状态这一次没有确认的说明；其他时候没有。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+}
+
+/// The window of a peer target, in `target.status` (MV contract 2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetWindowStatus {
+    /// 窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。
+    pub known: bool,
+    /// 窗口的各项是什么时候的，UTC，毫秒精度。
+    pub as_of: String,
+    /// 窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。
+    pub open: bool,
+    /// 窗口是否全屏。
+    pub fullscreen: bool,
+    /// 客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。
+    pub resizes: bool,
+    /// 客户机当前画面的宽度，单位像素。
+    pub current_width: u32,
+    /// 客户机当前画面的高度，单位像素。
+    pub current_height: u32,
 }
 
 /// What `target.status` says of a peer target besides the rest (MP contract
@@ -1515,6 +1607,36 @@ pub struct TargetDisplayResult {
     pub width: u32,
     pub height: u32,
 }
+
+/// Parameters of `target.window` (MV contract 2.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetWindowParams {
+    /// 工位名。
+    #[schemars(regex(pattern = "^[a-z][a-z0-9-]{0,31}$"))]
+    pub env: String,
+    /// 被测机名（N4）；工位里只有一台时可以不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// `open`：打开窗口，已经开着就提到最前；`close`：收起窗口。
+    pub action: super::WindowAction,
+    /// 进入（`true`）或退出（`false`）全屏；只能和 `open` 一起给。不给时，新开的窗口不全屏，开着的窗口不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fullscreen: Option<bool>,
+}
+
+impl MethodParams for TargetWindowParams {
+    fn example() -> Value {
+        json!({"env": "dev", "action": "open"})
+    }
+
+    fn semantic_checks(params: &Value) -> Vec<String> {
+        super::env::window_param_problems(params)
+    }
+}
+
+/// Result of `target.window`: the same shape as `env.window`'s.
+pub type TargetWindowResult = super::EnvWindowResult;
 
 /// Result of `target.frame`. The command line writes `png_base64` to `--out`
 /// on the caller's side; the runtime's state does not change.
@@ -2130,6 +2252,46 @@ mod tests {
     /// constant the checker knows from drifting apart, and shows the checker
     /// refuses what the pattern excludes.
     #[test]
+    fn a_workspace_target_says_its_size_and_nothing_else() {
+        let good = json!({
+            "apiVersion": TARGET_API_VERSION, "backend": "workspace",
+            "image": "checkpoint", "arch": "aarch64", "memory_mb": 1024, "cpus": 2
+        });
+        let of = |change: &[(&str, Value)]| -> Vec<String> {
+            let mut value = good.clone();
+            for (field, to) in change {
+                value[*field] = to.clone();
+            }
+            serde_json::from_value::<TargetDefinition>(value)
+                .unwrap()
+                .problems()
+        };
+        assert_eq!(of(&[]), Vec::<String>::new());
+        let read: TargetDefinition = serde_json::from_value(good.clone()).unwrap();
+        assert!(read.is_workspace() && !read.is_peer());
+        assert!(read.referenced_files().is_empty());
+        for (field, value) in [
+            ("image", json!("out/disk.img")),
+            ("arch", json!("x86_64")),
+            ("firmware", json!("uefi")),
+            ("display", json!(false)),
+            ("pointer", json!(true)),
+            ("disks", json!([{"size_gb": 1}])),
+            ("access", json!({"serial": {"user": "a", "password": ""}})),
+            ("network", json!("none")),
+            ("memory_mb", json!(256)),
+            ("apiVersion", json!(TARGET_API_VERSION_V2)),
+        ] {
+            let problems = of(&[(field, value)]);
+            assert_eq!(problems.len(), 1, "{field}: {problems:?}");
+            assert!(
+                problems[0].starts_with(&format!("{field}:")),
+                "{problems:?}"
+            );
+        }
+    }
+
+    #[test]
     fn save_point_ids_are_checked_before_a_handler_sees_them() {
         let diff = crate::find("target.diff").unwrap();
         let schema = (diff.params_schema)().to_string();
@@ -2729,6 +2891,7 @@ mod tests {
             clock_offset_ms: None,
             backend: TargetBackend::Emulated,
             peer: None,
+            window: None,
             warnings: Vec::new(),
         };
         let value = serde_json::to_value(&status).unwrap();
@@ -2738,6 +2901,7 @@ mod tests {
         // The backend is always there; what only a peer target has is not.
         assert_eq!(value["backend"], json!("emulated"));
         assert!(value.get("peer").is_none(), "{value}");
+        assert!(value.get("window").is_none(), "{value}");
         assert_eq!(
             serde_json::from_value::<TargetStatusResult>(value).unwrap(),
             status
@@ -2753,6 +2917,15 @@ mod tests {
                 hint: None,
                 network: PeerNetworkStatus::none(),
             }),
+            window: Some(TargetWindowStatus {
+                known: true,
+                as_of: "2026-12-04T03:00:10.000Z".to_string(),
+                open: false,
+                fullscreen: false,
+                resizes: false,
+                current_width: 1280,
+                current_height: 800,
+            }),
             ..status.clone()
         };
         let value = serde_json::to_value(&peer).unwrap();
@@ -2764,6 +2937,14 @@ mod tests {
                 "serial_seen": false,
                 "hint": null,
                 "network": {"mode": "none", "address": null, "dropped_outbound": 0, "dropped_to_gateway": 0}
+            })
+        );
+        assert_eq!(
+            value["window"],
+            json!({
+                "known": true, "as_of": "2026-12-04T03:00:10.000Z", "open": false,
+                "fullscreen": false, "resizes": false,
+                "current_width": 1280, "current_height": 800
             })
         );
         assert_eq!(

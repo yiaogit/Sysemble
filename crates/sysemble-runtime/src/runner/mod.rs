@@ -20,6 +20,8 @@
 //! supervisor interface (`extra_disks: Vec<PathBuf>`); nothing here copies the
 //! helper lifecycle.
 
+pub mod state;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -311,6 +313,7 @@ impl Runner {
             log_path: self.paths.logs.join("helper.log"),
             // A sealed verifier never has a display (design 0024 §6).
             display: None,
+            window: None,
         };
         let started = Instant::now();
         let mut helper = Helper::launch(&spec).map_err(|error| {

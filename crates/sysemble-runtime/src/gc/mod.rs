@@ -6,6 +6,8 @@
 //! workspaces and everything protected by the contract (workspace disks,
 //! formal checkpoints, operation log, keys, images, evidence) are untouched.
 
+pub(crate) mod carried;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -191,6 +193,7 @@ fn collect(
     plan_workspaces(home, supervisor, options, &jobs, &mut plan);
     plan_kept_checkpoints(home, supervisor, &mut plan);
     plan_artifacts(home, &mut plan);
+    carried::plan(home, options, &mut plan);
     plan_runners(home, options, &mut plan);
     plan_jobs(home, options, &jobs, &mut plan);
     plan_leases(home, supervisor, options, &mut plan);

@@ -6,10 +6,15 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{json, Value};
+use sysemble_api::Lang;
+
+use super::window::{WindowKey, WindowLedger, WindowReader, WindowSeat};
+use super::window_receipts::{WindowGone, WindowReceipts, WindowWaiter};
 
 #[derive(Debug, Clone)]
 /// Everything needed to launch one helper. Public so the validation-machine
@@ -36,6 +41,9 @@ pub struct HelperSpec {
     pub log_path: PathBuf,
     /// A display of this many pixels (design 0024); never for a runner.
     pub display: Option<(u32, u32)>,
+    /// The machine's place in the window ledger; `None` for a helper that
+    /// can have no window.
+    pub window: Option<WindowSeat>,
 }
 
 #[derive(Debug, Clone)]
@@ -89,11 +97,69 @@ impl std::fmt::Display for HelperError {
     }
 }
 
+/// What a `window` command does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowAction<'a> {
+    Open {
+        /// `None` leaves an open window as it is.
+        fullscreen: Option<bool>,
+        title: &'a str,
+        lang: Lang,
+    },
+    Close,
+}
+
+/// On whose account a `window` command is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowCause {
+    /// A request of the user's.
+    App,
+    /// The runtime itself.
+    System,
+}
+
+/// The `window` command as the helper reads it. `id` comes from the window
+/// ledger.
+pub fn window_question(id: u64, action: WindowAction<'_>, cause: WindowCause) -> Value {
+    let mut question = json!({
+        "cmd": "window",
+        "id": id,
+        "cause": match cause {
+            WindowCause::App => "app",
+            WindowCause::System => "system",
+        },
+    });
+    match action {
+        WindowAction::Open {
+            fullscreen,
+            title,
+            lang,
+        } => {
+            question["action"] = json!("open");
+            if let Some(fullscreen) = fullscreen {
+                question["fullscreen"] = json!(fullscreen);
+            }
+            question["title"] = json!(title);
+            question["lang"] = json!(lang.as_str());
+        }
+        WindowAction::Close => question["action"] = json!("close"),
+    }
+    question
+}
+
+/// Whether `line` is a receipt of a `window` command.
+fn is_window_receipt(line: &Value) -> bool {
+    line.get("cmd").and_then(Value::as_str) == Some("window")
+}
+
 pub struct Helper {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<Value>,
     pending: VecDeque<Value>,
+    /// Where the reader hands the receipts of `window` commands; they never
+    /// come through `lines`.
+    window_receipts: Arc<WindowReceipts>,
     pub pid: i32,
     pub boot_id: String,
     pub guest_ip: String,
@@ -106,7 +172,24 @@ pub struct Helper {
 }
 
 impl Helper {
+    /// How long a `window` command may take to be answered.
+    pub const WINDOW_TIMEOUT: Duration = Duration::from_secs(10);
+
     pub fn launch(spec: &HelperSpec) -> Result<Self, HelperError> {
+        Self::launch_with(spec, None)
+    }
+
+    /// [`launch`](Self::launch), with the machine's one network card
+    /// attached to `net`, whose other end the runtime holds, instead of the
+    /// host's network (MC contract item 3).
+    pub fn launch_on(spec: &HelperSpec, net: std::os::fd::OwnedFd) -> Result<Self, HelperError> {
+        Self::launch_with(spec, Some(net))
+    }
+
+    fn launch_with(
+        spec: &HelperSpec,
+        net: Option<std::os::fd::OwnedFd>,
+    ) -> Result<Self, HelperError> {
         let log = fs::File::create(&spec.log_path)
             .map_err(|error| HelperError::Spawn(format!("{}: {error}", spec.log_path.display())))?;
         let mut command = Command::new(&spec.program);
@@ -147,23 +230,39 @@ impl Helper {
         if let Some((width, height)) = spec.display {
             command.arg("--display").arg(format!("{width}x{height}"));
         }
-        Self::spawn(
+        if let Some(net) = &net {
+            hand_over(&mut command, net);
+        }
+        let helper = Self::spawn(
             command,
             log,
             &spec.program,
             &spec.log_path,
             &spec.control_dir,
-        )
+            spec.window.clone(),
+        );
+        drop(net);
+        helper
+    }
+
+    /// End the helper at once, its machine with it: a power cut. Nothing is
+    /// asked of it first.
+    pub fn cut(&mut self) {
+        self.stdin.take();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 
     /// Start the helper in its target mode for a peer target (MP contract
     /// item 4): no image directory, no repository, no control directory,
     /// no network; the clone as its one disk, a display, a keyboard and a
-    /// pointer. Its "ready" event says the machine has started.
+    /// pointer. Its "ready" event says the machine has started. `window` is
+    /// the target's place in the window ledger.
     pub fn launch_target(
         program: &Path,
         spec: &crate::target::peer::PeerSpec,
         net: Option<std::os::fd::OwnedFd>,
+        window: Option<WindowSeat>,
     ) -> Result<Self, HelperError> {
         let log = fs::File::create(&spec.log)
             .map_err(|error| HelperError::Spawn(format!("{}: {error}", spec.log.display())))?;
@@ -188,33 +287,12 @@ impl Helper {
         if let Some(net) = &net {
             // The card's other end is the helper's descriptor 3 (MP
             // contract item 10).
-            use std::os::fd::AsRawFd;
-            use std::os::unix::process::CommandExt;
+            hand_over(&mut command, net);
             command
-                .arg("--net-fd")
-                .arg(NET_FD.to_string())
                 .arg("--mac")
                 .arg(crate::target::peer::net::GUEST_MAC);
-            let raw = net.as_raw_fd();
-            // SAFETY: only `dup2` and `fcntl` run between fork and exec,
-            // both async-signal-safe; `raw` stays open until the spawn has
-            // returned (`net` is dropped after it).
-            unsafe {
-                command.pre_exec(move || {
-                    let result = if raw == NET_FD {
-                        // Already in place: only let it through the exec.
-                        libc::fcntl(raw, libc::F_SETFD, 0)
-                    } else {
-                        libc::dup2(raw, NET_FD)
-                    };
-                    if result < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
         }
-        let helper = Self::spawn(command, log, program, &spec.log, &spec.dir);
+        let helper = Self::spawn(command, log, program, &spec.log, &spec.dir, window);
         drop(net);
         helper
     }
@@ -225,6 +303,7 @@ impl Helper {
         program: &Path,
         log_path: &Path,
         control_dir: &Path,
+        window: Option<WindowSeat>,
     ) -> Result<Self, HelperError> {
         let log_err = log
             .try_clone()
@@ -243,9 +322,14 @@ impl Helper {
             .take()
             .ok_or_else(|| HelperError::Spawn("helper stdout was not captured".to_string()))?;
         let (sender, receiver): (Sender<Value>, Receiver<Value>) = mpsc::channel();
+        let window_receipts = Arc::new(WindowReceipts::default());
+        let window = window.map(WindowReader::new);
         thread::Builder::new()
             .name("sysemble-helper-reader".to_string())
-            .spawn(move || read_lines(stdout, sender))
+            .spawn({
+                let window_receipts = Arc::clone(&window_receipts);
+                move || read_lines(stdout, sender, &window_receipts, window)
+            })
             .map_err(|error| HelperError::Spawn(error.to_string()))?;
         let pid = child.id() as i32;
         Ok(Self {
@@ -253,6 +337,7 @@ impl Helper {
             stdin,
             lines: receiver,
             pending: VecDeque::new(),
+            window_receipts,
             pid,
             boot_id: String::new(),
             guest_ip: String::new(),
@@ -370,14 +455,31 @@ impl Helper {
         }
     }
 
+    /// Send a `window` command. Its receipt comes to the waiter, not to this
+    /// helper's holder: let go of the helper before waiting, so that others
+    /// can ask it things meanwhile.
+    pub fn send_window(
+        &mut self,
+        id: u64,
+        action: WindowAction<'_>,
+        cause: WindowCause,
+    ) -> Result<WindowWaiter, WindowGone> {
+        let stdin = self.stdin.as_mut().ok_or(WindowGone)?;
+        let waiter = self.window_receipts.expect(id)?;
+        writeln!(stdin, "{}", window_question(id, action, cause))
+            .and_then(|_| stdin.flush())
+            .map_err(|_| WindowGone)?;
+        Ok(waiter)
+    }
+
     /// [`ask`](Self::ask), with an answer that is not `ok` handed back as
-    /// it is: the caller reads what kind of refusal it was.
+    /// it is: the caller reads what kind of refusal it was. Not for `window`
+    /// commands; see [`send_window`](Self::send_window).
     pub fn ask_raw(&mut self, question: &Value, timeout: Duration) -> Result<Value, HelperError> {
         let command = question
             .get("cmd")
             .and_then(Value::as_str)
-            .ok_or_else(|| HelperError::Control("a question without `cmd`".to_string()))?
-            .to_string();
+            .ok_or_else(|| HelperError::Control("a question without `cmd`".to_string()))?;
         let stdin = self
             .stdin
             .as_mut()
@@ -396,7 +498,7 @@ impl Helper {
                 .recv_timeout((deadline - now).min(Duration::from_millis(50)))
             {
                 Ok(value) => {
-                    if value.get("cmd").and_then(Value::as_str) == Some(command.as_str()) {
+                    if value.get("cmd").and_then(Value::as_str) == Some(command) {
                         return Ok(value);
                     }
                     self.remember(value);
@@ -579,10 +681,49 @@ impl Helper {
 /// The helpers of peer targets (design 0025): the real `sysemble-vm`.
 pub struct HelperPeerHost {
     pub program: PathBuf,
+    /// Where the windows of the targets that have a key are kept.
+    pub windows: Arc<WindowLedger>,
+}
+
+impl HelperPeerHost {
+    /// The place of `spec`'s target in the window ledger, if it has a key.
+    fn seat(&self, spec: &crate::target::peer::PeerSpec) -> Option<WindowSeat> {
+        spec.window.clone().map(|key: WindowKey| WindowSeat {
+            ledger: Arc::clone(&self.windows),
+            key,
+            baseline: spec.display,
+        })
+    }
 }
 
 /// The helper's descriptor for its network card's other end.
 const NET_FD: i32 = 3;
+
+/// Give `command` the machine's end of its network card as descriptor
+/// [`NET_FD`]. `net` must stay open until the command has been spawned.
+fn hand_over(command: &mut Command, net: &std::os::fd::OwnedFd) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    command.arg("--net-fd").arg(NET_FD.to_string());
+    let raw = net.as_raw_fd();
+    // SAFETY: only `dup2` and `fcntl` run between fork and exec, both
+    // async-signal-safe; the caller keeps `raw` open until the spawn has
+    // returned.
+    unsafe {
+        command.pre_exec(move || {
+            let result = if raw == NET_FD {
+                // Already in place: only let it through the exec.
+                libc::fcntl(raw, libc::F_SETFD, 0)
+            } else {
+                libc::dup2(raw, NET_FD)
+            };
+            if result < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
 
 impl crate::target::peer::PeerHost for HelperPeerHost {
     fn launch(
@@ -590,7 +731,7 @@ impl crate::target::peer::PeerHost for HelperPeerHost {
         spec: &crate::target::peer::PeerSpec,
         net: Option<std::os::fd::OwnedFd>,
     ) -> Result<Box<dyn crate::target::peer::PeerProcess>, String> {
-        Helper::launch_target(&self.program, spec, net)
+        Helper::launch_target(&self.program, spec, net, self.seat(spec))
             .map(|helper| Box::new(helper) as Box<dyn crate::target::peer::PeerProcess>)
             .map_err(|error| error.to_string())
     }
@@ -642,6 +783,15 @@ impl crate::target::peer::PeerProcess for Helper {
         }))
     }
 
+    fn send_window(
+        &mut self,
+        id: u64,
+        action: WindowAction<'_>,
+        cause: WindowCause,
+    ) -> Result<WindowWaiter, WindowGone> {
+        Helper::send_window(self, id, action, cause)
+    }
+
     fn exited(&mut self) -> Option<Option<i32>> {
         match self.child.try_wait() {
             Ok(Some(status)) => Some(status.code()),
@@ -687,7 +837,15 @@ impl Drop for Helper {
     }
 }
 
-fn read_lines(stdout: std::process::ChildStdout, sender: Sender<Value>) {
+/// Read a helper's output to its end. The window ledger takes each line
+/// first; only then does the request that waits for it get it: the receipt
+/// of a `window` command by its `id`, everything else through the channel.
+fn read_lines(
+    stdout: std::process::ChildStdout,
+    sender: Sender<Value>,
+    window_receipts: &WindowReceipts,
+    mut window: Option<WindowReader>,
+) {
     let reader = BufReader::new(stdout);
     for line in reader.lines() {
         let Ok(line) = line else { break };
@@ -696,11 +854,24 @@ fn read_lines(stdout: std::process::ChildStdout, sender: Sender<Value>) {
             continue;
         }
         if let Ok(value) = serde_json::from_str::<Value>(line) {
-            if sender.send(value).is_err() {
+            if let Some(window) = &mut window {
+                window.line(&value);
+            }
+            if is_window_receipt(&value) {
+                window_receipts.deliver(value);
+                continue;
+            }
+            // Nobody listens any more. The ledger still wants what the
+            // helper says on its way out.
+            if sender.send(value).is_err() && window.is_none() {
                 break;
             }
         }
     }
+    // The generation is retired before anyone is told of the end.
+    drop(window);
+    window_receipts.end();
+    drop(sender);
 }
 
 /// Locate the real helper, unless a path is configured explicitly.
@@ -729,4 +900,346 @@ pub fn helper_for_executable(executable: &Path) -> (PathBuf, bool) {
     let program = sysemble_env::resolve_helper(None, executable)
         .unwrap_or_else(|_| PathBuf::from("sysemble-vm"));
     (program, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::window::{WindowGate, WindowRequest};
+    use super::super::window_receipts::NoReceipt;
+    use super::*;
+    use crate::oplog::OplogEntry;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// A directory of its own, removed at the end.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new() -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "sysemble-window-helper-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/window-helper.sh")
+    }
+
+    fn seat(ledger: &Arc<WindowLedger>) -> WindowSeat {
+        WindowSeat {
+            ledger: Arc::clone(ledger),
+            key: WindowKey::workspace("dev"),
+            baseline: (1280, 800),
+        }
+    }
+
+    fn launch(dir: &Dir, window: Option<WindowSeat>) -> Helper {
+        let mut helper = Helper::launch(&HelperSpec {
+            program: fixture(),
+            image_dir: dir.0.clone(),
+            state_dir: dir.0.clone(),
+            control_dir: dir.0.clone(),
+            name: "dev".to_string(),
+            cpus: 1,
+            memory_mb: 512,
+            mac: "02:00:00:00:00:01".to_string(),
+            repo: None,
+            repo_ro: false,
+            mode: None,
+            extra_disk: None,
+            egress_off: false,
+            shutdown_timeout: 1,
+            log_path: dir.0.join("helper.log"),
+            display: Some((1280, 800)),
+            window,
+        })
+        .unwrap();
+        helper.wait_ready(WAIT).unwrap();
+        helper
+    }
+
+    fn open(title: &str) -> WindowAction<'_> {
+        WindowAction::Open {
+            fullscreen: None,
+            title,
+            lang: Lang::En,
+        }
+    }
+
+    /// Send a `window` command and wait for its receipt.
+    fn window(
+        helper: &mut Helper,
+        id: u64,
+        action: WindowAction<'_>,
+        timeout: Duration,
+    ) -> Result<Value, NoReceipt> {
+        helper
+            .send_window(id, action, WindowCause::App)
+            .expect("the helper runs")
+            .wait(timeout)
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + WAIT;
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn window_receipts_left(helper: &Helper) -> usize {
+        helper
+            .pending
+            .iter()
+            .cloned()
+            .chain(helper.lines.try_iter())
+            .filter(is_window_receipt)
+            .count()
+    }
+
+    #[test]
+    fn a_window_command_is_written_as_the_contract_says() {
+        assert_eq!(
+            window_question(
+                3,
+                WindowAction::Open {
+                    fullscreen: Some(false),
+                    title: "dev / t1",
+                    lang: Lang::Zh
+                },
+                WindowCause::App
+            ),
+            json!({"cmd": "window", "id": 3, "action": "open", "fullscreen": false,
+                "cause": "app", "title": "dev / t1", "lang": "zh"})
+        );
+        assert_eq!(
+            window_question(1, open("dev"), WindowCause::App),
+            json!({"cmd": "window", "id": 1, "action": "open",
+                "cause": "app", "title": "dev", "lang": "en"})
+        );
+        assert_eq!(
+            window_question(4, WindowAction::Close, WindowCause::System),
+            json!({"cmd": "window", "id": 4, "action": "close", "cause": "system"})
+        );
+    }
+
+    #[test]
+    fn a_receipt_with_another_id_is_neither_returned_nor_kept() {
+        let dir = Dir::new();
+        let ledger = WindowLedger::new();
+        let mut helper = launch(&dir, Some(seat(&ledger)));
+        // The helper answers with receipt 999 first, then with this one's.
+        let receipt = window(&mut helper, 7, open("stray"), WAIT).unwrap();
+        assert_eq!((&receipt["id"], &receipt["ok"]), (&json!(7), &json!(true)));
+        assert_eq!(window_receipts_left(&helper), 0);
+        // Another request is not given one either.
+        let (sender, lines) = mpsc::channel();
+        helper.lines = lines;
+        let mut reader = Command::new("echo")
+            .arg(r#"{"cmd":"window","id":8}"#)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        read_lines(
+            reader.stdout.take().unwrap(),
+            sender,
+            &helper.window_receipts,
+            None,
+        );
+        reader.wait().unwrap();
+        assert_eq!(window_receipts_left(&helper), 0);
+    }
+
+    #[test]
+    fn an_event_before_the_receipt_is_in_the_ledger_when_the_command_returns() {
+        let dir = Dir::new();
+        let ledger = WindowLedger::new();
+        let key = WindowKey::workspace("dev");
+        let mut helper = launch(&dir, Some(seat(&ledger)));
+        let started = ledger.snapshot(&key).unwrap();
+        assert_eq!((started.state.seq, started.state.open), (0, false));
+        assert_eq!(started.boot_id, helper.boot_id);
+        assert_eq!(ledger.baseline(&key), Some((1280, 800)));
+
+        let id = ledger
+            .begin(&key, WindowRequest::Open(Lang::En), Duration::ZERO)
+            .unwrap();
+        // The event was caused by the user, so that it leaves a record.
+        window(&mut helper, id, open("by-user"), WAIT).unwrap();
+        assert!(ledger.snapshot(&key).unwrap().state.open);
+        assert_eq!(ledger.gate(&key), WindowGate::Open);
+        assert_eq!(ledger.last_record(), 1);
+    }
+
+    #[test]
+    fn a_refusal_is_handed_back_as_it_is() {
+        let dir = Dir::new();
+        let ledger = WindowLedger::new();
+        let key = WindowKey::workspace("dev");
+        let mut helper = launch(&dir, Some(seat(&ledger)));
+        let id = ledger
+            .begin(&key, WindowRequest::Open(Lang::En), Duration::ZERO)
+            .unwrap();
+        let receipt = window(&mut helper, id, open("refuse"), WAIT).unwrap();
+        assert_eq!(receipt["ok"], false);
+        assert_eq!(receipt["error"], "no screen");
+        assert_eq!(ledger.gate(&key), WindowGate::Closed);
+    }
+
+    #[test]
+    fn a_late_receipt_settles_the_gate_with_no_request_and_is_kept_nowhere() {
+        let dir = Dir::new();
+        let ledger = WindowLedger::new();
+        let key = WindowKey::workspace("dev");
+        let mut helper = launch(&dir, Some(seat(&ledger)));
+        let id = ledger
+            .begin(&key, WindowRequest::Open(Lang::En), Duration::ZERO)
+            .unwrap();
+        // The receipt comes only when the file is there.
+        let timeout = Duration::from_millis(100);
+        let error = window(&mut helper, id, open("late"), timeout).unwrap_err();
+        assert_eq!(error, NoReceipt::Timeout(timeout));
+        assert_eq!(ledger.gate(&key), WindowGate::Pending);
+        fs::write(dir.0.join("answer-now"), "").unwrap();
+        until("the late receipt opens the gate", || {
+            ledger.gate(&key) == WindowGate::Open
+        });
+        // The channel still works, and nothing of the receipt is left in it.
+        assert_eq!(helper.send("status", WAIT).unwrap().state, "running");
+        assert_eq!(window_receipts_left(&helper), 0);
+        let id = ledger
+            .begin(&key, WindowRequest::Close, Duration::ZERO)
+            .unwrap();
+        let receipt = window(&mut helper, id, WindowAction::Close, WAIT).unwrap();
+        assert_eq!(receipt["id"], id);
+        assert_eq!(ledger.gate(&key), WindowGate::Closed);
+    }
+
+    #[test]
+    fn a_wait_for_a_receipt_ends_with_the_helper() {
+        let dir = Dir::new();
+        let ledger = WindowLedger::new();
+        let key = WindowKey::workspace("dev");
+        let mut helper = launch(&dir, Some(seat(&ledger)));
+        let id = ledger
+            .begin(&key, WindowRequest::Open(Lang::En), Duration::ZERO)
+            .unwrap();
+        let waiter = helper
+            .send_window(id, open("leave"), WindowCause::App)
+            .unwrap();
+        assert_eq!(waiter.wait(WAIT), Err(NoReceipt::Gone));
+        // The ledger knew before the waiter was told.
+        assert_eq!(ledger.snapshot(&key), None);
+        assert_eq!(ledger.gate(&key), WindowGate::Closed);
+        assert_eq!(
+            helper
+                .send_window(id + 1, WindowAction::Close, WindowCause::App)
+                .err(),
+            Some(WindowGone)
+        );
+    }
+
+    #[test]
+    fn what_a_helper_says_on_its_way_out_is_recorded_after_it_was_dropped() {
+        let dir = Dir::new();
+        let ledger = WindowLedger::new();
+        let records: Arc<Mutex<Vec<OplogEntry>>> = Arc::default();
+        ledger.attach_history({
+            let records = Arc::clone(&records);
+            move |entry| {
+                records.lock().unwrap().push(entry);
+                Ok(())
+            }
+        });
+        let key = WindowKey::workspace("dev");
+        let mut helper = launch(&dir, Some(seat(&ledger)));
+        assert!(!ledger.wait_readers(Duration::ZERO));
+        // Nobody listens to the channel any more, from the first line on.
+        helper.lines = mpsc::channel().1;
+        writeln!(helper.stdin.as_mut().unwrap(), r#"{{"cmd":"farewell"}}"#).unwrap();
+        until("the helper ends", || !helper.is_running());
+        drop(helper);
+        assert!(ledger.wait_readers(WAIT));
+        assert_eq!(ledger.drain(WAIT), 0);
+        let records = records.lock().unwrap();
+        assert_eq!(records.len(), 20);
+        assert!(records.iter().all(|record| record.session == "system"));
+        assert_eq!(ledger.snapshot(&key), None);
+    }
+
+    #[test]
+    fn a_helper_without_a_place_in_the_ledger_works_as_before() {
+        let dir = Dir::new();
+        let mut helper = launch(&dir, None);
+        assert_eq!(helper.boot_id, "boot-1");
+        assert_eq!(helper.send("status", WAIT).unwrap().state, "running");
+        let answer = helper.ask(&json!({"cmd": "status"}), WAIT).unwrap();
+        assert_eq!(answer["window"]["open"], false);
+        let answer = helper.ask_raw(&json!({"cmd": "other"}), WAIT).unwrap();
+        assert_eq!(answer["error"], "unknown command");
+        assert!(helper.stop(1));
+    }
+
+    #[test]
+    fn a_peer_target_is_in_the_ledger_only_when_it_has_a_key() {
+        use crate::target::peer::{PeerHost, PeerSpec};
+        let dir = Dir::new();
+        let ledger = WindowLedger::new();
+        let host = HelperPeerHost {
+            program: fixture(),
+            windows: Arc::clone(&ledger),
+        };
+        let key = WindowKey::target("dev", "t1");
+        let mut spec = PeerSpec {
+            dir: dir.0.clone(),
+            name: "dev.t1".to_string(),
+            disk: dir.0.join("disk.img"),
+            cpus: 1,
+            memory_mb: 512,
+            display: (1280, 800),
+            log: dir.0.join("helper.log"),
+            network: false,
+            window: None,
+        };
+        let mut process = host.launch(&spec, None).unwrap();
+        process.wait_started(WAIT).unwrap();
+        assert!(ledger.wait_readers(Duration::ZERO), "no reader has a seat");
+        assert_eq!(ledger.snapshot(&key), None);
+        process.stop();
+
+        spec.window = Some(key.clone());
+        let mut process = host.launch(&spec, None).unwrap();
+        process.wait_started(WAIT).unwrap();
+        assert!(!ledger.snapshot(&key).unwrap().state.open);
+        // The target's driver sends the command and waits for it apart.
+        let id = ledger
+            .begin(&key, WindowRequest::Open(Lang::En), Duration::ZERO)
+            .unwrap();
+        let waiter = process
+            .send_window(id, open("stray"), WindowCause::App)
+            .expect("the helper runs");
+        let receipt = waiter.wait(WAIT).expect("the window opens");
+        assert_eq!(receipt["id"], id);
+        assert_eq!(ledger.gate(&key), WindowGate::Open);
+        process.stop();
+        until("the machine leaves the ledger", || {
+            ledger.snapshot(&key).is_none()
+        });
+        assert_eq!(ledger.gate(&key), WindowGate::Closed);
+    }
 }

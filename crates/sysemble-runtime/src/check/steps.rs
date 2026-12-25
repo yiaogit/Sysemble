@@ -12,8 +12,9 @@ use sysemble_api::{
     outcome_of_error, About, ApiError, AssertKind, AssertStep, BalloonRelease, CheckStep,
     ClockFault, CopyStep, DiskErrorFault, DisplayMode, FaultKind, FaultRecord, FaultStep,
     InputSink, InputStep, LinkFault, MemoryFault, Outcome, PlugFault, PortCheck, PortExpect,
-    ProbeRecord, Reason, StepAction, TargetState, TextSource, WaitStep, BALLOON_DEFAULT_TIMEOUT_S,
-    BALLOON_TOLERANCE_MB, PORT_DEFAULT_TIMEOUT_S, POWER_CUT_DEFAULT_TIMEOUT_S,
+    ProbeRecord, Reason, StepAction, StepProbe, TargetState, TextSource, WaitStep,
+    BALLOON_DEFAULT_TIMEOUT_S, BALLOON_TOLERANCE_MB, PORT_DEFAULT_TIMEOUT_S,
+    POWER_CUT_DEFAULT_TIMEOUT_S,
 };
 
 use super::bench::{Bench, Clock, ClockChange, LinkChange, ProbeOutcome, Refusal, Rig, Stopped};
@@ -42,11 +43,13 @@ pub struct Done {
     /// What a fault of `check/v2` read back (contract N11).
     pub fault: Option<FaultRecord>,
     /// What the probe of a port assertion saw.
-    pub probe: Option<ProbeRecord>,
+    pub probe: Option<StepProbe>,
+    /// The inventory an `sbom` step took.
+    pub sbom: Option<sysemble_api::SbomRecord>,
 }
 
 impl Done {
-    fn of(outcome: Outcome, detail: impl Into<String>) -> Done {
+    pub(super) fn of(outcome: Outcome, detail: impl Into<String>) -> Done {
         Done {
             outcome,
             detail: Some(detail.into()),
@@ -55,6 +58,7 @@ impl Done {
             limitation: None,
             fault: None,
             probe: None,
+            sbom: None,
         }
     }
 
@@ -66,7 +70,7 @@ impl Done {
         Done::of(Outcome::FAIL, detail)
     }
 
-    fn inconclusive(reason: Reason, detail: impl Into<String>) -> Done {
+    pub(super) fn inconclusive(reason: Reason, detail: impl Into<String>) -> Done {
         Done::of(Outcome::inconclusive(reason), detail)
     }
 
@@ -98,7 +102,7 @@ fn by_the_table(action: StepAction, error: &ApiError, about: About) -> Done {
     )
 }
 
-fn refused(action: StepAction, refusal: &Refusal) -> Done {
+pub(super) fn refused(action: StepAction, refusal: &Refusal) -> Done {
     by_the_table(action, &refusal.error, refusal.about)
 }
 
@@ -139,6 +143,7 @@ impl Hands<'_> {
             CheckStep::Copy(copy) => self.copy(copy),
             CheckStep::Fault(fault) => self.fault(fault),
             CheckStep::Assert(assert) => self.assert(assert),
+            CheckStep::Sbom(sbom) => super::inventory_step::run(self, sbom),
         }
     }
 
@@ -241,7 +246,7 @@ impl Hands<'_> {
     }
 
     /// Whether the target is running, as a step that needs it to be sees it.
-    fn running(&self, action: StepAction) -> Result<(), Box<Done>> {
+    pub(super) fn running(&self, action: StepAction) -> Result<(), Box<Done>> {
         match self.bench.status() {
             Err(error) => Err(Box::new(by_the_table(action, &error, About::Other))),
             Ok(Some(status)) if alive(status.state) => Ok(()),
@@ -521,6 +526,7 @@ impl Hands<'_> {
                 Some(port) => self.assert_port(port),
                 None => Done::inconclusive(Reason::ToolError, "a port assertion without a port"),
             },
+            Some(AssertKind::Probe) => self.assert_probe(assert),
             None => Done::inconclusive(
                 Reason::ToolError,
                 "an assertion of not exactly one kind reached the executor",
@@ -551,13 +557,13 @@ impl Hands<'_> {
             (PortExpect::Open, false) => Done::fail(format!("{what}; expected open")),
             (PortExpect::Closed, true) => Done::fail(format!("{what}; expected closed")),
         };
-        done.probe = Some(ProbeRecord {
+        done.probe = Some(StepProbe::Port(ProbeRecord {
             net: port.net.clone(),
             address: port.address.clone(),
             port: port.port,
             outcome: probe.outcome.as_str().to_string(),
             elapsed_ms: probe.elapsed_ms,
-        });
+        }));
         done
     }
 

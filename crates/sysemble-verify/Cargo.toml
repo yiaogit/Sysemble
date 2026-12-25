@@ -1,0 +1,13 @@
+[package]
+name = "sysemble-verify"
+description = "Checks an exported Sysemble evidence bundle; needs nothing else of Sysemble"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Deliberately no dependency on the runtime or the API crate: a reviewer
+# builds and reads this crate by itself.
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"

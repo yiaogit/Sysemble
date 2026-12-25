@@ -3,16 +3,20 @@
 //! it takes in the host's budget, and that none outlives its workspace or
 //! the runtime.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, MutexGuard};
 
 use sysemble_api::{
     ApiError, AssertKind, CheckDefinition, CheckStep, ErrorCode, PeerNetworkMode, TargetDefinition,
 };
 
+use super::window::WindowKey;
 use super::Supervisor;
 use crate::home::HomeLayout;
-use crate::target::peer::{self, PeerDriver};
+use crate::target::peer::room::{Occupant, Room, Stage};
+use crate::target::peer::{self, checker, PeerDriver};
 use crate::target::roster::Roster;
 use crate::target::service::parse_definition;
 use crate::target::store::TargetStore;
@@ -33,7 +37,7 @@ pub(super) enum PeerGate {
 }
 
 impl PeerGate {
-    fn method(self) -> &'static str {
+    pub(super) fn method(self) -> &'static str {
         match self {
             PeerGate::CheckRun => "check.run",
             PeerGate::VerifyRun => "verify.run",
@@ -96,7 +100,7 @@ pub(super) fn peer_step_refusal(
             .unwrap_or(u32::MAX)
             .saturating_add(1);
         let into_or_out_of_the_target = match step {
-            CheckStep::Copy(_) => true,
+            CheckStep::Copy(_) | CheckStep::Sbom(_) => true,
             CheckStep::Assert(assert) => match assert.kind() {
                 Some(AssertKind::Text) => {
                     return Some(peer_refusal(
@@ -108,7 +112,8 @@ pub(super) fn peer_step_refusal(
                         "改用 `assert serial`，或用 `emulated` 判定画面上的字",
                     ));
                 }
-                Some(AssertKind::Exec | AssertKind::FileSha256) => true,
+                // A look from outside comes through the same card.
+                Some(AssertKind::Exec | AssertKind::FileSha256 | AssertKind::Probe) => true,
                 _ => false,
             },
             _ => false,
@@ -116,38 +121,28 @@ pub(super) fn peer_step_refusal(
         if !into_or_out_of_the_target {
             continue;
         }
-        match gate {
-            PeerGate::VerifyRun => {
-                return Some(peer_refusal(
-                    gate,
-                    "later",
-                    Some("P2b"),
-                    Some(number),
-                    "平级被测机的封闭判定还不能进被测系统（P2b）",
-                    "先在自测里做这一步，或改用 `emulated` 判定",
-                ));
-            }
-            PeerGate::CheckRun if no_way_in => {
-                return Some(peer_refusal(
-                    gate,
-                    "never",
-                    None,
-                    Some(number),
-                    "这台被测机没有进出的通道",
-                    "log in at its serial console (`target input --to serial`); for SSH, remove `network: none` and write `access.ssh`",
-                ));
-            }
-            PeerGate::CheckRun => {}
+        // The same answer at both entries (MP2b contract item 2): a sealed
+        // verdict goes in from a checker machine, by the same way in.
+        if no_way_in {
+            return Some(peer_refusal(
+                gate,
+                "never",
+                None,
+                Some(number),
+                "这台被测机没有进出的通道",
+                "log in at its serial console (`target input --to serial`); for SSH, remove `network: none` and write `access.ssh`",
+            ));
         }
     }
     None
 }
 
 impl Supervisor {
-    fn peer_host(&self) -> Arc<dyn peer::PeerHost> {
+    pub(super) fn peer_host(&self) -> Arc<dyn peer::PeerHost> {
         self.config.peer_host.clone().unwrap_or_else(|| {
             Arc::new(super::helper::HelperPeerHost {
                 program: self.config.helper_program.clone(),
+                windows: Arc::clone(&self.windows),
             })
         })
     }
@@ -179,12 +174,14 @@ impl Supervisor {
             self.peer_host(),
         )
         .with_socket_stem(HomeLayout::new(&self.config.home).peer_socket_stem())
+        .with_window(Arc::clone(&self.windows), WindowKey::target(name, target))
     }
 
     /// The driver of a verdict's own peer target. Its directory is
     /// `runners/<id>/peer` (the argument is `runners/<id>`), its disk has
     /// been put in place from the artifact store, and it has no network
-    /// card and no way into a workspace.
+    /// card, no way into a workspace and no place in the window ledger. A
+    /// verdict with a checker gives it a card and that way in on top.
     pub(super) fn peer_verdict_driver(&self, runner_dir: &Path, label: &str) -> PeerDriver {
         PeerDriver::new(
             runner_dir,
@@ -234,29 +231,53 @@ impl Supervisor {
         }
     }
 
-    /// The running peer targets and the memory each was given, by
-    /// `workspace/target`: they are in the host's memory budget, not in its
-    /// count of workspaces.
-    pub(super) fn peer_occupants(&self) -> Vec<(String, u64)> {
-        self.peers.occupants()
+    /// The machines beside the workspaces that take memory, or are about to
+    /// (see [`crate::target::peer::room`]): they are in the host's memory
+    /// budget, not in its count of workspaces.
+    fn peer_takers(&self) -> Vec<Occupant> {
+        self.peers.takers()
+    }
+
+    /// The workspaces in the budget but `except`: the active ones, and those
+    /// whose `env.up` was let in and has not written its record yet.
+    fn workspace_takers(&self, except: Option<&str>) -> Vec<(String, u64)> {
+        let mut takers: BTreeMap<String, (String, u64)> = self
+            .starting_workspaces
+            .occupants()
+            .into_iter()
+            .map(|one| (one.label.clone(), (one.said(), one.memory_mb)))
+            .collect();
+        takers.extend(
+            self.records()
+                .values()
+                .filter(|record| record.is_active())
+                .map(|record| (record.name.clone(), (record.name.clone(), record.memory_mb))),
+        );
+        if let Some(name) = except {
+            takers.remove(name);
+        }
+        takers.into_values().collect()
+    }
+
+    /// No other start gets between a budget check and the room it leads to
+    /// while this is held.
+    fn starting_gate(&self) -> MutexGuard<'_, ()> {
+        self.starting_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Whether one more virtual machine counted in the budget (a workspace,
     /// a verifier) with `adding_memory_mb` fits: the active workspaces but
-    /// `except` are counted and take memory, the running peer targets take
-    /// memory only.
+    /// `except` are counted and take memory, the peer targets take memory
+    /// only.
     pub(super) fn budget_fits(
         &self,
         except: Option<&str>,
         adding_memory_mb: u64,
     ) -> Result<(), ApiError> {
-        let workspaces: Vec<(String, u64)> = self
-            .records()
-            .values()
-            .filter(|record| record.is_active() && Some(record.name.as_str()) != except)
-            .map(|record| (record.name.clone(), record.memory_mb))
-            .collect();
-        let peers = self.peer_occupants();
+        let workspaces = self.workspace_takers(except);
+        let peers = said(self.peer_takers());
         super::budget::check_with(
             self.config.limits,
             &as_refs(&workspaces),
@@ -266,21 +287,28 @@ impl Supervisor {
         )
     }
 
-    /// Whether a verdict's peer target with `memory_mb` fits the host's
-    /// budget (MP2 contract item 8): it takes memory only, not a place in
-    /// the count of machines. The words are the peer target's own.
-    pub(super) fn peer_verdict_room(&self, memory_mb: u64) -> Result<(), ApiError> {
-        let workspaces: Vec<(String, u64)> = self
-            .records()
-            .values()
-            .filter(|record| record.is_active())
-            .map(|record| (record.name.clone(), record.memory_mb))
-            .collect();
-        let peers = self.peer_occupants();
+    /// [`budget_fits`](Self::budget_fits) for workspace `name`, and its
+    /// place in the budget from now until the room is dropped, in one step.
+    pub(super) fn room_for_workspace(&self, name: &str, memory_mb: u64) -> Result<Room, ApiError> {
+        let _gate = self.starting_gate();
+        self.budget_fits(Some(name), memory_mb)?;
+        Ok(self
+            .starting_workspaces
+            .hold(name, memory_mb, Stage::Starting))
+    }
+
+    /// Room in the host's memory for one more machine that takes no place in
+    /// the count of workspaces, checked and held under `label` in one step.
+    /// What `label` holds already is not counted against it.
+    fn reserve_peer(&self, label: &str, memory_mb: u64) -> Result<Room, ApiError> {
+        let _gate = self.starting_gate();
+        let workspaces = self.workspace_takers(None);
+        let mut peers = self.peer_takers();
+        peers.retain(|one| one.label != label);
         super::budget::check_with(
             self.config.limits,
             &as_refs(&workspaces),
-            &as_refs(&peers),
+            &as_refs(&said(peers)),
             memory_mb,
             false,
         )
@@ -289,13 +317,37 @@ impl Supervisor {
             ApiError::new(error.code, message).with_next(
                 "stop a workspace or another peer target first, or give this target less memory",
             )
+        })?;
+        Ok(self.peers.rooms().hold(label, memory_mb, Stage::Starting))
+    }
+
+    /// The room of a verdict's own machine with `memory_mb`, and of the
+    /// checker beside it if there is one (MP2 contract item 8): memory only,
+    /// not a place in the count of machines. The words are the peer target's
+    /// own. Held for the whole verdict, from before there is a job.
+    pub(super) fn peer_verdict_room(
+        &self,
+        memory_mb: u64,
+        with_checker: bool,
+    ) -> Result<VerdictRoom, ApiError> {
+        // Only one verdict is made at a time, but two may ask at once: until
+        // there is a job to name it by, each goes by a number.
+        let number = NEXT_VERDICT.fetch_add(1, Ordering::Relaxed);
+        let label = format!("verdict:new-{number}");
+        let checker_mb = if with_checker { checker::MEMORY_MB } else { 0 };
+        let machine = self.reserve_peer(&label, memory_mb + checker_mb)?;
+        Ok(VerdictRoom {
+            machine,
+            memory_mb,
+            with_checker,
         })
     }
 
     /// Whether a peer target `target` of workspace `name` with `memory_mb`
-    /// may start (MP contract item 6). `new`: it is not there yet, so it
-    /// must also fit among the peer targets of the workspace. The two are
-    /// told apart, each with its own message.
+    /// may start (MP contract item 6), and its room, to be held until it has
+    /// started. `new`: it is not there yet, so it must also fit among the
+    /// peer targets of the workspace. The two are told apart, each with its
+    /// own message.
     pub(super) fn peer_room(
         &self,
         name: &str,
@@ -303,7 +355,7 @@ impl Supervisor {
         memory_mb: u64,
         new: bool,
         roster: &Roster,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Room, ApiError> {
         if new {
             let others: Vec<String> = roster
                 .records()
@@ -328,30 +380,7 @@ impl Supervisor {
                 )));
             }
         }
-        let workspaces: Vec<(String, u64)> = self
-            .records()
-            .values()
-            .filter(|record| record.is_active())
-            .map(|record| (record.name.clone(), record.memory_mb))
-            .collect();
-        let peers: Vec<(String, u64)> = self
-            .peer_occupants()
-            .into_iter()
-            .filter(|(label, _)| *label != format!("{name}/{target}"))
-            .collect();
-        super::budget::check_with(
-            self.config.limits,
-            &as_refs(&workspaces),
-            &as_refs(&peers),
-            memory_mb,
-            false,
-        )
-        .map_err(|error| {
-            let message = format!("{}; {OTHER_MACHINES}", error.message);
-            ApiError::new(error.code, message).with_next(
-                "stop a workspace or another peer target first, or give this target less memory",
-            )
-        })
+        self.reserve_peer(&format!("{name}/{target}"), memory_mb)
     }
 
     /// Stop every peer target of workspace `name`, keeping each (its
@@ -370,6 +399,7 @@ impl Supervisor {
             // definition here.
             let driver = self.peer_driver(name, &target, None);
             let _ = driver.down(&record.instance, true, StopReason::Cut);
+            self.windows.reset(&WindowKey::target(name, &target));
         }
     }
 
@@ -395,6 +425,50 @@ impl Supervisor {
         ));
         removed
     }
+}
+
+/// The memory held for a verdict, from before there is a job for it.
+pub(super) struct VerdictRoom {
+    /// Until there is a job: for the checker as well.
+    machine: Room,
+    memory_mb: u64,
+    with_checker: bool,
+}
+
+impl VerdictRoom {
+    /// The job has begun: from now on each of its machines has its room
+    /// under its own name, for as long as the result is held.
+    pub(super) fn of_job(self, job: &str, supervisor: &Supervisor) -> (Room, Option<Room>) {
+        let rooms = supervisor.peers.rooms();
+        // The new ones first, so that at no moment less is held; and no
+        // check in between, which would see both.
+        let _gate = supervisor.starting_gate();
+        let checker = self
+            .with_checker
+            .then(|| rooms.hold(&checker_label(job), checker::MEMORY_MB, Stage::Kept));
+        let machine = rooms.hold(&verdict_label(job), self.memory_mb, Stage::Kept);
+        drop(self.machine);
+        (machine, checker)
+    }
+}
+
+static NEXT_VERDICT: AtomicU64 = AtomicU64::new(1);
+
+/// What the machine a verdict judges goes by.
+pub(super) fn verdict_label(job: &str) -> String {
+    format!("verdict:{job}")
+}
+
+/// What a verdict's checker goes by.
+pub(super) fn checker_label(job: &str) -> String {
+    format!("checker:{job}")
+}
+
+fn said(takers: Vec<Occupant>) -> Vec<(String, u64)> {
+    takers
+        .into_iter()
+        .map(|one| (one.said(), one.memory_mb))
+        .collect()
 }
 
 fn as_refs(list: &[(String, u64)]) -> Vec<(&str, u64)> {

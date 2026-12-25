@@ -488,7 +488,7 @@ fn hash_all(file: &mut File, keep_going: &dyn Fn() -> bool) -> io::Result<Option
 /// The next stretch of data at or after `from`: where it starts and where
 /// the hole after it begins. `None` when there is no more data, or when the
 /// filesystem cannot say (the caller then reads everything).
-fn next_data(file: &File, from: u64, end: u64) -> Option<Option<(u64, u64)>> {
+pub(crate) fn next_data(file: &File, from: u64, end: u64) -> Option<Option<(u64, u64)>> {
     // SAFETY: `file` is open; `lseek` only moves its offset.
     let data = unsafe { libc::lseek(file.as_raw_fd(), from as libc::off_t, libc::SEEK_DATA) };
     if data < 0 {

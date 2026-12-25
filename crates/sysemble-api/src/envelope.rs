@@ -3,7 +3,7 @@
 //! One request per connection, one JSON object per line, UTF-8:
 //!
 //! ```text
-//! → {"v":9,"id":"c1","method":"hello","params":{},"client":{…}}
+//! → {"v":11,"id":"c1","method":"hello","params":{},"client":{…}}
 //! ← {"id":"c1","event":"stdout","data":"…"}        zero or more
 //! ← {"id":"c1","result":{…}}                        exactly one
 //! ← {"id":"c1","error":{"code":"…","message":"…","retryable":true,"next":"…"}}
@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn request_round_trips_and_defaults_params_to_null() {
         let raw = json!({
-            "v": 9,
+            "v": 11,
             "id": "c1",
             "method": "hello",
             "client": client(),
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn unknown_request_field_is_rejected() {
         let raw = json!({
-            "v": 9,
+            "v": 11,
             "id": "c1",
             "method": "hello",
             "params": {},
@@ -302,21 +302,23 @@ mod tests {
     fn protocol_version_errors_carry_both_versions() {
         // A client of an older protocol (1 was M1-M3, 2 was M4, 3 to 5 were
         // the packages of MH, 6 and 7 the two halves of MP; 8 added the
-        // caller's language; 9 the virtualized verdict) meets this runtime
+        // caller's language; 9 the virtualized verdict; 10 the native
+        // window; 11 the evidence chain: claims, verdicts with a control,
+        // evidence that leaves the machine, carried states) meets this runtime
         // (M4 contract Q13, MH and MP contracts): refused, with both
         // versions named.
-        let error = check_protocol_version(&json!({"v": 8})).unwrap_err();
+        let error = check_protocol_version(&json!({"v": 10})).unwrap_err();
         assert_eq!(error.code, crate::ErrorCode::SysembleVersionMismatch);
-        assert!(error.next.as_deref().unwrap_or("").contains('9'));
-        assert!(error.next.as_deref().unwrap_or("").contains('8'));
-        for older in [7, 6, 5, 4, 3, 2, 1] {
+        assert!(error.next.as_deref().unwrap_or("").contains("v11"));
+        assert!(error.next.as_deref().unwrap_or("").contains("v10"));
+        for older in [9, 8, 7, 6, 5, 4, 3, 2, 1] {
             let error = check_protocol_version(&json!({"v": older})).unwrap_err();
             assert_eq!(error.code, crate::ErrorCode::SysembleVersionMismatch);
         }
-        let error = check_protocol_version(&json!({"v": 10})).unwrap_err();
+        let error = check_protocol_version(&json!({"v": 12})).unwrap_err();
         assert_eq!(error.code, crate::ErrorCode::SysembleVersionMismatch);
 
-        assert!(check_protocol_version(&json!({"v": 9})).is_ok());
+        assert!(check_protocol_version(&json!({"v": 11})).is_ok());
         assert_eq!(
             check_protocol_version(&json!({})).unwrap_err().code,
             crate::ErrorCode::SysembleInvalidArgument

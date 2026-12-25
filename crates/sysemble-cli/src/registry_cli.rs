@@ -545,6 +545,8 @@ fn first_group_argument(spec: &MethodSpec) -> Option<&CliArg> {
 fn text_sample(arg: &CliArg) -> &'static str {
     if arg.value_name == Some("保存点") {
         "t1"
+    } else if arg.value_name == Some("STATE") {
+        "rs-0123456789ab"
     } else if arg.field == "loss_pct" {
         "10"
     } else if arg.field == "subnet" {
@@ -650,7 +652,7 @@ mod tests {
         if arg.value_name == Some("证据编号") {
             return "e1".to_string();
         }
-        if arg.value_name == Some("保存点") {
+        if matches!(arg.value_name, Some("保存点" | "STATE")) {
             return text_sample(arg).to_string();
         }
         if arg.field == "checkpoint" || arg.value_name == Some("编号") {

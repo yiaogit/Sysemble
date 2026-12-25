@@ -119,6 +119,7 @@ mod tests {
             assert!(errors.contains_key(code.as_str()));
         }
         assert_eq!(document["protocol_version"], PROTOCOL_VERSION);
+        assert_eq!(document["protocol_version"], 11);
         assert_eq!(document["app_version"], VERSION);
     }
 }

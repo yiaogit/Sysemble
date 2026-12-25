@@ -66,6 +66,16 @@ fn show(repo: &Path, width: u32, height: u32, shade: u8, seed: &str) {
     fs::write(repo.join("fake-frame-seed"), seed).unwrap();
 }
 
+/// The time given is one the operation log could have written, and is from
+/// the moment of the answer.
+fn assert_as_of_is_now(as_of: &Value, before: &str) {
+    let as_of = as_of.as_str().expect("a time");
+    let after = sysemble_runtime::oplog::now_timestamp();
+    assert_eq!(as_of.len(), before.len(), "{as_of}");
+    assert!(as_of.ends_with('Z'), "{as_of}");
+    assert!(before <= as_of && as_of <= after.as_str(), "{as_of}");
+}
+
 fn frames_written(fixture: &Fixture, name: &str) -> usize {
     fs::read_to_string(state_dir(fixture, name).join("frames-written.txt"))
         .map(|text| text.len())
@@ -126,10 +136,18 @@ fn a_workspace_gets_a_display_only_when_asked_and_says_so() {
     client.call("env.down", json!({"env": "dev"}));
     up(&client, &fixture, json!({"display": true}));
     assert!(helper_args(&fixture, "dev").contains("--display 1280x800"));
+    let before = sysemble_runtime::oplog::now_timestamp();
+    let mut display = status(&client, "dev")["display"].clone();
+    let as_of = display.as_object_mut().unwrap().remove("window_as_of");
     assert_eq!(
-        status(&client, "dev")["display"],
-        json!({"width": 1280, "height": 800, "window_open": false})
+        display,
+        json!({
+            "width": 1280, "height": 800, "window_open": false,
+            "fullscreen": false, "resizes": false,
+            "current_width": 1280, "current_height": 800, "window_known": true
+        })
     );
+    assert_as_of_is_now(&as_of.unwrap(), &before);
 
     // Started again without a word about it: it keeps what it had.
     client.call("env.down", json!({"env": "dev"}));
@@ -452,6 +470,48 @@ fn the_frame_is_the_helpers_picture_cut_and_enlarged_and_not_read_twice() {
 }
 
 #[test]
+fn a_frame_of_another_size_is_taken_anew_though_the_helper_says_unchanged() {
+    let (fixture, _runtime, client) = bench("display-frame-size");
+    up(&client, &fixture, json!({"display": true}));
+    let frame = || client.call("env.frame", json!({"env": "dev"}))["result"].clone();
+    // The question of each `frame` the helper was asked, as whether it
+    // named a known picture.
+    let named = || -> Vec<bool> {
+        fs::read_to_string(state_dir(&fixture, "dev").join("frame-questions.txt"))
+            .unwrap()
+            .lines()
+            .map(|line| line.contains("\"known\""))
+            .collect()
+    };
+
+    show(&fixture.repo, 64, 48, 7, "a:1");
+    let first = frame();
+    assert_eq!(first["frame"]["width"], 64, "{first}");
+    // Unchanged and of the same size: the kept one, after one question.
+    let same = frame();
+    assert_eq!(same["png_base64"], first["png_base64"]);
+    assert_eq!(same["frame"]["taken_at"], first["frame"]["taken_at"]);
+    assert_eq!(named(), [false, true]);
+    assert_eq!(frames_written(&fixture, "dev"), 1);
+
+    // Another size under the same seed, in either direction: asked once
+    // more without naming the kept one.
+    for (count, (width, height)) in [(80, 48), (80, 60)].into_iter().enumerate() {
+        show(&fixture.repo, width, height, 9, "a:1");
+        let resized = frame();
+        assert_eq!(resized["frame"]["width"], width, "{resized}");
+        assert_eq!(resized["frame"]["height"], height, "{resized}");
+        assert_eq!(picture(&resized).pixel(70, 20), Some([70, 20, 9]));
+        assert_eq!(named()[2 + 2 * count..], [true, false]);
+        assert_eq!(frames_written(&fixture, "dev"), 2 + count);
+    }
+    // The new one is the kept one now.
+    assert_eq!(frame()["frame"]["height"], 60);
+    assert_eq!(named().len(), 7);
+    assert_eq!(frames_written(&fixture, "dev"), 3);
+}
+
+#[test]
 fn the_agent_sees_the_screen_only_while_it_controls_and_the_user_always() {
     let (fixture, _runtime, client) = bench("display-who");
     up(&client, &fixture, json!({"display": true}));
@@ -535,4 +595,32 @@ fn a_workspace_started_from_a_node_has_no_display_unless_asked_and_is_told_so() 
     assert!(!status(&client, "bare")["warnings"]
         .to_string()
         .contains("has a display"));
+}
+
+#[test]
+fn a_window_method_from_the_app_as_the_user_reaches_the_supervisor() {
+    let (fixture, _runtime, client) = bench("display-window");
+    up(&client, &fixture, json!({"display": true}));
+    for (method, params, code) in [
+        // The agent controls the workspace; and it has no such target.
+        (
+            "env.window",
+            json!({"env": "dev", "action": "open"}),
+            "SYSEMBLE_INVALID_ARGUMENT",
+        ),
+        (
+            "target.window",
+            json!({"env": "dev", "name": "t1", "action": "close"}),
+            "SYSEMBLE_NOT_FOUND",
+        ),
+    ] {
+        let answer = client.call_as(method, params.clone(), "user");
+        assert_eq!(error_code(&answer), code, "{answer}");
+        let refused = client.call_as(method, params, "agent");
+        assert_eq!(
+            error_code(&refused),
+            "SYSEMBLE_USER_IN_CONTROL",
+            "{refused}"
+        );
+    }
 }

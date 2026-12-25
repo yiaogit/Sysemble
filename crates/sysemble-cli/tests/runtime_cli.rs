@@ -758,6 +758,40 @@ fn no_autostart_fails_immediately() {
     assert!(message.contains("next:"), "{message}");
 }
 
+/// An agent without the app gets the next step in one line, in its language,
+/// in both output forms; saying it starts nothing.
+#[test]
+fn without_the_app_the_next_step_is_one_line_in_both_languages() {
+    let home = TempHome::new("app-not-running-next");
+    for (lang, expected) in [
+        (
+            "en",
+            "start the app with `open -a Sysemble` (set SYSEMBLE_APP to its path if it is \
+             installed elsewhere), then retry",
+        ),
+        (
+            "zh",
+            "先启动 App：`open -a Sysemble`（装在别处时把 SYSEMBLE_APP 设成它的路径），再重试",
+        ),
+    ] {
+        let output = run(home.path(), &["--lang", lang, "env", "list"], &[]);
+        assert_eq!(exit_code(&output), 65, "{}", stderr(&output));
+        let message = stderr(&output);
+        assert!(
+            message
+                .lines()
+                .any(|line| line == format!("next: {expected}")),
+            "{lang}: {message}"
+        );
+
+        let output = run(home.path(), &["--lang", lang, "env", "list", "--json"], &[]);
+        assert_eq!(exit_code(&output), 65, "{}", stderr(&output));
+        let value = one_json_object(&output);
+        assert_eq!(value["error"]["code"], "SYSEMBLE_APP_NOT_RUNNING");
+        assert_eq!(value["error"]["next"], expected, "{lang}");
+    }
+}
+
 fn fake_open(home: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -1188,7 +1222,7 @@ fn client_info_is_sent_and_actor_is_not() {
     let output = command.output().expect("run sysemble");
     assert_eq!(exit_code(&output), 0, "{}", stderr(&output));
     let request = &server.requests()[0];
-    assert_eq!(request["v"], 9);
+    assert_eq!(request["v"], 11);
     assert_eq!(request["method"], "env.list");
     // Protocol 8: the language goes with every request; English by default.
     assert_eq!(request["client"]["lang"], "en");
@@ -1361,7 +1395,7 @@ fn version_reports_the_runtime_when_it_is_running() {
             stream,
             &result_frame(
                 &id,
-                &json!({"protocol": 9, "app_version": "9.9.9", "ready": true}),
+                &json!({"protocol": 11, "app_version": "9.9.9", "ready": true}),
             ),
         );
     });
@@ -2140,7 +2174,7 @@ fn doctor_merges_local_and_runtime_checks_without_duplicates() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 9, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 11, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -2195,7 +2229,7 @@ fn doctor_merges_local_and_runtime_checks_without_duplicates() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 9, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 11, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {
@@ -2487,7 +2521,7 @@ fn cli_doctor_passes_on_a_fresh_home_with_all_components() {
                 stream,
                 &result_frame(
                     &id,
-                    &json!({"protocol": 9, "app_version": "9.9.9", "ready": true}),
+                    &json!({"protocol": 11, "app_version": "9.9.9", "ready": true}),
                 ),
             );
         } else {

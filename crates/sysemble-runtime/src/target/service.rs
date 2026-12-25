@@ -331,6 +331,8 @@ pub(crate) fn status_from_record(workspace: &str, record: &TargetRecord) -> Targ
             .then_some(record.clock_offset_ms),
         backend: record.backend(),
         peer: None,
+        // MV contract 2.2 item 8: a stopped workspace is not asked.
+        window: record.is_peer().then(super::peer::no_window_open),
         warnings: vec![crate::i18n::fill(
             "工位停着，这是记录里最后的状态（`{name}`）",
             &[("name", &workspace)],
@@ -622,6 +624,9 @@ impl Target<'_> {
         hosting_memory_mb: u64,
     ) -> Result<TargetDefinition, ApiError> {
         let definition = parse_definition(text)?;
+        if definition.is_workspace() {
+            return Err(crate::supervisor::only_for_a_verdict());
+        }
         if let Some(problem) = definition.memory_problem(hosting_memory_mb) {
             return Err(ApiError::invalid(problem));
         }
@@ -892,6 +897,11 @@ impl Target<'_> {
                 (record, status) = now;
             }
         }
+        let window = status
+            .window
+            .as_deref()
+            .filter(|_| record.is_peer())
+            .cloned();
         Ok(TargetStatusResult {
             state: record.state,
             exit_code: record.exit_code,
@@ -942,7 +952,12 @@ impl Target<'_> {
                         network: PeerNetworkStatus::none(),
                     })
             }),
-            warnings: Vec::new(),
+            warnings: window
+                .iter()
+                .filter(|window| !window.known)
+                .map(|_| crate::i18n::tr("窗口状态未确认").to_string())
+                .collect(),
+            window,
         })
     }
 

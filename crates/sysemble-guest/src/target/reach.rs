@@ -60,6 +60,8 @@ struct Reach {
     auth_args: Vec<String>,
     /// For a peer target: the `ProxyCommand` that reaches it.
     proxy: Option<String>,
+    /// Where the host key is pinned; `None`: not looked at.
+    known_hosts: Option<PathBuf>,
     master: Option<Child>,
     master_pid: i64,
     master_stderr: PathBuf,
@@ -78,6 +80,13 @@ pub enum Way<'a> {
     /// runtime forwards the target's own socket file here; MP contract item
     /// 11, revision 2).
     Via(&'a str),
+    /// A peer target, through this socket file in the checker of a sealed
+    /// verdict (MP2b contract item 7): the first host key seen is written to
+    /// `known_hosts`, every later one has to be the same.
+    Pinned {
+        socket: &'a str,
+        known_hosts: &'a Path,
+    },
 }
 
 /// Whether `path` may stand in an SSH `ProxyCommand` as it is: an absolute
@@ -93,7 +102,7 @@ pub fn plain_socket_path(path: &str) -> bool {
 
 /// The `ProxyCommand` that reaches a peer target through `socket`: this
 /// tool's own `target connect`.
-fn proxy_command(socket: &str) -> Result<String, Failure> {
+pub(super) fn proxy_command(socket: &str) -> Result<String, Failure> {
     if !plain_socket_path(socket) {
         return Err(Failure::invalid(format!(
             "`{socket}` is not a socket path this tool connects through"
@@ -661,7 +670,11 @@ impl Reach {
             }
             // Whether a peer target runs is the runtime's to know: it asked
             // just before, and asks again when this call fails.
-            Way::Via(socket) => ("", 22, Some(proxy_command(socket)?)),
+            Way::Via(socket) | Way::Pinned { socket, .. } => ("", 22, Some(proxy_command(socket)?)),
+        };
+        let known_hosts = match way {
+            Way::Pinned { known_hosts, .. } => Some(known_hosts.to_path_buf()),
+            _ => None,
         };
         let ssh = std::env::var_os("SYSEMBLE_TARGET_SSH")
             .map(PathBuf::from)
@@ -693,6 +706,7 @@ impl Reach {
                 None => format!("{}@127.0.0.1", login.user),
             },
             proxy,
+            known_hosts,
             auth_args: Vec::new(),
             master: None,
             master_pid: 0,
@@ -722,9 +736,15 @@ impl Reach {
             "-o".to_string(),
             format!("ControlPath={}", control.display()),
             "-o".to_string(),
-            "StrictHostKeyChecking=no".to_string(),
+            match &self.known_hosts {
+                Some(_) => "StrictHostKeyChecking=accept-new".to_string(),
+                None => "StrictHostKeyChecking=no".to_string(),
+            },
             "-o".to_string(),
-            "UserKnownHostsFile=/dev/null".to_string(),
+            match &self.known_hosts {
+                Some(file) => format!("UserKnownHostsFile={}", file.display()),
+                None => "UserKnownHostsFile=/dev/null".to_string(),
+            },
             "-o".to_string(),
             "GlobalKnownHostsFile=/dev/null".to_string(),
             "-o".to_string(),

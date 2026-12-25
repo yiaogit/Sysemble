@@ -16,6 +16,7 @@ use sysemble_api::{
 };
 
 use super::peers::{check_v2_peer_refusal, peer_step_refusal, PeerGate};
+use super::probe_gate::no_checker_for_a_probe;
 use super::Supervisor;
 use crate::artifacts;
 use crate::check::bench::{Bench, Rig};
@@ -24,6 +25,7 @@ use crate::check::{exit_code_of, Executor, RigExecutor, WallClock};
 use crate::jobs::{HostJobContext, Judged};
 use crate::target::change::{ClockChange, Probe};
 use crate::target::driver::{ProbedKind, PROBE_FILES_MAX};
+use crate::target::peer::room::Stage;
 use crate::target::reach::{self, Reach, Reaching};
 use crate::target::recognize::Recognizer;
 use crate::target::roster::Roster;
@@ -123,6 +125,9 @@ impl Supervisor {
         }
         let target_text = self.read_definition(&record.repo.host, target_path)?;
         let target = parse_definition(&target_text)?;
+        if target.is_workspace() {
+            return Err(super::states::only_for_a_verdict());
+        }
         if let Some(problem) = target.memory_problem(record.memory_mb) {
             return Err(ApiError::invalid(problem));
         }
@@ -133,6 +138,10 @@ impl Supervisor {
                 params.file,
                 problems.join("; ")
             )));
+        }
+        let alone = BTreeMap::from([(MAIN.to_string(), target.clone())]);
+        if let Some(error) = no_checker_for_a_probe(PeerGate::CheckRun, &definition, &alone) {
+            return Err(error);
         }
         if target.is_peer() {
             if let Some(error) = peer_step_refusal(PeerGate::CheckRun, &definition, &target) {
@@ -182,6 +191,7 @@ impl Supervisor {
         // After the agent's BUSY check above, so that a target the agent
         // made answers that first, and before the one self-test slot is
         // taken.
+        let mut room = None;
         if target.is_peer() {
             let roster = self.roster(&name)?;
             let new = roster
@@ -190,7 +200,9 @@ impl Supervisor {
                 .ok()
                 .flatten()
                 .is_none_or(|existing| existing.made_by == MadeBy::Check);
-            self.peer_room(&name, MAIN, target.memory_mb(), new, &roster)?;
+            let taken = self.peer_room(&name, MAIN, target.memory_mb(), new, &roster)?;
+            taken.becomes(&format!("{name}/{MAIN}"), Stage::Kept);
+            room = Some(taken);
         }
 
         // One self-test at a time in a workspace. The place is taken here
@@ -219,7 +231,7 @@ impl Supervisor {
         let job = self
             .jobs
             .spawn_host_judged(KIND, Some(name), session, move |job| {
-                let _held = held;
+                let _held = (held, room);
                 Ok(supervisor.run_check(&env, &owner, &definition, &target_text, repeat, &job))
             })?;
         place.named(&job);
@@ -461,6 +473,9 @@ impl Supervisor {
             let parsed = parse_definition(&text).map_err(|error| {
                 ApiError::new(error.code, format!("targets.{target}: {}", error.message))
             })?;
+            if parsed.is_workspace() {
+                return Err(super::states::only_for_a_verdict());
+            }
             if let Some(problem) = parsed.memory_problem(record.memory_mb) {
                 return Err(ApiError::invalid(format!("targets.{target}: {problem}")));
             }
@@ -767,6 +782,7 @@ impl Supervisor {
                     .collect(),
                 cells,
                 baseline: None,
+                check_confirmed: None,
             }
         };
         Judged {
@@ -789,6 +805,7 @@ fn nothing_run() -> CheckResult {
         limitations: Vec::new(),
         cells: Vec::new(),
         baseline: None,
+        check_confirmed: None,
     }
 }
 
