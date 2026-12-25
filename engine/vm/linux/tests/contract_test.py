@@ -202,7 +202,8 @@ class Box:
         control = os.path.join(path, "control")
         if fresh or not os.path.isdir(control):
             os.makedirs(control, exist_ok=True)
-            files = {"uid_gid": "%d:%d:dev\n" % (os.getuid(), os.getgid()), "authorized_keys": "ssh-ed25519 AAAA test\n"}
+            files = {"uid_gid": "%d:%d:dev\n" % (os.getuid(), os.getgid()),
+                     "authorized_keys": "ssh-ed25519 AAAA test\n"}
             if network:
                 files["net"] = "address=%s/24\ngateway=192.168.64.1\ndns=192.168.64.1\n" % ADDRESS
             for file_name, text in files.items():
@@ -465,15 +466,14 @@ def real_kvm():
 
 
 def no_machine_reason():
-    """Why the helper will not start a machine here, or None when it will. A
-    first start whose stdin is already closed tells."""
+    """The helper's words for not starting a machine here, or None when it
+    will. A first start whose stdin is already closed tells."""
     box = Box("probe")
     try:
         state = box.state_dir()
         code, _, error = box.run(box.arguments(state))
         if code == 3 and "kvm" in error.lower() and not real_kvm():
-            return ("there is no usable /dev/kvm here and the helper does not take SYSEMBLE_VM_TEST_KVM: "
-                    + tail(error, 160))
+            return tail(error)
         return None
     except Trouble:
         return None
@@ -517,7 +517,8 @@ def usage_errors_exit_2_and_touch_nothing(box):
     cases = {
         "no command": [], "an unknown command": ["frobnicate"], "an option for a command": ["--json"],
         "probe: an unknown option": ["probe", "--bogus"], "probe: a stray word": ["probe", "extra"],
-        "probe: --json with a value": ["probe", "--json=1"], "probe: --image-dir without a value": ["probe", "--image-dir"],
+        "probe: --json with a value": ["probe", "--json=1"],
+        "probe: --image-dir without a value": ["probe", "--image-dir"],
         "probe: --image-dir with an empty value": ["probe", "--image-dir="],
         "connect: no socket": ["connect"], "connect: two sockets": ["connect", "/a", "/b"],
         "connect: an unknown option": ["connect", "--bogus"], "connect: an empty name": ["connect", ""],
@@ -576,8 +577,9 @@ def what_linux_does_not_have_exits_3(box):
             ["linux"])
     refused(box, "recognize", ["recognize", "/x.png"], 3, ["linux"])
     refused(box, "serve --display", serve + ["--display", "1280x800"], 3, ["display", "linux"])
-    refused(box, "serve --mode target", ["serve", "--mode", "target", "--state-dir", state, "--name", "one", "--disk",
-                                         os.path.join(box.image, "disk.img"), "--control-stdin"], 3, ["target", "linux"])
+    target = ["serve", "--mode", "target", "--state-dir", state, "--name", "one", "--disk",
+              os.path.join(box.image, "disk.img"), "--control-stdin"]
+    refused(box, "serve --mode target", target, 3, ["target", "linux"])
 
 
 @test
@@ -641,7 +643,8 @@ def missing_files_exit_3_before_the_state_directory_is_made(box):
     names(box, "no repository", changed("--repo", "/nonexistent/repo"), ["/nonexistent/repo"])
     names(box, "the repository is a file", changed("--repo", disk), [disk])
     names(box, "no extra disk", good + ["--extra-disk", "/nonexistent/extra.img"], ["/nonexistent/extra.img"])
-    names(box, "no extra disk, read-only", good + ["--extra-disk", "/nonexistent/extra.img:ro"], ["/nonexistent/extra.img"])
+    names(box, "no extra disk, read-only", good + ["--extra-disk", "/nonexistent/extra.img:ro"],
+          ["/nonexistent/extra.img"])
     names(box, "an extra disk that is a directory", good + ["--extra-disk", box.repo], [box.repo])
     fifo = os.path.join(box.root, "fifo")
     os.mkfifo(fifo)
@@ -773,8 +776,8 @@ def markers_of_an_earlier_boot_are_gone_before_the_guest_starts(box):
 def without_the_control_channel(box):
     helper = box.serve(control=False)
     helper.close_stdin()
-    line = until(lambda: helper.lines or helper.finished)
-    box.check(line and helper.lines[0][1] == "ready: " + ADDRESS, "it prints `ready: <address>`",
+    until(lambda: helper.lines or helper.finished)
+    box.check([text for _, text in helper.lines[:1]] == ["ready: " + ADDRESS], "it prints `ready: <address>`",
               "%s; it said: %s" % (helper.lines, tail(helper.stderr())))
     time.sleep(0.3)
     box.check(helper.process.poll() is None, "it does not read stdin, so its end means nothing")
@@ -867,7 +870,8 @@ def pause_and_resume_are_answered_once_they_are_true(box):
     for command, event in (("pause", "STOP"), ("resume", "RESUME")):
         helper.ask(command)
         happened = [found["t"] for found in box.record()["events"] if found["what"] == event]
-        box.check(happened and helper.last_time >= happened[-1], "%s waits for the event, not for QEMU's answer" % command,
+        box.check(happened and helper.last_time >= happened[-1],
+                  "%s waits for the event, not for QEMU's answer" % command,
                   "answered at %.3f, event at %s" % (helper.last_time, happened))
     helper.close_stdin()
     helper.ends("stdin-eof")
@@ -961,7 +965,8 @@ def the_parent_is_killed(box):
             values = json.loads(read(os.path.join(state, "state.json")) or "{}")
             box.check(gone and values.get("state") == "stopped" and values.get("stop_reason") == "stdin-eof"
                       and values.get("shutdown_graceful") is True,
-                      what + " shuts down normally, though nobody reads stdout any more", "%s %s" % (box.processes(), values))
+                      what + " shuts down normally, though nobody reads stdout any more",
+                      "%s %s" % (box.processes(), values))
             box.check(not box.socket_files(), what + ": no socket file is left", box.socket_files())
         finally:
             parent.kill()
@@ -1032,7 +1037,8 @@ def two_machines_side_by_side(box):
     one = box.start(state=box.state_dir("one"))
     two = box.start("--egress", "off", state=box.state_dir("two"))
     sockets = [helper.state()["ssh_socket"] for helper in (one, two)]
-    box.check(sockets[0] != sockets[1] and all(banner(box, path) for path in sockets), "each has its own socket", sockets)
+    box.check(sockets[0] != sockets[1] and all(banner(box, path) for path in sockets), "each has its own socket",
+              sockets)
     one.close_stdin()
     box.check(one.exit_code() == 0, "one ends")
     box.check(two.ask("status").get("ready") is True and banner(box, sockets[1]), "the other does not notice")
@@ -1166,13 +1172,26 @@ def the_helper_is_killed(box):
         box.check(gone, "%s: QEMU, virtiofsd and passt go with it" % what,
                   "after %.0f ms: %s" % ((time.monotonic() - killed) * 1000, box.processes()))
         after = helper.state()
-        box.check(after == before and after.get("pid") == helper.pid, "%s: state.json still names the dead process" % what,
+        box.check(after == before and after.get("pid") == helper.pid,
+                  "%s: state.json still names the dead process" % what,
                   after)
         again = box.start(state=state)
         box.check(again.state().get("boot_id") != before.get("boot_id"), "%s: the next start works" % what)
         box.check(banner(box, again.state()["ssh_socket"]), "%s: and its socket" % what)
         again.close_stdin()
         again.ends("stdin-eof", what=what + ", next start")
+
+
+@machine_test
+def the_helper_is_killed_while_qemu_hangs(box):
+    """Only SIGKILL reaches a QEMU whose main loop hangs or that is stopped. Its
+    own `-run-with exit-with-parent=on` asks for SIGTERM, and takes the place
+    of the SIGKILL that the helper asked for."""
+    helper = box.start(scenario={"stuck": True})
+    os.kill(helper.pid, signal.SIGKILL)
+    helper.exit_code()
+    box.check(until(lambda: not box.processes(), 1.0, step=0.002), "QEMU goes all the same",
+              "%s, started with %s" % (box.processes(), box.record()["run_with"]))
 
 
 # --- what QEMU is told ---------------------------------------------------------
@@ -1188,9 +1207,10 @@ def the_machine_is_built_as_asked(box):
     helper = box.start("--cpus", "3", "--memory-mb", "1536")
     qemu = box.record()
     box.check(qemu["append"] == FROZEN, "the kernel command line is the frozen one", qemu["append"])
-    box.check(qemu["kernel"] == os.path.join(box.image, "vmlinuz") and qemu["initrd"] == os.path.join(box.image, "initrd.img"),
+    box.check([qemu["kernel"], qemu["initrd"]] == [os.path.join(box.image, name) for name in ("vmlinuz", "initrd.img")],
               "kernel and initrd are the image's", (qemu["kernel"], qemu["initrd"]))
-    box.check(qemu["memory_mib"] == 1536 and qemu["shared_memory"], "the memory, shared for virtiofs", qemu["memory_mib"])
+    box.check(qemu["memory_mib"] == 1536 and qemu["shared_memory"], "the memory, shared for virtiofs",
+              qemu["memory_mib"])
     box.check(qemu["smp"].get("cpus") == "3", "the processors", qemu["smp"])
     box.check({**qemu["machine"], **qemu["accel"]}.get("accel") == "kvm" and qemu["machine"].get("type") == "q35",
               "q35 with KVM", (qemu["machine"], qemu["accel"]))
@@ -1202,7 +1222,8 @@ def the_machine_is_built_as_asked(box):
               "the sandbox is on, with every restriction", qemu["sandbox"])
     box.check("virtio-rng-pci" in qemu["devices"], "a source of random numbers", qemu["devices"])
     disk = os.path.join(helper.state_dir, "vm-disk.img")
-    box.check(qemu["disks"] == [{"file": disk, "format": "raw", "read_only": False}], "one disk, its own", qemu["disks"])
+    box.check(qemu["disks"] == [{"file": disk, "format": "raw", "read_only": False}], "one disk, its own",
+              qemu["disks"])
     box.check(set(qemu["shares"]) == {"sysemble-repo", "sysemble-control"}, "both shares", qemu["shares"])
     mac = str(qemu["nics"][0]["mac"]) if len(qemu["nics"]) == 1 else ""
     box.check(re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac) and not int(mac[:2], 16) & 1,
@@ -1213,7 +1234,8 @@ def the_machine_is_built_as_asked(box):
               "a virtiofsd for the repository and one for the control directory", list(shares))
     for directory, record in shares.items():
         squashed = all(rules and all(rule.startswith("squash-guest:0:%d:" % own) for rule in rules)
-                       for rules, own in ((record["translate_uid"], os.getuid()), (record["translate_gid"], os.getgid())))
+                       for rules, own in ((record["translate_uid"], os.getuid()),
+                                          (record["translate_gid"], os.getgid())))
         box.check(not record["read_only"] and record["sandbox"] == "namespace" and squashed,
                   "%s: writable, in its sandbox, every file this user's" % os.path.basename(directory), record["argv"])
     ended_well(helper)
@@ -1254,7 +1276,8 @@ def mac_no_repo_repo_ro_runner_and_egress(box):
         nets = list(qemu["netdevs"].values())
         if isolated:
             network = nets[0] if len(nets) == 1 else {}
-            box.check(network.get("type") == "user" and network.get("restrict") == "on" and network.get("ipv6") == "off",
+            closed = {key: network.get(key) for key in ("type", "restrict", "ipv6")}
+            box.check(closed == {"type": "user", "restrict": "on", "ipv6": "off"},
                       what + ": QEMU's own network, with no way out", nets)
         else:
             passt = box.record("passt")
@@ -1263,7 +1286,8 @@ def mac_no_repo_repo_ro_runner_and_egress(box):
                       and "--no-map-gw" in options and options.get("--map-host-loopback", ["none"]) == ["none"],
                       what + ": passt, without a way to this machine's own services", passt["argv"])
             box.check("--no-dhcp" not in options and options.get("--address") in ([ADDRESS], [ADDRESS + "/24"])
-                      and options.get("--gateway") == ["192.168.64.1"], what + ": it answers DHCP, with the net file's values",
+                      and options.get("--gateway") == ["192.168.64.1"],
+                      what + ": it answers DHCP, with the net file's values",
                       passt["argv"])
         rules = qemu["forwards"] if isolated else box.record("passt")["forwards"]
         box.check(len(rules) == 1 and rules[0][0] == "127.0.0.1" and rules[0][-1] == 22,
@@ -1273,7 +1297,10 @@ def mac_no_repo_repo_ro_runner_and_egress(box):
 
 
 @machine_test
-def without_a_net_file_the_guest_gets_its_address_by_dhcp(box):
+def without_a_net_file_the_guest_still_gets_an_address(box):
+    """The runtime writes the file before every start; on macOS a machine
+    without it uses DHCP, closed or not. QEMU's restricted network answers DHCP
+    without naming a router, which the bootstrap of a closed machine needs."""
     for what, extra in (("passt", []), ("QEMU's network", ["--egress", "off"])):
         state = box.state_dir("dhcp-%d" % len(extra), network=False)
         helper = box.serve(*extra, state=state)
@@ -1296,7 +1323,8 @@ def net_fd_is_the_only_network(box):
                   "there is no SSH socket: the runtime holds the other end", event)
         box.check([net["type"] for net in qemu["netdevs"].values()] == ["dgram"] and not qemu["forwards"],
                   "one card, on that descriptor", qemu["netdevs"])
-        box.check(qemu["append"] == FROZEN + " sysemble.norepo=1 sysemble.runner=1", "the kernel command line", qemu["append"])
+        box.check(qemu["append"] == FROZEN + " sysemble.norepo=1 sysemble.runner=1", "the kernel command line",
+                  qemu["append"])
         hello = ours.recv(2000)
         own = bytes(int(part, 16) for part in MAC.split(":"))
         box.check(hello[6:12] == own, "the guest's frames come out with the given address", hello.hex())
@@ -1339,12 +1367,8 @@ def children_cannot_outlive_the_helper_and_inherit_nothing_else(box):
 
 @machine_test
 def an_older_qemu_and_a_host_without_user_namespaces(box):
-    helper = box.start()
-    box.check(box.record()["run_with"].get("exit-with-parent") == "on", "QEMU 11.2 is told to end with its parent",
-              box.record()["run_with"])
-    ended_well(helper)
     helper = box.start(scenario={"version": "10.0.0"})
-    box.check("exit-with-parent" not in box.record()["run_with"], "QEMU 10.0, which cannot, is not",
+    box.check("exit-with-parent" not in box.record()["run_with"], "QEMU 10.0 is not given what came with 10.2",
               box.record()["run_with"])
     ended_well(helper)
     helper = box.start(scenario={"virtiofsd": {"no_user_namespaces": True}})
@@ -1423,7 +1447,8 @@ def the_serial_log_and_the_test_hooks(box):
     state = box.state_dir()
     ended_well(box.start(state=state))
     helper = box.start(state=state)
-    box.check(helper.serial().count("Linux version") == 1, "the serial log begins anew with every start", tail(helper.serial()))
+    box.check(helper.serial().count("Linux version") == 1, "the serial log begins anew with every start",
+              tail(helper.serial()))
     ended_well(helper)
     fifo = os.path.join(box.root, "console")
     os.mkfifo(fifo)
@@ -1567,7 +1592,8 @@ def more_than_any_host_has_exits_2(box):
     state = os.path.join(box.work, "untouched")
     for name, value in (("--cpus", "100000"), ("--memory-mb", "1000000000")):
         code, _, error = box.run(box.arguments(state, [name, value]))
-        box.check(code == 2 and not os.path.exists(state), "%s %s" % (name, value), "exit %d: %s" % (code, tail(error, 160)))
+        box.check(code == 2 and not os.path.exists(state), "%s %s" % (name, value),
+                  "exit %d: %s" % (code, tail(error, 160)))
 
 
 # --- running them --------------------------------------------------------------
@@ -1598,9 +1624,11 @@ def main(argv):
     box = None
     try:
         reason = no_machine_reason() if any(needs for _, _, needs in chosen) else None
+        if reason:
+            print("INFO: no test can start a machine: " + reason, flush=True)
         for name, function, needs in chosen:
             if needs and reason:
-                report("SKIP", name, reason)
+                report("SKIP", name, "no usable /dev/kvm here, and the helper does not take SYSEMBLE_VM_TEST_KVM")
                 continue
             box = Box(name)
             begun = time.monotonic()

@@ -250,13 +250,6 @@ class Machine:
         return ["-chardev", "socket,id=c-%s,path=%s" % (tag, path),
                 "-device", "vhost-user-fs-pci,chardev=c-%s,tag=%s" % (tag, tag)]
 
-    @staticmethod
-    def exit_with_parent():
-        version = subprocess.run([program("SYSEMBLE_VM_QEMU", "qemu-system-x86_64"), "--version"],
-                                 capture_output=True, text=True, check=True).stdout
-        major, minor = re.search(r"version (\d+)\.(\d+)", version).groups()
-        return ["-run-with", "exit-with-parent=on"] if (int(major), int(minor)) >= (10, 2) else []
-
     def shares(self):
         options = self.options
         arguments = self.share("sysemble-control", os.path.join(options["state"], "control"), False)
@@ -275,7 +268,6 @@ class Machine:
             serial += ",input-path=" + comma(os.environ["SYSEMBLE_VM_TEST_SERIAL_INPUT"])
         arguments = [
             "-nodefaults", "-no-user-config", "-display", "none", "-no-reboot", "-cpu", "host",
-            *self.exit_with_parent(),
             "-machine", "q35,accel=kvm,memory-backend=mem", "-m", "%dM" % options["memory"],
             "-object", "memory-backend-memfd,id=mem,size=%dM,share=on" % options["memory"],
             "-smp", str(options["cpus"]), "-kernel", os.path.join(options["image"], "vmlinuz"),
@@ -338,7 +330,15 @@ class Machine:
         if options["net_fd"]:
             return ["-netdev", "dgram,id=net0,local.type=fd,local.str=%d" % options["net_fd"]], [options["net_fd"]]
         address, gateway, dns = "192.168.64.100/24", "192.168.64.1", "192.168.64.1"
-        text = read(os.path.join(options["state"], "control", "net"))
+        path = os.path.join(options["state"], "control", "net")
+        text = read(path)
+        if not text and (options["runner"] or not options["egress"]):
+            # DHCP on a restricted network names no router, and the bootstrap
+            # then refuses to go on: say what the runtime left out.
+            text = "address=%s\ngateway=%s\ndns=%s\n" % (address, gateway, dns)
+            with open(path + ".tmp", "w", encoding="ascii") as handle:
+                handle.write(text)
+            os.replace(path + ".tmp", path)
         if text:
             settings = dict(line.split("=", 1) for line in text.split())
             address, gateway, dns = settings["address"], settings["gateway"], settings["dns"]
@@ -459,7 +459,8 @@ class Machine:
 
 def join(source, target, near, far):
     """Both directions, each ending with its own end of file."""
-    def pump(read_from, write_to, shut):
+    def pump(read_from, write_to, shut, _both=(near, far)):
+        # `_both`: the sockets stay open as long as either direction runs.
         try:
             while True:
                 data = os.read(read_from, 65536)
@@ -732,7 +733,7 @@ def probe():
             missing.append(name)
     return {"supported": not missing, "entitled": True, "arch": os.uname().machine, "macos": "", "os": "Linux",
             "kernel": os.uname().release, "cpus": os.cpu_count(), "rosetta": "notSupported",
-            "reason": "missing: " + ", ".join(missing) if missing else "ok: the model"}
+            "reason": "missing: " + ", ".join(missing) if missing else "ok: a stand-in"}
 
 
 def connect(path):

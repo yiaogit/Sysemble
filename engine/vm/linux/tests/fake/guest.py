@@ -137,6 +137,12 @@ class Guest:
         if network:
             settings = dict(line.split("=", 1) for line in network.split())
             self.address = settings["address"].split("/")[0]
+        elif any(netdev.get("restrict") == "on" for netdev in self.machine.netdevs.values()):
+            # QEMU's DHCP server names no router on a restricted network.
+            for word, label in (("sysemble.runner=1", "runner"), ("sysemble.egress=off", "egress=off")):
+                if word in self.words:
+                    return self.fail(label + ": cannot determine the host gateway from the static net file "
+                                     "or the IPv4 default route; loaded strict loopback-only rules")
         if self.play.get("failed"):
             return self.fail(self.play["failed"])
         self.write("host_ed25519.pub", HOST_KEY)

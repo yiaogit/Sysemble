@@ -23,6 +23,7 @@ VALUES = {
     "-S": "--search", "--dns-forward": "", "--dns-host": "", "-H": "--hostname",
     "--fqdn": "", "--map-host-loopback": "", "--map-guest-addr": "", "--stats": "",
     "-t": "--tcp-ports", "-u": "--udp-ports", "-c": "--conf-path",
+    "--socket-path": "--socket", "--dhcp-boot": "", "--dhcp-opt": "", "--dhcpv6-opt": "", "--repair-path": "",
 }
 FLAGS = {
     "-d": "--debug", "--trace": "", "-q": "--quiet", "-f": "--foreground",
@@ -30,6 +31,7 @@ FLAGS = {
     "--no-udp": "", "--no-icmp": "", "--no-dhcp": "", "--no-ndp": "",
     "--no-dhcpv6": "", "--no-ra": "", "--no-map-gw": "", "--freebind": "",
     "-4": "--ipv4-only", "-6": "--ipv6-only", "-1": "--one-off", "--vhost-user": "",
+    "--chroot-fallback": "", "--migrate-exit": "", "--migrate-no-linger": "", "--print-capabilities": "",
 }
 
 

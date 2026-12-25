@@ -2,7 +2,7 @@
 """Proves the pretend programs by playing the helper's side by hand.
 
     python3 selftest.py            the programs themselves, a few seconds
-    python3 selftest.py --suite    also the whole contract suite, against model_helper.py
+    python3 selftest.py --suite    also the whole contract suite, against stand_in.py
 
 When a check of `contract_test.py` fails for the helper and everything here
 passes, the helper is to blame.
@@ -188,7 +188,8 @@ def refused_arguments():
             "a chardev on something that is no socket": ["-chardev", "socket,id=c,fd=77"],
             "wait= for a client": ["-chardev", "socket,id=c,path=/x,wait=off"],
             "a socket nobody listens on": ["-chardev", "socket,id=c,path=/nonexistent"],
-            "an unknown network": ["-netdev", "carrier-pigeon,id=n"], "an unknown network key": ["-netdev", "user,id=n,foo=1"],
+            "an unknown network": ["-netdev", "carrier-pigeon,id=n"],
+            "an unknown network key": ["-netdev", "user,id=n,foo=1"],
             "a forwarding rule without a guest port": ["-netdev", "user,id=n,hostfwd=tcp:127.0.0.1:0-"],
             "a kernel that is not there": ["-kernel", "/nonexistent"],
             "a disk that is not there": ["-drive", "if=none,id=d,file=/nonexistent,format=raw"],
@@ -209,7 +210,8 @@ def refused_arguments():
         check(code == 2 and "unexpected argument" in error, "virtiofsd refuses an unknown option", error)
         code, _, error = bench.run("virtiofsd", "--socket-path", bench.path("s"), "--shared-dir", "/nonexistent")
         check(code == 1 and "does not exist" in error, "virtiofsd refuses a directory that is not there", error)
-        code, _, error = bench.run("virtiofsd", "--socket-path", bench.path("s"), "--shared-dir", "/", "--translate-uid", "x")
+        code, _, error = bench.run("virtiofsd", "--socket-path", bench.path("s"), "--shared-dir", "/",
+                                   "--translate-uid", "x")
         check(code == 2, "virtiofsd refuses a rule it cannot read", error)
         code, _, error = bench.run("passt", "--nonsense")
         check(code == 1 and "unrecognized" in error, "passt refuses an unknown option", error)
@@ -233,13 +235,15 @@ def a_whole_life():
         bench.ready(child)
         record = bench.record(child, "qemu")
         check(record["stale"] == ["ready"], "the guest notes what lay in its control directory", record["stale"])
-        check(bench.get("control/ip.txt") == "192.168.64.77\n" and bench.get("control/host_ed25519.pub").startswith("ssh-ed25519 ")
+        check(bench.get("control/ip.txt") == "192.168.64.77\n"
+              and bench.get("control/host_ed25519.pub").startswith("ssh-ed25519 ")
               and re.fullmatch(r"\S+Z ready\n", bench.get("control/ready")), "it writes what the bootstrap writes")
         check(record["shares"]["sysemble-repo"]["read_only"] and not record["shares"]["sysemble-control"]["read_only"],
               "QEMU knows what each virtiofsd shares", record["shares"])
         check(monitor.ask("query-status")["return"] == {"status": "running", "running": True}, "query-status")
         check(monitor.ask("query-version")["return"]["qemu"]["major"] == 11, "query-version")
-        check(monitor.ask("nonsense")["error"]["desc"] == "The command nonsense has not been found", "an unknown command")
+        check(monitor.ask("nonsense")["error"]["desc"] == "The command nonsense has not been found",
+              "an unknown command")
         check("unexpected" in monitor.ask("stop", x=1)["error"]["desc"], "an unknown argument")
         check("error" in monitor.raw("nonsense"), "a line that is not JSON")
         check(monitor.raw('{"execute":"query-status","id":7}').get("id") == 7, "an id comes back")
@@ -257,14 +261,16 @@ def a_whole_life():
             check(login.recv(100) == b"SSH-2.0-PretendGuest_1.0\r\n", "port 22 of the guest answers")
             login.sendall(b"abc")
             check(login.recv(100) == b"abc", "and echoes")
-            check(monitor.ask("stop") == {"return": {}} and monitor.events == ["STOP"], "stop, its event first", monitor.events)
+            check(monitor.ask("stop") == {"return": {}} and monitor.events == ["STOP"], "stop, its event first",
+                  monitor.events)
             login.sendall(b"def")
             login.settimeout(0.3)
             try:
                 check(False, "nothing comes from a paused guest", login.recv(100))
             except TimeoutError:
                 check(True, "nothing comes from a paused guest")
-            check(monitor.ask("query-status")["return"] == {"status": "paused", "running": False}, "query-status, paused")
+            check(monitor.ask("query-status")["return"] == {"status": "paused", "running": False},
+                  "query-status, paused")
             monitor.ask("stop")
             check(monitor.events == ["STOP"], "a second stop has no event", monitor.events)
             monitor.ask("cont")
@@ -274,7 +280,8 @@ def a_whole_life():
             check(login.recv(100) == b"goodbye\n" and login.recv(100) == b"", "the end of a connection")
         monitor.ask("system_powerdown")
         monitor.wait("SHUTDOWN")
-        check(child.wait(5) == 0 and "reboot: Power down" in bench.get("serial.log"), "the power button", child.returncode)
+        check(child.wait(5) == 0 and "reboot: Power down" in bench.get("serial.log"), "the power button",
+              child.returncode)
         check(share.wait(5) == 0 and repo.wait(5) == 0, "each virtiofsd leaves with QEMU")
         check(os.path.exists(bench.path("sysemble-repo")) and os.path.exists(bench.path("sysemble-repo.pid")),
               "and leaves its files behind")
@@ -288,7 +295,8 @@ def the_other_network():
             port = taken.getsockname()[1]
             code, _, error = bench.run("passt", "-f", "-s", bench.path("p"), "-t", "127.0.0.1/%d:22" % port)
             check(code == 1 and "Address already in use" in error, "passt finds a taken port", error)
-        passt = bench.spawn("passt", "-fq1", "-s", bench.path("p"), "-4", "-a", "192.168.64.77", "-t", "127.0.0.1/%d:22" % port)
+        passt = bench.spawn("passt", "-fq1", "-s", bench.path("p"), "-4", "-a", "192.168.64.77", "-t",
+                            "127.0.0.1/%d:22" % port)
         until(lambda: os.path.exists(bench.path("p")))
         _, arguments = bench.share("sysemble-control", bench.control)
         child, monitor = bench.qemu(*bench.machine(*arguments, append="sysemble.mode=env sysemble.norepo=1"),
@@ -325,13 +333,16 @@ def how_it_can_go_wrong():
         check(child.wait(10) == -signal.SIGKILL, "a crash", child.returncode)
     bench, child, monitor = started(poweroff_ms=0)
     with bench:
-        check(child.wait(10) == 0 and "SHUTDOWN" in bench.get("records/qemu-%d.events" % child.pid), "the guest powers off")
+        check(child.wait(10) == 0 and "SHUTDOWN" in bench.get("records/qemu-%d.events" % child.pid),
+              "the guest powers off")
     bench, child, monitor = started("-no-reboot", reboot_ms=0)
     with bench:
-        check(child.wait(10) == 0 and "guest-reset" in bench.get("records/qemu-%d.events" % child.pid), "a reboot with -no-reboot")
+        check(child.wait(10) == 0 and "guest-reset" in bench.get("records/qemu-%d.events" % child.pid),
+              "a reboot with -no-reboot")
     bench, child, monitor = started(reboot_ms=0)
     with bench:
-        check(until(lambda: bench.get("serial.log").count("Linux version") == 2) and child.poll() is None, "a reboot without it")
+        check(until(lambda: bench.get("serial.log").count("Linux version") == 2) and child.poll() is None,
+              "a reboot without it")
     bench, child, monitor = started(power="ignore", stuck=True)
     with bench:
         bench.ready(child)
@@ -384,7 +395,8 @@ def who_their_parent_is():
             if name == "bound":
                 check(record["death_signal"] == signal.SIGKILL and not extra, "a child that dies with us", record)
             else:
-                check(record["death_signal"] == 0 and extra == {str(write_end)}, "one that does not, with a descriptor of ours", record)
+                check(record["death_signal"] == 0 and extra == {str(write_end)},
+                      "one that does not, with a descriptor of ours", record)
         os.close(read_end)
         os.close(write_end)
     check(fakelib.words("a,,b,c=d,,") == ["a,b", "c=d,"], "a doubled comma is a comma")
@@ -399,7 +411,7 @@ def main():
     print("\nSELFTEST SUMMARY: %d passed, %d failed" % (PASSED, len(FAILED)), flush=True)
     code = 1 if FAILED else 0
     if "--suite" in sys.argv[1:]:
-        environment = {**os.environ, "SYSEMBLE_VM_HELPER": os.path.join(HERE, "model_helper.py")}
+        environment = {**os.environ, "SYSEMBLE_VM_HELPER": os.path.join(HERE, "stand_in.py")}
         code |= subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "contract_test.py")],
                                env=environment, check=False).returncode
     return code
