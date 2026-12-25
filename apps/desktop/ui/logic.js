@@ -1082,6 +1082,12 @@
     return still ? { enabled: true, why: null } : { enabled: false, why: "running" };
   }
 
+  // The size of a workspace's main disk, null where the runtime has not said.
+  function mainDiskOf(view) {
+    const bytes = view && view.status && view.status.disk_bytes;
+    return Number.isFinite(bytes) && bytes > 0 ? bytes : null;
+  }
+
   // The command in the runtime's note on a grown disk, to copy: what stands
   // between its first two backquotes.
   function notedCommand(note) {
@@ -2639,6 +2645,7 @@
     installsKey,
     installMachines,
     growOffer,
+    mainDiskOf,
     notedCommand,
     quitSays,
     markedPlace,

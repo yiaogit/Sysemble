@@ -336,5 +336,6 @@
   "不能挂起、不能继续或不知道的原因；其他时候没有。": "Why it cannot be suspended or resumed, or why that is not known; absent otherwise.",
   "是否挂起着（内存存在文件里）；没有挂起时没有这一项，`state` 是 `stopped`。": "Whether it is suspended (its memory is in a file); absent when it is not. `state` is `stopped`.",
   "这台工位是否挂起着，以及能不能挂起。": "Whether the workspace is suspended, and whether it can be.",
-  "只有 `backend` 是 `peer` 时才有：这台被测机是否挂起着，以及能不能挂起。": "Only when `backend` is `peer`: whether the target is suspended, and whether it can be."
+  "只有 `backend` 是 `peer` 时才有：这台被测机是否挂起着，以及能不能挂起。": "Only when `backend` is `peer`: whether the target is suspended, and whether it can be.",
+  "主盘的大小，字节（不是它占用的）；盘文件读不到时没有这一项。": "The size of the main disk in bytes (not what it takes on the host); absent when the disk's file cannot be read."
 }

@@ -5596,6 +5596,15 @@
               "null"
             ]
           },
+          "disk_bytes": {
+            "description": "主盘的大小，字节（不是它占用的）；盘文件读不到时没有这一项。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "display": {
             "additionalProperties": false,
             "description": "这台工位的显示；没开 `display` 的工位没有这一项。",

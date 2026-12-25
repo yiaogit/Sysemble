@@ -297,6 +297,9 @@ pub struct EnvStatusResult {
     pub created_at: Option<String>,
     pub cpus: u32,
     pub memory_mb: u64,
+    /// 主盘的大小，字节（不是它占用的）；盘文件读不到时没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
     pub repo: RepoStatus,
     pub channels: Channels,
     pub image: String,

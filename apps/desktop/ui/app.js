@@ -1271,7 +1271,7 @@
       items.push({ label, note: suspend.enabled ? null : suspend.reason || t("suspend.unknown"), disabled: busy || !suspend.enabled, run: () => askSuspend(name, target ? target.name : null) });
     }
     const grow = logic.growOffer(view, target);
-    if (grow) items.push({ label: t("grow.menu"), note: grow.enabled ? null : t(`grow.menu.${grow.why}`), disabled: busy || !grow.enabled, run: () => askEnvGrow(name) });
+    if (grow) items.push({ label: t("grow.menu"), note: grow.enabled ? null : t(`grow.menu.${grow.why}`), disabled: busy || !grow.enabled, run: () => askEnvGrow(name, logic.mainDiskOf(view)) });
     items.push(null);
     items.push({ label: t("machine.about"), run: () => showDetail({ kind: "about", id: target ? `${name} ${target.name}` : name }) });
     items.push({ label: t("machine.records"), run: () => openRecords({ machine: name }) });
@@ -4547,7 +4547,7 @@
 
   // A stopped workspace's disk. The runtime says with its answer what is left
   // to do inside; that stays on the screen until it is closed.
-  function askEnvGrow(name) {
+  function askEnvGrow(name, bytes) {
     let grown = null;
     const show = () => {
       const command = logic.notedCommand(grown.note);
@@ -4564,7 +4564,7 @@
     };
     askGrow({
       title: t("grow.title", { name }),
-      bytes: null,
+      bytes,
       most: logic.INSTALL.envDiskMax,
       effects: ["command", "checkpoints"],
       act: async (args, waiting) => {

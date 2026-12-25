@@ -172,6 +172,8 @@ fn a_stopped_workspaces_disk_grows_and_what_is_on_it_stays() {
     // It starts with it, and the history says who did it.
     bench.up("dev", json!({}));
     assert_eq!(length(&disk), 2 * GB);
+    let status = bench.call("env.status", json!({"env": "dev"})).unwrap();
+    assert_eq!(status["disk_bytes"], 2 * GB, "{status}");
     let row = bench.history("env.grow").pop().unwrap();
     assert_eq!(row["target"], "dev", "{row}");
     assert_eq!(row["actor"], "user", "{row}");
