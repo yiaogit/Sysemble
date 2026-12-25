@@ -242,7 +242,12 @@ for h in mac linux; do
     && pass "host: ($h) a workspace's helper is not another's whose name begins the same" || fail "host: ($h) helpers by name"
 done
 kill "$one" "$last" "$other"; wait "$one" "$last" "$other" 2>/dev/null
-got=$(on_linux vm_processes "$$"); case "$got" in "$$"$'\n'*) pass "host: on Linux the machine is its helper and what that started" ;; *) fail "host: Linux machine processes [$got]" ;; esac
+# Not this script itself: on a Mac pgrep leaves out those it descends from.
+bash -c 'sleep 30 & echo $! >"$1"; wait' _ "$TMP/started" & helper=$!
+sleep 0.3
+got=$(on_linux vm_processes "$helper"); want=$(printf '%s\n%s' "$helper" "$(cat "$TMP/started")")
+[ "$got" = "$want" ] && pass "host: on Linux the machine is its helper and what that started" || fail "host: Linux machine processes [$got], expected [$want]"
+kill "$helper" "$(cat "$TMP/started")"; wait "$helper" 2>/dev/null
 
 # The way into a guest: on Linux the ProxyCommand of the workspace's own
 # command, whatever stands in the path; on a Mac nothing is added.
