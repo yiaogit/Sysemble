@@ -1,0 +1,7 @@
+   sync -f /work/. in the guest, [0, '']                          283.9 ms   waiting to be written:   769 MiB before,     0 MiB after
+   mount -o remount /work in the guest, [0, '']                     4.4 ms   waiting to be written:   709 MiB before,   685 MiB after
+   mount -o remount /work in the guest, [0, '']                     4.0 ms   waiting to be written:   781 MiB before,   761 MiB after
+   sync -f /work/. in the guest, [0, '']                          295.0 ms   waiting to be written:   784 MiB before,     0 MiB after
+   mount -o remount /work in the guest, [0, '']                     3.6 ms   waiting to be written:   775 MiB before,   767 MiB after
+   `sync -f` on the host itself                                   270.5 ms   waiting to be written:   785 MiB before,     0 MiB after
+left: none

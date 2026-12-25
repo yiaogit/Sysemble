@@ -1,0 +1,56 @@
+== virtiofsd: (as the helper starts it)
+load of the host: (1.25732421875, 1.0205078125, 1.05419921875)  repo on: btrfs
+['6.12.122+deb13-amd64', '/usr/bin/git']
+
+-- 1. seen at once, 15 times each
+   none     replaced: 0   deleted: 0   deleted and made again by the guest, there on the host: 0   (read: ['old'])
+   remount  replaced: 15   deleted: 15   deleted and made again by the guest, there on the host: 15   (read: ['new'])
+   drop     replaced: 15   deleted: 15   deleted and made again by the guest, there on the host: 15   (read: ['new'])
+
+-- 2. what a call takes in the guest, the host as it is
+   forget by none, little cached                              median     0.0  min     0.0  max     0.0 ms (30)
+   forget by remount, little cached                           median     1.2  min     0.7  max     2.8 ms (30)
+   forget by drop, little cached                              median     0.1  min     0.1  max     0.2 ms (30)
+   forget by none, 20000 names cached                         median     0.0  min     0.0  max     0.0 ms (6)
+      then 20000 files looked at after it                     median    65.8  min    61.6  max    91.7 ms (6)
+   forget by remount, 20000 names cached                      median    46.7  min    42.5  max    68.4 ms (6)
+      then 20000 files looked at after it                     median   301.2  min   281.9  max   329.7 ms (6)
+   forget by drop, 20000 names cached                         median    43.5  min    27.0  max    48.6 ms (6)
+      then 20000 files looked at after it                     median   310.1  min   257.5  max   318.0 ms (6)
+   20000 files looked at again, warm                          median    66.0  min    61.8  max    75.3 ms (18)
+
+-- 3. ordinary work in /work, right after each way (user dev)
+   git status, 20000 files, after none                        median    57.4  min    55.1  max    69.8 ms (6)
+   git status, 20000 files, after remount                     median   137.0  min   134.9  max   143.5 ms (6)
+   git status, 20000 files, after drop                        median   139.3  min   129.1  max   151.8 ms (6)
+      answered: [0, '0\n']
+   read 20000 files, after none                               median  1648.8  min  1491.3  max  1765.9 ms (6)
+   read 20000 files, after remount                            median  1705.6  min  1509.4  max  1889.4 ms (6)
+   read 20000 files, after drop                               median  1695.7  min  1566.1  max  1849.3 ms (6)
+      answered: [0, '40000000\n']
+   grep -r, after none                                        median  1277.0  min  1046.8  max  1359.7 ms (6)
+   grep -r, after remount                                     median  1264.2  min  1024.6  max  1404.8 ms (6)
+   grep -r, after drop                                        median  1129.8  min  1049.3  max  1501.8 ms (6)
+      answered: [0, '0\n']
+   /bin/true through su, after none                           median     3.3  min     3.1  max     4.3 ms (6)
+   /bin/true through su, after remount                        median     3.3  min     3.2  max     4.0 ms (6)
+   /bin/true through su, after drop                           median     3.5  min     3.4  max     3.7 ms (6)
+      answered: [0, '']
+   python3 imports from the root disk, after none             median    63.8  min    61.7  max    69.3 ms (6)
+   python3 imports from the root disk, after remount          median    64.7  min    62.1  max    78.1 ms (6)
+   python3 imports from the root disk, after drop             median    65.5  min    64.1  max    70.8 ms (6)
+      answered: [0, '']
+   SQLite, WAL, 1000 transactions in /work: ['wal', 1000, 900.7861090000091]
+   shared writable mapping in /work: hello | on the host: b'hello'
+
+-- 4. the host writes to the same file system as fast as it can
+   host wrote 1.9 GB/s; Dirty: 1162764 kB Writeback: 6656 kB
+   forget by none                                             median     0.0  min     0.0  max     0.0 ms (10)
+   forget by remount                                          median     3.3  min     2.1  max     4.6 ms (10)
+   forget by drop                                             median     0.9  min     0.4  max     3.5 ms (10)
+
+-- 5. one unpacked source tree on the host (many small files), then one call
+   forget by none                                             median     0.0  min     0.0  max     0.0 ms (3)
+   forget by remount                                          median     2.7  min     2.6  max     2.9 ms (3)
+   forget by drop                                             median     0.5  min     0.5  max     0.5 ms (3)
+left: none
