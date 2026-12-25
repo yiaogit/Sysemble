@@ -697,3 +697,19 @@ fn month_file_names_must_name_a_real_month() {
     assert!(!is_month_file("2026-99.jsonl"));
     assert!(!is_month_file("notes.jsonl"));
 }
+
+#[test]
+fn a_guest_is_told_the_time_with_its_fraction() {
+    let told = super::epoch_time();
+    let (seconds, fraction) = told.split_once('.').unwrap();
+    assert_eq!(fraction.len(), 6, "{told}");
+    assert!(fraction.bytes().all(|byte| byte.is_ascii_digit()), "{told}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(
+        (0..=1).contains(&(now - seconds.parse::<u64>().unwrap())),
+        "{told}"
+    );
+}

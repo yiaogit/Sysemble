@@ -538,7 +538,7 @@ impl Executor for SshExecutor {
     }
 
     fn sync_clock(&self, access: &WorkspaceAccess) -> Result<(), ExecError> {
-        let remote = format!("sudo date -u -s @{}", crate::oplog::epoch_seconds());
+        let remote = format!("sudo date -u -s @{}", crate::oplog::epoch_time());
         let captured = self.run_remote(access, &remote)?;
         if captured.exit_code != 0 {
             return Err(ExecError::GuestUnreachable(format!(
