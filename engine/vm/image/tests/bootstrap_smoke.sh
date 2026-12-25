@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sysemble env-mode bootstrap smoke test (P2-a1 v3, M0-1, 0.4.0 M1-3).
 #
-# Runs engine/vm/guest/sysemble-bootstrap inside a debian:trixie arm64 container
+# Runs engine/vm/guest/sysemble-bootstrap inside a debian:trixie container
 # (no VM, no systemd, no virtiofs) against a temporary control directory:
 #
 #   scenario 1  happy path 501:20:dev -> dev user/gid, authorized_keys 0600,
@@ -90,7 +90,12 @@ GUEST_DIR="$REPO_ROOT/engine/vm/guest"
 BOOTSTRAP="$GUEST_DIR/sysemble-bootstrap"
 
 BASE_IMAGE="${SYSEMBLE_SMOKE_IMAGE:-debian:trixie}"
-PLATFORM="${SYSEMBLE_SMOKE_PLATFORM:-linux/arm64}"
+# The container has the architecture the image has on this host.
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) DEFAULT_PLATFORM="linux/amd64" ;;
+  *) DEFAULT_PLATFORM="linux/arm64" ;;
+esac
+PLATFORM="${SYSEMBLE_SMOKE_PLATFORM:-$DEFAULT_PLATFORM}"
 KEEP=0
 WORK_DIR=""
 
@@ -107,7 +112,7 @@ Options:
 
 Environment:
   SYSEMBLE_SMOKE_IMAGE      base image (default debian:trixie)
-  SYSEMBLE_SMOKE_PLATFORM   docker platform (default linux/arm64)
+  SYSEMBLE_SMOKE_PLATFORM   docker platform (default $DEFAULT_PLATFORM)
 
 Exit codes: 0 all assertions passed, 1 assertion failed, 2 usage/environment.
 EOF
@@ -1009,7 +1014,9 @@ main() {
 
   log "running $BASE_IMAGE ($PLATFORM) container"
   # --privileged only lets scenario 4 mount/umount a tmpfs at /work.
-  if ! docker run --rm --privileged --platform "$PLATFORM" \
+  # The bridge network is Docker's default; podman without root needs to be told,
+  # or the container's interface carries the host's name instead of eth0.
+  if ! docker run --rm --privileged --network bridge --platform "$PLATFORM" \
     -v "$GUEST_DIR":/guest:ro \
     -v "$WORK_DIR":/smoke \
     "$BASE_IMAGE" \
