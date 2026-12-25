@@ -5,6 +5,7 @@ use std::io;
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use super::GuestNet;
@@ -58,7 +59,7 @@ impl Passt {
             ))
         };
         let log = logs.join("passt.log");
-        let pid_file = logs.join("passt.pid");
+        let pid_file = sys::temporary_dir().map_err(failed)?.join(pid_file_name());
         let mut taken = Vec::new();
         while taken.len() < ATTEMPTS {
             let port = choose().map_err(failed)?;
@@ -131,6 +132,16 @@ impl Passt {
     pub fn end(&mut self, grace: Duration) {
         self.child.end(grace);
     }
+}
+
+/// This start's alone: a workspace's and a target's can come together.
+fn pid_file_name() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    format!(
+        "passt-{}-{}.pid",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// passt writes its process ID there once everything is set up, its listening
@@ -234,6 +245,7 @@ pub(super) mod tests {
             echo "Listen failed for HOST TCP port 127.0.0.1/$port: Address already in use"
             exit 1
         fi
+        echo "$pid" > "${0%/*}/pid-file"
         echo $$ > "$pid"
         exec sleep 60"#;
 
@@ -268,7 +280,15 @@ pub(super) mod tests {
         let (mut passt, _card) =
             Passt::start(&program, &GuestNet::default(), &directory.0).expect("passt");
         assert_eq!(passt.failure(), None);
-        assert!(!directory.0.join("passt.pid").exists());
+        // Where its AppArmor profile lets it write, whatever the state
+        // directory is, and gone once it has served.
+        let file = std::fs::read_to_string(directory.0.join("pid-file")).expect("its place");
+        let file = Path::new(file.trim());
+        assert_eq!(
+            file.parent().map(Path::to_owned),
+            Some(sys::temporary_dir().expect("a directory"))
+        );
+        assert!(file.starts_with("/tmp/") && !file.exists(), "{file:?}");
         passt.end(Duration::ZERO);
         assert!(passt.failure().is_some());
     }

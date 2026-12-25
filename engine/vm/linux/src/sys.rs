@@ -86,9 +86,6 @@ fn is_executable(path: &Path) -> bool {
 /// directory can be too long for a socket address (107 bytes) and may hold
 /// characters that `ssh`'s ProxyCommand would have to quote.
 pub fn socket_dir() -> io::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    // SAFETY: getuid cannot fail.
-    let uid = unsafe { libc::getuid() };
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| {
@@ -99,17 +96,33 @@ pub fn socket_dir() -> io::Result<PathBuf> {
                     .iter()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.".contains(byte))
         });
-    let directory = match runtime {
-        Some(runtime) if runtime.is_dir() => runtime.join("sysemble"),
-        _ => PathBuf::from(format!("/tmp/sysemble-{uid}")),
-    };
+    match runtime {
+        Some(runtime) if runtime.is_dir() => private(runtime.join("sysemble")),
+        _ => temporary_dir(),
+    }
+}
+
+/// Where a file goes that passt itself makes. AppArmor's profile for it lets it
+/// write below /tmp and in a home directory, and the state directory can be
+/// anywhere (LX17).
+pub fn temporary_dir() -> io::Result<PathBuf> {
+    // SAFETY: getuid cannot fail.
+    private(PathBuf::from(format!("/tmp/sysemble-{}", unsafe {
+        libc::getuid()
+    })))
+}
+
+/// This directory, made if it is not there, and nobody else's.
+fn private(directory: PathBuf) -> io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     match std::fs::DirBuilder::new().mode(0o700).create(&directory) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
         _ => {}
     }
     // /tmp is everybody's: a directory somebody else made is not ours to use.
     let found = std::fs::symlink_metadata(&directory)?;
-    if !found.is_dir() || found.uid() != uid {
+    // SAFETY: getuid cannot fail.
+    if !found.is_dir() || found.uid() != unsafe { libc::getuid() } {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!("{} does not belong to this user", directory.display()),
