@@ -20,7 +20,7 @@ def scenario():
     test that found nothing wrong."""
     known = {
         "ready_ms", "failed", "ip", "power", "power_ms", "button_before_ready",
-        "crash_ms", "crash", "poweroff_ms", "reboot_ms", "start_error",
+        "crash_ms", "crash", "poweroff_ms", "reboot_ms", "start_error", "display_ms",
         "ports_taken", "monitor", "qmp_delay_ms", "stop_event_delay_ms",
         "refuse", "stuck", "version", "virtiofsd", "passt",
     }

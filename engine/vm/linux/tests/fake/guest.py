@@ -11,6 +11,7 @@ import threading
 import time
 
 import mux
+from fakelib import Bad
 
 HOST_KEY = ("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHByZXRlbmQtaG9zdC1rZXktb2YtdGhlLXRlc3Rz"
             " root@sysemble\n")
@@ -43,6 +44,8 @@ class Guest:
         self.control = control and control["directory"]
         self.address = None
         self.links = {}
+        self.shows = False           # it has set up its display
+        self.keys_seen = 0
 
     def start(self):
         for netdev in self.machine.netdevs.values():
@@ -61,7 +64,7 @@ class Guest:
 
     def boot(self):
         self.generation += 1
-        self.listening = self.booted = False
+        self.listening = self.booted = self.shows = False
         threading.Thread(target=self.life, args=(self.generation,), daemon=True).start()
 
     def reset(self):
@@ -107,8 +110,37 @@ class Guest:
         except Off:
             pass
 
+    def under_test(self, generation):
+        """Not one of Sysemble's images: a disk that boots by itself."""
+        display_ms = self.play.get("display_ms", 30)
+        self.sleep(3600 * 1000 if display_ms is None else display_ms, generation)
+        self.shows = True
+        self.say("pretend login:")
+        self.record.event("shows")
+        self.come_to_an_end(generation)
+
+    def input(self, events):
+        """One call of `input-send-event`, as the record keeps it."""
+        shown = []
+        for event in events:
+            kind, data = event["type"], event["data"]
+            if kind == "key":
+                if data["key"]["type"] != "qcode":
+                    raise Bad("Parameter 'type' does not accept value '%s'" % data["key"]["type"])
+                self.keys_seen += data["down"]
+                shown.append("%s %s" % (data["key"]["data"], "down" if data["down"] else "up"))
+            elif kind == "btn":
+                shown.append("%s %s" % (data["button"], "down" if data["down"] else "up"))
+            elif kind == "abs" and 0 <= data["value"] <= 0x7fff:
+                shown.append("%s=%d" % (data["axis"], data["value"]))
+            else:
+                raise Bad("the pretend QEMU does not play %s" % json.dumps(event))
+        self.record.event("input", events=shown)
+
     def bootstrap(self, generation):
         self.sleep(0, generation)
+        if not self.machine.options.get("kernel"):
+            return self.under_test(generation)
         self.say("[    0.000000] Linux version 6.12.0-pretend")
         self.say("[    0.000000] Command line: " + " ".join(self.words))
         if self.control:
@@ -154,6 +186,9 @@ class Guest:
         self.write("ready", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + " ready\n")
         self.say("sysemble-bootstrap: bootstrap complete")
         self.announce()
+        self.come_to_an_end(generation)
+
+    def come_to_an_end(self, generation):
         for name, act in (("crash_ms", self.crash), ("poweroff_ms", self.power_off), ("reboot_ms", self.reboot)):
             if self.play.get(name) is not None:
                 self.sleep(self.play[name], generation)

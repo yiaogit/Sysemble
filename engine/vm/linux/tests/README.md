@@ -69,6 +69,7 @@ error; add it there when the helper has a reason to use it.
 | `refuse` | QMP commands that fail |
 | `stuck` | neither `quit` nor SIGTERM ends it |
 | `version` | another version; before 10.2 there is no `exit-with-parent` |
+| `display_ms` | a machine under test sets up its display after so many milliseconds (30); `null`: never |
 | `virtiofsd` | `{"error"}`, `{"no_user_namespaces"}`, `{"exit_ms"}` |
 | `passt` | `{"error"}`, `{"old_messages"}` (another wording for a taken port), `{"exit_ms"}` |
 
