@@ -37,7 +37,7 @@ pub struct ImageExportParams {
     /// 只用于原始盘：在另一台机器上叫什么（`名字:x.y.z`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// 只用于原始盘：它的架构；缺省 `aarch64`。
+    /// 只用于原始盘：它的架构；缺省与宿主相同。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arch: Option<String>,
 }

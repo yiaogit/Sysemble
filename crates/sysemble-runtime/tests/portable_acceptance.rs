@@ -482,6 +482,33 @@ fn a_raw_disk_travels_as_an_image_with_the_name_it_is_given() {
         .contains("debian:13.0.0 (disk)"));
 }
 
+/// Left out, a raw disk's architecture is the host's; said, it is what is said.
+#[test]
+fn a_raw_disk_is_for_the_hosts_processor_unless_it_is_said() {
+    use sysemble_api::Arch::{Aarch64, X86_64};
+    for (here, other) in [(Aarch64, X86_64), (X86_64, Aarch64)] {
+        let host = Host::with(&format!("disk-on-{}", here.as_str()), |fixture| {
+            *fixture.arch.lock().unwrap() = here;
+        });
+        let raw = host.path("debian.raw");
+        fs::write(&raw, IMAGE).unwrap();
+        let travelled = |name: &str, said: Option<&str>| {
+            let file = host.path(&format!("{name}.tar"));
+            let mut params = json!({"image": raw, "out": file, "name": format!("{name}:13.0.0")});
+            if let Some(said) = said {
+                params["arch"] = json!(said);
+            }
+            host.done("image.export", params);
+            let taken = host.done("image.import", json!({"file": file}));
+            let about = Path::new(taken["dir"].as_str().unwrap()).join("sysemble-disk.json");
+            let about: Value = serde_json::from_slice(&fs::read(about).unwrap()).unwrap();
+            about["arch"].as_str().unwrap().to_string()
+        };
+        assert_eq!(travelled("own", None), here.as_str());
+        assert_eq!(travelled("other", Some(other.as_str())), other.as_str());
+    }
+}
+
 // ----------------------------------------------------------- checkpoints
 
 #[test]

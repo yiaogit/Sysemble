@@ -10668,7 +10668,7 @@
           "choices": [],
           "default": null,
           "field": "arch",
-          "help": "只用于原始盘：它的架构，缺省 aarch64",
+          "help": "只用于原始盘：它的架构，缺省与宿主相同",
           "key_value": false,
           "kind": "string",
           "option": "--arch",
@@ -10695,7 +10695,7 @@
         "description": "Parameters of `image.export`.",
         "properties": {
           "arch": {
-            "description": "只用于原始盘：它的架构；缺省 `aarch64`。",
+            "description": "只用于原始盘：它的架构；缺省与宿主相同。",
             "type": [
               "string",
               "null"

@@ -1715,7 +1715,7 @@ const CLI_IMAGE_EXPORT: &[CliArg] = &[
         key_value: false,
         default: None,
         choices: &[],
-        help: "只用于原始盘：它的架构，缺省 aarch64",
+        help: "只用于原始盘：它的架构，缺省与宿主相同",
     },
 ];
 

@@ -33,7 +33,7 @@
 | `format` | `sysemble.dev/image-archive/v1` |
 | `kind` | `workspace`：工位与封闭检验机用的镜像；`checker`：平级被测机的判定里拿着 SSH 客户端的检验机（`sysemble-checker`）；`disk`：一块原始盘（平级被测机的发行版镜像） |
 | `reference`、`name`、`version` | `名字:x.y.z` 与它的两半 |
-| `arch` | 镜像清单里写的，原样；`disk` 是导出时给的（缺省 `aarch64`） |
+| `arch` | 镜像清单里写的，原样；`disk` 是导出时给的（缺省与宿主相同） |
 | `created_at`、`runtime_version` | 导出的时刻、导出它的运行时 |
 | `members` | `workspace`：`sysemble-vm.json`、`vmlinuz`、`initrd.img`、`disk.img`；`checker`：`sysemble-checker.json`、`checker.img`；`disk`：`disk.img` |
 
