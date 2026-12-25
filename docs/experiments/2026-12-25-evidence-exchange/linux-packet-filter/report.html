@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verification report, evidence e2</title>
+<style>:root{color-scheme:light}*{box-sizing:border-box}body{margin:0 auto;padding:3rem 1.5rem 4rem;max-width:46rem;background:#fff;color:#111;font:1rem/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif}h1{font-size:1.1rem;font-weight:600;margin:0}h2{font-size:1.1rem;font-weight:600;margin:2.5rem 0 .75rem;padding-top:.75rem;border-top:1px solid #111}h3{font-size:1rem;font-weight:600;margin:1.5rem 0 .5rem}p{margin:.5rem 0}.verdict{font-size:2.25rem;line-height:1.2;font-weight:600;margin:.75rem 0 .5rem}.quiet{color:#555}code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em}code{overflow-wrap:anywhere;white-space:pre-wrap}pre{margin:.5rem 0;padding:.75rem;border:1px solid #bbb;white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.45rem .75rem .45rem 0;border-bottom:1px solid #ddd}th{font-weight:600}dl{display:grid;grid-template-columns:minmax(8rem,12rem) 1fr;gap:.35rem 1rem;margin:.5rem 0}dt{color:#555}dd{margin:0;min-width:0}blockquote{margin:.5rem 0;padding-left:1rem;border-left:3px solid #111}ul,ol{padding-left:1.25rem}@media (max-width:34rem){dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:.5rem}}@media print{body{max-width:none;padding:0;font-size:10pt}tr,dl,blockquote,pre{break-inside:avoid}h2,h3{break-after:avoid}}</style>
+</head>
+<body>
+<h1>Verification report, evidence e2</h1>
+<p class="verdict">Passed</p>
+<p>Every step of the check below was carried out on a machine that nobody could reach while it ran, and every expectation was met.</p>
+<p class="quiet">Recorded at <code>2026-12-25T10:10:35.759Z</code> (UTC).</p>
+<h2>What was to be shown</h2>
+<p>Security requirement <code>packet-filter-power-cut</code>: The packet filter survives a power cut</p>
+<h2>On which machine</h2>
+<p>The system under test was the workspace itself: a copy of its disk as of the saved state ran in a separate virtual machine without shared folders, made for this one check and removed afterwards. Its only network card led to Sysemble, which used it to give the commands of the check and let nothing out.</p>
+<dl>
+<dt>Workspace</dt><dd><code>blw-013e21</code></dd>
+<dt>Saved state</dt><dd><code>c2</code></dd>
+<dt>Saved state SHA-256</dt><dd><code>4cefd835b2db178960c33da9cd8ecf702bc5ff22a919425df4d26503fbcc89a6</code></dd>
+<dt>Processor architecture</dt><dd><code>x86_64</code></dd>
+<dt>Base image</dt><dd><code>sysemble-vm:0.5.0</code></dd>
+<dt>Base image SHA-256</dt><dd><code>4dc4b719bd431aa39cd67546ea0e4eedfbfdfeebed5d46a4e35760297645de65</code></dd>
+</dl>
+<h2>By which check</h2>
+<p>No person has accepted this exact check file. Read it before relying on the result.</p>
+<dl>
+<dt>Check file</dt><dd><code>checks/baseline/packet-filter-power-cut/check.workspace.yaml</code></dd>
+<dt>SHA-256</dt><dd><code>be7c753d47eccfccdcd9a082bfc06b61635dda9c1b2ce84a9651b598b37aa7a7</code></dd>
+<dt>Copy in this folder</dt><dd><code>evidence/check.yaml</code></dd>
+</dl>
+<h2>Step by step</h2>
+<table>
+<thead><tr><th>#</th><th>What was done</th><th>Outcome</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Start the system.<br><span class="quiet">Note: <code>created from the definition and started</code></span></td><td>Passed</td></tr>
+<tr><td>2</td><td>Wait until the system has reached the stage <code>login</code>.<br><span class="quiet">Note: <code>reached login after 0.0 s</code></span></td><td>Passed</td></tr>
+<tr><td>3</td><td>Copy the file <code>checks/baseline/packet-filter-power-cut/guest.sh</code> into the system as <code>/var/tmp/sysemble-baseline.sh</code>.<br><span class="quiet">Note: <code>3007 bytes into /var/tmp/sysemble-baseline.sh, sha256 17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1</code></span></td><td>Passed</td></tr>
+<tr><td>4</td><td>The file <code>/var/tmp/sysemble-baseline.sh</code> must have the SHA-256 <code>17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1</code>.<br><span class="quiet">Note: <code>sha256 17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1</code></span></td><td>Passed</td></tr>
+<tr><td>5</td><td>Copy the file <code>checks/baseline/packet-filter-power-cut/params.conf</code> into the system as <code>/var/tmp/sysemble-baseline.conf</code>.<br><span class="quiet">Note: <code>676 bytes into /var/tmp/sysemble-baseline.conf, sha256 558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b</code></span></td><td>Passed</td></tr>
+<tr><td>6</td><td>The file <code>/var/tmp/sysemble-baseline.conf</code> must have the SHA-256 <code>558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b</code>.<br><span class="quiet">Note: <code>sha256 558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b</code></span></td><td>Passed</td></tr>
+<tr><td>7</td><td>Run <code>sh -c &#39;as=; [ &quot;$(id -u)&quot; -eq 0 ] || as=&quot;sudo -n&quot;; $as sh /var/tmp/sysemble-baseline.sh before /var/tmp/sysemble-baseline.conf&#39;</code> in the system. Its output must contain <code>baseline: ok</code>.<br><span class="quiet">Note: <code>exit 0; every expectation holds</code></span><br><span class="quiet">Files: <code>evidence/steps/7/stderr</code>, <code>evidence/steps/7/stdout</code></span></td><td>Passed</td></tr>
+<tr><td>8</td><td>Cut the power without warning.<br><span class="quiet">Note: <code>after 1 s; the power was cut 0.0 s later</code></span></td><td>Passed</td></tr>
+<tr><td>9</td><td>Start the system.<br><span class="quiet">Note: <code>started again on the disks it had</code></span></td><td>Passed</td></tr>
+<tr><td>10</td><td>Wait until the system has reached the stage <code>login</code>.<br><span class="quiet">Note: <code>reached login after 0.0 s</code></span></td><td>Passed</td></tr>
+<tr><td>11</td><td>Run <code>sh -c &#39;as=; [ &quot;$(id -u)&quot; -eq 0 ] || as=&quot;sudo -n&quot;; $as sh /var/tmp/sysemble-baseline.sh after /var/tmp/sysemble-baseline.conf&#39;</code> in the system. Its output must contain <code>baseline: ok</code>.<br><span class="quiet">Note: <code>exit 0; every expectation holds</code></span><br><span class="quiet">Files: <code>evidence/steps/11/stderr</code>, <code>evidence/steps/11/stdout</code></span></td><td>Passed</td></tr>
+</tbody>
+</table>
+<h2>Before and after the work</h2>
+<dl>
+<dt>Before</dt><dd>Failed (<code>e1</code>)</dd>
+<dt>After</dt><dd>Passed (<code>e2</code>)</dd>
+</dl>
+<p>The check failed on the state before the work and passes on the state after it: the work made the difference.</p>
+<h2>Limitations recorded with the result</h2>
+<p class="quiet">As the tool wrote them down.</p>
+<ul>
+<li><code>the machine judged is workspace `blw-013e21` as of checkpoint c2; it answers with the programs on its own disk</code></li>
+<li><code>a wait for a stage was satisfied by the runtime&#39;s own login, not by text on the console</code></li>
+</ul>
+<h2>How to check this yourself</h2>
+<p>This page is one file of a folder. Open a terminal in that folder. The commands need nothing from the maker of this software except the first, which is a small open program.</p>
+<p>Everything at once. The list of signers is one you got from the signer, not the one in this folder; leave it out for an unsigned folder:</p>
+<pre><code>sysemble-verify . --signers YOUR_LIST_OF_SIGNERS</code></pre>
+<p>That no listed file was changed:</p>
+<pre><code>shasum -a 256 -c MANIFEST.sha256</code></pre>
+<p>Who vouches for it, when the folder has a file MANIFEST.sha256.sig:</p>
+<pre><code>ssh-keygen -Y verify -f YOUR_LIST_OF_SIGNERS -I SIGNER_NAME -n sysemble-evidence -s MANIFEST.sha256.sig &lt; MANIFEST.sha256</code></pre>
+<p>The result was registered as row 7 of the tool&#39;s own history, with the content checksum <code>ac870818567ad67d0e50d94702522c1758bc5a1e0f6fd195369ee7cad1fe90d5</code> and the row hash <code>ddcf8baaf7cfbb01a8aa8de4a9a4bf09574973d0ff8d9e3581d10712dc2a135b</code>. Ask whoever gave you this folder for the same row.</p>
+<p>What this folder shows is that the records fit together and were not changed since they were signed. It does not prove by itself that the check asks the right question, nor that the computer it ran on was honest. The complete output of every step is in the folder evidence.</p>
+</body>
+</html>

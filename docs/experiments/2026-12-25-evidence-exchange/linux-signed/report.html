@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>验证报告，证据 e1</title>
+<style>:root{color-scheme:light}*{box-sizing:border-box}body{margin:0 auto;padding:3rem 1.5rem 4rem;max-width:46rem;background:#fff;color:#111;font:1rem/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif}h1{font-size:1.1rem;font-weight:600;margin:0}h2{font-size:1.1rem;font-weight:600;margin:2.5rem 0 .75rem;padding-top:.75rem;border-top:1px solid #111}h3{font-size:1rem;font-weight:600;margin:1.5rem 0 .5rem}p{margin:.5rem 0}.verdict{font-size:2.25rem;line-height:1.2;font-weight:600;margin:.75rem 0 .5rem}.quiet{color:#555}code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em}code{overflow-wrap:anywhere;white-space:pre-wrap}pre{margin:.5rem 0;padding:.75rem;border:1px solid #bbb;white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.45rem .75rem .45rem 0;border-bottom:1px solid #ddd}th{font-weight:600}dl{display:grid;grid-template-columns:minmax(8rem,12rem) 1fr;gap:.35rem 1rem;margin:.5rem 0}dt{color:#555}dd{margin:0;min-width:0}blockquote{margin:.5rem 0;padding-left:1rem;border-left:3px solid #111}ul,ol{padding-left:1.25rem}@media (max-width:34rem){dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:.5rem}}@media print{body{max-width:none;padding:0;font-size:10pt}tr,dl,blockquote,pre{break-inside:avoid}h2,h3{break-after:avoid}}</style>
+</head>
+<body>
+<h1>验证报告，证据 e1</h1>
+<p class="verdict">未通过</p>
+<p>下面这份检验在一台执行期间谁也进不去的机器里执行，至少有一条期望不成立。</p>
+<p class="quiet">记录于 <code>2026-12-25T10:30:06.011Z</code>（UTC）。</p>
+<h2>要证明什么</h2>
+<p>安全要求 <code>ev-never-printed</code>：The console prints a line that nothing prints</p>
+<h2>在哪台机器上</h2>
+<p>被测系统就是工位自己：它的盘在那个保存的状态时的一份副本，在一台单独的虚拟机里运行，没有共享目录；这台虚拟机只为这一次检验而建，之后删除。它唯一的网卡只通向 Sysemble：检验里的命令由此送进去，别的什么都出不去。</p>
+<dl>
+<dt>工位</dt><dd><code>ev-65beb8</code></dd>
+<dt>保存的状态</dt><dd><code>c1</code></dd>
+<dt>保存的状态的 SHA-256</dt><dd><code>dc0038992aec261afbf2daeec5c6bf7dcd88ad6170c646a8302240f1bf404969</code></dd>
+<dt>处理器架构</dt><dd><code>x86_64</code></dd>
+<dt>基础镜像</dt><dd><code>sysemble-vm:0.5.0</code></dd>
+<dt>基础镜像的 SHA-256</dt><dd><code>4dc4b719bd431aa39cd67546ea0e4eedfbfdfeebed5d46a4e35760297645de65</code></dd>
+</dl>
+<h2>用哪份检验</h2>
+<p>没有人认可过这份检验文件的这个内容。依据这个结果之前，请先读一读它。</p>
+<dl>
+<dt>检验文件</dt><dd><code>mp/check-out.yaml</code></dd>
+<dt>SHA-256</dt><dd><code>379ab8777bf3d8259c2bf60b433d7c1546452107cc2d430e5d050a5f8d51d0ab</code></dd>
+<dt>这个目录里的副本</dt><dd><code>evidence/check.yaml</code></dd>
+</dl>
+<h2>逐步的结果</h2>
+<table>
+<thead><tr><th>#</th><th>做了什么</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>启动系统。<br><span class="quiet">说明： <code>created from the definition and started</code></span></td><td>通过</td></tr>
+<tr><td>2</td><td>在系统里执行 <code>systemctl is-system-running --wait &gt;/dev/null 2&gt;&amp;1; true</code>。 退出码必须是 0。<br><span class="quiet">说明： <code>exit 0; every expectation holds</code></span><br><span class="quiet">文件： <code>evidence/steps/2/stderr</code>, <code>evidence/steps/2/stdout</code></span></td><td>通过</td></tr>
+<tr><td>3</td><td>在系统里执行 <code>test $(id -u root) = 0</code>。 退出码必须是 0。<br><span class="quiet">说明： <code>exit 0; every expectation holds</code></span><br><span class="quiet">文件： <code>evidence/steps/3/stderr</code>, <code>evidence/steps/3/stdout</code></span></td><td>通过</td></tr>
+<tr><td>4</td><td>在系统里执行 <code>sudo -n dmesg | grep NEVER-PRINTED-BY-THE-EV-TARGET</code>。 退出码必须是 0。<br><span class="quiet">说明： <code>exit 1, expected 0</code></span><br><span class="quiet">文件： <code>evidence/steps/4/stderr</code>, <code>evidence/steps/4/stdout</code></span></td><td>未通过</td></tr>
+</tbody>
+</table>
+<h2>做这件事之前与之后</h2>
+<p>同一份检验没有在做这件事之前的状态上执行过，或者没有记录把两次连在一起。这个结果说的是现在怎样，不说明这是由这件事带来的。</p>
+<h2>与结果一起记下的限制</h2>
+<p class="quiet">工具写下的原文。</p>
+<ul>
+<li><code>the machine judged is workspace `ev-65beb8` as of checkpoint c1; it answers with the programs on its own disk</code></li>
+</ul>
+<h2>怎样自己核对</h2>
+<p>这一页是一个目录里的一个文件。在那个目录里打开终端。除了第一条用到一个公开的小程序，下面的命令不需要这个软件的制作方提供任何东西。</p>
+<p>一次核对全部。签名人名单要用你从签名人那里拿到的，不是这个目录里的；目录没有签名时去掉这一项：</p>
+<pre><code>sysemble-verify . --signers YOUR_LIST_OF_SIGNERS</code></pre>
+<p>清单里的文件都没有被改过：</p>
+<pre><code>shasum -a 256 -c MANIFEST.sha256</code></pre>
+<p>谁为它作保（目录里有 MANIFEST.sha256.sig 时）：</p>
+<pre><code>ssh-keygen -Y verify -f YOUR_LIST_OF_SIGNERS -I SIGNER_NAME -n sysemble-evidence -s MANIFEST.sha256.sig &lt; MANIFEST.sha256</code></pre>
+<p>这个结果登记为工具自己的操作记录第 3 行，内容校验和是 <code>9d85927eb8c8d22d945d4940edfcb1a3a131253b71a42ee9884d8a73085b5edc</code>，这一行的 hash 是 <code>4af2266cc3dd23c3927f2c9efe45e098ef3cae066aaab490020bcfbd64301fb1</code>。可以请给你这个目录的人出示同一行。</p>
+<p>这个目录说明的是：各项记录彼此吻合，签名之后没有变过。它本身不能证明检验问的是对的问题，也不能证明执行它的那台电脑是可信的。每一步的完整输出在 evidence 目录里。</p>
+</body>
+</html>

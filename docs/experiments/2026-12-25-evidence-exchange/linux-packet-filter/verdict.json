@@ -1,0 +1,225 @@
+{
+  "check": {
+    "confirmed": false,
+    "confirmed_at": null,
+    "file": "evidence/check.yaml",
+    "file_sha256": "be7c753d47eccfccdcd9a082bfc06b61635dda9c1b2ce84a9651b598b37aa7a7",
+    "masked": false,
+    "path": "checks/baseline/packet-filter-power-cut/check.workspace.yaml",
+    "security_baseline": {
+      "id": "packet-filter-power-cut",
+      "title": "The packet filter survives a power cut"
+    },
+    "sha256": "be7c753d47eccfccdcd9a082bfc06b61635dda9c1b2ce84a9651b598b37aa7a7"
+  },
+  "comparison": {
+    "base": {
+      "evidence": "e1",
+      "result": "fail"
+    },
+    "effect": "caused",
+    "head": {
+      "evidence": "e2",
+      "result": "pass"
+    },
+    "role": "head"
+  },
+  "created_at": "2026-12-25T10:10:35.759Z",
+  "evidence": "e2",
+  "exported_at": "2026-12-25T10:23:21.223Z",
+  "finished_at": "2026-12-25T10:10:35.751Z",
+  "format": "sysemble.dev/evidence-bundle/v1",
+  "job": "jtirmtt4mx3",
+  "limitations": [
+    "the machine judged is workspace `blw-013e21` as of checkpoint c2; it answers with the programs on its own disk",
+    "a wait for a stage was satisfied by the runtime's own login, not by text on the console"
+  ],
+  "machine": {
+    "base_image": "sysemble-vm:0.5.0",
+    "base_image_sha256": "4dc4b719bd431aa39cd67546ea0e4eedfbfdfeebed5d46a4e35760297645de65",
+    "checker": null,
+    "checkpoint": "c2",
+    "checkpoint_sha256": "4cefd835b2db178960c33da9cd8ecf702bc5ff22a919425df4d26503fbcc89a6",
+    "environment": "virtualized",
+    "images": [],
+    "stage": null,
+    "targets": [
+      "main"
+    ],
+    "workspace": "blw-013e21"
+  },
+  "reason": null,
+  "registered": {
+    "at": "2026-12-25T10:10:35.761Z",
+    "digest": "ac870818567ad67d0e50d94702522c1758bc5a1e0f6fd195369ee7cad1fe90d5",
+    "hash": "ddcf8baaf7cfbb01a8aa8de4a9a4bf09574973d0ff8d9e3581d10712dc2a135b",
+    "seq": 7
+  },
+  "runs": [
+    {
+      "reason": null,
+      "run": 1,
+      "steps": [
+        {
+          "detail": "created from the definition and started",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:29.227Z",
+          "index": 1,
+          "kind": "boot",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:23.430Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "reached login after 0.0 s",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:29.228Z",
+          "index": 2,
+          "kind": "wait",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:29.227Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "3007 bytes into /var/tmp/sysemble-baseline.sh, sha256 17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:29.259Z",
+          "index": 3,
+          "kind": "copy",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:29.228Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "sha256 17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:29.305Z",
+          "index": 4,
+          "kind": "assert",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:29.259Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "676 bytes into /var/tmp/sysemble-baseline.conf, sha256 558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:29.336Z",
+          "index": 5,
+          "kind": "copy",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:29.305Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "sha256 558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:29.382Z",
+          "index": 6,
+          "kind": "assert",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:29.336Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "exit 0; every expectation holds",
+          "exit_code": 0,
+          "files": [
+            "evidence/steps/7/stderr",
+            "evidence/steps/7/stdout"
+          ],
+          "finished_at": "2026-12-25T10:10:29.458Z",
+          "index": 7,
+          "kind": "assert",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:29.382Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "after 1 s; the power was cut 0.0 s later",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:30.480Z",
+          "index": 8,
+          "kind": "fault",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:29.458Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "started again on the disks it had",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:35.690Z",
+          "index": 9,
+          "kind": "boot",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:30.481Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "reached login after 0.0 s",
+          "exit_code": null,
+          "files": [],
+          "finished_at": "2026-12-25T10:10:35.690Z",
+          "index": 10,
+          "kind": "wait",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:35.690Z",
+          "target": null,
+          "verdict": "pass"
+        },
+        {
+          "detail": "exit 0; every expectation holds",
+          "exit_code": 0,
+          "files": [
+            "evidence/steps/11/stderr",
+            "evidence/steps/11/stdout"
+          ],
+          "finished_at": "2026-12-25T10:10:35.751Z",
+          "index": 11,
+          "kind": "assert",
+          "reason": null,
+          "sbom": null,
+          "started_at": "2026-12-25T10:10:35.690Z",
+          "target": null,
+          "verdict": "pass"
+        }
+      ],
+      "verdict": "pass"
+    }
+  ],
+  "runtime_version": "0.0.1",
+  "sbom_diff": null,
+  "started_at": "2026-12-25T10:10:23.430Z",
+  "tally": {
+    "fail": 0,
+    "inconclusive": 0,
+    "pass": 1
+  },
+  "verdict": "pass"
+}

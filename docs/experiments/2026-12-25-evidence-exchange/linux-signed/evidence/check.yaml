@@ -1,0 +1,8 @@
+apiVersion: sysemble.dev/check/v1
+target: mp/state-out.yaml
+security_baseline: {id: ev-never-printed, title: "The console prints a line that nothing prints", level: warning}
+steps:
+  - boot: {}
+  - assert: {exec: "systemctl is-system-running --wait >/dev/null 2>&1; true", timeout: 180}
+  - assert: {exec: "test $(id -u root) = 0"}
+  - assert: {exec: "sudo -n dmesg | grep NEVER-PRINTED-BY-THE-EV-TARGET"}

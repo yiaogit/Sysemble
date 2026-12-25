@@ -1,0 +1,273 @@
+{
+  "id": "e2",
+  "created_at": "2026-12-25T10:10:35.759Z",
+  "job": "jtirmtt4mx3",
+  "workspace": "blw-013e21",
+  "inputs": {
+    "files": [
+      {
+        "role": "copy_src",
+        "path": "checks/baseline/packet-filter-power-cut/guest.sh",
+        "sha256": "17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1",
+        "size": 3007
+      },
+      {
+        "role": "copy_src",
+        "path": "checks/baseline/packet-filter-power-cut/params.conf",
+        "sha256": "558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b",
+        "size": 676
+      }
+    ],
+    "check_sha256": "be7c753d47eccfccdcd9a082bfc06b61635dda9c1b2ce84a9651b598b37aa7a7",
+    "check_file": "checks/baseline/packet-filter-power-cut/check.workspace.yaml",
+    "target_sha256": "963d320049e419133829e8771edf872bf0ecc3c82fefdc3c6f177a6993783ca2",
+    "base_image": "sysemble-vm:0.5.0",
+    "base_image_sha256": "4dc4b719bd431aa39cd67546ea0e4eedfbfdfeebed5d46a4e35760297645de65",
+    "runtime_version": "0.0.1"
+  },
+  "environment": "virtualized",
+  "protection": "sealed",
+  "origin": {
+    "workspace": "blw-013e21",
+    "checkpoint": "c2",
+    "stage": null
+  },
+  "verdict": "pass",
+  "reason": null,
+  "tally": {
+    "pass": 1,
+    "fail": 0,
+    "inconclusive": 0
+  },
+  "runs": [
+    {
+      "run": 1,
+      "verdict": "pass",
+      "reason": null,
+      "steps": [
+        {
+          "index": 1,
+          "kind": "boot",
+          "params": {},
+          "verdict": "pass",
+          "reason": null,
+          "detail": "created from the definition and started",
+          "started_at": "2026-12-25T10:10:23.430Z",
+          "finished_at": "2026-12-25T10:10:29.227Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 2,
+          "kind": "wait",
+          "params": {
+            "stage": "login"
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "reached login after 0.0 s",
+          "started_at": "2026-12-25T10:10:29.227Z",
+          "finished_at": "2026-12-25T10:10:29.228Z",
+          "source": "serial",
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 3,
+          "kind": "copy",
+          "params": {
+            "src": "checks/baseline/packet-filter-power-cut/guest.sh",
+            "to": "/var/tmp/sysemble-baseline.sh"
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "3007 bytes into /var/tmp/sysemble-baseline.sh, sha256 17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1",
+          "started_at": "2026-12-25T10:10:29.228Z",
+          "finished_at": "2026-12-25T10:10:29.259Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 4,
+          "kind": "assert",
+          "params": {
+            "file_sha256": {
+              "path": "/var/tmp/sysemble-baseline.sh",
+              "sha256": "17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1"
+            }
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "sha256 17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1",
+          "started_at": "2026-12-25T10:10:29.259Z",
+          "finished_at": "2026-12-25T10:10:29.305Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 5,
+          "kind": "copy",
+          "params": {
+            "src": "checks/baseline/packet-filter-power-cut/params.conf",
+            "to": "/var/tmp/sysemble-baseline.conf"
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "676 bytes into /var/tmp/sysemble-baseline.conf, sha256 558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b",
+          "started_at": "2026-12-25T10:10:29.305Z",
+          "finished_at": "2026-12-25T10:10:29.336Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 6,
+          "kind": "assert",
+          "params": {
+            "file_sha256": {
+              "path": "/var/tmp/sysemble-baseline.conf",
+              "sha256": "558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b"
+            }
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "sha256 558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b",
+          "started_at": "2026-12-25T10:10:29.336Z",
+          "finished_at": "2026-12-25T10:10:29.382Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 7,
+          "kind": "assert",
+          "params": {
+            "exec": "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh before /var/tmp/sysemble-baseline.conf'",
+            "expect_stdout_contains": "baseline: ok",
+            "timeout": 300
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "exit 0; every expectation holds",
+          "started_at": "2026-12-25T10:10:29.382Z",
+          "finished_at": "2026-12-25T10:10:29.458Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": 0
+        },
+        {
+          "index": 8,
+          "kind": "fault",
+          "params": {
+            "power_cut": {
+              "after_s": 1
+            }
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "after 1 s; the power was cut 0.0 s later",
+          "started_at": "2026-12-25T10:10:29.458Z",
+          "finished_at": "2026-12-25T10:10:30.480Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 9,
+          "kind": "boot",
+          "params": {},
+          "verdict": "pass",
+          "reason": null,
+          "detail": "started again on the disks it had",
+          "started_at": "2026-12-25T10:10:30.481Z",
+          "finished_at": "2026-12-25T10:10:35.690Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 10,
+          "kind": "wait",
+          "params": {
+            "stage": "login"
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "reached login after 0.0 s",
+          "started_at": "2026-12-25T10:10:35.690Z",
+          "finished_at": "2026-12-25T10:10:35.690Z",
+          "source": "serial",
+          "frames": [],
+          "serial_range": null,
+          "exit_code": null
+        },
+        {
+          "index": 11,
+          "kind": "assert",
+          "params": {
+            "exec": "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh after /var/tmp/sysemble-baseline.conf'",
+            "expect_stdout_contains": "baseline: ok",
+            "timeout": 300
+          },
+          "verdict": "pass",
+          "reason": null,
+          "detail": "exit 0; every expectation holds",
+          "started_at": "2026-12-25T10:10:35.690Z",
+          "finished_at": "2026-12-25T10:10:35.751Z",
+          "source": null,
+          "frames": [],
+          "serial_range": null,
+          "exit_code": 0
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "the machine judged is workspace `blw-013e21` as of checkpoint c2; it answers with the programs on its own disk",
+    "a wait for a stage was satisfied by the runtime's own login, not by text on the console"
+  ],
+  "previous": {
+    "id": "e1",
+    "digest": "88ab1becde44143f8fad28a78b8352a320510f271c94ef86fab5954e8a91f8ae"
+  },
+  "machine": {
+    "helper": {
+      "version": "unknown",
+      "sha256": "c692a2bd0758e55d3133ccde5578b12b6a046723a49387b5f4d1f493e959c051"
+    },
+    "host": {
+      "os": "Linux",
+      "version": "7.4.0-3-cachyos",
+      "build": "CachyOS"
+    },
+    "arch": "x86_64",
+    "cpus": 2,
+    "memory_mb": 2048,
+    "display": {
+      "width": 0,
+      "height": 0
+    },
+    "devices": {
+      "disk": "virtio-blk cached+fsync",
+      "keyboard": "none",
+      "pointer": "none",
+      "serial": "virtio-console",
+      "network": "virtio, its other end held by the runtime: SSH in, nothing out"
+    },
+    "boot": "linux, workspace checkpoint; kernel and initrd of sysemble-vm:0.5.0",
+    "recognizer": "none",
+    "checkpoint_sha256": "4cefd835b2db178960c33da9cd8ecf702bc5ff22a919425df4d26503fbcc89a6"
+  }
+}

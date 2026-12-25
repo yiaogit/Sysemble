@@ -37,7 +37,7 @@
 # It never touches ~/Library/Application Support/Sysemble.
 #
 # Or x86_64 Linux with KVM (docs/design/0037-linux-host.md), with the same
-# things built for it. There R01-R69 run and the segments EV and CL; the
+# things built for it. There R01-R69 run and the segments EV, CL and BLW; the
 # others only when asked for. What differs between the hosts is in
 # tools/e2e/lib/host.sh.
 
@@ -165,7 +165,7 @@ Usage: bash tools/e2e/runtime_real.sh [options]
 The script uses a fresh mktemp directory as SYSEMBLE_HOME by default. It never
 touches ~/Library/Application Support/Sysemble.
 
-On an x86_64 Linux host R01-R69 run and the segments EV and CL; the others
+On an x86_64 Linux host R01-R69 run and the segments EV, CL and BLW; the others
 run only when --only or --m2-only, --m3-only, --m4-only asks for one. The temporary
 directory is made in /var/tmp there. With --tmp, choose a file system that can
 clone files (Btrfs, XFS): on another one every checkpoint copies the disk.
@@ -2899,7 +2899,7 @@ check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
 # On a Linux host the segments after R69 run only when asked for, but for
-# the two that judge the workspace itself: the others need peer targets or a
+# the three that judge the workspace itself: the others need peer targets or a
 # display.
 later_segments() {
   [ "$HOST_OS" = "Linux" ] || return 0
@@ -2930,8 +2930,9 @@ if later_segments; then
 elif [ "$ONLY_SET" -eq 0 ]; then
   ev_segment_run
   cl_segment_run
-  ID="R100-R844"
-  skip "of the segments after R69 only EV and CL run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
+  blw_segment_run
+  ID="R100-R859"
+  skip "of the segments after R69 only EV, CL and BLW run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
 fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
