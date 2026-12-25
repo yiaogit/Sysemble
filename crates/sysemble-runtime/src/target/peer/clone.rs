@@ -227,10 +227,18 @@ pub fn place(image: &OpenedImage, dir: &Path, force_copy: bool) -> io::Result<Pl
             )))
         }
     });
-    if copied.is_err() {
-        let _ = std::fs::remove_file(&target);
+    if let Err(error) = &copied {
+        clear_away(&target, error);
     }
     copied
+}
+
+/// Remove what a failed copy left behind, unless it failed because `target`
+/// was there already: that is somebody else's file.
+fn clear_away(target: &Path, error: &io::Error) {
+    if error.kind() != io::ErrorKind::AlreadyExists {
+        let _ = std::fs::remove_file(target);
+    }
 }
 
 /// Why a verdict's disk could not be put in place.
@@ -297,7 +305,7 @@ pub fn place_verdict(
             Err(VerdictPlaceError::Stopped)
         }
         Err(error) => {
-            let _ = std::fs::remove_file(&target);
+            clear_away(&target, &error);
             Err(VerdictPlaceError::Failed(error.to_string()))
         }
     }
@@ -566,7 +574,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_disk_that_is_in_place_already_is_neither_replaced_nor_removed() {
         let repo = Dir::new("in-place");
@@ -575,9 +582,22 @@ mod tests {
         let image = open_image(&repo.0, "a.img").unwrap();
         let there = out.0.join(DISK_NAME);
         fs::write(&there, b"another's").unwrap();
-        let error = place(&image, &out.0, false).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&there).unwrap(), b"another's");
+        for force_copy in [false, true] {
+            let error = place(&image, &out.0, force_copy).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&there).unwrap(), b"another's");
+            place_verdict(
+                &image.file,
+                image.bytes,
+                4096,
+                &out.0,
+                &|| true,
+                force_copy,
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(fs::read(&there).unwrap(), b"another's");
+        }
     }
 
     #[test]
