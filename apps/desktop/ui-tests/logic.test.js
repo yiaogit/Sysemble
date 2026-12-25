@@ -805,7 +805,10 @@ test("the station page offers undoing a takeover only when there is a state to g
 
 test("the workspace's own display: who has one, and what an answer makes of the picture", () => {
   const logic = require("../ui/logic.js");
-  const display = { width: 1280, height: 800, window_open: false };
+  const display = {
+    width: 1280, height: 800, window_open: false, fullscreen: false, resizes: false,
+    current_width: 1280, current_height: 800, window_known: true, window_as_of: "2026-12-23T10:00:00.000Z",
+  };
   const view = (state, extra) => ({ list: { name: "dev", state }, status: { state, ...extra } });
   // Only a workspace that has a display and is running has a picture to read.
   assert.deepEqual(logic.deskOf(view("ready", { display })), { width: 1280, height: 800 });
@@ -1116,4 +1119,765 @@ test("the slow path's pointer: cancelling a drag releases a press that went out"
   const idle = logic.liveDragMove(logic.liveDragStart({ x: 1, y: 1 }, 2), { x: 2, y: 1 }, 0).state;
   assert.deepEqual(logic.liveDragAbort(idle).sends, []);
   assert.deepEqual(logic.liveDragAbort(null).sends, []);
+});
+
+// The native window (MV contract, acceptance item 17).
+
+const openable = { known: true, open: false, fullscreen: false, asOf: "2026-12-24T10:00:00.000Z" };
+const opened = { ...openable, open: true };
+const offered = (changes) => {
+  const { windowControls } = require("../ui/logic.js");
+  return windowControls({ window: openable, mine: true, running: true, sending: null, busy: false, ...changes });
+};
+const acts = (controls) => controls.buttons.map((button) => button.act);
+
+test("window: opening is offered only in the user's hands, on a running machine that has a window", () => {
+  const logic = require("../ui/logic.js");
+  assert.deepEqual(offered({}), { known: true, asOf: null, buttons: [{ act: "open", disabled: false, working: false }] });
+  assert.equal(offered({ mine: false }), null);
+  assert.equal(offered({ running: false }), null);
+  assert.equal(offered({ window: null }), null);
+
+  // Which machines have one: a workspace with a display, a peer target.
+  const display = { width: 1280, height: 800, window_open: false, fullscreen: false, resizes: false, current_width: 1280, current_height: 800, window_known: true, window_as_of: "2026-12-24T10:00:00.000Z" };
+  assert.deepEqual(logic.envWindow({ display }), openable);
+  assert.equal(logic.envWindow({}), null);
+  assert.equal(logic.envWindow(null), null);
+  const window = { known: true, as_of: "2026-12-24T10:00:00.000Z", open: false, fullscreen: false, resizes: false, current_width: 1280, current_height: 800 };
+  const peer = logic.targetKnown(null, "dev", "t1", { ok: true, data: { backend: "peer", window } }, 5);
+  assert.deepEqual(peer, { env: "dev", name: "t1", backend: "peer", window: openable, at: 5 });
+  const emulated = logic.targetKnown(null, "dev", "t1", { ok: true, data: { backend: "emulated" } }, 5);
+  assert.equal(emulated.window, null);
+});
+
+test("window: an open one can be closed and put in and out of full screen", () => {
+  const { windowRequest } = require("../ui/logic.js");
+  assert.deepEqual(acts(offered({ window: opened })), ["close", "enter_fullscreen"]);
+  assert.deepEqual(acts(offered({ window: { ...opened, fullscreen: true } })), ["close", "leave_fullscreen"]);
+  assert.ok(offered({ window: opened }).buttons.every((button) => !button.disabled));
+
+  assert.deepEqual(windowRequest("open"), { action: "open", fullscreen: null });
+  assert.deepEqual(windowRequest("enter_fullscreen"), { action: "open", fullscreen: true });
+  assert.deepEqual(windowRequest("leave_fullscreen"), { action: "open", fullscreen: false });
+  // The runtime refuses `close` with `fullscreen`.
+  assert.deepEqual(windowRequest("close"), { action: "close", fullscreen: null });
+  assert.equal(windowRequest("other"), null);
+});
+
+test("window: while its state is not confirmed the buttons are off and the page says so", () => {
+  const { t } = interfaceText("zh");
+  for (const window of [openable, opened]) {
+    const controls = offered({ window: { ...window, known: false } });
+    assert.equal(controls.known, false);
+    assert.equal(controls.asOf, openable.asOf);
+    assert.ok(controls.buttons.length > 0 && controls.buttons.every((button) => button.disabled));
+  }
+  assert.equal(t("window.unknown"), "状态未确认");
+  assert.equal(interfaceText("en").t("window.unknown"), "State not confirmed");
+});
+
+test("window: a target's status that cannot be read leaves its window unconfirmed", () => {
+  const { targetKnown, targetStale } = require("../ui/logic.js");
+  const before = { env: "dev", name: "t1", backend: "peer", window: opened, at: 5 };
+  const refused = { ok: false, error: { code: "SYSEMBLE_BUSY" } };
+  assert.deepEqual(targetKnown(before, "dev", "t1", refused, 9), { ...before, window: { ...opened, known: false } });
+  assert.deepEqual(targetKnown(before, "dev", "t1", null, 9).window, { ...opened, known: false });
+  assert.equal(targetKnown(before, "dev", "t2", refused, 9), null);
+  assert.equal(targetKnown(null, "dev", "t1", refused, 9), null);
+  const emulated = { env: "dev", name: "t1", backend: "emulated", window: null, at: 5 };
+  assert.equal(targetKnown(emulated, "dev", "t1", refused, 9), emulated);
+
+  // The window can be closed in the window itself: a peer is always read.
+  assert.equal(targetStale(before, "dev", "t1", 6), true);
+  assert.equal(targetStale(emulated, "dev", "t1", 6), false);
+  assert.equal(targetStale(emulated, "dev", "t1", 5 + 10000), true);
+  assert.equal(targetStale(emulated, "dev", "t2", 6), true);
+  assert.equal(targetStale(null, "dev", "t1", 6), true);
+});
+
+test("window: the page's clicks and keys are off while a target's window is open, and back when it is closed", () => {
+  const { screenTakesInput } = require("../ui/logic.js");
+  const takes = (changes) => screenTakesInput({ mine: true, running: true, window: openable, sending: false, ...changes });
+  assert.equal(takes({}), true);
+  assert.equal(takes({ window: opened }), false);
+  assert.equal(takes({ window: { ...opened, fullscreen: true } }), false);
+  assert.equal(takes({ window: { ...opened, open: false } }), true);
+  // Being opened or closed counts too: the runtime refuses input then.
+  assert.equal(takes({ sending: true }), false);
+  // Not confirmed: what was heard last decides.
+  assert.equal(takes({ window: { ...opened, known: false } }), false);
+  assert.equal(takes({ window: { ...openable, known: false } }), true);
+  // A target without a window is as before.
+  assert.equal(takes({ window: null }), true);
+  assert.equal(takes({ mine: false }), false);
+  assert.equal(takes({ running: false }), false);
+});
+
+test("window: clicking twice sends one request", () => {
+  const { windowBegin, windowKey } = require("../ui/logic.js");
+  const sending = new Set();
+  const key = windowKey("dev", null);
+  assert.equal(windowBegin(sending, key), true);
+  assert.equal(windowBegin(sending, key), false);
+  // Another machine of the same workspace has its own turn.
+  assert.notEqual(windowKey("dev", "t1"), key);
+  assert.equal(windowBegin(sending, windowKey("dev", "t1")), true);
+  sending.delete(key);
+  assert.equal(windowBegin(sending, key), true);
+
+  assert.deepEqual(offered({ sending: "open" }).buttons, [{ act: "open", disabled: true, working: true }]);
+  const closing = offered({ window: opened, sending: "close" }).buttons;
+  assert.deepEqual(closing.map((button) => [button.disabled, button.working]), [[true, true], [true, false]]);
+  assert.ok(offered({ busy: true }).buttons.every((button) => button.disabled));
+});
+
+test("window: the picture is laid out by its current size, not the one it started with", () => {
+  const logic = require("../ui/logic.js");
+  const display = { width: 1280, height: 800, current_width: 1024, current_height: 768 };
+  const view = { list: { name: "dev", state: "ready" }, status: { state: "ready", display } };
+  assert.deepEqual(logic.deskOf(view), { width: 1024, height: 768 });
+});
+
+test("window: when its state was last heard does not redraw the page, the state itself does", () => {
+  const at = (display) => key({ view: "stations", snapshot: { stations: [{ status: { display } }] } });
+  const display = { window_open: false, window_known: true, window_as_of: "2026-12-24T10:00:00.000Z" };
+  assert.equal(at(display), at({ ...display, window_as_of: "2026-12-24T10:00:01.500Z" }));
+  assert.notEqual(at(display), at({ ...display, window_open: true }));
+  assert.notEqual(at(display), at({ ...display, window_known: false }));
+});
+
+test("window: History has sentences of its own for both methods and shows what the record says", () => {
+  const { windowRecord } = require("../ui/logic.js");
+  for (const lang of ["zh", "en"]) {
+    const { t, has } = interfaceText(lang);
+    for (const method of ["env.window", "target.window"]) {
+      for (const name of [`op.${method}`, `op.${method}.tried`]) {
+        assert.ok(has(name), name);
+        const said = t(name, { who: "W", target: "dev" });
+        assert.ok(said.includes("W") && said.includes("dev"), said);
+        assert.notEqual(said, name);
+      }
+    }
+    for (const act of ["open", "close", "enter_fullscreen", "leave_fullscreen"]) {
+      for (const name of [`window.${act}`, `window.asked.${act}`, `window.failed.${act}`]) assert.notEqual(t(name), name);
+    }
+  }
+
+  // Done in the window, or by the system: the runtime's own sentence.
+  const row = (method, session, summary) => windowRecord({ method, session, summary });
+  assert.deepEqual(row("env.window", "ui:window", "窗口关闭了（关闭按钮）"), { text: "窗口关闭了（关闭按钮）" });
+  assert.deepEqual(row("target.window", "system", "t1: window closed (handback)"), { text: "t1: window closed (handback)" });
+  assert.deepEqual(row("env.window", "ui:window", "typed 312 characters"), { text: "typed 312 characters" });
+  // Asked for on this page.
+  assert.deepEqual(row("env.window", "app", "window: open"), { name: null, act: "open" });
+  assert.deepEqual(row("target.window", "app", "window: t1 open fullscreen on"), { name: "t1", act: "enter_fullscreen" });
+  assert.deepEqual(row("target.window", "app", "window: t1 open fullscreen off"), { name: "t1", act: "leave_fullscreen" });
+  assert.deepEqual(row("target.window", "app", "window: close"), { name: null, act: "close" });
+  // Anything unforeseen is shown as it is.
+  assert.deepEqual(row("env.window", "app", "window"), { text: "window" });
+  assert.equal(row("env.window", "app", ""), null);
+  assert.equal(row("env.up", "app", "up"), null);
+  assert.equal(windowRecord(null), null);
+});
+
+test("window: the page asks logic.js for every one of these decisions", () => {
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", "app.js"), "utf8");
+  const count = (text) => app.split(text).length - 1;
+  assert.equal(count("logic.windowControls("), 1, "the buttons");
+  assert.equal(count("logic.windowBegin("), 1, "one request at a time");
+  assert.equal(count("logic.screenTakesInput("), 1, "whether the page's input is on");
+  assert.equal(count("logic.windowRecord("), 1, "the History rows");
+  assert.equal(count('"env_window"'), 1, "one place sends the requests");
+  assert.ok(!/display\.(width|height)/.test(app), "the picture's size comes from logic.deskOf");
+});
+
+// The interface's own text in one language, without a page.
+function interfaceText(lang) {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const window = { location: { search: `?lang=${lang}` }, navigator: { language: lang }, localStorage: { getItem: () => null, setItem() {} } };
+  const text = fs.readFileSync(path.join(__dirname, "..", "ui", "i18n.js"), "utf8");
+  require("node:vm").runInNewContext(text, { window, URLSearchParams, document: {} });
+  return window.I18N;
+}
+
+/* ------------------------------------------ the redesigned window (0030) */
+
+const L = require("../ui/logic.js");
+const machine = (state, owner, status) => ({ list: { name: "dev", state, owner }, status: { state, ...(status || {}) } });
+
+test("control: every state of a machine has exactly one mark", () => {
+  assert.equal(L.controlOf(machine("ready", "agent")), "agent");
+  assert.equal(L.controlOf(machine("ready", "user")), "user");
+  assert.equal(L.controlOf(machine("ready", "agent_to_user")), "moving");
+  // Frozen wins over whoever had it: nothing in the machine moves.
+  assert.equal(L.controlOf(machine("ready", "user", { helper: { paused: true } })), "frozen");
+  for (const state of ["creating", "starting", "stopping", "checkpointing"]) assert.equal(L.controlOf(machine(state, "agent")), "busy", state);
+  assert.equal(L.controlOf(machine("stopped", "user")), "off");
+  assert.equal(L.controlOf(machine("archived", "agent")), "off");
+  assert.equal(L.controlOf(machine("failed", "agent")), "failed");
+  assert.equal(L.controlOf(null), "off");
+});
+
+test("control: the strip carries one main action, and the rest only when it can be done", () => {
+  const handover = { before: "c1", after: null, taken_at: "t", returned_at: null, discarded: false };
+  const mine = L.machineActions(machine("ready", "user", { handover }));
+  assert.equal(mine.primary, "handback");
+  assert.equal(mine.terminal, true);
+  assert.equal(mine.discard, "c1");
+  assert.equal(mine.changes, null);
+  const agent = L.machineActions(machine("ready", "agent"));
+  assert.equal(agent.primary, "takeover");
+  assert.equal(agent.terminal, false);
+  assert.equal(agent.discard, null);
+  const stopped = L.machineActions(machine("stopped", "agent"));
+  assert.deepEqual([stopped.primary, stopped.stop, stopped.terminal], ["start", false, false]);
+  assert.equal(L.machineActions(machine("failed", "agent")).primary, "start");
+  assert.equal(L.machineActions(machine("starting", "agent")).primary, null);
+});
+
+test("machine: the page shows the picked one, else whichever has a picture", () => {
+  const targets = [{ name: "off", state: "stopped", display: true }, { name: "main", state: "running", display: true }];
+  const plain = machine("ready", "agent");
+  const desk = machine("ready", "agent", { display: { width: 1280, height: 800 } });
+  assert.equal(L.shownMachine(desk, targets, undefined), null);
+  assert.equal(L.shownMachine(plain, targets, undefined), "main");
+  assert.equal(L.shownMachine(plain, targets, ""), null, "the workspace itself was picked");
+  assert.equal(L.shownMachine(desk, targets, "off"), "off");
+  assert.equal(L.shownMachine(desk, targets, "gone"), null, "a target that went away");
+  assert.equal(L.shownMachine(plain, null, undefined), null);
+  assert.deepEqual(L.machineChoices("dev", []), []);
+  assert.deepEqual(L.machineChoices("dev", targets).map((item) => item.label), ["dev", "dev / off", "dev / main"]);
+});
+
+test("verdict: the newest job counts as its worst verdict, and says of how many", () => {
+  const row = (id, minute, verdict, job) => ({ id, created_at: `2026-01-01T00:0${minute}:00Z`, verdict, job });
+  const latest = L.latestVerdict([row("e1", 1, "fail", "j1"), row("e2", 2, "fail", "j2"), row("e3", 3, "inconclusive", "j2"), row("e4", 4, "pass", "j2")]);
+  assert.equal(latest.row.id, "e2");
+  assert.equal(latest.verdict, "fail");
+  assert.deepEqual([latest.of, latest.same], [3, 1]);
+  assert.equal(L.latestVerdict([row("e1", 1, "pass", null)]).of, 1);
+  assert.equal(L.latestVerdict([]), null);
+  assert.equal(L.latestVerdict([{ id: "x", verdict: null }]), null);
+});
+
+test("trust: a name the agent gave is only claimed until a verdict or a person speaks", () => {
+  const milestone = { id: "dev:c1", kind: "milestone", stage: "boots", evidence: [] };
+  assert.deepEqual(L.trustMarks(milestone), ["claimed"]);
+  assert.deepEqual(L.trustMarks({ ...milestone, evidence: [{ id: "e1", verdict: "pass" }] }), ["pass"]);
+  assert.deepEqual(L.trustMarks({ ...milestone, evidence: [{ id: "e1", verdict: "fail" }] }), ["fail"]);
+  assert.deepEqual(L.trustMarks({ ...milestone, review: { state: "confirmed" } }), ["confirmed"]);
+  // Asking a person is not yet an answer.
+  assert.deepEqual(L.trustMarks({ ...milestone, review: { state: "waiting" } }), ["waiting", "claimed"]);
+  assert.deepEqual(L.trustMarks({ id: "dev:c2", kind: "auto", evidence: [] }), []);
+});
+
+test("timeline: checkpoints, verdicts and what happened are one list, each once, newest first", () => {
+  const at = (n) => `2026-01-01T00:${String(n).padStart(2, "0")}:00Z`;
+  const node = (id, parent, minute, extra) => ({ id: `dev:${id}`, workspace: "dev", checkpoint: id, parent: parent && `dev:${parent}`, kind: "manual", label: null, created_at: at(minute), evidence: [], current_of: [], ...extra });
+  const tree = {
+    env: "dev",
+    nodes: [
+      node("c1", null, 1, { kind: "milestone", stage: "base" }),
+      node("c2", "c1", 10, { kind: "auto", evidence: [{ id: "e1", verdict: "pass" }, { id: "e2", verdict: "fail" }] }),
+      node("c3", "c2", 20, { kind: "handover", label: "before takeover", current_of: ["dev"] }),
+    ],
+    workspaces: [{ name: "dev", state: "ready", origin: null, position: "dev:c3" }],
+  };
+  const proof = (id, minute, verdict, job) => ({ id, created_at: at(minute), verdict, job });
+  const evidence = [proof("e1", 11, "pass", "j1"), proof("e2", 12, "fail", "j1"), proof("e3", 15, "pass", "j2")];
+  const row = (seq, minute, method, more) => ({ seq, ts: at(minute), target: "dev", method, result: "ok", summary: "", ...more });
+  const history = [
+    row(1, 5, "env.up"),
+    row(2, 6, "env.exec"),
+    row(3, 20, "env.takeover", { summary: "takeover: dev -> c3" }),
+    row(4, 25, "env.window", { session: "app", summary: "window: open" }),
+    row(5, 26, "env.window", { result: "SYSEMBLE_BUSY" }),
+    row(6, 27, "target.window", { session: "app", summary: "window: t1 open" }),
+  ];
+  const made = L.machineTimeline({ tree, env: "dev", evidence, history, target: null, all: true });
+  // No command, no attempt that was refused; the takeover stands on its
+  // checkpoint and the verdicts of c2 on theirs.
+  assert.deepEqual(made.rows.map((one) => one.key), ["event:6", "event:4", "node:dev:c3", "evidence:e3", "node:dev:c2", "event:1", "node:dev:c1"]);
+  assert.equal(made.rows[2].record.seq, 3);
+  assert.equal(made.rows[4].verdict.id, "e2");
+  assert.equal(made.whole, true);
+  // A target has its own events and none of the workspace's checkpoints.
+  const target = L.machineTimeline({ tree, env: "dev", evidence, history, target: "t1" });
+  assert.deepEqual(target.rows.map((one) => one.key), ["event:6"]);
+  assert.deepEqual(L.machineTimeline({ tree: null, env: "dev" }).rows, []);
+});
+
+test("timeline: a before and after pair is one row with both results", () => {
+  const evidence = [
+    { id: "e1", created_at: "2026-01-01T00:01:00Z", verdict: "fail", job: "j1" },
+    { id: "e2", created_at: "2026-01-01T00:02:00Z", verdict: "pass", job: "j1" },
+    { id: "e3", created_at: "2026-01-01T00:03:00Z", verdict: "pass", job: "j3" },
+  ];
+  const pairs = [{ claim: "k1", base: { evidence: "e1", result: "fail" }, head: { evidence: "e2", result: "pass" }, mark: "caused" }];
+  const made = L.machineTimeline({ tree: null, env: "dev", evidence, history: [], pairs });
+  assert.deepEqual(made.rows.map((row) => [row.key, Boolean(row.pair)]), [["evidence:e3", false], ["evidence:e2", true]]);
+  // The later half is not among what was read: both stay as they are.
+  const part = L.machineTimeline({ tree: null, env: "dev", evidence: evidence.slice(0, 1), history: [], pairs });
+  assert.deepEqual(part.rows.map((row) => [row.key, row.pair]), [["evidence:e1", null]]);
+});
+
+test("going back: only to the machine's own checkpoint, and not while a step is under way", () => {
+  const node = { workspace: "dev", checkpoint: "c1" };
+  for (const state of ["ready", "stopped", "failed"]) assert.equal(L.restoreOffer(node, machine(state, "agent")), "yes", state);
+  assert.equal(L.restoreOffer(node, machine("checkpointing", "agent")), "busy");
+  assert.equal(L.restoreOffer({ ...node, workspace: "exp" }, machine("ready", "agent")), "other");
+  assert.equal(L.restoreOffer(node, null), "other");
+});
+
+test("confirmations: what is lost is named, and every code has words in both languages", () => {
+  const all = { running: true, mine: true, jobs: 1, credentials: 1, targets: 1, attached: 1 };
+  const restore = L.confirmation("restore", all);
+  assert.deepEqual(restore.effects, ["restart", "disk_replaced", "jobs_end", "credentials_off", "targets_lost", "repo_stays"]);
+  assert.equal(restore.undo, "restore_mine");
+  assert.ok(L.confirmation("restore", { running: true, mine: false }).effects.includes("agent_sees"));
+  assert.deepEqual(L.confirmation("restore", { running: false }).effects, ["disk_only", "disk_replaced", "repo_stays"]);
+  assert.equal(L.confirmation("sing", all), null);
+  for (const lang of ["zh", "en"]) {
+    const text = interfaceText(lang);
+    for (const act of ["restore", "down", "discard", "cancel", "attach", "credential_rm", "accept", "compare"]) {
+      for (const facts of [all, {}, { running: true, mine: false }]) {
+        const what = L.confirmation(act, facts);
+        for (const key of [`ask.${act}.title`, `ask.${act}.go`, `undo.${what.undo}`, ...what.effects.map((code) => `effect.${code}`)]) assert.ok(text.has(key), `${lang} ${key}`);
+      }
+    }
+  }
+});
+
+test("approvals: each kind says until when it holds and how to take it back", () => {
+  for (const lang of ["zh", "en"]) {
+    const text = interfaceText(lang);
+    for (const gate of ["network", "credential", "rm", "waiver", "release"]) {
+      const facts = L.approvalFacts({ gate, env: "dev" });
+      assert.equal(facts.env, "dev");
+      for (const key of [`grant.allows.${gate}`, `grant.until.${facts.until}`, `grant.back.${facts.back}`]) assert.ok(text.has(key), `${lang} ${key}`);
+    }
+  }
+  // The network stays on until the machine stops: the approval has no end of its own.
+  assert.equal(L.approvalFacts({ gate: "network" }).until, "stopped");
+  assert.equal(L.approvalFacts({ gate: "something new" }), null);
+});
+
+test("credentials: attaching is offered where the runtime would take it, with the reason where not", () => {
+  const view = (name, state, owner) => ({ list: { name, state, owner } });
+  const gh = { name: "gh", kind: "token", hosts: ["github.com"], attached_to: ["a"] };
+  const other = { name: "work", kind: "token", hosts: ["github.com"], attached_to: ["b"] };
+  const stations = [view("a", "ready", "agent"), view("b", "ready", "agent"), view("c", "ready", "user"), view("d", "stopped", "agent"), view("e", "ready", "agent")];
+  assert.deepEqual(L.attachChoices(gh, stations, [gh, other]), [
+    { env: "b", why: "host", clash: "work" },
+    { env: "c", why: "user", clash: null },
+    { env: "e", why: null, clash: null },
+  ]);
+});
+
+test("records: the filter asks each source only for what it can answer", () => {
+  const all = L.recordQueries({}, null);
+  assert.deepEqual([Boolean(all.evidence), all.history.length], [true, 1]);
+  const failed = L.recordQueries({ kind: "verdict", result: "fail", machine: "dev", since: "day" }, null);
+  assert.equal(failed.evidence.verdict, "fail");
+  assert.equal(failed.evidence.workspace, "dev");
+  assert.ok(failed.evidence.since);
+  assert.deepEqual(failed.history, []);
+  // Decisions are filed under their job, so they are asked for apart.
+  const dev = L.recordQueries({ machine: "dev" }, null);
+  assert.deepEqual(dev.history.map((query) => [query.params.env, query.params.method]), [["dev", undefined], [undefined, "approval.decide"]]);
+  // Changing the kind drops a result that means nothing there.
+  assert.equal(L.recordFilter({ kind: "verdict", result: "fail" }, { kind: "control" }).result, "all");
+  assert.equal(L.recordFilter({ kind: "verdict", result: "fail" }, { kind: "all" }).result, "fail");
+});
+
+test("records: loading earlier ones goes on from where each source ended, without a hole", () => {
+  const before = { evidence: "2026-01-02T00:00:00Z", history: [null] };
+  const next = L.recordQueries({}, before);
+  assert.equal(next.evidence.until, before.evidence);
+  assert.deepEqual(next.history, [], "the history was read to its beginning");
+  const rows = [{ created_at: "b" }, { created_at: "a" }];
+  assert.equal(L.pageReach(rows, "created_at", true), "a");
+  assert.equal(L.pageReach(rows, "created_at", false), null);
+  assert.deepEqual(L.mergeRows([{ id: 1, v: 1 }, { id: 2 }], [{ id: 1, v: 2 }], "id"), [{ id: 1, v: 2 }, { id: 2 }]);
+  // Evidence reaches back to 3 only: the history row at 2 waits until more is read.
+  const history = [{ seq: 1, ts: "2", target: "dev", method: "env.up", result: "ok" }, { seq: 2, ts: "4", target: "dev", method: "env.up", result: "ok" }];
+  const shown = L.recordRows({ evidence: [{ id: "e1", created_at: "3", workspace: "dev" }], history, reach: { evidence: "3", history: [null] }, filter: {} });
+  assert.deepEqual(shown.map((row) => row.key), ["event:2", "evidence:e1"]);
+  const found = L.recordRows({ evidence: [], history, reach: null, filter: { text: "UP 4" }, words: (row) => `up ${row.at}` });
+  assert.deepEqual(found.map((row) => row.key), ["event:2"]);
+});
+
+test("jobs: why one failed, and what a comparison found, come from its status", () => {
+  const report = L.jobReport({ state: "failed", exit_code: 2, created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:10Z", finished_at: "2026-01-01T00:00:40Z", error: { code: "X", message: "why" } });
+  assert.deepEqual([report.active, report.exit, report.message, report.tookMs], [false, 2, "why", 30000]);
+  assert.equal(L.jobReport(null), null);
+  const changes = L.changesOf({ files: { added: [{ path: "/a", kind: "dir" }], removed: [], modified: [{ path: "/b", content_changed: false }] }, packages: { status: "unavailable", detail: "no dpkg" }, skipped: ["/proc"] });
+  assert.deepEqual(changes.groups.map((group) => [group.key, group.lines.map((line) => line.sign + line.text)]), [["files", ["+/a", "~/b"]]]);
+  assert.deepEqual(changes.unread, ["no dpkg", "/proc"]);
+  assert.equal(L.changesOf({}), null);
+});
+
+test("claims: the line counts every claim once and never better than it is", () => {
+  const claim = (id, effect, more) => ({ id, effect, check: `checks/${id}.yaml`, at: "2026-01-01T00:00:00Z", head: null, baseline: null, ...more });
+  const claims = [claim("a", "caused"), claim("b", "already_true"), claim("c", "refuted"), claim("d", "no_evidence"), claim("e", "unconfirmed_check"), claim("f", "from the future"), claim("g", "caused", { withdrawn: true })];
+  const digest = L.claimsDigest({ claims });
+  assert.equal(digest.total, 6, "a withdrawn one does not count");
+  assert.deepEqual(digest.parts, [{ key: "confirmed", n: 2 }, { key: "refuted", n: 1 }, { key: "unconfirmed", n: 1 }, { key: "no_evidence", n: 2 }]);
+  assert.equal(digest.bad, true);
+  assert.equal(L.claimsDigest({ claims: [] }), null);
+  assert.equal(L.claimsDigest(null), null);
+  assert.equal(L.claimsDigest({ counts: { caused: 2, no_evidence: 1 } }).total, 3);
+  // What does not hold comes first, what was withdrawn last, without a mark.
+  const rows = L.claimRows({ claims });
+  assert.deepEqual(rows.map((row) => row.id).slice(0, 2), ["c", "e"]);
+  assert.equal(rows[rows.length - 1].id, "g");
+  assert.equal(rows[rows.length - 1].mark, null);
+  assert.equal(L.effectMark("from the future"), "claimed");
+});
+
+test("claims: a pair needs both verdicts", () => {
+  const head = { evidence: "e2", result: "pass" };
+  const baseline = { evidence: "e1", result: "fail" };
+  const claims = [{ id: "k1", check: "c", effect: "caused", head, baseline, at: "2" }, { id: "k2", check: "c", effect: "caused", head, baseline, at: "1" }, { id: "k3", check: "d", effect: "caused", head: { evidence: "e4", result: "pass" }, baseline: null, at: "3" }];
+  assert.deepEqual(L.verdictPairs({ claims }).map((pair) => [pair.claim, pair.base.evidence, pair.head.evidence, pair.mark]), [["k1", "e1", "e2", "caused"]]);
+  assert.deepEqual(L.verdictPairs(null), []);
+});
+
+test("checks: confirmed only for the content it has now, and accepted only once it was read", () => {
+  const claims = { claims: [{ id: "k", check: "a", check_sha256: "1", check_confirmed: true, sensitive: false, at: "1" }] };
+  assert.equal(L.checkState(null, null, "a"), null);
+  // Without a status there is nothing to accept from here.
+  assert.deepEqual(L.checkState(null, claims, "a"), { confirmed: true, changed: false, sha256: "1", accepted: null, acceptedAt: null, sensitive: false, accept: false });
+  // The status is newer than the claim: the file was edited since.
+  const edited = L.checkState({ sha256: "2", confirmed: false, confirmed_sha256: "1", confirmed_at: "t", changed_since_confirmed: true }, claims, "a");
+  assert.deepEqual([edited.confirmed, edited.changed, edited.accepted, edited.accept], [false, true, "1", true]);
+  assert.equal(L.checkState({ sha256: "2", confirmed: true }, null, "a").accept, false);
+  assert.equal(L.checkState({ sha256: null, confirmed: false }, null, "a").accept, false);
+});
+
+test("claims: an app without the commands is told from one whose command failed", () => {
+  assert.equal(L.commandMissing("Command claim_list not found"), true);
+  assert.equal(L.commandMissing({ code: "SYSEMBLE_NOT_FOUND", message: "workspace `dev` not found" }), false);
+  assert.equal(L.commandMissing("claim task failed: panicked"), false);
+  assert.equal(L.commandMissing(null), false);
+});
+
+test("budget: read from the summary's first line in both languages, peer targets added", () => {
+  const en = "Workspaces: 2 taking budget (at most 4), memory 6144 / 16384 MiB; 1 more archived\n  dev  ready";
+  const zh = "工位：2 台占着预算（上限 4 台），内存 6144 / 16384 MiB；另有 1 台已归档";
+  for (const text of [en, zh]) {
+    const budget = L.machineBudget(text, []);
+    assert.deepEqual([budget.used, budget.limit, budget.count, budget.most, budget.room, budget.full], [6144, 16384, 2, 4, 2, null], text);
+  }
+  const targets = [[{ state: "running", peer: true, memory_mb: 4096 }, { state: "running", peer: false, memory_mb: 9000 }, { state: "stopped", peer: true, memory_mb: 9000 }], null];
+  assert.deepEqual([L.machineBudget(en, targets).used, L.machineBudget(en, targets).room], [10240, 1]);
+  // Places run out before memory does, and the other way round.
+  assert.equal(L.machineBudget("Workspaces: 4 taking budget (at most 4), memory 8192 / 65536 MiB", []).full, "count");
+  assert.equal(L.machineBudget("Workspaces: 1 taking budget (at most 4), memory 8000 / 9830 MiB", []).full, "memory");
+  assert.equal(L.machineBudget("no workspaces", []), null);
+  assert.equal(L.machineBudget(null, []), null);
+});
+
+test("to do: groups come in the order of urgency, empty ones not at all", () => {
+  const groups = L.todoGroups([{ group: "notice" }, { group: "decide" }, { group: "claims" }, { group: "blocked" }]);
+  assert.deepEqual(groups.map((entry) => entry.group), ["blocked", "claims", "decide", "notice"]);
+});
+
+test("health: everything that can be wrong has a next step with words in both languages", () => {
+  assert.equal(L.healthAdvice({ kind: "helper", ok: true }), null);
+  for (const kind of ["helper", "guest_tool", "base_image", "image", "cli", "skill", "error", "runtime"]) {
+    const advice = L.healthAdvice({ kind, ok: false });
+    for (const lang of ["zh", "en"]) assert.ok(interfaceText(lang).has(`advice.${advice}`), `${lang} ${kind}`);
+  }
+});
+
+test("palette: every word has to match, evidence shows up once something is typed", () => {
+  const commands = [{ label: "Go to dev" }, { label: "Stop dev" }, { label: "Evidence e9", also: "e9 jmatrix", deep: true }];
+  assert.deepEqual(L.paletteMatches(commands, ""), commands.slice(0, 2));
+  assert.deepEqual(L.paletteMatches(commands, "dev stop").map((command) => command.label), ["Stop dev"]);
+  assert.deepEqual(L.paletteMatches(commands, "E9").map((command) => command.label), ["Evidence e9"]);
+  assert.deepEqual(L.paletteMatches(commands, "nothing"), []);
+});
+
+test("views that were pages of their own lead to where they went", () => {
+  assert.deepEqual(["tree", "evidence", "log", "inbox", "builder"].map(L.viewOf), ["stations", "records", "records", "inbox", "builder"]);
+  assert.equal(L.viewOf("elsewhere"), null);
+});
+
+test("marks: each has a shape, a word and an explanation, in both languages", () => {
+  const read = (name) => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", name), "utf8");
+  const html = read("index.html");
+  const css = read("style.css");
+  const marks = ["claimed", "pass", "fail", "inconclusive", "confirmed", "rejected", "waiting", "caused", "already", "regressed", "refuted", "unconfirmed", "accepted", "sensitive", "insensitive", "agent", "user", "moving", "frozen", "busy", "off", "failed"];
+  const shapes = new Set();
+  for (const kind of marks) {
+    const shape = new RegExp(`<symbol id="i-m-${kind}"[^>]*>(.*?)</symbol>`).exec(html);
+    assert.ok(shape, `no shape for ${kind}`);
+    shapes.add(shape[1]);
+    assert.ok(css.includes(`.mark.${kind}`), `no colour for ${kind}`);
+    for (const lang of ["zh", "en"]) {
+      const text = interfaceText(lang);
+      assert.ok(text.has(`mark.${kind}`) && text.has(`mark.${kind}.title`), `${lang} ${kind}`);
+    }
+  }
+  assert.equal(shapes.size, marks.length, "no two marks share a shape");
+});
+
+test("colours: every pair of text and surface in use meets 4.5 to 1 in both themes", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", "style.css"), "utf8");
+  const colours = (from) => {
+    const block = css.slice(css.indexOf(from));
+    return Object.fromEntries([...block.slice(0, block.indexOf("}")).matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/g)].map((found) => [found[1], found[2]]));
+  };
+  const light = colours(":root {");
+  const dark = colours(':root[data-theme="dark"] {');
+  // The dark colours stand twice, for the system's choice and the forced one.
+  assert.deepEqual(colours(':root:not([data-theme="light"]) {'), dark);
+  const lightness = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => {
+    const [high, low] = [lightness(a), lightness(b)].sort((x, y) => y - x);
+    return (high + 0.05) / (low + 0.05);
+  };
+  const pairs = [];
+  for (const surface of ["bg", "side", "sunken", "raised", "hover", "select"]) pairs.push(["text", surface], ["muted", surface]);
+  for (const surface of ["bg", "raised", "select", "sunken"]) pairs.push(["accent", surface]);
+  pairs.push(["on-fill", "accent-fill"], ["text", "agent-tint"], ["text", "you-tint"], ["text", "still-tint"], ["text", "fail-tint"]);
+  for (const mark of ["agent", "you", "still", "pass", "fail", "open"]) pairs.push([mark, "bg"], [mark, `${mark}-tint`], [mark, "side"], [mark, "select"], [mark, "sunken"]);
+  for (const [name, theme] of [["light", light], ["dark", dark]]) {
+    for (const [text, surface] of pairs) assert.ok(ratio(theme[text], theme[surface]) >= 4.5, `${name}: ${text} on ${surface} is ${ratio(theme[text], theme[surface]).toFixed(2)}`);
+  }
+});
+
+/* ------------------------- the evidence chain against the real answers (0030 §9) */
+
+const half = (id, verdict, role, other, more) => ({ id, verdict, created_at: `2026-01-01T00:00:${id.slice(1).padStart(2, "0")}Z`, check_file: "checks/a.yaml", job: "j1", pair: { id: "x1", role, other, ...more } });
+
+test("signing: the device owner confirms it, and the request says it cannot be undone", () => {
+  const [item] = L.pendingItems({ approvals: [{ job: "j", gate: "evidence_sign", env: null, summary: "s" }] }, 0);
+  assert.equal(item.needsOwner, true);
+  assert.deepEqual(L.approvalFacts(item), { gate: "evidence_sign", env: null, until: "forever", back: "none" });
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    for (const key of ["decide.gate.evidence_sign", "grant.allows.evidence_sign"]) assert.ok(words.has(key), `${lang} ${key}`);
+  }
+});
+
+test("pairs: named by the runtime, from either half, with or without a claim", () => {
+  const rows = [half("e1", "fail", "base", "e2", { effect: "caused" }), half("e2", "pass", "head", "e1", { effect: "caused" })];
+  const [pair] = L.evidencePairs(rows, null);
+  assert.deepEqual([pair.kind, pair.base, pair.head, pair.mark, pair.claim, pair.check], ["compare", { evidence: "e1", result: "fail" }, { evidence: "e2", result: "pass" }, "caused", null, "checks/a.yaml"]);
+  assert.deepEqual(L.pairView(rows[0], rows[1], null), L.pairView(rows[1], rows[0], null));
+  // The claim about them knows whether the check was confirmed; the pair does not.
+  const claims = { claims: [{ id: "k1", check: "checks/a.yaml", effect: "unconfirmed_check", base: "c8", at: "1", head: { evidence: "e2", result: "pass" }, baseline: { evidence: "e1", result: "fail" } }] };
+  const both = L.evidencePairs(rows, claims);
+  assert.equal(both.length, 1);
+  assert.deepEqual([both[0].claim, both[0].mark], ["k1", "unconfirmed"]);
+  // The other half was not read: its result is not made up.
+  assert.deepEqual(L.pairView(rows[1], null, null).base, { evidence: "e1", result: null });
+  // Two verdicts made one by one are a pair only the claim knows of.
+  assert.deepEqual(L.evidencePairs([], claims).map((one) => one.kind), ["compare"]);
+  // One side came to nothing, or an effect this page does not know.
+  for (const effect of ["inconclusive", "from the future"]) assert.equal(L.pairView(half("e2", "inconclusive", "head", "e1", { effect }), null, null).mark, "inconclusive");
+  assert.equal(L.pairView({ id: "e3", verdict: "pass" }, null, null), null);
+});
+
+test("pairs: a probe says whether the check found the defect, or that it is not known", () => {
+  const view = (more) => L.pairView(half("e5", "fail", "defect", "e4", more), half("e4", "pass", "control", "e5", more), null);
+  assert.deepEqual([view({ sensitive: true }).kind, view({ sensitive: true }).mark, view({ sensitive: false }).mark, view({}).mark], ["probe", "sensitive", "insensitive", null]);
+  assert.deepEqual([view({}).base.evidence, view({}).head.evidence], ["e4", "e5"]);
+});
+
+test("verdict: the state before the work and a run with a defect do not speak for the machine", () => {
+  const now = (rows, jobs) => (L.latestVerdict(L.stateVerdicts(rows, jobs)) || { row: {} }).row.id;
+  assert.equal(now([half("e1", "fail", "base", "e2"), half("e2", "pass", "head", "e1")]), "e2");
+  assert.equal(now([half("e4", "pass", "control", "e5"), half("e5", "fail", "defect", "e4")]), "e4");
+  // While it runs, or when it never finished, which half it was is not known.
+  const loose = [{ id: "e1", verdict: "pass", created_at: "1", job: "j0" }, { id: "e6", verdict: "fail", created_at: "2", job: "j6" }];
+  assert.equal(now(loose, [{ job: "j6", kind: "verify.compare" }]), "e1");
+  assert.equal(now(loose, [{ job: "j6", kind: "verify.run" }]), "e6");
+});
+
+test("trust: a checkpoint is not marked failed for a defect put in on purpose", () => {
+  const tree = { env: "dev", nodes: [{ id: "dev:c1", kind: "auto", evidence: [{ id: "e4", verdict: "pass" }, { id: "e5", verdict: "fail" }] }] };
+  const marked = L.markDefects(tree, [half("e4", "pass", "control", "e5"), half("e5", "fail", "defect", "e4")]);
+  assert.equal(L.nodeVerdict(tree.nodes[0]), "fail");
+  assert.equal(L.nodeVerdict(marked.nodes[0]), "pass");
+  assert.equal(marked.nodes[0].evidence.length, 2, "it is still listed");
+  assert.equal(L.markDefects(tree, []), tree);
+  assert.equal(L.markDefects(null, [half("e5", "fail", "defect", "e4")]), null);
+});
+
+test("check: all of it is shown, and what changed since it was accepted", () => {
+  const ops = (now, before) => L.checkLines(now, before).map((line) => line.op + line.text);
+  assert.deepEqual(ops("a\nb\n", null), ["a", "b", ""]);
+  assert.deepEqual(ops("a\nx\nc\nd", "a\nb\nc"), ["a", "-b", "+x", "c", "+d"]);
+  assert.deepEqual(ops("a", "a"), ["a"]);
+  // Whatever the change: without what was taken out it is the file now, and
+  // without what was put in it is the one accepted.
+  const lines = "a b c d e f g".split(" ");
+  for (let seed = 1; seed < 200; seed += 1) {
+    const pick = (n) => Array.from({ length: (seed * n) % 9 }, (_, i) => lines[(seed * n * (i + 3) + i * i) % 7]).join("\n");
+    const [now, before] = [pick(5), pick(7)];
+    const all = L.checkLines(now, before);
+    assert.equal(all.filter((line) => line.op !== "-").map((line) => line.text).join("\n"), now, `now ${seed}`);
+    assert.equal(all.filter((line) => line.op !== "+").map((line) => line.text).join("\n"), before, `before ${seed}`);
+  }
+  // Too large to line up: still all of both.
+  const big = (mark) => Array.from({ length: 2100 }, (_, n) => `${mark}${n}`).join("\n");
+  assert.equal(L.checkLines(big("a"), big("b")).length, 4200);
+});
+
+test("paths: whole ones only, said field by field", () => {
+  assert.equal(L.homeOf("/Users/lin/Library/Application Support/Sysemble"), "/Users/lin");
+  assert.equal(L.homeOf("/Volumes/x/sysemble"), null);
+  const read = (text, ending) => L.hostPath(text, "/Users/lin", ending);
+  assert.equal(read(" '/a/my file.tar' ").path, "/a/my file.tar");
+  assert.equal(read("~/x//y/").path, "/Users/lin/x/y");
+  assert.deepEqual(["", "a/b", "/a/../b", "/a\nb", "/", "~lin/x"].map((text) => read(text).problem), ["empty", "relative", "dots", "odd", "empty", "relative"]);
+  assert.equal(L.hostPath("~/x", null).problem, "relative");
+  assert.equal(read("/k/id_ed25519", ".pub").problem, "ending");
+  assert.deepEqual(L.exportDraft("e7", { out: "/x", format: "bundle", lang: "es" }).args, { id: "e7", out: "/x", format: "bundle", lang: "es" });
+  assert.equal(L.exportDraft("e7", { out: "/x", format: "junit", lang: "es" }).args.lang, null);
+  assert.deepEqual(L.signDraft("/x", { key: "/k.pub", identity: " " }), { problems: [], args: { dir: "/x", key: "/k.pub", identity: null } });
+  assert.deepEqual(L.signDraft("/x", { key: "", identity: "a".repeat(201) }).problems.map((one) => one.code), ["empty", "long"]);
+  assert.deepEqual(L.replayDraft({ bundle: "/b", stateId: "rs-0123456789ab" }), { problems: [], args: { bundle: "/b", stateId: "rs-0123456789ab", signers: null, withheld: null } });
+  assert.deepEqual(L.replayDraft({ bundle: "b", stateId: "", signers: "s" }).problems.map((one) => one.field), ["bundle", "signers", "stateId"]);
+});
+
+test("images: a reference keeps its name, a raw disk needs one", () => {
+  assert.deepEqual(L.imageDraft({ image: "sysemble-vm:0.5.0", name: "left over", out: "/o.tar" }), { problems: [], args: { image: "sysemble-vm:0.5.0", out: "/o.tar", name: null } });
+  assert.deepEqual(L.imageDraft({ image: "/d/disk.img", name: "debian:12.5.0", out: "/o.tar" }).args, { image: "/d/disk.img", out: "/o.tar", name: "debian:12.5.0" });
+  assert.deepEqual(L.imageDraft({ image: "/d/disk.img", name: "", out: "" }).problems.map((one) => one.field), ["out", "name"]);
+  assert.deepEqual(L.imageDraft({ image: "debian", out: "/o" }).problems.map((one) => one.code), ["image"]);
+  const snap = { setup: { image: { status: "ready", version: "0.5.0" } }, stations: [{ status: { image: "sysemble-vm:0.5.0" } }, { status: { image: "other:1.0.0" } }, { status: null }] };
+  assert.deepEqual(L.knownImages(snap), ["other:1.0.0", "sysemble-vm:0.5.0"]);
+  assert.deepEqual(L.knownImages(null), []);
+});
+
+test("offline: the machines still on the network are named", () => {
+  const view = (name, state, network) => ({ list: { name, state }, status: { channels: { network } } });
+  assert.deepEqual(L.onTheNetwork([view("a", "ready", "on"), view("b", "ready", "off"), view("c", "stopped", "on"), { list: { name: "d", state: "ready" }, status: null }]), ["a"]);
+});
+
+test("jobs: what the evidence chain's jobs left, never better than it is", () => {
+  const of = (kind, result) => L.jobOutcome({ kind, state: "succeeded", result });
+  const base = { checkpoint: "c1", evidence: "e1", result: "fail" };
+  const head = { checkpoint: "c2", evidence: "e2", result: "pass" };
+  assert.equal(of("verify.compare", { base, head, effect: "caused", check_confirmed: true }).mark, "caused");
+  assert.equal(of("verify.compare", { base, head, effect: "caused", check_confirmed: false }).mark, "unconfirmed");
+  // Bad news does not wait for a confirmation.
+  assert.equal(of("verify.compare", { base, head, effect: "refuted", check_confirmed: false }).mark, "refuted");
+  assert.deepEqual([of("verify.compare", { base, head: null, effect: "inconclusive" }).head, of("verify.compare", { base, head: null, effect: "inconclusive" }).mark], [null, "inconclusive"]);
+  const probe = of("verify.probe", { control: { evidence: "e1", result: "fail" }, evidence: null, result: null, sensitive: null, why: "w", defect: { name: "d" } });
+  assert.deepEqual([probe.kind, probe.head, probe.mark, probe.why], ["probe", null, null, "w"]);
+  assert.equal(of("evidence.sign", { evidence: "e7", key_fingerprint: "SHA256:x", identity: "lin" }).key, "SHA256:x");
+  assert.equal(of("checkpoint.export", { file: "/x", bytes: 1, manifest_sha256: "m" }).withheld.length, 0);
+  assert.equal(of("image.import", { image: "a:1.0.0", kind: "disk", dir: "/d", already_there: true }).again, true);
+  assert.equal(of("checkpoint.import", { state: { id: "rs-1" }, already_there: false }).state.id, "rs-1");
+  assert.equal(of("verify.run", { evidence: "e1" }), null);
+  assert.equal(L.jobOutcome({ kind: "verify.compare", result: null }), null);
+  assert.equal(L.jobOutcome(null), null);
+});
+
+test("replay: outcome, first difference, how the state is tied, and whose list of signers", () => {
+  const view = L.replayView({
+    outcome: "differs", evidence: "e9", verdict: "fail", at: "t", job: "j",
+    original: { evidence: "e7", verdict: "pass", signature: { signed: true, signer: "lin", signers: "bundle" } },
+    state: { id: "rs-1", tied_by: "names" },
+    first_difference: { run: 1, step: 3, kind: "assert exec", field: "exit_code", original: 0, replayed: null, may_vary: "command" },
+    environment_differences: ["runtime"],
+  });
+  assert.deepEqual([view.outcome, view.original, view.tied, view.weak, view.list, view.signer], ["differs", "e7", "names", true, "bundle", "lin"]);
+  assert.deepEqual(view.first, { run: 1, step: 3, kind: "assert exec", field: "exit_code", original: "0", replayed: "—", why: "command" });
+  const plain = L.replayView({ outcome: "reproduced", state: { tied_by: "state_digest" }, original: { signature: { signed: true, signers: "given" } } });
+  assert.deepEqual([plain.outcome, plain.weak, plain.list, plain.first], ["reproduced", false, "given", null]);
+  // Nothing unknown is taken for good.
+  const odd = L.replayView({ outcome: "splendid", state: { tied_by: "luck" }, original: {} });
+  assert.deepEqual([odd.outcome, odd.tied, odd.weak, odd.list], ["incomplete", "other", true, "none"]);
+});
+
+test("texts: every word for the evidence chain is there in both languages", () => {
+  const keys = [
+    ...["reproduced", "differs", "incomplete"].flatMap((one) => [`replay.${one}`, `replay.${one}.about`]),
+    ...["state_digest", "input_digests", "names", "other"].map((one) => `replay.tied.${one}`),
+    ...["given", "bundle", "none"].map((one) => `replay.list.${one}`),
+    ...["time", "hardware", "command"].map((one) => `replay.vary.${one}`),
+    ...["verdict", "reason", "exit_code", "steps", "runs", "other"].map((one) => `replay.field.${one}`),
+    ...["empty", "relative", "dots", "odd", "ending", "long", "state", "image", "name"].map((one) => `path.problem.${one}`),
+    ...L.EXPORT_FORMATS.map((one) => `out.format.${one}`),
+    ...["verify.replay", "evidence.sign", "image.export", "image.import", "checkpoint.export", "checkpoint.import"].map((one) => `job.kind.${one}`),
+    ...["evidence.export", "evidence.sign", "image.export", "image.import", "checkpoint.export", "checkpoint.import", "state.rm", "verify.replay"].flatMap((one) => [`op.${one}`, `op.${one}.tried`]),
+    ...["replay", "checkpoint", "image", "state"].map((one) => `carry.failed.${one}`),
+  ];
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    assert.deepEqual(keys.filter((key) => !words.has(key)), [], lang);
+  }
+});
+
+/* ----------------------- what a step looked at, and the software (0035, 0036) */
+
+test("outside: what the checker saw, and only what it saw", () => {
+  const look = (probe, verdict) => L.outsideLook({ verdict: verdict || "pass", probe: { from: "checker", elapsed_ms: 3, ...probe } });
+  assert.deepEqual(look({ seen: "open", tcp: 443, by: "syn_ack" }), { wanted: null, seen: "open", said: "open", port: 443, how: null, code: null, offered: [], typed: false, ms: 3, silent: false });
+  assert.deepEqual(["reset", "icmp_3_13", "odd", undefined].map((by) => [look({ seen: "closed", tcp: 1, by }).how, look({ seen: "closed", tcp: 1, by }).code]), [["reset", null], ["unreachable", 13], [null, null], [null, null]]);
+  const wanted = (params) => L.outsideLook({ params, probe: { from: "checker", seen: "closed", tcp: 1 } }).wanted;
+  assert.deepEqual([wanted({ probe: { tcp: 1, expect: "closed" } }), wanted({ probe: { ssh_password: "refused" } }), wanted(null)], ["closed", "refused", null]);
+  // Silence is said to be silence, also where the check lets it pass.
+  assert.deepEqual([look({ seen: "no_answer", tcp: 1 }).silent, look({ seen: "no_answer", tcp: 1 }, "inconclusive").silent, look({ seen: "closed", tcp: 1 }).silent], [true, false, false]);
+  assert.deepEqual([["publickey"], ["publickey", "keyboard-interactive"], ["password"]].map((offered) => look({ seen: "methods", offered }).typed), [false, true, true]);
+  assert.equal(look({ seen: "something new" }).seen, "other");
+  // The port assertion of check/v2 looks from within a network, not from outside.
+  assert.equal(L.outsideLook({ probe: { net: "lan", address: "10.0.0.2", port: 80, outcome: "open", elapsed_ms: 3 } }), null);
+  assert.equal(L.outsideLook({}), null);
+});
+
+test("software: the inventories of a verdict, and which of a pair can be compared", () => {
+  const record = (n) => ({ components: n });
+  const of = (...steps) => ({ runs: [{ run: 1, steps }, { run: 2, steps: [{ sbom: record(99) }] }] });
+  assert.deepEqual(L.inventoriesOf(of({ kind: "boot" }, { sbom: record(3) })), [{ target: null, record: { components: 3 } }]);
+  assert.deepEqual(L.inventoriesOf({ runs: [] }), []);
+  assert.deepEqual(L.inventoriesOf(null), []);
+  const one = of({ sbom: record(1) });
+  const two = of({ target: "a", sbom: record(1) }, { target: "b", sbom: record(2) });
+  assert.deepEqual(L.inventoryPairs(one, one), { ask: [null], half: false });
+  assert.deepEqual(L.inventoryPairs(two, two), { ask: ["a", "b"], half: false });
+  assert.deepEqual(L.inventoryPairs(two, of({ target: "b", sbom: record(2) })), { ask: ["b"], half: true });
+  assert.deepEqual(L.inventoryPairs(one, of()), { ask: [], half: true });
+  assert.deepEqual(L.inventoryPairs(of(), of()), { ask: [], half: false });
+});
+
+test("software: a long list is cut, and says by how much", () => {
+  const item = (n) => ({ name: `p${n}`, version: "1", purl: `pkg:deb/debian/p${n}@1` });
+  const view = L.inventoryDiff({ added: Array.from({ length: 5 }, (_, n) => item(n)), removed: [], changed: [{ name: "ssl", from: "1", to: "2", arch: null }], same: 7, statement: "s" }, 3);
+  assert.deepEqual(view.groups.map((group) => [group.key, group.n, group.lines.length, group.more]), [["changed", 1, 1, 0], ["added", 5, 3, 2]]);
+  assert.deepEqual(view.groups[0].lines[0], { sign: "~", text: "ssl 1 → 2", title: null });
+  assert.deepEqual(L.inventoryDiff({ added: [], removed: [], changed: [], same: 7 }, 3).groups, []);
+});
+
+test("software: the page's sentence stands for the runtime's own, word for word", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const source = fs.readFileSync(path.join(__dirname, "../../../crates/sysemble-api/src/methods/inventory.rs"), "utf8");
+  const said = /SBOM_STATEMENT: &str = "([^"]+)"/.exec(source)[1];
+  assert.equal(L.statementKnown(said), true);
+  assert.equal(L.statementKnown(`${said} And more.`), false);
+});
+
+test("evidence: the judged disk is named only where one was judged", () => {
+  const sha = "ab12".repeat(16);
+  assert.deepEqual(L.judgedState({ origin: { workspace: "dev", checkpoint: "c8" }, machine: { checkpoint_sha256: sha } }), { sha256: sha, short: "ab12ab12ab12…", checkpoint: "dev:c8" });
+  assert.equal(L.judgedState({ origin: { workspace: "dev", checkpoint: "c8" }, machine: {} }), null);
+  assert.equal(L.judgedState({ origin: { workspace: "dev", checkpoint: "c8" } }), null);
+});
+
+test("states: removing one is asked first and cannot be undone", () => {
+  const what = L.confirmation("state_rm", {});
+  assert.deepEqual([what.danger, what.undo], [true, "none"]);
+  const keys = [...what.effects.map((code) => `effect.${code}`), "ask.state_rm.title", "ask.state_rm.go", ...["open", "closed.reset", "closed.unreachable", "closed.plain", "no_answer", "methods", "let_in", "other", "wanted.open", "wanted.closed", "wanted.refused"].map((one) => `look.${one}`), "software.added", "software.removed", "software.changed", "reason.no_inventory"];
+  for (const lang of ["zh", "en"]) assert.deepEqual(keys.filter((key) => !interfaceText(lang).has(key)), [], lang);
 });

@@ -15,6 +15,7 @@ pub mod keychain_mac;
 pub mod notices;
 #[cfg(target_os = "macos")]
 pub mod notify_mac;
+pub mod offline;
 pub mod options;
 #[cfg(target_os = "macos")]
 pub mod owner_mac;
@@ -34,7 +35,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use sysemble_api::{ApiError, EnvListItem, JobSummary};
+use sysemble_api::{ApiError, EnvListItem, JobSummary, Lang};
 use sysemble_runtime::exec::local::LocalExecutor;
 use sysemble_runtime::supervisor::{
     AwakeState, BudgetLimits, NoAddressProbe, PlatformSleepGuard, StaticKeyProvider,
@@ -160,6 +161,9 @@ pub struct DesktopApp {
     /// the number the page knows it by.
     display: Mutex<Option<(u64, Arc<self::display::Display>)>>,
     display_count: std::sync::atomic::AtomicU64,
+    /// The language the interface is in; every in-process call carries it.
+    /// `None` until the window shell has said it.
+    lang: Mutex<Option<Lang>>,
 }
 
 impl DesktopApp {
@@ -238,6 +242,7 @@ impl DesktopApp {
             for_a_person: options.system_owner_check,
             display: Mutex::new(None),
             display_count: std::sync::atomic::AtomicU64::new(0),
+            lang: Mutex::new(None),
         };
         if let Some(supervisor) = app.runtime.runtime().supervisor() {
             setup.start_image_install(supervisor, options.provision.clone());
@@ -279,9 +284,24 @@ impl DesktopApp {
         self.runtime.ready()
     }
 
+    /// The language the interface is in from now on.
+    pub fn set_lang(&self, lang: Lang) {
+        *self
+            .lang
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(lang);
+    }
+
+    /// Run a method as the user, answered in the interface's language. All
+    /// of the app's in-process calls go through here.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, ApiError> {
+        let lang = *self
+            .lang
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.runtime
-            .call_in_process(method, params, InProcessIdentity::User)
+            .runtime()
+            .call_in_process_in(method, params, InProcessIdentity::User, lang)
     }
 
     pub fn runtime_view(&self) -> RuntimeView {
@@ -544,6 +564,189 @@ impl DesktopApp {
 
     pub fn down(&self, env: &str) -> ActionResult {
         self.action("env.down", json!({ "env": env }))
+    }
+
+    /// Start a stopped or failed workspace again as it was: the same
+    /// repository, size and network. `env.up` fills what is left out with
+    /// its own defaults (network on, 4096 MiB), so all of it is stated.
+    pub fn start_again(&self, env: &str) -> ActionResult {
+        let status = match self.call("env.status", json!({ "env": env })) {
+            Ok(status) => status,
+            Err(error) => return ActionResult::err(UiError::from_api("env.status", error)),
+        };
+        self.action("env.up", start_params(env, &status))
+    }
+
+    /// Put a workspace back to one of its checkpoints.
+    pub fn env_restore(&self, env: &str, checkpoint: &str) -> ActionResult {
+        self.action(
+            "env.restore",
+            json!({ "env": env, "checkpoint": checkpoint }),
+        )
+    }
+
+    /// Start the comparison of a checkpoint's disk with the one it is
+    /// compared with in the review pack: a job.
+    pub fn review_changes(&self, env: &str, node: &str) -> ActionResult {
+        self.action("review.diff", json!({ "env": env, "node": node }))
+    }
+
+    /// Open or close the native window with a workspace's screen (MV contract
+    /// 2.1). `fullscreen` goes only with `open`; the runtime checks both.
+    pub fn env_window(&self, env: &str, action: &str, fullscreen: Option<bool>) -> ActionResult {
+        self.action(
+            "env.window",
+            window_params(json!({ "env": env, "action": action }), fullscreen),
+        )
+    }
+
+    /// The same for the window of a peer target.
+    pub fn target_window(
+        &self,
+        env: &str,
+        name: Option<&str>,
+        action: &str,
+        fullscreen: Option<bool>,
+    ) -> ActionResult {
+        let mut params = json!({ "env": env, "action": action });
+        if let Some(name) = name {
+            params["name"] = json!(name);
+        }
+        self.action("target.window", window_params(params, fullscreen))
+    }
+
+    /// Export one piece of evidence into `out` (design 0032). `format` is
+    /// `bundle`, `junit` or `sarif`; `lang` is the report's language and
+    /// may be `es`. Without them the runtime takes the bundle and the app's
+    /// language.
+    pub fn evidence_export(
+        &self,
+        id: &str,
+        out: &str,
+        format: Option<&str>,
+        lang: Option<&str>,
+    ) -> ActionResult {
+        let mut params = json!({ "id": id, "out": out });
+        if let Some(format) = format {
+            params["format"] = json!(format);
+        }
+        if let Some(lang) = lang {
+            params["lang"] = json!(lang);
+        }
+        self.action("evidence.export", params)
+    }
+
+    /// What two pieces of evidence have apart in their software inventories
+    /// (design 0036). `target` names one when a piece of evidence has the
+    /// inventories of several.
+    pub fn evidence_sbom_diff(&self, base: &str, head: &str, target: Option<&str>) -> ActionResult {
+        let mut params = json!({ "base": base, "head": head });
+        if let Some(target) = target {
+            params["target"] = json!(target);
+        }
+        self.action("evidence.sbom_diff", params)
+    }
+
+    /// Sign an exported bundle with the user's own key: asks the device
+    /// owner. The answer names the job whose result is the signature.
+    pub fn evidence_sign(
+        &self,
+        dir: &str,
+        key: &str,
+        identity: Option<&str>,
+    ) -> self::decisions::Decided {
+        let decided = self::decisions::sign_evidence(self, self.owner.as_ref(), dir, key, identity);
+        self.trace(&format!("evidence.sign -> {}", decided_word(&decided)));
+        decided
+    }
+
+    /// Images and checkpoints as files, and a verdict run again (design
+    /// 0034). Paths are absolute: the app chose them in a file dialog. Each
+    /// answers with a job; the view follows it like any other.
+    pub fn image_export(&self, image: &str, out: &str, name: Option<&str>) -> ActionResult {
+        let mut params = json!({ "image": image, "out": out });
+        if let Some(name) = name {
+            params["name"] = json!(name);
+        }
+        self.action("image.export", params)
+    }
+
+    pub fn image_import(&self, file: &str) -> ActionResult {
+        self.action("image.import", json!({ "file": file }))
+    }
+
+    pub fn checkpoint_export(&self, env: &str, checkpoint: &str, out: &str) -> ActionResult {
+        self.action(
+            "checkpoint.export",
+            json!({ "env": env, "checkpoint": checkpoint, "out": out }),
+        )
+    }
+
+    pub fn replay_state_import(&self, file: &str) -> ActionResult {
+        self.action("checkpoint.import", json!({ "file": file }))
+    }
+
+    /// The imported states and the replays made of them. Answers at once.
+    pub fn state_list(&self) -> ActionResult {
+        self.action("state.list", json!({}))
+    }
+
+    /// Remove an imported state; the evidence of its replays stays. Answers
+    /// at once, and refuses while a replay uses the state.
+    pub fn state_rm(&self, state: &str) -> ActionResult {
+        self.action("state.rm", json!({ "state": state }))
+    }
+
+    pub fn verify_replay(
+        &self,
+        bundle: &str,
+        state: &str,
+        signers: Option<&str>,
+        withheld: Option<&str>,
+    ) -> ActionResult {
+        let mut params = json!({ "bundle": bundle, "state": state });
+        for (key, value) in [("signers", signers), ("withheld", withheld)] {
+            if let Some(value) = value {
+                params[key] = json!(value);
+            }
+        }
+        self.action("verify.replay", params)
+    }
+
+    /// What was claimed about a workspace, and what the evidence says of each
+    /// claim now (MC contract, section 4).
+    pub fn claim_list(&self, env: &str) -> ActionResult {
+        self.action("claim.list", json!({ "env": env }))
+    }
+
+    /// Whether a person has confirmed a check file as it is now.
+    pub fn check_status(&self, env: &str, path: &str) -> ActionResult {
+        self.action("check.status", json!({ "env": env, "path": path }))
+    }
+
+    /// A check file in full, and the version confirmed last when it is
+    /// another: what a person reads before confirming.
+    pub fn check_show(&self, env: &str, path: &str) -> ActionResult {
+        self.action("check.show", json!({ "env": env, "path": path }))
+    }
+
+    /// Confirm a check file. `sha256` is that of the content the page showed;
+    /// the runtime refuses when the file has another content by now.
+    pub fn check_confirm(&self, env: &str, path: &str, sha256: Option<&str>) -> ActionResult {
+        let mut params = json!({ "env": env, "path": path });
+        if let Some(sha256) = sha256 {
+            params["sha256"] = json!(sha256);
+        }
+        self.action("check.confirm", params)
+    }
+
+    /// Judge a check on the state before the work and on the state now. The
+    /// answer is a job (`{"job": ..}`); the pair is its result.
+    pub fn verify_compare(&self, env: &str, check: &str, base: &str) -> ActionResult {
+        self.action(
+            "verify.compare",
+            json!({ "env": env, "check": check, "base": base }),
+        )
     }
 
     /// One picture of a target's screen for the live view (design 0022 §3).
@@ -819,6 +1022,11 @@ impl DesktopApp {
         decided
     }
 
+    /// The user attaches a credential to one workspace.
+    pub fn attach_credential(&self, env: &str, name: &str) -> ActionResult {
+        self.action("credential.attach", json!({"env": env, "name": name}))
+    }
+
     /// The user takes a credential off one workspace.
     pub fn detach_credential(&self, env: &str, name: &str) -> ActionResult {
         self.action("credential.detach", json!({"env": env, "name": name}))
@@ -848,6 +1056,23 @@ impl DesktopApp {
                 ActionResult::ok(serde_json::to_value(settings).unwrap_or(Value::Null))
             }
             Err(error) => ActionResult::err(UiError::internal("notices", error.to_string())),
+        }
+    }
+
+    /// Whether the runtime works without a network, and what says so.
+    pub fn offline(&self) -> self::offline::OfflineView {
+        self::offline::view(&self.home)
+    }
+
+    /// The switch for it, from Settings. The answer is what holds then: the
+    /// environment may still say offline.
+    pub fn save_offline(&self, offline: bool) -> ActionResult {
+        match self::offline::save(&self.home, offline) {
+            Ok(()) => {
+                self.trace(&format!("offline={offline}"));
+                ActionResult::ok(serde_json::to_value(self.offline()).unwrap_or(Value::Null))
+            }
+            Err(message) => ActionResult::err(UiError::internal("offline", message)),
         }
     }
 
@@ -884,6 +1109,7 @@ impl DesktopApp {
             "terminal" => self.open_terminal(env),
             "changes" => self.handover_changes(env),
             "down" => self.down(env),
+            "start" => self.start_again(env),
             other => ActionResult::err(UiError {
                 method: "station_action".to_string(),
                 code: sysemble_api::ErrorCode::SysembleInvalidArgument
@@ -892,7 +1118,7 @@ impl DesktopApp {
                 message: format!("unknown station action `{other}`"),
                 retryable: false,
                 next: Some(
-                    "use takeover, handback, discard, terminal, changes or down".to_string(),
+                    "use takeover, handback, discard, terminal, changes, down or start".to_string(),
                 ),
             }),
         }
@@ -1076,6 +1302,30 @@ fn vault(system: bool) -> Arc<dyn sysemble_runtime::credential::store::Vault> {
     }
     let _ = system;
     Arc::new(sysemble_runtime::credential::store::NoVault)
+}
+
+/// `fullscreen` is left out when the page did not name it: the runtime takes
+/// that as "leave it as it is".
+fn window_params(mut params: Value, fullscreen: Option<bool>) -> Value {
+    if let Some(fullscreen) = fullscreen {
+        params["fullscreen"] = json!(fullscreen);
+    }
+    params
+}
+
+/// `env.up` for a workspace that is there already, from its `env.status`.
+fn start_params(env: &str, status: &Value) -> Value {
+    let mut params = json!({
+        "name": env,
+        "cpus": status["cpus"],
+        "memory_mb": status["memory_mb"],
+        "repo_mode": status["repo"]["access"],
+        "network": status["channels"]["network"],
+    });
+    if status["repo"]["access"] != "none" {
+        params["repo"] = status["repo"]["host"].clone();
+    }
+    params
 }
 
 fn decided_word(decided: &self::decisions::Decided) -> String {

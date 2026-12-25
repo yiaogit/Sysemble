@@ -138,6 +138,11 @@ pub fn sentence(notice: &Notice, tongue: Tongue) -> String {
             (Gate::Release, false) => {
                 "The agent wants to sign a release statement; waiting for your approval".to_string()
             }
+            // The person may be the one who asked.
+            (Gate::EvidenceSign, true) => "有一个证据包等你批准签名".to_string(),
+            (Gate::EvidenceSign, false) => {
+                "An evidence bundle is waiting for your approval to be signed".to_string()
+            }
         },
         Notice::Approvals(count) if zh => format!("有 {count} 件事等你批准"),
         Notice::Approvals(count) => format!("{count} requests are waiting for your approval"),

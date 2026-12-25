@@ -188,10 +188,15 @@ pub fn decide_approval(
     note: Option<String>,
 ) -> Decided {
     let gate = gate_of(caller, job);
-    let needed = approve && matches!(gate.as_deref(), Some("waiver") | Some("release"));
+    let needed = approve
+        && matches!(
+            gate.as_deref(),
+            Some("waiver") | Some("release") | Some("evidence_sign")
+        );
     let reason = match gate.as_deref() {
         Some("waiver") => "approve a waiver of a baseline deviation",
         Some("release") => "approve signing a release",
+        Some("evidence_sign") => "sign an evidence bundle with your key",
         _ => "approve a request",
     };
     if let Some(stopped) = owner_first(owner, needed, reason) {
@@ -317,11 +322,67 @@ pub fn remove_credential(caller: &dyn InProcessCaller, name: &str) -> Decided {
     send(caller, "credential.rm", json!({"name": name}))
 }
 
+/// `evidence.sign` (design 0032 §6) by the user: the request goes the way
+/// every request to sign goes, held for approval, and is approved here once
+/// the device owner has been verified. When that does not pass, the request
+/// is closed again rather than left waiting. `Done` carries the job whose
+/// result is the signature.
+pub fn sign_evidence(
+    caller: &dyn InProcessCaller,
+    owner: &dyn OwnerCheck,
+    dir: &str,
+    key: &str,
+    identity: Option<&str>,
+) -> Decided {
+    let mut params = json!({"dir": dir, "key": key});
+    if let Some(identity) = identity.filter(|identity| !identity.trim().is_empty()) {
+        params["identity"] = json!(identity);
+    }
+    let error = match caller.call_in_process("evidence.sign", params) {
+        Ok(answer) => return Decided::Done { answer },
+        Err(error) => error,
+    };
+    let job = error
+        .details
+        .as_ref()
+        .filter(|_| error.code == sysemble_api::ErrorCode::SysembleApprovalRequired)
+        .and_then(|details| details["job"].as_str())
+        .map(str::to_string);
+    let Some(job) = job else {
+        return Decided::Refused {
+            error: UiError::from_api("evidence.sign", error),
+        };
+    };
+    let decided = decide_approval(caller, owner, &job, true, None);
+    if matches!(decided, Decided::NotSent { .. }) {
+        let note = "the device owner was not verified".to_string();
+        decide_approval(caller, owner, &job, false, Some(note));
+    }
+    decided
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
     use sysemble_api::ApiError;
+
+    #[test]
+    fn the_evidence_chain_is_read_but_not_changed_through_the_reading_path() {
+        for method in ["state.list", "claim.list", "check.show", "evidence.get"] {
+            assert!(readable(method), "{method}");
+        }
+        for method in [
+            "state.rm",
+            "check.confirm",
+            "evidence.export",
+            "evidence.sign",
+            "image.import",
+            "verify.replay",
+        ] {
+            assert!(!readable(method), "{method}");
+        }
+    }
 
     struct Recorder {
         calls: Mutex<Vec<(String, Value)>>,
@@ -609,5 +670,48 @@ mod tests {
         assert_eq!(view.count(), 1, "a note, not a request");
         caller.gates_now["source"] = json!("ok");
         assert!(!build_pending(&caller).rules_changed_outside);
+    }
+
+    #[test]
+    fn signing_evidence_asks_the_owner_and_closes_the_request_when_it_does_not_pass() {
+        struct Signing(Recorder);
+        impl InProcessCaller for Signing {
+            fn call_in_process(&self, method: &str, params: Value) -> Result<Value, ApiError> {
+                let answer = self.0.call_in_process(method, params);
+                if method != "evidence.sign" {
+                    return answer;
+                }
+                Err(
+                    ApiError::new(sysemble_api::ErrorCode::SysembleApprovalRequired, "waits")
+                        .with_details(json!({"job": "jwaiting0001", "gate": "evidence_sign"})),
+                )
+            }
+        }
+        let caller = Signing(Recorder::new("evidence_sign"));
+        let check = answer(OwnerAnswer::Passed);
+        let decided = sign_evidence(&caller, &check, "/tmp/e1", "/tmp/k.pub", Some(" "));
+        assert!(matches!(decided, Decided::Done { .. }));
+        assert_eq!(
+            caller.0.sent("evidence.sign"),
+            [json!({"dir": "/tmp/e1", "key": "/tmp/k.pub"})]
+        );
+        assert_eq!(
+            caller.0.sent("approval.decide"),
+            [json!({"job": "jwaiting0001", "decision": "approve", "auth": "device_owner"})]
+        );
+        assert_eq!(*check.1.lock().unwrap(), 1);
+
+        let caller = Signing(Recorder::new("evidence_sign"));
+        let check = answer(OwnerAnswer::Cancelled);
+        let decided = sign_evidence(&caller, &check, "/tmp/e1", "/tmp/k.pub", None);
+        assert_eq!(
+            decided,
+            Decided::NotSent {
+                owner: OwnerAnswer::Cancelled
+            }
+        );
+        let sent = caller.0.sent("approval.decide");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["decision"], "deny");
     }
 }

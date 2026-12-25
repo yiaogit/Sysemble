@@ -12,6 +12,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde_json::json;
+use sysemble_api::i18n::has_chinese;
+use sysemble_api::Lang;
 use sysemble_desktop_lib::host::{DesktopApp, StartOutcome};
 
 fn repo_root() -> std::path::PathBuf {
@@ -34,7 +36,7 @@ fn app_assembly_starts_a_runtime_the_cli_can_see() {
 
     let hello = support::socket_frame(&fixture.socket(), "hello", json!({}), "agent");
     assert_eq!(hello["result"]["ready"], true, "hello: {hello}");
-    assert_eq!(hello["result"]["protocol"], 9);
+    assert_eq!(hello["result"]["protocol"], 11);
 
     let cli = repo_root().join("target/debug/sysemble");
     if !cli.is_file() {
@@ -640,5 +642,271 @@ fn the_fast_path_to_a_screen_opens_only_while_the_user_controls_the_workspace() 
         .collect();
     assert_eq!(left, Vec::<String>::new());
 
+    host.shutdown();
+}
+
+#[test]
+fn the_app_opens_and_closes_a_workspace_window_in_the_language_of_the_interface() {
+    let mut fixture = support::Fixture::new("window");
+    let helper = support::ScriptedHelper::install(fixture.home());
+    fixture.helper = helper.program();
+    let manifest = fixture
+        .image_root
+        .join("sysemble-vm-0.4.0/sysemble-vm.json");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replace(r#""dev":{"#, r#""dev":{"display":true,"#),
+    )
+    .unwrap();
+
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    host.set_lang(Lang::En);
+    let up = host
+        .call(
+            "env.up",
+            json!({"name": "dev", "repo": fixture.repo.display().to_string(), "display": true}),
+        )
+        .expect("env.up with a display");
+    let job = up["job"].as_str().expect("a job").to_string();
+    let waited = host
+        .call("job.wait", json!({"job": job, "timeout_s": 30}))
+        .expect("job.wait");
+    assert_eq!(waited["state"], "succeeded", "{waited}");
+
+    // Not in the user's hands yet: refused, with what to do about it.
+    let refused = host.env_window("dev", "open", None).error.expect("refused");
+    assert_eq!(refused.method, "env.window");
+    assert_eq!(refused.code, "SYSEMBLE_INVALID_ARGUMENT");
+    assert!(!has_chinese(&refused.message), "{}", refused.message);
+    assert!(refused.next.is_some_and(|next| !has_chinese(&next)));
+    host.set_lang(Lang::Zh);
+    let refused = host.env_window("dev", "open", None).error.expect("refused");
+    assert!(has_chinese(&refused.message), "{}", refused.message);
+    host.set_lang(Lang::En);
+
+    // Nobody else may, whoever they say they are.
+    let frame = support::socket_frame(
+        &fixture.socket(),
+        "env.window",
+        json!({"env": "dev", "action": "open"}),
+        "user",
+    );
+    assert_eq!(
+        support::socket_error_code(&frame),
+        "SYSEMBLE_USER_IN_CONTROL",
+        "{frame}"
+    );
+
+    assert!(host.takeover("dev").ok);
+    let opened = host.env_window("dev", "open", None);
+    assert!(opened.ok, "{:?}", opened.error);
+    let opened = opened.data.unwrap();
+    assert_eq!(opened["open"], true);
+    assert_eq!(opened["fullscreen"], false);
+    let full = host.env_window("dev", "open", Some(true)).data.unwrap();
+    assert_eq!(full["fullscreen"], true);
+    let status = host.call("env.status", json!({"env": "dev"})).unwrap();
+    assert_eq!(status["display"]["window_open"], true, "{status}");
+    assert_eq!(status["display"]["window_known"], true);
+
+    // Closed in the window itself: the history has it in the same language.
+    helper.script(
+        "dev",
+        "events",
+        &json!({"kind": "close", "cause": "window"}),
+    );
+    let row = |host: &DesktopApp| {
+        let history = host.call("history.query", json!({"limit": 50})).unwrap();
+        history["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["session"] == "ui:window")
+            .cloned()
+    };
+    assert!(support::wait_until(Duration::from_secs(10), || row(&host).is_some()));
+    let row = row(&host).unwrap();
+    assert_eq!(row["method"], "env.window");
+    assert_eq!(row["target"], "dev");
+    assert_eq!(row["summary"], "window closed (close button)");
+
+    // The next one is opened in Chinese and closed from the page.
+    host.set_lang(Lang::Zh);
+    assert!(host.env_window("dev", "open", None).ok);
+    let closed = host.env_window("dev", "close", None).data.unwrap();
+    assert_eq!(closed["open"], false);
+    let commands: Vec<_> = helper
+        .window_commands("dev")
+        .into_iter()
+        .filter(|command| command["cause"] == "app")
+        .collect();
+    let said: Vec<_> = commands
+        .iter()
+        .map(|command| {
+            (
+                command["action"].as_str().unwrap(),
+                command["lang"].as_str(),
+                command["fullscreen"].as_bool(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("open", Some("en"), None),
+            ("open", Some("en"), Some(true)),
+            ("open", Some("zh"), None),
+            ("close", None, None),
+        ],
+        "{commands:?}"
+    );
+
+    // A target that is not there; `close` with `fullscreen`.
+    let missing = host.target_window("dev", Some("t1"), "open", None);
+    let missing = missing.error.expect("no such target");
+    assert_eq!(missing.method, "target.window");
+    assert_eq!(missing.code, "SYSEMBLE_NOT_FOUND");
+    let wrong = host.env_window("dev", "close", Some(true));
+    assert_eq!(
+        wrong.error.expect("refused").code,
+        "SYSEMBLE_INVALID_ARGUMENT"
+    );
+
+    host.shutdown();
+}
+
+#[test]
+fn a_person_goes_back_to_a_checkpoint_and_starts_a_stopped_workspace_as_it_was() {
+    let fixture = support::Fixture::new("restore");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    // Not the defaults of `env.up`, which are the network on and 4096 MiB.
+    let up = host
+        .call(
+            "env.up",
+            json!({
+                "name": "dev", "repo": fixture.repo.display().to_string(),
+                "repo_mode": "ro", "network": "off", "memory_mb": 2048, "cpus": 2
+            }),
+        )
+        .expect("env.up");
+    let wait = |job: &serde_json::Value| {
+        host.call("job.wait", json!({"job": job, "timeout_s": 30}))
+            .expect("job.wait")["state"]
+            .clone()
+    };
+    assert_eq!(wait(&up["job"]), "succeeded");
+    let before = host.call("env.status", json!({"env": "dev"})).unwrap();
+
+    let disk = fixture.home().join("workspaces/dev/vm-disk.img");
+    fs::write(&disk, b"kept").unwrap();
+    assert!(host.station_action("dev", "takeover").ok);
+    fs::write(&disk, b"changed").unwrap();
+    let restored = host.env_restore("dev", "c1");
+    assert!(restored.ok, "{:?}", restored.error);
+    assert_eq!(restored.data.unwrap()["checkpoint"], "c1");
+    assert_eq!(fs::read(&disk).unwrap(), b"kept");
+    // Going back does not hand the machine back.
+    let status = host.call("env.status", json!({"env": "dev"})).unwrap();
+    assert_eq!(status["owner"], "user", "{status}");
+    assert_eq!(status["state"], "ready", "{status}");
+
+    let missing = host.env_restore("dev", "c99").error.expect("no such one");
+    assert_eq!(missing.method, "env.restore");
+    assert_eq!(missing.code, "SYSEMBLE_NOT_FOUND");
+    let history = host.call("history.query", json!({"env": "dev"})).unwrap();
+    let row = history["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["method"] == "env.restore" && record["result"] == "ok")
+        .cloned()
+        .expect("a history row");
+    assert_eq!(row["actor"], "user");
+
+    // Stopped, then started again: the same network, repository and size.
+    assert!(host.station_action("dev", "handback").ok);
+    assert!(host.station_action("dev", "down").ok);
+    let started = host.station_action("dev", "start");
+    assert!(started.ok, "{:?}", started.error);
+    assert_eq!(wait(&started.data.unwrap()["job"]), "succeeded");
+    let after = host.call("env.status", json!({"env": "dev"})).unwrap();
+    for field in ["state", "cpus", "memory_mb", "channels", "repo", "image"] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+
+    // What is not there is refused under the runtime's own code.
+    assert_eq!(
+        host.station_action("nobody", "start").error.unwrap().code,
+        "SYSEMBLE_NOT_FOUND"
+    );
+    let unknown = host.attach_credential("dev", "gh").error.expect("refused");
+    assert_eq!(unknown.method, "credential.attach");
+    assert_eq!(unknown.code, "SYSEMBLE_NOT_FOUND");
+    let nothing = host.review_changes("dev", "c99").error.expect("refused");
+    assert_eq!(nothing.method, "review.diff");
+    assert_eq!(nothing.code, "SYSEMBLE_NOT_FOUND");
+
+    host.shutdown();
+}
+
+/// The commands behind the claims of a machine's page: what each hands to
+/// the page, under the names the page reads.
+#[test]
+fn the_app_lists_claims_shows_a_check_and_confirms_what_was_shown() {
+    let fixture = support::Fixture::new("claims");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    let up = host
+        .call(
+            "env.up",
+            json!({"name": "dev", "repo": fixture.repo.display().to_string()}),
+        )
+        .expect("env.up");
+    let job = up["job"].as_str().expect("a job").to_string();
+    host.call("job.wait", json!({"job": job, "timeout_s": 30}))
+        .expect("job.wait");
+    std::fs::write(
+        fixture.repo.join("target.yaml"),
+        "apiVersion: sysemble.dev/target/v1\nbackend: workspace\nimage: checkpoint\narch: aarch64\n",
+    )
+    .unwrap();
+    let text = "apiVersion: sysemble.dev/check/v1\ntarget: target.yaml\nsteps:\n  - boot: {}\n  - assert: {exec: \"true\"}\n";
+    std::fs::write(fixture.repo.join("check.yaml"), text).unwrap();
+
+    assert_eq!(host.claim_list("dev").data.unwrap()["claims"], json!([]));
+    host.call(
+        "claim.add",
+        json!({"env": "dev", "text": "it boots", "check": "check.yaml"}),
+    )
+    .expect("claim.add");
+    let listed = host.claim_list("dev").data.unwrap();
+    let claim = &listed["claims"][0];
+    assert_eq!(claim["effect"], "no_evidence");
+    assert_eq!(claim["withdrawn"], false);
+    assert_eq!(claim["check_confirmed"], false);
+    assert_eq!(listed["counts"]["no_evidence"], 1);
+
+    let shown = host.check_show("dev", "check.yaml").data.unwrap();
+    assert_eq!(shown["content"], text);
+    let status = host.check_status("dev", "check.yaml").data.unwrap();
+    assert_eq!(status["confirmed"], false);
+    assert_eq!(status["sha256"], shown["sha256"]);
+    let another = host.check_confirm("dev", "check.yaml", Some(&"0".repeat(64)));
+    assert_eq!(
+        another.error.expect("refused").code,
+        "SYSEMBLE_INVALID_ARGUMENT"
+    );
+    let confirmed = host.check_confirm("dev", "check.yaml", shown["sha256"].as_str());
+    assert_eq!(confirmed.data.unwrap()["confirmed"], true);
+    // Without the digest it is what is there now.
+    assert!(host.check_confirm("dev", "check.yaml", None).ok);
+
+    let refused = host.verify_compare("dev", "check.yaml", "c9");
+    let error = refused.error.expect("no such checkpoint");
+    assert_eq!(error.method, "verify.compare");
+    assert_eq!(error.code, "SYSEMBLE_NOT_FOUND");
     host.shutdown();
 }

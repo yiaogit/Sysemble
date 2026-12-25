@@ -140,6 +140,51 @@ impl Fixture {
     }
 }
 
+/// The runtime tests' helper whose behaviour a test scripts, with a window
+/// (`scripted-helper.py` says what a script can hold).
+pub struct ScriptedHelper {
+    dir: PathBuf,
+}
+
+impl ScriptedHelper {
+    pub fn install(home: &Path) -> Self {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../crates/sysemble-runtime/tests/fixtures/scripted-helper.py");
+        let dir = home.join("stand-in");
+        fs::create_dir_all(&dir).unwrap();
+        let helper = Self { dir };
+        fs::copy(&source, helper.program()).expect("copy the scripted helper");
+        fs::set_permissions(helper.program(), fs::Permissions::from_mode(0o755)).unwrap();
+        helper
+    }
+
+    pub fn program(&self) -> PathBuf {
+        self.dir.join("scripted-helper.py")
+    }
+
+    /// `kind`: `rules`, how helper `name` answers a command, or `events`,
+    /// what it does without one.
+    pub fn script(&self, name: &str, kind: &str, what: &Value) {
+        let dir = self.dir.join("helpers").join(name).join(kind);
+        fs::create_dir_all(&dir).unwrap();
+        let number = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let temporary = dir.join(format!("{number:04}.new"));
+        fs::write(&temporary, what.to_string()).unwrap();
+        fs::rename(&temporary, dir.join(format!("{number:04}.json"))).unwrap();
+    }
+
+    /// The `window` commands helper `name` has received, oldest first.
+    pub fn window_commands(&self, name: &str) -> Vec<Value> {
+        fs::read_to_string(self.dir.join("timeline.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["who"] == name && line["got"]["cmd"] == "window")
+            .map(|line| line["got"].clone())
+            .collect()
+    }
+}
+
 fn helper(home: &Path) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../crates/sysemble-runtime/tests/fixtures/fake-helper.sh");
@@ -298,7 +343,7 @@ pub fn socket_frame(socket: &Path, method: &str, params: Value, actor: &str) -> 
         .unwrap();
     let id = REQUEST.fetch_add(1, Ordering::SeqCst);
     let request = json!({
-        "v": 9,
+        "v": 11,
         "id": format!("t{id}"),
         "method": method,
         "params": params,

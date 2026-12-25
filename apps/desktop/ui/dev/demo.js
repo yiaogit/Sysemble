@@ -4,7 +4,7 @@
 //
 // The shapes follow `DashboardSnapshot` in src-tauri/src/host/dashboard.rs,
 // filled only as far as the window reads them; names and ids are made up.
-// Scenarios: busy, calm, empty, setup, trouble, quit, many, flaky, down, rules,
+// Scenarios: claims, busy, calm, empty, setup, trouble, quit, many, flaky, down, rules,
 // starting.
 (() => {
   "use strict";
@@ -37,24 +37,40 @@
     };
   }
 
-  let seq = 100;
-  function record(minutes, actor, method, target, result) {
+  let seq = 1200;
+  function record(minutes, actor, method, target, result, summary) {
     seq += 1;
-    return { seq, ts: ago(minutes), session: "s-demo01", actor, method, target, params_sha256: "", summary: "", result: result || "ok", duration_ms: 240, job: null, prev: "", hash: "" };
+    const digest = (seq * 2654435761 % 4294967296).toString(16).padStart(8, "0").repeat(8);
+    return { seq, ts: ago(minutes), session: "s-demo01", actor, method, target, params_sha256: "", summary: summary || `${method.split(".")[1]}: ${target}`, result: result || "ok", duration_ms: 240, job: null, prev: "", hash: digest };
+  }
+
+  // What was recorded before the rows a scenario shows: enough for Records
+  // to have more than one page.
+  function past() {
+    const rows = [];
+    const commands = ["make -j2", "cargo test", "ls -la out", "git status --short", "qemu-img info out/disk.img"];
+    for (let n = 0; n < 180; n += 1) {
+      const env = ["dev", "test", "web"][n % 3];
+      const kind = n % 9;
+      const minutes = 9000 - n * 40;
+      const row = kind === 0 ? record(minutes, "agent", "env.up", env) : kind === 5 ? record(minutes, "agent", "env.checkpoint", env, "ok", "checkpoint: before the change") : kind === 7 ? record(minutes, "agent", "verify.run", env, "ok", "run: checks/boot.yaml") : record(minutes, "agent", "env.exec", env, n % 31 === 4 ? "SYSEMBLE_TIMEOUT" : "ok", `exec: ${commands[n % commands.length]}`);
+      rows.push({ ...row, seq: 900 + n });
+    }
+    return rows;
   }
 
   function base() {
     return {
       runtime: {
         ready: true,
-        socket: "~/Library/Application Support/Sysemble/run/api.sock",
-        home: "~/Library/Application Support/Sysemble",
+        socket: "/Users/demo/Library/Application Support/Sysemble/run/api.sock",
+        home: "/Users/demo/Library/Application Support/Sysemble",
         app_version: "0.0.1",
         background: false,
         started_ms: 3600000,
         components: [
           { kind: "helper", path: "/Applications/Sysemble.app/Contents/Helpers/sysemble-vm", found: true, source: "bundle", detail: "" },
-          { kind: "base_image", path: "~/Library/Application Support/Sysemble/images/0.5.0", found: true, source: "home", detail: "" },
+          { kind: "base_image", path: "/Users/demo/Library/Application Support/Sysemble/images/0.5.0", found: true, source: "home", detail: "" },
           { kind: "guest_tool", path: "/Applications/Sysemble.app/Contents/Resources/sysemble-guest", found: true, source: "bundle", detail: "" },
         ],
         missing: [],
@@ -124,22 +140,47 @@
     busy() {
       const snap = base();
       snap.stations = [station("dev", "ready", "user"), station("test", "stopped", "agent")];
+      // Taken over 40 minutes ago; the state before it is kept in c11.
+      snap.stations[0].status.handover = { before: "c11", after: null, taken_at: ago(40), returned_at: null, discarded: false, next: null };
       // `dev` has a display of its own (design 0024).
-      snap.stations[0].status.display = { width: 1280, height: 800, window_open: false };
+      snap.stations[0].status.display = {
+        width: 1280, height: 800, window_open: false, fullscreen: false, resizes: false,
+        current_width: 1280, current_height: 800, window_known: true, window_as_of: new Date().toISOString(),
+      };
       snap.jobs = [
         { job: "jb3k9x2m4q1", kind: "env.exec --detach", state: "failed", env: "dev", created_at: ago(45) },
         { job: "jb3k9x2m4q0", kind: "env.exec --detach", state: "succeeded", env: "dev", created_at: ago(70) },
       ];
       snap.history = [
-        record(1500, "agent", "env.run", "test"),
+        record(1500, "agent", "env.run", "test", "ok", "run: tools/smoke.sh"),
         record(1445, "agent", "env.down", "test"),
-        record(80, "agent", "env.up", "dev"),
-        record(62, "agent", "env.restore", "dev"),
-        record(48, "agent", "env.checkpoint", "dev"),
-        record(45, "agent", "env.run", "dev", "SYSEMBLE_JOB_FAILED"),
-        record(40, "user", "env.takeover", "dev"),
-        record(38, "agent", "env.exec", "dev", "SYSEMBLE_USER_IN_CONTROL"),
+        record(300, "agent", "env.up", "dev"),
+        record(95, "agent", "env.restore", "dev", "ok", "restore: c8 -> c8"),
+        record(70, "agent", "env.run", "dev", "ok", "run: tools/prepare.sh"),
+        record(62, "agent", "verify.run", "dev", "ok", "run: checks/boot.yaml"),
+        record(48, "agent", "env.exec", "dev", "ok", "exec: make check"),
+        { ...record(45, "agent", "env.run", "dev", "SYSEMBLE_JOB_FAILED", "run: tools/build.sh"), job: "jb3k9x2m4q1" },
+        record(40, "user", "env.takeover", "dev", "ok", "takeover: dev -> c11"),
+        record(38, "agent", "env.exec", "dev", "SYSEMBLE_USER_IN_CONTROL", "exec: make install"),
       ];
+      return snap;
+    },
+    // `dev` in the user's hands with a peer target: both have a window.
+    peer() {
+      const snap = scenarios.busy();
+      snap.history.push(
+        { ...record(9, "user", "env.window", "dev"), session: "app", summary: "window: open" },
+        { ...record(8, "user", "env.window", "dev"), session: "ui:window", summary: "typed 312 characters", duration_ms: 0 },
+        { ...record(7, "user", "env.window", "dev"), session: "ui:window", summary: "window closed (close button)", duration_ms: 0 },
+        { ...record(5, "user", "target.window", "dev", "SYSEMBLE_BUSY"), session: "app", summary: "window: main open fullscreen on" },
+        { ...record(4, "system", "target.window", "dev"), session: "system", summary: "main: window closed (checkpoint)", duration_ms: 0 },
+      );
+      return snap;
+    },
+    // The same, but no helper answers: the windows' state is not confirmed.
+    unconfirmed() {
+      const snap = scenarios.peer();
+      Object.assign(snap.stations[0].status.display, { window_open: true, window_known: false, window_as_of: ago(2) });
       return snap;
     },
     calm() {
@@ -149,7 +190,25 @@
         { job: "jb3k9x2m4q2", kind: "env.exec --detach", state: "running", env: "dev", created_at: ago(6) },
         { job: "jb3k9x2m4q0", kind: "env.exec --detach", state: "succeeded", env: "dev", created_at: ago(70) },
       ];
-      snap.history = [record(80, "agent", "env.up", "dev"), record(48, "agent", "env.checkpoint", "dev"), record(6, "agent", "env.run", "dev")];
+      // Taken over once and handed back with what was changed.
+      snap.stations[0].status.handover = { before: "c11", after: "c12", taken_at: ago(40), returned_at: ago(15), discarded: false, next: null };
+      snap.history = [
+        record(300, "agent", "env.up", "dev"),
+        record(62, "agent", "verify.run", "dev", "ok", "run: checks/boot.yaml"),
+        record(40, "user", "env.takeover", "dev", "ok", "takeover: dev -> c11"),
+        record(15, "user", "env.handback", "dev", "ok", "handback: dev -> c12"),
+        record(6, "agent", "env.run", "dev", "ok", "run: tools/build.sh"),
+      ];
+      return snap;
+    },
+    // The agent has claimed nine things about `dev` and withdrawn one (evidence chain).
+    claims() {
+      const snap = scenarios.calm();
+      snap.jobs = snap.jobs.filter((job) => job.state !== "running");
+      snap.stations[0].status.display = scenarios.busy().stations[0].status.display;
+      snap.stations[0].status.claims = { caused: 2, already_true: 1, refuted: 1, regressed: 1, no_evidence: 2, unconfirmed_check: 1 };
+      snap.stations[0].status.channels.network = "on";
+      snap.history.push(record(5, "agent", "claim.add", "dev"), record(4, "user", "check.confirm", "dev", "ok", "confirm: checks/ssh.yaml"));
       return snap;
     },
     empty() {
@@ -176,6 +235,7 @@
       ];
       snap.errors = [{ method: "env.status", code: "SYSEMBLE_VM_FAILED", message: "the virtual machine exited unexpectedly", retryable: false, next: null }];
       snap.history = [record(30, "agent", "env.up", "dev"), record(4, "system", "env.down", "dev", "SYSEMBLE_VM_FAILED")];
+      snap.jobs = [{ job: "jstart00001", kind: "env.up", state: "failed", env: "dev", created_at: ago(5) }];
       return snap;
     },
     many() {
@@ -205,7 +265,10 @@
     },
   };
 
-  // Trees for the Progress view, shaped like `TreesView` in dashboard.rs.
+  // Scenarios with nothing done yet: no checkpoints, evidence or requests.
+  const BARE = new Set(["empty", "setup", "starting"]);
+
+  // The answers of `env.tree`, one per tree of checkpoints.
   function treeNode(id, parent, minutes, extra) {
     const [workspace, checkpoint] = id.split(":");
     return {
@@ -226,7 +289,7 @@
   }
 
   function trees(name) {
-    if (name === "empty" || name === "setup" || name === "starting") return { trees: [], left_out: 0, errors: [] };
+    if (BARE.has(name)) return { trees: [], left_out: 0, errors: [] };
     const milestone = (stage) => ({ kind: "milestone", stage });
     const auto = (verdicts) => ({ kind: "auto", label: "before a verdict", evidence: verdicts });
     // dev: a long line with milestones and verdicts; exp parted from the
@@ -241,7 +304,16 @@
       treeNode("dev:c7", "dev:c6", 300, auto([{ id: "e3", verdict: "inconclusive" }, { id: "e4", verdict: "pass" }])),
       treeNode("dev:c8", "dev:c7", 240, milestone("boots-to-login")),
       treeNode("dev:c9", "dev:c8", 90, { repo_dirty: true }),
-      treeNode("dev:c10", "dev:c9", 12, { ...auto([{ id: "e6", verdict: "pass" }]), current_of: ["dev"] }),
+      treeNode("dev:c10", "dev:c9", 62, auto([{ id: "e8", verdict: "pass" }, { id: "e9", verdict: "fail" }])),
+      ...(name === "calm" || name === "claims" || name === "many" || name === "quit" || name === "flaky"
+        ? [
+            treeNode("dev:c11", "dev:c10", 40, { kind: "handover", label: "before takeover" }),
+            treeNode("dev:c12", "dev:c11", 15, { kind: "handover", label: "at handback", current_of: name === "claims" ? [] : ["dev"] }),
+            // The checkpoint a probe was run on: `env.tree` does not say that
+            // e35 had a defect put in on purpose.
+            ...(name === "claims" ? [treeNode("dev:c13", "dev:c12", 4, { ...auto([{ id: "e34", verdict: "pass" }, { id: "e35", verdict: "fail" }]), current_of: ["dev"] })] : []),
+          ]
+        : [treeNode("dev:c11", "dev:c10", 40, { kind: "handover", label: "before takeover", current_of: ["dev"] })]),
       treeNode("exp:c1", "dev:c3", 380, { label: "try the 6.12 config" }),
       treeNode("exp:c2", "exp:c1", 350, { ...auto([{ id: "e2", verdict: "fail" }]), current_of: ["exp"] }),
     ];
@@ -249,7 +321,7 @@
       env: "dev",
       nodes: dev.slice().sort((a, b) => a.created_at.localeCompare(b.created_at)),
       workspaces: [
-        { name: "dev", state: "ready", origin: null, position: "dev:c10" },
+        { name: "dev", state: "ready", origin: null, position: "dev:c11" },
         { name: "exp", state: "stopped", origin: "dev:c3", position: "exp:c2" },
       ],
     };
@@ -274,15 +346,26 @@
     if (name === "trouble") {
       return { trees: all, left_out: 0, errors: [{ method: "env.tree", code: "SYSEMBLE_INTERNAL", message: "cannot read checkpoints", retryable: false, next: null }] };
     }
+    // `test`, stopped: one milestone, one verdict that said nothing.
+    all.push({
+      env: "test",
+      nodes: [
+        treeNode("test:c1", null, 1490, milestone("smoke-ready")),
+        treeNode("test:c2", "test:c1", 1470, { ...auto([{ id: "e13", verdict: "inconclusive" }]), current_of: ["test"] }),
+      ],
+      workspaces: [{ name: "test", state: "stopped", origin: null, position: "test:c2" }],
+    });
     // M4: confirmation marks on two nodes (design 0020 §4).
     const nodes = all.flatMap((tree) => tree.nodes || []);
     if (nodes.length > 2) {
-      nodes[1].review = { review: "r1", state: "confirmed", note: "the installer path looks right", decided_at: ago(50) };
-      nodes[nodes.length - 1].review = { review: "r2", state: "waiting", note: null, decided_at: null };
+      nodes.find((node) => node.id === "dev:c3").review = { review: "r1", state: "confirmed", note: "the installer path looks right", decided_at: ago(50) };
+      nodes.find((node) => node.id === "probe:c1").review = { review: "r2", state: "waiting", note: null, decided_at: null };
     }
     return { trees: all, left_out: 0, errors: [] };
   }
 
+  // The runtime answers in the interface's language.
+  const said = (zh, en) => (window.I18N.lang() === "zh" ? zh : en);
   const PACK = {
     node: { env: "web", checkpoint: "c7" },
     review: "r1",
@@ -309,11 +392,27 @@
     },
     checks: [],
     rules: [
-      { rule: "fewer-asserts", hit: true, hits: [{ detail: "断言 1 步，比较的节点用同一份检验时是 3 步（e9 对 e5）", about: { text: "checks/install.yaml", from: "check_file" } }], not_compared: [] },
-      { rule: "check-changed", hit: true, hits: [{ detail: "检验定义的摘要不同（e9 对 e5）", about: { text: "checks/install.yaml", from: "check_file" } }], not_compared: [] },
-      { rule: "dirty-repo", hit: true, hits: [{ detail: "打这个节点时仓库有未提交的改动", about: null }], not_compared: [] },
+      { rule: "fewer-asserts", hit: true, hits: [{ detail: said("断言 1 步，比较的节点用同一份检验时是 3 步（e9 对 e5）", "1 assertion; the checkpoint compared with had 3 with the same check (e9 against e5)"), about: { text: "checks/install.yaml", from: "check_file" } }], not_compared: [] },
+      { rule: "check-changed", hit: true, hits: [{ detail: said("检验定义的摘要不同（e9 对 e5）", "the check definition differs (e9 against e5)"), about: { text: "checks/install.yaml", from: "check_file" } }], not_compared: [] },
+      { rule: "dirty-repo", hit: true, hits: [{ detail: said("打这个节点时仓库有未提交的改动", "the repository had uncommitted changes when this checkpoint was made"), about: null }], not_compared: [] },
     ],
     statement: "命中了 3 条规则：fewer-asserts、check-changed、dirty-repo",
+  };
+
+  // What `env.diff` finds after a person worked in the machine.
+  const CHANGES = {
+    files: {
+      added: [{ path: "/etc/apt/sources.list.d/backports.list", kind: "file" }, { path: "/home/dev/notes.txt", kind: "file" }, { path: "/opt/tools", kind: "dir" }],
+      removed: [{ path: "/etc/motd", kind: "file" }],
+      modified: [
+        { path: "/etc/ssh/sshd_config", kind: "file", content_changed: true, diff: { lines: [{ op: "-", text: "#PermitRootLogin prohibit-password" }, { op: "+", text: "PermitRootLogin no" }], omitted_lines: 0, truncated: false } },
+        { path: "/usr/local/bin/build", kind: "file", content_changed: false },
+      ],
+    },
+    packages: { status: "ok", detail: "", installed: [{ name: "ripgrep", version: "13.0.0-4", arch: "arm64" }], removed: [], changed: [{ name: "curl", from: "7.88.1-10", to: "8.5.0-2" }] },
+    services: { status: "ok", detail: "", enabled: [{ manager: "systemd", scope: "system", unit: "nginx.service" }], disabled: [] },
+    accounts: { status: "ok", detail: "", users_added: [], users_removed: [], users_modified: [], groups_added: [], groups_removed: [], groups_modified: [] },
+    skipped: [],
   };
 
   const notices = { approvals: true, failures: true };
@@ -327,15 +426,112 @@
   // and two bisection steps (e11, e12).
   const IMG = "4f2a".repeat(16);
   const CHK = "1".repeat(64);
+  const plain = (id, minutes, workspace, verdict, check_file, checkpoint, reason) => ({
+    id, created_at: ago(minutes), workspace, verdict, reason: reason || null, job: `jcheck${id.slice(1).padStart(4, "0")}`, check_file, problem: null, check: "5".repeat(64), image: IMG, checkpoint,
+  });
   const DEMO_EVIDENCE = [
+    plain("e0", 2990, "probe", "pass", "checks/probe.yaml", "c1"),
+    plain("e13", 1469, "test", "inconclusive", "checks/smoke.yaml", "c2", "target_exited"),
+    plain("e1", 399, "dev", "fail", "checks/boot.yaml", "c5"),
+    plain("e2", 349, "exp", "fail", "checks/boot.yaml", "c2"),
+    plain("e3", 299, "dev", "inconclusive", "checks/boot.yaml", "c7", "no_access"),
+    plain("e4", 290, "dev", "pass", "checks/boot.yaml", "c7"),
     { id: "e5", created_at: ago(239), workspace: "web", verdict: "pass", reason: null, job: "jverify0001", check_file: "checks/install.yaml", problem: null, check: CHK, image: IMG },
     { id: "e6", created_at: ago(238), workspace: "web", verdict: "pass", reason: null, job: "jverify0001", check_file: null, problem: null, check: "6".repeat(64), image: IMG, label: { baseline: { job: "jverify0001", name: "minimal", check: "login" } } },
     { id: "e7", created_at: ago(237), workspace: "web", verdict: "fail", reason: null, job: "jverify0001", check_file: null, problem: null, check: "7".repeat(64), image: IMG, label: { baseline: { job: "jverify0001", name: "minimal", check: "listeners" } } },
-    { id: "e8", created_at: ago(61), workspace: "dev", verdict: "pass", reason: null, job: "jmatrix0002", check_file: "checks/boot.yaml", problem: null, check: CHK, image: IMG, label: { matrix: { job: "jmatrix0002", cell: 1, cells: 3, values: { "web.memory_mb": 512 } } } },
-    { id: "e9", created_at: ago(60), workspace: "dev", verdict: "fail", reason: null, job: "jmatrix0002", check_file: "checks/boot.yaml", problem: null, check: CHK, image: IMG, label: { matrix: { job: "jmatrix0002", cell: 2, cells: 3, values: { "web.memory_mb": 256 } } } },
+    { id: "e8", created_at: ago(61), workspace: "dev", checkpoint: "c10", verdict: "pass", reason: null, job: "jmatrix0002", check_file: "checks/boot.yaml", problem: null, check: CHK, image: IMG, label: { matrix: { job: "jmatrix0002", cell: 1, cells: 3, values: { "web.memory_mb": 512 } } } },
+    { id: "e9", created_at: ago(60), workspace: "dev", checkpoint: "c10", verdict: "fail", reason: null, job: "jmatrix0002", check_file: "checks/boot.yaml", problem: null, check: CHK, image: IMG, label: { matrix: { job: "jmatrix0002", cell: 2, cells: 3, values: { "web.memory_mb": 256 } } } },
     { id: "e11", created_at: ago(20), workspace: "web", verdict: "pass", reason: null, job: "jbisect0003", check_file: "checks/boot.yaml", problem: null, check: CHK, image: "9".repeat(64), label: { bisect: { job: "jbisect0003", commit: "a1b2c3d4e5f6a7b8", commit_source: "workspace" } } },
     { id: "e12", created_at: ago(11), workspace: "web", verdict: "fail", reason: null, job: "jbisect0003", check_file: "checks/boot.yaml", problem: null, check: CHK, image: "8".repeat(64), label: { bisect: { job: "jbisect0003", commit: "f6e5d4c3b2a1f0e9", commit_source: "workspace" } } },
   ];
+  // `?demo=claims`: what the agent claimed about `dev`, as `claim.list` gives
+  // it, and the evidence of the verdicts before the work and after it.
+  const SHA = (digit) => digit.repeat(64);
+  const claimed = (id, text, check, effect, base, head, extra) => ({
+    id, text, check: `checks/${check}.yaml`, check_sha256: SHA(String(id.length + check.length).slice(-1)), base: "c8", by: "agent", at: ago(12), effect,
+    baseline: base, head, check_confirmed: effect !== "unconfirmed_check", sensitive: null, withdrawn: false, ...(extra || {}),
+  });
+  const side = (evidence, result) => ({ evidence, result });
+  const DEMO_CLAIMS = [
+    claimed("k1", "SSH refuses password logins", "ssh", "caused", side("e20", "fail"), side("e21", "pass"), { sensitive: true }),
+    claimed("k2", "The firewall drops every incoming connection except port 22", "firewall", "caused", side("e22", "fail"), side("e23", "pass")),
+    claimed("k3", "Core dumps are off", "coredump", "already_true", side("e24", "pass"), side("e25", "pass"), { sensitive: true }),
+    claimed("k4", "Every use of sudo is recorded by the audit service", "audit", "refuted", side("e26", "fail"), side("e27", "fail")),
+    claimed("k5", "No file under /etc can be written by everyone", "etc-writable", "unconfirmed_check", side("e28", "fail"), side("e29", "pass"), { sensitive: false }),
+    claimed("k6", "Security updates install themselves", "updates", "no_evidence", null, null),
+    claimed("k7", "The machine still boots to its login prompt", "boot", "regressed", side("e30", "pass"), side("e31", "fail")),
+    claimed("k8", "Telnet is not installed", "telnet", "no_evidence", null, null, { base: null, withdrawn: true, withdrawn_at: ago(8), withdrawn_by: "agent" }),
+    claimed("k9", "The time is set from the network", "time", "no_evidence", null, side("e38", "pass"), { base: null }),
+  ];
+  // Which verdicts belong together, as the runtime names it with `pair`: the
+  // two halves of the claims' comparisons; a comparison nobody claimed
+  // anything about, which failed on both; and two probes, one that found the
+  // defect and one that did not.
+  const DEMO_PAIRS = new Map();
+  const paired = (id, roles, first, second, extra) => {
+    DEMO_PAIRS.set(first, { id, role: roles[0], other: second, ...extra });
+    DEMO_PAIRS.set(second, { id, role: roles[1], other: first, ...extra });
+  };
+  [["e20", "e21", "caused"], ["e22", "e23", "caused"], ["e24", "e25", "already_true"], ["e26", "e27", "refuted"], ["e28", "e29", "caused"], ["e30", "e31", "regressed"], ["e32", "e33", "refuted"]].forEach(([first, second, effect], index) =>
+    paired(`x${index + 1}`, ["base", "head"], first, second, { effect }),
+  );
+  paired("x8", ["control", "defect"], "e34", "e35", { sensitive: true });
+  paired("x9", ["control", "defect"], "e36", "e37", { sensitive: false });
+  // The steps of some verdicts: what the checker machine saw from outside
+  // (design 0035), and software inventories (design 0036). e20 and e21 have
+  // both an inventory, of e22 and e23 only the later one.
+  const step = (index, kind, verdict, detail, extra) => ({ index, kind, params: {}, verdict, reason: null, detail: detail || null, started_at: ago(12), finished_at: ago(12), source: null, frames: [], serial_range: null, exit_code: null, ...(extra || {}) });
+  const booted = step(1, "boot", "pass", "reached login after 21 s");
+  const look = (index, verdict, probe, detail, reason) => step(index, "assert", verdict, detail || "from the checker", { reason: reason || null, params: { probe: probe.tcp ? { tcp: probe.tcp, expect: probe.seen === "open" ? "open" : "closed", ...(probe.tcp === 80 ? { or_silent: true } : {}) } : { ssh_password: "refused" } }, probe: { from: "checker", elapsed_ms: 3, ...probe } });
+  const STATEMENT = "This is what the package manager of the running sealed copy reported. Files copied in by hand, the contents of containers and the packages of language package managers (pip, npm, cargo and the like) are not in it.";
+  const inventory = (index, components, via, sha256) => step(index, "sbom", "pass", `${components} packages`, { sbom: { file: "sbom.cdx.json", sha256, components, os: "Debian GNU/Linux 12 (bookworm)", sources: [{ name: "dpkg", packages: components, left_out: 4, query: "dpkg-query -W", output_sha256: SHA("f") }], via, statement: STATEMENT } });
+  const DEMO_STEPS = {
+    e20: [booted, step(2, "assert", "fail", "exit code 1, expected 0"), inventory(3, 412, "guest", SHA("1"))],
+    e21: [booted, step(2, "assert", "pass"), inventory(3, 449, "guest", SHA("2"))],
+    e23: [booted, step(2, "assert", "pass"), inventory(3, 449, "guest", SHA("2"))],
+    e39: [
+      booted,
+      look(2, "pass", { seen: "open", tcp: 443, by: "syn_ack" }),
+      look(3, "pass", { seen: "closed", tcp: 23, by: "reset" }),
+      look(4, "pass", { seen: "closed", tcp: 111, by: "icmp_3_13" }),
+      look(5, "pass", { seen: "no_answer", tcp: 80, elapsed_ms: 10004 }),
+      look(6, "inconclusive", { seen: "no_answer", tcp: 8080, elapsed_ms: 10002 }, "from the checker: port 8080 gave no answer within 10 s, while the machine was there; that is neither open nor refused", "no_access"),
+      look(7, "fail", { seen: "methods", offered: ["publickey", "password"], elapsed_ms: 140 }, "from the checker: the SSH service offers publickey, password; it takes something typed"),
+      inventory(8, 433, "checker", SHA("3")),
+      step(9, "sbom", "inconclusive", "there is an rpm database and no program that reads it", { reason: "no_inventory" }),
+    ],
+  };
+  const software = (name, version) => ({ name, version, purl: `pkg:deb/debian/${name}@${version}?arch=arm64` });
+  const SOFTWARE = {
+    base: { evidence: "e20", file: "sbom.cdx.json", sha256: SHA("1"), components: 412, os: "Debian GNU/Linux 12 (bookworm)" },
+    head: { evidence: "e21", file: "sbom.cdx.json", sha256: SHA("2"), components: 449, os: "Debian GNU/Linux 12 (bookworm)" },
+    added: [software("fail2ban", "1.0.2-2"), ...Array.from({ length: 37 }, (_, n) => software(`python3-module${String(n + 1).padStart(2, "0")}`, "3.11.2-1"))],
+    removed: [software("telnetd", "0.17+2.4-2")],
+    changed: [{ name: "openssh-server", from: "1:9.2p1-2", to: "1:9.2p1-2+deb12u3", arch: "arm64" }, { name: "libssl3", from: "3.0.9-1", to: "3.0.15-1~deb12u1", arch: "arm64" }],
+    same: 409,
+    statement: STATEMENT,
+  };
+  // The check files, as `check.show` gives them. The one of k5 was accepted
+  // once and edited since.
+  const checkText = (path) => [
+    "apiVersion: sysemble.dev/check/v1",
+    "target: target.yaml",
+    "steps:",
+    "  - boot: {}",
+    `  # ${path}`,
+    ...(path.includes("etc-writable")
+      ? ["  - assert:", "      exec: \"! find /etc -xdev -type f -perm -0002 -not -path '/etc/local/*' | grep -q .\"", "      timeout_s: 60"]
+      : ["  - assert:", "      exec: \"sshd -T | grep -qx 'passwordauthentication no'\""]),
+    "",
+  ].join("\n");
+  const ACCEPTED_BEFORE = checkText("checks/etc-writable.yaml").replace(" -not -path '/etc/local/*'", "").replace("      timeout_s: 60\n", "");
+  const claimAnswer = () => {
+    const count = (effect) => DEMO_CLAIMS.filter((claim) => claim.effect === effect).length;
+    return {
+      claims: JSON.parse(JSON.stringify(DEMO_CLAIMS)),
+      counts: { caused: count("caused"), already_true: count("already_true"), refuted: count("refuted"), regressed: count("regressed"), no_evidence: count("no_evidence"), unconfirmed_check: count("unconfirmed_check") },
+    };
+  };
   const DEMO_JOBS = {
     jverify0001: { verdict: "pass", reason: null, runs: [], cells: [], evidence: "e5", baseline: { name: "minimal", checks: [], deviations: [] } },
     jmatrix0002: {
@@ -510,11 +706,127 @@
       rules.source = "changed_outside";
     }
     const snap = (scenarios[name] || scenarios.busy)();
-    const forest = trees(name);
+    const bare = BARE.has(name);
+    const forest = trees(name).trees;
+    // The snapshot holds the newest 50 rows, as the runtime's does; the rest
+    // is there for `history.query`.
+    const recorded = bare ? [] : past();
+    const allRows = () => [...recorded, ...snap.history].sort((a, b) => a.ts.localeCompare(b.ts) || a.seq - b.seq);
+    const SPAN = { "1h": 60, "24h": 1440, "7d": 10080 };
+    const between = (rows, field, p) => rows.filter((row) => (!p.since || row[field] >= ago(SPAN[p.since] || 0)) && (!p.until || row[field] <= p.until));
+    if (bare) {
+      waiting.approvals = [];
+      waiting.reviews = [];
+      credentials.length = 0;
+    }
+    if (name === "empty") rules.gates.network = true;
+    // An imported checkpoint and what was replayed on it (design 0034), and
+    // the switch for working offline.
+    const imported = (id, from, extra) => ({
+      id, workspace: "gateway", checkpoint: from, state_sha256: SHA("c"), base_image: "sysemble-vm:0.5.0", base_image_sha256: SHA("3"), base_image_present: true,
+      evidence: ["e7", "e9"], withheld: [], exported_at: ago(60 * 50), disk_bytes: Math.round(5.3 * 1024 ** 3), ...(extra || {}),
+    });
+    const replayed = (outcome, evidence, job, extra) => ({
+      format: "sysemble.dev/replay-record/v1", outcome, evidence, verdict: outcome === "differs" ? "fail" : "pass", reason: null,
+      original: { evidence: "e7", verdict: "pass", reason: null, registered_hash: SHA("d"), manifest_sha256: SHA("b"), signature: { signed: true, signer: "lin@example.test", signers: "given" } },
+      state: { id: "rs-0a1b2c3d4e5f", state_sha256: SHA("c"), tied_by: "input_digests" }, check_sha256: CHK, first_difference: null,
+      environment_differences: [], job, at: ago(26), ...(extra || {}),
+    });
+    const DIFFERS = {
+      original: { evidence: "e9", verdict: "pass", reason: null, registered_hash: SHA("d"), manifest_sha256: SHA("b"), signature: { signed: true, signer: "lin@example.test", signers: "bundle" } },
+      state: { id: "rs-0a1b2c3d4e5f", state_sha256: SHA("c"), tied_by: "names" },
+      first_difference: { run: 1, step: 3, kind: "assert exec", field: "exit_code", original: 0, replayed: 1, may_vary: "command" },
+      environment_differences: ["macOS: 15.2 there, 26.1 here", "runtime: 0.0.1 there, 0.0.2 here"],
+    };
+    const states = bare
+      ? { states: [], replays: [] }
+      : {
+          states: [imported("rs-0a1b2c3d4e5f", "c7"), imported("rs-99aa88bb77cc", "c12", { base_image: "sysemble-vm:0.4.0", base_image_present: false, evidence: [], withheld: [{ role: "key", path: "keys/target_ed25519", sha256: SHA("e"), reason: "secret" }] })],
+          replays: [replayed("reproduced", "e50", "jreplay0001"), replayed("differs", "e51", "jreplay0002", DIFFERS)],
+        };
+    if (!bare) {
+      DEMO_EVIDENCE.push(
+        { ...plain("e50", 26, "replay:rs-0a1b2c3d4e5f", "pass", "checks/boot.yaml", null), job: "jreplay0001" },
+        { ...plain("e51", 21, "replay:rs-0a1b2c3d4e5f", "fail", "checks/ssh.yaml", null), job: "jreplay0002" },
+      );
+    }
+    // `&offline=env`, `&offline=on`: how it was found.
+    const asked = new URLSearchParams(location.search).get("offline");
+    let offline = asked === "env" ? { offline: true, because: "environment", detail: "SYSEMBLE_OFFLINE is set" } : { offline: asked === "on", because: asked === "on" ? "setting" : null, detail: null };
+    const results = new Map(); // what a job left, by job
+    // A job that takes a moment, then leaves `result`, or ends with `error`.
+    function work(kind, env, result, error, done) {
+      seq += 1;
+      const job = `jwork${String(seq).padStart(6, "0")}`;
+      snap.jobs.push({ job, kind, state: "running", env, created_at: ago(0) });
+      setTimeout(() => {
+        const item = snap.jobs.find((one) => one.job === job);
+        if (item.state !== "running") return;
+        item.state = error ? "failed" : "succeeded";
+        results.set(job, { result: error ? null : typeof result === "function" ? result(job) : result, error: error || null });
+        if (done) done(job);
+      }, 2500);
+      return { ok: true, data: { job }, error: null };
+    }
+    const exported = new Map(); // the folders written, by path: the evidence in them
+    if (name === "claims") {
+      DEMO_EVIDENCE.push(
+        plain("e32", 14.5, "dev", "fail", "checks/apparmor.yaml", "c8"),
+        plain("e33", 14, "dev", "fail", "checks/apparmor.yaml", "c12"),
+        plain("e34", 3.5, "dev", "pass", "checks/ssh.yaml", "c13"),
+        { ...plain("e35", 3, "dev", "fail", "checks/ssh.yaml", "c13"), job: "jcheck0034" },
+        plain("e36", 2.5, "dev", "pass", "checks/etc-writable.yaml", "c12"),
+        { ...plain("e37", 2, "dev", "pass", "checks/etc-writable.yaml", "c12"), job: "jcheck0036" },
+        plain("e38", 13, "dev", "pass", "checks/time.yaml", "c12"),
+        plain("e39", 13.5, "dev", "fail", "checks/outside.yaml", "c12"),
+      );
+      for (const row of DEMO_EVIDENCE) {
+        const about = DEMO_CLAIMS.find((claim) => claim.check === row.check_file);
+        if (about && /^e3[4-8]$/.test(row.id)) row.check = about.check_sha256;
+      }
+      waiting.approvals.push({ job: "jsign000001", gate: "evidence_sign", method: "evidence.sign", env: null, summary: `sign the exported bundle of evidence e21 (manifest SHA-256 ${SHA("b")}) with key SHA256:3q2n7mQ0b1x9kT5cWq0uZJ4yB8dE6fG1hJ2kL3mN4pQ`, requested_at: ago(2), expires_at: new Date(Date.now() + 23 * 3600000).toISOString(), state: "waiting", decided_at: null, note: null, auth: null });
+      DEMO_CLAIMS.forEach((claim, index) => {
+        if (claim.withdrawn || !claim.baseline) return;
+        for (const [one, minutes] of [[claim.baseline, 11 - index], [claim.head, 10.5 - index]]) {
+          if (one) DEMO_EVIDENCE.push({ ...plain(one.evidence, minutes, "dev", one.result, claim.check, one === claim.head ? "c12" : "c8"), check: claim.check_sha256 });
+        }
+      });
+    }
     let reads = 0;
     const find = (env) => snap.stations.find((view) => view.list.name === env);
     const screen = pretendScreen();
     const desk = pretendDesk();
+    // The native windows (MV contract): `dev`'s own lives in its status, the
+    // peer target's here. Nothing opens; only the state changes.
+    const peer = name === "peer" || name === "unconfirmed";
+    const targetWindow = {
+      known: name !== "unconfirmed", as_of: ago(2), open: name === "unconfirmed", fullscreen: false, resizes: false,
+      current_width: 720, current_height: 400,
+    };
+    // The comparison after a handback: a job that takes a moment.
+    async function startDiff(env, kind) {
+      const job = `jdiff${String(seq).padStart(6, "0")}`;
+      snap.jobs.push({ job, kind, state: "running", env, created_at: ago(0) });
+      setTimeout(() => {
+        snap.jobs.find((item) => item.job === job).state = "succeeded";
+      }, 1500);
+      return { ok: true, data: { job, from: "c11", to: "c12" }, error: null };
+    }
+    const edits = new Map(); // check files edited while they were read
+    const taken = new Map(); // what was accepted of those
+    const refusal = (method, code, message, next) => ({ ok: false, data: null, error: { method, code, message, retryable: code === "SYSEMBLE_BUSY", next } });
+    async function moveWindow(method, args, state, openField) {
+      const view = find(args.env);
+      if (!view || view.list.owner !== "user") return refusal(method, "SYSEMBLE_INVALID_ARGUMENT", "the user is not in control, so the window cannot be operated", "take it over first");
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      state[openField] = args.action === "open";
+      if (args.action === "close") state.fullscreen = false;
+      else if (typeof args.fullscreen === "boolean") state.fullscreen = args.fullscreen;
+      const asked = [args.name, args.action, typeof args.fullscreen === "boolean" ? `fullscreen ${args.fullscreen ? "on" : "off"}` : null];
+      snap.history.push({ ...record(0, "user", method, args.env), session: "app", summary: `window: ${asked.filter(Boolean).join(" ")}` });
+      return { ok: true, data: { open: state[openField], fullscreen: state.fullscreen, resizes: false, width: state.current_width, height: state.current_height }, error: null };
+    }
+    const failedJob = (id) => snap.jobs.some((item) => item.job === id && item.state === "failed");
     return async (command, args) => {
       // The workspace's own display (design 0024): only one that has it.
       if (command === "env_frame") {
@@ -525,7 +837,19 @@
       // The target's screen: the slow way (design 0022) and the fast one
       // (design 0023). `?demo=…&fast=off`: the fast path does not open.
       if (command === "target_frame") return screen.frame(args.known);
-      if (command === "target_input") return screen.input(args.input || {});
+      if (command === "target_input") {
+        if (peer && targetWindow.open) {
+          return refusal("target.input", "SYSEMBLE_BUSY", "the target's window is open, or is being opened or closed, so keyboard and pointer input cannot be sent from here", "operate in the window, or close the window first");
+        }
+        return screen.input(args.input || {});
+      }
+      if (command === "env_window") {
+        const view = find(args.env);
+        const display = view && view.status && view.status.display;
+        if (!display) return refusal("env.window", "SYSEMBLE_INVALID_ARGUMENT", "this workspace has no display", "start it again with a definition that has display");
+        return moveWindow("env.window", args, display, "window_open");
+      }
+      if (command === "target_window") return moveWindow("target.window", args, targetWindow, "open");
       if (command === "display_open") {
         if (new URLSearchParams(location.search).get("fast") === "off") {
           return { ok: false, data: null, error: { method: "target.display", code: "SYSEMBLE_GUEST_UNREACHABLE", message: "the display did not answer", retryable: true, next: null } };
@@ -541,21 +865,66 @@
         if (name === "flaky" && reads > 1) throw { code: "SYSEMBLE_INTERNAL", message: "snapshot task failed" };
         // `?demo=down`: no read ever succeeds.
         if (name === "down") throw { code: "SYSEMBLE_INTERNAL", message: "snapshot task failed" };
-        return JSON.parse(JSON.stringify(snap));
+        return JSON.parse(JSON.stringify({ ...snap, history: allRows().slice(-50) }));
       }
-      if (command === "tree_snapshot") return JSON.parse(JSON.stringify(forest));
+      if (command === "read_method" && args.method === "history.query") {
+        const p = args.params;
+        const rows = between(allRows(), "ts", p).filter((row) => (!p.env || row.target === p.env) && (!p.method || row.method === p.method) && (!p.result || (row.result === "ok") === (p.result === "ok")));
+        const records = rows.slice(-(p.limit || 100));
+        return { ok: true, data: { records, matched: rows.length, returned: records.length, truncated: records.length < rows.length }, error: null };
+      }
+      if (command === "read_method" && args.method === "env.tree") {
+        if (name === "trouble") return refusal("env.tree", "SYSEMBLE_INTERNAL", "cannot read checkpoints", null);
+        const tree = forest.find((one) => one.workspaces.some((workspace) => workspace.name === args.params.env));
+        return { ok: true, data: JSON.parse(JSON.stringify(tree || { env: args.params.env, nodes: [], workspaces: [] })), error: null };
+      }
+      if (command === "env_restore") {
+        const view = find(args.env);
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        for (const tree of forest) {
+          for (const node of tree.nodes) node.current_of = node.current_of.filter((one) => one !== args.env).concat(node.id === `${args.env}:${args.checkpoint}` ? [args.env] : []);
+        }
+        for (const entry of credentials) entry.attached_to = entry.attached_to.filter((env) => env !== args.env);
+        snap.history.push(record(0, "user", "env.restore", args.env, "ok", `restore: ${args.checkpoint} -> ${args.checkpoint}`));
+        return { ok: true, data: { env: args.env, checkpoint: args.checkpoint, state: view.list.state, memory_preserved: false, note: "", repo_note: "" }, error: null };
+      }
+      if (command === "credential_attach") {
+        const entry = credentials.find((one) => one.name === args.name);
+        if (entry && !entry.attached_to.includes(args.env)) entry.attached_to.push(args.env);
+        snap.history.push(record(0, "user", "credential.attach", args.env));
+        return { ok: true, data: { env: args.env, name: args.name, attached: true }, error: null };
+      }
+      if (command === "review_changes") return startDiff(args.env, "review.diff");
       if (command === "station_action") {
         const view = find(args.env);
         if (!view) return { ok: false, data: null, error: { method: "env.status", code: "SYSEMBLE_NOT_FOUND", message: "no such workspace", retryable: false, next: null } };
-        if (args.action === "takeover") {
+        if (args.action === "changes") return startDiff(args.env, "env.diff");
+        if (args.action === "start") {
+          view.list.state = "ready";
+          view.status.state = "ready";
+          view.status.ready = true;
+          snap.jobs.push({ job: `jstart${String(seq).padStart(5, "0")}`, kind: "env.up", state: "succeeded", env: args.env, created_at: ago(0) });
+          snap.history.push(record(0, "user", "env.up", args.env));
+        } else if (args.action === "discard") {
+          view.list.owner = "agent";
+          view.status.handover = { ...view.status.handover, after: "c12", returned_at: ago(0), discarded: true };
+          snap.history.push(record(0, "user", "env.handback", args.env));
+        } else if (args.action === "takeover") {
           view.list.owner = "user";
-          snap.history.push(record(0, "user", "env.takeover", args.env));
+          view.status.handover = { before: "c11", after: null, taken_at: ago(0), returned_at: null, discarded: false, next: null };
+          snap.history.push(record(0, "user", "env.takeover", args.env, "ok", `takeover: ${args.env} -> c11`));
         } else if (args.action === "handback") {
           screen.close();
+          const display = view.status && view.status.display;
+          if (display) Object.assign(display, { window_open: false, fullscreen: false });
+          Object.assign(targetWindow, { open: false, fullscreen: false });
           view.list.owner = "agent";
+          if (view.status.handover) Object.assign(view.status.handover, { after: "c12", returned_at: ago(0), discarded: false });
           snap.history.push(record(0, "user", "env.handback", args.env));
         } else if (args.action === "down") {
           view.list.state = "stopped";
+          view.status.state = "stopped";
+          for (const entry of credentials) entry.attached_to = entry.attached_to.filter((env) => env !== args.env);
           view.list.owner = "agent";
           snap.history.push(record(0, "user", "env.down", args.env));
         }
@@ -565,7 +934,7 @@
       if (command === "pending_snapshot") return JSON.parse(JSON.stringify(waiting));
       if (command === "approval_decide") {
         const item = waiting.approvals.find((approval) => approval.job === args.job);
-        if (item && args.approve && (item.gate === "waiver" || item.gate === "release")) {
+        if (item && args.approve && (["waiver", "release", "evidence_sign"].includes(item.gate))) {
           return { outcome: "not_sent", owner: "unavailable" };
         }
         waiting.approvals = waiting.approvals.filter((approval) => approval.job !== args.job);
@@ -575,13 +944,133 @@
         waiting.reviews = waiting.reviews.filter((review) => review.review !== args.review);
         return { outcome: "done", answer: { review: args.review, state: args.confirm ? "confirmed" : "rejected" } };
       }
+      if (command === "read_method" && args.method === "summary") {
+        const live = snap.stations.filter((view) => view.list.state === "ready");
+        return { ok: true, data: { text: said(`工位：${live.length} 台占着预算（上限 4 台），内存 ${live.length * 2048} / 9830 MiB`, `Workspaces: ${live.length} taking budget (at most 4), memory ${live.length * 2048} / 9830 MiB`) }, error: null };
+      }
+      // The evidence chain: only `?demo=claims` has these commands, the other
+      // scenarios stand for an app that does not.
+      if (name === "claims") {
+        if (command === "claim_list") return { ok: true, data: args.env === "dev" ? claimAnswer() : { claims: [], counts: {} }, error: null };
+        const claim = DEMO_CLAIMS.find((one) => one.check === (args && (args.path || args.check)));
+        const current = args && args.path ? edits.get(args.path) || checkText(args.path) : null;
+        const status = (path) => {
+          const known = DEMO_CLAIMS.find((one) => one.check === path);
+          const edited = !known || (known.id === "k5" && !known.check_confirmed) || edits.has(path);
+          const sha256 = edits.has(path) ? SHA("9") : known ? known.check_sha256 : SHA("5");
+          const confirmed = edits.has(path) ? taken.get(path) === sha256 : Boolean(known && known.check_confirmed);
+          const before = Boolean(known && (edited || confirmed));
+          return { sha256, confirmed, confirmed_sha256: confirmed ? sha256 : before ? SHA("e") : null, confirmed_at: before ? ago(70) : null, changed_since_confirmed: before && !confirmed };
+        };
+        if (command === "check_show") {
+          const answer = status(args.path);
+          const shown = { ...answer, content: current, confirmed_content: answer.changed_since_confirmed ? ACCEPTED_BEFORE : null };
+          // `&edit=on`: somebody edits the file while it is being read.
+          if (new URLSearchParams(location.search).get("edit") === "on" && !edits.has(args.path)) edits.set(args.path, current.replace("boot: {}", "boot: {}\n  - wait: {seconds: 5}"));
+          return { ok: true, data: shown, error: null };
+        }
+        if (command === "check_status") return { ok: true, data: status(args.path), error: null };
+        if (command === "check_confirm" && args.sha256 !== status(args.path).sha256) {
+          return refusal("check.confirm", "SYSEMBLE_INVALID_ARGUMENT", "the file has another content than the one confirmed", "read it again");
+        }
+        if (command === "check_confirm") {
+          taken.set(args.path, args.sha256);
+          for (const one of DEMO_CLAIMS.filter((each) => each.check === args.path)) {
+            one.check_confirmed = true;
+            if (one.effect === "unconfirmed_check") one.effect = "caused";
+          }
+          snap.history.push(record(0, "user", "check.confirm", args.env, "ok", `confirm: ${args.path}`));
+          return { ok: true, data: status(args.path), error: null };
+        }
+        if (command === "verify_compare") {
+          snap.history.push(record(0, "user", "verify.compare", args.env));
+          // The state before the work is judged first; which half it was is
+          // known only when both are done.
+          return work(
+            "verify.compare",
+            args.env,
+            { check: args.check, check_sha256: claim.check_sha256, check_confirmed: true, base: { checkpoint: args.base, ...side("e40", "fail") }, head: { checkpoint: "c12", ...side("e41", "pass") }, effect: "caused" },
+            null,
+            (job) => {
+              DEMO_EVIDENCE.push({ ...plain("e40", 0.2, "dev", "fail", args.check, "c8"), job }, { ...plain("e41", 0.1, "dev", "pass", args.check, "c12"), job });
+              paired("x10", ["base", "head"], "e40", "e41", { effect: "caused" });
+              Object.assign(claim, { baseline: side("e40", "fail"), head: side("e41", "pass"), effect: "caused" });
+              snap.history.push(record(0, "system", "verify.compare", args.env));
+            },
+          );
+        }
+      }
+      // What goes out and comes in (designs 0032 and 0034). Nothing is
+      // written; a folder that ends in "full" is refused.
+      if (command === "evidence_export") {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        if (/full$/.test(args.out) || exported.has(args.out)) return refusal("evidence.export", "SYSEMBLE_INVALID_ARGUMENT", `\`${args.out}\` is not empty`, "choose a folder that does not exist yet, or an empty one");
+        if (args.format === "sarif") return refusal("evidence.export", "SYSEMBLE_INVALID_ARGUMENT", "the check has no `security_baseline` mark, so there is nothing to put into SARIF", "export the bundle");
+        exported.set(args.out, args.id);
+        snap.history.push(record(0, "user", "evidence.export", args.id));
+        return { ok: true, data: { id: args.id, dir: args.out, format: args.format, files: [], manifest_sha256: args.format === "bundle" ? SHA("b") : null }, error: null };
+      }
+      if (command === "evidence_sign") {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        if (name === "owner-fails") return { outcome: "not_sent", owner: "cancelled" };
+        if (!/id_ed25519\.pub$/.test(args.key)) return { outcome: "refused", error: { method: "evidence.sign", code: "SYSEMBLE_NOT_FOUND", message: `there is no file \`${args.key}\``, retryable: false, next: null } };
+        const evidence = exported.get(args.dir) || "e1";
+        const { data } = work("evidence.sign", null, {
+          evidence, dir: args.dir, manifest_sha256: SHA("b"), signature: `${args.dir}/MANIFEST.sha256.sig`, signers: `${args.dir}/SIGNERS`,
+          identity: args.identity || "demo@example.test", key_fingerprint: "SHA256:3q2n7mQ0b1x9kT5cWq0uZJ4yB8dE6fG1hJ2kL3mN4pQ",
+        });
+        return { outcome: "done", answer: { job: data.job, state: "queued" } };
+      }
+      if (command === "image_export" || command === "checkpoint_export") {
+        const of = command === "image_export" ? { image: args.name || args.image } : { checkpoint: `${args.env}:${args.checkpoint}`, state_sha256: SHA("c"), withheld: [{ role: "key", path: "keys/target_ed25519", sha256: SHA("e"), reason: "secret" }] };
+        const taken = /full$/.test(args.out);
+        if (taken) return refusal(command.replace("_", "."), "SYSEMBLE_PROTECTED", `\`${args.out}\` exists already`, "choose another name");
+        return work(command.replace("_", "."), args.env || null, { file: args.out, bytes: Math.round(1.7 * 1024 ** 3), manifest_sha256: SHA("a"), ...of });
+      }
+      if (command === "image_import") {
+        if (/broken/.test(args.file)) return work("image.import", null, null, { code: "SYSEMBLE_INTEGRITY", message: "`disk.img` does not have the checksum the archive names", retryable: false, next: null });
+        return work("image.import", null, { image: "debian:12.5.0", kind: "disk", dir: "/Users/demo/Library/Application Support/Sysemble/images/debian-12.5.0", already_there: false });
+      }
+      if (command === "replay_state_import") {
+        const state = imported("rs-1234567890ab", "c21");
+        return work("checkpoint.import", null, { state, already_there: false }, null, () => states.states.push(state));
+      }
+      if (command === "verify_replay") {
+        const evidence = `e${60 + states.replays.length}`;
+        return work("verify.replay", null, (job) => {
+          const made = { ...replayed("differs", evidence, job, DIFFERS), at: ago(0) };
+          states.replays.push(made);
+          DEMO_EVIDENCE.push({ ...plain(evidence, 0, `replay:${args.stateId}`, "fail", "checks/ssh.yaml", null), job });
+          return made;
+        });
+      }
+      if (command === "evidence_sbom_diff") {
+        if (args.base === "e20" && args.head === "e21") return { ok: true, data: JSON.parse(JSON.stringify(SOFTWARE)), error: null };
+        return refusal("evidence.sbom_diff", "SYSEMBLE_NOT_FOUND", `evidence \`${args.base}\` has no software inventory`, "run a check with an `sbom` step");
+      }
+      if (command === "state_rm") {
+        if (snap.jobs.some((job) => job.kind === "verify.replay" && job.state === "running")) return refusal("state.rm", "SYSEMBLE_BUSY", `the replay state \`${args.stateId}\` is in use`, "see which job uses it: sysemble job list");
+        states.states = states.states.filter((one) => one.id !== args.stateId);
+        return { ok: true, data: { state: args.stateId }, error: null };
+      }
+      if (command === "state_list") return { ok: true, data: JSON.parse(JSON.stringify(states)), error: null };
+      if (command === "offline_get") return { ...offline };
+      if (command === "offline_save") {
+        offline = { offline: args.offline, because: args.offline ? "setting" : null, detail: null };
+        return { ok: true, data: { ...offline }, error: null };
+      }
       if (command === "read_method" && args.method === "target.list") {
+        const at = find(args.params.env);
+        if (!at || at.list.state !== "ready" || args.params.env !== "dev") return { ok: true, data: { targets: [] }, error: null };
         return { ok: true, data: { targets: [{ name: "main", state: "running", memory_mb: 1024, networks: [], made_by: "agent", display: true, pointer: true }] }, error: null };
       }
       if (command === "read_method" && args.method === "target.status") {
-        return { ok: true, data: { backend: "emulated" }, error: null };
+        return { ok: true, data: peer ? { backend: "peer", window: { ...targetWindow } } : { backend: "emulated" }, error: null };
       }
       if (command === "read_method" && args.method === "job.logs") {
+        const kind = (snap.jobs.find((item) => item.job === args.params.job) || {}).kind || "";
+        if (/diff|env\.up|^(image|checkpoint|evidence)\.|replay|compare/.test(kind)) return { ok: true, data: { job: args.params.job, stdout: "", stderr: "" }, error: null };
+        if (failedJob(args.params.job)) return { ok: true, data: { job: args.params.job, stdout: "[00] compiling unit 0 of 30\n[01] compiling unit 1 of 30\n", stderr: "unit 2: undefined reference to `net_init'\nmake: *** [Makefile:14: out/kernel] Error 2\n" }, error: null };
         const lines = Array.from({ length: 30 }, (_, n) => `[${String(n).padStart(2, "0")}] compiling unit ${n} of 30`);
         return { ok: true, data: { job: args.job, stdout: lines.join("\n") + "\n", stderr: "" }, error: null };
       }
@@ -590,33 +1079,57 @@
       }
       if (command === "read_method" && args.method === "evidence.list") {
         const p = args.params;
-        const rows = DEMO_EVIDENCE.filter(
+        const rows = (bare ? [] : DEMO_EVIDENCE.slice().sort((a, b) => a.created_at.localeCompare(b.created_at))).filter(
           (row) =>
             (!p.verdict || row.verdict === p.verdict) &&
             (!p.workspace || row.workspace === p.workspace) &&
             (!p.job || row.job === p.job) &&
             (!p.check || row.check === p.check) &&
             (!p.image || row.image === p.image),
-        ).map(({ check, image, label, ...row }) => row);
-        return { ok: true, data: { evidence: rows }, error: null };
+        ).map(({ check, image, label, checkpoint, ...row }) => (name === "claims" && DEMO_PAIRS.has(row.id) ? { ...row, pair: DEMO_PAIRS.get(row.id) } : row));
+        return { ok: true, data: { evidence: between(rows, "created_at", p).slice(-(p.limit || 1000)) }, error: null };
       }
       if (command === "read_method" && args.method === "evidence.get") {
         const row = DEMO_EVIDENCE.find((one) => one.id === args.params.id) || DEMO_EVIDENCE[0];
         const manifest = {
           id: row.id, created_at: row.created_at, job: row.job, workspace: row.workspace,
           inputs: { files: [{ role: "image", path: "out/disk.img", sha256: row.image, size: 1024 }], check_sha256: row.check, check_file: row.check_file || undefined, target_sha256: "2".repeat(64), base_image: "sysemble-vm:0.5.0", base_image_sha256: "3".repeat(64), runtime_version: "0.0.1", emulator: { version: "9", machine: "virt", accel: "hvf", arch: "aarch64" } },
-          environment: "simulated", protection: "sealed", origin: { workspace: row.workspace, checkpoint: "c5", stage: null },
+          environment: "simulated", protection: "sealed", origin: { workspace: row.workspace, checkpoint: row.checkpoint === null ? null : row.checkpoint || "c5", stage: null },
           verdict: row.verdict, reason: row.reason, tally: { pass: row.verdict === "pass" ? 1 : 0, fail: row.verdict === "fail" ? 1 : 0, inconclusive: row.verdict === "inconclusive" ? 1 : 0 },
-          runs: [{ run: 1, verdict: row.verdict, reason: row.reason, steps: [
-            { index: 1, kind: "boot", params: {}, verdict: "pass", reason: null, detail: "reached login after 21 s" },
-            { index: 2, kind: "assert", params: {}, verdict: row.verdict === "fail" ? "fail" : "pass", reason: null, detail: row.verdict === "fail" ? "the output is \"2.0\", expected \"1.0\"" : null },
+          runs: [{ run: 1, verdict: row.verdict, reason: row.reason, steps: DEMO_STEPS[row.id] || [
+            booted,
+            step(2, "assert", row.verdict === "fail" ? "fail" : "pass", row.verdict === "fail" ? "the output is \"2.0\", expected \"1.0\"" : null),
           ] }],
           limitations: [], previous: null,
+          // Only a verdict on the workspace's own disk names its digest.
+          ...(/^e(2[0-9]|3[0-8]|4[01])$/.test(row.id) ? { environment: "virtualized", machine: { arch: "aarch64", cpus: 2, memory_mb: 2048, boot: "linux, workspace checkpoint", checkpoint_sha256: (row.checkpoint === "c8" ? "ab12" : "cd34").repeat(16) } } : {}),
           ...(row.label || {}),
         };
-        return { ok: true, data: { manifest, files: [{ path: "frames/3.png", size: 1, sha256: "0".repeat(64) }, { path: "serial/boot-1", size: 1, sha256: "0".repeat(64) }], digest: "0".repeat(64), dir: "/demo" }, error: null };
+        return { ok: true, data: { manifest, files: [{ path: "manifest.json", size: 1, sha256: "a1".repeat(32) }, { path: "frames/3.png", size: 1, sha256: "b2".repeat(32) }, { path: "serial/boot-1", size: 1, sha256: "c3".repeat(32) }], ...(name === "claims" && DEMO_PAIRS.has(row.id) ? { pair: DEMO_PAIRS.get(row.id) } : {}), digest: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", dir: "/demo" }, error: null };
       }
       if (command === "read_method" && args.method === "job.status") {
+        const ran = snap.jobs.find((item) => item.job === args.params.job);
+        const left = results.get(args.params.job);
+        if (left || (ran && /^(image|checkpoint|evidence|verify)\./.test(ran.kind))) {
+          return { ok: true, data: { ...ran, started_at: ran.created_at, finished_at: left ? ago(0) : null, exit_code: left && left.result ? 0 : null, result: null, error: null, ...(left || {}), logs: {} }, error: null };
+        }
+        const replay = states.replays.find((one) => one.job === args.params.job);
+        if (replay) return { ok: true, data: { job: replay.job, kind: "verify.replay", state: "succeeded", env: null, created_at: replay.at, started_at: replay.at, finished_at: replay.at, exit_code: replay.outcome === "reproduced" ? 0 : 1, result: replay, error: null, logs: {} }, error: null };
+        if (ran) {
+          const failed = ran.state === "failed";
+          const up = ran.kind === "env.up";
+          return {
+            ok: true,
+            data: {
+              ...ran, started_at: ran.created_at, finished_at: ran.state === "running" ? null : new Date(Date.parse(ran.created_at) + 38000).toISOString(),
+              exit_code: up || /diff/.test(ran.kind) || ran.state === "running" ? null : failed ? 2 : 0,
+              result: /diff/.test(ran.kind) && ran.state === "succeeded" ? CHANGES : null,
+              error: failed ? (up ? { code: "SYSEMBLE_VM_FAILED", message: "the virtual machine exited unexpectedly", retryable: false, next: null } : { code: "SYSEMBLE_JOB_FAILED", message: "the command exited with code 2", retryable: false, next: null }) : null,
+              logs: {},
+            },
+            error: null,
+          };
+        }
         const result = DEMO_JOBS[args.params.job];
         if (!result) return { ok: false, data: null, error: { method: "job.status", code: "SYSEMBLE_NOT_FOUND", message: `job ${args.params.job} does not exist`, retryable: false, next: null } };
         return { ok: true, data: { job: args.params.job, kind: "verify.run", state: "succeeded", env: "dev", created_at: ago(60), started_at: ago(60), finished_at: ago(55), exit_code: null, result, error: null, logs: {} }, error: null };
@@ -685,7 +1198,15 @@
         return { outcome: "done", answer: rules };
       }
       if (command === "read_method" && args.method === "review.pack") {
-        return { ok: true, data: { pack: JSON.parse(JSON.stringify(PACK)) }, error: null };
+        const pack = JSON.parse(JSON.stringify(PACK));
+        const { env, node } = args.params;
+        if (env && node) {
+          // Any checkpoint can be compared, from a machine's timeline.
+          Object.assign(pack, { node: { env, checkpoint: node }, review: null, agent_note: null, base: { node: { env, checkpoint: "c3" }, is: "confirmed" } });
+          pack.node_side.node = pack.node;
+          pack.base_side.node = pack.base.node;
+        }
+        return { ok: true, data: { pack }, error: null };
       }
       if (command === "set_language") return null;
       if (command === "job_cancel") {
@@ -705,7 +1226,7 @@
         snap.quit = { state: "quitting", plan: null };
         return true;
       }
-      throw new Error(`demo: unknown command ${command}`);
+      throw `Command ${command} not found`;
     };
   }
 

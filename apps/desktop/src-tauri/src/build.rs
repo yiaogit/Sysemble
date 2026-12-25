@@ -145,6 +145,21 @@ impl BuildMode {
     }
 }
 
+/// A build that runs downloads packages, and a container runtime may fetch
+/// an image: offline (design 0034 §5) it is refused before anything of it is
+/// started. A dry run touches no network.
+fn refuse_offline(
+    mode: BuildMode,
+    offline: Option<sysemble_runtime::offline::Why>,
+) -> Result<(), String> {
+    match offline {
+        Some(why) if mode == BuildMode::Execute => Err(format!(
+            "Sysemble is offline ({why}), and a build downloads packages; build on a machine with a network, or plan it here with a dry run"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Which launch path an execute build takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExecutionBackend {
@@ -296,6 +311,10 @@ impl BuildManager {
         mode: &str,
     ) -> Result<BuildStarted, String> {
         let mode = BuildMode::parse(mode)?;
+        refuse_offline(
+            mode,
+            sysemble_runtime::offline::why(&sysemble_runtime::home_from_env()),
+        )?;
 
         let resolved_spec = resolve_path(spec_path);
         let spec = load_spec(&resolved_spec)
@@ -1305,6 +1324,18 @@ mod tests {
     }
 
     #[test]
+    fn offline_only_a_build_that_runs_is_refused() {
+        use sysemble_runtime::offline::Why;
+        let refused = refuse_offline(BuildMode::Execute, Some(Why::Setting)).unwrap_err();
+        assert!(
+            refused.contains("offline") && refused.contains("dry run"),
+            "{refused}"
+        );
+        assert!(refuse_offline(BuildMode::DryRun, Some(Why::Setting)).is_ok());
+        assert!(refuse_offline(BuildMode::Execute, None).is_ok());
+    }
+
+    #[test]
     fn container_argv_uses_the_v2_entry_script_and_mounts() {
         let (_repo, repo_abs) = fake_repo("container-argv-v2");
         let out_dir = TempDir::new("container-argv-v2-out");
@@ -2221,9 +2252,12 @@ exit 0
             )
             .expect("container build should start");
 
-        // Wait until the fake runtime has recorded the run argv.
+        // Wait until the fake runtime has recorded the run argv. The file is
+        // there, empty, a moment before the line is written into it: a
+        // cancel in between would end the script with nothing recorded.
+        let written = |log: &std::path::Path| fs::metadata(log).is_ok_and(|meta| meta.len() > 0);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !run_log.is_file() {
+        while !written(&run_log) {
             assert!(
                 Instant::now() < deadline,
                 "the fake runtime never recorded its run argv"
@@ -2239,7 +2273,7 @@ exit 0
 
         // `<runtime> kill <name>` is best effort and asynchronous.
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !kill_log.is_file() {
+        while !written(&kill_log) {
             assert!(
                 Instant::now() < deadline,
                 "cancellation did not run `<runtime> kill <name>`"
