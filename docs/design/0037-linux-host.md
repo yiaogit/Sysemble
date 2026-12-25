@@ -197,6 +197,7 @@ git 提交、编译、SQLite（WAL）、共享内存映射都正常。已知的�
 | `sysemble-cli` 与运行时的 `doctor` | Linux x86_64 算支持；检查 KVM、QEMU、virtiofsd、passt、文件系统能否 reflink | L3 |
 | `sysemble-env/src/network.rs` | Linux 上不读 `ifconfig`，用固定网段 | L3 |
 | `verdicts.rs` 记录宿主信息的几个字段 | 填 Linux 的内核与处理器 | L4 |
+| 导入、重放检查点的地方 | 两种架构的镜像名字和版本相同，内容不同。拿到另一种架构的检查点时，按架构与摘要拒绝并说清原因，不能拖到开不了机 | L4 |
 
 ## 8. 小试验
 
