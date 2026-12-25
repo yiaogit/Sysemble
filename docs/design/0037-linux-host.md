@@ -204,8 +204,8 @@ git 提交、编译、SQLite（WAL）、共享内存映射都正常。已知的�
 | 键盘 | USB | **q35 自带的 PS/2。** USB 键盘的队列只有 16 个事件，满了会丢“松开”，之后丢键、自己连打；PS/2 十次都没事，也不要驱动。【实测 LX15】 |
 | 指点 | USB，绝对坐标 | xHCI 上的 `usb-tablet`。像素 `x` 送 `(2x+1)·32768/(2·宽)`，67 个点都落在原来的像素上。【实测 LX15】 |
 | 网卡 | 运行时交来的数据报套接字 | `-netdev dgram`，与封闭机相同【实测 LX9】 |
-| 能出网的第二块网卡 | NAT | 还没有做。运行时在问用户之前就拒绝（`SYSEMBLE_HOST_UNSUPPORTED`），辅助进程也拒绝 `--outbound-mac`；以后用 passt，与工位出网相同 |
-| 声音 | virtio 声卡 | 第一版不做，两边都拒绝，与上一行相同 |
+| 能出网的第二块网卡 | 宿主的共享网络（NAT） | 每台一个 passt，与工位出网相同，但没有进来的口子（`--tcp-ports none`）。没有 passt 就在起机之前拒绝；它中途没了，机器按出错停下 |
+| 声音 | virtio 声卡 | 第一版不做。运行时在问用户之前就拒绝（`SYSEMBLE_HOST_UNSUPPORTED`），辅助进程也拒绝 `--sound` |
 | 存下内存 | macOS 26 起 | 不做。`save_restore` 写 `kind: system`、`system: Linux`（0028 §3），运行时照此说明；`--restore` 拒绝 |
 | 机器的身份 | `machine-id` | 同名，里面是 UUID，第一次起机时生成，以后每次都用它【实测】 |
 | 窗口 | 原生窗口 | 不做，`window` 命令拒绝，运行时说是 Linux 上还没有；在 6.3 里再定 |
