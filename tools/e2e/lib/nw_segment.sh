@@ -46,7 +46,7 @@ nw_fetch() { # port
   local file="$NW_DIR/out/fetched"
   rm -f "$file"
   curl -fsS --noproxy '*' --max-time 30 -o "$file" "http://127.0.0.1:$1/" 2>"$NW_DIR/out/curl.err" || return 1
-  shasum -a 256 "$file" | awk '{print $1}'
+  $SHA256 "$file" | awk '{print $1}'
 }
 
 # Whether nothing takes a connection there.
@@ -176,7 +176,7 @@ r850() {
   if ! nw_begin; then fail "a workspace for the NW segment did not start: $(nw_show "$OUT") $(nw_show "$HOST_LOG")"; return 0; fi
   cp "$ROOT/tools/e2e/fixtures/nw/serve.pl" "$NW_REPO/nw/serve.pl" || { fail "no serve.pl fixture"; return 0; }
   head -c 8388608 /dev/urandom >"$NW_REPO/nw/page.bin"
-  NW_SHA=$(shasum -a 256 "$NW_REPO/nw/page.bin" | awk '{print $1}')
+  NW_SHA=$($SHA256 "$NW_REPO/nw/page.bin" | awk '{print $1}')
   if ! nw_serve_workspace; then fail "the page server in the workspace: rc=$RC $(nw_show "$OUT" 400)"; return 0; fi
   NW_READY=1
   local peer="the peer target's image is ready"
@@ -185,10 +185,10 @@ r850() {
   elif ! nw_prepare_target; then peer="no peer target: rc=$RC $(nw_show "$OUT" 300)"
   else
     NW_SSH_READY=1
-    cat >"$NW_REPO/nw/plain.yaml" <<'YAML'
+    cat >"$NW_REPO/nw/plain.yaml" <<YAML
 apiVersion: sysemble.dev/target/v1
 image: mp/debian-ssh.raw
-arch: aarch64
+arch: $GUEST_ARCH
 backend: peer
 cpus: 2
 memory_mb: 2048
@@ -241,12 +241,11 @@ r851() {
   got=$(nw_value '.data.stdout' | tr -d '\n')
   case "$got" in "closed "[0-9]*) ;; *) nw_add "from the workspace to the host's address: [$got]" ;; esac
   # And the host's own address on its network, when it has one.
-  local card lan said="no other network on this host"
-  card=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
-  lan=$(ipconfig getifaddr "${card:-none}" 2>/dev/null)
+  local lan said="no other network on this host"
+  lan=$(host_lan_address)
   if [ -n "$lan" ]; then
-    said="$lan refused"
-    nw_refused "$lan" "$port" || nw_add "the forward answers on $lan"
+    said="the host's address on its network refused"
+    nw_refused "$lan" "$port" || nw_add "the forward answers on the host's own network"
   fi
   # What listens on the workspace's loopback alone is reached over SSH.
   local inner back
@@ -282,7 +281,7 @@ r852() {
   [ "$got" = "$NW_SHA" ] || nw_add "the page has sha256 $got, expected $NW_SHA"
   # Eight at a time, over and over, while commands run in the target.
   ( cd "$NW_DIR/out" && for i in 1 2 3 4 5 6 7 8; do
-      ( for _ in 1 2 3 4; do curl -fsS --noproxy '*' --max-time 60 "http://127.0.0.1:$port/" | shasum -a 256 | awk '{print $1}'; done >"busy-$i" 2>/dev/null ) &
+      ( for _ in 1 2 3 4; do curl -fsS --noproxy '*' --max-time 60 "http://127.0.0.1:$port/" | $SHA256 | awk '{print $1}'; done >"busy-$i" 2>/dev/null ) &
     done; wait ) &
   local busy=$! started; started=$(now_ms)
   for i in 1 2 3 4 5; do
@@ -440,11 +439,28 @@ r856() {
   nw_done "denied: nothing started; without outbound one card, nothing outside answers, no sound device"
 }
 
+# Where a machine cannot have sound: said before anything starts, and nobody is
+# asked about the card that the same definition wants.
+nw_no_sound() {
+  nw_need_target || return 0
+  local file said
+  for file in sound both; do
+    run_cli_timeout 60 target up "$NW_ENV" --name ns --file "nw/$file.yaml" --json
+    said="$(nw_code) $(jqr '.error.message // empty' "$OUT" | cut -d: -f1)"
+    [ "$said" = "SYSEMBLE_HOST_UNSUPPORTED sound" ] || nw_add "$file.yaml: rc=$RC $(nw_show "$OUT")"
+  done
+  run_cli_timeout 60 env up --name nw-sound --repo "$NW_REPO" --sound --wait=300 --json
+  [ "$(nw_code)" = SYSEMBLE_INVALID_ARGUMENT ] || nw_add "a workspace with sound and no display: rc=$RC $(nw_show "$OUT")"
+  [ -z "$(nw_helper '--mode target')" ] || nw_add "a target's helper runs"
+  nw_done "no sound on this host: a target that asks for it is refused by name, before anybody is asked and before anything starts"
+}
+
 # S41 g and h: sound is there when asked for, in a workspace and in a peer
 # target, and a checkpoint of a workspace with sound goes as without. Whether
 # the host is heard is for a person to say.
 r857() {
   nw_need || return 0
+  if [ "$HOST_SOUND" -eq 0 ]; then nw_no_sound; return 0; fi
   local look point said=""
   run_cli_timeout 120 env down "$NW_ENV" --json
   run_cli_timeout 60 env up --name "$NW_ENV" --repo "$NW_REPO" --sound --wait=300 --json

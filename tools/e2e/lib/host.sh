@@ -16,6 +16,7 @@ Linux)
   HOST_SYSTEM=Linux            # as the evidence names it
   HOST_READS_SCREENS=0         # whether text is read off a picture here
   HOST_WINDOWS=0               # whether a machine can have a window here
+  HOST_SOUND=0                 # and sound
   PEER_DISK="virtio-blk cached+fdatasync" # what a peer target has
   PEER_KEYBOARD=ps/2
   PEER_BOOT='^efi, [^ /]+ sha256 [0-9a-f]{64}, new variable store from [^ /]+ sha256 [0-9a-f]{64}$'
@@ -31,6 +32,8 @@ Linux)
     { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || { printf 'SKIP /dev/kvm cannot be opened\n'; return 1; }
   }
   host_version() { uname -r; } # as the evidence has it
+  # The host's own address on the network it goes out by, when it has one.
+  host_lan_address() { ip -4 -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
   host_memory_mb() { awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo; }
   # The distribution's own, wherever the user has it.
   use_toolchain() { :; }
@@ -113,6 +116,7 @@ Linux)
   HOST_SYSTEM=macOS
   HOST_READS_SCREENS=1
   HOST_WINDOWS=1
+  HOST_SOUND=1
   PEER_DISK="virtio-blk cached+fsync"
   PEER_KEYBOARD=usb
   PEER_BOOT='^efi, new variable store$'
@@ -127,6 +131,11 @@ Linux)
     [ "$(uname -m)" = "arm64" ] || { printf 'SKIP not Apple Silicon\n'; return 1; }
   }
   host_version() { sw_vers -productVersion; }
+  host_lan_address() {
+    local card
+    card=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+    ipconfig getifaddr "${card:-none}" 2>/dev/null
+  }
   host_memory_mb() { echo $(( $(sysctl -n hw.memsize) / 1048576 )); }
   use_toolchain() { # repository
     export CARGO_HOME="$1/../.tools/cargo"
