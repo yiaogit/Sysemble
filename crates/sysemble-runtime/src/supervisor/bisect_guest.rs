@@ -523,6 +523,7 @@ mod tests {
         let access = WorkspaceAccess {
             name: "dev".to_string(),
             address: String::new(),
+            connector: None,
             user: String::new(),
             port: 0,
             key: PathBuf::new(),

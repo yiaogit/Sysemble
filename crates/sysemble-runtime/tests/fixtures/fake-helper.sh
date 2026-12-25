@@ -118,6 +118,7 @@ write_state running true null null null
 # What only the Linux helper does, and only when there is something to say.
 warnings=
 [ "$mode" != "warn" ] || warnings=',"warnings":["no sandbox here","the disk was copied"]'
+[ "$mode" != "socket" ] || warnings=',"ssh_socket":"/run/user/1000/sysemble/ab.ssh"'
 printf '{"event":"ready","state":"running","name":"%s","pid":%s,"boot_id":"%s","guest_ip":"%s","ssh_port":22,"serial_log":"%s/logs/serial.log","started_at":"%s"%s}\n' \
     "$name" "$$" "$boot_id" "$ip" "$state_dir" "$started_at" "$warnings"
 

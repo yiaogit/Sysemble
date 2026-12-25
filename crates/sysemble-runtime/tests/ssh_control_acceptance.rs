@@ -22,6 +22,7 @@ fn access(name: &str, root: &Path) -> WorkspaceAccess {
     WorkspaceAccess {
         name: name.to_string(),
         address: "192.168.64.200".to_string(),
+        connector: None,
         user: "dev".to_string(),
         port: 22,
         key: root.join("id"),

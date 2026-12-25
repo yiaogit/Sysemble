@@ -32,6 +32,7 @@ impl RealSsh {
         let access = WorkspaceAccess {
             name: "docker".to_string(),
             address: env("R9_SSH_ADDRESS"),
+            connector: None,
             user: env("R9_SSH_USER"),
             port: env("R9_SSH_PORT").parse().unwrap(),
             key: PathBuf::from(env("R9_SSH_KEY")),

@@ -352,6 +352,21 @@ fn paste_safe(path: &str) -> String {
     }
 }
 
+/// The command to paste into a terminal. Behind a socket the address leads
+/// nowhere; it stays, because it is what the workspace is known by.
+fn shown_ssh_command(ssh: &SshRecord, address: Ipv4Addr) -> String {
+    let route = ssh.via.as_ref().map_or_else(String::new, |via| {
+        let option = crate::exec::ssh::proxy_option(&via.socket, Some(Path::new(&via.helper)));
+        format!("-o {} ", paste_safe(&option))
+    });
+    format!(
+        "ssh -i {} -p {} {route}{}@{address}",
+        paste_safe(&ssh.key),
+        ssh.port,
+        ssh.user,
+    )
+}
+
 /// Whether the user is the one in control: after a takeover, and also when
 /// the agent handed the workspace over.
 fn user_controls(owner: Owner) -> bool {
@@ -2740,6 +2755,7 @@ impl Supervisor {
                 key: String::new(),
                 known_hosts: String::new(),
                 command: String::new(),
+                via: None,
             },
             helper: None,
             host_public_key: None,
@@ -2932,13 +2948,7 @@ impl Supervisor {
         };
         record.ssh.key = key.private.display().to_string();
         record.ssh.known_hosts = paths.ssh().join("known_hosts").display().to_string();
-        record.ssh.command = format!(
-            "ssh -i {} -p {} {}@{}",
-            paste_safe(&key.private.display().to_string()),
-            spec.ssh_port,
-            spec.ssh_user,
-            address
-        );
+        record.ssh.command = shown_ssh_command(&record.ssh, address);
         if let Err(error) = self.write_control_inputs(&paths, &record, &key, address) {
             return Err(cleanup(error));
         }
@@ -3058,7 +3068,18 @@ impl Supervisor {
             started_at: ready.started_at.clone(),
         });
         record.ssh.known_hosts = paths.ssh().join("known_hosts").display().to_string();
-        let known_hosts = format!("{address} {host_key}\n");
+        let mut known_as = address.to_string();
+        if let Some(socket) = ready.ssh_socket {
+            record.ssh.via = Some(record::SocketRoute {
+                socket,
+                helper: self.config.helper_program.display().to_string(),
+            });
+            record.ssh.command = shown_ssh_command(&record.ssh, address);
+            // The runtime's name for a machine behind a socket; the address
+            // is for whoever runs the command shown.
+            known_as = format!("{known_as},{}", crate::exec::ssh::SOCKET_HOST);
+        }
+        let known_hosts = format!("{known_as} {host_key}\n");
         if let Err(error) =
             write_bytes_atomic(Path::new(&record.ssh.known_hosts), known_hosts.as_bytes())
         {
@@ -3141,16 +3162,7 @@ impl Supervisor {
     }
 
     fn access(&self, record: &WorkspaceRecord) -> WorkspaceAccess {
-        WorkspaceAccess {
-            name: record.name.clone(),
-            address: record.address.clone().unwrap_or_default(),
-            user: record.ssh.user.clone(),
-            port: record.ssh.port,
-            key: PathBuf::from(&record.ssh.key),
-            known_hosts: PathBuf::from(&record.ssh.known_hosts),
-            control_dir: self.paths(&record.name).control(),
-            logs_dir: self.paths(&record.name).logs(),
-        }
+        access_for(&self.config.home, record)
     }
 
     fn ready_access(&self, name: &str) -> Result<(WorkspaceRecord, WorkspaceAccess), ApiError> {
@@ -4241,6 +4253,7 @@ fn load_workspaces(home: &Path) -> BTreeMap<String, WorkspaceRecord> {
                     key: String::new(),
                     known_hosts: String::new(),
                     command: String::new(),
+                    via: None,
                 },
                 helper: if state.pid > 0 {
                     Some(record::HelperIdentity {
@@ -4300,9 +4313,14 @@ fn exec_error(error: ExecError) -> ApiError {
 
 /// Used by the job manager for a workspace's guest access.
 pub(crate) fn access_for(home: &Path, record: &WorkspaceRecord) -> WorkspaceAccess {
+    let (address, connector) = match &record.ssh.via {
+        Some(via) => (via.socket.clone(), Some(PathBuf::from(&via.helper))),
+        None => (record.address.clone().unwrap_or_default(), None),
+    };
     WorkspaceAccess {
         name: record.name.clone(),
-        address: record.address.clone().unwrap_or_default(),
+        address,
+        connector,
         user: record.ssh.user.clone(),
         port: record.ssh.port,
         key: PathBuf::from(&record.ssh.key),
