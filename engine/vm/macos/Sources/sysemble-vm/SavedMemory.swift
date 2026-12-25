@@ -72,6 +72,17 @@ enum SavedMemory {
         without("pointing_devices", \.pointingDevices)
         without("serial_ports", \.serialPorts)
         without("entropy", \.entropyDevices)
+        // Of the disks only the removable ones are taken out (design 0031): a
+        // machine without its main disk is no machine to ask about.
+        let disks = configuration.storageDevices
+        let fixed = disks.filter { !($0 is VZUSBMassStorageDeviceConfiguration) }
+        if fixed.count < disks.count {
+            configuration.storageDevices = fixed
+            if (try? configuration.validateSaveRestoreSupport()) != nil {
+                found.append("removable_storage")
+            }
+            configuration.storageDevices = disks
+        }
         return found
     }
     #endif

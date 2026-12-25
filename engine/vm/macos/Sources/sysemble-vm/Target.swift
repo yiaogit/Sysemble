@@ -3,21 +3,26 @@
 //   sysemble-vm serve --mode target --state-dir <dir> --name <target>
 //                     --disk <raw image> [--cpus 2] [--memory-mb 2048]
 //                     [--display 1280x800] --control-stdin
+//                     [--data-disk <file>]... [--disc <file>]
+//                     [--usb-disk <file> | --usb-disk-ro <file>]...
 //
 // A target under test that runs beside the workspace, not in it. Unlike a
 // workspace it shares no directory, has no control directory, waits for no
 // handshake and (in this package) has no network card: the runtime has made
 // a clone of the image in the state directory, and the machine boots it
-// through EFI, its variables kept in the state directory beside it. It has a
-// display, a USB keyboard and a USB pointer; until a `window` command opens it
-// the picture is read from a placeholder window that is never ordered in
-// (Display.swift). The serial console goes to
-// <state-dir>/serial.log, written afresh at every start.
+// through EFI, its variables kept in the state directory beside it. A machine
+// that a system is being installed on is one of these too (design 0031): its
+// disk is empty and it has a disc; more disks and USB sticks can be there as
+// well (TargetStorage.swift). It has a display, a USB keyboard and a USB
+// pointer; until a `window` command opens it the picture is read from a
+// placeholder window that is never ordered in (Display.swift). The serial
+// console goes to <state-dir>/serial.log, written afresh at every start.
 //
 // The control channel is the one of `serve` (Control.swift) with commands of
 // its own:
 //
 //   {"cmd":"status"}  {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"stop"}
+//   {"cmd":"shutdown"}
 //   {"cmd":"frame","path":"<file in the state dir>","known":"<seed>"}
 //   {"cmd":"window","id":1,"action":"open","title":"work","lang":"zh","cause":"app"}
 //   {"cmd":"keys","presses":[{"mods":["shift"],"keys":[{"code":0,"chars":"A","plain":"a","fn":false}]}],
@@ -28,12 +33,15 @@
 // Every answer is one line; a refusal may say what kind it is ("kind":
 // "invalid", "paused", "no_picture"). Keys and the pointer are refused while
 // the machine is paused: what is sent then arrives only after it resumes
-// (S33-P). Modifiers are sent the way a real keyboard sends them: a "flags
-// changed" event carrying the device bits as well (S33-K).
+// (S33-P). `shutdown` is refused then too: a paused guest cannot act on it.
+// Modifiers are sent the way a real keyboard sends them: a "flags changed"
+// event carrying the device bits as well (S33-K).
 //
 // Lifecycle events on stdout: "ready" once the machine has started (not when
 // the guest is up: there is nothing to wait for), "teardown" when it ends.
 // Stopping a target is cutting its power: no shutdown is asked of the guest.
+// `shutdown` asks for one: it presses the power button and says so, and what
+// the guest makes of that is its own affair.
 // A guest that powers off ends the helper with exit 0; an error of the
 // machine with exit 1; a machine that cannot start with exit 4.
 
@@ -58,6 +66,8 @@ struct TargetOptions {
     let sound: Bool
     /// The memory to go on from instead of booting (SavedMemory.swift).
     let restore: URL?
+    /// The disks beside `disk` (design 0031); usually none.
+    let storage: TargetStorage
 }
 
 /// A target's network card: a datagram socket handed over by the runtime,
@@ -160,6 +170,7 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             guard isRegularFile(options.disk.path) else {
                 throw HelperError.paths("--disk is not a regular file: \(options.disk.path)")
             }
+            try options.storage.check(mainDisk: options.disk.path)
             if let restore = options.restore, !isRegularFile(restore.path) {
                 throw HelperError.paths("the saved memory is not a regular file: \(restore.path)")
             }
@@ -234,7 +245,12 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             cachingMode: .cached,
             synchronizationMode: .fsync
         )
-        configuration.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: disk)]
+        // The main disk comes first: it is `/dev/vda` whatever else there is.
+        var disks: [VZStorageDeviceConfiguration] = [
+            VZVirtioBlockDeviceConfiguration(attachment: disk),
+        ]
+        disks.append(contentsOf: try TargetStorageDevices.make(options.storage))
+        configuration.storageDevices = disks
         configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 
         // The serial log is written afresh at every boot, and goes on with a
@@ -300,6 +316,9 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
                 + "disk \(options.disk.path), display \(options.display.width)x\(options.display.height), "
                 + "serial \(serialLogURL.path)"
         )
+        for disk in options.storage.devices {
+            writeStderr("vm: target \(options.name): \(disk.option.rawValue) \(disk.path)")
+        }
         if let memory = options.restore {
             if let failure = SavedMemory.read(machine, from: memory, pump: WorkspaceDisplay.pump) {
                 writeStderr(
@@ -477,6 +496,8 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             display?.cancelTyping(.stop)
             stopRequested = true
             reply(name)
+        case "shutdown":
+            pressPower(name)
         case "frame":
             frame(name, object)
         case "window":
@@ -571,6 +592,27 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         }
         paused = wanted
         return nil
+    }
+
+    /// `shutdown`: press the power button. The answer says that it was
+    /// pressed; whether the guest does anything about it is seen when the
+    /// machine ends, or does not.
+    private func pressPower(_ name: String) {
+        guard !paused else {
+            refuse(name, "the machine is paused", kind: "paused")
+            return
+        }
+        guard let machine = vm, machine.canRequestStop else {
+            refuse(name, "the machine cannot be asked to shut down")
+            return
+        }
+        do {
+            try machine.requestStop()
+        } catch {
+            refuse(name, "the machine was not asked to shut down: \(detailedErrorDescription(error))")
+            return
+        }
+        reply(name)
     }
 
     /// `save`: pause, write the memory, stay paused. Stopping a target cuts

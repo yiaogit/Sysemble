@@ -12,8 +12,9 @@
 # --boot is an opt-in end-to-end smoke test for a developer Mac that already
 # has engine/vm/image/build (E3a). It is skipped when the image is absent.
 # --control is an opt-in real-machine test of the serve control channel,
-# teardown, extra disks, runner mode, and helper crash detection (M1-K5). It is
-# never run by CI.
+# teardown, extra disks, runner mode, and helper crash detection (M1-K5), and of
+# a peer target's further disks and power button (design 0031). It is never run
+# by CI.
 # --window is the opt-in offscreen window-protocol suite (MV acceptance
 # 13-16). It never puts a window on the screen: all children carry
 # SYSEMBLE_VM_TEST_WINDOW_OFFSCREEN=1.
@@ -40,8 +41,8 @@ Default: static checks only (safe on CI runners, never boots a VM).
   --plan FILE    plan.json for --boot (otherwise $SYsEMBLE_VM_PLAN or a plan
                  generated with `cargo run -p sysemble-cli -- plan`).
   --control      opt-in M1-K5 real-machine tests (control channel, teardown,
-                 --extra-disk, --mode runner, --no-repo, kill -9). Boots VMs;
-                 never run by CI.
+                 --extra-disk, --mode runner, --no-repo, kill -9, and a peer
+                 target's disks and shutdown). Boots VMs; never run by CI.
   --window       opt-in MV acceptance 13-16 window protocol tests. Boots VMs
                  offscreen (SYSEMBLE_VM_TEST_WINDOW_OFFSCREEN=1); never run by CI.
   --image-dir D  image directory for --boot, --control and --window (default:
@@ -477,6 +478,14 @@ for flag in --control-stdin --shutdown-timeout --extra-disk --mode --no-repo; do
     fail "serve --help does not document $flag"
   fi
 done
+for words in "--data-disk <file>" "--disc <file>" "--usb-disk <file>" \
+  "--usb-disk-ro <file>" "shutdown presses the power button"; do
+  if "$BIN" serve --help 2>&1 | grep -qF -- "$words"; then
+    pass "serve --help documents a peer target's $words"
+  else
+    fail "serve --help does not document a peer target's $words"
+  fi
+done
 
 expect_rc "serve --control-stdin with a value is a usage error" 2 \
   "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
@@ -758,6 +767,34 @@ else
   fi
 fi
 
+# A peer target's further disks (design 0031): the options, the order of the
+# devices, every refusal with its exit code.  Pure TargetStorage.swift, with
+# Support.swift for the errors it throws: no framework, no VM.
+STORAGE_SWIFT="$DIR/Sources/sysemble-vm/TargetStorage.swift"
+SUPPORT_SWIFT="$DIR/Sources/sysemble-vm/Support.swift"
+STORAGE_PROBE="$DIR/tests/storage_probe.swift"
+if [ ! -f "$STORAGE_SWIFT" ] || [ ! -f "$SUPPORT_SWIFT" ] || [ ! -f "$STORAGE_PROBE" ]; then
+  fail "TargetStorage.swift, Support.swift or tests/storage_probe.swift is missing"
+elif ! command -v swiftc >/dev/null 2>&1; then
+  skip "storage probe (swiftc not available)"
+else
+  mkdir -p "$TMP/swift-module-cache" "$TMP/storage"
+  if swiftc -module-cache-path "$TMP/swift-module-cache" \
+    -o "$TMP/storage-probe" "$STORAGE_SWIFT" "$SUPPORT_SWIFT" "$STORAGE_PROBE" \
+    >"$TMP/storage-build.out" 2>"$TMP/storage-build.err"; then
+    STORAGE_PROBE_OUT=$("$TMP/storage-probe" "$TMP/storage" 2>&1)
+    STORAGE_PROBE_RC=$?
+    if [ "$STORAGE_PROBE_RC" -eq 0 ] &&
+        printf '%s\n' "$STORAGE_PROBE_OUT" | grep -q 'storage-probe: [0-9][0-9]* passed, 0 failed'; then
+      pass "storage probe: the four options, the order of the devices and every refusal pass"
+    else
+      fail "storage probe failed: $(printf '%s\n' "$STORAGE_PROBE_OUT" | grep '^FAIL:' | head -n 3 | tr '\n' ' ')"
+    fi
+  else
+    fail "cannot compile the storage probe: $(head -n 3 "$TMP/storage-build.err" | tr '\n' ' ')"
+  fi
+fi
+
 if grep -q 'sysemble.runner=1' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
     grep -q 'sysemble.norepo=1' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
     grep -q 'sysemble.repo=ro' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
@@ -802,12 +839,15 @@ fi
 # Every disk a guest boots with is attached cached: with the default
 # caching mode a Linux guest under the host's memory pressure reads zeros
 # (S34). (The probe's only validates a configuration; nothing boots it.)
-attachments=$(cat "$DIR/Sources/sysemble-vm/VZVM.swift" "$DIR/Sources/sysemble-vm/Target.swift" |
+attachments=$(cat "$DIR/Sources/sysemble-vm/VZVM.swift" "$DIR/Sources/sysemble-vm/Target.swift" \
+  "$DIR/Sources/sysemble-vm/TargetStorageDevices.swift" |
   grep -c 'try VZDiskImageStorageDeviceAttachment(')
-cached=$(cat "$DIR/Sources/sysemble-vm/VZVM.swift" "$DIR/Sources/sysemble-vm/Target.swift" |
+cached=$(cat "$DIR/Sources/sysemble-vm/VZVM.swift" "$DIR/Sources/sysemble-vm/Target.swift" \
+  "$DIR/Sources/sysemble-vm/TargetStorageDevices.swift" |
   grep -c 'cachingMode: .cached,')
-if [ "$attachments" -ge 4 ] && [ "$attachments" = "$cached" ] &&
-    grep -q 'cachingMode: .cached,' "$DIR/Sources/sysemble-vm/Target.swift"; then
+if [ "$attachments" -ge 5 ] && [ "$attachments" = "$cached" ] &&
+    grep -q 'cachingMode: .cached,' "$DIR/Sources/sysemble-vm/Target.swift" &&
+    grep -q 'cachingMode: .cached,' "$DIR/Sources/sysemble-vm/TargetStorageDevices.swift"; then
   pass "every disk attachment ($attachments) is cached, a peer target's too"
 else
   fail "a disk attachment is not cached ($cached of $attachments)"
@@ -1339,6 +1379,52 @@ check_peer_bad "a bad --mac" "--mac must be six" --net-fd 3 --mac 02:33:00:00:00
 check_peer_bad "a bad --outbound-mac" "--outbound-mac must be six" --outbound-mac 02:34:00:00:00
 check_peer_bad "an empty --outbound-mac" "--outbound-mac requires a non-empty value" --outbound-mac=
 check_peer_bad "--egress" "--egress is not available" --egress off
+# Further disks (design 0031 section 7): what the command line alone tells is
+# a usage error.
+check_peer_bad "--extra-disk" "--extra-disk is not available" --extra-disk "$PEER_T/e.img"
+check_peer_bad "two installation discs" "--disc may be given only once" --disc /a.iso --disc /b.iso
+for disk_option in --disc --data-disk --usb-disk --usb-disk-ro; do
+  check_peer_bad "$disk_option= (empty)" "$disk_option requires a non-empty value" "$disk_option="
+  check_peer_bad "$disk_option without a value" "$disk_option requires a value" "$disk_option"
+  for other_mode in env runner; do
+    out=$("$BIN" serve --mode "$other_mode" --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo "$disk_option" "$PEER_T/d.img" 2>&1); rc=$?
+    if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- "$disk_option is only for --mode target"; then pass "serve --mode $other_mode with $disk_option is a usage error (exit 2)"; else fail "serve --mode $other_mode with $disk_option (exit $rc): $out"; fi
+  done
+done
+# The files are looked at before anything is made: the state directory stays
+# empty. Standard input is at its end, so that a file wrongly taken would not
+# leave a machine running.
+PEER_D="${TMP}/peer-disks"
+mkdir -p "$PEER_D/state" "$PEER_D/directory"
+for disk_file in main data disc; do
+  dd if=/dev/zero of="$PEER_D/$disk_file.img" bs=1024 count=1024 >/dev/null 2>&1
+done
+dd if=/dev/zero of="$PEER_D/odd.img" bs=1000 count=1 >/dev/null 2>&1
+: >"$PEER_D/empty.img"
+ln -s "$PEER_D/disc.img" "$PEER_D/disc-link.iso"
+ln "$PEER_D/data.img" "$PEER_D/data-again.img"
+check_peer_disks() {
+  label=$1; code=$2; want=$3; shift 3
+  out=$("$BIN" serve --mode target --state-dir "$PEER_D/state" --name t --disk "$PEER_D/main.img" --control-stdin "$@" 2>&1 </dev/null)
+  rc=$?
+  made=$(ls -A "$PEER_D/state")
+  if [ "$rc" -eq "$code" ] && [ -z "$made" ] && printf '%s' "$out" | grep -qF -- "$want"; then
+    pass "serve --mode target: $label is refused before anything is made (exit $code)"
+  else
+    fail "serve --mode target: $label (exit $rc, made: $made): $out"
+  fi
+}
+check_peer_disks "a --disc that is not there" 3 "--disc is not a regular file" --disc "$PEER_D/missing.iso"
+check_peer_disks "a directory as --data-disk" 3 "--data-disk is not a regular file" --data-disk "$PEER_D/directory"
+if mkfifo "$PEER_D/fifo" 2>/dev/null; then
+  check_peer_disks "a FIFO as --usb-disk" 3 "--usb-disk is not a regular file" --usb-disk "$PEER_D/fifo"
+fi
+check_peer_disks "an empty --usb-disk-ro" 3 "positive multiple of 512" --usb-disk-ro "$PEER_D/empty.img"
+check_peer_disks "a --usb-disk of 1000 bytes" 3 "positive multiple of 512" --usb-disk "$PEER_D/odd.img"
+check_peer_disks "one file given twice" 2 "is given already, as --data-disk" --data-disk "$PEER_D/data.img" --usb-disk-ro "$PEER_D/data.img"
+check_peer_disks "one file under two names" 2 "is given already, as --data-disk" --data-disk "$PEER_D/data.img" --usb-disk "$PEER_D/data-again.img"
+check_peer_disks "a link to the disc's file" 2 "is given already, as --disc" --disc "$PEER_D/disc.img" --usb-disk-ro "$PEER_D/disc-link.iso"
+check_peer_disks "the main disk's file again" 2 "is given already, as --disk" --data-disk "$PEER_D/main.img"
 out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" --control-stdin --net-fd 3 --mac 02:33:00:00:00:02 3<"$0" 2>&1); rc=$?
 if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'is not a datagram socket'; then pass "serve --mode target: a file as --net-fd is a usage error (exit 2)"; else fail "serve --mode target: a file as --net-fd (exit $rc): $out"; fi
 check_peer_bad "--image-dir" "--image-dir is not available" --image-dir "$IMAGE_DIR"
