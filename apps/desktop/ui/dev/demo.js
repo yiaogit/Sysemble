@@ -5,7 +5,7 @@
 // The shapes follow `DashboardSnapshot` in src-tauri/src/host/dashboard.rs,
 // filled only as far as the window reads them; names and ids are made up.
 // Scenarios: claims, busy, calm, empty, setup, trouble, quit, many, flaky, down, rules,
-// starting, peer, unconfirmed, network, suspended.
+// starting, peer, unconfirmed, network, suspended, installs, installs-quit.
 (() => {
   "use strict";
 
@@ -136,6 +136,168 @@
     };
   }
 
+  // Pretend installations and local images (design 0031). `full`: some of each
+  // are there; otherwise none. Nothing is installed: a machine starts, stops
+  // and becomes an image after a moment. A disc whose name has "missing" in it
+  // is not there; `&stubborn=on`: no guest listens to the power button.
+  function pretendInstalls(full, { tell, refusal, words }) {
+    const GIB = 1024 ** 3;
+    const sum = (digit) => digit.repeat(64);
+    const screen = (open) => ({ known: true, as_of: ago(0), open, fullscreen: false, resizes: false, current_width: 1280, current_height: 800 });
+    const install = (name, state, minutes, more) => ({
+      name, state, created_at: ago(minutes), cpus: 2, memory_mb: 4096, disk_bytes: 20 * GIB,
+      disc: { path: `/Users/demo/Downloads/${name}.iso`, file: `${name}.iso`, bytes: Math.round(0.6 * GIB), sha256: sum("d"), attached: true },
+      disks: [], network: "none", boots: 1, started_at: ago(minutes), window: screen(false), ...more,
+    });
+    const image = (name, minutes, gib, file, digit) => ({
+      name, reference: `local:${name}`, bytes: gib * GIB, sha256: sum(digit), created_at: ago(minutes), created_by: "user", iso: { file, sha256: sum("d") }, cpus: 2, memory_mb: 4096,
+    });
+    const installs = !full
+      ? []
+      : [
+          install("alpine", "stopped", 190, {
+            cpus: 1, memory_mb: 1024, disk_bytes: 8 * GIB, boots: 3, stopped_at: ago(12),
+            disc: { path: "/Users/demo/Downloads/alpine-standard-3.22.1-aarch64.iso", file: "alpine-standard-3.22.1-aarch64.iso", bytes: Math.round(0.35 * GIB), sha256: sum("a"), attached: false },
+            disks: [
+              { id: "d1", kind: "blank", bytes: 8 * GIB, readonly: false },
+              { id: "d3", kind: "removable", bytes: Math.round(0.25 * GIB), path: "/Users/demo/images/drivers and tools for the field laptop.img", readonly: false },
+            ],
+          }),
+          install("deb", "running", 26, { disc: { path: "/Users/demo/Downloads/debian-13.1.0-arm64-DVD-1.iso", file: "debian-13.1.0-arm64-DVD-1.iso", bytes: Math.round(3.7 * GIB), sha256: sum("b"), attached: true } }),
+          install("fedora", "finishing", 95, { disk_bytes: 32 * GIB, boots: 2, stopped_at: ago(1), progress: { done_bytes: 9 * GIB, total_bytes: 32 * GIB } }),
+        ];
+    const images = !full ? [] : [image("debian-12", 60 * 24 * 11, 20, "debian-12.11.0-arm64-DVD-1.iso", "1"), image("ubuntu", 60 * 30, 40, "ubuntu-24.04.3-live-server-arm64.iso", "2")];
+    let made = 4;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const find = (name) => installs.find((one) => one.name === name);
+    const drop = (from, one) => from.splice(from.indexOf(one), 1);
+    const ok = (data) => ({ ok: true, data: JSON.parse(JSON.stringify(data)), error: null });
+    // The disk is read through; then the installation is an image.
+    function finishing(one) {
+      one.state = "finishing";
+      one.progress = one.progress || { done_bytes: 0, total_bytes: one.disk_bytes };
+      return new Promise((resolve) => {
+        const timer = setInterval(() => {
+          one.progress.done_bytes = Math.min(one.progress.total_bytes, one.progress.done_bytes + one.progress.total_bytes / 24);
+          if (one.progress.done_bytes < one.progress.total_bytes) return;
+          clearInterval(timer);
+          drop(installs, one);
+          const done = image(one.name, 0, one.disk_bytes / GIB, one.disc.file, "3");
+          images.push(done);
+          resolve(done);
+        }, 700);
+      });
+    }
+    let begun = false;
+    return {
+      installs,
+      async call(command, args) {
+        if (command === "install_list") {
+          for (const one of installs) one.window.as_of = ago(0);
+          if (!begun) for (const one of installs.filter((each) => each.state === "finishing")) finishing(one);
+          begun = true;
+          return ok({ installs });
+        }
+        if (command === "image_list") return ok({ images });
+        const method = command.replace("_", ".");
+        const { name } = args;
+        const invalid = (zh, en, nextZh, nextEn) => refusal(method, "SYSEMBLE_INVALID_ARGUMENT", words(zh, en), words(nextZh, nextEn));
+        if (command === "image_rm" || command === "image_grow") {
+          const one = images.find((each) => each.name === name);
+          await wait(command === "image_rm" ? 400 : 2500);
+          if (command === "image_rm") {
+            drop(images, one);
+            tell(`image:${name}`, method, words(`删除本机镜像 ${name}`, `delete local image ${name}`));
+            return ok({ name, removed: true });
+          }
+          Object.assign(one, { bytes: args.diskGb * GIB, sha256: sum("4") });
+          tell(`image:${name}`, method, words(`本机镜像 ${name} 扩容到 ${args.diskGb} GB，sha256 ${sum("4")}`, `grow local image ${name} to ${args.diskGb} GB, sha256 ${sum("4")}`));
+          return ok(one);
+        }
+        const say = (zh, en) => tell(`install:${name}`, method, words(zh, en));
+        if (command === "install_start") {
+          await wait(2500);
+          if (/missing/.test(args.iso)) return invalid(`iso：\`${args.iso}\` 不在，或者到不了`, `iso: \`${args.iso}\` is not there or cannot be reached`);
+          if (find(name) || images.some((one) => one.name === name)) return invalid(`名字 \`${name}\` 已经有一份本机镜像在用`, `the name \`${name}\` is already used by a local image`, "换一个名字", "use another name");
+          const file = args.iso.split("/").pop();
+          const one = install(name, "running", 0, { cpus: args.cpus || 2, memory_mb: args.memoryMb || 4096, disk_bytes: args.diskGb * GIB, disc: { path: args.iso, file, bytes: Math.round(0.6 * GIB), sha256: sum("e"), attached: true } });
+          installs.push(one);
+          say(`开始安装 ${name}：安装盘 ${file}，盘 ${args.diskGb} GB`, `start installing ${name}: disc ${file}, disk ${args.diskGb} GB`);
+          return ok(one);
+        }
+        const one = find(name);
+        if (!one) return refusal(method, "SYSEMBLE_NOT_FOUND", words(`没有叫 \`${name}\` 的安装`, `there is no installation \`${name}\``), null);
+        const off = () => Object.assign(one, { state: "stopped", stopped_at: ago(0), window: screen(false) });
+        const stubborn = () => refusal(method, "SYSEMBLE_BUSY", words("按了电源键，安装机 20 秒内没有关机；它还在运行", "the power button was pressed and the installation machine did not shut down within 20 seconds; it is still running"), words("在窗口里把系统关掉，或者明确要求断电（没落盘的数据会丢）", "shut the system down in its window, or ask for a power cut (what was not yet written to disk is lost)"));
+        const listens = new URLSearchParams(location.search).get("stubborn") !== "on";
+        if (command === "install_window") {
+          await wait(600);
+          one.window.open = args.action === "open";
+          one.window.fullscreen = one.window.open && (typeof args.fullscreen === "boolean" ? args.fullscreen : one.window.fullscreen);
+          if (args.action === "close") say(`收起安装 ${name} 的窗口`, `close the window of installation ${name}`);
+          else if (args.fullscreen) say(`打开安装 ${name} 的窗口并全屏`, `open the window of installation ${name}, full screen`);
+          else say(`打开安装 ${name} 的窗口`, `open the window of installation ${name}`);
+          return ok({ open: one.window.open, fullscreen: one.window.fullscreen, resizes: false, width: 1280, height: 800 });
+        }
+        if (command === "install_stop") {
+          await wait(args.force ? 400 : 2500);
+          if (!args.force && !listens) return stubborn();
+          off();
+          if (args.force) say(`给安装机 ${name} 断电`, `cut the power of installation machine ${name}`);
+          else say(`请安装机 ${name} 关机`, `ask installation machine ${name} to shut down`);
+          return ok(one);
+        }
+        if (command === "install_resume") {
+          await wait(900);
+          Object.assign(one, { state: "running", boots: one.boots + 1, started_at: ago(0), stopped_at: undefined, disc: { ...one.disc, attached: args.disc } });
+          if (args.disc) say(`再起安装机 ${name}，挂着安装盘`, `start installation machine ${name} again, with the disc`);
+          else say(`再起安装机 ${name}，不带安装盘`, `start installation machine ${name} again, without the disc`);
+          return ok(one);
+        }
+        if (command === "install_attach") {
+          await wait(500);
+          const id = `d${(made += 1)}`;
+          if (args.image) {
+            if (/missing/.test(args.image)) return invalid(`image：\`${args.image}\` 不在，或者到不了`, `image: \`${args.image}\` is not there or cannot be reached`);
+            one.disks.push({ id, kind: "removable", bytes: Math.round(0.5 * GIB), path: args.image, readonly: args.readonly });
+            const file = args.image.split("/").pop();
+            if (args.readonly) say(`给安装机 ${name} 挂上 U 盘镜像 ${file}（只读）`, `attach USB stick image ${file} to installation machine ${name} (read-only)`);
+            else say(`给安装机 ${name} 挂上 U 盘镜像 ${file}（可写）`, `attach USB stick image ${file} to installation machine ${name} (writable)`);
+          } else {
+            one.disks.push({ id, kind: "blank", bytes: args.sizeGb * GIB, readonly: false });
+            say(`给安装机 ${name} 加一块 ${args.sizeGb} GB 的空盘`, `add an empty disk of ${args.sizeGb} GB to installation machine ${name}`);
+          }
+          return ok(one);
+        }
+        if (command === "install_detach") {
+          await wait(300);
+          one.disks = one.disks.filter((disk) => disk.id !== args.disk);
+          say(`从安装机 ${name} 去掉盘 ${args.disk}`, `take disk ${args.disk} away from installation machine ${name}`);
+          return ok(one);
+        }
+        if (command === "install_grow") {
+          await wait(300);
+          one.disk_bytes = args.diskGb * GIB;
+          say(`安装机 ${name} 的主盘扩容到 ${args.diskGb} GB`, `grow the main disk of installation machine ${name} to ${args.diskGb} GB`);
+          return ok(one);
+        }
+        if (command === "install_abandon") {
+          await wait(500);
+          drop(installs, one);
+          say(`放弃安装 ${name}，全部删掉`, `give up installation ${name} and delete it`);
+          return ok({ name, removed: true });
+        }
+        // install_finish
+        await wait(1500);
+        if (one.state === "running" && !listens) return stubborn();
+        off();
+        const done = await finishing(one);
+        say(`完成安装 ${name}，存成本机镜像，sha256 ${done.sha256}`, `finish installation ${name} as a local image, sha256 ${done.sha256}`);
+        return ok(done);
+      },
+    };
+  }
+
   const scenarios = {
     busy() {
       const snap = base();
@@ -224,6 +386,30 @@
         app(record(21, "user", "env.suspend", "dev", "ok", "suspend: 继续运行")),
         app(record(3, "system", "target.suspend", "dev", "ok", "main: 挂起的内存丢弃了（停机）"), "system"),
       );
+      return snap;
+    },
+    // A person installs systems from discs (design 0031): one machine runs,
+    // one is stopped with disks added, one is being made into a local image;
+    // two images are there. `test` is stopped: its disk can be grown.
+    installs() {
+      const snap = scenarios.calm();
+      const own = (minutes, method, target, summary, result) => ({ ...record(minutes, "user", method, target, result || "ok", summary), session: "app" });
+      snap.history.push(
+        own(190, "install.start", "install:alpine", "开始安装 alpine：安装盘 alpine-standard-3.22.1-aarch64.iso，盘 8 GB"),
+        own(120, "image.grow", "image:ubuntu", `grow local image ubuntu to 40 GB, sha256 ${"2".repeat(64)}`),
+        own(26, "install.start", "install:deb", "start installing deb: disc debian-13.1.0-arm64-DVD-1.iso, disk 20 GB"),
+        { ...own(25, "install.window", "install:deb", "typed 48 characters"), session: "ui:window" },
+        own(14, "install.stop", "install:alpine", "ask installation machine alpine to shut down", "SYSEMBLE_BUSY"),
+        own(12, "install.stop", "install:alpine", "cut the power of installation machine alpine"),
+        own(9, "env.grow", "test", "工位主盘扩容到 64 GB"),
+      );
+      return snap;
+    },
+    // Quitting with these: a workspace, a machine whose power would be cut
+    // and an image that is not done.
+    "installs-quit"() {
+      const snap = scenarios.installs();
+      snap.quit = { state: "confirming", plan: { needs_confirmation: true, running_envs: ["dev"], running_jobs: [], running_installs: ["deb"], finishing_installs: ["fedora"], message: "" } };
       return snap;
     },
     // The same, but no helper answers: the windows' state is not confirmed.
@@ -1014,6 +1200,11 @@
       snap.history.push({ ...record(0, "user", method, args.env), session: "app", summary: `window: ${asked.filter(Boolean).join(" ")}` });
       return { ok: true, data: { open: state[openField], fullscreen: state.fullscreen, resizes: false, width: state.current_width, height: state.current_height }, error: null };
     }
+    const pretend = pretendInstalls(name.startsWith("installs"), {
+      refusal,
+      words: said,
+      tell: (target, method, summary) => snap.history.push({ ...record(0, "user", method, target, "ok", summary), session: "app" }),
+    });
     const failedJob = (id) => snap.jobs.some((item) => item.job === id && item.state === "failed");
     return async (command, args) => {
       // The workspace's own display (design 0024): only one that has it.
@@ -1042,6 +1233,15 @@
       if (command === "env_suspend") return moveMemory("env.suspend", args);
       if (command === "target_suspend") return moveMemory("target.suspend", args);
       if (command === "target_window") return moveWindow("target.window", args, targetWindow, "open");
+      // `image_export` and `image_import` are about other images, below.
+      if (/^install_|^image_(list|rm|grow)$/.test(command)) return pretend.call(command, args || {});
+      if (command === "env_grow") {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const now = 64;
+        if (args.diskGb <= now) return refusal("env.grow", "SYSEMBLE_INVALID_ARGUMENT", said(`盘现在是 ${now} GB，新的大小是 ${args.diskGb} GB；只能变大`, `the disk is ${now} GB and the new size ${args.diskGb} GB; it can only become larger`), said("给一个更大的数；要小的盘只能重新装", "give a larger number; a smaller disk means installing again"));
+        snap.history.push({ ...record(0, "user", "env.grow", args.env, "ok", said(`工位主盘扩容到 ${args.diskGb} GB`, `workspace main disk grown to ${args.diskGb} GB`)), session: "app" });
+        return { ok: true, data: { env: args.env, disk_bytes_before: now * 1024 ** 3, disk_bytes: args.diskGb * 1024 ** 3, note: said("工位起来之后，在里面运行 `sudo resize2fs /dev/vda`，文件系统才会用上多出来的部分。恢复到扩容之前的检查点，盘也回到那时的大小。", "Once the workspace is up, run `sudo resize2fs /dev/vda` in it: only then does the file system use what was added. Restoring a checkpoint from before the growth brings the disk back to its size then.") }, error: null };
+      }
       if (command === "display_open") {
         if (new URLSearchParams(location.search).get("fast") === "off") {
           return { ok: false, data: null, error: { method: "target.display", code: "SYSEMBLE_GUEST_UNREACHABLE", message: "the display did not answer", retryable: true, next: null } };
@@ -1425,7 +1625,8 @@
         return { ok: true, data: {}, error: null };
       }
       if (command === "request_quit") {
-        snap.quit = { state: "confirming", plan: { needs_confirmation: true, running_envs: snap.stations.filter((view) => view.list.state === "ready").map((view) => view.list.name), running_jobs: [], message: "" } };
+        const inState = (state) => pretend.installs.filter((one) => one.state === state).map((one) => one.name);
+        snap.quit = { state: "confirming", plan: { needs_confirmation: true, running_envs: snap.stations.filter((view) => view.list.state === "ready").map((view) => view.list.name), running_jobs: [], running_installs: inState("running"), finishing_installs: inState("finishing"), message: "" } };
         return snap.quit;
       }
       if (command === "cancel_quit") {

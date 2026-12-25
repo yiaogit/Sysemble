@@ -279,8 +279,9 @@
 
   // The fields of a sheet that asks for something. `form` keeps what was
   // typed, so that a sheet opened again after a refusal has it. A field:
-  // {key, label, hint, options, placeholder, shown}; `shown(form)` says
-  // whether it matters with what the others say.
+  // {key, label, hint, options, placeholder, shown, path}; `shown(form)` says
+  // whether it matters with what the others say; `path`: a file dropped on
+  // the window while the sheet is open goes here.
   let fieldCount = 0;
   function formFields(form, fields) {
     const rows = fields.map((field) => {
@@ -298,7 +299,7 @@
           control.append(option);
         }
       } else {
-        control = h("input", { class: "mono", type: "text", id, autocomplete: "off", spellcheck: "false", placeholder: field.placeholder, oninput: keep });
+        control = h("input", { class: "mono", type: "text", id, autocomplete: "off", spellcheck: "false", placeholder: field.placeholder, "data-path": Boolean(field.path), oninput: keep });
         control.value = form[field.key] || "";
       }
       const parts = [h("label", { for: id, text: field.label }), h("div", { class: "field" }, control, field.hint ? h("span", { class: "sub small", text: field.hint }) : null)];

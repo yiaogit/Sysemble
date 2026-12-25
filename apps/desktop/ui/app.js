@@ -81,6 +81,9 @@
     removing: null, // the id of the imported state being removed
     states: null, // { state, states, replays, error }: the imported states, from state.list
     offline: null, // { state, now, error }: the switch for working without a network
+    installs: null, // { list, error, images, imagesError }: from install.list and image.list
+    installActs: new Map(), // what is being done to an installation ("deb") or a local image ("image:deb")
+    installTurn: 0, // counts up when one of these starts and ends: a list read across that is old
   };
   let snapshot = null;
   let pending = null; // the last `pending_snapshot` (M4: what waits for a decision)
@@ -426,22 +429,32 @@
   function sentence(record) {
     const who = t(`who.${record.actor || "system"}`);
     const done = !record.result || record.result === "ok";
+    const own = logic.installRecord(record);
+    if (own) return t(`install.${done ? "did" : "tried"}.${own.act}`, { who, target: record.target || "", ...own }).trim();
     const kept = logic.suspendRecord(record);
     const act = kept && `suspend.${done ? "did" : "tried"}.${kept.act}`;
     if (act && I.has(act)) return t(act, { who, machine: machineName(record.target || "", kept.target) }).trim();
     const base = `op.${record.method}`;
     const key = done ? base : `${base}.tried`;
     const fallback = done ? "op.other" : "op.other.tried";
+    const place = logic.markedPlace(record.target);
     const said = t(I.has(key) ? key : fallback, {
       who,
-      target: record.target || "",
+      target: place ? place.name : record.target || "",
       method: record.method || "",
     }).trim();
     const what = windowWords(record) || forwardWords(record);
     return what ? `${said} · ${what}` : said;
   }
 
-  // What happened to the window, for the rows of the two window methods.
+  // The place of a row as it is shown: "Install deb" for an installation,
+  // whose name could be a workspace's too.
+  function placeWords(name) {
+    const place = logic.markedPlace(name);
+    return place ? t(`place.${place.kind}`, { name: place.name }) : name;
+  }
+
+  // What happened to the window, for the rows of the window methods.
   function windowWords(record) {
     const what = logic.windowRecord(record);
     if (!what) return "";
@@ -566,7 +579,7 @@
       if (here && !(ui.view === "stations" && list(snap && snap.stations).length > 0)) node.setAttribute("aria-current", "page");
       else node.removeAttribute("aria-current");
     }
-    for (const view of ["inbox", "stations", "records", "settings", "builder"]) $(`view-${view}`).hidden = view !== ui.view;
+    for (const view of ["inbox", "stations", "installs", "records", "settings", "builder"]) $(`view-${view}`).hidden = view !== ui.view;
     $("preview-note").hidden = Boolean(invoke);
     $("stale-note").hidden = !stale;
     $("stale-note").textContent = t(snap ? "stale.note" : "stale.first");
@@ -580,7 +593,8 @@
     const kept = focusKey(box);
     const stations = sortedStations(snap);
     if (stations.length === 0) {
-      box.replaceChildren(snap ? h("div", { class: "nav-empty", text: t("stations.none") }) : "", budgetBlock(stations) || "");
+      box.replaceChildren(snap ? h("div", { class: "nav-empty", text: t("stations.none") }) : "", ...installLinks(), budgetBlock(stations) || "");
+      restoreFocus(box, kept);
       return;
     }
     const rows = [];
@@ -623,8 +637,28 @@
         ),
       );
     }
-    box.replaceChildren(...rows, budgetBlock(stations) || "");
+    box.replaceChildren(...rows, ...installLinks(), budgetBlock(stations) || "");
     restoreFocus(box, kept);
+  }
+
+  // Below the machines the agent works in: the page of those a person
+  // installs, and each of them. They are no workspaces and have no page of
+  // their own.
+  function installLinks() {
+    if (!ui.installs || ui.installs.missing) return [];
+    const here = ui.view === "installs";
+    return [
+      h("button", { class: "nav-item nav-machine nav-installs", type: "button", title: t("installs.title"), "aria-current": here ? "page" : null, onclick: () => go("installs") }, icon("disc"), h("span", { class: "label", text: t("installs.nav") })),
+      ...installsOf().map((install) => {
+        const said = `${t("place.install", { name: install.name })} · ${t(`installs.state.${install.state}`)}`;
+        return h(
+          "button",
+          { class: "nav-item nav-machine target", type: "button", title: said, "aria-label": said, onclick: () => openInstall(install.name) },
+          h("span", { class: `dot${install.state === "running" ? " run" : ""}` }),
+          h("span", { class: "label", text: install.name }),
+        );
+      }),
+    ];
   }
 
   // Whether a target is suspended: by itself, or, for one that runs inside
@@ -636,7 +670,7 @@
 
   // How much of the memory budget is taken, and what still fits.
   function budgetBlock(stations) {
-    const budget = ui.budget && logic.machineBudget(ui.budget.text, stations.filter(isLive).map((view) => targetsOf(view.list.name)));
+    const budget = ui.budget && logic.machineBudget(ui.budget.text, [...stations.filter(isLive).map((view) => targetsOf(view.list.name)), logic.installMachines(installsOf())]);
     if (!budget) return null;
     const gib = (mb) => (mb / 1024).toFixed(1).replace(/\.0$/, "");
     const used = t("budget.used", { used: gib(budget.used), limit: gib(budget.limit) });
@@ -1215,8 +1249,7 @@
     );
   }
 
-  // Everything else that can be done to the machine. What later packages add
-  // to a machine (disks) goes into this list.
+  // Everything else that can be done to the machine.
   function moreItems(view, actions, target) {
     const name = view.list.name;
     const busy = Boolean(ui.pending);
@@ -1237,6 +1270,8 @@
       const label = list(targetsOf(name)).length > 0 ? t("suspend.menu.of", { name: target ? target.name : name }) : t("suspend.menu");
       items.push({ label, note: suspend.enabled ? null : suspend.reason || t("suspend.unknown"), disabled: busy || !suspend.enabled, run: () => askSuspend(name, target ? target.name : null) });
     }
+    const grow = logic.growOffer(view, target);
+    if (grow) items.push({ label: t("grow.menu"), note: grow.enabled ? null : t(`grow.menu.${grow.why}`), disabled: busy || !grow.enabled, run: () => askEnvGrow(name) });
     items.push(null);
     items.push({ label: t("machine.about"), run: () => showDetail({ kind: "about", id: target ? `${name} ${target.name}` : name }) });
     items.push({ label: t("machine.records"), run: () => openRecords({ machine: name }) });
@@ -1332,26 +1367,25 @@
   // more than one machine on the page each button says which it is about.
   function windowLine(view, name, window, running) {
     const env = view.list.name;
-    const controls = logic.windowControls({
-      window,
-      mine: userControls(view),
-      running,
-      sending: ui.windowActs.get(logic.windowKey(env, name)) || null,
-      busy: Boolean(ui.pending),
-    });
+    return windowButtons({ env, name, label: name || env, window, mine: userControls(view), running, several: list(targetsOf(env)).length > 0, busy: Boolean(ui.pending) });
+  }
+
+  // `label`: what the machine is called; `several`: the words name it.
+  function windowButtons({ env, name, label, window, mine, running, several, busy, options }) {
+    const controls = logic.windowControls({ window, mine, running, sending: ui.windowActs.get(logic.windowKey(env, name)) || null, busy });
     if (!controls) return null;
     const heard = controls.asOf ? new Date(controls.asOf) : null;
     const time = heard && !Number.isNaN(heard.getTime()) ? heard.toLocaleTimeString(I.lang() === "zh" ? "zh-CN" : "en-GB") : null;
-    const several = list(targetsOf(env)).length > 0;
     return {
       note: controls.known ? null : time ? t("window.unknown.since", { time }) : t("window.unknown"),
       buttons: controls.buttons.map((item) => {
-        const named = t(`window.${item.act}.of`, { name: name || env });
+        const named = t(`window.${item.act}.of`, { name: label });
         const word = several && (item.act === "open" || item.act === "close") ? named : t(`window.${item.act}`);
         return button(item.working ? t("action.working") : word, () => runWindow(env, name, item.act), {
           symbol: item.act === "open" ? "window" : undefined,
           disabled: item.disabled,
           title: named,
+          ...(options ? options(item.act, named) : {}),
         });
       }),
     };
@@ -2561,12 +2595,13 @@
     const said = record.method === "env.window" || record.method === "target.window" ? windowWords(record) : null;
     const kept = logic.suspendRecord(record);
     const act = kept && kept.act.split(".")[0];
+    const grown = record.method === "env.grow" ? logic.installRecord(record) : null;
     const checkpoint = logic.recordCheckpoint(record) || (/restore: (c[0-9]+)/.exec(String(record.summary || "")) || [])[1] || "";
     return {
-      title: kept ? `${kept.target ? `${kept.target}: ` : ""}${t(`event.suspend.${act}`)}` : said ? `${t("event.window")} · ${said}` : t(record.method === "env.restore" && checkpoint ? "event.env.restore.to" : `event.${record.method}`, { checkpoint }),
+      title: kept ? `${kept.target ? `${kept.target}: ` : ""}${t(`event.suspend.${act}`)}` : said ? `${t("event.window")} · ${said}` : t(record.method === "env.restore" && checkpoint ? "event.env.restore.to" : `event.${record.method}`, { checkpoint, gb: grown ? grown.gb : "?" }),
       who: t(`by.${record.actor || "system"}`),
       symbol: record.method === "env.takeover" ? "user" : record.method === "env.handback" ? "agent" : null,
-      icon: kept ? { suspend: "m-suspended", resume: "resume" }[act] || "m-off" : { "env.window": "window", "target.window": "window", "env.restore": "restore", "env.reset": "restore", "credential.attach": "key", "credential.detach": "key", "check.confirm": "m-confirmed" }[record.method] || "power",
+      icon: kept ? { suspend: "m-suspended", resume: "resume" }[act] || "m-off" : { "env.window": "window", "target.window": "window", "env.restore": "restore", "env.reset": "restore", "credential.attach": "key", "credential.detach": "key", "check.confirm": "m-confirmed", "env.grow": "machine" }[record.method] || "power",
     };
   }
 
@@ -4220,7 +4255,7 @@
       const item = row.evidence;
       return [t(`mark.${item.verdict}`), item.check_file, item.id, item.workspace, item.job, item.reason, item.problem, pairRole(item)].filter(Boolean).join(" ");
     }
-    return [logSentence(row.record, endings), outcomeLabel(row.record), row.record.summary, row.record.method, row.machine].filter(Boolean).join(" ");
+    return [logSentence(row.record, endings), outcomeLabel(row.record), row.record.summary, row.record.method, placeWords(row.machine)].filter(Boolean).join(" ");
   }
 
   function recordRow(row, endings, now) {
@@ -4249,7 +4284,7 @@
       "button",
       { class: "row record", type: "button", "data-key": row.key, "aria-current": here ? "true" : null, onclick: () => pickRecord(detail) },
       symbol,
-      h("span", { class: "where", text: String(row.machine || "—").startsWith("replay:") ? t("replay.place") : row.machine || "—", title: row.machine }),
+      h("span", { class: "where", text: String(row.machine || "—").startsWith("replay:") ? t("replay.place") : placeWords(row.machine) || "—", title: placeWords(row.machine) }),
       h("span", { class: "text" }, ...text),
       state || h("span"),
       h("span", { class: "when", text: I.relative(row.at, now) }),
@@ -4280,7 +4315,7 @@
     const filters = h(
       "div",
       { class: "filters", role: "search" },
-      choice(t("filter.machine"), filter.machine, [...all, ...machines.map((name) => [name, name])], (value) => changeRecords({ machine: value }), "filter-machine"),
+      choice(t("filter.machine"), filter.machine, [...all, ...machines.map((name) => [name, placeWords(name)])], (value) => changeRecords({ machine: value }), "filter-machine"),
       choice(t("filter.kind"), filter.kind, logic.RECORD_KINDS.map((kind) => [kind, t(`filter.kind.${kind}`)]), (value) => changeRecords({ kind: value }), "filter-kind"),
       choice(t("filter.result"), filter.result, logic.resultChoices(filter.kind).map((value) => [value, t(value === "all" ? "filter.all" : value === "done" || value === "undone" ? `filter.result.${value}` : `mark.${value}`)]), (value) => changeRecords({ result: value }), "filter-result"),
       choice(t("filter.since"), filter.since, ["all", "hour", "day", "week"].map((value) => [value, t(`filter.since.${value}`)]), (value) => changeRecords({ since: value }), "filter-since"),
@@ -4327,6 +4362,371 @@
         ),
       ].filter(Boolean),
     );
+  }
+
+  /* ------------- machines installed from a disc, local images (0031) */
+
+  const installsOf = () => list(ui.installs && ui.installs.list);
+  const installOf = (name) => installsOf().find((install) => install.name === name) || null;
+  const diskWords = (bytes) => memoryWords(Math.round((bytes || 0) / 1024 ** 2));
+
+  // Read the installations, on every turn: they are in the sidebar, take
+  // memory, and can end by themselves. The images are read while they are on
+  // the page and after something was done.
+  let installsReading = false;
+  async function readInstalls(again) {
+    if (!invoke || (installsReading && !again)) return;
+    const turn = ui.installTurn;
+    installsReading = true;
+    const [installs, images] = await Promise.all([send("install_list", {}), again || ui.view === "installs" ? send("image_list", {}) : null]);
+    installsReading = false;
+    if (ui.installTurn !== turn) return;
+    const before = logic.installsKey(ui.installs);
+    const known = ui.installs || { list: [], images: null, imagesError: null };
+    ui.installs = {
+      list: installs.ok ? list(installs.data.installs) : known.list,
+      error: installs.ok ? null : installs.error || {},
+      images: images && images.ok ? list(images.data.images) : known.images,
+      imagesError: images ? (images.ok ? null : images.error || {}) : known.imagesError,
+      // An app without these commands shows nothing of them.
+      missing: !installs.ok && logic.commandMissing(installs.error),
+    };
+    if (logic.installsKey(ui.installs) !== before) render(true);
+  }
+
+  // One thing at a time to an installation (`key` is its name) or a local
+  // image ("image:" and its name). `waiting()`: whether a sheet is still
+  // there to say what went wrong. The answer is given when the page has read
+  // what is there now.
+  async function runInstall(key, act, command, args, waiting) {
+    if (!invoke || ui.installActs.has(key)) return { ok: false, error: { message: t("installs.busy") } };
+    const { name } = logic.markedPlace(key) || { name: key };
+    ui.installActs.set(key, act);
+    ui.installTurn += 1;
+    render(true);
+    const answer = await send(command, args);
+    ui.installTurn += 1;
+    await readInstalls(true);
+    ui.installActs.delete(key);
+    render(true);
+    if (answer.ok) showToast("ok", t(`installs.done.${act}`, { name }));
+    else if (!waiting || !waiting()) showRefusal(t(`installs.failed.${act}`, { name }), answer.error);
+    return answer;
+  }
+
+  // A sheet that asks for something about a disk or a machine and stays until
+  // that went through. `draft` turns what was typed into arguments and
+  // problems, `act(args, waiting)` gives the answer; `done` is run when the
+  // sheet has gone.
+  function askInSheet({ title, lead, fields, form, draft, words, effects, label, act, done }) {
+    const labels = Object.fromEntries(fields.map((field) => [field.key, field.label]));
+    const spelled = (item) => t(I.has(`installs.problem.${item.code}`) ? `installs.problem.${item.code}` : `path.problem.${item.code}`, { ...words, ...item, field: labels[item.field] });
+    sheet({
+      title,
+      wide: fields.length > 1,
+      body: h("div", null, lead ? h("p", { class: "lead", text: lead }) : null, formFields(form, fields)),
+      effects,
+      label,
+      check: () => draft().problems.map(spelled),
+      attempt: async (waiting) => {
+        const answer = await act(draft().args, waiting);
+        return answer.ok ? [] : [(answer.error && answer.error.message) || t("read.failed"), answer.error && answer.error.next].filter(Boolean);
+      },
+      run: done,
+    });
+  }
+
+  // A file dropped on the window: its path goes to the open sheet's field
+  // for one, if there is such a field.
+  function takeDropped(path) {
+    const open = [...document.querySelectorAll("dialog[open]")].pop();
+    const field = open && open.querySelector("input[data-path]");
+    if (!field || !path) return;
+    field.value = path;
+    field.dispatchEvent(new Event("input"));
+    field.focus();
+  }
+
+  // What was typed is kept until the installation has begun.
+  function askInstall() {
+    const limits = logic.INSTALL;
+    const form = ui.forms.get("install") || { name: "", iso: "", disk: String(limits.disk), cpus: String(limits.cpus), memory: String(limits.memory) };
+    ui.forms.set("install", form);
+    askInSheet({
+      title: t("installs.ask.title"),
+      lead: t("installs.disc.needs"),
+      fields: [
+        { key: "name", label: t("installs.field.name"), hint: t("installs.field.name.hint"), placeholder: "debian" },
+        { key: "iso", label: t("installs.field.iso"), hint: t("installs.field.iso.hint"), placeholder: "/Users/…/debian.iso", path: true },
+        { key: "disk", label: t("installs.field.disk"), hint: t("installs.field.disk.hint", { most: limits.diskMax }) },
+        { key: "cpus", label: t("installs.field.cpus"), options: Array.from({ length: limits.cpusMax }, (_, at) => [String(at + 1), String(at + 1)]) },
+        { key: "memory", label: t("installs.field.memory"), hint: t("installs.field.memory.hint", { least: limits.memoryMin }) },
+      ],
+      form,
+      draft: () => logic.installDraft(form, userHome()),
+      effects: [t("installs.effect.read"), t("installs.effect.room")],
+      label: t("installs.ask.go"),
+      act: async (args, waiting) => {
+        // Reading the disc takes a while; the page behind the sheet says so.
+        if (ui.view !== "installs") go("installs");
+        const answer = await runInstall(args.name, "start", "install_start", args, waiting);
+        if (answer.ok) ui.forms.delete("install");
+        return answer;
+      },
+    });
+  }
+
+  function askBlank(name) {
+    const form = { size: "8" };
+    askInSheet({
+      title: t("installs.blank.title", { name }),
+      fields: [{ key: "size", label: t("installs.field.size"), hint: t("installs.field.size.hint", { most: logic.INSTALL.diskMax }) }],
+      form,
+      draft: () => logic.blankDraft(form),
+      effects: [t("installs.effect.room"), t("installs.blank.effect")],
+      label: t("installs.blank.go"),
+      act: (args, waiting) => runInstall(name, "attach", "install_attach", { name, ...args }, waiting),
+    });
+  }
+
+  function askStick(name) {
+    const form = { image: "", mode: "ro" };
+    askInSheet({
+      title: t("installs.stick.title", { name }),
+      fields: [
+        { key: "image", label: t("installs.field.image"), hint: t("installs.field.image.hint"), placeholder: "/Users/…/stick.img", path: true },
+        { key: "mode", label: t("installs.field.mode"), options: ["ro", "rw"].map((mode) => [mode, t(`installs.field.mode.${mode}`)]) },
+      ],
+      form,
+      draft: () => logic.stickDraft(form, userHome()),
+      effects: [t("installs.stick.effect"), t("installs.stick.stays")],
+      label: t("installs.stick.go"),
+      act: (args, waiting) => runInstall(name, "attach", "install_attach", { name, ...args }, waiting),
+    });
+  }
+
+  // The main disk of an installation, a local image or a workspace. `bytes`:
+  // its size now, null where the page does not know it.
+  function askGrow({ title, bytes, most, effects, act, done }) {
+    const form = { disk: "" };
+    const now = bytes === null ? null : diskWords(bytes);
+    askInSheet({
+      title,
+      fields: [{ key: "disk", label: t("grow.field"), hint: now ? t("grow.hint.now", { now, most }) : t("grow.hint.env", { most }) }],
+      form,
+      draft: () => logic.growDraft(form, bytes, most),
+      words: { now },
+      effects: ["only_larger", ...effects].map((code) => t(`grow.effect.${code}`)),
+      label: t("grow.go"),
+      act,
+      done,
+    });
+  }
+
+  function askInstallGrow(install) {
+    const { name } = install;
+    askGrow({
+      title: t("grow.title", { name }),
+      bytes: install.disk_bytes,
+      most: logic.INSTALL.diskMax,
+      effects: ["inside"],
+      act: (args, waiting) => runInstall(name, "grow", "install_grow", { name, ...args }, waiting),
+    });
+  }
+
+  function askImageGrow(image) {
+    const { name } = image;
+    askGrow({
+      title: t("grow.title.image", { name }),
+      bytes: image.bytes,
+      most: logic.INSTALL.diskMax,
+      effects: ["inside", "sum", "copies"],
+      act: (args, waiting) => runInstall(`image:${name}`, "image_grow", "image_grow", { name, ...args }, waiting),
+    });
+  }
+
+  // A stopped workspace's disk. The runtime says with its answer what is left
+  // to do inside; that stays on the screen until it is closed.
+  function askEnvGrow(name) {
+    let grown = null;
+    const show = () => {
+      const command = logic.notedCommand(grown.note);
+      sheet({
+        title: t("grow.done.title", { name }),
+        body: h(
+          "div",
+          { class: "block grown" },
+          h("p", { class: "lead", text: t("grow.done.sizes", { before: diskWords(grown.disk_bytes_before), after: diskWords(grown.disk_bytes) }) }),
+          h("p", null, ...String(grown.note).split("`").map((part, at) => (at % 2 === 1 ? h("code", { text: part }) : part))),
+          command ? copyable(command, t("grow.done.command")) : null,
+        ),
+      });
+    };
+    askGrow({
+      title: t("grow.title", { name }),
+      bytes: null,
+      most: logic.INSTALL.envDiskMax,
+      effects: ["command", "checkpoints"],
+      act: async (args, waiting) => {
+        if (ui.pending) return { ok: false, error: { message: t("hint.SYSEMBLE_BUSY") } };
+        ui.pending = { env: name, action: "grow" };
+        render(true);
+        const answer = await send("env_grow", { env: name, ...args });
+        ui.pending = null;
+        await refresh();
+        readMachine(name, true);
+        render(true);
+        if (answer.ok) grown = answer.data;
+        if (!waiting() && answer.ok) show();
+        else if (!waiting()) showRefusal(t("grow.failed", { name }), answer.error);
+        return answer;
+      },
+      done: show,
+    });
+  }
+
+  function askAboutInstall(install, act, command, args) {
+    const { name } = install;
+    ask(`install_${act}`, { running: install.state === "running", disc: install.disc.attached }, { name }, () => runInstall(name, act, command, { name, ...args }));
+  }
+
+  // An empty disk goes with what is on it, so that is asked first; the file
+  // of a stick stays, and the stick can be attached again.
+  function removeDisk(install, disk) {
+    const { name } = install;
+    const run = () => runInstall(name, "detach", "install_detach", { name, disk: disk.id });
+    if (disk.kind === "blank") ask("install_detach", {}, { name, size: diskWords(disk.bytes) }, run);
+    else run();
+  }
+
+  function installRow(install, now) {
+    const { name } = install;
+    const place = `install:${name}`;
+    const act = ui.installActs.get(name) || null;
+    const can = logic.installActions(install, act);
+    const off = can.busy || ui.windowSending.has(place);
+    const running = install.state === "running";
+    // With several installations the same words stand on several buttons.
+    const press = (word, run, options) => button(t(`installs.act.${word}`), run, { small: true, disabled: off, "aria-label": t("installs.aria", { act: t(`installs.act.${word}`), name }), ...options });
+    const line = windowButtons({
+      env: place, name: null, label: name, window: logic.saidWindow(install.window), mine: true, running, several: false, busy: off || Boolean(ui.pending),
+      options: (what, named) => ({ small: true, kind: what === "open" ? "primary" : undefined, "aria-label": named }),
+    });
+    const progress = logic.installProgress(install);
+    const disc = install.disc;
+    const attached = running ? (disc.attached ? "in" : "out") : disc.attached ? "was_in" : "was_out";
+    const kinds = { blank: () => null, removable: (disk) => [h("code", { text: String(disk.path).split("/").pop(), title: disk.path }), t(disk.readonly ? "installs.disk.ro" : "installs.disk.rw")] };
+    const diskRow = (words, ...buttons) => h("div", { class: "row" }, h("span", { class: "text" }, ...words.filter(Boolean).flatMap((word, at) => (at > 0 ? [" · ", word] : [word]))), ...buttons);
+    return h(
+      "article",
+      { class: "cred install", id: `install-${name}`, "aria-label": t("place.install", { name }) },
+      h(
+        "div",
+        { class: "cred-head" },
+        h("span", { class: `dot${running ? " run" : ""}` }),
+        h("h3", { class: "name mono", text: name }),
+        h("span", { class: "grow", role: "status", text: act && install.state !== "finishing" ? t(`installs.doing.${act}`) : t(`installs.state.${install.state}`) }),
+        line && line.note ? h("span", { class: "problem small", role: "status", text: line.note }) : null,
+      ),
+      h("p", {
+        class: "sub",
+        text: [
+          t(install.cpus === 1 ? "installs.cpus.one" : "installs.cpus", { n: install.cpus }),
+          t("installs.memory", { size: memoryWords(install.memory_mb) }),
+          t(install.boots === 1 ? "installs.boots.one" : "installs.boots", { n: install.boots }),
+          t("installs.begun", { when: I.relative(install.created_at, now) }),
+        ].join(" · "),
+      }),
+      progress
+        ? h("div", { class: "install-progress-line" }, h("progress", { max: "100", value: String(progress.percent), "aria-label": t("installs.progress.label", { name }) }), h("span", { class: "sub small", text: t("installs.progress", { done: diskWords(progress.done), total: diskWords(progress.total) }) }))
+        : null,
+      can.abandon
+        ? h(
+            "div",
+            { class: "actions" },
+            ...(line ? line.buttons : []),
+            can.stop ? press("stop", () => runInstall(name, "stop", "install_stop", { name, force: false }), { title: t("installs.act.stop.title") }) : null,
+            can.stop ? press("cut", () => askAboutInstall(install, "cut", "install_stop", { force: true })) : null,
+            can.start ? press("with_disc", () => runInstall(name, "resume", "install_resume", { name, disc: true })) : null,
+            can.start ? press("without_disc", () => runInstall(name, "resume", "install_resume", { name, disc: false })) : null,
+            press("finish", () => askAboutInstall(install, "finish", "install_finish"), { disabled: off || can.finish !== "yes", title: can.finish === "blank" ? t("installs.act.finish.blank") : undefined }),
+            press("abandon", () => askAboutInstall(install, "abandon", "install_abandon"), { kind: "danger" }),
+          )
+        : null,
+      can.finish === "blank" ? h("p", { class: "sub small", text: t("installs.act.finish.blank") }) : null,
+      facts([[t("installs.disc"), h("span", null, h("code", { text: disc.file, title: disc.path }), ` · ${diskWords(disc.bytes)} · ${t(`installs.disc.${attached}`)}`)]]),
+      h(
+        "div",
+        { class: "install-disks", role: "group", "aria-label": t("installs.disks") },
+        diskRow([t("installs.disk.main"), diskWords(install.disk_bytes)], can.disks ? press("grow", () => askInstallGrow(install)) : null),
+        ...install.disks.map((disk) => diskRow([t(`installs.disk.${disk.kind}`), diskWords(disk.bytes), ...(kinds[disk.kind](disk) || [])], can.disks ? press(`detach.${disk.kind}`, () => removeDisk(install, disk)) : null)),
+      ),
+      can.disks ? h("div", { class: "actions" }, press("blank", () => askBlank(name), { disabled: off || !can.attach }), press("stick", () => askStick(name), { disabled: off || !can.attach })) : null,
+      can.disks && !can.attach ? h("p", { class: "sub small", text: t("installs.disks.full", { n: logic.INSTALL.disksMax }) }) : null,
+      running ? h("p", { class: "sub small", text: t("installs.disks.running") }) : null,
+    );
+  }
+
+  function localImageRow(image, now) {
+    const { name } = image;
+    const key = `image:${name}`;
+    const act = ui.installActs.get(key) || null;
+    const named = (word) => ({ small: true, disabled: Boolean(act), "aria-label": t("installs.aria", { act: t(`limages.act.${word}`), name }) });
+    return h(
+      "article",
+      { class: "cred", "aria-label": t("place.image", { name }) },
+      h(
+        "div",
+        { class: "cred-head" },
+        h("h3", { class: "name mono", text: name }),
+        h("span", { class: "sub grow", role: act ? "status" : null, text: act ? t(`installs.doing.${act}`) : [diskWords(image.bytes), t("limages.from", { file: image.iso.file }), I.relative(image.created_at, now)].join(" · ") }),
+        button(t("limages.act.grow"), () => askImageGrow(image), named("grow")),
+        button(t("limages.act.rm"), () => ask("image_rm", {}, { name }, () => runInstall(key, "image_rm", "image_rm", { name })), { ...named("rm"), kind: "danger" }),
+      ),
+      facts([
+        [t("limages.reference"), copyable(image.reference, t("limages.reference"))],
+        [t("limages.sum"), shortened(image.sha256, `${image.sha256.slice(0, 12)}…`, t("limages.sum"))],
+      ]),
+    );
+  }
+
+  function renderInstalls(now) {
+    const known = ui.installs;
+    const installs = installsOf();
+    const running = installs.filter((install) => install.state === "running").length;
+    // While its disc is read through an installation is not in the list yet.
+    const beginning = [...ui.installActs].filter(([key, act]) => act === "start" && !installOf(key)).map(([key]) => key);
+    const nothing = installs.length + beginning.length === 0 && !(known && known.error);
+    const loading = h("p", { class: "sub", text: t("evidence.loading") });
+    const images = known && known.images;
+    $("view-installs").replaceChildren(
+      toolbar(t("installs.title"), running > 0 ? t("installs.context", { n: running }) : "", h("div", { class: "actions" }, button(t("installs.new"), askInstall, { kind: "primary", symbol: "disc", disabled: !invoke }))),
+      scroll(
+        "installs",
+        null,
+        settingPart("installs-under", t("installs.under"), t("installs.under.sub"), [
+          known && known.error ? problem(known.error) : null,
+          ...beginning.map((name) => h("article", { class: "cred install" }, h("div", { class: "cred-head" }, h("span", { class: "dot" }), h("h3", { class: "name mono", text: name }), h("span", { class: "grow", role: "status", text: t("installs.doing.start") })))),
+          ...installs.map((install) => installRow(install, now)),
+          known || !invoke ? null : loading,
+          nothing && (known || !invoke) ? h("p", { text: t("installs.none") }) : null,
+          nothing ? h("p", { class: "sub", text: t("installs.disc.needs") }) : null,
+        ]),
+        settingPart("installs-images", t("limages.title"), t("limages.sub"), [
+          known && known.imagesError ? problem(known.imagesError) : null,
+          images && images.length > 0 ? h("p", { text: t("limages.use") }) : null,
+          ...list(images).map((image) => localImageRow(image, now)),
+          images && images.length === 0 ? h("p", { class: "sub", text: t("limages.none") }) : null,
+          !images && invoke && !(known && known.imagesError) ? loading : null,
+        ]),
+      ),
+    );
+  }
+
+  function openInstall(name) {
+    go("installs");
+    const node = $(`install-${name}`);
+    if (node) node.scrollIntoView({ block: "start" });
   }
 
   /* ---------------------------------------------------- Settings: health */
@@ -4948,6 +5348,17 @@
     ];
   }
 
+  // One part of a page that is read from top to bottom: what it is on the
+  // left, the thing itself on the right.
+  function settingPart(id, title, sub, body) {
+    return h(
+      "section",
+      { class: "setting-section", id, "aria-labelledby": `${id}-title` },
+      h("header", null, h("h2", { id: `${id}-title`, text: title }), h("p", { class: "sub", text: sub })),
+      h("div", { class: "setting-body" }, ...body.filter(Boolean)),
+    );
+  }
+
   const SETTINGS = ["health", "rules", "credentials", "transfer", "general"];
 
   function renderSettings(snap, now) {
@@ -4963,14 +5374,7 @@
       scroll(
         "settings",
         null,
-        ...SETTINGS.map((name) =>
-          h(
-            "section",
-            { class: "setting-section", id: `settings-${name}`, "aria-labelledby": `settings-${name}-title` },
-            h("header", null, h("h2", { id: `settings-${name}-title`, text: t(`settings.${name}`) }), h("p", { class: "sub", text: t(`settings.${name}.sub`) })),
-            h("div", { class: "setting-body" }, ...bodies[name]().filter(Boolean)),
-          ),
-        ),
+        ...SETTINGS.map((name) => settingPart(`settings-${name}`, t(`settings.${name}`), t(`settings.${name}.sub`), bodies[name]())),
       ),
     );
   }
@@ -4995,16 +5399,21 @@
     }
     const envs = list(quit.plan.running_envs);
     const jobs = list(quit.plan.running_jobs);
-    $("quit-heading").textContent =
-      envs.length === 0
-        ? t("quit.title.jobs")
-        : envs.length === 1
-          ? t("quit.title.one")
-          : t("quit.title.many", { n: envs.length });
-    const rows = envs.map((name) => h("div", { class: "title", text: name }));
+    const says = logic.quitSays(quit.plan);
+    const cuts = says.cuts.join(t("list.sep"));
+    const breaks = says.breaks.join(t("list.sep"));
+    $("quit-heading").textContent = t(`quit.title.${says.title}`, { n: envs.length, names: cuts || breaks });
+    const rows = [...envs, ...says.cuts.map((name) => t("quit.install", { name })), ...says.breaks.map((name) => t("quit.finishing", { name }))].map((text) => h("div", { class: "title", text }));
     if (jobs.length > 0) rows.push(h("div", { class: "sub muted", text: t("quit.jobs", { n: jobs.length }) }));
     $("quit-list").replaceChildren(...rows);
     $("quit-list").hidden = rows.length === 0;
+    $("quit-body").hidden = !says.stops;
+    // An installation machine is not shut down when the app goes: its power
+    // is cut.
+    $("quit-cuts").hidden = !cuts;
+    $("quit-cuts").textContent = cuts ? t("quit.cuts", { names: cuts }) : "";
+    $("quit-breaks").hidden = !breaks;
+    $("quit-breaks").textContent = breaks ? t("quit.breaks", { names: breaks }) : "";
     // Not among those that are stopped: a suspended one stays as it is.
     const kept = list(snapshot && snapshot.stations).filter((view) => logic.keptOf(view) && !envs.includes(view.list.name)).map((view) => view.list.name);
     $("quit-kept").hidden = kept.length === 0;
@@ -5105,6 +5514,7 @@
     if (ui.view === "inbox" && ui.compare) renderCompare();
     else if (ui.view === "inbox") renderInbox(snapshot, inbox, decisions, now);
     else if (ui.view === "stations") renderStations(snapshot, now);
+    else if (ui.view === "installs") renderInstalls(now);
     else if (ui.view === "records") renderRecords(snapshot, now);
     else if (ui.view === "settings") renderSettings(snapshot, now);
     if (snapshot) renderQuit(snapshot.quit);
@@ -5134,6 +5544,7 @@
     if (view === "builder" && window.SysembleBuilder) window.SysembleBuilder.ensureStarted();
     render(true);
     if (view === "stations") readLive();
+    if (view === "installs") readInstalls();
     if (part) jumpTo(part);
   }
 
@@ -5203,7 +5614,8 @@
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // Open or close a machine's native window, or change its full screen:
-  // the workspace's own (`name` null) or a target's. One command at a time
+  // the workspace's own (`name` null), a target's, or that of an
+  // installation machine (`env` is then "install:" and its name). One command at a time
   // for a machine; its buttons come back when the page has read the state
   // the command left.
   async function runWindow(env, name, act) {
@@ -5212,7 +5624,8 @@
     if (!invoke || !request || ui.pending || !logic.windowBegin(ui.windowSending, key)) return;
     ui.windowActs.set(key, act);
     ui.windowTurn += 1;
-    const title = t(`window.failed.${act}`, { name: name || env });
+    const install = logic.markedPlace(env);
+    const title = t(`window.failed.${act}`, { name: name || (install ? install.name : env) });
     try {
       render(true);
       if (name) {
@@ -5221,7 +5634,7 @@
         if (screenDrag && screenDrag.env === env && screenDrag.name === name) screenDragRelease();
         while (screenSending) await pause(20);
       }
-      const answer = await invoke(name ? "target_window" : "env_window", name ? { env, name, ...request } : { env, ...request });
+      const answer = await (install ? invoke("install_window", { name: install.name, ...request }) : invoke(name ? "target_window" : "env_window", name ? { env, name, ...request } : { env, ...request }));
       if (!answer || answer.ok !== true) showRefusal(title, answer && answer.error);
       else if (list(answer.data && answer.data.warnings).length > 0) {
         showToast("ok", t(`window.${act}`), answer.data.warnings.join(" · "));
@@ -5230,7 +5643,8 @@
       showRefusal(title, error);
     } finally {
       ui.windowTurn += 1;
-      await readAgain(env, name);
+      if (install) await readInstalls(true);
+      else await readAgain(env, name);
       ui.windowSending.delete(key);
       ui.windowActs.delete(key);
       render(true);
@@ -5341,6 +5755,7 @@
         // Keep what was read last; the next tick tries again.
       }
       readLive();
+      readInstalls();
       if (ui.view === "records" && ui.records && ui.records.open && ui.records.open.kind === "job") readJob(ui.records.open.id);
       if (stale) {
         stale = false;
@@ -5386,6 +5801,11 @@
       if (suspend && suspend.enabled) commands.push(act(t("suspend.menu.of", { name }), () => askSuspend(name, null)));
       if (actions.resume) commands.push(act(t("palette.resume", { name }), () => runSuspension(name, null, "resume")));
       if (actions.stop) commands.push(act(t("palette.down", { name }), () => askStop(name)));
+    }
+    if (ui.installs && !ui.installs.missing) {
+      commands.push(place(t("installs.title"), () => go("installs"), t("palette.also.installs")));
+      if (invoke) commands.push({ label: t("installs.new"), also: t("palette.also.installs"), group: t("palette.group.do"), run: askInstall });
+      for (const install of installsOf()) commands.push(place(t("place.install", { name: install.name }), () => openInstall(install.name)));
     }
     for (const [env, answer] of ui.claims) {
       if (!stationOf(env) || !logic.claimsDigest(answer)) continue;
@@ -5553,6 +5973,9 @@
       $("quit-modal").hidden = true;
       $("quit-stopping").hidden = false;
     }).catch(() => {});
+    // A file dropped on the window goes to the field of an open sheet that
+    // asks for one; the webview itself never sees it.
+    listen("tauri://drag-drop", (event) => takeDropped(event && event.payload && list(event.payload.paths)[0])).catch(() => {});
     // The menu bar's "N things need you" opens Pending (design 0020 §2).
     listen("show-view", (event) => {
       if (event && typeof event.payload === "string") go(event.payload);

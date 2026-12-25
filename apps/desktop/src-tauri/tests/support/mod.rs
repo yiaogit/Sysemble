@@ -173,6 +173,17 @@ impl ScriptedHelper {
         fs::rename(&temporary, dir.join(format!("{number:04}.json"))).unwrap();
     }
 
+    /// The names of the helpers that have received a `window` command.
+    pub fn window_commands_by(&self) -> std::collections::BTreeSet<String> {
+        fs::read_to_string(self.dir.join("timeline.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["got"]["cmd"] == "window")
+            .map(|line| line["who"].as_str().unwrap().to_string())
+            .collect()
+    }
+
     /// The `window` commands helper `name` has received, oldest first.
     pub fn window_commands(&self, name: &str) -> Vec<Value> {
         fs::read_to_string(self.dir.join("timeline.jsonl"))

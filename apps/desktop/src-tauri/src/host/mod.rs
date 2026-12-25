@@ -10,6 +10,7 @@ pub mod dashboard;
 pub mod decisions;
 pub mod display;
 pub mod evidence;
+pub mod installs;
 #[cfg(target_os = "macos")]
 pub mod keychain_mac;
 pub mod notices;
@@ -1221,7 +1222,9 @@ impl DesktopApp {
         }
         let (stations, station_error) = self.list_stations();
         let (jobs, job_error) = self.list_jobs();
-        let plan = QuitPlan::evaluate(&stations, &jobs, station_error.as_ref(), job_error.as_ref());
+        let (installs, install_error) = self.list_installs();
+        let plan = QuitPlan::evaluate(&stations, &jobs, station_error.as_ref(), job_error.as_ref())
+            .with_installs(&installs, install_error.as_ref());
         let action = self
             .quit
             .lock()
@@ -1480,6 +1483,9 @@ fn supervisor_config(
         config.keys = Arc::new(StaticKeyProvider);
         config.probe = Arc::new(NoAddressProbe);
         config.sleep = Arc::new(AwakeState::new(Box::new(PlatformSleepGuard)));
+        // Disks are read through whole for their checksum: small ones do.
+        config.disk_gb = 1024 * 1024;
+        config.install_off_wait = Duration::from_secs(2);
     }
     if options.no_address_probe {
         config.probe = Arc::new(NoAddressProbe);

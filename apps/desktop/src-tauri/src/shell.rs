@@ -184,6 +184,20 @@ pub fn run(host: DesktopApp) {
             target_forward,
             env_suspend,
             target_suspend,
+            install_list,
+            install_start,
+            install_window,
+            install_stop,
+            install_resume,
+            install_attach,
+            install_detach,
+            install_grow,
+            install_finish,
+            install_abandon,
+            image_list,
+            image_rm,
+            image_grow,
+            env_grow,
             display_open,
             display_poll,
             display_touch,
@@ -1153,6 +1167,183 @@ async fn target_suspend(
     tauri::async_runtime::spawn_blocking(move || state.host.target_suspend(&env, &name, &action))
         .await
         .map_err(|error| format!("target suspend task failed: {error}"))
+}
+
+/// The machines a person installs from a disc (design 0031): the installations
+/// under way.
+#[tauri::command]
+async fn install_list(state: tauri::State<'_, Arc<ShellState>>) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.install_list())
+        .await
+        .map_err(|error| format!("installation list task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_start(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+    iso: String,
+    disk_gb: u64,
+    cpus: Option<u32>,
+    memory_mb: Option<u64>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .host
+            .install_start(&name, &iso, disk_gb, cpus, memory_mb)
+    })
+    .await
+    .map_err(|error| format!("installation start task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_window(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+    action: String,
+    fullscreen: Option<bool>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state.host.install_window(&name, &action, fullscreen)
+    })
+    .await
+    .map_err(|error| format!("installation window task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_stop(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+    force: bool,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.install_stop(&name, force))
+        .await
+        .map_err(|error| format!("installation stop task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_resume(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+    disc: bool,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.install_resume(&name, disc))
+        .await
+        .map_err(|error| format!("installation resume task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_attach(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+    size_gb: Option<u64>,
+    image: Option<String>,
+    readonly: Option<bool>,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .host
+            .install_attach(&name, size_gb, image.as_deref(), readonly)
+    })
+    .await
+    .map_err(|error| format!("installation attach task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_detach(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+    disk: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.install_detach(&name, &disk))
+        .await
+        .map_err(|error| format!("installation detach task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_grow(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+    disk_gb: u64,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.install_grow(&name, disk_gb))
+        .await
+        .map_err(|error| format!("installation grow task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_finish(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.install_finish(&name))
+        .await
+        .map_err(|error| format!("installation finish task failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_abandon(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.install_abandon(&name))
+        .await
+        .map_err(|error| format!("installation abandon task failed: {error}"))
+}
+
+/// The local images that came of them.
+#[tauri::command]
+async fn image_list(state: tauri::State<'_, Arc<ShellState>>) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.image_list())
+        .await
+        .map_err(|error| format!("local image list task failed: {error}"))
+}
+
+#[tauri::command]
+async fn image_rm(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.image_rm(&name))
+        .await
+        .map_err(|error| format!("local image removal task failed: {error}"))
+}
+
+#[tauri::command]
+async fn image_grow(
+    state: tauri::State<'_, Arc<ShellState>>,
+    name: String,
+    disk_gb: u64,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.image_grow(&name, disk_gb))
+        .await
+        .map_err(|error| format!("local image grow task failed: {error}"))
+}
+
+/// Grow the main disk of a stopped workspace.
+#[tauri::command]
+async fn env_grow(
+    state: tauri::State<'_, Arc<ShellState>>,
+    env: String,
+    disk_gb: u64,
+) -> Result<ActionResult, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.host.env_grow(&env, disk_gb))
+        .await
+        .map_err(|error| format!("workspace grow task failed: {error}"))
 }
 
 #[tauri::command]
