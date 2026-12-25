@@ -81,8 +81,15 @@ impl Passt {
             };
             let said = child.log_tail();
             if !(said.contains("already in use") || is_taken(port)) {
+                // It has no way to go on without one, unlike virtiofsd.
+                let hint = if said.contains("user namespace") {
+                    "\nThis system does not let passt make a user namespace. Without one a \
+                     workspace cannot reach the network; one with `--egress off` works."
+                } else {
+                    ""
+                };
                 return Err(HelperError::vm(format!(
-                    "passt did not start ({status}): {said}"
+                    "passt did not start ({status}): {said}{hint}"
                 )));
             }
             taken.push(port.to_string());
@@ -298,6 +305,20 @@ pub(super) mod tests {
         ));
         assert_eq!((error.code, asked), (4, 1));
         assert!(error.message.contains("no user namespaces here"), "{error}");
+    }
+
+    #[test]
+    fn without_user_namespaces_it_says_what_still_works() {
+        let directory = TempDir::new("passt-userns");
+        let told = |words: &str| {
+            let program = script(&directory, &format!("echo \"{words}\" >&2; exit 1"));
+            let net = GuestNet::default();
+            error_of(Passt::start(&program, &net, &directory.0)).message
+        };
+        let refused = told("Couldn't create user namespace: Operation not permitted");
+        assert!(refused.contains("--egress off"), "{refused}");
+        let other = told("Couldn't open PID file: Permission denied");
+        assert!(!other.contains("--egress off"), "{other}");
     }
 
     #[test]
