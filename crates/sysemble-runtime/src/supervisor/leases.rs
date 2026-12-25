@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,17 @@ pub struct NoAddressProbe;
 impl AddressProbe for NoAddressProbe {
     fn is_claimed(&self, _address: Ipv4Addr) -> bool {
         false
+    }
+}
+
+/// The probe for this host. On Linux every VM has a user-mode network of its
+/// own, so nothing else can hold a guest's address, and a probe would send
+/// packets into the user's real network if that is 192.168.64.0/24 too.
+pub fn default_probe() -> Arc<dyn AddressProbe> {
+    if cfg!(target_os = "linux") {
+        Arc::new(NoAddressProbe)
+    } else {
+        Arc::new(TcpAddressProbe::default())
     }
 }
 
@@ -325,6 +336,17 @@ mod tests {
     #[test]
     fn address_probe_claims_when_ping_succeeds() {
         assert!(ping_succeeds(Ipv4Addr::new(127, 0, 0, 1)));
+    }
+
+    #[test]
+    fn addresses_are_probed_only_where_the_guests_share_a_network() {
+        let dir = TempDir::new("default-probe");
+        let config = super::super::SupervisorConfig::new(dir.path());
+        // The loopback address answers a ping on every host.
+        assert_eq!(
+            config.probe.is_claimed(Ipv4Addr::LOCALHOST),
+            !cfg!(target_os = "linux")
+        );
     }
 
     #[test]

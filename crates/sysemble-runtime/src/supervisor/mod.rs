@@ -180,7 +180,7 @@ impl SupervisorConfig {
             default_image_ref: crate::DEFAULT_IMAGE_REF.to_string(),
             executor: Arc::new(crate::exec::ssh::SshExecutor),
             keys: Arc::new(SshKeygenProvider),
-            probe: Arc::new(TcpAddressProbe::default()),
+            probe: leases::default_probe(),
             network: HostNetwork::from_env(),
             sleep: Arc::new(AwakeState::new(Box::new(PlatformSleepGuard))),
             limits: BudgetLimits::default(),
