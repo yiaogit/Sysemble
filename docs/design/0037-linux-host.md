@@ -1,13 +1,13 @@
 # 0037 Linux 宿主：在 x86_64 Linux 上用 QEMU 与 KVM 跑 Sysemble
 
-- 状态：**第二稿，待审**（2026-12-25）。§8 的八个小试验已经做完，结果写回了各节。L0 审过之前不写辅助进程的代码。
+- 状态：**已审过**（2026-12-25）。§8 的小试验结果写回了各节；审核提的六条已经改进来，§9 的三个问题有了答复。
 - 试验记录：[`docs/experiments/2026-12-25-lx0-linux-host.md`](../experiments/2026-12-25-lx0-linux-host.md)。
-- 依据：`engine/vm/macos/README.md` 的 serve 两节，`Control.swift`、`Serve.swift`、`Target.swift`，`engine/vm/guest/sysemble-bootstrap`，0005 §3、§6、§14，0025。代码版本 `e3ca933`。
+- 依据：`engine/vm/macos/README.md` 的 serve 两节，`Control.swift`、`Serve.swift`、`Target.swift`，`engine/vm/guest/sysemble-bootstrap`，0005 §3、§6、§14，0025。代码版本 `e3ca933`；标明“新版”的几处来自审核意见，那时新的 `main` 还没有合进来，合进来后要对着代码再核一遍。
 - 试验用的机器：CachyOS，内核 7.4，x86_64，14 线程，15 GiB 内存，Btrfs，`/dev/kvm` 可读写。装的版本是 QEMU 11.2.0、virtiofsd 1.15.0、passt 2026_12_04。
 
 标记的含义：【已核对】对过代码；【实测】在这台机器上试过，编号见 §8；【文档】来自上游文档，没有实测。
 
-**试验用的是宿主自带的内核加一个最小的启动盘，不是 Sysemble 的镜像。** 引导脚本、systemd 关机、客户机防火墙这几样要等 L1 的镜像出来才能验证，单列在 §8.2。
+**试验用的是宿主自带的内核加一个最小的启动盘，不是 Sysemble 的镜像。** 引导脚本、systemd 关机、客户机防火墙后来用 L1 的镜像验证过（[记录](../experiments/2026-12-25-l1-x86-image.md)）。
 
 ## 1. 要解决的问题
 
@@ -30,7 +30,7 @@
 
 - 与 macOS 不同的一点：虚拟机不在辅助进程自己里面，而在它的子进程里。所以“辅助进程没了，虚拟机也必须没”要专门保证（§3.4）。
 - 辅助进程自己启动这三个程序，不让 QEMU 代为启动。这样 QEMU 可以打开禁止派生子进程的沙箱选项。
-- 程序放在 `engine/vm/linux/`，是一个单独的 Rust 包。标准库以外要不要用别的包，见 §9 第 4 条。
+- 程序放在 `engine/vm/linux/`，是一个单独的 Rust 包，自己的 `Cargo.toml` 里写一个空的 `[workspace]`，根目录的工作区与 Mac 上的构建都不受影响。标准库以外只用 `serde`、`serde_json`、`libc`。
 
 ## 3. 逐项对照
 
@@ -52,7 +52,7 @@
 |---|---|---|---|
 | 机型与处理器 | VZ | `-machine q35,accel=kvm -cpu host` | |
 | 引导 | 内核、initrd、命令行 | `-kernel -initrd -append`，命令行一字不改 | |
-| 主盘 | virtio 块设备，裸盘 | `virtio-blk-pci`，`format=raw` | `/dev/vda` |
+| 主盘 | virtio 块设备，裸盘，第一次起机时从镜像克隆（§3.5） | `virtio-blk-pci`，`format=raw` | `/dev/vda` |
 | 额外的盘 | 按顺序，可只读 | 同上，按顺序；只读用 `read-only=on` | `/dev/vdb` 起 |
 | 控制台 | virtio 控制台，写进 `serial.log` | `virtio-serial-pci` 加 `virtconsole`，字符设备写文件 | `hvc0` |
 | 随机数 | virtio | `virtio-rng-pci` | |
@@ -68,7 +68,7 @@
 |---|---|---|
 | 就绪 | 与 macOS 相同：等控制目录里的 `ready`、`ip.txt`、`host_ed25519.pub`，`failed` 优先 | 已定 |
 | 暂停、恢复 | QMP 的 `stop`、`cont`，以 QMP 事件为准，不以命令返回为准 | 【实测 LX5】都不到 10 毫秒 |
-| 正常关机 | 先恢复，再发 `system_powerdown`，等 `--shutdown-timeout` | 【实测 LX5】客户机收得到电源键；systemd 关机要多久等 L1 |
+| 正常关机 | 先恢复，再发 `system_powerdown`，等 `--shutdown-timeout` | 【实测 L1】真镜像 0.75 秒 |
 | 强制停止 | QMP 的 `quit`；一秒没退就发 SIGKILL | 已定 |
 | 标准输入关闭、`stop`、SIGTERM、SIGINT | 走同一条收尾路径，`state.json` 与事件的字段不变 | 已定 |
 
@@ -85,6 +85,18 @@ macOS 上虚拟机随辅助进程一起消失。Linux 上靠两层：
 
 要注意两点：这个信号跟着启动子进程的那个**线程**走，所以必须由主线程启动【文档】；强杀之后套接字文件会留下，下次启动前要清掉。
 
+### 3.5 主盘从哪里来
+
+与 macOS 相同：状态目录里已经有 `vm-disk.img` 就用现成的；没有就由辅助进程从镜像目录的 `disk.img` 克隆一份，之后一直用它。
+
+- 先试 reflink（`FICLONE`）。
+- 文件系统不支持时整盘复制，**保留空洞**：只写有内容的块，做法照 `target/peer/clone.rs` 的 `sparse_copy`。镜像名义上 12 GiB，实际只占约 1.4 GiB，不留空洞就会占满 12 GiB。用了哪种办法要写进日志，由运行时告诉用户。
+- 先写临时文件再改名。半路被打断时，下次不会把残缺的盘当成现成的。
+
+### 3.6 QMP 的通道
+
+QMP 用一对事先建好的套接字，一头以描述符交给 QEMU（`-chardev socket,fd=<n>`），不在磁盘上留文件，别的进程也连不进来。
+
 ## 4. 网络与 SSH：不用 root
 
 ### 4.1 难点
@@ -97,15 +109,26 @@ macOS 上宿主能直接连 `192.168.64.x`。Linux 上要做到同样的事，�
 
 | 用途 | 网络 | 客户机能到哪里 |
 |---|---|---|
-| 封闭检验机、`--egress off` | QEMU 自带的 `user` 网络，`restrict=on` | 哪里都到不了，包括宿主 |
-| 允许出网的工位 | passt，加 `--no-map-gw` | 外网、局域网；到不了宿主只在本机监听的服务 |
+| 封闭检验机、`--egress off` | QEMU 自带的 `user` 网络，`restrict=on,ipv6=off` | 哪里都到不了，包括宿主 |
+| 允许出网的工位 | passt，`-4 --no-map-gw` | 外网、局域网，**以及宿主在局域网地址上监听的服务**；到不了宿主只在 `127.0.0.1` 监听的服务 |
+| 交来描述符的机器（`--net-fd`、`--mac`） | `-netdev dgram`，接运行时交来的数据报套接字 | 由运行时那一头决定 |
+
+两种用户态网络都只开 IPv4，与 macOS 上的网段和防火墙规则一致。
+
+**已知限制**：允许出网的工位能连到宿主在局域网地址（或所有地址）上监听的服务，【实测 LX3】。macOS 上同样连得到。要挡住就用 `--egress off`。
+
+第三行不只给平级被测机用。新版在判定工位的某个检查点时，会以 `serve --mode runner --net-fd <n> --mac <地址>` 起一台封闭机，网卡就接这个描述符，前后对照靠它。所以它属于 L2，先做小试验 LX9。
 
 - 客户机里的配置一个字不改：网段仍是 `192.168.64.0/24`，网关 `.1`，地址由运行时的租约给，`net` 文件照写。
+- 两种网络都**必须能应答 DHCP**。镜像开机先走 DHCP，引导脚本等“网络就绪”之后才换成 `net` 文件里的静态地址；没有应答就会一直等。【实测】QEMU 自带网络本来就有，passt 不能加 `--no-dhcp`。
 - 【实测 LX1、LX3】两种网络里，客户机看到的 SSH 来源都是网关 `192.168.64.1`，现有“只许网关连 22 端口”的规则不用改。
 - **运行时只认一个套接字文件**，由辅助进程监听。它后面接的是 `127.0.0.1` 上的一个临时端口，由 QEMU 的 `hostfwd` 或 passt 的 `-t` 转进客户机的 22 端口。两种网络走同一段代码。
+- **临时端口会被抢。** 从选好端口到 QEMU 或 passt 真正占住它之间，别的程序可能先占走。所以占不上就换一个端口重来，最多试几次；测试里要造出这种情况。
 - QEMU 10.2 起可以直接转发到套接字文件，【实测 LX1】也成立，但第一版不用：Debian 稳定版的 QEMU 还是 10.0，用了就得维护两条路。
 - 临时端口本机其他用户也连得上，要有钥匙才能登录。macOS 上本机用户同样能直接连 `192.168.64.x`，没有变得更松。
-- 运行时的 `ssh` 加一条 `ProxyCommand`，由 `sysemble-vm connect <套接字>` 把标准输入输出接过去。目标仍写 `dev@192.168.64.200`，所以主机公钥的核对、连接复用都不变。这和平级被测机现在经 `target connect` 进去是同一个办法。
+- 运行时一侧**接新版已有的路，不另写一套**：`exec/mod.rs` 的 `WorkspaceAccess::socket()` 加 `exec/ssh.rs` 的 `proxy_option`，现在用的是 `nc -U`。给 `WorkspaceAccess` 加一个可选的套接字字段，Linux 上把 `nc -U` 换成 `sysemble-vm connect <套接字>`。
+- `address` 仍是 `192.168.64.x`，因为它要显示给人、写进记录；主机公钥的核对、连接复用都不变。
+- 同一文件里还有两处直接拼 `用户@address`（`-R` 转发），也改走同一个函数。
 
 ### 4.3 为什么不是别的办法
 
@@ -117,9 +140,10 @@ macOS 上宿主能直接连 `192.168.64.x`。Linux 上要做到同样的事，�
 | vsock | 项目早先定了不做；镜像也要改 |
 | 用平级被测机的转发器代替第一种网络 | 可行，留作后备；LX1 成立，用不上 |
 
-### 4.4 与 macOS 不同、需要主脑定的
+### 4.4 与 macOS 不同的地方
 
-- `--egress off` 的工位在 macOS 上仍能连宿主的非 DNS 服务，这在验收里记为已知限制。Linux 上用 `restrict=on`，【实测 LX1】宿主的服务、局域网、外网、DNS 都到不了，只有 ping 网关有回应，更严。建议就按更严的来，在文档里写明。
+- `--egress off` 的工位在 macOS 上仍能连宿主的非 DNS 服务，这在验收里记为已知限制。Linux 上用 `restrict=on`，【实测 LX1】宿主的服务、局域网、外网、DNS 都到不了，只有 ping 网关有回应，更严。**已定：就按更严的来**，用户文档里写明。
+- 缺 passt 时，允许出网的工位**直接拒绝**，在动任何东西之前就拒绝，并写明缺哪个程序；断网的工位与检验机不需要 passt，照常能用。
 - 允许出网的工位在 macOS 上同在一个网段，彼此能连；在 Linux 上天然不通。
 - 防火墙规则照样在客户机里装，两层都在。
 
@@ -161,11 +185,11 @@ git 提交、编译、SQLite（WAL）、共享内存映射都正常。已知的�
 
 ## 7. 运行时里要改的地方
 
-都在 `crates/`，每处单独提交，macOS 的行为不变。
+都在 `crates/`，**等新的 `main` 合进来之后再动**。每处单独提交，macOS 的行为不变。
 
 | 位置 | 改什么 | 属于哪一步 |
 |---|---|---|
-| `exec/ssh.rs` 三处拼目标地址，`supervisor/mod.rs` 拼给用户看的 `ssh` 命令 | 有套接字时加 `ProxyCommand` | L2，要先答 §9 第 1 条 |
+| `exec/mod.rs` 的 `WorkspaceAccess`、`exec/ssh.rs` 的 `proxy_option` 与两处 `-R` 转发，`supervisor/mod.rs` 拼给用户看的 `ssh` 命令 | 见 §4.2：加可选的套接字字段，都走同一个函数 | 新的 `main` 合进来之后 |
 | `supervisor/leases.rs` 的地址探测 | Linux 上不探测：每台虚拟机的网络互不相通，而探测会把包发到用户真实的局域网 | L3 |
 | `supervisor/checkpoint.rs`、`diff/mod.rs`、`artifacts/mod.rs`、`target/peer/clone.rs` 四处克隆 | 用 `FICLONE`；文件系统不支持时整盘复制，并在结果里告诉用户 | L3 |
 | `supervisor/mod.rs` 的 `guest_tool_path` | 按架构找 `target/guest/<架构>/` | L1 |
@@ -195,18 +219,20 @@ passt 的手册说，关掉网关映射后，从 `127.0.0.1` 转发进来的连�
 
 | 什么 | 什么时候验 |
 |---|---|
-| 引导脚本、静态地址、客户机防火墙、systemd 正常关机的耗时 | L1 的镜像出来后 |
+| LX9：`-netdev dgram` 接运行时交来的描述符，与现有转发器互通 | L2，先于接进运行时 |
 | 不支持 reflink 的文件系统（整盘复制） | L3 |
 | 别的发行版：较老的 QEMU、passt、virtiofsd，禁止普通用户建用户空间的系统 | L4 之前至少试一个 Debian 稳定版 |
 | virtio 显卡、键盘与指点 | L5 |
-| 平级被测机：OVMF 与 `-netdev dgram` | L4 之后 |
+| 平级被测机：OVMF | L4 之后 |
 
-## 9. 要先问的
+## 9. 问过的
 
-1. **接口**：`ready` 事件与 `state.json` 要不要加一个可选字段 `ssh_socket`？macOS 不发，运行时没见到就照旧直连。另加一个子命令 `connect`。
-2. `--egress off` 在 Linux 上连宿主也到不了（§4.4），是否接受。
-3. 用户缺 passt 时，允许出网的工位是直接拒绝并说明，还是退回 QEMU 自带的网络并警告。建议直接拒绝。
-4. 辅助进程只用工作区里已有的第三方包（`serde`、`serde_json`、`libc`），不新增。
+| 问题 | 答复（2026-12-25） |
+|---|---|
+| `ready` 事件与 `state.json` 加可选字段 `ssh_socket`，另加子命令 `connect` | 可以；macOS 不发，行为不变。怎么接见 §4.2 |
+| `--egress off` 在 Linux 上连宿主也到不了 | 接受更严的做法，写进文档 |
+| 缺 passt 时 | 直接拒绝，见 §4.4 |
+| 第三方包 | 不新增，只用工作区里已有的 `serde`、`serde_json`、`libc` |
 
 ## 10. 风险
 
