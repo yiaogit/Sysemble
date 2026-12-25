@@ -85,6 +85,8 @@ in_begin() {
   export SYSEMBLE_HOME="$IN_DIR/home"
   SOCKET="$SYSEMBLE_HOME/run/api.sock"
   ln -s "$IMAGE_DIR" "$SYSEMBLE_HOME/images/$VERSION" 2>/dev/null || true
+  # Without windows nothing is installed, but this disc asks nothing.
+  [ "$HOST_WINDOWS" -eq 1 ] || HOST_OPTIONS=--install-without-window
   host_start 1 || return 1
   run_cli_timeout 400 env up --name "$IN_ENV" --repo "$IN_DIR/repo" --cpus 2 --memory-mb 2048 --wait=300 --json
   [ "$RC" -eq 0 ] && [ "$(jqr '.data.result.state' "$OUT")" = ready ]
@@ -117,6 +119,7 @@ in_end() {
     run_cli_timeout 120 env rm "$IN_ENV" --json >/dev/null 2>&1 || true
   fi
   host_stop
+  HOST_OPTIONS=""
   [ -n "$IN_DIR" ] && chmod -R u+w "$IN_DIR/home/evidence" "$IN_DIR/home/artifacts" 2>/dev/null || true
   return 0
 }

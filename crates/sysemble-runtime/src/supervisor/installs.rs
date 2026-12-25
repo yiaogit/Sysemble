@@ -474,6 +474,7 @@ impl Supervisor {
 
     /// `install.start`.
     pub fn install_start(&self, params: &InstallStartParams) -> Result<InstallStatus, ApiError> {
+        self.install_can_be_seen()?;
         let name = params.name.as_str();
         self.with_install_lock(name, || {
             self.install_name_free(name)?;
@@ -673,6 +674,7 @@ impl Supervisor {
 
     /// `install.resume`.
     pub fn install_resume(&self, params: &InstallResumeParams) -> Result<InstallStatus, ApiError> {
+        self.install_can_be_seen()?;
         self.with_install_lock(&params.name, || {
             let mut record = self.stopped_install(&params.name)?;
             // What each path leads to by now: the user may have put another
@@ -706,6 +708,19 @@ impl Supervisor {
             self.save_install(&record)?;
             self.install_status(&record)
         })
+    }
+
+    /// Installing is done in the machine's window, so where there is none no
+    /// installation machine starts. Asked before anything is looked at.
+    fn install_can_be_seen(&self) -> Result<(), ApiError> {
+        if self.config.install_window {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::SysembleHostUnsupported,
+            tr("Linux 宿主上的机器还没有原生窗口，装系统时看不到画面，所以还不能从安装盘装"),
+        )
+        .with_next(tr("用发行版现成的裸盘镜像（cloud image）起平级被测机")))
     }
 
     /// The disc as it is now: the file it was, or one with the same bytes.

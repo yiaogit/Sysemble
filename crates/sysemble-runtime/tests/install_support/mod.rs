@@ -83,6 +83,10 @@ impl Bench {
     /// The runtime ends, `meanwhile` happens to its home, and another one
     /// starts there and recovers.
     pub fn restarted(self, meanwhile: impl FnOnce(&Path)) -> Self {
+        self.restarted_with(meanwhile, &|_| {})
+    }
+
+    pub fn restarted_with(self, meanwhile: impl FnOnce(&Path), change: &Change<'_>) -> Self {
         let Self {
             runtime,
             fixture,
@@ -91,7 +95,7 @@ impl Bench {
         } = self;
         drop(runtime);
         meanwhile(fixture.home.path());
-        Self::on(fixture, outside, &|_| {}, true)
+        Self::on(fixture, outside, change, true)
     }
 
     pub fn home(&self) -> &Path {

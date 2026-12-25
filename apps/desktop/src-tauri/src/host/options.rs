@@ -79,6 +79,10 @@ pub struct HostOptions {
     /// Test-host parity: local process executor, static keys and no address
     /// probe (`SYSEMBLE_TEST_LOCAL_EXEC=1`).
     pub test_local_exec: bool,
+    /// The helpers of the tests have windows, whatever this host has. Not to
+    /// be had from the environment: without a window nobody sees what an
+    /// installer does.
+    pub test_windows: bool,
     /// Test-host parity: `SYSEMBLE_TEST_NO_PROBE=1`.
     pub no_address_probe: bool,
     pub budget_max_count: Option<usize>,
@@ -117,6 +121,7 @@ impl HostOptions {
             shutdown_grace: Duration::from_secs(5),
             helper_shutdown_timeout: 10,
             test_local_exec: false,
+            test_windows: false,
             no_address_probe: false,
             budget_max_count: None,
             budget_max_memory_mb: None,
@@ -146,6 +151,7 @@ impl HostOptions {
     /// `overrides.helper` or `overrides.image_root`.
     pub fn with_test_runtime(mut self) -> Self {
         self.test_local_exec = true;
+        self.test_windows = true;
         self.no_address_probe = true;
         self.helper_shutdown_timeout = 2;
         // The test fixtures use the default 4096 MiB workspace; a small CI

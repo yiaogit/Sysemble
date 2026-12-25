@@ -1487,6 +1487,9 @@ fn supervisor_config(
         config.disk_gb = 1024 * 1024;
         config.install_off_wait = Duration::from_secs(2);
     }
+    if options.test_windows {
+        config.install_window = true;
+    }
     if options.no_address_probe {
         config.probe = Arc::new(NoAddressProbe);
     }

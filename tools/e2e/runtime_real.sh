@@ -102,6 +102,7 @@ M4_ONLY=0
 ON_SCREEN=0
 TRUST=1
 HOST_PID=""
+HOST_OPTIONS=""
 CLI_SEQ=0
 PASS=0
 FAIL=0
@@ -383,17 +384,19 @@ host_start() { # [trusted=1] [budget-count]
   local trust=${1:-1}
   local budget=${2:-}
   : >"$HOST_LOG"
+  # HOST_OPTIONS: more of the test host's options, for a segment that needs them.
+  # shellcheck disable=SC2086
   if [ "$trust" -eq 1 ]; then
     if [ -n "$budget" ]; then
-      SYSEMBLE_TEST_BUDGET_COUNT="$budget" "$HOST" --home "$SYSEMBLE_HOME" --trust-client-actor >"$HOST_LOG" 2>&1 &
+      SYSEMBLE_TEST_BUDGET_COUNT="$budget" "$HOST" --home "$SYSEMBLE_HOME" --trust-client-actor $HOST_OPTIONS >"$HOST_LOG" 2>&1 &
     else
-      "$HOST" --home "$SYSEMBLE_HOME" --trust-client-actor >"$HOST_LOG" 2>&1 &
+      "$HOST" --home "$SYSEMBLE_HOME" --trust-client-actor $HOST_OPTIONS >"$HOST_LOG" 2>&1 &
     fi
   else
     if [ -n "$budget" ]; then
-      SYSEMBLE_TEST_BUDGET_COUNT="$budget" "$HOST" --home "$SYSEMBLE_HOME" >"$HOST_LOG" 2>&1 &
+      SYSEMBLE_TEST_BUDGET_COUNT="$budget" "$HOST" --home "$SYSEMBLE_HOME" $HOST_OPTIONS >"$HOST_LOG" 2>&1 &
     else
-      "$HOST" --home "$SYSEMBLE_HOME" >"$HOST_LOG" 2>&1 &
+      "$HOST" --home "$SYSEMBLE_HOME" $HOST_OPTIONS >"$HOST_LOG" 2>&1 &
     fi
   fi
   HOST_PID=$!

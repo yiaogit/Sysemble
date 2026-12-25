@@ -345,6 +345,49 @@ fn trust_client_actor_flag_enables_declared_user() {
     assert_eq!(wait_for_exit(&mut child).code(), Some(0));
 }
 
+/// Installing where nobody could see it is for a test that asks for it, on the
+/// command line and nowhere else.
+#[test]
+fn installing_without_a_window_has_to_be_asked_for() {
+    let start = |more: &[&str]| {
+        let home = TempHome::new("install");
+        let mut child = Command::new(testhost_binary())
+            .arg("--home")
+            .arg(home.path())
+            .arg("--trust-client-actor")
+            .args(more)
+            .env("SYSEMBLE_TEST_INSTALL_WITHOUT_WINDOW", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn testhost");
+        let mut line = String::new();
+        BufReader::new(child.stdout.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let socket = PathBuf::from(line.trim_end().strip_prefix("ready ").unwrap());
+        let frames = request(
+            &socket.with_file_name("user-door.sock"),
+            json!({"v": 11, "id": "i", "method": "install.start",
+                "params": {"name": "deb", "iso": "/nowhere/deb.iso", "disk_gb": 1}}),
+        );
+        stop_with_sigterm(&mut child);
+        wait_for_exit(&mut child);
+        frames.last().expect("reply")["error"]["code"].clone()
+    };
+    let seen = if cfg!(target_os = "linux") {
+        "SYSEMBLE_HOST_UNSUPPORTED"
+    } else {
+        "SYSEMBLE_INVALID_ARGUMENT"
+    };
+    assert_eq!(start(&[]), seen);
+    // Allowed, it gets as far as the disc, which is not there.
+    assert_eq!(
+        start(&["--install-without-window"]),
+        "SYSEMBLE_INVALID_ARGUMENT"
+    );
+}
+
 /// K12 layer 2: the complete protocol chain through the real test-host binary,
 /// with the fake helper and the local executor configured by environment.
 #[test]

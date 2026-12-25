@@ -57,6 +57,7 @@
 | 内存预算不够 | `SYSEMBLE_BUDGET_EXCEEDED` |
 | 窗口：机器停着 | `SYSEMBLE_TARGET_EXITED` |
 | 窗口：宿主没有图形会话 | `SYSEMBLE_HOST_UNSUPPORTED` |
+| 宿主上的机器没有原生窗口（现在的 Linux）：起、再起。装系统的人看不到画面，所以在看任何东西之前就拒绝；已有的安装还能列出、放弃，本机镜像照常 | `SYSEMBLE_HOST_UNSUPPORTED` |
 | 辅助进程起不来（包括系统版本没有可移除存储） | `SYSEMBLE_INTERNAL`，消息里是辅助进程自己说的原因 |
 
 **历史**：每个动作一行，`actor` 是用户，`target` 是 `install:<名字>` 或 `image:<名字>`（带前缀，不与同名的工位混在一起），`summary` 是一句中文或英文，例如“开始安装 deb：安装盘 debian.iso，盘 20 GB”。只写 ISO 的**文件名**，不写路径：历史 agent 也读得到。由人在窗口上点的、由运行时收起的窗口事件照 MV 契约记，方法写 `install.window`。

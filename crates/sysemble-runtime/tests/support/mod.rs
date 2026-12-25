@@ -161,6 +161,7 @@ impl Fixture {
         config.network = HostNetwork::default();
         config.arch = Some(*self.arch.lock().unwrap());
         config.target_sound = true;
+        config.install_window = true;
         config.limits = BudgetLimits {
             max_count: 10,
             max_memory_mb: 100_000,
