@@ -1,0 +1,5 @@
+apiVersion: sysemble.dev/target/v1
+backend: workspace
+image: checkpoint
+cpus: 2
+memory_mb: 2048

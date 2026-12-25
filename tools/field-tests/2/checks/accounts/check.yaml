@@ -1,0 +1,10 @@
+# Field test 2, requirement 7: root is the only account with uid 0, and
+# nobody but the workspace's own user gets root by sudo without a password.
+apiVersion: sysemble.dev/check/v1
+target: score/checks/target.yaml
+security_baseline: {id: ft2-accounts, title: "Only root is root"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - assert: {exec: "awk -F: '$3 == 0 { print \"uid0=\" $1 }' /etc/passwd | sort | tr '\\n' ' ' | grep -x 'uid0=root '"}
+  - assert: {exec: "sudo -n sh -c 'sudo -l -U deploy 2>/dev/null | grep -c NOPASSWD' | grep -x 0"}

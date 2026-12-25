@@ -1057,6 +1057,9 @@ impl Supervisor {
             created_at: Some(record.created_at.clone()),
             cpus: record.cpus,
             memory_mb: record.memory_mb,
+            disk_bytes: std::fs::metadata(paths.helper_disk())
+                .ok()
+                .map(|disk| disk.len()),
             repo: RepoStatus {
                 host: record.repo.host.clone(),
                 guest: record.repo.guest.clone(),
