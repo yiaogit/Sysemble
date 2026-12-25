@@ -195,19 +195,27 @@ git 提交、编译、SQLite（WAL）、共享内存映射都正常。已知的�
 
 ## 7. 运行时里要改的地方
 
-都在 `crates/`，**等新的 `main` 合进来之后再动**。每处单独提交，macOS 的行为不变。
+都在 `crates/`。每处单独提交，macOS 的行为不变。
 
 | 位置 | 改什么 | 属于哪一步 |
 |---|---|---|
 | `exec/mod.rs` 的 `WorkspaceAccess`、`exec/ssh.rs` 的 `proxy_option` 与两处 `-R` 转发，`supervisor/mod.rs` 拼给用户看的 `ssh` 命令 | 见 §4.2：加可选的套接字字段，都走同一个函数 | 新的 `main` 合进来之后 |
-| `supervisor/leases.rs` 的地址探测 | Linux 上不探测：每台虚拟机的网络互不相通，而探测会把包发到用户真实的局域网 | L3 |
-| `supervisor/checkpoint.rs`、`diff/mod.rs`、`artifacts/mod.rs`、`target/peer/clone.rs` 四处克隆 | 用 `FICLONE`；文件系统不支持时整盘复制，并在结果里告诉用户 | L3 |
-| `supervisor/mod.rs` 的 `guest_tool_path` | 按架构找 `target/guest/<架构>/` | L1 |
-| `supervisor/awake.rs` | 有任务时用 `systemd-inhibit` 阻止睡眠；没有它就只记一条提示 | L3 |
-| `sysemble-cli` 与运行时的 `doctor` | Linux x86_64 算支持；检查 KVM、QEMU、virtiofsd、passt、文件系统能否 reflink | L3 |
-| `sysemble-env/src/network.rs` | Linux 上不读 `ifconfig`，用固定网段 | L3 |
+| `supervisor/leases.rs` 的地址探测 | **已改。** Linux 上不探测：每台虚拟机的网络互不相通，而探测会把包发到用户真实的局域网 | L3 |
+| `supervisor/checkpoint.rs`、`diff/mod.rs`、`artifacts/mod.rs`、`target/peer/clone.rs` 四处克隆 | **已改。** 用 `FICLONE`；文件系统不支持时整盘复制，保留空洞，在工位的 `warnings` 里说一次 | L3 |
+| `supervisor/mod.rs` 的 `guest_tool_path` | **已改。** 按架构找 `target/guest/<架构>/` | L1 |
+| `supervisor/awake.rs` | **已改。** 有任务时用 `systemd-inhibit` 阻止自动睡眠，锁随运行时一起消失；没有它就只记一条提示。用哪种锁见下 | L3 |
+| `sysemble-cli` 与运行时的 `doctor` | **已改。** Linux x86_64 算支持；检查 KVM、QEMU、virtiofsd、passt、文件系统能否 reflink | L3 |
+| `sysemble-env/src/network.rs` | **已改。** Linux 上不读 `ifconfig`，用固定网段 | L3 |
 | `verdicts.rs` 记录宿主信息的几个字段 | 填 Linux 的内核与处理器 | L4 |
 | 导入、重放检查点的地方 | 两种架构的镜像名字和版本相同，内容不同。拿到另一种架构的检查点时，按架构与摘要拒绝并说清原因，不能拖到开不了机 | L4 |
+
+防睡眠没有一种锁在哪里都合用【源码】：
+
+- 默认用 `idle`。logind、KDE 的电源管理和只看 logind 的桌面都认它，用户自己仍能让机器睡眠。KDE 上有个副作用：任务没完之前屏幕不会自动关掉、也不会自动上锁。
+- `XDG_CURRENT_DESKTOP` 是 GNOME 时用 `sleep`，因为它不看 logind 的 `idle` 锁。systemd 257 之前这种锁对同一个用户不起作用；之后，菜单里的“挂起”会被拒绝或要密码。
+- 更合适的是各桌面自己的工具（`kde-inhibit --power`、`gnome-session-inhibit --inhibit suspend`），留到 L5 做桌面 App 时一起定。
+
+运行时先写工位记录和地址租约，再启动辅助进程。所以缺 passt 时辅助进程虽然什么都没动，工位仍会留下一条 `failed` 的记录，与 macOS 上启动失败时相同。
 
 ## 8. 小试验
 
