@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -404,6 +404,14 @@ impl Drop for Small {
     }
 }
 
+fn this_machines(tool: &str) -> PathBuf {
+    ["/usr/bin", "/bin"]
+        .iter()
+        .map(|dir| PathBuf::from(dir).join(tool))
+        .find(|path| path.exists())
+        .unwrap()
+}
+
 impl Small {
     fn new() -> Small {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -417,10 +425,16 @@ impl Small {
             dir,
             asked: RefCell::default(),
         };
+        // Of this machine only the tools the queries are made of: it may have
+        // a package manager itself, with a database of its own.
+        fs::create_dir_all(small.dir.join("bin")).unwrap();
+        for tool in ["cat", "head", "sed", "tail", "tr", "wc"] {
+            symlink(this_machines(tool), small.dir.join("bin").join(tool)).unwrap();
+        }
         // macOS has the same program under another name.
         small.program(
             "sha256sum",
-            "for p in /usr/bin/sha256sum /bin/sha256sum; do [ -x $p ] && exec $p; done; exec shasum -a 256",
+            "for p in /usr/bin/sha256sum /bin/sha256sum; do [ -x $p ] && exec $p; done; exec /usr/bin/shasum -a 256",
         );
         small
     }
@@ -444,7 +458,7 @@ impl Small {
         let dir = self.dir.to_str().unwrap();
         let place = Place {
             root: dir.to_string(),
-            path: format!("{dir}/bin:/usr/bin:/bin"),
+            path: format!("{dir}/bin"),
         };
         take_at(
             &place,
@@ -452,6 +466,7 @@ impl Small {
                 self.asked.borrow_mut().push(command.to_string());
                 let ran = Command::new("/bin/sh")
                     .args(["-c", command])
+                    .env("PATH", format!("{dir}/bin"))
                     .output()
                     .unwrap();
                 Ok(Asked {
@@ -580,13 +595,8 @@ fn what_is_not_a_whole_answer_is_no_inventory() {
     small.file("lib/apk/db/installed", "P:musl\nV:1.2.5-r0\n\n");
     assert_eq!(small.take().unwrap().components, 1);
     small.file("var/lib/pacman/local/ALPM_DB_VERSION", "9\n");
-    let has_pacman = ["/usr/bin/pacman", "/bin/pacman"]
-        .iter()
-        .any(|path| std::path::Path::new(path).exists());
-    if !has_pacman {
-        let why = small.unusable();
-        assert!(why.contains("database of pacman and no pacman"), "{why}");
-    }
+    let why = small.unusable();
+    assert!(why.contains("database of pacman and no pacman"), "{why}");
     // A program that fails, after it has listed something.
     small.program("pacman", "echo 'a 1-1'; echo 'cannot go on' >&2; exit 3");
     assert!(small.unusable().contains("pacman -Q ended with exit 3"));
