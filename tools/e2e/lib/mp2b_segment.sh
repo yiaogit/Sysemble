@@ -95,10 +95,10 @@ r530() {
   local to="$SYSEMBLE_HOME/images/sysemble-checker-$version"
   mkdir -p "$to"
   cp "$MP2B_IMAGE/sysemble-checker.json" "$to/" || mp_add "cannot copy the manifest"
-  cp -c "$MP2B_IMAGE/checker.img" "$to/" 2>/dev/null || cp "$MP2B_IMAGE/checker.img" "$to/" || mp_add "cannot copy the disk"
+  clone_file "$MP2B_IMAGE/checker.img" "$to/checker.img" || mp_add "cannot copy the disk"
 
   python3 -c 'import random, sys; random.seed(530); open(sys.argv[1], "wb").write(random.randbytes(3000000))' "$MP_REPO/mp/b-tool.bin"
-  MP2B_SHA=$(shasum -a 256 "$MP_REPO/mp/b-tool.bin" | awk '{print $1}')
+  MP2B_SHA=$($SHA256 "$MP_REPO/mp/b-tool.bin" | awk '{print $1}')
   { cat "$MP_REPO/mp/peer-verdict.yaml"; printf 'network: ssh\naccess:\n  ssh:\n    user: mp\n    password: "%s"\n' "$MP_PASSWORD"; } >"$MP_REPO/mp/peer-verdict-pw.yaml"
   sed "s#password: \"$MP_PASSWORD\"#password: \"not-$MP_PASSWORD\"#" "$MP_REPO/mp/peer-verdict-pw.yaml" >"$MP_REPO/mp/peer-verdict-pw-wrong.yaml"
   cat >"$MP_REPO/mp/check-b-pass.yaml" <<EOF
@@ -246,7 +246,7 @@ r535() {
     jq -e '.exit_code == 0 and (.host_keys | length) == 1' "$d/steps/$n/checker.json" >/dev/null 2>&1 \
       || mp_add "steps/$n/checker.json: $(jq -c . "$d/steps/$n/checker.json" 2>/dev/null | head -c 300)"
   done
-  [ "$(shasum -a 256 "$d/steps/6/files/out/b-tool.bin" 2>/dev/null | awk '{print $1}')" = "$MP2B_SHA" ] || mp_add "the file copied out is not the one copied in"
+  [ "$($SHA256 "$d/steps/6/files/out/b-tool.bin" 2>/dev/null | awk '{print $1}')" = "$MP2B_SHA" ] || mp_add "the file copied out is not the one copied in"
   local secret
   secret=$(sed -n 2p "$MP_REPO/mp/id")
   grep -rqF -- "$secret" "$SYSEMBLE_HOME/evidence" "$SYSEMBLE_HOME/jobs" "$HOST_LOG" 2>/dev/null && mp_add "the private key is in the evidence, a job or the runtime's log"

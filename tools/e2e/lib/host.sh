@@ -12,7 +12,13 @@ case "$HOST_OS" in
 Linux)
   SHA256="sha256sum"           # reads files or standard input, digest first
   GUEST_ARCH=x86_64            # what `uname -m` says in a workspace
-  HOST_PEERS=0                 # whether peer targets run here
+  DEBIAN_ARCH=amd64            # the same, as Debian calls it
+  HOST_SYSTEM=Linux            # as the evidence names it
+  HOST_READS_SCREENS=0         # whether text is read off a picture here
+  HOST_WINDOWS=0               # whether a machine can have a window here
+  PEER_DISK="virtio-blk cached+fdatasync" # what a peer target has
+  PEER_KEYBOARD=ps/2
+  PEER_BOOT='^efi, [^ /]+ sha256 [0-9a-f]{64}, new variable store from [^ /]+ sha256 [0-9a-f]{64}$'
   HOST_HELPER=engine/vm/linux/target/release/sysemble-vm
   HOST_CARGO=cargo
   # Checkpoints are copies of a 12 GiB disk, and /tmp is often in memory.
@@ -24,6 +30,8 @@ Linux)
     [ "$(uname -m)" = "x86_64" ] || { printf 'SKIP not x86_64 Linux\n'; return 1; }
     { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || { printf 'SKIP /dev/kvm cannot be opened\n'; return 1; }
   }
+  host_version() { uname -r; } # as the evidence has it
+  host_memory_mb() { awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo; }
   # The distribution's own, wherever the user has it.
   use_toolchain() { :; }
   use_fsck_toolchain() { :; }
@@ -101,7 +109,13 @@ Linux)
 *)
   SHA256="shasum -a 256"
   GUEST_ARCH=aarch64
-  HOST_PEERS=1
+  DEBIAN_ARCH=arm64
+  HOST_SYSTEM=macOS
+  HOST_READS_SCREENS=1
+  HOST_WINDOWS=1
+  PEER_DISK="virtio-blk cached+fsync"
+  PEER_KEYBOARD=usb
+  PEER_BOOT='^efi, new variable store$'
   HOST_HELPER=engine/vm/macos/.build/release/sysemble-vm
   HOST_CARGO=""                # that of use_toolchain
   HOST_TMP=/tmp
@@ -112,6 +126,8 @@ Linux)
     [ "$HOST_OS" = "Darwin" ] || { printf 'SKIP not macOS\n'; return 1; }
     [ "$(uname -m)" = "arm64" ] || { printf 'SKIP not Apple Silicon\n'; return 1; }
   }
+  host_version() { sw_vers -productVersion; }
+  host_memory_mb() { echo $(( $(sysctl -n hw.memsize) / 1048576 )); }
   use_toolchain() { # repository
     export CARGO_HOME="$1/../.tools/cargo"
     export RUSTUP_HOME="$1/../.tools/rustup"
