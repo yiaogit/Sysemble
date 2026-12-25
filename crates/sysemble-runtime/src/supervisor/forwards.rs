@@ -579,6 +579,7 @@ impl Supervisor {
     /// The way into the machine `key` names, which must be running.
     fn forward_way(&self, key: &WindowKey, port: u16) -> Result<Arc<dyn Way>, ApiError> {
         let env = key.env.as_str();
+        self.refuse_while_suspended(env)?;
         let record = self
             .record(env)
             .filter(|record| record.state == "ready")
@@ -655,6 +656,7 @@ impl Supervisor {
                 "用 env.forward 转到工位，在工位里再接到被测机",
             ));
         }
+        self.refuse_on_suspended_target(env, target, "target.forward")?;
         if !self
             .peer_driver(env, target, None)
             .is_running(&record.instance)

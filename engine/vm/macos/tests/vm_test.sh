@@ -550,6 +550,16 @@ expect_rc "serve --sound=yes is a usage error" 2 \
 expect_rc "serve --outbound-mac without --mode target is a usage error" 2 \
   "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
   --state-dir "$TMP/serve-state" --name dev --outbound-mac 02:34:00:00:00:02
+# --restore (design 0028): a workspace with a display and a control channel.
+expect_rc "serve --restore with --mode runner is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mode runner --control-stdin --restore /x
+expect_rc "serve --restore without --display is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --control-stdin --restore /x
+expect_rc "serve --restore without --control-stdin is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --display 1280x800 --restore /x
 expect_rc "serve --display --sound is parsed and reaches the path check" 3 \
   "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
   --state-dir "$TMP/serve-state" --name dev --display 1280x800 --sound

@@ -14,6 +14,8 @@ mod frame;
 mod handover;
 mod helper;
 pub mod relay;
+mod suspend_methods;
+pub mod suspended;
 mod verdicts;
 pub mod window;
 pub mod window_receipts;
@@ -26,6 +28,7 @@ mod nets;
 mod peers;
 mod probe_gate;
 mod record;
+pub mod save;
 mod slots;
 mod targets;
 mod verdict_checker;
@@ -53,6 +56,8 @@ pub use verdict_checker::CheckerSettings;
 pub use leases::{AddressProbe, HostNetwork, LeaseTable, NoAddressProbe, TcpAddressProbe};
 pub use locks::{Reservation, WorkspaceLocks};
 pub(crate) use peers::comparison_label;
+pub use save::SaveSupport;
+
 pub use record::{
     read_json, write_bytes_atomic, write_json_atomic, write_record, HelperStateRecord, ImageRecord,
     OriginRecord, OwnershipRecord, RepoConfig, SshRecord, WorkspacePaths, WorkspaceRecord,
@@ -191,6 +196,11 @@ pub struct SupervisorConfig {
     pub checker: CheckerSettings,
     /// Test hook: how a port forward connects to a workspace's address.
     pub forward_dial: Option<forwards::ForwardDial>,
+    /// How long the helper may take to write a machine's memory, or to read
+    /// it again (design 0028).
+    pub suspend_timeout: Duration,
+    /// Test hook: the room on the host's disk a suspend is told of.
+    pub suspend_free_bytes: Option<u64>,
 }
 
 /// A test hook that runs between the stages of a peer verdict.
@@ -253,6 +263,8 @@ impl SupervisorConfig {
             peer_verdict_runner_dir_installed: None,
             checker: CheckerSettings::default(),
             forward_dial: None,
+            suspend_timeout: suspend_methods::SUSPEND_TIMEOUT,
+            suspend_free_bytes: None,
         }
     }
 
@@ -746,6 +758,7 @@ impl Supervisor {
                     owner: ownership.owner(),
                     session: record.session.clone(),
                     memory_mb: record.memory_mb,
+                    suspended: self.is_suspended(&record.name),
                 }
             })
             .collect();
@@ -1048,6 +1061,7 @@ impl Supervisor {
             forwards: self
                 .forwards
                 .into_machine(&window::WindowKey::workspace(&record.name)),
+            suspend: Some(self.suspend_status(record)),
         }
     }
 
@@ -1225,6 +1239,8 @@ impl Supervisor {
         }
         let handover_lock = self.handover_lock(name);
         let _handover = handover_lock.lock().unwrap_or_else(|p| p.into_inner());
+        // Before anything of the handback is done: see design 0028 §4.
+        self.refuse_handback_while_suspended(name)?;
         let paths = self.paths(name);
         let current = paths.read_ownership().owner();
         // The user's way to the targets' screens ends with the user's
@@ -1389,6 +1405,7 @@ impl Supervisor {
         let name = self.resolve_for_operation(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.down")?;
         self.close_windows_to_stop(&name, None);
+        self.drop_kept_memory(&name, None, suspend_methods::Dropped::Stop)?;
         self.stop_workspace(&name)?;
         Ok(EnvDownResult {
             env: name.clone(),
@@ -1427,6 +1444,7 @@ impl Supervisor {
         let name = self.resolve_existing(params.env.as_deref(), session)?;
         let _reservation = self.try_exclusive(&name, "env.rm")?;
         self.close_windows_to_stop(&name, None);
+        self.drop_kept_memory(&name, None, suspend_methods::Dropped::Remove)?;
         self.stop_workspace(&name)?;
         // Removed or archived: no disk is left for a target to run on.
         self.forget_target(&name);
@@ -2232,6 +2250,8 @@ impl Supervisor {
             let spec = self.resolve_up(&params, session, cwd)?;
             // An archived workspace keeps its name but can never run again.
             self.refuse_archived(&spec.name)?;
+            // Booting it would take its disk past its kept memory.
+            self.refuse_while_suspended(&spec.name)?;
             spec
         };
         if let Some(existing) = self.records().get(&spec.name).cloned() {
@@ -2827,6 +2847,8 @@ impl Supervisor {
         {
             self.network_allowed(&spec.name, spec.network)?;
         }
+        // It may have been suspended since the request was accepted.
+        self.refuse_while_suspended(&spec.name)?;
         let paths = self.paths(&spec.name);
         paths.ensure().map_err(|error| {
             ApiError::internal(format!("cannot create workspace directory: {error}"))
@@ -3202,6 +3224,7 @@ impl Supervisor {
         // An archived workspace has no guest and never will: say so, rather
         // than "not ready, start it" — whatever method asked.
         self.refuse_archived(name)?;
+        self.refuse_while_suspended(name)?;
         // A command that will change/observe the guest must not proceed while
         // the helper control channel is temporarily unresponsive.
         self.observe_helper(name)?;
@@ -3548,6 +3571,7 @@ impl Supervisor {
         } else {
             self.reserve_workspace_kind(&name, Duration::from_secs(3), "env.checkpoint")?
         };
+        self.refuse_while_suspended(&name)?;
         let mut record = self.records().get(&name).cloned().ok_or_else(|| {
             ApiError::new(ErrorCode::SysembleNotFound, format!("workspace `{name}`"))
         })?;
@@ -3913,6 +3937,10 @@ impl Supervisor {
                 "cannot clone checkpoint disk: {error}; the original vm-disk.img is unchanged"
             )));
         }
+        if let Err(error) = self.drop_kept_memory(&name, None, suspend_methods::Dropped::Restore) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
         if let Err(error) = fs::rename(&temp, paths.helper_disk()) {
             let _ = fs::remove_file(&temp);
             return Err(ApiError::internal(format!(
@@ -4045,6 +4073,10 @@ impl Supervisor {
                 base_disk.display()
             )));
         }
+        if let Err(error) = self.drop_kept_memory(&name, None, suspend_methods::Dropped::Reset) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
         if let Err(error) = fs::rename(&temp, paths.helper_disk()) {
             let _ = fs::remove_file(&temp);
             return Err(ApiError::internal(format!(
@@ -4118,8 +4150,9 @@ impl Supervisor {
             // No workspace is left running by a recovery, so no target is
             // either. Unlike a stop, the records go: whether the disk was
             // being replaced when the runtime went away cannot be told
-            // (design 0008 §8.6).
-            self.forget_target(&name);
+            // (design 0008 §8.6). What is suspended stays suspended.
+            self.recover_suspended(&name);
+            self.forget_targets_not_suspended(&name);
             let paths = self.paths(&name);
             let mut record = match self.records().get(&name).cloned() {
                 Some(record) => record,

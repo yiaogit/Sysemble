@@ -25,6 +25,7 @@ use sysemble_api::{
 };
 
 use super::forwards::ForwardEnd;
+use super::suspend_methods::Dropped;
 use super::window::WindowKey;
 use super::{checkpoint, Supervisor};
 use crate::exec::{CapturedOutput, ExecError, ExecRequest, Executor, WorkspaceAccess};
@@ -447,7 +448,7 @@ impl Supervisor {
     /// The machine is going away or coming back: the tool has to be looked
     /// at again before it is next used, and what was read from the targets
     /// in it no longer holds.
-    fn machine_gone(&self, name: &str) {
+    pub(super) fn machine_gone(&self, name: &str) {
         self.close_displays(name, None);
         self.forget_frame(name);
         self.target_tool_ready
@@ -1150,6 +1151,7 @@ impl Supervisor {
             Some(file) => Some(self.read_definition(&record.repo.host, file)?),
             None => None,
         };
+        self.refuse_on_suspended_target(&name, &which, "target.up")?;
         let existing = roster.store(&which).load().ok().flatten();
         let written = text
             .as_ref()
@@ -1280,6 +1282,9 @@ impl Supervisor {
                 continue;
             };
             let mut state = record.state;
+            if state == TargetState::Running && self.is_suspended(&name) {
+                state = TargetState::Paused;
+            }
             if let Some((_, access)) = &ready {
                 if let Ok(driver) = self.target_driver(&name, &target, access) {
                     match driver.status(&record.instance) {
@@ -1500,7 +1505,13 @@ impl Supervisor {
             let Some(record) = record else {
                 return Err(crate::target::service::no_target_error(&name, &store));
             };
-            return Ok(crate::target::service::status_from_record(&name, &record));
+            let mut status = crate::target::service::status_from_record(&name, &record);
+            status.suspend = self.target_suspend_status(&name, &which);
+            if self.is_suspended(&name) && record.state == TargetState::Running {
+                // In the workspace's memory, and to go on with it.
+                status.state = TargetState::Paused;
+            }
+            return Ok(status);
         }
         self.with_target(
             params.env.as_deref(),
@@ -1512,6 +1523,8 @@ impl Supervisor {
                 status.forwards = self
                     .forwards
                     .into_machine(&WindowKey::target(target.name, target.store.target_name()));
+                status.suspend =
+                    self.target_suspend_status(target.name, target.store.target_name());
                 Ok(status)
             },
         )
@@ -1537,6 +1550,7 @@ impl Supervisor {
                 let which = target.store.target_name();
                 self.close_windows_to_stop(target.name, Some(which));
                 self.close_forwards(target.name, Some(which), ForwardEnd::Stop);
+                self.drop_kept_memory(target.name, Some(which), Dropped::Stop)?;
                 let result = target.down(params.keep)?;
                 self.windows.reset(&WindowKey::target(target.name, which));
                 if named_and_absent {

@@ -3,7 +3,7 @@
 
 It speaks the control channel of a helper with a window: the answers of
 `status`, `frame`, `pause`, `resume`, `keys`, `pointer`, `serial`, `stop` and
-`window`, and the window's events. Without `--display` it is a helper without
+`window`, the window's events, `save` and `--restore`. Without `--display` it is a helper without
 a window. Everything it shares with the test is beside this file, in the
 test's own directory; NAME is the helper's `--name` (`dev`, `dev.t1`):
 
@@ -13,6 +13,15 @@ test's own directory; NAME is the helper's `--name` (`dev`, `dev.t1`):
   helpers/NAME/rules/*.json    how to answer a command, see below
   helpers/NAME/events/*.json   what to do without any command, see below
   frame.png           the picture `frame` gives; without it "no picture yet"
+  helpers/NAME/save_restore.json   what the ready event and `status` say of
+                      saving; without it {"supported": true}
+  helpers/NAME/restore-fails       the next start with `--restore` writes to the
+                      disk, says this file's text and ends; used once
+  guest-writes        while it is there the guest writes a line to its disk
+                      whenever it is shut down (not when its power is cut)
+
+The guest's memory is a word made when it boots, which `status` tells
+("memory"). `save` writes it to a file and `--restore` brings it back.
 
 Rules and events are read in the order of their names, at any time; write a
 file under another name first and rename it. A file is removed when it is
@@ -92,6 +101,8 @@ class Helper:
         self.boot_id = "%d-%d" % (os.getpid(), time.time_ns())
         self.started_at = now()
         self.paused = False
+        self.saved = False
+        self.memory = "memory-" + self.boot_id
         self.lock = threading.RLock()
         self.commands = queue.Queue()
         self.timeline = os.open(
@@ -147,6 +158,38 @@ class Helper:
             + "\n",
         )
 
+    def disk(self):
+        return self.options.get("disk") or os.path.join(self.state_dir, "vm-disk.img")
+
+    def write_to_disk(self, text):
+        with open(self.disk(), "a") as file:
+            file.write(text + "\n")
+
+    def save_restore(self):
+        try:
+            with open(os.path.join(self.script, "save_restore.json")) as file:
+                return json.load(file)
+        except OSError:
+            return {"supported": True}
+
+    def restore(self, path):
+        """The memory in the file at `path`, or the end."""
+        fails = os.path.join(self.script, "restore-fails")
+        if os.path.exists(fails):
+            with open(fails) as file:
+                why = file.read().strip()
+            os.remove(fails)
+            self.write_to_disk("a resume that failed")
+        else:
+            try:
+                with open(path) as file:
+                    self.memory = json.load(file)["memory"]
+                return
+            except (OSError, ValueError, KeyError) as error:
+                why = str(error)
+        print("sysemble-vm: error: cannot restore the saved memory: " + why, file=sys.stderr, flush=True)
+        os._exit(4)
+
     def start(self):
         self.address = "192.168.64.200"
         try:
@@ -157,12 +200,16 @@ class Helper:
         except OSError:
             pass
         disk = os.path.join(self.state_dir, "vm-disk.img")
-        if not os.path.exists(disk):
-            open(disk, "w").close()
-        key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyForTests fake@test\n"
-        write(os.path.join(self.control, "ready"), self.started_at + " ready\n")
-        write(os.path.join(self.control, "ip.txt"), self.address + "\n")
-        write(os.path.join(self.control, "host_ed25519.pub"), key)
+        if self.options.get("restore"):
+            # The guest is past writing its address and key: they are there.
+            self.restore(self.options["restore"])
+        else:
+            if not os.path.exists(disk):
+                open(disk, "w").close()
+            key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyForTests fake@test\n"
+            write(os.path.join(self.control, "ready"), self.started_at + " ready\n")
+            write(os.path.join(self.control, "ip.txt"), self.address + "\n")
+            write(os.path.join(self.control, "host_ed25519.pub"), key)
         self.write_state("running")
         ready = {
             "event": "ready",
@@ -173,6 +220,7 @@ class Helper:
             "guest_ip": self.address,
             "ssh_port": 22,
             "started_at": self.started_at,
+            "save_restore": self.save_restore(),
         }
         if self.window:
             ready["window"] = dict(self.window)
@@ -180,12 +228,16 @@ class Helper:
 
     def end(self, reason):
         with self.lock:
+            # Stopped after a save, or a peer target: the power is cut.
+            cut = self.saved or self.options.get("mode") == "target"
+            if not cut and os.path.exists(os.path.join(HERE, "guest-writes")):
+                self.write_to_disk("shut down")
             self.write_state("stopped", reason)
             self.say(
                 {
                     "event": "teardown",
                     "reason": reason,
-                    "graceful": True,
+                    "graceful": not cut,
                     "ms": 1,
                     "state": "stopped",
                     "paused": False,
@@ -280,11 +332,21 @@ class Helper:
             self.move_window(command)
             return {"ms": 1}
         if name == "status":
-            return {"ms": 1, "state": "running", "paused": self.paused, "ready": True}
+            return {
+                "ms": 1,
+                "state": "running",
+                "paused": self.paused,
+                "ready": True,
+                "memory": self.memory,
+                "save_restore": self.save_restore(),
+            }
         if name in ("pause", "resume"):
             self.paused = name == "pause"
+            self.saved = False
             self.write_state("running")
             return {"ms": 1, "state": "running", "paused": self.paused}
+        if name == "save":
+            return self.save(command)
         if name == "frame":
             return self.frame(command)
         if name == "keys":
@@ -299,6 +361,22 @@ class Helper:
             data = command.get("data", "")
             return {"sent": len(data) // 4 * 3 - data.count("=")}
         return {"error": "unknown command"}
+
+    def save(self, command):
+        path = command["path"]
+        if os.path.dirname(path) != os.path.join(self.state_dir, "suspending"):
+            return {"error": "the path is not a file in `suspending`", "kind": "invalid"}
+        with open(path, "x") as file:
+            json.dump({"memory": self.memory}, file)
+        self.paused = self.saved = True
+        self.write_state("running")
+        return {
+            "ms": 7,
+            "pause_ms": 1,
+            "bytes": os.path.getsize(path),
+            "state": "running",
+            "paused": True,
+        }
 
     def frame(self, command):
         try:

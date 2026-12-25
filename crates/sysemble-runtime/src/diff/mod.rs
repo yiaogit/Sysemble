@@ -420,6 +420,7 @@ impl TemporarySnapshot {
         env: &str,
         record: &crate::supervisor::WorkspaceRecord,
     ) -> Result<(), ApiError> {
+        supervisor.refuse_while_suspended(env)?;
         let source = supervisor.paths(env).helper_disk();
         if !source.is_file() {
             return Err(ApiError::internal(

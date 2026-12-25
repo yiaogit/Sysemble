@@ -66,6 +66,9 @@ struct ServeOptions {
     /// --net-fd: what the network card is attached to instead of the host's
     /// network (SealedCard.swift); nil in every other machine.
     let netDescriptor: Int32?
+    /// --restore: the memory to go on from instead of booting
+    /// (SavedMemory.swift); only with a display.
+    let restore: URL?
 }
 
 final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
@@ -128,6 +131,12 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     private var guestIP: String?
     private var ready = false
     private var paused = false
+    /// The memory has been written and the machine has not run since: what a
+    /// `stop` does then is cut the power, or the guest would write to a disk
+    /// its memory no longer belongs to.
+    private var saved = false
+    /// What `ready` and `status` say of saving (SavedMemory.swift).
+    private var saveSupport = SavedMemory.notAsked
 
     private let control = ControlChannel()
     private var controlStarted = false
@@ -155,6 +164,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     }
     private var stateURL: URL { options.stateDir.appendingPathComponent("state.json") }
     private var diskURL: URL { options.stateDir.appendingPathComponent("vm-disk.img") }
+    private var machineIDURL: URL { options.stateDir.appendingPathComponent("machine-id") }
 
     // MARK: - Entry point
 
@@ -269,6 +279,11 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         guard !options.name.isEmpty, !options.name.contains("/") else {
             throw HelperError.usage("--name must be a non-empty environment name without '/'")
         }
+        if let restore = options.restore {
+            guard isRegularFileStrict(restore.path) else {
+                throw HelperError.paths("the saved memory is not a regular file: \(restore.path)")
+            }
+        }
         for (index, extra) in options.extraDisks.enumerated() {
             guard isRegularFileStrict(extra.url.path) else {
                 throw HelperError.paths(
@@ -302,6 +317,8 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
     /// The host writes `authorized_keys` and `uid_gid` before boot; readiness and
     /// failure markers from a previous boot must never leak into this one.
     private func prepareControl() throws {
+        // A guest that goes on has written them long ago and does not again.
+        guard options.restore == nil else { return }
         for stale in ["ready", "failed", "ip.txt", "host_ed25519.pub", "bootstrap.log"] {
             let url = controlDir.appendingPathComponent(stale)
             guard fileManager.fileExists(atPath: url.path) else { continue }
@@ -359,7 +376,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
 
     private func buildConfiguration(diskImage: URL) throws -> VZVirtualMachineConfiguration {
         do {
-            try truncateFile(at: serialLogURL.path)
+            if options.restore == nil {
+                try truncateFile(at: serialLogURL.path)
+            }
         } catch {
             throw HelperError.paths(
                 "cannot truncate serial log \(serialLogURL.path): \(error)"
@@ -369,6 +388,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             throw HelperError.paths(
                 "cannot open serial log for writing: \(serialLogURL.path)"
             )
+        }
+        if options.restore != nil {
+            _ = try? writeHandle.seekToEnd()
         }
         guard let readHandle = try openSerialInput(writeHandle: writeHandle) else {
             try? writeHandle.close()
@@ -395,6 +417,13 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             )
             serialRead = readHandle
             serialWrite = writeHandle
+            if options.display != nil {
+                // Kept, so that a memory can go on in this machine.
+                let platform = VZGenericPlatformConfiguration()
+                platform.machineIdentifier = try SavedMemory.machineIdentifier(in: machineIDURL)
+                configuration.platform = platform
+                saveSupport = SavedMemory.support(of: configuration)
+            }
             return configuration
         } catch {
             try? readHandle.close()
@@ -444,11 +473,21 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 + "serial \(serialLogURL.path)"
         )
 
-        virtualMachine.start { [weak self] result in
-            guard let self else { return }
-            self.startFinished = true
-            if case .failure(let error) = result {
-                self.startFailure = error
+        if let memory = options.restore {
+            if let failure = SavedMemory.read(virtualMachine, from: memory, pump: pump) {
+                return fail(
+                    HelperError.vm("cannot restore the saved memory: \(failure.message)"),
+                    state: .failed
+                )
+            }
+            startFinished = true
+        } else {
+            virtualMachine.start { [weak self] result in
+                guard let self else { return }
+                self.startFinished = true
+                if case .failure(let error) = result {
+                    self.startFailure = error
+                }
             }
         }
 
@@ -738,7 +777,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
                 ms: monotonicMillis() - started
             )
         case .status:
-            var extra: [String: Any] = ["ready": ready]
+            var extra: [String: Any] = ["ready": ready, "save_restore": saveSupport]
             if let display {
                 // `shown` is whether the window is actually on the host's
                 // screen now (never the application's active state).
@@ -793,6 +832,8 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             case .failed(let reason):
                 emitControlError(cmd: command.name, error: reason)
             }
+        case .save(let path):
+            save(to: path)
         case .window(let windowCommand):
             handleWindowCommand(windowCommand)
         case .testWindow(let object):
@@ -806,6 +847,66 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             var reply = display.testWindowAction(object)
             reply["cmd"] = "test-window"
             writeJSONLine(reply)
+        }
+    }
+
+    /// `save`: the machine is paused, its memory written, and it stays
+    /// paused. When that fails and it was paused for this, it goes on before
+    /// the answer is given.
+    private func save(to path: String) {
+        let started = monotonicMillis()
+        func refuse(_ error: String, _ kind: String) {
+            writeJSONLine([
+                "ok": false, "cmd": "save", "error": error, "kind": kind, "paused": paused,
+            ])
+        }
+        guard ready, let machine = vm else {
+            refuse("the machine is not ready", "failed")
+            return
+        }
+        guard saveSupport["supported"] as? Bool == true else {
+            refuse(
+                saveSupport["error"] as? String ?? "this machine's memory cannot be saved",
+                "unsupported"
+            )
+            return
+        }
+        if let why = SavedMemory.refusal(of: path, stateDir: options.stateDir) {
+            refuse(why, "invalid")
+            return
+        }
+        let wasPaused = paused
+        if !wasPaused {
+            // Before the pause: a paused machine takes no key releases.
+            display?.cancelTyping(.pause)
+            let outcome = pauseVM()
+            guard outcome.ok else {
+                refuse(outcome.error ?? "pause failed", "failed")
+                return
+            }
+        }
+        let pauseMillis = monotonicMillis() - started
+        switch SavedMemory.write(machine, to: path, pump: pump) {
+        case .success(let bytes):
+            saved = true
+            if !writeState(.running) {
+                writeStderr("sysemble-vm: warning: saved, but cannot update \(stateURL.path)")
+            }
+            emitControlReply(
+                cmd: "save", ms: monotonicMillis() - started,
+                extra: ["pause_ms": pauseMillis, "bytes": bytes]
+            )
+        case .failure(let failure):
+            if !wasPaused {
+                let outcome = resumeVM()
+                if !outcome.ok {
+                    writeStderr(
+                        "sysemble-vm: warning: after a save that failed the machine does not go on: "
+                            + (outcome.error ?? "unknown error")
+                    )
+                }
+            }
+            refuse(failure.message, failure.kind)
         }
     }
 
@@ -961,6 +1062,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         guard let virtualMachine = vm else {
             return VMOpOutcome(ok: false, millis: 0, error: "no VM")
         }
+        saved = false
         if virtualMachine.state == .running {
             paused = false
             return VMOpOutcome(ok: true, millis: monotonicMillis() - started, error: nil)
@@ -1011,12 +1113,17 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         display?.cancelTyping(.stop)
         let endingDisplay = display
         let started = monotonicMillis()
+        // Only when the parent, which has the saved memory, says so. Whatever
+        // else ends this process leaves a guest that shuts down in order.
+        let cut = saved && reason == "stop-command"
         writeStderr(
-            "sysemble-vm: teardown: \(reason); requesting a graceful guest shutdown "
-                + "(timeout \(Int(options.shutdownTimeout))s)"
+            cut
+                ? "sysemble-vm: teardown: \(reason); the memory is saved, cutting the power"
+                : "sysemble-vm: teardown: \(reason); requesting a graceful guest shutdown "
+                    + "(timeout \(Int(options.shutdownTimeout))s)"
         )
 
-        if paused {
+        if paused && !cut {
             let resumed = resumeVM()
             if !resumed.ok {
                 writeStderr(
@@ -1026,7 +1133,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
             }
         }
 
-        let outcome = stopVM(grace: options.shutdownTimeout)
+        let outcome = stopVM(grace: options.shutdownTimeout, cut: cut)
         let millis = monotonicMillis() - started
         paused = false
         // The machine has stopped. First answer every window command that
@@ -1061,7 +1168,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         return 0
     }
 
-    private func stopVM(grace: TimeInterval) -> StopOutcome {
+    private func stopVM(grace: TimeInterval, cut: Bool = false) -> StopOutcome {
         let started = monotonicMillis()
         func elapsed() -> Int { monotonicMillis() - started }
 
@@ -1077,7 +1184,7 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
 
         // A paused VM cannot accept requestStop. Resuming first is what makes
         // "parent dies while a checkpoint is paused" safe (S6 + S10).
-        if virtualMachine.state == .paused {
+        if virtualMachine.state == .paused && !cut {
             let resumed = resumeVM()
             if !resumed.ok {
                 writeStderr(
@@ -1277,6 +1384,9 @@ final class VMServeRunner: NSObject, VZVirtualMachineDelegate {
         ]
         if let display {
             fields["window"] = display.windowJSON()
+        }
+        if options.controlStdin {
+            fields["save_restore"] = saveSupport
         }
         if options.controlStdin {
             // stdout is a JSON-lines stream on the control channel: tag the

@@ -301,5 +301,16 @@
   "对照的结论；探测没有这一项。": "What the comparison came to; a probe has none.",
   "探测的结论；对照没有这一项，探测没有结论时也没有。": "What the probe came to; absent for a comparison and for a probe without a conclusion.",
   "这份证据属于哪一次对照或探测；普通的判定没有这一项。": "The comparison or probe this evidence belongs to; an ordinary verdict has none.",
-  "检验定义的路径，相对于工位的 `/work`；只能是 `check/v1`。": "Path of the check definition, relative to the workspace's `/work`; only `check/v1`."
+  "检验定义的路径，相对于工位的 `/work`；只能是 `check/v1`。": "Path of the check definition, relative to the workspace's `/work`; only `check/v1`.",
+  "`suspend`：把内存存进文件，机器结束；`resume`：从存下的内存继续；`discard`：丢弃存下的内存，机器成为停着的。": "`suspend`: keep the memory in a file and end the machine; `resume`: go on from the kept memory; `discard`: drop the kept memory, which leaves the machine stopped.",
+  "这台机器现在是否挂起着。": "Whether the machine is suspended now.",
+  "挂起的时刻，UTC，毫秒精度；没有挂起时没有这一项。": "When it was suspended, UTC, in milliseconds; absent when it is not suspended.",
+  "存下的内存文件的大小，单位字节；没有挂起时没有这一项。": "Size of the file with the kept memory, in bytes; absent when it is not suspended.",
+  "这次操作用了多少毫秒。": "How many milliseconds this took.",
+  "这台机器能不能挂起。没有这一项表示不知道：机器没在运行，只有运行着的辅助进程能回答。": "Whether the machine can be suspended. Absent: not known, because the machine is not running and only a running helper can tell.",
+  "只在挂起着时有：能不能在这里继续。`false`：宿主、系统、辅助进程或机器的配置变了，只能丢弃。": "Only while it is suspended: whether it can be resumed here. `false`: the host, the system, the helper or the machine's configuration has changed, and it can only be discarded.",
+  "不能挂起、不能继续或不知道的原因；其他时候没有。": "Why it cannot be suspended or resumed, or why that is not known; absent otherwise.",
+  "是否挂起着（内存存在文件里）；没有挂起时没有这一项，`state` 是 `stopped`。": "Whether it is suspended (its memory is in a file); absent when it is not. `state` is `stopped`.",
+  "这台工位是否挂起着，以及能不能挂起。": "Whether the workspace is suspended, and whether it can be.",
+  "只有 `backend` 是 `peer` 时才有：这台被测机是否挂起着，以及能不能挂起。": "Only when `backend` is `peer`: whether the target is suspended, and whether it can be."
 }

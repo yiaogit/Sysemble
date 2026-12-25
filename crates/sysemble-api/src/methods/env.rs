@@ -246,6 +246,9 @@ pub struct EnvListItem {
     /// 创建它的会话标识。
     pub session: String,
     pub memory_mb: u64,
+    /// 是否挂起着（内存存在文件里）；没有挂起时没有这一项，`state` 是 `stopped`。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspended: bool,
 }
 
 /// Result of `env.list`.
@@ -319,6 +322,9 @@ pub struct EnvStatusResult {
     /// 现在开着的、进这台工位的转发（不含它名下被测机的）；没有时没有这一项。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwards: Vec<super::ForwardInfo>,
+    /// 这台工位是否挂起着，以及能不能挂起。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspend: Option<super::SuspendStatus>,
 }
 
 // ---------------------------------------------------------------------------

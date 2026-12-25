@@ -110,6 +110,9 @@ enum CLI {
       the generic sysemble.egress=off marker is not added.
       --sound (with --display, never in runner mode) adds sound output; there
       is no microphone.
+      --restore <file> (with --display and --control-stdin, never in runner
+      mode; also with --mode target) goes on from the memory a `save` command
+      wrote, instead of booting. Every other option has to be what it was.
       --net-fd <n> (runner only, with --mac) attaches the network card to a
       datagram socket the caller holds the other end of, not to the host.
       Serve cmdline order: the frozen run cmdline, sysemble.mode=env, then
@@ -442,7 +445,7 @@ enum CLI {
             case "--image-dir", "--repo", "--state-dir", "--name",
                  "--cpus", "--memory-mb", "--ready-timeout", "--mac",
                  "--shutdown-timeout", "--mode", "--egress", "--display", "--disk",
-                 "--net-fd", "--outbound-mac":
+                 "--net-fd", "--outbound-mac", "--restore":
                 if let inlineValue {
                     guard !inlineValue.isEmpty else {
                         throw HelperError.usage("\(name) requires a non-empty value")
@@ -494,6 +497,15 @@ enum CLI {
             }
             guard values["--display"] != nil else {
                 throw HelperError.usage("--sound needs --display")
+            }
+        }
+        let restore = values["--restore"].map { URL(fileURLWithPath: absolutePath($0)) }
+        if restore != nil {
+            guard mode != .runner else {
+                throw HelperError.usage("--restore is not available with --mode runner")
+            }
+            guard values["--display"] != nil, controlStdin else {
+                throw HelperError.usage("--restore needs --display and --control-stdin")
             }
         }
         let netDescriptor = try SealedCard.descriptor(
@@ -585,7 +597,8 @@ enum CLI {
             extraDisks: extraDisks,
             display: display,
             sound: sound,
-            netDescriptor: netDescriptor
+            netDescriptor: netDescriptor,
+            restore: restore
         )
         // Keep a strong reference for the whole run: VZ completion handlers
         // capture the runner weakly and must outlive this call.
@@ -677,7 +690,8 @@ enum CLI {
             display: display,
             network: network,
             outboundMAC: outboundMAC,
-            sound: sound
+            sound: sound,
+            restore: values["--restore"].map { URL(fileURLWithPath: absolutePath($0)) }
         )
         // Kept for the whole run: the machine's completion handlers hold it
         // weakly.

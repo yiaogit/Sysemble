@@ -334,6 +334,7 @@ pub(crate) fn status_from_record(workspace: &str, record: &TargetRecord) -> Targ
         // MV contract 2.2 item 8: a stopped workspace is not asked.
         window: record.is_peer().then(super::peer::no_window_open),
         forwards: Vec::new(),
+        suspend: None,
         warnings: vec![crate::i18n::fill(
             "工位停着，这是记录里最后的状态（`{name}`）",
             &[("name", &workspace)],
@@ -962,6 +963,8 @@ impl Target<'_> {
                 .collect(),
             window,
             forwards: Vec::new(),
+            // Known to the supervisor, which adds it.
+            suspend: None,
         })
     }
 

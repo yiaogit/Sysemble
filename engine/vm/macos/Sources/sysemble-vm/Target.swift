@@ -56,6 +56,8 @@ struct TargetOptions {
     let outboundMAC: String?
     /// Sound output (design 0029).
     let sound: Bool
+    /// The memory to go on from instead of booting (SavedMemory.swift).
+    let restore: URL?
 }
 
 /// A target's network card: a datagram socket handed over by the runtime,
@@ -118,6 +120,8 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
     private var guestStopped = false
     private var runtimeFailure: Error?
     private var paused = false
+    /// What `ready` and `status` say of saving (SavedMemory.swift).
+    private var saveSupport = SavedMemory.notAsked
     /// Whether the window that holds the picture was ever actually on the
     /// host's screen (not whether the application was active): said in the
     /// log at the end for a test to read.
@@ -156,8 +160,12 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             guard isRegularFile(options.disk.path) else {
                 throw HelperError.paths("--disk is not a regular file: \(options.disk.path)")
             }
+            if let restore = options.restore, !isRegularFile(restore.path) {
+                throw HelperError.paths("the saved memory is not a regular file: \(restore.path)")
+            }
             WorkspaceDisplay.prepareApplication()
             let configuration = try buildConfiguration()
+            saveSupport = SavedMemory.support(of: configuration)
             let machine = VZVirtualMachine(configuration: configuration, queue: .main)
             machine.delegate = self
             vm = machine
@@ -202,7 +210,8 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
     private func buildConfiguration() throws -> VZVirtualMachineConfiguration {
         let configuration = VZVirtualMachineConfiguration()
         let platform = VZGenericPlatformConfiguration()
-        platform.machineIdentifier = try machineIdentifier()
+        // The same at every start, kept in the state directory.
+        platform.machineIdentifier = try SavedMemory.machineIdentifier(in: machineIDURL)
         configuration.platform = platform
         configuration.cpuCount = options.cpus
         configuration.memorySize = UInt64(options.memoryMB) * 1024 * 1024
@@ -228,12 +237,15 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         configuration.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: disk)]
         configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 
-        // The serial log is written afresh at every start; what the runtime
-        // sends goes in through a pipe.
-        try truncateFile(at: serialLogURL.path)
+        // The serial log is written afresh at every boot, and goes on with a
+        // machine that does; what the runtime sends goes in through a pipe.
+        if options.restore == nil || !isRegularFile(serialLogURL.path) {
+            try truncateFile(at: serialLogURL.path)
+        }
         guard let log = FileHandle(forWritingAtPath: serialLogURL.path) else {
             throw HelperError.paths("cannot open the serial log: \(serialLogURL.path)")
         }
+        _ = try? log.seekToEnd()
         let pipe = Pipe()
         let serial = VZVirtioConsoleDeviceSerialPortConfiguration()
         serial.attachment = VZFileHandleSerialPortAttachment(
@@ -282,29 +294,29 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
         return configuration
     }
 
-    /// The same machine identifier at every start, kept in the state
-    /// directory.
-    private func machineIdentifier() throws -> VZGenericMachineIdentifier {
-        if let data = try? Data(contentsOf: machineIDURL),
-           let identifier = VZGenericMachineIdentifier(dataRepresentation: data) {
-            return identifier
-        }
-        let identifier = VZGenericMachineIdentifier()
-        try identifier.dataRepresentation.write(to: machineIDURL)
-        return identifier
-    }
-
     private func run(_ machine: VZVirtualMachine) -> Int32 {
         writeStderr(
             "vm: target \(options.name): \(options.cpus) vCPU, \(options.memoryMB) MiB, "
                 + "disk \(options.disk.path), display \(options.display.width)x\(options.display.height), "
                 + "serial \(serialLogURL.path)"
         )
-        machine.start { [weak self] result in
-            guard let self else { return }
-            self.startFinished = true
-            if case .failure(let error) = result {
-                self.startFailure = error
+        if let memory = options.restore {
+            if let failure = SavedMemory.read(machine, from: memory, pump: WorkspaceDisplay.pump) {
+                writeStderr(
+                    "sysemble-vm: error: cannot restore the saved memory: \(failure.message)"
+                )
+                closeSerial()
+                display?.destroy()
+                return 4
+            }
+            startFinished = true
+        } else {
+            machine.start { [weak self] result in
+                guard let self else { return }
+                self.startFinished = true
+                if case .failure(let error) = result {
+                    self.startFailure = error
+                }
             }
         }
         let deadline = Date().addingTimeInterval(60)
@@ -331,6 +343,7 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
             "boot_id": bootID,
             "started_at": startedAt,
+            "save_restore": saveSupport,
         ]
         readyEvent["window"] = display?.windowSnapshot.object
             ?? WindowSnapshot(width: options.display.width, height: options.display.height).object
@@ -452,7 +465,10 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
                     "shown": display?.shown ?? false,
                 ],
                 "window": window.object,
+                "save_restore": saveSupport,
             ])
+        case "save":
+            save(name, object)
         case "pause":
             setPaused(true, name)
         case "resume":
@@ -523,10 +539,17 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             refuse(name, "no machine")
             return
         }
-        if wanted == paused {
+        if let why = change(machine, toPaused: wanted) {
+            refuse(name, why)
+        } else {
             reply(name)
-            return
         }
+    }
+
+    /// Pause the machine or let it go on, and wait for that; why it did not
+    /// happen, or nothing.
+    private func change(_ machine: VZVirtualMachine, toPaused wanted: Bool) -> String? {
+        if wanted == paused { return nil }
         // Before the pause: a paused machine takes no key releases.
         if wanted { display?.cancelTyping(.pause) }
         var finished = false
@@ -541,12 +564,59 @@ final class TargetServer: NSObject, VZVirtualMachineDelegate {
             WorkspaceDisplay.pump(0.002)
         }
         if !finished {
-            refuse(name, "\(name) did not finish within 10s")
-        } else if let failure {
-            refuse(name, detailedErrorDescription(failure))
-        } else {
-            paused = wanted
-            reply(name)
+            return "\(wanted ? "pause" : "resume") did not finish within 10s"
+        }
+        if let failure {
+            return detailedErrorDescription(failure)
+        }
+        paused = wanted
+        return nil
+    }
+
+    /// `save`: pause, write the memory, stay paused. Stopping a target cuts
+    /// its power in any case.
+    private func save(_ name: String, _ object: [String: Any]) {
+        let started = monotonicMillis()
+        func refuseSave(_ error: String, _ kind: String) {
+            emit(["ok": false, "cmd": name, "error": error, "kind": kind, "paused": paused])
+        }
+        guard let path = object["path"] as? String, !path.isEmpty else {
+            refuseSave("save needs a string field \"path\"", "invalid")
+            return
+        }
+        guard let machine = vm, startFinished else {
+            refuseSave("no machine", "failed")
+            return
+        }
+        guard saveSupport["supported"] as? Bool == true else {
+            refuseSave(
+                saveSupport["error"] as? String ?? "this machine's memory cannot be saved",
+                "unsupported"
+            )
+            return
+        }
+        if let why = SavedMemory.refusal(of: path, stateDir: options.stateDir) {
+            refuseSave(why, "invalid")
+            return
+        }
+        let wasPaused = paused
+        if let why = change(machine, toPaused: true) {
+            refuseSave(why, "failed")
+            return
+        }
+        let pauseMillis = monotonicMillis() - started
+        switch SavedMemory.write(machine, to: path, pump: WorkspaceDisplay.pump) {
+        case .success(let bytes):
+            reply(name, [
+                "ms": monotonicMillis() - started, "pause_ms": pauseMillis, "bytes": bytes,
+            ])
+        case .failure(let failure):
+            if !wasPaused, let why = change(machine, toPaused: false) {
+                writeStderr(
+                    "sysemble-vm: warning: after a save that failed the machine does not go on: \(why)"
+                )
+            }
+            refuseSave(failure.message, failure.kind)
         }
     }
 

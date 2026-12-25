@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sysemble_api::Lang;
 
+use super::save::SaveSupport;
 use super::window::{WindowKey, WindowLedger, WindowReader, WindowSeat};
 use super::window_receipts::{WindowGone, WindowReceipts, WindowWaiter};
 
@@ -172,6 +173,9 @@ pub struct Helper {
     pub started_at: String,
     pub state: String,
     pub paused: bool,
+    /// Whether its machine can be kept with its memory, as it said when it
+    /// was ready.
+    pub save_support: SaveSupport,
     log_path: PathBuf,
     control_dir: PathBuf,
 }
@@ -187,19 +191,26 @@ impl Helper {
     pub const WINDOW_TIMEOUT: Duration = Duration::from_secs(10);
 
     pub fn launch(spec: &HelperSpec) -> Result<Self, HelperError> {
-        Self::launch_with(spec, None)
+        Self::launch_with(spec, None, None)
     }
 
     /// [`launch`](Self::launch), with the machine's one network card
     /// attached to `net`, whose other end the runtime holds, instead of the
     /// host's network (MC contract item 3).
     pub fn launch_on(spec: &HelperSpec, net: std::os::fd::OwnedFd) -> Result<Self, HelperError> {
-        Self::launch_with(spec, Some(net))
+        Self::launch_with(spec, Some(net), None)
+    }
+
+    /// [`launch`](Self::launch), the machine going on from the memory in
+    /// `memory` instead of booting (design 0028 §5).
+    pub fn launch_from(spec: &HelperSpec, memory: Option<&Path>) -> Result<Self, HelperError> {
+        Self::launch_with(spec, None, memory)
     }
 
     fn launch_with(
         spec: &HelperSpec,
         net: Option<std::os::fd::OwnedFd>,
+        memory: Option<&Path>,
     ) -> Result<Self, HelperError> {
         let log = fs::File::create(&spec.log_path)
             .map_err(|error| HelperError::Spawn(format!("{}: {error}", spec.log_path.display())))?;
@@ -246,6 +257,9 @@ impl Helper {
         }
         if let Some(net) = &net {
             hand_over(&mut command, net);
+        }
+        if let Some(memory) = memory {
+            command.arg("--restore").arg(memory);
         }
         let helper = Self::spawn(
             command,
@@ -303,6 +317,9 @@ impl Helper {
                 .map(|_| (NET_FD, crate::target::peer::net::GUEST_MAC)),
             &spec.devices,
         ));
+        if let Some(memory) = &spec.restore {
+            command.arg("--restore").arg(memory);
+        }
         if let Some(net) = &net {
             // The card's other end is the helper's descriptor 3 (MP
             // contract item 10).
@@ -367,6 +384,7 @@ impl Helper {
             started_at: String::new(),
             state: "starting".to_string(),
             paused: false,
+            save_support: SaveSupport::default(),
             log_path: log_path.to_path_buf(),
             control_dir: control_dir.to_path_buf(),
         })
@@ -676,6 +694,7 @@ impl Helper {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
+            self.save_support = SaveSupport::read(&value);
             return Some(HelperReady {
                 pid: self.pid,
                 boot_id: self.boot_id.clone(),
@@ -818,6 +837,10 @@ impl crate::target::peer::PeerProcess for Helper {
         cause: WindowCause,
     ) -> Result<WindowWaiter, WindowGone> {
         Helper::send_window(self, id, action, cause)
+    }
+
+    fn save_support(&self) -> SaveSupport {
+        self.save_support.clone()
     }
 
     fn exited(&mut self) -> Option<Option<i32>> {
@@ -1245,6 +1268,7 @@ mod tests {
             network: false,
             window: None,
             devices: Default::default(),
+            restore: None,
         };
         let mut process = host.launch(&spec, None).unwrap();
         process.wait_started(WAIT).unwrap();

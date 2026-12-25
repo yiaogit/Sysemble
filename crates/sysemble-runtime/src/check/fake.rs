@@ -265,6 +265,7 @@ impl Bench for FakeBench {
             peer: None,
             window: None,
             forwards: Vec::new(),
+            suspend: None,
             warnings: Vec::new(),
         }))
     }

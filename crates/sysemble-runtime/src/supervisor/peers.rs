@@ -204,6 +204,7 @@ impl Supervisor {
         target: &str,
         method: &str,
     ) -> Result<(), ApiError> {
+        self.refuse_on_suspended_target(name, target, method)?;
         match peer::refusal(method) {
             Some(refusal) if self.is_peer_target(name, target) => Err(refusal),
             None if peer::NEED_A_WAY_IN.contains(&method) && self.is_peer_target(name, target) => {

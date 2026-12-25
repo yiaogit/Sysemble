@@ -4846,6 +4846,10 @@
                       "type": "string"
                     }
                   ]
+                },
+                "suspended": {
+                  "description": "是否挂起着（内存存在文件里）；没有挂起时没有这一项，`state` 是 `stopped`。",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -5901,6 +5905,60 @@
               }
             ]
           },
+          "suspend": {
+            "additionalProperties": false,
+            "description": "这台工位是否挂起着，以及能不能挂起。",
+            "properties": {
+              "bytes": {
+                "description": "存下的内存文件的大小，单位字节；没有挂起时没有这一项。",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "reason": {
+                "description": "不能挂起、不能继续或不知道的原因；其他时候没有。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resumable": {
+                "description": "只在挂起着时有：能不能在这里继续。`false`：宿主、系统、辅助进程或机器的配置变了，只能丢弃。",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "since": {
+                "description": "挂起的时刻，UTC，毫秒精度；没有挂起时没有这一项。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "supported": {
+                "description": "这台机器能不能挂起。没有这一项表示不知道：机器没在运行，只有运行着的辅助进程能回答。",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "suspended": {
+                "description": "这台机器现在是否挂起着。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "suspended"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "warnings": {
             "items": {
               "type": "string"
@@ -5931,6 +5989,114 @@
       },
       "streaming": false,
       "summary": "查看一个工位的详细状态。",
+      "target_param": "env"
+    },
+    "env.suspend": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；工位要开了 `display`。`suspend`：先收起窗口、取下凭证，把内存写进文件，与那一刻的磁盘配成一对，机器随即结束，宿主的内存还回来；有命令或任务没结束、名下还有平级被测机在运行时拒绝。`resume`：从存下的内存继续，同样的进程、同样的画面；只能在同一台宿主、同一个系统版本、同一个辅助进程上，配置也要相同。`discard`：丢弃存下的内存，机器停着，磁盘是挂起那一刻的样子。重复的请求成功且不变。挂起着时不能交还、不能做检查点、不能 `env.up`；`env.down`、`env.rm`、`env.restore`、`env.reset` 会丢弃存下的内存。存下的内存不是检查点，不在节点树里。做完才返回，要几秒到几十秒。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_GUEST_UNREACHABLE",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.suspend` (design 0028 §3).",
+        "properties": {
+          "action": {
+            "description": "`suspend`：把内存存进文件，机器结束；`resume`：从存下的内存继续；`discard`：丢弃存下的内存，机器成为停着的。",
+            "oneOf": [
+              {
+                "description": "Keep the memory in a file and end the machine.",
+                "enum": [
+                  "suspend"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Go on from the kept memory.",
+                "enum": [
+                  "resume"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Drop the kept memory: the machine is stopped.",
+                "enum": [
+                  "discard"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "env": {
+            "description": "工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "env"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.suspend`: the machine after the action.",
+        "properties": {
+          "bytes": {
+            "description": "存下的内存文件的大小，单位字节；没有挂起时没有这一项。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ms": {
+            "description": "这次操作用了多少毫秒。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "since": {
+            "description": "挂起的时刻，UTC，毫秒精度；没有挂起时没有这一项。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suspended": {
+            "description": "这台机器现在是否挂起着。",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ms",
+          "suspended"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把工位连同内存挂起，之后继续，或丢弃存下的内存。",
       "target_param": "env"
     },
     "env.takeover": {
@@ -16894,6 +17060,60 @@
               "null"
             ]
           },
+          "suspend": {
+            "additionalProperties": false,
+            "description": "只有 `backend` 是 `peer` 时才有：这台被测机是否挂起着，以及能不能挂起。",
+            "properties": {
+              "bytes": {
+                "description": "存下的内存文件的大小，单位字节；没有挂起时没有这一项。",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "reason": {
+                "description": "不能挂起、不能继续或不知道的原因；其他时候没有。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resumable": {
+                "description": "只在挂起着时有：能不能在这里继续。`false`：宿主、系统、辅助进程或机器的配置变了，只能丢弃。",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "since": {
+                "description": "挂起的时刻，UTC，毫秒精度；没有挂起时没有这一项。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "supported": {
+                "description": "这台机器能不能挂起。没有这一项表示不知道：机器没在运行，只有运行着的辅助进程能回答。",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "suspended": {
+                "description": "这台机器现在是否挂起着。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "suspended"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "warnings": {
             "description": "工位停着、用记录回答时的说明，或窗口状态这一次没有确认的说明；其他时候没有。",
             "items": {
@@ -16965,6 +17185,120 @@
       },
       "streaming": false,
       "summary": "被测机在运行还是已停止，到了哪个启动阶段。",
+      "target_param": "env"
+    },
+    "target.suspend": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只有平级被测机（`backend: peer`）能这样挂起，模拟的被测机用 `target.checkpoint`。其余与 `env.suspend` 相同：只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；`suspend` 把内存存进文件，`resume` 继续（工位要在运行），`discard` 丢弃。挂起着时除 `target.status`、`target.list`、`target.serial`、`target.down` 之外都拒绝；`target.down` 会丢弃存下的内存。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `target.suspend` (design 0028 §3).",
+        "properties": {
+          "action": {
+            "description": "`suspend`：把内存存进文件，机器结束；`resume`：从存下的内存继续；`discard`：丢弃存下的内存，机器成为停着的。",
+            "oneOf": [
+              {
+                "description": "Keep the memory in a file and end the machine.",
+                "enum": [
+                  "suspend"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Go on from the kept memory.",
+                "enum": [
+                  "resume"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Drop the kept memory: the machine is stopped.",
+                "enum": [
+                  "discard"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "env": {
+            "description": "工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "name": {
+            "description": "被测机名（N4）；工位里只有一台时可以不给。",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "env"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.suspend`: the machine after the action.",
+        "properties": {
+          "bytes": {
+            "description": "存下的内存文件的大小，单位字节；没有挂起时没有这一项。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ms": {
+            "description": "这次操作用了多少毫秒。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "since": {
+            "description": "挂起的时刻，UTC，毫秒精度；没有挂起时没有这一项。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suspended": {
+            "description": "这台机器现在是否挂起着。",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ms",
+          "suspended"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "把一台平级被测机连同内存挂起，之后继续，或丢弃存下的内存。",
       "target_param": "env"
     },
     "target.ui": {

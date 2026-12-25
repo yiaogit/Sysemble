@@ -4585,6 +4585,57 @@ pub static METHODS: &[MethodSpec] = &[
         result_schema: result_schema::<ForwardListResult>,
         cli_args: CLI_FORWARD_LIST,
     },
+    MethodSpec {
+        name: "env.suspend",
+        cli: None,
+        summary: "把工位连同内存挂起，之后继续，或丢弃存下的内存。",
+        description: "只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；工位要开了 `display`。`suspend`：先收起窗口、取下凭证，把内存写进文件，与那一刻的磁盘配成一对，机器随即结束，宿主的内存还回来；有命令或任务没结束、名下还有平级被测机在运行时拒绝。`resume`：从存下的内存继续，同样的进程、同样的画面；只能在同一台宿主、同一个系统版本、同一个辅助进程上，配置也要相同。`discard`：丢弃存下的内存，机器停着，磁盘是挂起那一刻的样子。重复的请求成功且不变。挂起着时不能交还、不能做检查点、不能 `env.up`；`env.down`、`env.rm`、`env.restore`、`env.reset` 会丢弃存下的内存。存下的内存不是检查点，不在节点树里。做完才返回，要几秒到几十秒。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: true,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleHostUnsupported,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvSuspendParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvSuspendParams>,
+        result_schema: result_schema::<EnvSuspendResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "target.suspend",
+        cli: None,
+        summary: "把一台平级被测机连同内存挂起，之后继续，或丢弃存下的内存。",
+        description: "只有平级被测机（`backend: peer`）能这样挂起，模拟的被测机用 `target.checkpoint`。其余与 `env.suspend` 相同：只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；`suspend` 把内存存进文件，`resume` 继续（工位要在运行），`discard` 丢弃。挂起着时除 `target.status`、`target.list`、`target.serial`、`target.down` 之外都拒绝；`target.down` 会丢弃存下的内存。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: true,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleHostUnsupported,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetSuspendParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetSuspendParams>,
+        result_schema: result_schema::<TargetSuspendResult>,
+        cli_args: CLI_NONE,
+    },
 ];
 
 #[cfg(test)]
@@ -4618,7 +4669,8 @@ mod tests {
         // `image.*`, `checkpoint.*`, `state.*` and `verify.replay`.
         // Design 0036 adds `evidence.sbom_diff`.
         // Design 0029 adds `env.forward`, `target.forward` and `forward.list`.
-        assert_eq!(count, 96);
+        // Design 0028 adds `env.suspend` and `target.suspend`.
+        assert_eq!(count, 98);
     }
 
     #[test]

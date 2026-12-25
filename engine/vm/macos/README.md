@@ -414,6 +414,7 @@ sysemble-vm serve --image-dir <dir> --state-dir <dir> --name <env> \
 | `--extra-disk <path>[:ro]` | off | Repeatable. Attached after the root disk as `/dev/vdb`, `/dev/vdc`, ... in the order given. `:ro` attaches read-only. The path must be an existing regular file. |
 | `--display <W>x<H>` | none | The workspace gets a display of that size (even numbers, 640-1920 by 480-1080), a keyboard and a pointing device, and the kernel command line ends with `sysemble.display=1`; an image with a desktop starts it. It starts hidden in a placeholder window; a `window` command below can show it, and `frame` can read its picture. Refused with `--mode runner`. Without the option nothing about the helper changes (including no `window`/`display` fields and no application object). |
 | `--sound` | off | Sound output through the host's output device, no microphone (design 0029). Only together with `--display`; refused with `--mode runner`. |
+| `--restore <file>` | none | Go on from the memory a `save` command wrote, instead of booting (design 0028). Only together with `--display` and `--control-stdin`; refused with `--mode runner`. Every other option has to be what it was: the framework refuses a machine that differs. The control directory is left as the guest wrote it, and the serial log goes on. When the memory cannot be read: `cannot restore the saved memory: ...` and exit 4. |
 | `--control-stdin` | off | stdin is the K5 JSON command channel; stdout becomes a JSON-lines stream (see below). Without it stdin is never read. |
 | `--shutdown-timeout N` | `10` | Seconds to wait for the guest's graceful shutdown during teardown (stdin EOF, `stop`, SIGTERM/SIGINT) before forcing `stop()`. |
 | `--json` | off | Without `--control-stdin`: print the ready object as pretty JSON instead of `ready: <ip>`. With `--control-stdin`, stdout is already JSON lines. |
@@ -503,6 +504,17 @@ exactly one of:
   `{"ok":false,"cmd":"…","error":"…"}`. `state` is the same helper lifecycle
   value as `state.json` `state`; `paused` is the VM pause flag; `ms` is the
   time spent handling the command.
+
+  `status` and the `ready` event also carry `"save_restore"`: `supported`, and
+  when it is `false` a `kind` (`system`, `configuration` with the framework's
+  words and the kinds of device in the way, `mode` for a machine without a
+  display). `save` (design 0028) pauses the machine, writes its memory to
+  `path`, a new file directly in `<state-dir>/suspending`, and leaves it
+  paused: `"ms"`, `"pause_ms"`, `"bytes"`. A `stop` after that cuts the power,
+  `resume` lets it go on as before. When it fails (`kind`: `unsupported`,
+  `invalid`, `locked`, `failed`) nothing is left at `path` and a machine it had
+  paused goes on. `locked`: the system encrypts the file with a key it gives
+  out only while the Mac's screen is unlocked; reading it back needs the same.
 - `"event"` — a lifecycle event. `{"event":"ready",…}` carries the same fields
   as the old ready object (`state`, `name`, `pid`, `boot_id`, `guest_ip`,
   `ssh_port`, `serial_log`, `started_at`), plus `"window":W` for a helper with

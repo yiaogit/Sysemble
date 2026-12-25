@@ -86,6 +86,7 @@ impl Supervisor {
             ))
             .with_next("start it again with `display` to give it one"));
         }
+        self.refuse_while_suspended(&name)?;
         if !record.is_active() {
             return Err(ApiError::new(
                 ErrorCode::SysembleBusy,

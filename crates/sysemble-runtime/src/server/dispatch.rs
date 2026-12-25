@@ -110,6 +110,8 @@ fn select_handler(name: &'static str) -> Handler {
         "target.display" => handle_target_display,
         "env.window" => handle_env_window,
         "target.window" => handle_target_window,
+        "env.suspend" => handle_env_suspend,
+        "target.suspend" => handle_target_suspend,
         "target.input" => handle_target_input,
         "target.exec" => handle_target_exec,
         "target.copy" => handle_target_copy,
@@ -530,6 +532,16 @@ fn handle_env_window(context: &mut RequestContext<'_>) -> Result<Value, ApiError
 fn handle_target_window(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetWindowParams = context.parse_params()?;
     encode(supervisor(context)?.target_window(&params, context.client.answer_lang())?)
+}
+
+fn handle_env_suspend(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EnvSuspendParams = context.parse_params()?;
+    encode(supervisor(context)?.env_suspend(&params)?)
+}
+
+fn handle_target_suspend(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetSuspendParams = context.parse_params()?;
+    encode(supervisor(context)?.target_suspend(&params)?)
 }
 
 fn handle_target_input(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -960,6 +972,18 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
         }
         "evidence.export" => params.get("id").and_then(Value::as_str).map(str::to_string),
         "env.forward" | "target.forward" => return forward_summary(params, None),
+        // Which target's, and what was asked, as a sentence.
+        "env.suspend" | "target.suspend" => {
+            let asked = match params.get("action").and_then(Value::as_str) {
+                Some("suspend") => crate::i18n::tr("挂起（连同内存）"),
+                Some("resume") => crate::i18n::tr("继续运行"),
+                Some("discard") => crate::i18n::tr("丢弃挂起的内存"),
+                _ => "",
+            };
+            let name = params.get("name").and_then(Value::as_str);
+            let said: Vec<&str> = name.into_iter().chain([asked]).collect();
+            Some(said.join(" ").trim().to_string())
+        }
         "history.query" => {
             let env = params.get("env").and_then(Value::as_str);
             let method = params.get("method").and_then(Value::as_str);

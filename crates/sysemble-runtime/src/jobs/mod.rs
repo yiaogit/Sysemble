@@ -1568,6 +1568,20 @@ impl JobManager {
         Ok(())
     }
 
+    /// The jobs of a workspace that have not ended and would not outlive it,
+    /// oldest first. A request that is held for approval has not begun.
+    pub fn unfinished_in(&self, env: &str) -> Vec<String> {
+        let records = self.records();
+        let mut jobs: Vec<&JobRecord> = records
+            .values()
+            .filter(|record| record.env.as_deref() == Some(env) && !record.terminal())
+            .filter(|record| !OUTLIVES_ITS_WORKSPACE.contains(&record.kind.as_str()))
+            .filter(|record| record.state() != JobState::AwaitingApproval)
+            .collect();
+        jobs.sort_by(|a, b| (&a.created_at, &a.job).cmp(&(&b.created_at, &b.job)));
+        jobs.into_iter().map(|record| record.job.clone()).collect()
+    }
+
     pub fn recover(&self, supervisor: &Supervisor) -> Result<(), ApiError> {
         let jobs: Vec<JobRecord> = self.records().values().cloned().collect();
         for record in jobs {

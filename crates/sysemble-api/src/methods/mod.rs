@@ -24,6 +24,7 @@ mod net;
 mod nodes;
 mod portable;
 mod review;
+mod suspend;
 mod system;
 mod target;
 
@@ -46,6 +47,7 @@ pub use net::*;
 pub use nodes::*;
 pub use portable::*;
 pub use review::*;
+pub use suspend::*;
 pub use system::*;
 pub use target::*;
 

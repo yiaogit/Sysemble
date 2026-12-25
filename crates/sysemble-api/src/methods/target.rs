@@ -1430,6 +1430,9 @@ pub struct TargetStatusResult {
     /// 现在开着的、进这台被测机的转发；没有时没有这一项。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwards: Vec<super::ForwardInfo>,
+    /// 只有 `backend` 是 `peer` 时才有：这台被测机是否挂起着，以及能不能挂起。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspend: Option<super::SuspendStatus>,
     /// 工位停着、用记录回答时的说明，或窗口状态这一次没有确认的说明；其他时候没有。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
@@ -2958,6 +2961,7 @@ mod tests {
             peer: None,
             window: None,
             forwards: Vec::new(),
+            suspend: None,
             warnings: Vec::new(),
         };
         let value = serde_json::to_value(&status).unwrap();
@@ -2985,6 +2989,7 @@ mod tests {
                 outbound: false,
                 sound: false,
             }),
+            suspend: None,
             window: Some(TargetWindowStatus {
                 known: true,
                 as_of: "2026-12-04T03:00:10.000Z".to_string(),

@@ -1622,6 +1622,7 @@ mod tests {
             owner,
             session: "s".to_string(),
             memory_mb: 2048,
+            suspended: false,
         }
     }
 
