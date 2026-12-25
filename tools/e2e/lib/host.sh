@@ -139,12 +139,12 @@ Linux)
   }
   vm_helpers() { # [workspace]
     if [ -n "${1:-}" ]; then
-      pgrep -f "^/[^ ]*sysemble-vm.*--name $1" 2>/dev/null
+      pgrep -f "^/[^ ]*sysemble-vm.*--name $1( |\$)" 2>/dev/null
     else
       pgrep -f '^/[^ ]*sysemble-vm' 2>/dev/null
     fi
   }
-  dev_helper() { printf '%s\n' "$HELPER_PID"; } # the one the checks noted last
+  dev_helper() { vm_helpers dev; } # the one that runs now
   # The machine is in the helper.
   vm_processes() { printf '%s\n' "$1"; } # helper
   machine_outlived() { return 1; }

@@ -206,7 +206,7 @@ names_on() { # host: the functions and the settings that half defines
 }
 { [ -n "$(names_on mac)" ] && [ "$(names_on mac)" = "$(names_on linux)" ]; } \
   && pass "host: both halves define the same names" || fail "host: $(diff <(names_on mac) <(names_on linux) | tr '\n' ' ')"
-on_mac() { env -i PATH="$TMP/mac:$PATH" HELPER_PID=77 bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" "$@"; }
+on_mac() { env -i PATH="$TMP/mac:$PATH" bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" "$@"; }
 on_linux() { env -i PATH="$TMP/linux:$PATH" bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" "$@"; }
 # (`stat -c` and `pgrep` inside `env exec` are the guest's.)
 raw=$(grep -nE "stat -f |shasum|pgrep [^|]*(\^/|caffeinate|inhibit)|cp -c|(^|[^_])ssh (-tt )?-i |/sbin/ifconfig|\.build/release|Darwin" "$main" | head -n 3 | tr '\n' ' ')
@@ -229,7 +229,19 @@ bash -c 'sleep 0 & echo $! >"$1"; exec sleep 3' _ "$TMP/ended" & parent=$!
 sleep 1
 on_linux any_running "$(cat "$TMP/ended")" && fail "host: on Linux an ended process nobody asked about was seen" || pass "host: on Linux one that nobody asked about is not"
 kill "$parent"; wait "$parent" 2>/dev/null
-[ "$(on_mac dev_helper) $(on_mac vm_processes 77)" = "77 77" ] && pass "host: on a Mac the machine is its helper" || fail "host: Mac helper"
+[ "$(on_mac vm_processes 77)" = 77 ] && pass "host: on a Mac the machine is its helper" || fail "host: Mac helper"
+# A helper is found by the whole name of its workspace, and asked for each
+# time: one that was noted before a restart has gone.
+bash -c 'exec -a "/x/sysemble-vm serve --name dev-of-the-selftest --cpus 2" sleep 30' & one=$!
+bash -c 'exec -a "/x/sysemble-vm serve --cpus 2 --name dev-of-the-selftest" sleep 30' & last=$!
+bash -c 'exec -a "/x/sysemble-vm serve --name dev-of-the-selftest-2" sleep 30' & other=$!
+sleep 0.3
+want=$(printf '%s\n%s\n' "$one" "$last" | sort)
+for h in mac linux; do
+  [ "$(on_$h vm_helpers dev-of-the-selftest | sort)" = "$want" ] && [ "$(on_$h vm_helpers dev-of-the-selftest-2)" = "$other" ] \
+    && pass "host: ($h) a workspace's helper is not another's whose name begins the same" || fail "host: ($h) helpers by name"
+done
+kill "$one" "$last" "$other"; wait "$one" "$last" "$other" 2>/dev/null
 got=$(on_linux vm_processes "$$"); case "$got" in "$$"$'\n'*) pass "host: on Linux the machine is its helper and what that started" ;; *) fail "host: Linux machine processes [$got]" ;; esac
 
 # The way into a guest: on Linux the ProxyCommand of the workspace's own
