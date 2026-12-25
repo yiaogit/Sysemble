@@ -39,14 +39,14 @@ root never include it.
   `resume` tries the write again.
 - `serve --mode target` has a PS/2 keyboard, not a USB one: QEMU's USB keyboard
   loses releases when the guest does not take its events for a while. It has no
-  window (`window` is refused), and its memory cannot be saved. `--sound`,
-  `--restore` and `--outbound-mac` are refused with exit 3.
+  window (`window` is refused), and its memory cannot be saved. `--sound` and
+  `--restore` are refused with exit 3.
 - `run`, `recognize`, and `--display` for a workspace are refused with exit 3.
 
 ## The programs it runs
 
-QEMU (`qemu-system-x86_64`), virtiofsd, and passt for workspaces that may reach
-the network. A target needs OVMF, found by the descriptions in
+QEMU (`qemu-system-x86_64`), virtiofsd 1.13 or later, and passt for workspaces
+that may reach the network, and for targets that may. A target needs OVMF, found by the descriptions in
 `/usr/share/qemu/firmware`. Tests can replace each of them: `SYSEMBLE_VM_QEMU`,
 `SYSEMBLE_VM_VIRTIOFSD`, `SYSEMBLE_VM_PASST`. The macOS helper's
 `SYSEMBLE_VM_TEST_EXTRA_CMDLINE` and `SYSEMBLE_VM_TEST_SERIAL_INPUT` work here too.

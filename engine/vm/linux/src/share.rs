@@ -39,6 +39,10 @@ enum Sandbox {
     None,
 }
 
+/// The first virtiofsd that can make the files of every user of the guest
+/// belong to one user of the host. Ubuntu 24.04 has 1.10.
+pub const OLDEST: (u32, u32) = (1, 13);
+
 /// Why virtiofsd is not serving.
 enum Trouble {
     /// It ended by itself; the text is what it said.
@@ -72,8 +76,10 @@ impl Share {
         // Some systems let no ordinary user make a user namespace, and there is
         // more than one way to forbid it, so what counts is the attempt. If the
         // sandbox was not the reason, this fails as well, and says why.
-        let share = attempt(Sandbox::None)
-            .map_err(|(Trouble::Ended(why) | Trouble::Other(why))| failed(&why))?;
+        let share =
+            attempt(Sandbox::None).map_err(|(Trouble::Ended(why) | Trouble::Other(why))| {
+                failed(&format!("{why}{}", hint(&why)))
+            })?;
         sys::write_stderr(&format!(
             "share: {tag}: virtiofsd's sandbox does not work on this system, continuing without \
              it: {}",
@@ -178,6 +184,16 @@ pub fn missing() -> HelperError {
     HelperError::environment(
         "virtiofsd is not installed (it shares the repository and the control directory)",
     )
+}
+
+/// What to add to the words of a virtiofsd that does not know an option of ours.
+fn hint(said: &str) -> String {
+    if said.contains("--translate-") {
+        let (major, minor) = OLDEST;
+        format!("\nThis virtiofsd is too old: {major}.{minor} or a later one is needed.")
+    } else {
+        String::new()
+    }
 }
 
 fn arguments(directory: &Path, read_only: bool, sandbox: Sandbox, fd: RawFd) -> Vec<OsString> {
@@ -444,6 +460,24 @@ pub(crate) mod tests {
         assert_eq!(reason_in("one\ntwo"), "two");
         let log = "[ERROR a] early\n[ERROR b] late\nthread panicked\nnote: run with";
         assert_eq!(reason_in(log), "[ERROR b] late");
+    }
+
+    /// What virtiofsd 1.10 says, which is in Ubuntu 24.04.
+    #[test]
+    fn a_virtiofsd_that_is_too_old_is_named_as_that() {
+        let directory = TempDir::new("share-old");
+        let refuse = "echo \"error: unexpected argument '--translate-uid' found\" >&2; exit 2";
+        let programs = Programs {
+            virtiofsd: Some(pretend_virtiofsd(&directory.0, refuse)),
+            ..Programs::default()
+        };
+        let log = directory.0.join("virtiofsd.log");
+        let error = Share::start(REPO_TAG, &directory.0, false, &programs, &log)
+            .expect_err("no share")
+            .to_string();
+        assert!(error.contains("unexpected argument"), "{error}");
+        assert!(error.contains("too old: 1.13 or a later one"), "{error}");
+        assert_eq!(hint("Unshare(Os { code: 1 })"), "");
     }
 
     #[test]

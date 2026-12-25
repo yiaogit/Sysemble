@@ -1101,6 +1101,18 @@ def virtiofsd_or_passt_does_not_start(box):
 
 
 @machine_test
+def a_virtiofsd_that_is_too_old(box):
+    old = {"virtiofsd": {"old": True}}
+    helper = box.serve(scenario=old)
+    helper.fails((3, 4), "failed", ["virtiofsd", "too old", "1.13"], what="serve names it and what is needed")
+    box.check(not box.records("qemu"), "QEMU is not started", box.records("qemu"))
+    _, out, _ = box.run(["probe", "--json"], timeout=60, scenario=old)
+    values = json.loads(out or "{}")
+    box.check(values.get("supported") is False and "virtiofsd 1.10.0 is too old" in str(values.get("reason")),
+              "probe says so before anything is started", values)
+
+
+@machine_test
 def the_port_is_taken_by_somebody_else(box):
     for what, extra, scenario in (
             ("QEMU's network", ["--egress", "off"], {}),

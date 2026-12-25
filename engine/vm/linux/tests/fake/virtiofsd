@@ -85,9 +85,12 @@ def parse(arguments):
 
 def main():
     arguments = sys.argv[1:]
+    old = fakelib.scenario().get("virtiofsd", {}).get("old")  # 1.10, as in Ubuntu 24.04
     if arguments == ["--version"]:
-        print("virtiofsd 1.15.0")
+        print("virtiofsd 1.10.0" if old else "virtiofsd 1.15.0")
         return 0
+    if old and "--translate-uid" in arguments:
+        refuse("unexpected argument '--translate-uid' found")
     if arguments == ["--help"]:
         print("Usage: virtiofsd --shared-dir <SHARED_DIR> --socket-path <SOCKET_PATH> [OPTIONS]\n")
         print("\n".join("      " + option for option in sorted(VALUES | FLAGS)))
