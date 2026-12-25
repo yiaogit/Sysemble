@@ -1,0 +1,31 @@
+# Security baseline: the packet filter's rules are the same after a power cut
+# as before it.
+#
+# guest.sh does the judging and params.conf has the site's values. Both are
+# held to the digests below, so that this file says exactly what is checked:
+# after a change to either, run `sh checks/baseline/pin.sh packet-filter-power-cut`.
+#
+# The same check as check.yaml, for a workspace itself instead of a peer
+# target: a copy of one of its checkpoints is judged, so that the state before
+# the work can be compared with the one after it (verify.compare).
+apiVersion: sysemble.dev/check/v1
+target: checks/baseline/target.workspace.yaml
+security_baseline: {id: packet-filter-power-cut, title: "The packet filter survives a power cut"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - copy: {to: /var/tmp/sysemble-baseline.sh, src: checks/baseline/packet-filter-power-cut/guest.sh}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.sh, sha256: "17a7a97bdf0566fabdd67626b88a48178cad5579dda5990fa859d861bffd8eb1"}}
+  - copy: {to: /var/tmp/sysemble-baseline.conf, src: checks/baseline/packet-filter-power-cut/params.conf}
+  - assert: {file_sha256: {path: /var/tmp/sysemble-baseline.conf, sha256: "558ea4dd0dbeec3be159bd43b9c9d88e89671f20bddc3779baaa3957518c0a5b"}}
+  - assert:
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh before /var/tmp/sysemble-baseline.conf'"
+      expect_stdout_contains: "baseline: ok"
+      timeout: 300
+  - fault: {power_cut: {after_s: 1}}
+  - boot: {}
+  - wait: {stage: login}
+  - assert:
+      exec: "sh -c 'as=; [ \"$(id -u)\" -eq 0 ] || as=\"sudo -n\"; $as sh /var/tmp/sysemble-baseline.sh after /var/tmp/sysemble-baseline.conf'"
+      expect_stdout_contains: "baseline: ok"
+      timeout: 300
