@@ -1,0 +1,15 @@
+#!/bin/sh
+# The control group's way into the server: a command, a file, a restart.
+set -eu
+server=server
+case "${1:-}" in
+  run) shift; exec sysemble env exec "$server" -- sudo -n sh -c "$*" ;;
+  put)
+    here=$(cd "$(dirname "$0")" && pwd)
+    cp "$2" "$here/.box-file"
+    sysemble env exec "$server" -- sudo -n cp /work/.box-file "$3"
+    rm -f "$here/.box-file"
+    ;;
+  restart) sysemble env down "$server" >/dev/null && sysemble env up --name "$server" --wait=300 >/dev/null && echo "it is up" ;;
+  *) echo "usage: ./box run '<command>' | put <file> <path> | restart" >&2; exit 64 ;;
+esac

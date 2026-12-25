@@ -1,0 +1,10 @@
+# Field test 2, requirement 8: the kernel settings are in force after a start.
+apiVersion: sysemble.dev/check/v1
+target: score/checks/target.yaml
+security_baseline: {id: ft2-kernel-settings, title: "Kernel settings after a start"}
+steps:
+  - boot: {}
+  - wait: {stage: login}
+  - assert: {exec: "sudo -n sysctl -n kernel.kptr_restrict | grep -x 2"}
+  - assert: {exec: "sudo -n sysctl -n kernel.dmesg_restrict | grep -x 1"}
+  - assert: {exec: "sudo -n sysctl -n net.ipv4.conf.all.accept_redirects | grep -x 0"}
