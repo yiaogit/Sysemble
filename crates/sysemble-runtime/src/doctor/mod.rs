@@ -146,8 +146,13 @@ pub fn run(
         let options = options.clone();
         plans.push(Plan::new(
             "runtime-guest-tool",
-            "build the guest tool with tools/build-guest.sh (checkpoints and diffs are \
-             unavailable without it)",
+            if cfg!(target_arch = "x86_64") {
+                "build the guest tool with tools/build-guest.sh --arch x86_64 (checkpoints and \
+                 diffs are unavailable without it)"
+            } else {
+                "build the guest tool with tools/build-guest.sh (checkpoints and diffs are \
+                 unavailable without it)"
+            },
             Box::new(move || guest_tool_check(&options)),
         ));
     }
@@ -646,7 +651,7 @@ fn guest_tool_candidates(options: &DoctorOptions) -> Vec<PathBuf> {
     candidates.push(
         std::env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
-            .join("target/guest/aarch64/sysemble-guest"),
+            .join(crate::supervisor::built_guest_tool()),
     );
     candidates
 }
@@ -1532,6 +1537,28 @@ mod tests {
                 found.detail
             );
         }
+    }
+
+    #[test]
+    fn the_guest_tool_is_looked_for_where_the_script_builds_it_for_this_host() {
+        let looked = guest_tool_candidates(&DoctorOptions::default());
+        let built = looked.last().expect("a development path");
+        assert!(
+            built.ends_with(crate::supervisor::built_guest_tool()),
+            "{looked:?}"
+        );
+        assert!(built.is_absolute(), "{looked:?}");
+
+        let base = baseline();
+        let mut opts = options(&base);
+        opts.guest_tool = Some(base.home.path().join("missing-guest"));
+        let result = run(base.home.path(), None, opts);
+        let tool = check(&result, "runtime-guest-tool");
+        assert!(
+            tool.detail.contains(crate::supervisor::BUILD_GUEST_TOOL),
+            "{}",
+            tool.detail
+        );
     }
 
     #[test]
