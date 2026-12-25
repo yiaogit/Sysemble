@@ -1,0 +1,90 @@
+{
+ "usb only": {
+  "the menu waits": true,
+  "the menu moves": false,
+  "starts from the menu after s": 8.5,
+  "of 30 paced keys after a flood": [
+   30,
+   26,
+   26,
+   28,
+   26,
+   25,
+   27,
+   28,
+   26,
+   25
+  ],
+  "typed by itself after a flood": [
+   0,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20,
+   20
+  ],
+  "after releasing every key": 30
+ },
+ "ps2": {
+  "the menu waits": true,
+  "the menu moves": false,
+  "starts from the menu after s": 8.0,
+  "of 30 paced keys after a flood": [
+   30,
+   30,
+   30,
+   30,
+   30,
+   30,
+   30,
+   30,
+   30,
+   30
+  ],
+  "typed by itself after a flood": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "virtio": {
+  "the menu waits": true,
+  "the menu moves": false,
+  "starts from the menu after s": 8.0,
+  "of 30 paced keys after a flood": [
+   30,
+   30,
+   30,
+   30,
+   30,
+   30,
+   30,
+   30,
+   30,
+   30
+  ],
+  "typed by itself after a flood": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ }
+}

@@ -1,0 +1,472 @@
+{
+ "firmware": [
+  "60-edk2-ovmf-x86_64-4m.json",
+  {
+   "filename": "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
+   "format": "raw"
+  },
+  {
+   "filename": "/usr/share/edk2/x64/OVMF_VARS.4m.fd",
+   "format": "raw"
+  }
+ ],
+ "pictures": [
+  [
+   0.05,
+   [
+    640,
+    480
+   ],
+   "15e7d086f38e"
+  ],
+  [
+   0.32,
+   [
+    1280,
+    800
+   ],
+   "d4e96a65fd4f"
+  ],
+  [
+   1.01,
+   [
+    1280,
+    800
+   ],
+   "e136a26e4c78"
+  ],
+  [
+   2.02,
+   [
+    1280,
+    800
+   ],
+   "d4e96a65fd4f"
+  ],
+  [
+   2.15,
+   [
+    1280,
+    800
+   ],
+   "798da004a582"
+  ],
+  [
+   2.41,
+   [
+    1280,
+    800
+   ],
+   "285653d709b0"
+  ],
+  [
+   5.25,
+   [
+    1280,
+    800
+   ],
+   "b2697f16ef30"
+  ],
+  [
+   5.28,
+   [
+    1280,
+    800
+   ],
+   "5aae9e2f154f"
+  ]
+ ],
+ "sizes": [
+  "(1280, 800)",
+  "(640, 480)"
+ ],
+ "ready": [
+  5.244,
+  {
+   "ready": 3.069434141,
+   "fb": "1280,800",
+   "fbname": "bochs-drmdrmfb",
+   "drm": [
+    [
+     "card0-Virtual-1",
+     "connected"
+    ]
+   ],
+   "efi": true,
+   "modules": [
+    "bochs",
+    "usbhid"
+   ],
+   "dmi": "[Errno 2] No such file or directory: '/sys/class/dmi/id/product_uuid'",
+   "machine": "112f243826e2e30b97a319dc90e1a38c"
+  }
+ ],
+ "devices": [
+  {
+   "device": "AT Translated Set 2 keyboard",
+   "path": "/dev/input/event0",
+   "abs": {}
+  },
+  {
+   "device": "ImExPS/2 Generic Explorer Mouse",
+   "path": "/dev/input/event1",
+   "abs": {}
+  },
+  {
+   "device": "QEMU QEMU USB Keyboard",
+   "path": "/dev/input/event2",
+   "abs": {}
+  },
+  {
+   "device": "QEMU QEMU USB Tablet",
+   "path": "/dev/input/event3",
+   "abs": {
+    "0": [
+     0,
+     32767
+    ],
+    "1": [
+     0,
+     32767
+    ]
+   }
+  },
+  {
+   "device": "PC Speaker",
+   "path": "/dev/input/event4",
+   "abs": {}
+  },
+  {
+   "device": "Power Button",
+   "path": "/dev/input/event5",
+   "abs": {}
+  }
+ ],
+ "frame": [
+  [
+   1280,
+   800
+  ],
+  "3e3308c70e0e",
+  26.94635799707612
+ ],
+ "png ms median,max": [
+  13.2,
+  15.7
+ ],
+ "ppm ms median,max": [
+  5.0,
+  7.6
+ ],
+ "same picture, same bytes": 1,
+ "typed, as the runtime paces it": {
+  "right": true,
+  "wanted": 97,
+  "got": 97,
+  "seconds": 12.9
+ },
+ "named keys": {
+  "backspace": [
+   14
+  ],
+  "esc": [
+   1
+  ],
+  "f1": [
+   59
+  ],
+  "f2": [
+   60
+  ],
+  "f3": [
+   61
+  ],
+  "f4": [
+   62
+  ],
+  "f5": [
+   63
+  ],
+  "f6": [
+   64
+  ],
+  "f7": [
+   65
+  ],
+  "f8": [
+   66
+  ],
+  "f9": [
+   67
+  ],
+  "f10": [
+   68
+  ],
+  "f11": [
+   87
+  ],
+  "f12": [
+   88
+  ],
+  "insert": [
+   110
+  ],
+  "home": [
+   102
+  ],
+  "pgup": [
+   104
+  ],
+  "delete": [
+   111
+  ],
+  "end": [
+   107
+  ],
+  "pgdn": [
+   109
+  ],
+  "left": [
+   105
+  ],
+  "right": [
+   106
+  ],
+  "down": [
+   108
+  ],
+  "up": [
+   103
+  ],
+  "ctrl": [
+   29
+  ],
+  "alt": [
+   56
+  ],
+  "meta_l": [
+   125
+  ]
+ },
+ "modifiers": {
+  "ctrl": [
+   29
+  ],
+  "alt": [
+   56
+  ],
+  "meta_l": [
+   125
+  ]
+ },
+ "first move arrives after ms": 76,
+ "pointer": {
+  "range": {
+   "0": [
+    0,
+    32767
+   ],
+   "1": [
+    0,
+    32767
+   ]
+  },
+  "points": 67,
+  "wrong": [],
+  "n wrong": 0
+ },
+ "buttons": {
+  "left": [
+   [
+    1,
+    272,
+    1
+   ],
+   [
+    1,
+    272,
+    0
+   ]
+  ],
+  "right": [
+   [
+    1,
+    273,
+    1
+   ],
+   [
+    1,
+    273,
+    0
+   ]
+  ],
+  "middle": [
+   [
+    1,
+    274,
+    1
+   ],
+   [
+    1,
+    274,
+    0
+   ]
+  ],
+  "wheel-up": [
+   [
+    2,
+    8,
+    1
+   ],
+   [
+    2,
+    11,
+    120
+   ]
+  ],
+  "wheel-down": [
+   [
+    2,
+    8,
+    -1
+   ],
+   [
+    2,
+    11,
+    -120
+   ]
+  ]
+ },
+ "typed 0.02/0.02/0.02": {
+  "right": true,
+  "wanted": 97,
+  "got": 97,
+  "seconds": 6.2
+ },
+ "after 0.02: an a arrives at try": [
+  1,
+  0.2
+ ],
+ "typed 0.01/0.01/0.01": {
+  "right": true,
+  "wanted": 97,
+  "got": 97,
+  "seconds": 3.2
+ },
+ "after 0.01: an a arrives at try": [
+  1,
+  0.2
+ ],
+ "typed 0.005/0.005/0.005": {
+  "right": false,
+  "wanted": 97,
+  "got": 35,
+  "seconds": 1.7,
+  "text": " !\"#$%&'()*+,-./0123456789;<+>?@ABC"
+ },
+ "after 0.005: an a arrives at try": [
+  99,
+  20.1
+ ],
+ "typed 0.002/0/0.002": {
+  "right": false,
+  "wanted": 97,
+  "got": 0,
+  "seconds": 0.6,
+  "text": ""
+ },
+ "after 0.002: an a arrives at try": [
+  99,
+  20.1
+ ],
+ "typed 0/0/0": {
+  "right": false,
+  "wanted": 97,
+  "got": 0,
+  "seconds": 0.1,
+  "text": ""
+ },
+ "after 0: an a arrives at try": [
+  99,
+  20.1
+ ],
+ "paused frame": [
+  [
+   1280,
+   800
+  ],
+  "3e3308c70e0e"
+ ],
+ "paused key": {
+  "id": 2679,
+  "error": {
+   "class": "GenericError",
+   "desc": "VM not running"
+  }
+ },
+ "status": {
+  "status": "paused",
+  "running": false
+ },
+ "after it went on": "",
+ "variables": {
+  "template": "5d2ac383371b",
+  "after the first start": "48ab96ecae74",
+  "bytes": 540672
+ },
+ "cut ms": 24,
+ "second start": {
+  "up": [
+   5.293,
+   {
+    "listening": true
+   }
+  ],
+  "variables": "b5fdadc62920"
+ },
+ "restarted by itself": {
+  "up": [
+   11.491,
+   {
+    "listening": true
+   }
+  ],
+  "alive": true,
+  "events": [
+   [
+    6.412,
+    {
+     "timestamp": {
+      "seconds": 1798202664,
+      "microseconds": 73380
+     },
+     "event": "RESET",
+     "data": {
+      "guest": true,
+      "reason": "guest-reset"
+     }
+    }
+   ]
+  ]
+ },
+ "powered off": {
+  "exit": 0,
+  "events": [
+   [
+    12.706,
+    {
+     "timestamp": {
+      "seconds": 1798202670,
+      "microseconds": 366922
+     },
+     "event": "SHUTDOWN",
+     "data": {
+      "guest": true,
+      "reason": "guest-shutdown"
+     }
+    }
+   ]
+  ]
+ },
+ "qemu said": ""
+}

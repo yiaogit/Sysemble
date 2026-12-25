@@ -1,0 +1,405 @@
+{
+ "firmware": [
+  "60-edk2-ovmf-x86_64-4m.json",
+  {
+   "filename": "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
+   "format": "raw"
+  },
+  {
+   "filename": "/usr/share/edk2/x64/OVMF_VARS.4m.fd",
+   "format": "raw"
+  }
+ ],
+ "pictures": [
+  [
+   0.07,
+   [
+    640,
+    480
+   ],
+   "15e7d086f38e"
+  ],
+  [
+   0.4,
+   [
+    1280,
+    800
+   ],
+   "d4e96a65fd4f"
+  ],
+  [
+   1.1,
+   [
+    1280,
+    800
+   ],
+   "33fbf5344b99"
+  ],
+  [
+   1.15,
+   [
+    1280,
+    800
+   ],
+   "2ff6811f3e66"
+  ],
+  [
+   1.2,
+   [
+    1280,
+    800
+   ],
+   "e136a26e4c78"
+  ],
+  [
+   2.19,
+   [
+    1280,
+    800
+   ],
+   "d4e96a65fd4f"
+  ],
+  [
+   5.65,
+   [
+    1280,
+    800
+   ],
+   "febd0309ebdc"
+  ],
+  [
+   5.68,
+   [
+    1280,
+    800
+   ],
+   "f59248bfc0dc"
+  ]
+ ],
+ "sizes": [
+  "(1280, 800)",
+  "(640, 480)"
+ ],
+ "ready": [
+  5.666,
+  {
+   "ready": 3.294546726,
+   "fb": "1280,800",
+   "fbname": "bochs-drmdrmfb",
+   "drm": [
+    [
+     "card0-Virtual-1",
+     "connected"
+    ]
+   ],
+   "efi": true,
+   "modules": [
+    "bochs",
+    "usbhid"
+   ],
+   "dmi": "[Errno 2] No such file or directory: '/sys/class/dmi/id/product_uuid'",
+   "machine": "112f243826e2e30b97a319dc90e1a38c"
+  }
+ ],
+ "devices": [
+  {
+   "device": "AT Translated Set 2 keyboard",
+   "path": "/dev/input/event0",
+   "abs": {}
+  },
+  {
+   "device": "ImExPS/2 Generic Explorer Mouse",
+   "path": "/dev/input/event1",
+   "abs": {}
+  },
+  {
+   "device": "QEMU QEMU USB Keyboard",
+   "path": "/dev/input/event2",
+   "abs": {}
+  },
+  {
+   "device": "QEMU QEMU USB Tablet",
+   "path": "/dev/input/event3",
+   "abs": {
+    "0": [
+     0,
+     32767
+    ],
+    "1": [
+     0,
+     32767
+    ]
+   }
+  },
+  {
+   "device": "Power Button",
+   "path": "/dev/input/event4",
+   "abs": {}
+  },
+  {
+   "device": "PC Speaker",
+   "path": "/dev/input/event5",
+   "abs": {}
+  }
+ ],
+ "frame": [
+  [
+   1280,
+   800
+  ],
+  "96a23a882005",
+  17.84186199802207
+ ],
+ "png ms median,max": [
+  13.0,
+  15.1
+ ],
+ "ppm ms median,max": [
+  4.4,
+  8.4
+ ],
+ "same picture, same bytes": 1,
+ "typed, as the runtime paces it": {
+  "right": true,
+  "wanted": 97,
+  "got": 97,
+  "seconds": 12.9
+ },
+ "typed, fast": {
+  "right": false,
+  "wanted": 97,
+  "got": 13,
+  "seconds": 0.6,
+  "text": " !\"#$%*_@%ENZ"
+ },
+ "typed, no pause at all": {
+  "right": false,
+  "wanted": 97,
+  "got": 0,
+  "seconds": 0.1,
+  "text": ""
+ },
+ "named keys": {
+  "backspace": [],
+  "esc": [],
+  "f1": [],
+  "f2": [],
+  "f3": [],
+  "f4": [],
+  "f5": [],
+  "f6": [],
+  "f7": [],
+  "f8": [],
+  "f9": [],
+  "f10": [],
+  "f11": [],
+  "f12": [],
+  "insert": [],
+  "home": [],
+  "pgup": [],
+  "delete": [],
+  "end": [],
+  "pgdn": [],
+  "left": [],
+  "right": [],
+  "down": [],
+  "up": [],
+  "ctrl": [
+   29
+  ],
+  "alt": [
+   56
+  ],
+  "meta_l": [
+   125
+  ]
+ },
+ "modifiers": {
+  "ctrl": [
+   29
+  ],
+  "alt": [
+   56
+  ],
+  "meta_l": [
+   125
+  ]
+ },
+ "pointer": {
+  "range": {
+   "0": [
+    0,
+    32767
+   ],
+   "1": [
+    0,
+    32767
+   ]
+  },
+  "points": 67,
+  "wrong": [
+   [
+    [
+     0,
+     0
+    ],
+    [
+     -1,
+     -1
+    ]
+   ],
+   [
+    [
+     1279,
+     799
+    ],
+    [
+     -1,
+     -1
+    ]
+   ]
+  ],
+  "n wrong": 2
+ },
+ "buttons": {
+  "left": [
+   [
+    1,
+    272,
+    1
+   ],
+   [
+    1,
+    272,
+    0
+   ]
+  ],
+  "right": [
+   [
+    1,
+    273,
+    1
+   ],
+   [
+    1,
+    273,
+    0
+   ]
+  ],
+  "middle": [
+   [
+    1,
+    274,
+    1
+   ],
+   [
+    1,
+    274,
+    0
+   ]
+  ],
+  "wheel-up": [
+   [
+    2,
+    8,
+    1
+   ],
+   [
+    2,
+    11,
+    120
+   ]
+  ],
+  "wheel-down": [
+   [
+    2,
+    8,
+    -1
+   ],
+   [
+    2,
+    11,
+    -120
+   ]
+  ]
+ },
+ "paused frame": [
+  [
+   1280,
+   800
+  ],
+  "96a23a882005"
+ ],
+ "paused key": {
+  "id": 1231,
+  "error": {
+   "class": "GenericError",
+   "desc": "VM not running"
+  }
+ },
+ "status": {
+  "status": "paused",
+  "running": false
+ },
+ "after it went on": "",
+ "variables": {
+  "template": "5d2ac383371b",
+  "after the first start": "070ddfe1010b",
+  "bytes": 540672
+ },
+ "cut ms": 22,
+ "second start": {
+  "up": [
+   5.021,
+   {
+    "listening": true
+   }
+  ],
+  "variables": "c1ea07d8e9ec"
+ },
+ "restarted by itself": {
+  "up": [
+   11.315,
+   {
+    "listening": true
+   }
+  ],
+  "alive": true,
+  "events": [
+   [
+    6.251,
+    {
+     "timestamp": {
+      "seconds": 1798202529,
+      "microseconds": 253330
+     },
+     "event": "RESET",
+     "data": {
+      "guest": true,
+      "reason": "guest-reset"
+     }
+    }
+   ]
+  ]
+ },
+ "powered off": {
+  "exit": 0,
+  "events": [
+   [
+    12.553,
+    {
+     "timestamp": {
+      "seconds": 1798202535,
+      "microseconds": 555441
+     },
+     "event": "SHUTDOWN",
+     "data": {
+      "guest": true,
+      "reason": "guest-shutdown"
+     }
+    }
+   ]
+  ]
+ },
+ "qemu said": ""
+}
