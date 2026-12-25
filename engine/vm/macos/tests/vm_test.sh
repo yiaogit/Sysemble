@@ -2,7 +2,7 @@
 # Static/local checks for the Sysemble macOS VM helper (P1-e3b).
 #
 #   bash engine/vm/macos/tests/vm_test.sh [--boot] [--plan <plan.json>]
-#                                             [--control] [--image-dir <dir>]
+#                                             [--control] [--window] [--image-dir <dir>]
 #
 # Default mode NEVER starts a VM: it checks the built+ad-hoc-signed binary,
 # probe's JSON contract, CLI exit codes, path validation (with synthetic
@@ -14,6 +14,9 @@
 # --control is an opt-in real-machine test of the serve control channel,
 # teardown, extra disks, runner mode, and helper crash detection (M1-K5). It is
 # never run by CI.
+# --window is the opt-in offscreen window-protocol suite (MV acceptance
+# 13-16). It never puts a window on the screen: all children carry
+# SYSEMBLE_VM_TEST_WINDOW_OFFSCREEN=1.
 set -u
 set -o pipefail
 
@@ -24,11 +27,12 @@ IMAGE_DIR=${SYSEMBLE_VM_IMAGE_DIR:-${SYsEMBLE_VM_IMAGE_DIR:-"$REPO/engine/vm/ima
 
 BOOT=0
 CONTROL=0
+WINDOW=0
 PLAN_ARG=""
 usage() {
   cat <<'EOF'
 Usage: bash engine/vm/macos/tests/vm_test.sh [--boot] [--plan <plan.json>]
-                                            [--control] [--image-dir <dir>]
+                                            [--control] [--window] [--image-dir <dir>]
 
 Default: static checks only (safe on CI runners, never boots a VM).
   --boot         opt-in E2E smoke test; skipped unless engine/vm/image/build
@@ -38,7 +42,9 @@ Default: static checks only (safe on CI runners, never boots a VM).
   --control      opt-in M1-K5 real-machine tests (control channel, teardown,
                  --extra-disk, --mode runner, --no-repo, kill -9). Boots VMs;
                  never run by CI.
-  --image-dir D  image directory for --boot and --control (default:
+  --window       opt-in MV acceptance 13-16 window protocol tests. Boots VMs
+                 offscreen (SYSEMBLE_VM_TEST_WINDOW_OFFSCREEN=1); never run by CI.
+  --image-dir D  image directory for --boot, --control and --window (default:
                  engine/vm/image/build; SYSEMBLE_VM_IMAGE_DIR also works).
   --help         show this help.
 EOF
@@ -52,6 +58,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --control)
       CONTROL=1
+      shift
+      ;;
+    --window)
+      WINDOW=1
       shift
       ;;
     --image-dir)
@@ -358,6 +368,25 @@ else
   pass "recognize with a non-image writes nothing to standard output"
 fi
 
+# The hidden `keymap` command prints the helper's own key table (MV contract
+# 2.8 item 35); its entries must be those of the generated data file.
+KEYMAP_JSON="$DIR/../../../spec/keymap/us-ascii.json"
+if "$BIN" keymap >"$TMP/keymap.json" 2>"$TMP/keymap.err" &&
+    python3 - "$TMP/keymap.json" "$KEYMAP_JSON" <<'PY'
+import json
+import sys
+
+own, data = (json.load(open(path, encoding="utf-8")) for path in sys.argv[1:3])
+if own != data or len(own["entries"]) != 97:
+    raise SystemExit("the tables differ")
+PY
+then
+  pass "keymap prints the 97 entries of spec/keymap/us-ascii.json"
+else
+  fail "keymap differs from spec/keymap/us-ascii.json"
+fi
+expect_rc "keymap with an argument is a usage error" 2 "$BIN" keymap extra
+
 # MARK: - Synthetic fixtures (never boot a VM)
 
 FAKE="$TMP/fake"
@@ -651,6 +680,58 @@ EOF
   fi
 fi
 
+# Window geometry, state/seq debounce, frame seed, pointer mapping and the
+# key-release guard.  Pure Window.swift only: no VM and no application object.
+WINDOW_SWIFT="$DIR/Sources/sysemble-vm/Window.swift"
+WINDOW_PROBE="$DIR/tests/window_probe.swift"
+if [ ! -f "$WINDOW_SWIFT" ] || [ ! -f "$WINDOW_PROBE" ]; then
+  fail "Window.swift or tests/window_probe.swift is missing"
+elif ! command -v swiftc >/dev/null 2>&1; then
+  skip "window geometry/state probe (swiftc not available)"
+else
+  mkdir -p "$TMP/swift-module-cache"
+  if swiftc -module-cache-path "$TMP/swift-module-cache" \
+    -o "$TMP/window-probe" "$WINDOW_SWIFT" "$WINDOW_PROBE" \
+    >"$TMP/window-build.out" 2>"$TMP/window-build.err"; then
+    WINDOW_PROBE_OUT=$("$TMP/window-probe" 2>&1)
+    WINDOW_PROBE_RC=$?
+    if [ "$WINDOW_PROBE_RC" -eq 0 ] &&
+        printf '%s\n' "$WINDOW_PROBE_OUT" | grep -q 'window-probe: [0-9][0-9]* passed, 0 failed'; then
+      pass "window probe: geometry table, seq/debounce, frame seed, pointer conversion and key-up guard pass"
+    else
+      fail "window probe failed: $(printf '%s\n' "$WINDOW_PROBE_OUT" | grep '^FAIL:' | head -n 3 | tr '\n' ' ')"
+    fi
+  else
+    fail "cannot compile the Window probe: $(head -n 3 "$TMP/window-build.err" | tr '\n' ' ')"
+  fi
+fi
+
+# Typing the clipboard's text: normalisation, checks, confirmation, key events,
+# pace, every way to stop, counts and the key table.  Pure Typing.swift only.
+TYPING_SWIFT="$DIR/Sources/sysemble-vm/Typing.swift"
+TYPING_PROBE="$DIR/tests/typing_probe.swift"
+if [ ! -f "$TYPING_SWIFT" ] || [ ! -f "$TYPING_PROBE" ] || [ ! -f "$KEYMAP_JSON" ]; then
+  fail "Typing.swift, tests/typing_probe.swift or spec/keymap/us-ascii.json is missing"
+elif ! command -v swiftc >/dev/null 2>&1; then
+  skip "typing probe (swiftc not available)"
+else
+  mkdir -p "$TMP/swift-module-cache"
+  if swiftc -module-cache-path "$TMP/swift-module-cache" \
+    -o "$TMP/typing-probe" "$TYPING_SWIFT" "$TYPING_PROBE" \
+    >"$TMP/typing-build.out" 2>"$TMP/typing-build.err"; then
+    TYPING_PROBE_OUT=$("$TMP/typing-probe" "$KEYMAP_JSON" 2>&1)
+    TYPING_PROBE_RC=$?
+    if [ "$TYPING_PROBE_RC" -eq 0 ] &&
+        printf '%s\n' "$TYPING_PROBE_OUT" | grep -q 'typing-probe: [0-9][0-9]* passed, 0 failed'; then
+      pass "typing probe: text checks, confirmation, key events, pace, cancelling, counts and key table pass"
+    else
+      fail "typing probe failed: $(printf '%s\n' "$TYPING_PROBE_OUT" | grep '^FAIL:' | head -n 3 | tr '\n' ' ')"
+    fi
+  else
+    fail "cannot compile the typing probe: $(head -n 3 "$TMP/typing-build.err" | tr '\n' ' ')"
+  fi
+fi
+
 if grep -q 'sysemble.runner=1' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
     grep -q 'sysemble.norepo=1' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
     grep -q 'sysemble.repo=ro' "$DIR/Sources/sysemble-vm/ServeCommandLine.swift" &&
@@ -664,13 +745,18 @@ else
 fi
 
 # The display's devices are added in one place, and only when asked for.
+# A window can now be shown by a window command.  The checker scans every
+# Swift source for all screen/key/main/activation/run-mode/full-screen/
+# deminiaturize spellings, requires each in its allowlisted function, and
+# checks that presentOnScreen is reachable only through the control-channel
+# open request (contract 2.4 item 17; acceptance 14).
 if [ "$(grep -c 'VZVirtioGraphicsDeviceConfiguration()' "$DIR/Sources/sysemble-vm/VZVM.swift")" = 1 ] &&
     grep -q 'display: DisplaySize? = nil' "$DIR/Sources/sysemble-vm/VZVM.swift" &&
     grep -q 'orderOut' "$DIR/Sources/sysemble-vm/Display.swift" &&
-    ! grep -q 'makeKeyAndOrderFront\|orderFront' "$DIR/Sources/sysemble-vm/Display.swift"; then
-  pass "VZVM adds the display devices only when asked, and the window is never put on the screen"
+    python3 "$DIR/tests/window_source_assert.py" "$DIR/Sources/sysemble-vm" >/dev/null; then
+  pass "VZVM adds display devices only when asked; all screen/activation/fullscreen APIs and the control-open route pass the all-source assertion"
 else
-  fail "the display wiring is incomplete or shows a window"
+  fail "the display wiring is incomplete, or a screen/activation call is outside the open path"
 fi
 
 if grep -q 'readOnly: repoReadOnly' "$DIR/Sources/sysemble-vm/VZVM.swift"; then
@@ -1173,6 +1259,37 @@ if [ "$CONTROL" -eq 1 ]; then
 fi
 
 
+# MARK: - Optional offscreen window tests (explicit --window only)
+
+if [ "$WINDOW" -eq 1 ]; then
+  if [ ! -f "$IMAGE_DIR/disk.img" ] || [ ! -f "$IMAGE_DIR/vmlinuz" ] ||
+      [ ! -f "$IMAGE_DIR/initrd.img" ]; then
+    skip "window: no image under $IMAGE_DIR (build it or set SYSEMBLE_VM_IMAGE_DIR)"
+  elif ! command -v python3 >/dev/null 2>&1; then
+    skip "window: python3 is required for the window-protocol test driver"
+  else
+    echo
+    echo "== MV window protocol tests, offscreen only (1 VM at a time, 2048 MiB) =="
+    SYSEMBLE_VM_HELPER="$BIN" \
+      SYSEMBLE_VM_IMAGE_DIR="$IMAGE_DIR" \
+      SYSEMBLE_VM_REPO="$REPO" \
+      SYSEMBLE_VM_TEST_TMP="$TMP/window" \
+      python3 "$DIR/tests/window_test.py" 2>&1 | tee "$TMP/window.out"
+    WINDOW_RC=${PIPESTATUS[0]}
+    while IFS= read -r line; do
+      case "$line" in
+        PASS:*) PASS=$((PASS + 1)) ;;
+        FAIL:*) FAIL=$((FAIL + 1)) ;;
+        SKIP:*) SKIP=$((SKIP + 1)) ;;
+      esac
+    done <"$TMP/window.out"
+    if [ "$WINDOW_RC" -ne 0 ] && ! grep -q '^FAIL:' "$TMP/window.out"; then
+      fail "window: the MV window test driver exited $WINDOW_RC without a FAIL line"
+    fi
+  fi
+fi
+
+
 # MARK: - P1a peer target mode: options that do not belong there
 PEER_T="${TMP}/peer-target"
 check_peer_bad() {
@@ -1204,7 +1321,11 @@ if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'missing required option --d
 out=$("$BIN" serve --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --disk "$PEER_T/d.img" 2>&1); rc=$?
 if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--disk is only for --mode target'; then pass "serve env mode with --disk is a usage error (exit 2)"; else fail "serve env mode with --disk (exit $rc): $out"; fi
 out=$("$BIN" serve --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --net-fd 3 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--net-fd is only for --mode target'; then pass "serve env mode with --net-fd is a usage error (exit 2)"; else fail "serve env mode with --net-fd (exit $rc): $out"; fi
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--net-fd is only for --mode target and --mode runner'; then pass "serve env mode with --net-fd is a usage error (exit 2)"; else fail "serve env mode with --net-fd (exit $rc): $out"; fi
+out=$("$BIN" serve --mode runner --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --net-fd 3 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF -- '--net-fd and --mac go together'; then pass "serve --mode runner: --net-fd alone"; else fail "serve --mode runner: --net-fd alone: rc=$rc $out"; fi
+out=$("$BIN" serve --mode runner --image-dir "$IMAGE_DIR" --state-dir "$PEER_T" --name t --no-repo --net-fd 9 --mac 02:33:00:00:00:02 2>&1); rc=$?
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'is not a datagram socket'; then pass "serve --mode runner: a closed --net-fd"; else fail "serve --mode runner: a closed --net-fd: rc=$rc $out"; fi
 
 
 # MARK: - Summary

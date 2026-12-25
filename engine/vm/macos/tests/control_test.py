@@ -33,6 +33,7 @@ which is exactly what a normally exiting parent does to it.
 """
 
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -115,13 +116,22 @@ def wait_pid_gone(pid, timeout):
     return None
 
 
+# Why the last connection attempt ended as it did: a refusal by the host (a
+# missing permission, no route) looks the same as a silent guest without it.
+LAST_CONNECT = "no attempt"
+
+
 def tcp_open(ip, port=22, timeout=0.35):
+    global LAST_CONNECT
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
-            return sock.connect_ex((ip, port)) == 0
-    except OSError:
+            code = sock.connect_ex((ip, port))
+    except OSError as error:
+        LAST_CONNECT = "%s: %s" % (type(error).__name__, error)
         return False
+    LAST_CONNECT = "%s (%s)" % (errno.errorcode.get(code, code), os.strerror(code)) if code else "connected"
+    return code == 0
 
 
 def read_json(path):
@@ -511,7 +521,7 @@ def test_2_3_pause_resume(driver):
     try:
         baseline = tcp_open(helper.ip, timeout=1.0)
         check(baseline, "T02 guest is reachable before the pause loop",
-              "TCP 22 connect to %s" % helper.ip)
+              "TCP 22 connect to %s: %s, by %s" % (helper.ip, LAST_CONNECT, sys.executable))
 
         pause_times = []
         resume_times = []
@@ -554,7 +564,7 @@ def test_2_3_pause_resume(driver):
                                      % iteration)
             if not wait_tcp(helper.ip, timeout=3.0):
                 resumed_ok = False
-                frozen_detail.append("TCP 22 did not return after resume #%d" % iteration)
+                frozen_detail.append("TCP 22 did not return after resume #%d: %s" % (iteration, LAST_CONNECT))
 
         check(frozen_ok, "T02 guest is frozen while paused (10/10, TCP 22 silent)",
               "; ".join(frozen_detail[-3:]))

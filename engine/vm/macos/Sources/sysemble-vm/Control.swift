@@ -5,6 +5,7 @@
 //
 //   {"cmd":"pause"}   {"cmd":"resume"}   {"cmd":"stop"}   {"cmd":"status"}
 //   {"cmd":"frame","path":"<a file in the state directory>","known":"<seed>"}
+//   {"cmd":"window","id":1,"action":"open","title":"work","lang":"zh","cause":"app"}
 //
 // `frame` (design 0024 §3) is for a workspace started with `--display`: the
 // picture of its display is written to `path` as a PNG, unless `known` still
@@ -35,11 +36,14 @@ struct ControlCommand {
         case stop
         case status
         case frame(path: String, known: String?)
+        case window(WindowCommand)
+        case testWindow([String: Any])
     }
 
     let action: Action?
     let name: String
     let error: String?
+    var windowID: Int? = nil
 
     static func parse(_ line: String) -> ControlCommand {
         guard let data = line.data(using: .utf8),
@@ -73,6 +77,26 @@ struct ControlCommand {
                 )
             }
             action = .frame(path: path, known: object["known"] as? String)
+        case "test-window":
+            if ProcessInfo.processInfo.environment["SYSEMBLE_VM_TEST_WINDOW_ACTIONS"] == "1" {
+                return ControlCommand(
+                    action: .testWindow(object), name: name, error: nil
+                )
+            }
+            action = nil
+        case "window":
+            let windowID = object["id"] as? Int
+            switch WindowCommand.parse(object) {
+            case .success(let command):
+                return ControlCommand(
+                    action: .window(command), name: name, error: nil,
+                    windowID: command.id
+                )
+            case .failure(let message):
+                return ControlCommand(
+                    action: nil, name: name, error: message, windowID: windowID
+                )
+            }
         default: action = nil
         }
         if action == nil {
