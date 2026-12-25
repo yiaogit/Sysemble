@@ -813,7 +813,9 @@ r428() {
   MH_PROBLEMS=""
   [ -n "$MH_R425_TOKEN" ] || { fail "R428 no R425 token held"; return 0; }
   local hits
-  hits=$(grep -rlF -- "$MH_R425_TOKEN" "$SYSEMBLE_HOME" 2>/dev/null | head -10)
+  # Byte-wise: the home holds disk images of many gigabytes and the token
+  # is plain ASCII, so nothing is to be decoded as text.
+  hits=$(LC_ALL=C grep -rlF -- "$MH_R425_TOKEN" "$SYSEMBLE_HOME" 2>/dev/null | head -10)
   [ -z "$hits" ] || mh_add "R425 token appears in home files: $hits"
   unset MH_R425_TOKEN
   mh_done "R428 the R425 token appears in no file under the host home"

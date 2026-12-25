@@ -5,7 +5,15 @@
 # (R300-R322, tools/e2e/lib/m4_segment.sh) and the MH segment
 # (R400-R406, tools/e2e/lib/mh_segment.sh) and the MP segment: peer targets,
 # first and second package (R500-R524, tools/e2e/lib/mp_segment.sh;
-# docs/plan/MP-contract.md, docs/plan/MP2-contract.md).
+# docs/plan/MP-contract.md, docs/plan/MP2-contract.md), with it the verdicts
+# that go into a peer target (R530-R539, tools/e2e/lib/mp2b_segment.sh;
+# docs/plan/MP2b-contract.md), and the MV segment:
+# the native window (R600-R621, tools/e2e/lib/mv_segment.sh;
+# docs/plan/MV-contract.md), and the OF segment: offline, images and
+# checkpoints carried away, replays (R800-R819, tools/e2e/lib/of_segment.sh;
+# docs/design/0034-offline-and-replay.md), and the PRB segment: the checker
+# machine's look from outside (R820-R829, tools/e2e/lib/prb_segment.sh;
+# docs/design/0035-assert-probe.md).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -15,7 +23,8 @@
 #   bash tools/e2e/runtime_real.sh [--keep] [--image-dir <dir>] [--only R05,R12]
 #                                  [--long] [--no-m2] [--m2-only]
 #                                  [--no-m3] [--m3-only]
-#                                  [--no-m4] [--m4-only]
+#                                  [--no-m4] [--m4-only] [--on-screen]
+#   bash tools/e2e/runtime_real.sh --smoke
 #
 # Host prerequisites: Apple Silicon macOS, the built helper, the base image,
 # target/debug/sysemble and target/debug/sysemble-testhost. The script
@@ -40,6 +49,22 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/mh_segment.sh"
 # shellcheck source=tools/e2e/lib/mp_segment.sh
 . "$ROOT/tools/e2e/lib/mp_segment.sh"
+# shellcheck source=tools/e2e/lib/mp2b_segment.sh
+. "$ROOT/tools/e2e/lib/mp2b_segment.sh"
+# shellcheck source=tools/e2e/lib/mv_segment.sh
+. "$ROOT/tools/e2e/lib/mv_segment.sh"
+# shellcheck source=tools/e2e/lib/ev_segment.sh
+. "$ROOT/tools/e2e/lib/ev_segment.sh"
+# shellcheck source=tools/e2e/lib/bl_segment.sh
+. "$ROOT/tools/e2e/lib/bl_segment.sh"
+# shellcheck source=tools/e2e/lib/sb_segment.sh
+. "$ROOT/tools/e2e/lib/sb_segment.sh"
+# shellcheck source=tools/e2e/lib/of_segment.sh
+. "$ROOT/tools/e2e/lib/of_segment.sh"
+# shellcheck source=tools/e2e/lib/cl_segment.sh
+. "$ROOT/tools/e2e/lib/cl_segment.sh"
+# shellcheck source=tools/e2e/lib/prb_segment.sh
+. "$ROOT/tools/e2e/lib/prb_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -53,6 +78,7 @@ NO_M3=0
 M3_ONLY=0
 NO_M4=0
 M4_ONLY=0
+ON_SCREEN=0
 TRUST=1
 HOST_PID=""
 CLI_SEQ=0
@@ -73,6 +99,24 @@ IMAGE_REF=""
 IMAGE_SHA=""
 GUEST_TOOL=""
 
+# The smoke tier, what the pre-push hook runs: `--smoke` is `--only` with this
+# list, and one more summary line. Aimed at ten minutes on the reference Mac;
+# the full suite runs nightly (tools/e2e/nightly.sh). Two segments of their
+# own setup (R500, R600) are all it can afford, so each check covers as much
+# as one can:
+#   R01-R04  host, runtime, doctor, a workspace up (they run with any --only)
+#   R518     sealed verdicts, one that passes and one that fails, evidence
+#            verified; the peer machine needs no emulation, unlike R111/R113
+#   R605     a workspace with a display and no window: checkpoint, frame
+#   R606     takeover by the user and handback
+#   R607     a peer target up and down, never shown
+#   R608     checkpoint and restore: the file is back, so are desktop and frame
+# None depends on a check that is not listed. tools/hooks/tests/pre_push_test.sh
+# fails when an id here is no longer one of the suite's.
+SMOKE_IDS="R01,R02,R03,R04,R518,R605,R606,R607,R608"
+SMOKE=0
+PASSED_IDS=","
+
 usage() {
   cat <<'EOF'
 Usage: bash tools/e2e/runtime_real.sh [options]
@@ -81,6 +125,9 @@ Usage: bash tools/e2e/runtime_real.sh [options]
   --tmp <dir>         use this empty directory instead of mktemp
   --image-dir <dir>   image directory (default: engine/vm/image/build)
   --only LIST         comma-separated check ids to run (e.g. R05,R12)
+  --smoke             run the smoke tier: a fixed --only list (SMOKE_IDS in this
+                      script), then a line beginning with SMOKE; not together
+                      with --only, --long, --on-screen or --m2/m3/m4-only
   --long              run the 20-minute job (default: 90-second job), the
                       long M2 checks (empty disk, 20 power cuts, 3 repeats)
                       and the long M3 checks (scenario, matrix, bisection,
@@ -91,6 +138,11 @@ Usage: bash tools/e2e/runtime_real.sh [options]
   --m3-only           run only the M3 segment
   --no-m4             skip the M4 segment (R300-R321)
   --m4-only           run only the M4 segment
+  --on-screen         run the checks that open a window (R610-R621): they need
+                      a graphical session and a person who does what each line
+                      beginning with DO or ASK says, within
+                      SYSEMBLE_E2E_PERSON_WAIT seconds (default 300); one alone:
+                      --on-screen --only R613
   --project           clone, build and test a small real C project (needs network)
   -h, --help          show this help
 
@@ -106,7 +158,7 @@ EOF
 }
 
 die() { printf 'error: %s\n' "$*" >&2; exit 2; }
-pass() { PASS=$((PASS + 1)); printf 'PASS %-3s %s\n' "$ID" "$*"; }
+pass() { PASS=$((PASS + 1)); PASSED_IDS="$PASSED_IDS$ID,"; printf 'PASS %-3s %s\n' "$ID" "$*"; }
 fail() { FAIL=$((FAIL + 1)); FAILED_IDS="$FAILED_IDS $ID"; printf 'FAIL %-3s %s\n' "$ID" "$*"; }
 skip() { SKIP=$((SKIP + 1)); printf 'SKIP %-3s %s\n' "$ID" "$*"; }
 
@@ -129,6 +181,12 @@ check() { # id description function
     elif [[ ",$ONLY," == *",R44x,"* && "$1" =~ ^R44[0-9]$ ]]; then
       :
     elif [[ ",$ONLY," == *",MP,"* && "$1" =~ ^R5[0-9][0-9]$ ]]; then
+      :
+    elif [[ ",$ONLY," == *",MV,"* && "$1" =~ ^R6[0-9][0-9]$ ]]; then
+      :
+    elif [[ ",$ONLY," == *",BL,"* && "$1" =~ ^R79[0-9]$ ]]; then
+      :
+    elif [[ ",$ONLY," == *",PRB,"* && "$1" =~ ^R82[0-9]$ ]]; then
       :
     else
       case "$1" in
@@ -156,6 +214,7 @@ while [ "$#" -gt 0 ]; do
     --tmp)
       [ "$#" -ge 2 ] || die "--tmp needs a value"
       TMP=$2; shift 2 ;;
+    --smoke) SMOKE=1; shift ;;
     --long) LONG=1; shift ;;
     --no-m2) NO_M2=1; shift ;;
     --m2-only) M2_ONLY=1; shift ;;
@@ -163,6 +222,7 @@ while [ "$#" -gt 0 ]; do
     --m3-only) M3_ONLY=1; shift ;;
     --no-m4) NO_M4=1; shift ;;
     --m4-only) M4_ONLY=1; shift ;;
+    --on-screen) ON_SCREEN=1; shift ;;
     --project) PROJECT=1; shift ;;
     --image-dir)
       [ "$#" -ge 2 ] || die "--image-dir needs a value"
@@ -174,6 +234,12 @@ while [ "$#" -gt 0 ]; do
     *) die "unknown option: $1 (try --help)" ;;
   esac
 done
+if [ "$SMOKE" -eq 1 ]; then
+  [ "$((ONLY_SET + LONG + ON_SCREEN + M2_ONLY + M3_ONLY + M4_ONLY))" -eq 0 ] \
+    || die "--smoke is a fixed list: not with --only, --long, --on-screen or --m2/m3/m4-only"
+  ONLY=$SMOKE_IDS
+  ONLY_SET=1
+fi
 
 [ "$(uname -s)" = "Darwin" ] || { printf 'SKIP not macOS\n'; exit 0; }
 [ "$(uname -m)" = "arm64" ] || { printf 'SKIP not Apple Silicon\n'; exit 0; }
@@ -339,8 +405,9 @@ cleanup() {
   trap - EXIT INT TERM
   stop_all_e2e_watchdogs
   host_stop
-  # Evidence of the M2 segment is stored read-only.
-  [ -n "$TMP" ] && [ -d "$TMP/m2" ] && chmod -R u+w "$TMP/m2" 2>/dev/null
+  # Evidence is stored read-only, in the home of every segment; a run that
+  # was interrupted did not reach the segments' own ends.
+  own_tree_writable "$TMP"
   if [ "$KEEP" -eq 1 ]; then
     printf '\nkept: %s\n' "$TMP"
   else
@@ -2771,9 +2838,30 @@ if [ "$NO_M3" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m3_s
 if [ "$NO_M4" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ]; then m4_segment_run; fi
 if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mh_segment_run; fi
 if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mp_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mv_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then ev_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then bl_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then sb_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then of_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then cl_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then blw_segment_run; fi
+if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then prb_segment_run; fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ -n "$FAILED_IDS" ] && printf 'FAILED:%s\n' "$FAILED_IDS"
+if [ "$SMOKE" -eq 1 ]; then
+  not_passed=""
+  for id in ${SMOKE_IDS//,/ }; do
+    case "$PASSED_IDS" in *",$id,"*) ;; *) not_passed="$not_passed $id" ;; esac
+  done
+  if [ -z "$not_passed" ]; then
+    printf 'SMOKE all listed checks passed: %s\n' "$SMOKE_IDS"
+  else
+    printf 'SMOKE not passed:%s\n' "$not_passed"
+    # Neither failed nor skipped: a listed check that never ran.
+    [ "$SKIP" -ne 0 ] || exit 1
+  fi
+fi
 if [ "$FAIL" -ne 0 ]; then
   exit 1
 fi

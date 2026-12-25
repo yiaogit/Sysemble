@@ -64,7 +64,7 @@ jobs:
           exit "$status"
         timeout-minutes: 20
       - name: Test reaching into a target against a real login service
-        run: cargo test -p sysemble-guest --test target_reach_real_sshd -- --nocapture
+        run: cargo test -p sysemble-guest --test target_reach_real_sshd --test checker_pair -- --nocapture
         env:
           SYSEMBLE_REQUIRE_REAL_SSHD: "1"
         timeout-minutes: 10
@@ -78,6 +78,11 @@ jobs:
           test -x "$test_binary"
           sudo env SYSEMBLE_REQUIRE_PEER_NET_ROOT=1 SYSEMBLE_GUEST_BIN="$PWD/target/debug/sysemble-guest" \
             "$test_binary" --ignored --exact the_network_of_a_peer_target_against_a_real_stack --nocapture
+          test_binary="$(cargo test -p sysemble-guest --test checker_pair --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "checker_pair" and .executable != null) | .executable' | tail -n 1)"
+          test -x "$test_binary"
+          sudo env SYSEMBLE_REQUIRE_REAL_SSHD=1 \
+            "$test_binary" --ignored --exact over_two_forwarders_and_two_network_stacks --nocapture
         timeout-minutes: 10
       - name: Test target save points and comparison with real disks
         run: |

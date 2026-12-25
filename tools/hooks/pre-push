@@ -1,158 +1,90 @@
 #!/usr/bin/env bash
-# Sysemble pre-push hook: run the real-VM end-to-end test when its inputs change.
+# Sysemble pre-push hook. A push needs two recorded passes on real VMs:
+#   - the smoke tier (runtime_real.sh --smoke, about ten minutes) on the inputs
+#     of the commit being pushed; the hook runs it when the record is missing;
+#   - the full suite, not older than SYSEMBLE_E2E_FULL_MAX_HOURS (24), on that
+#     commit or an ancestor of it; tools/e2e/nightly.sh runs and records it.
 #
 # The hook is not installed automatically. Install it with tools/hooks/install.sh.
-# Skip it with SYSEMBLE_E2E=skip or `git push --no-verify`.
-#
-# See tools/hooks/README.md for the fingerprint inputs, the pass record and the
-# environment variables used for testing.
+# See tools/hooks/README.md for the fingerprint inputs, the pass records and the
+# environment variables; the project's rule is that the check is not skipped.
 
 set -u
 set -o pipefail
 
 PREFIX="sysemble pre-push:"
 
-log() {
-  printf '%s %s\n' "$PREFIX" "$*"
-}
-
-prefix_lines() {
-  sed "s/^/$PREFIX /"
-}
-
 REPO=$(cd "$(dirname "$0")/../.." && pwd -P) || {
   printf '%s ERROR: cannot locate the repository root\n' "$PREFIX" >&2
   exit 1
 }
 
-# The development machine keeps the Rust toolchain outside the checkout in
-# ../.tools (the same layout tests/acceptance/run.sh uses). Use it when cargo is
-# not already on PATH so the hook can build from a stock shell.
-if ! command -v cargo >/dev/null 2>&1; then
-  project_cargo_home="$REPO/../.tools/cargo"
-  project_rustup_home="$REPO/../.tools/rustup"
-  if [ -x "$project_cargo_home/bin/cargo" ] && [ -d "$project_rustup_home" ]; then
-    export CARGO_HOME="$project_cargo_home"
-    export RUSTUP_HOME="$project_rustup_home"
-    PATH="$project_cargo_home/bin:$PATH"
-    export PATH
-  fi
-fi
-
-# Inputs to the fingerprint. Everything is read from the HEAD commit except the
-# image manifest, whose disk.sha256 is read from the worktree (the build output
-# directory is gitignored).
-FP_PATHS=(
-  "crates/"
-  "engine/vm/macos/"
-  "engine/vm/guest/"
-  "engine/vm/image/"
-  "spec/env.schema.json"
-  "tools/e2e/"
-  "examples/env-basic/"
-  "Cargo.toml"
-  "Cargo.lock"
-)
+# shellcheck source=tools/hooks/e2e_common.sh
+. "$REPO/tools/hooks/e2e_common.sh"
 
 TMP_BASE=${TMPDIR:-/tmp}
 TMP=$(mktemp -d "${TMP_BASE%/}/sysemble-pre-push.XXXXXX") || {
   printf '%s ERROR: cannot create a temporary directory\n' "$PREFIX" >&2
   exit 1
 }
-CAFFEINATE_PID=""
 cleanup() {
-  if [ -n "${CAFFEINATE_PID:-}" ]; then
-    kill "$CAFFEINATE_PID" 2>/dev/null || true
-    wait "$CAFFEINATE_PID" 2>/dev/null || true
-  fi
+  stop_awake
   rm -rf "$TMP"
 }
 trap cleanup EXIT
 
-sha256_stream() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{print $1}'
-  elif command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | awk '{print $1}'
-  else
-    openssl dgst -sha256 | awk '{print $NF}'
-  fi
-}
-
-image_disk_sha() {
-  manifest="$REPO/engine/vm/image/build/sysemble-vm.json"
-  if [ ! -f "$manifest" ]; then
-    printf 'no-image\n'
-    return 0
-  fi
-
-  value=""
-  if command -v jq >/dev/null 2>&1; then
-    value=$(jq -r '(.disk.sha256 // empty)' "$manifest" 2>/dev/null) || value=""
-  elif command -v python3 >/dev/null 2>&1; then
-    value=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get("disk", {}).get("sha256"); print(v if isinstance(v, str) else "")' "$manifest" 2>/dev/null) || value=""
-  else
-    value=$(sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest" 2>/dev/null | head -n 1)
-  fi
-
-  if [ -z "$value" ]; then
-    printf 'no-image\n'
-  else
-    printf '%s\n' "$value"
-  fi
-}
-
-fingerprint() {
-  tree=$(git -C "$REPO" ls-tree -r HEAD -- "${FP_PATHS[@]}" 2>/dev/null) || {
-    printf '%s ERROR: cannot read HEAD with git ls-tree; push blocked\n' "$PREFIX" >&2
-    exit 1
-  }
-  {
-    printf '%s\n' "$tree"
-    printf 'image-disk-sha256 %s\n' "$(image_disk_sha)"
-  } | sha256_stream
-}
-
 # Read the ref updates git sends on stdin. A push that only deletes remote
-# branches has all-zero local object IDs; it must not run the test.
+# branches has all-zero local object IDs; it must not run the test. Without
+# any ref (the hook run by hand) the commit in question is HEAD.
 STDIN_FILE="$TMP/stdin"
 cat >"$STDIN_FILE" 2>/dev/null || true
 DELETE_ONLY=0
+PUSHED=""
 if [ -s "$STDIN_FILE" ]; then
   DELETE_ONLY=1
   while read -r local_ref local_sha remote_ref remote_sha; do
     [ -n "$local_ref" ] || continue
     if [ -z "$local_sha" ] || [ -z "$remote_ref" ]; then
       DELETE_ONLY=0
-      break
+      continue
     fi
     case "$local_sha" in
       *[!0]*)
         DELETE_ONLY=0
-        break
+        PUSHED="$PUSHED $local_sha"
         ;;
     esac
   done <"$STDIN_FILE"
 fi
 
-GIT_DIR=$(git -C "$REPO" rev-parse --git-dir 2>/dev/null) || {
-  log "ERROR: not a git work tree: $REPO"
+HEAD_SHA=$(git -C "$REPO" rev-parse HEAD 2>/dev/null) || {
+  log "ERROR: cannot read HEAD; push blocked"
   exit 1
 }
-case "$GIT_DIR" in
-  /*) ;;
-  *) GIT_DIR="$REPO/$GIT_DIR" ;;
-esac
-STATE_DIR="$GIT_DIR/sysemble"
-PASS_FILE="$STATE_DIR/e2e-pass"
+[ -n "$PUSHED" ] || PUSHED=$HEAD_SHA
 
-FP=$(fingerprint) || exit 1
+FP=$(fingerprint "$HEAD_SHA") || exit 1
 FP_SHORT=$(printf '%.12s' "$FP")
 
 recorded=""
 if [ -f "$PASS_FILE" ]; then
   recorded=$(cat "$PASS_FILE" 2>/dev/null || true)
 fi
+
+# The end of every way through that has the smoke tier behind it: the push
+# goes on only with a fresh pass of the full suite too.
+finish() {
+  hours=$(full_max_hours)
+  for sha in $PUSHED; do
+    missing=$(full_pass_missing "$sha" "$hours")
+    [ -n "$missing" ] || continue
+    log "REFUSED: $missing."
+    log "A push needs a pass of the full suite from the last $hours h on the pushed commit or an ancestor of it."
+    log "Get one with: bash tools/e2e/nightly.sh   (65-110 minutes; meant to run every night), then push again."
+    exit 1
+  done
+  exit 0
+}
 
 E2E_MODE=${SYSEMBLE_E2E:-}
 
@@ -167,9 +99,21 @@ if [ "$E2E_MODE" = "skip" ]; then
   exit 0
 fi
 
-if [ "$E2E_MODE" != "force" ] && [ "$recorded" = "$FP" ]; then
+# The worktree is what a run tests, so only HEAD's inputs can be run here.
+RUN=0
+ELSEWHERE=""
+for sha in $PUSHED; do
+  pushed_fp=$(fingerprint "$sha") || exit 1
+  if [ "$pushed_fp" = "$FP" ]; then
+    if [ "$E2E_MODE" = "force" ] || [ "$recorded" != "$FP" ]; then RUN=1; fi
+  elif [ "$recorded" != "$pushed_fp" ]; then
+    ELSEWHERE=$sha
+  fi
+done
+
+if [ "$RUN" -eq 0 ] && [ -z "$ELSEWHERE" ]; then
   log "fingerprint $FP_SHORT: skip (fingerprint unchanged since last pass)"
-  exit 0
+  finish
 fi
 
 if [ "$E2E_MODE" = "force" ]; then
@@ -178,17 +122,7 @@ else
   log "fingerprint $FP_SHORT: run (inputs changed)"
 fi
 
-host_reason=""
-if [ "$(uname -s)" != "Darwin" ]; then
-  host_reason="host is $(uname -s), not macOS"
-elif [ "$(uname -m)" != "arm64" ]; then
-  host_reason="host is $(uname -m), not Apple Silicon"
-elif ! command -v cargo >/dev/null 2>&1; then
-  host_reason="cargo was not found on PATH"
-elif ! command -v swift >/dev/null 2>&1; then
-  host_reason="swift was not found on PATH"
-fi
-
+host_reason=$(host_unsuitable)
 if [ -n "$host_reason" ]; then
   log "************************************************************"
   log "WARNING: real-VM end-to-end test skipped: $host_reason."
@@ -196,35 +130,35 @@ if [ -n "$host_reason" ]; then
   log "WARNING: run it later on an Apple Silicon Mac with:"
   log "WARNING:   cargo build -p sysemble-cli"
   log "WARNING:   bash engine/vm/macos/build.sh"
-  log "WARNING:   bash tools/e2e/runtime_real.sh"
+  log "WARNING:   bash tools/e2e/nightly.sh"
   log "WARNING: then push again (or run SYSEMBLE_E2E=force git push)."
   log "************************************************************"
   exit 0
 fi
 
+if [ -n "$ELSEWHERE" ]; then
+  log "REFUSED: the smoke tier has no recorded pass on $(printf '%.12s' "$ELSEWHERE"), whose inputs are not those of HEAD."
+  log "Check that commit out and push it from there: only what is checked out can be tested."
+  exit 1
+fi
+
 WORKTREE_DIRTY=0
-if [ -n "$(git -C "$REPO" status --porcelain -uall -- "${FP_PATHS[@]}" 2>/dev/null)" ]; then
+if inputs_dirty; then
   WORKTREE_DIRTY=1
   log "WARNING: fingerprinted paths have uncommitted changes; testing the worktree, not the pushed commit. No pass record will be written."
 fi
 
-# The real-VM test can take an hour or more. On macOS, keep the machine awake
-# for the whole run: caffeinate follows this hook's own pid (-w $$) and leaves
-# with it. Elsewhere, or without caffeinate, do nothing. Tests can name a
-# stand-in program with SYSEMBLE_E2E_CAFFEINATE; an empty value disables it.
-CAFFEINATE="${SYSEMBLE_E2E_CAFFEINATE-caffeinate}"
-if [ -n "$CAFFEINATE" ] && [ "$(uname -s)" = "Darwin" ] && command -v "$CAFFEINATE" >/dev/null 2>&1; then
-  "$CAFFEINATE" -is -w $$ &
-  CAFFEINATE_PID=$!
-  log "keeping the machine awake while the build and the real-VM test run: $CAFFEINATE -is -w $$"
-fi
+for sha in $PUSHED; do
+  if [ -n "$(full_pass_missing "$sha" "$(full_max_hours)")" ]; then
+    log "NOTE: the smoke tier runs now, but the push also needs a fresh pass of the full suite: bash tools/e2e/nightly.sh"
+    break
+  fi
+done
+
+keep_awake
 
 BUILD_LOG="$TMP/build.log"
-if [ -n "${SYSEMBLE_E2E_BUILD_CMD:-}" ]; then
-  ( cd "$REPO" && bash -c "$SYSEMBLE_E2E_BUILD_CMD" ) >"$BUILD_LOG" 2>&1
-else
-  ( cd "$REPO" && cargo build -p sysemble-cli && bash engine/vm/macos/build.sh ) >"$BUILD_LOG" 2>&1
-fi
+build_inputs "$BUILD_LOG"
 BUILD_RC=$?
 
 if [ "$BUILD_RC" -ne 0 ]; then
@@ -239,7 +173,7 @@ E2E_LOG="$TMP/e2e.log"
 if [ -n "${SYSEMBLE_E2E_CMD:-}" ]; then
   ( cd "$REPO" && bash -c "$SYSEMBLE_E2E_CMD" ) >"$E2E_LOG" 2>&1
 else
-  ( cd "$REPO" && bash tools/e2e/runtime_real.sh ) >"$E2E_LOG" 2>&1
+  ( cd "$REPO" && bash tools/e2e/runtime_real.sh --smoke ) >"$E2E_LOG" 2>&1
 fi
 E2E_RC=$?
 
@@ -251,26 +185,20 @@ if [ "$E2E_RC" -ne 0 ]; then
 fi
 
 if grep -q 'SKIP' "$E2E_LOG" 2>/dev/null; then
-  log "WARNING: end-to-end test printed SKIP; no pass record written, the push continues."
+  log "WARNING: end-to-end test printed SKIP; no pass record written."
   log "WARNING: the test will run again on the next push."
   grep 'SKIP' "$E2E_LOG" | prefix_lines
-  exit 0
+  finish
 fi
 
 if [ "$WORKTREE_DIRTY" -eq 1 ]; then
   log "end-to-end test passed; pass record NOT written (uncommitted changes in fingerprinted paths)."
-  exit 0
+  finish
 fi
 
-mkdir -p "$STATE_DIR" 2>/dev/null || {
-  log "WARNING: end-to-end test passed, but the pass record directory could not be created: $STATE_DIR"
-  exit 0
-}
-TMP_RECORD="$PASS_FILE.tmp.$$"
-if printf '%s\n' "$FP" >"$TMP_RECORD" 2>/dev/null && mv "$TMP_RECORD" "$PASS_FILE" 2>/dev/null; then
+if write_smoke_pass "$FP"; then
   log "end-to-end test passed; pass record written."
-  exit 0
+else
+  log "WARNING: end-to-end test passed, but the pass record could not be written: $PASS_FILE"
 fi
-rm -f "$TMP_RECORD" 2>/dev/null || true
-log "WARNING: end-to-end test passed, but the pass record could not be written: $PASS_FILE"
-exit 0
+finish

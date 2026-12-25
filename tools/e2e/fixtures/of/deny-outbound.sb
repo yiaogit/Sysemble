@@ -1,0 +1,35 @@
+; The sandbox the OF segment (R800-R819) starts the runtime in, and with it
+; every helper and every ssh the runtime starts: nothing on the host side may
+; reach out of this machine. Used as: sandbox-exec -f deny-outbound.sb <program>
+;
+; Rules are tried in order and the last one that matches decides.
+
+; The language's version; there is only this one.
+(version 1)
+
+; Everything but the network stays as it is: this is about reaching out, not
+; about files or processes.
+(allow default)
+
+; Nothing goes out. The kernel logs each refusal with who tried and the port
+; (macOS 27 leaves the address out: `remote:*:443`); R809 reads them, so an
+; attempt is seen even though it fails.
+(deny network-outbound)
+
+; Sockets in the file system: the runtime's own API socket, ssh's control
+; sockets, the peer targets' cards. They do not leave this machine.
+(allow network-outbound (remote unix-socket))
+
+; Except the one that does: name look-ups go to the system's resolver through
+; this socket, and the resolver asks the outside. Refused, and so logged.
+(deny network-outbound (literal "/private/var/run/mDNSResponder"))
+
+; Loopback.
+(allow network-outbound (remote ip "localhost:*"))
+
+; The virtual machines. An address here can only be `*` or `localhost`, so the
+; virtual network (192.168.64.0/24 or whatever the host gave it) cannot be
+; named; what can be is the port. The runtime talks to its machines by ssh and
+; by nothing else. This lets port 22 of any address through: R809 watches the
+; connections themselves for that.
+(allow network-outbound (remote tcp "*:22"))

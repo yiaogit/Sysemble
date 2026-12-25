@@ -1,12 +1,33 @@
 # Sysemble pre-push hook
 
-`tools/hooks/pre-push` runs the real-VM end-to-end test (`tools/e2e/runtime_real.sh`)
-before a push, but only when the inputs it covers have changed. It also skips on
-hosts that cannot run Virtualization.framework (or do not have `cargo`/`swift`)
-and never records a pass for those runs.
+A push needs two recorded passes of the real-VM end-to-end test
+(`tools/e2e/runtime_real.sh`):
 
-The run has three parts: the M1 checks (`R01`–`R68`), the M2 segment
-(`R100`–`R124`) and the M3 segment (`R200`–`R224`). The hook runs the default
+| Tier | Command | Must have passed on | Who runs it |
+|---|---|---|---|
+| smoke, aimed at ten minutes | `runtime_real.sh --smoke` | the inputs of exactly the commit being pushed | the hook, when the record is missing |
+| full suite, 65–110 minutes | `runtime_real.sh` | the pushed commit or an ancestor, at most `SYSEMBLE_E2E_FULL_MAX_HOURS` (24) hours ago | `bash tools/e2e/nightly.sh`, meant for every night |
+
+| Smoke pass | Fresh full pass | The hook |
+|---|---|---|
+| yes | yes | lets the push through |
+| yes | no | refuses and names `nightly.sh` |
+| no | yes | runs the smoke tier; a pass lets the push through |
+| no | no | runs the smoke tier, then refuses and names `nightly.sh` |
+
+A commit that is not checked out and has no smoke pass is refused: only the
+worktree can be tested. The smoke list and the reason for each check are at
+`SMOKE_IDS` in `runtime_real.sh`. `nightly.sh` is not scheduled by anything; it
+records a pass only for a clean checkout, and only when nothing was skipped but
+the checks that ask for `--long` or `--on-screen`. It records the smoke tier
+too, whose checks the full suite holds.
+
+The hook does not run on hosts that cannot run Virtualization.framework (or do
+not have `cargo`/`swift`); it says so, lets the push go on and never records a
+pass there.
+
+The full suite is the M1 checks (`R01`–`R68`) and one segment for each later
+stage (`runtime_real.sh --help`). `nightly.sh` runs the default
 set; three M2 checks that only wait (an empty disk for 60 s, 20 power cuts
 instead of one, three verdicts in a row) and the M3 checks that start a
 verifier many times (the scenario, a matrix, bisection, history: `R220`–`R224`)
@@ -34,19 +55,22 @@ toolchain layout that `tests/acceptance/run.sh` also uses.
 
 ## Skip
 
+The project's rule is that the check before a push is not skipped
+(`docs/plan/M-task-plan-v3.md`). What the hook understands:
+
 - `SYSEMBLE_E2E=skip git push` — skip for this push.
 - `git push --no-verify` — bypass all hooks.
 - `SYSEMBLE_E2E=force git push` — ignore the pass record and run anyway.
 
 `SYSEMBLE_E2E_CMD` overrides the end-to-end command and
 `SYSEMBLE_E2E_BUILD_CMD` overrides the build command. They are mainly for
-`tools/hooks/tests/pre_push_test.sh`; the defaults are `bash tools/e2e/runtime_real.sh`
+`tools/hooks/tests/pre_push_test.sh`; the defaults are `bash tools/e2e/runtime_real.sh --smoke`
 and `cargo build -p sysemble-cli` followed by `bash engine/vm/macos/build.sh`.
 
 ## Staying awake
 
-On macOS the hook starts `caffeinate -is -w $$` in the background before the
-build, so the machine does not sleep during the hour-long real-VM test. The
+On macOS the hook (and `nightly.sh`) starts `caffeinate -is -w $$` in the background before the
+build, so the machine does not sleep during the real-VM test. The
 `-w` watches the hook's own process: caffeinate ends when the hook does. The
 skip paths do not start it, and without `caffeinate` (or away from macOS)
 nothing happens. `SYSEMBLE_E2E_CAFFEINATE` names another program to use in its
@@ -54,7 +78,7 @@ place, mainly for the tests; an empty value disables this.
 
 ## Fingerprint
 
-The fingerprint is a SHA-256 over the output of `git ls-tree -r HEAD` for:
+The fingerprint is a SHA-256 over the output of `git ls-tree -r <commit>` for:
 
 `crates/`, `engine/vm/macos/`, `engine/vm/guest/`, `engine/vm/image/`,
 `spec/env.schema.json`, `tools/e2e/`, `examples/env-basic/`, `Cargo.toml`,
@@ -64,14 +88,16 @@ plus `disk.sha256` from `engine/vm/image/build/sysemble-vm.json` (recorded as
 `no-image` when the manifest does not exist).
 
 If the fingerprint matches the last pass, both the build and the test are
-skipped. A pass is not recorded when the fingerprinted paths have uncommitted
+skipped; the full suite's record is looked at all the same. A pass is not recorded when the fingerprinted paths have uncommitted
 changes, and a `SKIP` from the test is not recorded either — the next push will
 run it again.
 
 ## Pass record
 
 The record lives at `<git dir>/sysemble/e2e-pass`; for a normal clone that is
-`.git/sysemble/e2e-pass`. Delete the file to force a fresh run.
+`.git/sysemble/e2e-pass`. Delete the file to force a fresh run. Passes of the
+full suite are lines `<epoch seconds> <commit>` in `e2e-full-pass` beside it
+(the last 20); the output of the last nightly run is `nightly.log` there.
 
 ## Test
 
