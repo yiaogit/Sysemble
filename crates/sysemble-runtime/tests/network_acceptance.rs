@@ -35,6 +35,8 @@ struct Bench {
     host: FakePeerHost,
     client: Client,
     dialled: Dialled,
+    /// The guest's server listens on its loopback alone.
+    on_loopback: Arc<AtomicBool>,
 }
 
 /// A server that sends back what it gets.
@@ -64,10 +66,15 @@ impl Bench {
             .with_peer_host(Arc::new(host.clone()))
             .with_target_driver(Arc::new(FakeTarget::new()));
         config.display_without_desktop = true;
+        let on_loopback: Arc<AtomicBool> = Arc::default();
         config.forward_dial = Some({
             let dialled = Arc::clone(&dialled);
+            let on_loopback = Arc::clone(&on_loopback);
             Arc::new(move |address, port| {
                 dialled.lock().unwrap().push((address, port));
+                if on_loopback.load(Ordering::SeqCst) {
+                    return Err(std::io::ErrorKind::ConnectionRefused.into());
+                }
                 TcpStream::connect((Ipv4Addr::LOCALHOST, guest))
             })
         });
@@ -81,6 +88,7 @@ impl Bench {
             host,
             client,
             dialled,
+            on_loopback,
         };
         bench.up();
         bench
@@ -388,6 +396,43 @@ fn the_user_opens_one_at_once_on_the_loopback_and_nowhere_else() {
         json!({"env": "dev", "action": "add", "guest_port": 99}),
     );
     assert_eq!(error_code(&answer), "SYSEMBLE_BUDGET_EXCEEDED");
+}
+
+/// A server in the workspace that listens on `localhost` alone (many do, out
+/// of the box) refuses a connection to the workspace's address.
+#[test]
+fn a_server_on_the_workspaces_loopback_alone_is_reached_over_ssh() {
+    let bench = Bench::new("fwd-loopback");
+    // The workspace of the stand-in executor is this host.
+    let server = echo();
+    bench.on_loopback.store(true, Ordering::SeqCst);
+    let sockets = || {
+        let mine = format!("fwd-{}-", std::process::id());
+        fs::read_dir(sysemble_runtime::exec::ssh::control_dir())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.file_name().to_string_lossy().starts_with(&mine))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    let port = bench.open(json!({"guest_port": server}));
+    assert_eq!(sockets(), 0, "no connection before it is needed");
+    let first = talk(port);
+    let second = talk(port);
+    assert_eq!(sockets(), 1, "one connection carries both");
+    drop((first, second));
+    ok(&bench.ask(
+        "user",
+        "env.forward",
+        json!({"env": "dev", "action": "remove", "host_port": port}),
+    ));
+    assert!(refused(port));
+    assert!(
+        wait_until(Duration::from_secs(5), || sockets() == 0),
+        "its socket file is gone with it"
+    );
 }
 
 #[test]

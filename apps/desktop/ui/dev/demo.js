@@ -857,7 +857,7 @@
       const same = args.hostPort && rows.find((one) => one.host_port === args.hostPort && one.guest_port === args.guestPort);
       if (same) return { ok: true, data: { forward: same, changed: false }, error: null };
       if (args.hostPort === 8080 || [...forwards.values()].flat().some((one) => one.host_port === args.hostPort)) {
-        return refusal(method, "SYSEMBLE_BUSY", said(`宿主端口 ${args.hostPort} 已经被占`, `host port ${args.hostPort} is taken`), said("换一个端口，或不给 `host_port` 由系统分配", "use another port, or leave out `host_port` to have one assigned"));
+        return refusal(method, "SYSEMBLE_BUSY", said(`宿主端口 ${args.hostPort} 已经被占`, `host port ${args.hostPort} is taken`), said("换一个端口，或不指定端口，由系统分配", "use another port, or name none to have one assigned"));
       }
       const made = forward(args.env, target, args.hostPort || 49300 + (seq % 600), args.guestPort, "user", 0);
       keepForwards(args.env, target, [...rows, made]);

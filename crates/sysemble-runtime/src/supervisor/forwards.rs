@@ -7,6 +7,8 @@
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -21,6 +23,7 @@ use sysemble_api::{
 use super::relay::{self, GuestStream, OpenError, Relay, Way};
 use super::window::WindowKey;
 use super::{user_controls, Supervisor};
+use crate::exec::{ssh, Executor, Forward, WorkspaceAccess};
 use crate::i18n::{fill, tr};
 use crate::oplog::{now_timestamp, params_sha256, Oplog, OplogEntry};
 use crate::target::peer::net::dial::{Dialer, DIALED_MAX};
@@ -272,28 +275,103 @@ impl ForwardLedger {
     }
 }
 
-/// Into a workspace: its own address, as SSH goes.
+/// Into a workspace: to its own address, as SSH goes, and where nothing
+/// takes the connection there, to its loopback over SSH. A server that
+/// listens on `localhost` alone is reached that way.
 struct IntoWorkspace {
-    address: Ipv4Addr,
+    /// `None`: the machine is on no network of the host's, and SSH reaches
+    /// it by a socket file.
+    address: Option<Ipv4Addr>,
     port: u16,
     gone: Arc<AtomicBool>,
     dial: Option<ForwardDial>,
+    loopback: Loopback,
+}
+
+impl IntoWorkspace {
+    fn direct(&self, address: Ipv4Addr) -> io::Result<TcpStream> {
+        match &self.dial {
+            Some(dial) => dial(address, self.port),
+            None => TcpStream::connect_timeout(
+                &SocketAddrV4::new(address, self.port).into(),
+                CONNECT_TIMEOUT,
+            ),
+        }
+    }
 }
 
 impl Way for IntoWorkspace {
     fn connect(&self) -> io::Result<GuestStream> {
-        match &self.dial {
-            Some(dial) => dial(self.address, self.port),
-            None => TcpStream::connect_timeout(
-                &SocketAddrV4::new(self.address, self.port).into(),
-                CONNECT_TIMEOUT,
-            ),
+        if let Some(address) = self.address {
+            match self.direct(address) {
+                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
+                answered => return answered.map(GuestStream::Tcp),
+            }
         }
-        .map(GuestStream::Tcp)
+        if !self.standing() {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        self.loopback.connect().map(GuestStream::Unix)
     }
 
     fn standing(&self) -> bool {
         !self.gone.load(Ordering::SeqCst)
+    }
+}
+
+/// A port of a workspace's own loopback, over an SSH connection that is made
+/// when it is first needed and again when it has ended.
+struct Loopback {
+    executor: Arc<dyn Executor>,
+    access: WorkspaceAccess,
+    port: u16,
+    carrier: Mutex<Option<Carrier>>,
+}
+
+/// The connection, and the socket file it listens on.
+struct Carrier {
+    forward: Forward,
+    socket: PathBuf,
+}
+
+impl Drop for Carrier {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
+impl Loopback {
+    fn connect(&self) -> io::Result<UnixStream> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut carrier = self.carrier.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(standing) = carrier.as_mut() {
+            if standing.forward.alive() {
+                return UnixStream::connect(&standing.socket);
+            }
+        }
+        *carrier = None;
+        // In the directory of the SSH connections, which only this user can
+        // enter: the path is short and has nothing in it that `-L` reads as
+        // its own.
+        let directory = ssh::control_dir();
+        ssh::ensure_private_directory(&directory)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let socket = directory.join(format!(
+            "fwd-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_file(&socket);
+        let forward = self
+            .executor
+            .loopback_socket(&self.access, self.port, &socket)
+            .map_err(|error| {
+                let _ = std::fs::remove_file(&socket);
+                io::Error::other(error.to_string())
+            })?;
+        let stream = UnixStream::connect(&socket);
+        *carrier = Some(Carrier { forward, socket });
+        stream
     }
 }
 
@@ -518,8 +596,9 @@ impl Supervisor {
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(env)
                 .map(super::Helper::gone);
-            let address = record.address.as_deref().and_then(|text| text.parse().ok());
-            let (Some(gone), Some(address)) = (gone, address) else {
+            let access = self.access(&record);
+            let address = access.address.parse().ok();
+            let (Some(gone), true) = (gone, address.is_some() || access.socket().is_some()) else {
                 return Err(ApiError::internal(format!(
                     "workspace `{env}` is ready but has no helper or no address"
                 )));
@@ -529,6 +608,12 @@ impl Supervisor {
                 port,
                 gone,
                 dial: self.config.forward_dial.clone(),
+                loopback: Loopback {
+                    executor: Arc::clone(&self.config.executor),
+                    access,
+                    port,
+                    carrier: Mutex::new(None),
+                },
             }));
         };
         let record = self
@@ -621,7 +706,7 @@ fn listening(error: OpenError, port: u16) -> ApiError {
             ErrorCode::SysembleBusy,
             fill("宿主端口 {port} 已经被占", &[("port", &port)]),
         )
-        .with_next(tr("换一个端口，或不给 `host_port` 由系统分配")),
+        .with_next(tr("换一个端口，或不指定端口，由系统分配")),
         OpenError::Failed(error) => ApiError::new(
             ErrorCode::SysembleInternal,
             fill("宿主端口打不开：{error}", &[("error", &error)]),

@@ -4039,7 +4039,7 @@
           "value_name": "P"
         }
       ],
-      "description": "宿主 `127.0.0.1` 上的一个 TCP 端口转到工位里的 `guest_port`；只绑回环，别的地址没有办法给。`add`：`host_port` 是 0 或不写时由系统分配，被占时拒绝；`forward` 闸门开着时，从套接字来的请求先等用户在 App 里批准。`remove`：按 `host_port` 收掉一条，不要批准。工位里的服务要听在工位的网卡地址上（例如 0.0.0.0），只听工位自己的 127.0.0.1 时连不上。工位停机、恢复、重置、交还时转发全部收掉，不自动重开（设计 0029）。",
+      "description": "宿主 `127.0.0.1` 上的一个 TCP 端口转到工位里的 `guest_port`；只绑回环，别的地址没有办法给。`add`：`host_port` 是 0 或不写时由系统分配，被占时拒绝；`forward` 闸门开着时，从套接字来的请求先等用户在 App 里批准。`remove`：按 `host_port` 收掉一条，不要批准。工位里只听 localhost 的服务也够得着：直连工位的地址被拒时改走 SSH。工位停机、恢复、重置、交还时转发全部收掉，不自动重开（设计 0029）。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -15073,7 +15073,7 @@
           "value_name": "P"
         }
       ],
-      "description": "只对 `backend: peer`、有网卡的被测机；模拟的被测机在工位里，改用 `env.forward` 转到工位。其余与 `env.forward` 相同。被测机停下、它的工位停机或交还时转发收掉，不自动重开（设计 0029）。",
+      "description": "只对 `backend: peer`、有网卡的被测机；模拟的被测机在工位里，改用 `env.forward` 转到工位。被测机里的服务要听所有地址（例如 0.0.0.0），只听它自己的 127.0.0.1 时连不上。其余与 `env.forward` 相同。被测机停下、它的工位停机或交还时转发收掉，不自动重开（设计 0029）。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",

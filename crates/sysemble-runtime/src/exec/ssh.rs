@@ -739,6 +739,55 @@ impl Executor for SshExecutor {
         }
     }
 
+    fn loopback_socket(
+        &self,
+        access: &WorkspaceAccess,
+        port: u16,
+        local: &Path,
+    ) -> Result<crate::exec::Forward, ExecError> {
+        let mut command = self.carrier(access);
+        let host = match access.socket() {
+            Some(socket) => {
+                command.args(["-o", &proxy_option(socket)]);
+                SOCKET_HOST
+            }
+            None => &access.address,
+        };
+        // The name and not 127.0.0.1: a server told to listen on `localhost`
+        // may have taken ::1 alone, and the far end tries both.
+        command
+            .args(["-o", "StreamLocalBindMask=0177"])
+            .arg("-L")
+            .arg(format!("{}:localhost:{port}", local.display()))
+            .arg(format!("{}@{host}", access.user))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = command.spawn().map_err(|error| {
+            ExecError::Failed(format!(
+                "cannot start the connection for a forward: {error}"
+            ))
+        })?;
+        let mut forward = crate::exec::Forward::process(child);
+        // The file is made once the connection stands.
+        let deadline = std::time::Instant::now() + FORWARD_READY;
+        while !local.exists() {
+            if !forward.alive() {
+                return Err(ExecError::Failed(
+                    "the workspace connection for a forward ended".to_string(),
+                ));
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(ExecError::Failed(format!(
+                    "the workspace connection for a forward did not stand within {} s",
+                    FORWARD_READY.as_secs()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(forward)
+    }
+
     fn open_socket(
         &self,
         access: &WorkspaceAccess,

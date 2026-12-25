@@ -118,12 +118,17 @@ nw_end() {
   return 0
 }
 
-# The page server in the workspace; it ends with the workspace.
+# The page servers in the workspace: on every address, on 127.0.0.1 alone and
+# on ::1 alone. They end with the workspace.
 nw_serve_workspace() {
-  run_cli_timeout 60 env exec "$NW_ENV" --detach --json -- perl /work/nw/serve.pl 8000 /work/nw/page.bin
-  [ "$RC" -eq 0 ] || return 1
+  local where
+  for where in "8000" "8001 127.0.0.1" "8002 ::1"; do
+    run_cli_timeout 60 env exec "$NW_ENV" --detach --json -- \
+      sh -c "exec perl /work/nw/serve.pl ${where%% *} /work/nw/page.bin $(printf '%s' "${where#"${where%% *}"}")"
+    [ "$RC" -eq 0 ] || return 1
+  done
   run_cli_timeout 60 env exec "$NW_ENV" --json -- sh -c \
-    'for i in $(seq 1 50); do curl -fsS -o /dev/null http://127.0.0.1:8000/ && exit 0; sleep 0.2; done; exit 1'
+    'for u in 127.0.0.1:8000 127.0.0.1:8001 "[::1]:8002"; do n=0; until curl -gfsS -o /dev/null "http://$u/"; do n=$((n + 1)); [ "$n" -lt 50 ] || exit 1; sleep 0.2; done; done'
   [ "$RC" -eq 0 ] && [ "$(nw_value '.data.exit_code')" = 0 ]
 }
 
@@ -240,6 +245,14 @@ r851() {
     said="$lan refused"
     nw_refused "$lan" "$port" || nw_add "the forward answers on $lan"
   fi
+  # What listens on the workspace's loopback alone is reached over SSH.
+  local inner back
+  for inner in 8001 8002; do
+    back=$(nw_user env.forward "{\"env\":\"$NW_ENV\",\"action\":\"add\",\"guest_port\":$inner}")
+    lan=$(printf '%s' "$back" | jq -r '.result.forward.host_port // empty' 2>/dev/null)
+    [ -n "$lan" ] && [ "$(nw_fetch "$lan")" = "$NW_SHA" ] || nw_add "the server on the loopback alone, port $inner: $(printf '%s' "$back" | head -c 200) $(nw_show "$NW_DIR/out/curl.err")"
+    nw_user env.forward "{\"env\":\"$NW_ENV\",\"action\":\"remove\",\"host_port\":${lan:-0}}" >/dev/null
+  done
   # The same one again needs no yes and changes nothing.
   run_cli_timeout 60 env forward "$NW_ENV" --action add --guest-port 8000 --host-port "$port" --json
   [ "$RC" -eq 0 ] && [ "$(nw_value '.data.changed')" = false ] || nw_add "asked again: rc=$RC $(nw_show "$OUT")"
@@ -247,7 +260,7 @@ r851() {
   [ "$(jq -c '[.data.forwards[] | [.host, .host_port, .guest_port, .by]]' "$OUT" 2>/dev/null)" = "[[\"127.0.0.1\",$port,8000,\"agent\"]]" ] \
     || nw_add "status: $(jq -c '.data.forwards' "$OUT" 2>/dev/null)"
   NW_PORT=$port
-  nw_done "waited for the user, then 8 MiB the same on 127.0.0.1:$port; closed from the workspace ($got), $said; asked again: unchanged"
+  nw_done "waited for the user, then 8 MiB the same on 127.0.0.1:$port; closed from the workspace ($got), $said; servers on 127.0.0.1 and ::1 alone reached too; asked again: unchanged"
 }
 
 # S41 b: the same into a peer target, commands over SSH going on meanwhile.

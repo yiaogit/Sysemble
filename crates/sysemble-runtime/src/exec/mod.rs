@@ -329,6 +329,22 @@ pub trait Executor: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Make the host socket `local` lead to `port` of the workspace's own
+    /// loopback, for as long as the returned [`Forward`] is kept: what
+    /// listens there on `localhost` alone is reached this way and no other
+    /// (design 0029 §6). `local` must not exist yet; it is there when this
+    /// returns, and whoever asked for it removes it.
+    fn loopback_socket(
+        &self,
+        _access: &WorkspaceAccess,
+        _port: u16,
+        _local: &Path,
+    ) -> Result<Forward, ExecError> {
+        Err(ExecError::Failed(
+            "this executor cannot reach the workspace's loopback".to_string(),
+        ))
+    }
+
     /// Connect to the socket file `guest_path` inside the workspace, as
     /// root there (the emulator's files are root's).
     fn open_socket(

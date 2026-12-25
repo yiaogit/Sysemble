@@ -293,3 +293,140 @@ fn real_sshd_a_carried_socket_outlives_the_master_connection() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The other direction, for port forwards (design 0029 §6): against an sshd
+/// this test starts itself, on 127.0.0.1 and as the user who runs it.
+///
+/// ```text
+/// cargo test -p sysemble-runtime --test real_ssh_executor -- \\
+///     --ignored real_sshd_what_listens_on_localhost
+/// ```
+#[test]
+#[ignore = "starts /usr/sbin/sshd on 127.0.0.1"]
+fn real_sshd_what_listens_on_localhost_is_reached() {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+
+    let dir = std::env::temp_dir().join(format!("sysemble-lo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let run = |command: &mut Command| assert!(command.status().unwrap().success());
+    for key in ["host", "id"] {
+        run(Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(dir.join(key)));
+    }
+    std::fs::copy(dir.join("id.pub"), dir.join("authorized_keys")).unwrap();
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let at = |name: &str| dir.join(name).display().to_string();
+    std::fs::write(
+        dir.join("sshd_config"),
+        format!(
+            "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
+             PidFile {}\nStrictModes no\nPasswordAuthentication no\nUsePAM no\n",
+            at("host"),
+            at("authorized_keys"),
+            at("pid")
+        ),
+    )
+    .unwrap();
+    let mut server = Command::new("/usr/sbin/sshd")
+        .args(["-D", "-e", "-f", &at("sshd_config")])
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let host_key = std::fs::read_to_string(dir.join("host.pub")).unwrap();
+    std::fs::write(
+        dir.join("known_hosts"),
+        format!("[127.0.0.1]:{port} {host_key}"),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
+    let access = WorkspaceAccess {
+        name: "loopback".to_string(),
+        address: "127.0.0.1".to_string(),
+        user: user.trim().to_string(),
+        port,
+        key: dir.join("id"),
+        known_hosts: dir.join("known_hosts"),
+        control_dir: dir.clone(),
+        logs_dir: dir.clone(),
+    };
+
+    // One server on 127.0.0.1 alone and one on ::1 alone. Each reads to the
+    // end of what it is sent, then answers and closes.
+    for address in ["127.0.0.1:0", "[::1]:0"] {
+        let Ok(listener) = TcpListener::bind(address) else {
+            eprintln!("no {address} on this host");
+            continue;
+        };
+        let service = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut said = Vec::new();
+                    let _ = stream.read_to_end(&mut said);
+                    let _ = stream.write_all(&said);
+                });
+            }
+        });
+        let socket = dir.join(format!("s{service}"));
+        let mut forward = SshExecutor
+            .loopback_socket(&access, service, &socket)
+            .unwrap();
+        let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the socket file is the user's alone");
+        let sent: Vec<u8> = (0..3_000_000u32).map(|n| (n % 251) as u8).collect();
+        let rounds: Vec<_> = (0..4)
+            .map(|_| {
+                let (socket, sent) = (socket.clone(), sent.clone());
+                std::thread::spawn(move || {
+                    let mut stream = UnixStream::connect(socket).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(20)))
+                        .unwrap();
+                    stream.write_all(&sent).unwrap();
+                    stream.shutdown(Shutdown::Write).unwrap();
+                    let mut back = Vec::new();
+                    stream.read_to_end(&mut back).unwrap();
+                    assert!(back == sent, "{} of {} bytes", back.len(), sent.len());
+                })
+            })
+            .collect();
+        for round in rounds {
+            round.join().unwrap();
+        }
+        assert!(forward.alive());
+    }
+
+    // Nothing listens there: the connection ends without a byte.
+    let nobody = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let socket = dir.join("nobody");
+    let mut forward = SshExecutor
+        .loopback_socket(&access, nobody, &socket)
+        .unwrap();
+    let mut stream = UnixStream::connect(&socket).unwrap();
+    let mut back = Vec::new();
+    let _ = stream.read_to_end(&mut back);
+    assert!(back.is_empty());
+    assert!(forward.alive(), "a refusal does not end the connection");
+
+    // No way in at all is said, not waited for.
+    let _ = server.kill();
+    let _ = server.wait();
+    let error = SshExecutor
+        .loopback_socket(&access, nobody, &dir.join("late"))
+        .unwrap_err();
+    assert!(error.to_string().contains("ended"), "{error}");
+    drop(forward);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -105,6 +106,51 @@ impl Executor for LocalExecutor {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }),
         })
+    }
+
+    /// The workspace is the host itself, so its loopback is the host's: a
+    /// listener on `local` that carries each connection there, until the
+    /// file is removed.
+    fn loopback_socket(
+        &self,
+        _access: &WorkspaceAccess,
+        port: u16,
+        local: &Path,
+    ) -> Result<super::Forward, ExecError> {
+        let failed = |error: std::io::Error| ExecError::Failed(error.to_string());
+        let listener = UnixListener::bind(local).map_err(failed)?;
+        listener.set_nonblocking(true).map_err(failed)?;
+        self.calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(format!("loopback {port}"));
+        let local = local.to_path_buf();
+        std::thread::spawn(move || {
+            while local.exists() {
+                let Ok((mut near, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                std::thread::spawn(move || {
+                    let _ = near.set_nonblocking(false);
+                    let Ok(mut far) = std::net::TcpStream::connect(("127.0.0.1", port)) else {
+                        return;
+                    };
+                    let (Ok(mut near_in), Ok(mut far_in)) = (near.try_clone(), far.try_clone())
+                    else {
+                        return;
+                    };
+                    let up = std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut near_in, &mut far);
+                        let _ = far.shutdown(std::net::Shutdown::Write);
+                    });
+                    let _ = std::io::copy(&mut far_in, &mut near);
+                    let _ = near.shutdown(std::net::Shutdown::Write);
+                    let _ = up.join();
+                });
+            }
+        });
+        Ok(super::Forward::standing())
     }
 
     /// A link at `remote` to the host socket stands in for the forward.

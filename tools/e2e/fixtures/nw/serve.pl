@@ -1,23 +1,29 @@
 #!/usr/bin/perl
-# A web server of one page for the NW segment: `serve.pl <port> <file>`.
+# A web server of one page for the NW segment: `serve.pl <port> <file>
+# [<address>]`, on every IPv4 address unless one is given.
 # Every machine of the segment has perl-base; not every one has python.
 use strict;
 use warnings;
-use IO::Socket::INET;
+use Socket qw(:DEFAULT inet_pton pack_sockaddr_in6 AF_INET6);
+use IO::Socket;
 
-my ($port, $file) = @ARGV;
-defined $file or die "usage: serve.pl <port> <file>\n";
+my ($port, $file, $address) = @ARGV;
+defined $file or die "usage: serve.pl <port> <file> [<address>]\n";
+$address //= '0.0.0.0';
 $SIG{CHLD} = 'IGNORE';
-my $server = IO::Socket::INET->new(
-    LocalAddr => '0.0.0.0',
-    LocalPort => $port,
-    Listen    => 16,
-    ReuseAddr => 1,
-) or die "cannot listen on $port: $!\n";
+my $six = $address =~ /:/;
+my $server;
+socket($server, $six ? AF_INET6 : AF_INET, SOCK_STREAM, 0) or die "no socket: $!\n";
+setsockopt($server, SOL_SOCKET, SO_REUSEADDR, 1);
+my $where = $six
+    ? pack_sockaddr_in6($port, inet_pton(AF_INET6, $address))
+    : pack_sockaddr_in($port, inet_aton($address));
+bind($server, $where) && listen($server, 16) or die "cannot listen on $address $port: $!\n";
 $| = 1;
 print "serving\n";
 while (1) {
-    my $client = $server->accept() or next;
+    my $client;
+    accept($client, $server) or next;
     my $child = fork();
     if (!defined $child || $child) { close $client; next; }
     close $server;
