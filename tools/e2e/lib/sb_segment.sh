@@ -126,8 +126,7 @@ sb_end() {
 # The MP segment's SSH copy, twice, each with its small packages.
 sb_prepare() {
   mv "$SB_REPO/mp/debian-ssh.raw" "$SB_REPO/mp/sb-before.raw" || return 1
-  cp -c "$SB_REPO/mp/sb-before.raw" "$SB_REPO/mp/sb-after.raw" 2>/dev/null \
-    || cp "$SB_REPO/mp/sb-before.raw" "$SB_REPO/mp/sb-after.raw" || return 1
+  clone_file "$SB_REPO/mp/sb-before.raw" "$SB_REPO/mp/sb-after.raw" || return 1
   cat >"$SB_REPO/mp/sb-inject.sh" <<'INJECT'
 #!/bin/sh
 # Inside the workspace, as root: sb-inject.sh IMAGE name=version...
@@ -167,7 +166,7 @@ sb_inject() {
 r830() {
   ID=R830
   if ! sb_begin; then fail "a workspace for the SB segment did not start: $(sb_show "$OUT" 300) $(sb_show "$HOST_LOG" 300)"; return 0; fi
-  if ! mp_material; then fail "the arm64 image: ${MP_WHY:-unknown}"; return 0; fi
+  if ! mp_material; then fail "the image of a peer target: ${MP_WHY:-unknown}"; return 0; fi
   if ! mp_prepare_ssh; then fail "the SSH copy of the image: $MP_SSH_WHY"; return 0; fi
   if ! sb_prepare; then fail "putting the small packages into the images rc=$RC: $(jqr '(.data.stdout // "") + (.data.stderr // "") + (.error.message // "")' "$OUT" | tail -c 500 | tr '\n' ' ')"; return 0; fi
   local side
@@ -175,7 +174,7 @@ r830() {
     cat >"$SB_REPO/mp/sb-$side.yaml" <<YAML
 apiVersion: sysemble.dev/target/v1
 image: mp/sb-$side.raw
-arch: aarch64
+arch: $GUEST_ARCH
 backend: peer
 cpus: 2
 memory_mb: 2048
@@ -251,7 +250,7 @@ r834() {
   [ -z "$said" ] || sb_add "$said: $(sb_steps_said)"
   if [ -n "$SB_BASE" ]; then
     own=$(sb_value '[.data.result.runs[0].steps[] | select(.kind == "sbom")][0].sbom.sha256')
-    sealed=$(shasum -a 256 "$SYSEMBLE_HOME/evidence/$SB_BASE/sbom.cdx.json" | cut -d' ' -f1)
+    sealed=$($SHA256 "$SYSEMBLE_HOME/evidence/$SB_BASE/sbom.cdx.json" | cut -d' ' -f1)
     [ "$own" = "$sealed" ] || sb_add "from the workspace $own, from the checker $sealed"
   fi
   sb_done "a self-test asks from the workspace's own tool, comes to the same inventory and keeps no file"
@@ -326,11 +325,11 @@ r838() {
 r839() {
   sb_need || return 0
   mp_clear_targets
-  cat >"$SB_REPO/mp/sb-state.yaml" <<'YAML'
+  cat >"$SB_REPO/mp/sb-state.yaml" <<YAML
 apiVersion: sysemble.dev/target/v1
 backend: workspace
 image: checkpoint
-arch: aarch64
+arch: $GUEST_ARCH
 memory_mb: 2048
 YAML
   cat >"$SB_REPO/mp/sb-state-check.yaml" <<'CHECK'

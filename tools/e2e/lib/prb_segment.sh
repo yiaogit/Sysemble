@@ -135,20 +135,20 @@ prb_checker_image() {
   to="$SYSEMBLE_HOME/images/sysemble-checker-$version"
   mkdir -p "$to"
   cp "$from/sysemble-checker.json" "$to/" || { PRB_WHY="cannot copy the checker's manifest"; return 1; }
-  cp -c "$from/checker.img" "$to/" 2>/dev/null || cp "$from/checker.img" "$to/" \
+  clone_file "$from/checker.img" "$to/checker.img" \
     || { PRB_WHY="cannot copy the checker's disk"; return 1; }
 }
 
 r820() {
   ID=R820
   if ! prb_begin; then PRB_WHY="no workspace"; fail "a workspace for the PRB segment did not start: $(mp_show "$OUT" 300)"; return 0; fi
-  if ! mp_material; then PRB_WHY="no arm64 image"; fail "the arm64 image: ${MP_WHY:-unknown}"; return 0; fi
+  if ! mp_material; then PRB_WHY="no image of a peer target"; fail "the image of a peer target: ${MP_WHY:-unknown}"; return 0; fi
   if ! mp_prepare_ssh; then PRB_WHY="no SSH copy of the image"; fail "the SSH copy of the image: $MP_SSH_WHY"; return 0; fi
   if ! bl_prepare; then PRB_WHY="the image could not be prepared"; fail "bringing the image into the baseline's state rc=$RC: $(mp_show "$OUT" 500)"; return 0; fi
-  cat >"$PRB_REPO/checks/baseline/target.yaml" <<'YAML'
+  cat >"$PRB_REPO/checks/baseline/target.yaml" <<YAML
 apiVersion: sysemble.dev/target/v1
 image: mp/debian-ssh.raw
-arch: aarch64
+arch: $GUEST_ARCH
 backend: peer
 cpus: 2
 memory_mb: 2048
@@ -256,10 +256,10 @@ r826() {
 r827() {
   [ "$PRB_UP" -eq 1 ] || { skip "no workspace: $PRB_WHY"; return 0; }
   PRB_PROBLEMS=""
-  cat >"$PRB_REPO/checks/baseline/target.yaml.refused" <<'YAML'
+  cat >"$PRB_REPO/checks/baseline/target.yaml.refused" <<YAML
 apiVersion: sysemble.dev/target/v1
 image: mp/none.raw
-arch: aarch64
+arch: $GUEST_ARCH
 backend: peer
 memory_mb: 512
 access:
