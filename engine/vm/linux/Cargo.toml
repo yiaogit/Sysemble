@@ -1,0 +1,19 @@
+[package]
+name = "sysemble-vm"
+description = "Linux VM helper for Sysemble: QEMU and KVM behind the macOS helper's contract (design 0037)"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/yiaogit/Sysemble"
+publish = false
+
+# This package deliberately belongs to its own workspace, like the desktop app:
+# `cargo test` at the repository root, and every build on macOS, never sees it.
+[workspace]
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+
+[profile.release]
+panic = "abort"

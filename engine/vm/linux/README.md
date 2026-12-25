@@ -1,0 +1,36 @@
+# Sysemble Linux VM helper (in development)
+
+`sysemble-vm` for a Linux host: one process per virtual machine, on QEMU and
+KVM, without root. It keeps the contract of the macOS helper
+([`engine/vm/macos/README.md`](../macos/README.md)): the same arguments, the
+same JSON lines, the same `state.json`, the same exit codes. The design is
+[0037](../../../docs/design/0037-linux-host.md). Nothing in the runtime uses it
+yet.
+
+## Build and test
+
+```sh
+cd engine/vm/linux
+cargo build --release
+cargo test
+```
+
+The package has a workspace of its own, so builds and tests at the repository
+root never include it.
+
+## Differences from the macOS helper
+
+- `serve` adds an optional field `ssh_socket` to the `ready` event and to
+  `state.json`: the Unix socket behind which the guest's port 22 is reached.
+  `sysemble-vm connect <socket>` joins its stdin and stdout to it; `ssh` uses
+  that as its ProxyCommand. The guest's address is reported as before, but the
+  host cannot connect to it directly.
+- `--egress off` also cuts the guest off from the host.
+- `run`, `recognize`, `--display` and `--mode target` are refused with exit 3.
+
+## The programs it runs
+
+QEMU (`qemu-system-x86_64`), virtiofsd, and passt for workspaces that may reach
+the network. Tests can replace each of them: `SYSEMBLE_VM_QEMU`,
+`SYSEMBLE_VM_VIRTIOFSD`, `SYSEMBLE_VM_PASST`. The macOS helper's
+`SYSEMBLE_VM_TEST_EXTRA_CMDLINE` and `SYSEMBLE_VM_TEST_SERIAL_INPUT` work here too.
