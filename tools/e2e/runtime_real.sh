@@ -919,7 +919,10 @@ r58() {
   pwd_login=$(jqr '.data.stdout' "$OUT" | tr -d '\r\n')
   run_cli env exec --json -- bash -lic pwd
   pwd_interactive=$(jqr '.data.stdout' "$OUT" | tr -d '\r\n')
-  pwd_pty=$(printf 'pwd\nexit\n' | ssh -tt -i "$key" -o BatchMode=yes -o ConnectTimeout=10 \
+  # On a terminal that can do it, bash writes ESC[?2004l in front of a command's
+  # output, on the same line. ssh hands over the caller's TERM, so it is fixed
+  # here: what is asked is the directory, not the terminal.
+  pwd_pty=$(printf 'pwd\nexit\n' | TERM=dumb ssh -tt -i "$key" -o BatchMode=yes -o ConnectTimeout=10 \
     -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ControlMaster=no -o ControlPath=none \
     "dev@$addr" 2>/dev/null | tr -d '\r' | grep -x '/work' | head -n 1 || true)
   [ "$pwd_plain" = "/home/dev" ] || problems="$problems pwd:$pwd_plain"
