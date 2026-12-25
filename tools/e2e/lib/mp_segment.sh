@@ -39,11 +39,12 @@ MP_LOGIN_S=""
 # shifted symbol of the contract.
 MP_LINE='Ab1 XYZ !@#$%^&*()_+{}|:"<>?~'
 # What R502 types at the login prompt and reads back from the screen: the
-# same without what the recognizer is known to misread on this console font
-# (MP R502, 2026-12-14: Z as 2, ! as ?, @ as e, # as u, % as /, * as x, {
-# as 0, | as I, ~ as ", and ^ and } not read at all; $ and < read right in
-# one run and as S and ‹ in the next). Which characters arrive is R508's.
-MP_OCR_LINE='Ab1 XY &()_+:">?'
+# symbols the recognizer reads on this console font, each apart from the next.
+# Measured on macOS 27.3.1 (2026-12-25, MP contract revision 5): run together,
+# `:">?` comes back as Vietnamese letters, at any enlargement and with every
+# recognizer revision; apart they are read. Not in the line because they are
+# misread: ! @ $ % { } | ~ and Z. Which characters arrive is R508's.
+MP_OCR_LINE='Ab1 XY &()_+ : " > ?'
 MP_URL_BASE=https://cloud.debian.org/images/cloud/trixie/latest
 MP_IMAGE_NAME=debian-13-generic-arm64
 
