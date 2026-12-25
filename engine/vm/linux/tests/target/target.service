@@ -1,0 +1,7 @@
+[Unit]
+Description=Say what the keyboard, the pointer and the serial port bring
+After=systemd-user-sessions.service getty.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u /usr/local/lib/sysemble-target/guest.py
+StandardError=journal+console

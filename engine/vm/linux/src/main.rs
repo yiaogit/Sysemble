@@ -15,6 +15,7 @@
 //! | `qemu`, `qmp` | the QEMU process and its monitor |
 //! | `share`, `disk` | virtiofsd; the machine's disk |
 //! | `net`, `connect` | the two user-mode networks, the SSH socket; the `connect` subcommand |
+//! | `target` | `serve --mode target`: a machine under test, with a screen, a keyboard and a pointer |
 //! | `options`, `error`, `sys` | shared types, errors, processes and small system calls |
 
 mod cli;
@@ -33,6 +34,7 @@ mod serve;
 mod share;
 mod state;
 mod sys;
+mod target;
 
 use error::HelperError;
 use options::Command;
@@ -62,6 +64,7 @@ fn run(arguments: &[std::ffi::OsString]) -> Result<i32, HelperError> {
             let programs = sys::Programs::find();
             Ok(serve::run(&options, &qemu::QemuLauncher::new(programs)))
         }
+        Command::Target(options) => Ok(target::run(&options, &sys::Programs::find())),
         Command::Unavailable { what } => Err(HelperError::environment(format!(
             "{what} is not available on Linux"
         ))),

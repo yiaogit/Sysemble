@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use crate::error::HelperError;
 use crate::options::{Command, ExtraDisk, MacAddress, Mode, ServeOptions};
+use crate::target::TargetOptions;
 
 pub const USAGE: &str = "\
 sysemble-vm - Linux VM helper for Sysemble (QEMU and KVM)
@@ -23,6 +24,10 @@ Usage:
                 [--mode env|runner] [--egress on|off]
                 [--extra-disk <path>[:ro]]... [--control-stdin]
                 [--shutdown-timeout 10] [--json]
+  sysemble-vm serve --mode target --state-dir <dir> --name <target>
+                --disk <raw image> [--cpus 2] [--memory-mb 2048]
+                [--display 1280x800] [--net-fd <n> --mac <addr>]
+                --control-stdin
   sysemble-vm connect <socket>
   sysemble-vm --help
 
@@ -72,11 +77,26 @@ serve:
   The disk is <state-dir>/vm-disk.img: cloned from the image by the first serve
   and reused afterwards.
 
+serve --mode target:
+  Boot the raw disk image of a machine under test through UEFI. It shares no
+  directory and is not waited for: `ready` says that it has started. It needs
+  OVMF, which it finds by the distribution's own descriptions
+  (/usr/share/qemu/firmware); the machine's variables are kept in
+  <state-dir>/efi-vars.fd, its serial console goes to <state-dir>/serial.log.
+  --display <width>x<height> is the size of its screen (default 1280x800).
+  --net-fd and --mac give it a network card whose other end the runtime holds;
+  without them it has none.
+  Commands besides pause, resume, stop and status: frame (the picture as a PNG
+  in the state directory), keys, pointer and serial. Stopping it cuts its
+  power. A guest that powers off ends the helper with exit 0.
+  --sound, --restore and --outbound-mac are not available on Linux yet.
+
 connect:
   Join stdin and stdout to the socket that serve reports as ssh_socket. ssh
   runs this as its ProxyCommand.
 
-Not available on Linux (exit 3): run, recognize, --display, --mode target.
+Not available on Linux (exit 3): run, recognize, and for a workspace
+--display, --sound and --restore.
 
 Exit codes:
   0   success (probe: always unless arguments are invalid; serve: teardown)
@@ -153,7 +173,13 @@ const RUN: Grammar = Grammar {
 
 const SERVE: Grammar = Grammar {
     command: "serve",
-    flags: &["--json", "--control-stdin", "--no-repo", "--repo-ro"],
+    flags: &[
+        "--json",
+        "--control-stdin",
+        "--no-repo",
+        "--repo-ro",
+        "--sound",
+    ],
     valued: &[
         "--extra-disk",
         "--image-dir",
@@ -170,6 +196,8 @@ const SERVE: Grammar = Grammar {
         "--display",
         "--disk",
         "--net-fd",
+        "--outbound-mac",
+        "--restore",
     ],
 };
 
@@ -378,6 +406,11 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
     if given.has("--disk") {
         return Err(HelperError::usage("--disk is only for --mode target"));
     }
+    if given.has("--outbound-mac") {
+        return Err(HelperError::usage(
+            "--outbound-mac is only for --mode target",
+        ));
+    }
     for option in ["--image-dir", "--state-dir", "--name"] {
         given.required(option)?;
     }
@@ -432,7 +465,7 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
             )))
         }
     };
-    let display = display(&given)?;
+    let display = display(&given)?.is_some();
     if display && mode == Mode::Runner {
         return Err(HelperError::usage(
             "--display is not available with --mode runner",
@@ -464,10 +497,20 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
     if display {
         return Ok(Command::Unavailable { what: "--display" });
     }
+    if let Some(what) = missing(&given) {
+        return Ok(Command::Unavailable { what });
+    }
     Ok(Command::Serve(Box::new(options)))
 }
 
-/// `serve --mode target`: checked like the macOS helper's, then refused.
+/// What the macOS helper can do for either kind of machine and this one cannot.
+fn missing(given: &Given) -> Option<&'static str> {
+    ["--sound", "--restore", "--outbound-mac"]
+        .into_iter()
+        .find(|option| given.has(option))
+}
+
+/// `serve --mode target`, with the macOS helper's rules and words.
 fn target(given: &Given) -> Result<Command, HelperError> {
     const REFUSED: [(&str, &str); 9] = [
         (
@@ -507,44 +550,58 @@ fn target(given: &Given) -> Result<Command, HelperError> {
             "--name must be a non-empty name without '/': '{name}'"
         )));
     }
-    given.state_dir()?;
-    display(given)?;
-    match (given.text("--net-fd"), given.text("--mac")) {
-        (None, None) => {}
+    let state_dir = given.state_dir()?;
+    let display = display(given)?.unwrap_or((1280, 800));
+    let network = match (given.text("--net-fd"), given.text("--mac")) {
+        (None, None) => None,
         (Some(fd), Some(mac)) => {
             descriptor(&fd)?;
-            if mac_address(&mac).is_none() {
-                return Err(HelperError::usage(format!(
-                    "--mac must be six two-digit hexadecimal groups, got '{mac}'"
-                )));
-            }
-            datagram_socket(&fd)?;
+            Some((card_address("--mac", &mac)?, datagram_socket(&fd)?))
         }
         _ => return Err(HelperError::usage("--net-fd and --mac go together")),
+    };
+    if let Some(mac) = given.text("--outbound-mac") {
+        card_address("--outbound-mac", &mac)?;
     }
-    given.cpus(2)?;
-    given.positive("--memory-mb", 2048)?;
-    Ok(Command::Unavailable {
-        what: "--mode target",
+    let options = TargetOptions {
+        state_dir,
+        name,
+        disk: absolute(given.required("--disk")?)?,
+        cpus: given.cpus(2)?,
+        memory_mb: given.positive("--memory-mb", 2048)?,
+        display,
+        network: network.map(|(mac, fd)| (fd, mac)),
+    };
+    Ok(match missing(given) {
+        Some(what) => Command::Unavailable { what },
+        None => Command::Target(Box::new(options)),
     })
 }
 
-/// Whether a display was asked for, in a size the macOS helper accepts.
-fn display(given: &Given) -> Result<bool, HelperError> {
+fn card_address(option: &str, text: &str) -> Result<MacAddress, HelperError> {
+    mac_address(text).ok_or_else(|| {
+        HelperError::usage(format!(
+            "{option} must be six two-digit hexadecimal groups, got '{text}'"
+        ))
+    })
+}
+
+/// The display that was asked for, in a size the macOS helper accepts.
+fn display(given: &Given) -> Result<Option<(u32, u32)>, HelperError> {
     let Some(text) = given.text("--display") else {
-        return Ok(false);
+        return Ok(None);
     };
     let side = |text: &str, smallest: u32, largest: u32| {
-        text.parse::<u32>().is_ok_and(|size| {
+        text.parse::<u32>().ok().filter(|size| {
             // Only the plain spelling: no sign, no leading zero.
-            size.to_string() == text && (smallest..=largest).contains(&size) && size % 2 == 0
+            size.to_string() == text && (smallest..=largest).contains(size) && size % 2 == 0
         })
     };
-    let good = text
+    let size = text
         .split_once('x')
-        .is_some_and(|(width, height)| side(width, 640, 1920) && side(height, 480, 1080));
-    if good {
-        return Ok(true);
+        .and_then(|(width, height)| Some((side(width, 640, 1920)?, side(height, 480, 1080)?)));
+    if size.is_some() {
+        return Ok(size);
     }
     Err(HelperError::usage(format!(
         "--display must be <width>x<height> with an even width from 640 to 1920 \
@@ -959,6 +1016,10 @@ mod tests {
                 "--extra-disk requires a path before ':ro'",
             ),
             ("--disk /d", "--disk is only for --mode target"),
+            (
+                "--outbound-mac 02:00:00:00:00:01",
+                "--outbound-mac is only for --mode target",
+            ),
         ] {
             assert_eq!(refused_serve(&format!("--repo /r {line}")), message);
         }
@@ -1032,10 +1093,16 @@ mod tests {
             unavailable(&format!("{serve} --display 1280x800")),
             "--display"
         );
-        assert_eq!(
-            unavailable("serve --mode target --state-dir /s --name t --disk /d --control-stdin"),
-            "--mode target"
-        );
+        for option in ["--sound", "--restore", "--outbound-mac"] {
+            let value = match option {
+                "--sound" => "",
+                "--restore" => "/m",
+                _ => "02:00:00:00:00:02",
+            };
+            let line = format!("{TARGET} {option} {value}");
+            assert_eq!(unavailable(&line), option);
+        }
+        assert_eq!(unavailable(&format!("{serve} --sound")), "--sound");
 
         assert_eq!(refused("recognize"), "recognize requires one PNG file");
         assert_eq!(
@@ -1062,6 +1129,40 @@ mod tests {
         assert_eq!(
             refused(&format!("{serve} --display 1280x800 --mode runner")),
             "--display is not available with --mode runner"
+        );
+    }
+
+    const TARGET: &str = "serve --mode target --state-dir /s --name t --disk /d --control-stdin";
+
+    fn targeted(line: &str) -> TargetOptions {
+        match parsed(&format!("{TARGET} {line}")) {
+            Command::Target(options) => *options,
+            other => panic!("{line}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_target_has_the_macos_helpers_defaults() {
+        let options = targeted("");
+        assert_eq!(options.state_dir, Path::new("/s"));
+        assert_eq!(options.disk, Path::new("/d"));
+        assert_eq!((options.cpus, options.memory_mb), (2, 2048));
+        assert_eq!(options.display, (1280, 800));
+        assert!(options.network.is_none());
+
+        let (one, _other) = UnixDatagram::pair().expect("a pair");
+        let options = targeted(&format!(
+            "--cpus 1 --memory-mb 512 --display 800x600 --net-fd {} --mac 02:00:00:00:00:0A",
+            one.as_raw_fd()
+        ));
+        assert_eq!((options.cpus, options.memory_mb), (1, 512));
+        assert_eq!(options.display, (800, 600));
+        let (fd, mac) = options.network.expect("a card");
+        assert_eq!(fd, one.as_raw_fd());
+        assert_eq!(mac.to_string(), "02:00:00:00:00:0a");
+        assert_eq!(
+            refused(&format!("{TARGET} --outbound-mac x")),
+            "--outbound-mac must be six two-digit hexadecimal groups, got 'x'"
         );
     }
 

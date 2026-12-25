@@ -77,7 +77,7 @@ impl Record {
             error: None,
             serial_log,
             boot_id: new_boot_id()?,
-            started_at: utc(now()),
+            started_at: utc_now(),
         })
     }
 
@@ -149,9 +149,13 @@ impl Record {
 }
 
 /// Upper case, as the macOS helper writes it; the runtime only compares it.
-fn new_boot_id() -> io::Result<String> {
+pub(crate) fn new_boot_id() -> io::Result<String> {
     let text = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?;
     Ok(text.trim().to_ascii_uppercase())
+}
+
+pub(crate) fn utc_now() -> String {
+    utc(now())
 }
 
 fn now() -> i64 {
@@ -182,7 +186,7 @@ fn utc(seconds: i64) -> String {
 
 /// Put `bytes` in the place of `path` in one step: a reader sees the old file
 /// or the new one, and a failure leaves the old one and nothing else.
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temporary = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
     let result = std::fs::File::create(&temporary)

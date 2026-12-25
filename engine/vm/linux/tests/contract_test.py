@@ -579,7 +579,7 @@ def what_linux_does_not_have_exits_3(box):
     refused(box, "serve --display", serve + ["--display", "1280x800"], 3, ["display", "linux"])
     target = ["serve", "--mode", "target", "--state-dir", state, "--name", "one", "--disk",
               os.path.join(box.image, "disk.img"), "--control-stdin"]
-    refused(box, "serve --mode target", target, 3, ["target", "linux"])
+    refused(box, "serve --mode target --sound", target + ["--sound"], 3, ["sound", "linux"])
 
 
 @test

@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True
 
 ONCE = {"--image-dir", "--repo", "--state-dir", "--name", "--cpus", "--memory-mb", "--ready-timeout",
         "--mac", "--shutdown-timeout", "--mode", "--egress", "--display", "--disk", "--net-fd"}
-FLAGS = {"--json", "--control-stdin", "--no-repo", "--repo-ro"}
+FLAGS = {"--json", "--control-stdin", "--no-repo", "--repo-ro", "--sound"}
 FROZEN = ("console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target "
           "sysemble.mode=env")
 
@@ -107,7 +107,9 @@ def serve_options(words):
     if mode not in ("env", "runner", "target"):
         usage("--mode must be 'env', 'runner' or 'target', got '%s'" % mode)
     if mode == "target":
-        raise Failure(3, "serve --mode target is not available on Linux")
+        if "--sound" in values:
+            raise Failure(3, "--sound is not available on Linux")
+        raise Failure(3, "the stand-in has no targets")
     if "--disk" in values:
         usage("--disk is only for --mode target")
     for name in ("--image-dir", "--state-dir", "--name"):
