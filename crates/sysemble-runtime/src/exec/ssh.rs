@@ -126,7 +126,7 @@ impl SshExecutor {
             // The machine is on no network of the host's: the connection
             // goes through the socket file the runtime forwards to it.
             Some(socket) => {
-                command.args(["-o", &proxy_option(socket)]);
+                through(&mut command, socket);
                 SOCKET_HOST
             }
             None => &access.address,
@@ -150,13 +150,16 @@ impl SshExecutor {
 /// `known_hosts` as well.
 pub const SOCKET_HOST: &str = "sysemble-sealed";
 
-/// The option that carries a connection over the socket file `socket`.
-/// OpenSSH expands `%` and hands the rest to a shell.
-fn proxy_option(socket: &str) -> String {
-    format!(
-        "ProxyCommand=exec nc -U {}",
+/// Carry the connection over the socket file `socket`. OpenSSH expands `%` and
+/// hands the rest to the user's shell, with an `exec` of its own in front: a
+/// second one zsh accepts, and sh, bash and fish close the connection.
+fn through(command: &mut Command, socket: &str) {
+    let option = format!(
+        "ProxyCommand=nc -U {}",
         shell_quote(socket).replace('%', "%%")
-    )
+    );
+    // Which quotes what is a matter of the shell, too.
+    command.args(["-o", &option]).env("SHELL", "/bin/sh");
 }
 
 /// How long a forward may take to be listening in the workspace.
@@ -748,7 +751,7 @@ impl Executor for SshExecutor {
         let mut command = self.carrier(access);
         let host = match access.socket() {
             Some(socket) => {
-                command.args(["-o", &proxy_option(socket)]);
+                through(&mut command, socket);
                 SOCKET_HOST
             }
             None => &access.address,
@@ -1180,7 +1183,7 @@ mod option_tests {
         };
         let through = words(&access);
         assert_eq!(through.last().unwrap(), "dev@sysemble-sealed");
-        assert!(through.contains(&"ProxyCommand=exec nc -U '/tmp/a b/50%%.net'".to_string()));
+        assert!(through.contains(&"ProxyCommand=nc -U '/tmp/a b/50%%.net'".to_string()));
         access.address = "192.168.64.200".to_string();
         let direct = words(&access);
         assert_eq!(direct.last().unwrap(), "dev@192.168.64.200");
