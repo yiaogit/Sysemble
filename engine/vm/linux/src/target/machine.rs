@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::firmware::{self, Firmware};
-use super::TargetOptions;
+use super::{storage, TargetOptions};
 use crate::error::HelperError;
 use crate::machine::MachineState;
 use crate::net::Outbound;
@@ -45,6 +45,8 @@ pub trait Guest {
     fn event_fd(&self) -> Option<RawFd>;
     fn pause(&mut self) -> Result<(), String>;
     fn resume(&mut self) -> Result<(), String>;
+    /// Press its power button. What the guest makes of it is its own affair.
+    fn press_power(&mut self) -> Result<(), String>;
     /// The events of one `input-send-event`.
     fn send(&mut self, events: &[Value]) -> Result<(), String>;
     /// Bytes for the serial port; how many went in. Never blocks.
@@ -77,6 +79,7 @@ pub fn check(options: &TargetOptions, programs: &Programs) -> Result<Firmware, H
             options.disk.display()
         )));
     }
+    storage::check(&options.disk, &options.storage)?;
     if programs.qemu.is_none() {
         return Err(HelperError::environment(
             "QEMU is not installed (qemu-system-x86_64)",
@@ -151,7 +154,9 @@ fn arguments(
         "-device",
         os(format!("bochs-display,xres={width},yres={height}")),
     );
-    add("-device", os("qemu-xhci,id=usb"));
+    // Room for the pointer and four sticks: with too few ports QEMU puts a hub
+    // in between, and a slow one.
+    add("-device", os("qemu-xhci,id=usb,p2=8,p3=8"));
     add("-device", os("usb-tablet,bus=usb.0"));
     let console = format!(
         "file,id=console,input-path=/proc/self/fd/{},path=",
@@ -163,7 +168,9 @@ fn arguments(
     add("-device", os("virtio-rng-pci"));
     let disk = "driver=raw,node-name=disk0,file.driver=file,file.filename=";
     add("-blockdev", with(disk, options.disk.as_os_str()));
-    add("-device", os("virtio-blk-pci,drive=disk0,bootindex=1"));
+    // No boot order: the firmware goes by the entries in the machine's
+    // variables, which an installer writes (design 0031 §7).
+    add("-device", os("virtio-blk-pci,drive=disk0"));
     if let (Some(card), Some((_, mac))) = (wiring.card, &options.network) {
         add(
             "-netdev",
@@ -179,6 +186,7 @@ fn arguments(
             add(name, os(value));
         }
     }
+    line.extend(storage::qemu_arguments(&options.storage));
     // Not running yet: the screen is looked at first.
     line.extend(["-S", "-nodefaults", "-no-user-config"].map(os));
     line
@@ -441,6 +449,10 @@ impl Guest for QemuGuest {
         Ok(())
     }
 
+    fn press_power(&mut self) -> Result<(), String> {
+        self.qmp.execute("system_powerdown", None, ANSWER).map(drop)
+    }
+
     fn send(&mut self, events: &[Value]) -> Result<(), String> {
         self.qmp
             .execute(
@@ -494,6 +506,7 @@ mod tests {
             display: (1280, 800),
             network: Some((3, MacAddress([2, 0, 0, 0, 0, 1]))),
             outbound: None,
+            storage: Vec::new(),
         }
     }
 
@@ -534,13 +547,13 @@ mod tests {
              -blockdev driver=qcow2,node-name=variables,read-only=off,file.driver=file,\
              file.filename=/state/one,,two/efi-vars.fd \
              -device bochs-display,xres=1280,yres=800 \
-             -device qemu-xhci,id=usb -device usb-tablet,bus=usb.0 \
+             -device qemu-xhci,id=usb,p2=8,p3=8 -device usb-tablet,bus=usb.0 \
              -chardev file,id=console,input-path=/proc/self/fd/6,path=/state/one,,two/serial.log \
              -device virtio-serial-pci -device virtconsole,chardev=console \
              -device virtio-rng-pci \
              -blockdev driver=raw,node-name=disk0,file.driver=file,\
              file.filename=/state/one,,two/disk.img \
-             -device virtio-blk-pci,drive=disk0,bootindex=1 \
+             -device virtio-blk-pci,drive=disk0 \
              -netdev dgram,id=net0,local.type=fd,local.str=7 \
              -device virtio-net-pci,netdev=net0,mac=02:00:00:00:00:01,romfile= \
              -S -nodefaults -no-user-config"
@@ -573,6 +586,24 @@ mod tests {
         options.network = None;
         let alone = line(&options, None);
         assert!(!alone.contains("net0") && alone.contains("net1"), "{alone}");
+    }
+
+    #[test]
+    fn further_disks_come_after_the_main_one_and_the_cards() {
+        let mut options = options();
+        options.storage = vec![storage::Disk {
+            kind: storage::Kind::Data,
+            path: "/state/one,two/blank-1.img".into(),
+        }];
+        let line = line(&options, Some(7));
+        assert!(
+            line.ends_with(
+                "romfile= -blockdev driver=raw,node-name=disk1,read-only=off,file.driver=file,\
+                 file.filename=/state/one,,two/blank-1.img -device virtio-blk-pci,drive=disk1 \
+                 -S -nodefaults -no-user-config"
+            ),
+            "{line}"
+        );
     }
 
     #[test]

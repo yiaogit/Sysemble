@@ -1,0 +1,13 @@
+runtime real E2E: image=/home/tester/sysemble/engine/vm/image/build ref=sysemble-vm:0.5.0
+home=/home/tester/e2e/stock/home repo=/home/tester/e2e/stock/repo
+
+PASS R01 host ready at /home/tester/e2e/stock/home/run/api.sock
+PASS R02 version sees the running runtime: runtime: 0.0.1 (ready)
+PASS R03 doctor: runtime half returned ok
+FAIL R04 env up failed (rc=72, 3292 ms): ==> /home/tester/e2e/stock/evidence/cli-3.out <== {"error":{"code":"SYSEMBLE_GUEST_UNREACHABLE","message":"helper exited (code Some(4)): helper closed its stdout before ready: disk: full copy /home/tester/sysemble/engine/vm/image/build/disk.img -> /home/tester/e2e/stock/home/workspaces/dev/vm-disk.img (1374 MiB written; this file system cannot share blocks)\nvm: serve dev: 2 vCPU, 2048 MiB, mode env, repo /home/tester/e2e/stock/repo, control /home/tester/e2e/stock/home/workspaces/dev/control, mac 02:55:67:e5:a8:5e, extra disks [none], serial /home/tester/e2e/stock/home/workspaces/dev/logs/serial.log\nsysemble-vm: error: VM failed to start: virtiofsd c …
+
+SUMMARY 3 passed, 1 failed, 0 skipped
+FAILED: R04
+
+kept: /home/tester/e2e/stock
+END rc=1

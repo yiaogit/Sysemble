@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -40,13 +41,15 @@ def note(good, name, detail=""):
 class Target:
     """One helper, its control channel and what the guest says."""
 
-    def __init__(self, box, network=False):
+    def __init__(self, box, network=False, more=(), disk=None, state=None):
         self.box = box
         self.lines, self.said = [], []
         self.news = threading.Condition()
         self.card = None
-        arguments = [HELPER, "serve", "--mode", "target", "--state-dir", box.state, "--name", "test", "--disk", box.disk,
-                     "--cpus", "2", "--memory-mb", "1024", "--display", "%dx%d" % SIZE, "--control-stdin"]
+        self.state = state or box.state
+        arguments = [HELPER, "serve", "--mode", "target", "--state-dir", self.state, "--name", "test",
+                     "--disk", disk or box.disk, "--cpus", "2", "--memory-mb", "1024", "--display", "%dx%d" % SIZE,
+                     "--control-stdin", *more]
         inherit = ()
         if network:
             self.card, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -73,7 +76,7 @@ class Target:
 
     def follow(self):
         """The serial log, as the runtime reads it."""
-        path, at, rest = os.path.join(self.box.state, "serial.log"), 0, b""
+        path, at, rest = os.path.join(self.state, "serial.log"), 0, b""
         while not self.over:
             try:
                 if os.path.getsize(path) < at:
@@ -129,10 +132,10 @@ class Target:
         return [(one["device"], tuple(event)) for one in self.collect("events", since) for event in one["events"]]
 
     def frame(self, **more):
-        return self.ask(cmd="frame", path=os.path.join(self.box.state, "frame.png"), **more)
+        return self.ask(cmd="frame", path=os.path.join(self.state, "frame.png"), **more)
 
     def qemu(self):
-        found = subprocess.run(["pgrep", "-f", "guest=sysemble-target-test .*%s" % re.escape(self.box.state)],
+        found = subprocess.run(["pgrep", "-f", "guest=sysemble-target-test .*%s" % re.escape(self.state)],
                                capture_output=True, text=True, check=False)
         return found.stdout.split()
 
@@ -341,9 +344,165 @@ def the_ends(box):
     note(len(running) == 1 and not target.qemu(), "a killed helper leaves no machine")
 
 
+MIB = 1 << 20
+ESP = (1 * MIB, 256 * MIB)  # where make-disk.sh puts it
+
+
+def image(path, begins, mib):
+    with open(path, "wb") as handle:
+        handle.write(begins)
+        handle.truncate(mib * MIB)
+    return path
+
+
+def begins(path):
+    with open(path, "rb") as handle:
+        return handle.read(8)
+
+
+def copy(source, to):
+    subprocess.run(["cp", "--reflink=auto", "--sparse=always", source, to], check=True)
+    return to
+
+
+def starts_as(disk, offset, word, root):
+    """The boot loader on this disk starts the system on `root` and says `word`."""
+    entry = disk + ".entry"
+    place = "%s@@%d" % (disk, offset)
+    environment = {**os.environ, "MTOOLS_SKIP_CHECK": "1"}
+    subprocess.run(["mcopy", "-o", "-i", place, "::loader/entries/entry.conf", entry], check=True, env=environment)
+    with open(entry, encoding="utf-8") as handle:
+        text = handle.read()
+    with open(entry, "w", encoding="utf-8") as handle:
+        handle.write(re.sub(r"root=\S+", "root=%s started=%s" % (root, word), text))
+    subprocess.run(["mcopy", "-o", "-i", place, entry, "::loader/entries/entry.conf"], check=True, env=environment)
+    os.unlink(entry)
+
+
+def make_disc(path, source):
+    """An installation disc as UEFI wants one, and nothing more: a volume
+    descriptor, a boot record and a catalogue that name the system partition of
+    the disk `source`. No partition table: started from a stick it does nothing."""
+    first, sector = 20, 2048
+    length = first * sector + ESP[1]
+    volume = bytearray(sector)
+    volume[0:7] = b"\x01CD001\x01"
+    volume[40:72] = b"TEST-DISC".ljust(32)
+    volume[80:88] = struct.pack("<I", length // sector) + struct.pack(">I", length // sector)
+    volume[128:132] = struct.pack("<H", sector) + struct.pack(">H", sector)
+    record = bytearray(sector)
+    record[0:7] = b"\x00CD001\x01"
+    record[7:30] = b"EL TORITO SPECIFICATION"
+    record[71:75] = struct.pack("<I", 19)
+    end = bytearray(sector)
+    end[0:7] = b"\xffCD001\x01"
+    catalogue = bytearray(sector)
+    catalogue[0:2] = b"\x01\xef"
+    catalogue[30:32] = b"\x55\xaa"
+    catalogue[28:30] = struct.pack("<H", -sum(struct.unpack("<16H", catalogue[:32])) & 0xffff)
+    catalogue[32:44] = struct.pack("<BBHBBHI", 0x88, 0, 0, 0xef, 0, 0, first)
+    with open(source, "rb") as disk, open(path, "wb") as disc:
+        disc.write(bytes(16 * sector) + volume + record + end + catalogue)
+        disk.seek(ESP[0])
+        for _ in range(ESP[1] // MIB):
+            block = disk.read(MIB)
+            if block.count(0) == MIB:
+                disc.seek(MIB, os.SEEK_CUR)
+            else:
+                disc.write(block)
+        disc.truncate(length)
+    return path
+
+
+def more_disks(box):
+    """disks: two more, a disc and two sticks beside the main one; the power button"""
+    name = lambda what: os.path.join(box.work, what)  # noqa: E731
+    data, other = image(name("data-a.img"), b"DATA---A", 32), image(name("data-b.img"), b"DATA---B", 48)
+    disc, stick = image(name("disc.iso"), b"THE-DISC", 8), image(name("stick.img"), b"STICK--1", 16)
+    fixed = image(name("stick-ro.img"), b"STICK-RO", 24)
+    target = Target(box, more=["--disc", disc, "--data-disk", data, "--usb-disk", stick, "--data-disk", other,
+                               "--usb-disk-ro", fixed])
+    try:
+        target.up()
+        since = len(target.said)
+        target.ask(cmd="serial", data="ZGlza3MK")  # disks
+        answer = target.hears(lambda one: "disks" in one, 60, since)
+        found = answer["disks"] if answer else {}
+        size = os.path.getsize(box.disk)
+        virtio = {disk: one["bytes"] for disk, one in found.items() if disk.startswith("vd")}
+        note(virtio == {"vda": size, "vdb": 32 * MIB, "vdc": 48 * MIB}, "the main disk is vda, the data disks vdb and vdc",
+             virtio)
+        usb = {one["bytes"] // MIB: one for one in found.values() if one["usb"]}
+        disc_ = found.get("sr0", {})
+        note(disc_.get("bytes") == 8 * MIB and sorted(usb) == [16, 24], "a disc in a drive and two sticks on USB",
+             sorted(found))
+        places = [usb[mib]["usb"] for mib in (16, 24) if mib in usb]
+        note(places == sorted(places) and not any("." in place for place in places),
+             "the sticks as they were given, and no hub in between", places)
+        note([found.get(disk, {}).get("begins") for disk in ("vdb", "vdc")] == ["DATA---A", "DATA---B"]
+             and [one.get("begins") for one in (disc_, usb.get(16, {}), usb.get(24, {}))]
+             == ["THE-DISC", "STICK--1", "STICK-RO"],
+             "each has the content of its file")
+        wrote = [one["bytes"] // MIB for disk, one in found.items() if one.get("wrote") is True]
+        note(sorted(wrote) == [16, 32, 48], "the guest writes to the data disks and the one stick only",
+             {disk: one.get("wrote") for disk, one in found.items()})
+        target.ask(cmd="pause")
+        refused = target.ask(cmd="shutdown")
+        target.ask(cmd="resume")
+        time.sleep(3)
+        note(refused.get("kind") == "paused" and target.process.poll() is None and target.ask(cmd="status")["ok"],
+             "the power button is refused while it is paused, and is not made up for later", refused)
+        begin = time.monotonic()
+        pressed = target.ask(cmd="shutdown")
+        took = time.monotonic() - begin
+        last, code = target.leave()
+        note(pressed["ok"] and took < 1 and last["reason"] == "guest-stopped" and code == 0 and not target.qemu(),
+             "pressed: answered in %.0f ms, off after %.1f s" % (took * 1000, time.monotonic() - begin))
+        note([begins(path) for path in (data, other, stick, disc, fixed)]
+             == [b"WRITTEN!"] * 3 + [b"THE-DISC", b"STICK-RO"], "the files on the host are what the guest made of them")
+    finally:
+        target.end()
+
+
+def from_a_disc(box):
+    """disc: an empty main disk and a disc; then what is on the main disk comes first"""
+    name = lambda what: os.path.join(box.work, what)  # noqa: E731
+    system = copy(box.disk, name("system.img"))
+    starts_as(system, ESP[0], "disc", "/dev/vdb2")
+    disc = make_disc(name("install.iso"), system)
+    subprocess.run(["mdel", "-i", "%s@@%d" % (system, ESP[0]), "::EFI/BOOT/BOOTX64.EFI"], check=True,
+                   env={**os.environ, "MTOOLS_SKIP_CHECK": "1"})
+    empty, state = image(name("empty.img"), b"", 1024), name("installing")
+    os.mkdir(state)
+    target = Target(box, more=["--data-disk", system, "--disc", disc], disk=empty, state=state)
+    try:
+        guest = target.hears(lambda one: "ready" in one, 90)
+        note(bool(guest) and "started=disc" in guest["started"], "with nothing on the main disk the machine starts from the disc",
+             "%.1f s" % (time.monotonic() - target.started) if guest else "no")
+    finally:
+        target.end()
+    # As after an installation: the same variables, a system on the main disk.
+    installed = copy(box.disk, name("installed.img"))
+    starts_as(installed, ESP[0], "installed", "/dev/vda2")
+    for what, more in (("without the disc", []), ("with a stick that could be started too", ["--usb-disk", "STICK"])):
+        if more:
+            stick = copy(box.disk, name("bootable-stick.img"))
+            starts_as(stick, ESP[0], "stick", "/dev/vda2")
+            more = ["--usb-disk", stick]
+            state = name("with-a-stick")
+            os.mkdir(state)
+        target = Target(box, more=more, disk=installed, state=state)
+        try:
+            guest = target.hears(lambda one: "ready" in one, 90)
+            said = re.findall(r"started=(\w+)", guest["started"]) if guest else []
+            note(said == ["installed"], "%s the main disk starts" % what, said)
+        finally:
+            target.end()
+
+
 def main():
     words = [word for word in sys.argv[1:] if not word.startswith("-")]
-    missing = [name for name in ("debugfs", "mkfs.fat", "mcopy", "sfdisk", "qemu-system-x86_64") if not shutil.which(name)]
+    missing = [name for name in ("debugfs", "mkfs.fat", "mcopy", "mdel", "sfdisk", "qemu-system-x86_64") if not shutil.which(name)]
     if not os.path.exists("/usr/lib/systemd/boot/efi/systemd-bootx64.efi"):
         missing.append("systemd-boot")
     if missing or not os.access("/dev/kvm", os.W_OK):
@@ -359,7 +518,7 @@ def main():
     try:
         box = Box(work)
         subprocess.run(["bash", os.path.join(HERE, "target/make-disk.sh"), IMAGE, box.disk], check=True)
-        for test in (the_first_start, the_second_start, the_ends):
+        for test in (the_first_start, the_second_start, the_ends, more_disks, from_a_disc):
             if words and not any(word in test.__doc__ for word in words):
                 continue
             print("--- %s" % test.__doc__, flush=True)

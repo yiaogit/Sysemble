@@ -18,7 +18,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sysemble_api::{
-    ApiError, CheckpointExportParams, CheckpointImportParams, ErrorCode, Exported,
+    ApiError, Arch, CheckpointExportParams, CheckpointImportParams, ErrorCode, Exported,
     ImageExportParams, ImageImportParams, ImageImported, InputFile, InputRole, NetworkMode,
     PortableStarted, ReplayState, StateImported, StateRmParams, StateRmResult, WithheldInput,
 };
@@ -509,7 +509,10 @@ impl Supervisor {
             let file = open_named(&path)?;
             crate::target::peer::clone::check_image_file(&file, &params.image)
                 .map_err(|refusal| ApiError::invalid(refusal.0))?;
-            let arch = params.arch.clone().unwrap_or_else(|| "aarch64".to_string());
+            let arch = params.arch.clone().unwrap_or_else(|| {
+                let here = self.config.arch.unwrap_or(Arch::Aarch64);
+                here.as_str().to_string()
+            });
             ("disk", reference, arch, vec![(DISK.to_string(), file)])
         } else {
             if params.name.is_some() || params.arch.is_some() {

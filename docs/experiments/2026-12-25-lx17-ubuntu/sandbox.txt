@@ -1,0 +1,13 @@
+runtime real E2E: image=/home/tester/sysemble/engine/vm/image/build ref=sysemble-vm:0.5.0
+home=/home/tester/e2e/sandbox/home repo=/home/tester/e2e/sandbox/repo
+
+PASS R01 host ready at /home/tester/e2e/sandbox/home/run/api.sock
+PASS R02 version sees the running runtime: runtime: 0.0.1 (ready)
+PASS R03 doctor: runtime half returned ok
+PASS R04 env up ready in 8559 ms (address=192.168.64.200 mac=02:00:cf:44:89:fe pid=21572)
+PASS R05 K2 layout, sparse disk (1447120896 bytes allocated), records, lease, host key, helper parent
+
+SUMMARY 5 passed, 0 failed, 0 skipped
+
+kept: /home/tester/e2e/sandbox
+END rc=0

@@ -108,7 +108,7 @@
   "只有平级被测机（`backend: peer`）有窗口，模拟的被测机用工位页里的画面。其余与 `env.window` 相同：只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；`open` 打开或提到最前，`fullscreen` 进入或退出全屏，`close` 收起。被测机停下之前窗口会自动收起。": "Only a peer target (`backend: peer`) has a window; for an emulated target use the picture on the workspace page. Otherwise the same as `env.window`: it can only be called by `actor: user` (the app's interface), and only holds while the user controls the workspace; `open` opens the window or brings it to the front, `fullscreen` enters or leaves full screen, `close` closes it. The window is closed automatically before the target stops.",
   "只核对这一条；省略时核对全部": "Check only this one; if omitted, all of them",
   "只用于原始盘：在另一台机器上叫什么": "for a raw disk: what it is called on the other machine",
-  "只用于原始盘：它的架构，缺省 aarch64": "for a raw disk: its architecture, aarch64 by default",
+  "只用于原始盘：它的架构，缺省与宿主相同": "for a raw disk: its architecture, the host's by default",
   "只看 pass、fail 或 inconclusive": "Only pass, fail or inconclusive",
   "只看成功（ok）或不是成功（error）的记录": "Only successful (ok) or unsuccessful (error) entries",
   "只看某个工位的记录": "Only this workspace's entries",

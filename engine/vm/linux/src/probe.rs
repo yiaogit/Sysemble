@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 
 use crate::error::HelperError;
 use crate::kvm;
+use crate::share;
 use crate::sys::Programs;
 
 /// For all programs together: `doctor` waits two seconds for the whole probe.
@@ -70,6 +71,7 @@ impl Report {
             "SYSEMBLE_VM_VIRTIOFSD",
             &virtiofsd,
         ));
+        problems.extend(too_old("virtiofsd", share::OLDEST, &virtiofsd));
         let supported = problems.is_empty();
         if supported {
             problems.push("ok: KVM, QEMU and virtiofsd are usable.".into());
@@ -271,6 +273,25 @@ fn program_problem(name: &str, variable: &str, program: &Option<Program>) -> Opt
     }
 }
 
+/// A program whose version is known and below the one that is needed. A version
+/// that cannot be read says nothing.
+fn too_old(name: &str, oldest: (u32, u32), program: &Option<Program>) -> Option<String> {
+    let program = program.as_ref()?;
+    let version = program.version.as_ref().ok()?;
+    let mut numbers = version
+        .split(|letter: char| !letter.is_ascii_digit())
+        .map(str::parse);
+    let found = (numbers.next()?.ok()?, numbers.next()?.ok()?);
+    (found < oldest).then(|| {
+        format!(
+            "{name} {version} is too old: {}.{} or a later one is needed ({}).",
+            oldest.0,
+            oldest.1,
+            program.path.display()
+        )
+    })
+}
+
 /// `uname -m` and `uname -r`.
 fn machine_and_kernel() -> (String, String) {
     // SAFETY: a `utsname` of zeros is valid, and uname ends its strings with 0.
@@ -460,6 +481,37 @@ mod tests {
             program_problem("QEMU", variable, &None).as_deref(),
             Some("QEMU was not found.")
         );
+    }
+
+    #[test]
+    fn a_virtiofsd_without_what_a_workspace_needs_is_a_problem() {
+        let directory = TempDir::new("old");
+        for (version, problem) in [
+            (
+                "1.10.0",
+                Some("virtiofsd 1.10.0 is too old: 1.13 or a later one"),
+            ),
+            ("0.9.9", Some("too old")),
+            ("1.13.0", None),
+            ("1.13.0-rc1", None),
+            ("2.0.0", None),
+            ("unknown", None),
+        ] {
+            let programs = Programs {
+                virtiofsd: Some(program(
+                    &directory,
+                    &format!("virtiofsd-{version}"),
+                    &format!("echo virtiofsd {version}"),
+                )),
+                ..Programs::default()
+            };
+            let report = Report::gather(None, &programs, BuildMode::default());
+            assert!(!report.supported);
+            match problem {
+                Some(words) => assert!(report.reason.contains(words), "{}", report.reason),
+                None => assert!(!report.reason.contains("too old"), "{}", report.reason),
+            }
+        }
     }
 
     #[test]

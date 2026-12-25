@@ -1,0 +1,2 @@
+apparmor="DENIED" operation="mknod" class="file" profile="passt" name="/var/tmp/outside/home/workspaces/dev/logs/passt.pid" comm="passt.avx2" requested_mask="c" denied_mask="c" fsuid=1000 ouid=1000
+apparmor="DENIED" operation="mount" class="mount" info="failed mntpnt match" error=-13 profile="unprivileged_userns" name="/" comm="virtiofsd" flags="rw, rslave"

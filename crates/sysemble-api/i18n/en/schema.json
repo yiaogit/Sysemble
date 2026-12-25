@@ -72,7 +72,7 @@
   "只有 `backend` 是 `peer` 时才有：这台被测机的窗口与当前画面的大小。": "Only present when `backend` is `peer`: this target's window and the size of its current picture.",
   "只有 `removable` 有：那个文件的路径。": "Only for `removable`: the file's path.",
   "只用于原始盘：在另一台机器上叫什么（`名字:x.y.z`）。": "For a raw disk: what it is called on the other machine (`name:x.y.z`).",
-  "只用于原始盘：它的架构；缺省 `aarch64`。": "For a raw disk: its architecture; `aarch64` by default.",
+  "只用于原始盘：它的架构；缺省与宿主相同。": "For a raw disk: its architecture; the host's by default.",
   "只看某个工位的记录（匹配记录的 `target`）。": "Only this workspace's entries (matched against the entry's `target`).",
   "只看某个方法的记录，例如 `env.exec`。": "Only this method's entries, for example `env.exec`.",
   "只看这一个。": "Only this one.",

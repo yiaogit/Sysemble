@@ -1,0 +1,22 @@
+runtime real E2E: image=/home/tester/sysemble/engine/vm/image/build ref=sysemble-vm:0.5.0
+home=/home/tester/e2e/last/home repo=/home/tester/e2e/last/repo
+
+PASS R01 host ready at /home/tester/e2e/last/home/run/api.sock
+PASS R02 version sees the running runtime: runtime: 0.0.1 (ready)
+PASS R03 doctor: runtime half returned ok
+PASS R04 env up ready in 9222 ms (address=192.168.64.200 mac=02:b2:18:60:a3:fa pid=42752)
+
+--- MP segment (peer targets 0025, first and second package P1a, P1b, P2a) ---
+PASS R500 image debian-13-generic-amd64 (cached, raw sha256 0fb6e59ae0bd); mp-c0ae70 ready; reader copy ready; SSH copy ready; verdict fixture ready
+     R500 took 33 s
+
+--- sealed verdicts that go into a peer target (MP2b) ---
+PASS R530 build-checker: OK sysemble-checker:1.1.0, amd64, 44040192 bytes, sha256 6b872ad46b930a13365930066ec8c67f10829bf64d2d1bef56df13c8978b4d19
+     R530 took 0 s
+PASS R539 the checker first answered after 8852 8845 9907 ms; steps: put 512,exec 391,sha256 335,get 609,put 674,exec 380,sha256 335,get 563,put 481,exec 390,sha256 356,get 511,
+     R539 took 53 s
+
+SUMMARY 7 passed, 0 failed, 0 skipped
+
+kept: /home/tester/e2e/last
+END rc=0

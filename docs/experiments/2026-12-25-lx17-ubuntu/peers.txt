@@ -1,0 +1,200 @@
+runtime real E2E: image=/home/tester/sysemble/engine/vm/image/build ref=sysemble-vm:0.5.0
+home=/home/tester/e2e/peers2/home repo=/home/tester/e2e/peers2/repo
+
+PASS R01 host ready at /home/tester/e2e/peers2/home/run/api.sock
+PASS R02 version sees the running runtime: runtime: 0.0.1 (ready)
+PASS R03 doctor: runtime half returned ok
+PASS R04 env up ready in 9209 ms (address=192.168.64.200 mac=02:db:53:53:d0:9b pid=23362)
+
+--- MP segment (peer targets 0025, first and second package P1a, P1b, P2a) ---
+PASS R500 image debian-13-generic-amd64 (cached, raw sha256 0fb6e59ae0bd); mp-216459 ready; reader copy ready; SSH copy ready; verdict fixture ready
+     R500 took 33 s
+PASS R501 login prompt on the serial console 10.3s after up; status backend=peer, helper running, network ssh, graphics
+     R501 took 10 s
+PASS R502 nothing reads the screen here: its picture changed with [Ab1 XY &()_+ : " > ?], and a check that waits for text on it is refused (R508 has every character)
+     R502 took 4 s
+PASS R503 memory_mb 4763 refused by memory: memory 6144 MiB would become 10907 MiB (limit 9200 MiB); occupied by: mp-216459 (4096 MiB), mp-216459/pa (2048 MiB); virtual machines of other programs on this 
+     R503 took 0 s
+PASS R504 corners, middle, click and wheel as the guest saw them: OK range x 0..32767 y 0..32767; positions [(12, 20), (32755, 20), (12, 32747), (32755, 32747), (16396, 16404)]; keys [(272, 1), (272, 0)]; wheel [(8, -1), (11, -120), (8, -1), (11, -120)]
+     R504 took 29 s
+PASS R508 [Ab1 XYZ !@#$%^&*()_+{}|:"<>?~] arrived at the guest's console byte for byte
+     R508 took 8 s
+PASS R505 a third peer target refused by number
+     R505 took 0 s
+PASS R506 pe: down --keep kept the clone and mp-mark-1f8b534f, up again, down removed it
+     R506 took 9 s
+PASS R507 bisect and baseline verdict keep the old refusal; assert text in both entries and a sealed assert exec without a way in answer with the table; no job, no evidence
+     R507 took 0 s
+PASS R509 address 192.168.127.2 7.3s after up; target exec: [Linux x86_64]
+     R509 took 8 s
+PASS R510 32 MiB in 0.6s and out 0.6s, sha256 f5489ed2d155 on both sides
+     R510 took 1 s
+PASS R511 gateway ports, an address elsewhere and a name all closed; dropped_outbound 17->27, dropped_to_gateway 0->8
+     R511 took 16 s
+PASS R512 as mp with the password: a command, 1 MiB each way; the password in no record; a wrong one refused (SYSEMBLE_GUEST_UNREACHABLE)
+     R512 took 31 s
+PASS R513 network none: no card, exec refused for good, no socket file; none left at the end
+     R513 took 1 s
+PASS R514 target.status in a stopped workspace: stopped, no stages, access and last frame empty, with a warning
+     R514 took 10 s
+PASS R515 target up --file on a stopped target: BUSY names target up without file and target down to replace it
+     R515 took 0 s
+PASS R516 self-test: boot, wait serial, assert serial and assert stage passed; the same check with its serial text changed failed at that assert
+     R516 took 16 s
+PASS R517 self-test on network ssh with access.ssh: copy, assert exec and assert file_sha256 all passed
+     R517 took 10 s
+PASS R518 sealed peer verdict: one pass and one fail from the same check, both with evidence; virtualized manifest, complete machine, host version 6.8.0-155-generic and NIC line only lo
+     R518 took 27 s
+PASS R519 repeat 2 verdict: gc left the live runner alone, both runs have records in one evidence, the runner directory and helper are gone
+     R519 took 21 s
+PASS R520 with two peer targets running a sealed verdict passed; while a verdict was ready env diff returned SYSEMBLE_BUSY
+     R520 took 39 s
+PASS R521 power cut in the self-test and the sealed verdict: the next boot's SEQ-LAST equals the last SEQ-SYNCED before the cut
+     R521 took 54 s
+PASS R522 fixed cost 1.6 s (before first step excluding input/clone 1.6 s, last step to evidence 0.0 s; target 30); input take 2.7 s, checkpoint 1.6 s, clone 0.6 s (observed; raw before first step 4.9 s)
+     R522 took 12 s
+PASS R523 kill -9 at verdict machine ready: the runner directory and peer helper are gone, the job is interrupted, and the MP workspace is ready for the next check
+     R523 took 14 s
+PASS R524 cancel at verdict machine ready: cancelled, inconclusive/cancelled, evidence written and verified; runner directory and peer helper are gone
+     R524 took 6 s
+
+--- sealed verdicts that go into a peer target (MP2b) ---
+PASS R530 build-checker: OK sysemble-checker:1.1.0, amd64, 44040192 bytes, sha256 6b872ad46b930a13365930066ec8c67f10829bf64d2d1bef56df13c8978b4d19
+     R530 took 0 s
+PASS R531 copy in, assert exec, assert file_sha256 and copy out of 3 MB passed in a sealed verdict (e9)
+     R531 took 16 s
+PASS R532 a wrong exit code, output and digest, a file that is not there and a command over its limit are each a fail
+     R532 took 79 s
+PASS R533 password login before and after a power cut, one host key in each boot; a wrong password is inconclusive/no_access
+     R533 took 51 s
+PASS R534 one checker and one judged machine, in no list, no listening port on the host, nothing in the workspace; the judged machine reaches nothing
+     R534 took 38 s
+PASS R535 manifest, checker/checker.json (image 6b872ad46b93), one record for each step; no key, no password
+     R535 took 0 s
+PASS R536 after a pass, a fail and a cancel: no runner directory, no helper, no socket file
+     R536 took 37 s
+PASS R537 the checker killed at work: inconclusive, tool_error, the reason in the step and in checker.json; nothing left
+     R537 took 19 s
+FAIL R538  cannot tell what the workspace takes (taken=4096, budget 4763): {"data":{"envs":[{"address":"192.168.64.200","memory_mb":4096,"name":"mp-216459","owner":"agent","session":"m1","state":"ready"}]},"job":null,"ok":true,"warnings":[]} ;
+     R538 took 19 s
+FAIL R539  mp/check-b-pass.yaml: rc=79, expected 0 SYSEMBLE_INTERNAL: {"error":{"code":"SYSEMBLE_INTERNAL","message":"the verdict's disk needs 2142105600 bytes free where verdicts keep it, and there are 2032807936 free","next":null,"retryable":false},"job":"j1dqg8meo39","ok":false} ; mp/check-b-pass.yaml: expected pass: {"state":null,"verdict":null,"steps":[]};
+     R539 took 39 s
+
+--- EV segment (evidence that leaves the app, 0032) ---
+PASS R780 sealed verdict of ev-f5df3b on a peer target failed as written; evidence e1
+     R780 took 28 s
+PASS R781 bundle of e1: its files are there, sha256sum accepts the manifest, the report stands alone
+     R781 took 0 s
+PASS R782 the standalone verifier accepts a copy of the bundle, without the runtime's environment
+     R782 took 0 s
+PASS R783 a changed, a removed and an added file and a verdict turned round are all found
+     R783 took 0 s
+PASS R784 junit.xml is well-formed: one suite, four cases, one failure, the evidence's id
+     R784 took 0 s
+PASS R785 results.sarif: version 2.1.0, one rule, one result with the machine as its place
+     R785 took 0 s
+PASS R786 no export into the runtime's directory or over files; a report in Spanish
+     R786 took 0 s
+PASS R787 signing waits for the user; an approval without the device owner's verification is refused
+     R787 took 0 s
+PASS R788 approved with the device owner's verification: signed with a throwaway key; the verifier and ssh-keygen accept it
+     R788 took 0 s
+PASS R789 an edit after signing and a key that is not on the reader's list are found; the export and the signature are in the history
+     R789 took 0 s
+EV segment took 30 s
+
+--- BL segment (security baseline checks 0033) ---
+PASS R790 bl-cfa1f9 ready; image debian-13-generic-amd64 (cached) in the state the baseline asks for
+     R790 took 22 s
+PASS R791 R791 packet-filter-power-cut: passes on the prepared machine, fails with its defect (the packet filter after the power cut is not the one before it)
+     R791 took 51 s
+PASS R792 R792 declared-tcp-ports: passes on the prepared machine, fails with its defect (listening without being declared: 47021)
+     R792 took 40 s
+PASS R793 R793 ssh-keys-only: passes on the prepared machine, fails with its defect (passwordauthentication is 'yes')
+     R793 took 44 s
+PASS R794 R794 privileged-programs: passes on the prepared machine, fails with its defect (/usr/local/bin/sysemble-defect-setuid)
+     R794 took 40 s
+PASS R795 R795 services-after-reboot: passes on the prepared machine, fails with its defect (sysemble-defect-failed.service)
+     R795 took 64 s
+PASS R796 R796 audit-disk-full: passes on the prepared machine, fails with its defect (audit records are not in)
+     R796 took 89 s
+PASS R797 R797 declared-tcp-ports/check.outside.yaml as a sealed verdict passes, evidence e1
+     R797 took 88 s
+PASS R798 R798 ssh-keys-only/check.outside.yaml as a sealed verdict passes, evidence e2
+     R798 took 20 s
+PASS R799 R799 packet-filter-power-cut/check.yaml as a sealed verdict passes, evidence e3
+     R799 took 33 s
+BL segment took 497 s
+
+--- SB segment (software inventory 0036) ---
+PASS R830 sb-b961fb ready; two copies of debian-13-generic-amd64 (cached) that differ in three small packages
+     R830 took 20 s
+PASS R831 inventories of both sealed copies, taken from the checker machine: evidence e1 and e2
+     R831 took 37 s
+PASS R832 a second verdict on the same image gives the same file, byte for byte
+     R832 took 19 s
+PASS R833 a package that must not be there and one that must are each named, and the verdict is a fail
+     R833 took 18 s
+PASS R834 a self-test asks from the workspace's own tool, comes to the same inventory and keeps no file
+     R834 took 12 s
+PASS R835 dpkg-query in the machine lists as many (324), and the package database was not written to
+     R835 took 27 s
+PASS R836 sbom-diff e1 e2: one changed, one added, one removed, the rest the same
+     R836 took 0 s
+PASS R837 without a package database there is no conclusion and no inventory, and the check goes on
+     R837 took 12 s
+PASS R838 the bundle of e1 carries the inventory; the verifier accepts it, and finds a changed one
+     R838 took 0 s
+PASS R839 the workspace before and after a package was installed (e5, e6): the comparison and the report name exactly that package
+     R839 took 24 s
+SB segment took 174 s
+
+--- PRB segment (assert probe, 0035) ---
+PASS R820 prb-f6a433 ready; image debian-13-generic-amd64 (cached), keys only, everything but SSH dropped; the checker's image is in place
+PASS R821 open, reset, rejected and dropped ports are told apart (e1)
+     R821 took 33 s
+PASS R822 a wrong expectation fails; no answer is neither open nor closed
+     R822 took 112 s
+PASS R823 the shipped outside file of ssh-keys-only passes: the service offers publickey only (e6)
+     R823 took 17 s
+PASS R824 with password login planted the same file fails
+     R824 took 21 s
+PASS R825 the shipped outside file of declared-tcp-ports passes on a machine that drops the rest (e8)
+     R825 took 80 s
+PASS R826 with the undeclared port planted and let through the same file fails at 47021
+     R826 took 73 s
+PASS R827 a self-test and an emulated target are refused at once, with what to do instead
+     R827 took 0 s
+PASS R828 the evidence names the seven ports, says of each look that the checker made it and what it saw, and holds no key
+     R828 took 0 s
+PASS R829 both looks before and after a power cut; probe_tcp 177 ms,probe_ssh 192 ms,probe_tcp 166 ms,probe_ssh 191 ms, nothing left behind
+     R829 took 29 s
+
+--- NW segment (port forwards, a target that reaches out, sound 0029) ---
+PASS R850 nw-97fbb7 serves a page of 8 MiB; the peer target's image is ready
+     R850 took 21 s
+PASS R851 waited for the user, then 8 MiB the same on 127.0.0.1:53327; closed from the workspace (closed 192.168.64.1), the host's address on its network refused; servers on 127.0.0.1 and ::1 alone reached too; asked again: unchanged
+     R851 took 6 s
+PASS R852 8 MiB the same on 127.0.0.1:45737; 32 more, eight at once, with 5 commands over SSH beside them in 1474 ms
+     R852 took 11 s
+PASS R853 closed by target down, handback, env down and kill -9 of the runtime; none came back with the next start
+     R853 took 24 s
+PASS R854 127.0.0.1:47843 taken: SYSEMBLE_BUSY; port 80: SYSEMBLE_INVALID_ARGUMENT
+     R854 took 0 s
+PASS R855 three starts, three times asked; two cards, the way out by 02:34:23:3d:2b:ff each time; open 1.1.1.1/443 closed deb.debian.org/80  ; SSH and a forward beside it
+     R855 took 40 s
+PASS R856 denied: nothing started; without outbound one card, nothing outside answers, no sound device
+     R856 took 17 s
+PASS R857 no sound on this host: a target that asks for it is refused by name, before anybody is asked and before anything starts
+     R857 took 0 s
+PASS R858 self-test and verdict of a definition with outbound and sound: pass, neither on any helper's command line
+     R858 took 25 s
+PASS R859 18 rows of forwards, with who closed them; the chain holds
+     R859 took 0 s
+NW segment took 149 s
+
+SUMMARY 87 passed, 2 failed, 0 skipped
+FAILED: R538 R539
+
+kept: /home/tester/e2e/peers2
+END rc=1

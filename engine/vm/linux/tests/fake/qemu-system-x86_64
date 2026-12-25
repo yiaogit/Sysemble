@@ -58,6 +58,8 @@ DEVICES = {
     "bochs-display": PCI | {"xres", "yres", "xmax", "ymax", "edid", "refresh_rate", "vgamem", "big-endian-framebuffer"},
     "qemu-xhci": PCI | {"p2", "p3", "slots", "intrs"},
     "usb-tablet": {"id", "bus", "port", "display", "head", "serial", "usb_version", "pcap", "attached"},
+    "usb-storage": {"id", "bus", "port", "drive", "serial", "removable", "commandlog", "bootindex", "pcap"},
+    "ide-cd": {"id", "bus", "unit", "drive", "serial", "bootindex", "ver", "model"},
     "usb-kbd": {"id", "bus", "port", "display", "serial", "usb_version", "pcap", "attached"},
 }
 BUSES = {"virtio-serial-pci", "pcie-root-port", "qemu-xhci"}
@@ -522,7 +524,7 @@ class Machine:
                 other["driver"] == "virtio-serial-pci" for other in self.devices):
             raise Bad("No 'virtio-serial-bus' bus found for device '%s'" % driver)
         bus = found.get("bus")
-        buses = {"pcie.0"} | {other.get("id") for other in self.devices if other["driver"] in BUSES}
+        buses = {"pcie.0"} | {"ide.%d" % number for number in range(6)} | {other.get("id") for other in self.devices if other["driver"] in BUSES}
         if bus and bus not in buses and bus.rsplit(".", 1)[0] not in buses:
             raise Bad("Bus '%s' not found" % bus)
         for key, there in (("drive", self.drives), ("netdev", self.netdevs), ("chardev", self.chardevs),
@@ -533,7 +535,7 @@ class Machine:
                 if key != "rng" and there[found[key]].get("used"):
                     raise Bad("Property '%s.%s' can't take value '%s', it's in use" % (driver, key, found[key]))
                 there[found[key]]["used"] = True
-        if driver == "virtio-blk-pci" and "drive" not in found:
+        if driver in ("virtio-blk-pci", "usb-storage", "ide-cd") and "drive" not in found:
             raise Bad("drive property not set")
         if driver == "vhost-user-fs-pci":
             if not found.get("chardev") or not 0 < len(found.get("tag", "").encode()) <= 36:
@@ -615,6 +617,9 @@ class Machine:
                     "format": self.drives[device["drive"]]["format"],
                     "read_only": self.drives[device["drive"]]["read_only"]}
                    for device in self.devices if device["driver"] == "virtio-blk-pci"],
+            removable=[{"device": device["driver"], "file": self.drives[device["drive"]]["file"],
+                        "read_only": self.drives[device["drive"]]["read_only"]}
+                       for device in self.devices if device["driver"] in ("usb-storage", "ide-cd")],
             shares=self.shares,
             nics=[{"mac": device.get("mac"), "netdev": device.get("netdev")}
                   for device in self.devices if device["driver"] == "virtio-net-pci"],

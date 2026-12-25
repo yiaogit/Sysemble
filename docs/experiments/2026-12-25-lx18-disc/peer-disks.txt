@@ -1,0 +1,27 @@
+up: ready
+target: {"access":"ssh","arch":"x86_64","backend":"peer","created":true,"display":true,"memory_mb":1024}
+== first start
+sda 32768 ro=1 STICK-RO usb port 2
+sdb 32768 ro=0 STICK--1 usb port 3
+vda 6291456 ro=0  
+vdb 4194304 ro=0  
+
+== writing
+vdb ok
+sda refused
+sdb ok
+
+devices: qemu-xhci,id=usb,p2=8,p3=8 virtio-blk-pci,drive=disk0 virtio-blk-pci,drive=disk1 usb-storage,bus=usb.0,drive=disk2 usb-storage,bus=usb.0,drive=disk3 
+== stopped and started again
+true
+true
+sda 32768 ro=0 WRITTEN- usb port 3
+sdb 32768 ro=1 STICK-RO usb port 2
+vda 6291456 ro=0  
+vdb 4194304 ro=0 WRITTEN- 
+
+== the repository's files: STICK--1 STICK-RO
+down: true
+check.run: ["pass",null,null]
+verify.run: "a sealed verdict on a peer target cannot have extra disks yet"
+END
