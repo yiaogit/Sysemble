@@ -1,0 +1,11 @@
+#!/usr/bin/bash
+export PATH=/usr/bin
+mkdir -p /proc /sys /dev /newroot
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs dev /dev
+mount -t tmpfs -o size=512m tmpfs /newroot
+mkdir -p /newroot/{usr,proc,sys,dev,run,tmp,etc/ssh,root,home/dev,work,data,var/empty}
+mount -t virtiofs -o ro hostusr /newroot/usr || echo "LX: no hostusr"
+ln -s usr/bin /newroot/bin; ln -s usr/bin /newroot/sbin; ln -s usr/lib /newroot/lib; ln -s usr/lib /newroot/lib64
+cp /init2 /newroot/init2
+umount /proc /sys /dev
+exec switch_root /newroot /init2
