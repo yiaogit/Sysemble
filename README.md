@@ -198,6 +198,7 @@ A desktop app hosts the runtime and shows what needs you.
 - **Take over** a workspace and the agent's new changes are refused until you **hand back**; commands already running finish.
 - **Use the machine yourself.** After taking over, open the workspace or a peer target in a native window: keyboard and mouse go into it, it scales and goes full screen, and one menu item types the text of your clipboard into it (up to 600 characters of a US keyboard; text with line breaks asks first). The window closes when you hand back ([acceptance record](docs/acceptance/MV-on-screen.md)).
 - **Open a port.** A server in a workspace or a peer target can be reached at a port of `127.0.0.1` on your Mac, and from nowhere else. You open one in the app; the agent asks with `sysemble env forward`, which waits for you by default. It closes when the machine stops, when you hand back and when the runtime ends, and none opens again by itself ([real-machine record](docs/acceptance/NW-real-machine.md)).
+- **Suspend and resume.** Put a machine you have taken over aside with its memory: the Mac has that memory back, and later the same programs go on where they were. In our run a workspace took 1.5 s to put away and 2 s to be back; ten times in a row worked. Only you can do it, in the app, for a workspace with a display and for peer targets, and only while the screen of the Mac is unlocked. After an update of macOS or Sysemble it cannot go on: you drop the memory and start from the disk ([record](docs/experiments/2026-12-25-s31-s37-suspend.md)).
 - **A way out and sound, where asked for.** A peer target whose definition says `outbound: true` gets a second network card that reaches the internet; every start of it asks you, also when the approval for network access is switched off. A machine with a display can have sound output, no microphone. The machine that gives a sealed verdict has neither.
 - **Machines** shows one page for each machine: its picture, who is in control, and its own timeline. What the agent says and what a sealed verdict shows are marked differently everywhere.
 - **Records** puts verdicts and recorded requests of all machines in one list that can be filtered; a verdict opens on its steps, screen frames and serial log.
@@ -268,7 +269,7 @@ Not implemented yet. The plan of record is [docs/plan/M-task-plan.md](docs/plan/
 
 - **Trust.** Formal signing and notarization; a release gate that signs a declaration for an artifact once its checks and `minimal` pass and you approve; signatures over the record; baselines protected by the same signature.
 - **More targets.** The reference build moved into the workspace, verdicts on multiple peer targets, checkpoints and faults, Android, virtual hardware profiles, and a Linux host.
-- **A usable virtual machine.** Suspend and resume, a machine created from an install disc. The order of work is in [docs/plan/M-task-plan-v4.md](docs/plan/M-task-plan-v4.md); the first design is [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md).
+- **A usable virtual machine.** A machine created from an install disc, more disks, taking a machine in and out as files. The order of work is in [docs/plan/M-task-plan-v4.md](docs/plan/M-task-plan-v4.md); the first design is [docs/design/0027-usable-vm.md](docs/design/0027-usable-vm.md).
 - **Evaluation** on complex scenarios.
 
 ## Repository layout
