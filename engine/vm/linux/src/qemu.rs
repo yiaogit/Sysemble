@@ -274,7 +274,10 @@ struct Processes {
 /// Why QEMU does not run.
 enum Trouble {
     /// It ended by itself. Another port may help.
-    Ended { status: ExitStatus, log: String },
+    Ended {
+        status: ExitStatus,
+        log: String,
+    },
     Other(HelperError),
 }
 
@@ -963,7 +966,8 @@ mod tests {
                         say(json!({ "event": "RESET",
                             "data": { "guest": true, "reason": "guest-reset" } }));
                     } else if has("breaks") {
-                        eprintln!("KVM internal error. Suberror: 1");
+                        // Not `eprintln`: a test's own output is kept back.
+                        sys::write_stderr("KVM internal error. Suberror: 1");
                         say(json!({ "event": "STOP" }));
                     } else if has("takes-long-to-leave") {
                         say(json!({ "event": "SHUTDOWN",
@@ -1100,7 +1104,11 @@ mod tests {
 
         /// Every process that was started is gone, and reaped.
         fn assert_nothing_left(&self) {
-            for process in [self.processes("qemu.pids"), self.processes("virtiofsd.pids")].concat()
+            for process in [
+                self.processes("qemu.pids"),
+                self.processes("virtiofsd.pids"),
+            ]
+            .concat()
             {
                 assert!(
                     !Path::new(&format!("/proc/{process}")).exists(),

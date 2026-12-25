@@ -410,7 +410,10 @@ mod tests {
         );
         monitor.join().expect("the monitor's script");
         assert_eq!(names(&mut qmp), ["A", "B"]);
-        assert!(qmp.next_event().is_err(), "the monitor has left by now");
+        // Not at once: a child that another test is starting may hold a copy of the
+        // monitor's end for a moment.
+        assert!(qmp.wait_event("NEVER", SOON).is_err());
+        assert!(qmp.next_event().is_err(), "the monitor has left");
     }
 
     #[test]
