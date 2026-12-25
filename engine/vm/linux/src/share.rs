@@ -20,7 +20,7 @@ pub const REPO_TAG: &str = "sysemble-repo";
 pub const CONTROL_TAG: &str = "sysemble-control";
 
 /// How long virtiofsd may take to answer; it needs a few milliseconds.
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub struct Share {
@@ -282,6 +282,8 @@ pub(crate) mod tests {
     }
 
     pub(crate) const PRETEND: &str = "SYSEMBLE_VM_PRETEND_ARGUMENTS";
+    /// Set for a virtiofsd that stays when QEMU is gone.
+    pub(crate) const LINGER: &str = "SYSEMBLE_VM_PRETEND_LINGER";
 
     pub(crate) fn pretend_virtiofsd(directory: &Path, prologue: &str) -> PathBuf {
         pretend(
@@ -314,6 +316,9 @@ pub(crate) mod tests {
             let mut answer = request.to_vec();
             answer.extend_from_slice(&[0; 8]);
             connection.write_all(&answer).expect("a reader");
+        }
+        if std::env::var_os(LINGER).is_some() {
+            std::thread::sleep(Duration::from_secs(60));
         }
     }
 

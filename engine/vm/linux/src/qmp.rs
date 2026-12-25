@@ -435,6 +435,31 @@ mod tests {
     }
 
     #[test]
+    fn once_there_is_no_event_the_descriptor_is_quiet() {
+        let (hold, release) = std::sync::mpsc::channel::<()>();
+        let (mut qmp, monitor) = opened(move |monitor| {
+            // More than one read takes, and half a message at the end.
+            let event = format!(
+                "{{\"event\": \"E\", \"data\": \"{}\"}}\r\n",
+                "x".repeat(700)
+            );
+            monitor.say(&(event.repeat(100) + "{\"event\": \"LAST\"}\r\n{\"event\""));
+            let _ = release.recv();
+        });
+        qmp.wait_event("LAST", SOON).expect("the last one");
+        let deadline = Instant::now() + SOON;
+        // The half may come a moment after the rest.
+        while qmp.partial.is_empty() && Instant::now() < deadline {
+            qmp.receive();
+        }
+        assert_eq!(names(&mut qmp).len(), 100);
+        assert_eq!(qmp.next_event(), Ok(None));
+        assert!(!sys::readable(&qmp.socket, Duration::ZERO));
+        drop(hold);
+        monitor.join().expect("the monitor's script");
+    }
+
+    #[test]
     fn a_late_answer_is_not_taken_for_the_next_command() {
         let (mut qmp, monitor) = opened(|monitor| {
             let (_, first, _) = monitor.command();

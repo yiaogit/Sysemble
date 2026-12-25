@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
+use std::mem::ManuallyDrop;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
@@ -18,16 +19,23 @@ use crate::qmp::Qmp;
 use crate::share::{self, Share, CONTROL_TAG, REPO_TAG};
 use crate::sys::{self, os, ManagedChild, Programs};
 
+// The runtime kills the helper two seconds after the time it allows for a
+// shutdown, and `serve` has a record to write before that. So everything that
+// `stop` waits for must add up to clearly less.
 /// QEMU answers `quit` at once and is gone a moment later; one that is not has
 /// lost its way.
-const QUIT_GRACE: Duration = Duration::from_secs(1);
+const QUIT_GRACE: Duration = Duration::from_millis(750);
+/// After SIGKILL. Only a disk that takes long to flush can hold it up.
+const KILL_GRACE: Duration = Duration::from_millis(250);
 /// QEMU closes its monitor a moment before it ends, but only then.
 const SILENT_GRACE: Duration = Duration::from_secs(2);
-/// virtiofsd ends by itself with QEMU.
-const SHARE_GRACE: Duration = Duration::from_millis(500);
+/// virtiofsd ends by itself with QEMU. For all of them together.
+const SHARES_GRACE: Duration = Duration::from_millis(200);
+/// Nobody is answered while a machine starts, which takes a tenth of a second.
+const START_PATIENCE: Duration = Duration::from_secs(20);
 /// A QEMU whose helper was killed is dying too, but giving back a guest's memory
 /// takes a moment, and until then it holds its disks.
-const DISK_PATIENCE: Duration = Duration::from_secs(5);
+const DISK_PATIENCE: Duration = Duration::from_secs(3);
 /// Less than this and the image's kernel and initrd do not fit.
 const MINIMUM_MEMORY_MIB: u64 = 256;
 
@@ -229,10 +237,9 @@ fn arguments(plan: &LaunchPlan<'_>, wiring: Wiring) -> Vec<OsString> {
              file.driver=file,file.filename="
         );
         add("-blockdev", with(&node, path.as_os_str()));
-        // Where the host cannot write (its disk is full, say), QEMU would stop
-        // the machine and wait for somebody to notice. The guest is told instead.
-        let device = format!("virtio-blk-pci,drive=disk{number},werror=report,rerror=report");
-        add("-device", os(device));
+        // QEMU's own way with errors is kept: when the host's disk is full, it
+        // pauses the machine, and nothing the guest wrote is lost.
+        add("-device", os(format!("virtio-blk-pci,drive=disk{number}")));
     }
 
     line.extend(["-nodefaults", "-no-user-config"].map(os));
@@ -298,6 +305,7 @@ fn start<L: Link>(
     prepare: impl FnOnce() -> Result<L, HelperError>,
 ) -> Result<QemuMachine<L>, HelperError> {
     let options = plan.options;
+    let deadline = Instant::now() + options.ready_timeout.min(START_PATIENCE);
     for disk in &options.extra_disks {
         check_extra_disk(&disk.path)?;
     }
@@ -317,7 +325,7 @@ fn start<L: Link>(
 
     let mut link = prepare()?;
     let running = loop {
-        let trouble = match run_once(plan, programs, &link, serial_input.as_ref(), mac) {
+        let trouble = match run_once(plan, programs, &link, serial_input.as_ref(), mac, deadline) {
             Ok(processes) => break Ok(processes),
             Err(trouble) => trouble,
         };
@@ -326,8 +334,8 @@ fn start<L: Link>(
             Trouble::Other(error) => break Err(error),
         };
         match link.try_again(&log) {
-            Ok(true) => {}
-            Ok(false) => {
+            Ok(true) if !left(deadline).is_zero() => {}
+            Ok(_) => {
                 break Err(HelperError::vm(format!(
                     "QEMU ended before the machine ran ({status}):\n{log}"
                 )))
@@ -337,7 +345,7 @@ fn start<L: Link>(
     };
     let Processes { qemu, qmp, shares } = running.inspect_err(|_| link.close())?;
     let mut machine = QemuMachine {
-        qemu,
+        qemu: ManuallyDrop::new(qemu),
         qmp,
         shares,
         link,
@@ -345,9 +353,9 @@ fn start<L: Link>(
         asked_to_pause: false,
         unsettled: false,
         told_to_end: false,
+        taken_down: false,
         shutdown: None,
-        stopped_itself: false,
-        disk_error_told: false,
+        given_up: None,
         silent: None,
         over: None,
     };
@@ -364,6 +372,7 @@ fn run_once(
     link: &impl Link,
     serial_input: Option<&File>,
     mac: MacAddress,
+    deadline: Instant,
 ) -> Result<Processes, Trouble> {
     let options = plan.options;
     let logs = options.logs_dir();
@@ -404,7 +413,6 @@ fn run_once(
     drop(theirs);
     shares.iter_mut().for_each(Share::handed_over);
 
-    let deadline = Instant::now() + options.ready_timeout.min(Duration::from_secs(60));
     let running = Qmp::open(ours, left(deadline))
         .map_err(|error| error.to_string())
         .and_then(|mut qmp| wait_until_running(&mut qmp, deadline).map(|()| qmp));
@@ -509,7 +517,9 @@ fn left(deadline: Instant) -> Duration {
 
 #[derive(Debug)]
 struct QemuMachine<L: Link> {
-    qemu: ManagedChild,
+    /// Its own `Drop` would wait for the end however long that takes. `stop` has
+    /// done all there is to do, and at the helper's end nothing is left anyway.
+    qemu: ManuallyDrop<ManagedChild>,
     qmp: Qmp,
     shares: Vec<Share>,
     link: L,
@@ -519,11 +529,12 @@ struct QemuMachine<L: Link> {
     /// A pause or resume got no answer: it may still happen.
     unsettled: bool,
     told_to_end: bool,
+    /// `stop` has been through everything once.
+    taken_down: bool,
     /// Why QEMU is about to end, in its own words.
     shutdown: Option<String>,
-    /// QEMU stopped the processors though nobody asked for it.
-    stopped_itself: bool,
-    disk_error_told: bool,
+    /// QEMU gave up on the machine; the text is its name for that state.
+    given_up: Option<String>,
     /// Since when the monitor is gone.
     silent: Option<Instant>,
     /// How it ended; from then on nothing changes any more.
@@ -542,20 +553,28 @@ impl<L: Link> QemuMachine<L> {
                 }
             };
             match event.name.as_str() {
-                "STOP" if self.asked_to_pause => self.paused = true,
-                "STOP" => self.stopped_itself = true,
+                "STOP" => {
+                    self.paused = true;
+                    if !self.asked_to_pause {
+                        self.find_out_why();
+                    }
+                }
                 "RESUME" => self.paused = false,
                 "SHUTDOWN" => {
                     let reason = event.data["reason"].as_str().unwrap_or("unknown");
                     self.shutdown = Some(reason.to_owned());
                 }
-                "BLOCK_IO_ERROR" if !self.disk_error_told => {
-                    self.disk_error_told = true;
+                "BLOCK_IO_ERROR" => {
+                    let text = |name: &str| event.data[name].as_str().unwrap_or("?").to_owned();
+                    let then = match text("action").as_str() {
+                        "stop" => "the machine is paused, and `resume` tries again",
+                        _ => "the guest gets an error",
+                    };
                     sys::write_stderr(&format!(
-                        "sysemble-vm: warning: the host cannot {} the machine's disk ({}); the \
-                         guest gets an I/O error",
-                        event.data["operation"].as_str().unwrap_or("access"),
-                        event.data["reason"].as_str().unwrap_or("no reason given"),
+                        "sysemble-vm: warning: this host cannot {} a disk of the machine ({}); \
+                         {then}",
+                        text("operation"),
+                        text("reason"),
                     ));
                 }
                 // A guest that restarts (`RESET`) goes on running, as it does on
@@ -563,6 +582,18 @@ impl<L: Link> QemuMachine<L> {
                 _ => {}
             }
         }
+    }
+
+    /// QEMU stopped the processors by itself. With a full disk that is a pause
+    /// like any other; anything else cannot be mended. This asks QEMU, which is
+    /// rare enough here; an event about the disk may be held back for a second.
+    fn find_out_why(&mut self) {
+        let answer = self.qmp.execute("query-status", None, KILL_GRACE);
+        let status = answer.unwrap_or_default();
+        self.given_up = status["status"]
+            .as_str()
+            .filter(|status| !matches!(*status, "io-error" | "paused"))
+            .map(str::to_owned);
     }
 
     /// QEMU has ended.
@@ -585,6 +616,13 @@ impl<L: Link> QemuMachine<L> {
         MachineState::Failed(why)
     }
 
+    fn wait_after_kill(&mut self) -> Result<ExitStatus, String> {
+        self.qemu.wait_for(KILL_GRACE).ok_or_else(|| {
+            let process = self.qemu.id();
+            format!("QEMU (process {process}) was killed but has not ended yet")
+        })
+    }
+
     /// QEMU has said so, or has closed its monitor.
     fn is_ending(&self) -> bool {
         let closing = |since: Instant| since.elapsed() < SILENT_GRACE;
@@ -596,9 +634,9 @@ impl<L: Link> QemuMachine<L> {
         if self.silent.is_some() {
             return Some("QEMU runs but its monitor is gone".into());
         }
-        if self.stopped_itself {
+        if let Some(status) = &self.given_up {
             return Some(format!(
-                "QEMU stopped the machine because of an error:\n{}",
+                "QEMU gave up on the machine ({status}):\n{}",
                 self.qemu.log_tail()
             ));
         }
@@ -634,8 +672,6 @@ impl<L: Link> QemuMachine<L> {
         self.qmp.execute(command, None, left(deadline))?;
         self.qmp.wait_event(event, left(deadline))?;
         self.unsettled = false;
-        // Events from before this one must not be taken for later ones.
-        self.take_events();
         Ok(())
     }
 }
@@ -685,6 +721,7 @@ impl<L: Link> Machine for QemuMachine<L> {
         self.asked_to_pause = true;
         self.change("stop", "STOP", deadline)?;
         self.paused = true;
+        self.take_events();
         Ok(())
     }
 
@@ -696,6 +733,8 @@ impl<L: Link> Machine for QemuMachine<L> {
         self.change("cont", "RESUME", deadline)?;
         self.asked_to_pause = false;
         self.paused = false;
+        // In this order: with a disk that is still full it has stopped again.
+        self.take_events();
         Ok(())
     }
 
@@ -709,22 +748,28 @@ impl<L: Link> Machine for QemuMachine<L> {
     fn stop(&mut self, timeout: Duration) -> Result<(), String> {
         // If it ended before, how it did is still to be told.
         self.poll();
+        if self.taken_down {
+            return self.wait_after_kill().map(drop);
+        }
         let deadline = Instant::now() + timeout.min(QUIT_GRACE);
         if self.qemu.poll().is_none() {
             self.told_to_end = true;
             // Without an answer it is killed below.
             let _ = self.qmp.execute("quit", None, left(deadline));
         }
-        let ended = self.qemu.end(left(deadline));
+        if self.qemu.wait_for(left(deadline)).is_none() {
+            // SAFETY: the child is not reaped, so the number is still its own.
+            unsafe { libc::kill(self.qemu.id() as libc::pid_t, libc::SIGKILL) };
+        }
+        let ended = self.wait_after_kill();
+        let deadline = Instant::now() + SHARES_GRACE;
         for share in &mut self.shares {
-            share.end(SHARE_GRACE);
+            share.end(left(deadline));
         }
         self.link.close();
         self.over.get_or_insert(MachineState::Stopped);
-        match ended {
-            Some(_) => Ok(()),
-            None => Err(format!("QEMU (process {}) did not end", self.qemu.id())),
-        }
+        self.taken_down = true;
+        ended.map(drop)
     }
 
     fn ssh_socket(&self) -> Option<&Path> {
@@ -734,7 +779,9 @@ impl<L: Link> Machine for QemuMachine<L> {
 
 impl<L: Link> Drop for QemuMachine<L> {
     fn drop(&mut self) {
-        let _ = self.stop(QUIT_GRACE);
+        if !self.taken_down {
+            let _ = self.stop(QUIT_GRACE);
+        }
     }
 }
 
@@ -743,7 +790,7 @@ mod tests {
     use super::*;
     use crate::options::tests::sample;
     use crate::options::{ExtraDisk, Mode};
-    use crate::share::tests::{pretend, pretend_virtiofsd, word_after};
+    use crate::share::tests::{pretend, pretend_virtiofsd, word_after, LINGER};
     use crate::sys::tests::TempDir;
     use serde_json::json;
     use std::cell::RefCell;
@@ -812,7 +859,7 @@ mod tests {
 -device virtio-rng-pci
 -device virtio-net-pci,netdev=net0,mac=02:00:00:00:00:01,romfile=
 -blockdev driver=raw,node-name=disk0,read-only=off,file.driver=file,file.filename=/state/one/vm-disk.img
--device virtio-blk-pci,drive=disk0,werror=report,rerror=report
+-device virtio-blk-pci,drive=disk0
 -nodefaults
 -no-user-config
 -netdev a network
@@ -854,10 +901,10 @@ mod tests {
                  sysemble.runner=1",
                 "-blockdev driver=raw,node-name=disk1,read-only=on,file.driver=file,\
                  file.filename=/disks/one.img",
-                "-device virtio-blk-pci,drive=disk1,werror=report,rerror=report",
+                "-device virtio-blk-pci,drive=disk1",
                 "-blockdev driver=raw,node-name=disk2,read-only=off,file.driver=file,\
                  file.filename=/disks/two.img",
-                "-device virtio-blk-pci,drive=disk2,werror=report,rerror=report",
+                "-device virtio-blk-pci,drive=disk2",
             ]
         );
     }
@@ -1013,23 +1060,30 @@ mod tests {
             (&socket).write_all(line.as_bytes()).expect("a reader");
         };
         let mut running = true;
+        let mut full = has("disk-full");
+        let mut status = "running";
         say(json!({ "QMP": {} }));
         for line in BufReader::new(&socket).lines() {
             let command: Value = serde_json::from_str(&line.expect("a line")).expect("JSON");
             let id = &command["id"];
             let mut answer = json!({});
             match command["execute"].as_str().expect("a name") {
-                "query-status" => answer = json!({ "running": running }),
+                "query-status" => answer = json!({ "running": running, "status": status }),
                 "stop" => {
                     if has("slow-to-pause") {
                         std::thread::sleep(Duration::from_millis(150));
                     }
-                    running = false;
+                    (running, status) = (false, "paused");
                     say(json!({ "event": "STOP" }));
                 }
                 "cont" => {
-                    running = true;
+                    (running, status) = (true, "running");
                     say(json!({ "event": "RESUME" }));
+                    if full {
+                        // Still full, once. The other event is not repeated.
+                        (running, status, full) = (false, "io-error", false);
+                        say(json!({ "event": "STOP" }));
+                    }
                 }
                 "quit" if has("ignores-quit") => continue,
                 "system_powerdown" if has("closes-its-monitor") => break,
@@ -1045,6 +1099,14 @@ mod tests {
                     } else if has("breaks") {
                         // Not `eprintln`: a test's own output is kept back.
                         sys::write_stderr("KVM internal error. Suberror: 1");
+                        (running, status) = (false, "internal-error");
+                        say(json!({ "event": "STOP" }));
+                    } else if full {
+                        (running, status) = (false, "io-error");
+                        say(
+                            json!({ "event": "BLOCK_IO_ERROR", "data": { "action": "stop",
+                            "operation": "write", "reason": "No space left on device" } }),
+                        );
                         say(json!({ "event": "STOP" }));
                     } else if has("takes-long-to-leave") {
                         say(json!({ "event": "SHUTDOWN",
@@ -1198,6 +1260,18 @@ mod tests {
         }
     }
 
+    /// `serve` sleeps on this descriptor: were it still readable after `poll`, it
+    /// would never sleep.
+    fn assert_quiet(machine: &dyn Machine) {
+        if let Some(fd) = machine.event_fd() {
+            // SAFETY: the machine keeps the descriptor open meanwhile.
+            let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+            assert!(!sys::readable(&fd, Duration::ZERO));
+        }
+    }
+
+    /// Only for machines that say nothing between a `poll` and the look at the
+    /// descriptor after it.
     fn until(machine: &mut dyn Machine, done: impl Fn(&MachineState) -> bool) -> MachineState {
         let deadline = Instant::now() + SOON;
         loop {
@@ -1301,9 +1375,54 @@ mod tests {
         assert_eq!(machine.request_power_off(), Ok(()));
         let why = failure(until(&mut machine, is_over));
         assert!(why.contains("KVM internal error"), "{why}");
+        assert!(why.contains("(internal-error)"), "{why}");
         // It is QEMU that has to be ended now.
         assert_eq!(machine.stop(SOON), Ok(()));
         host.assert_nothing_left();
+    }
+
+    #[test]
+    fn a_full_disk_is_a_pause_that_resume_can_end() {
+        let host = Host::new("disk-full");
+        let mut machine = host.running();
+        assert_eq!(machine.request_power_off(), Ok(()));
+        until(&mut machine, |state| *state == MachineState::Paused);
+        assert_eq!(machine.pause(SOON), Ok(()));
+        // It runs, and stops again: there is still no room.
+        assert_eq!(machine.resume(SOON), Ok(()));
+        until(&mut machine, |state| *state == MachineState::Paused);
+        assert_eq!(machine.resume(SOON), Ok(()));
+        assert_eq!(machine.poll(), MachineState::Running);
+    }
+
+    #[test]
+    fn after_poll_nothing_is_left_to_read() {
+        let host = Host::new("takes-long-to-leave");
+        let mut machine = host.running();
+        machine.poll();
+        assert_quiet(&machine);
+        assert_eq!(machine.pause(SOON), Ok(()));
+        machine.poll();
+        assert_quiet(&machine);
+        assert_eq!(machine.resume(SOON), Ok(()));
+        assert_eq!(machine.request_power_off(), Ok(()));
+        // The power-off is announced and QEMU is still there: the same state,
+        // again and again, and nothing to wake up for but the end.
+        assert_eq!(machine.poll(), MachineState::Running);
+        assert_quiet(&machine);
+        let mut woken = 0;
+        while !is_over(&machine.poll()) {
+            if let Some(fd) = machine.event_fd() {
+                // SAFETY: the machine keeps the descriptor open meanwhile.
+                let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+                woken += u32::from(sys::readable(&fd, SOON));
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        // Its hanging up, and perhaps one more in the middle of it.
+        assert!((1..=2).contains(&woken), "woken {woken} times");
+        assert_eq!(machine.event_fd(), None);
     }
 
     #[test]
@@ -1360,13 +1479,21 @@ mod tests {
 
     #[test]
     fn a_qemu_that_does_not_quit_is_killed() {
-        let host = Host::new("ignores-quit");
-        let mut machine = host.running();
-        let before = Instant::now();
-        assert_eq!(machine.stop(Duration::from_millis(50)), Ok(()));
-        assert!(before.elapsed() < Duration::from_secs(5));
-        assert_eq!(machine.poll(), MachineState::Stopped);
-        host.assert_nothing_left();
+        // Nor does virtiofsd leave, and the caller has all the time in the world.
+        let stays = format!("export {LINGER}=1");
+        let habits = format!("export {HABITS}='ignores-quit'");
+        for timeout in [Duration::ZERO, Duration::from_secs(60)] {
+            let host = Host::with(&habits, &stays);
+            let mut machine = host.running();
+            let before = Instant::now();
+            assert_eq!(machine.stop(timeout), Ok(()));
+            // 0.75 s for QEMU, 0.2 s for the shares, and no more on dropping it.
+            assert_eq!(machine.poll(), MachineState::Stopped);
+            drop(machine);
+            let took = before.elapsed();
+            assert!(took < Duration::from_millis(1600), "{took:?}");
+            host.assert_nothing_left();
+        }
     }
 
     #[test]
