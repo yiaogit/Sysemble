@@ -1,7 +1,6 @@
 """What the pretend programs share: the record they leave for the tests, the
 scenario they play, and QEMU's option syntax."""
 
-import ctypes
 import json
 import os
 import signal
@@ -47,12 +46,14 @@ def inherited():
 
 
 def parent_death_signal():
+    import ctypes  # not above: where its libffi keeps a file open, `inherited` would list it
     number = ctypes.c_int(0)
     ctypes.CDLL(None).prctl(2, ctypes.byref(number))  # PR_GET_PDEATHSIG
     return number.value
 
 
 def set_parent_death_signal(number):
+    import ctypes
     ctypes.CDLL(None).prctl(1, number)  # PR_SET_PDEATHSIG
 
 
