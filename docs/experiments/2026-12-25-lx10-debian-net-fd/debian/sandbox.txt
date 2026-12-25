@@ -1,0 +1,90 @@
+INFO: helper: <repo>/target/l2/debian/sysemble-vm
+INFO: image: 0.5.0 (amd64), disk sha256 4dc4b719bd431aa3, packages=466
+INFO: state root: <repo>/target/l2/debian/state/sysemble-control-de456hwb
+INFO: running T01
+PASS: T01 status before ready reports starting/not ready - reply={"cmd": "status", "ms": 0, "ok": true, "paused": false, "ready": false, "state": "starting"}, round trip 0.7ms
+INFO: T01 ready after 5.8 s; the disk: disk: reflink clone <repo>/engine/vm/image/build/disk.img -> <repo>/target/l2/debian/state/sysemble-control-de456hwb/t01-status/vm-disk.img
+PASS: T01 status after ready reports running/ready - reply={"cmd": "status", "ms": 0, "ok": true, "paused": false, "ready": true, "state": "running"}, round trip 0.2ms
+PASS: T01 state.json is running/ready/not paused - state.json state=running ready=True paused=False
+PASS: T01 the helper runs QEMU, virtiofsd and passt - programs: ['passt', 'qemu-system-x86_64', 'virtiofsd', 'virtiofsd', 'virtiofsd', 'virtiofsd']
+INFO: T01 took 6.7 s
+INFO: running T02/T03
+PASS: T02 guest is reachable before the pause loop - SSH banner through /tmp/sysemble-1000/6f20ea2df09d0da8.sock
+PASS: T02 guest is frozen while paused (10/10, no SSH banner)
+PASS: T03 state.json paused is true while paused and false after resume (10/10)
+PASS: T02 guest is reachable again after every resume (10/10)
+PASS: T02 pause/resume each return within 100 ms (10 repetitions) - pause min/median/max = 2.6/3.2/11.9 ms (helper ms: 2.0/2.0/11.0); resume min/median/max = 3.7/5.1/6.7 ms (helper ms: 2.0/3.5/5.0)
+INFO: T02/T03 took 10.7 s
+INFO: running T04
+PASS: T04 rep 1 stdin close: graceful shutdown in 865.3 ms - exit=0, 865.3ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=835, serial shutdown=True poweroff=True, programs left=none
+PASS: T04 rep 2 stdin close: graceful shutdown in 865.3 ms - exit=0, 865.3ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=826, serial shutdown=True poweroff=True, programs left=none
+PASS: T04 rep 3 stdin close: graceful shutdown in 765.1 ms - exit=0, 765.1ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=728, serial shutdown=True poweroff=True, programs left=none
+PASS: T04 all stdin-close teardowns within 2 s (3 repetitions) - min/median/max = 765.1/865.3/865.3 ms
+INFO: T04 took 21.2 s
+INFO: running T10
+PASS: T10 --mode runner keeps sysemble.mode=env and adds sysemble.runner=1 - guest /proc/cmdline: console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.runner=1
+PASS: T10 runner-mode helper exits 0 - exit=0
+INFO: T10 took 7.6 s
+INFO: running V2
+PASS: V2 --no-repo ready without the 120 s /work retry - ready after 6715.4 ms
+PASS: V2 /proc/cmdline has sysemble.norepo=1 and no sysemble.runner=1 - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1
+PASS: V2 /work is not mounted and login lands in /home/dev - mountpoint rc=32, login='dev', pwd='/home/dev'
+PASS: V2 guest reaches the external network (curl -I https://deb.debian.org) - rc=0, first line='HTTP/2 200 ', stderr=''
+PASS: V2 the gateway does not lead to services of this machine on 127.0.0.1 - port 37929
+PASS: V2 the same probe does reach this machine's address on the local network (known limit) - 192.168.1.162 port 33315
+PASS: V2 --no-repo loads no inet sysemble_runner nft table - nft list tables=''
+PASS: V2 --no-repo helper exits 0 - exit=0
+INFO: V2 took 11.1 s
+INFO: running V3/V7
+PASS: V3 runner ready without the 120 s /work retry - ready after 6445.9 ms; host SSH to 192.168.64.200 works
+PASS: V3 /proc/cmdline has both sysemble.runner=1 and sysemble.norepo=1 - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
+PASS: V3 a closed runner runs no passt - programs: ['qemu-system-x86_64', 'virtiofsd', 'virtiofsd']
+PASS: V3 runner has no /work mount - mountpoint=rc=32
+PASS: V3 inet sysemble_runner table exists - nft rc=0, output='table inet sysemble_runner {\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname "lo" accept\n\t\tip saddr 192.168.64.1 tcp dport 22 accept\n\t\tcounter packets 0 bytes 0 drop\n\t}\n\n\tchain output {\n\t\ttype filter hook output priority filter; policy accept;\n\t\toifname "lo" accept\n'
+PASS: V3 external TCP is blocked (curl --max-time 5 fails) - curl rc=28 stderr='curl: (28) Resolving timed out after 5001 milliseconds'
+PASS: V3 public ICMP is blocked (ping 1.1.1.1 fails) - ping rc=1
+PASS: V3 loopback works; guest-initiated gateway ICMP is blocked (tightened runner) - loopback rc=0; gateway rc=1; 'gateway=192.168.64.1\nPING 192.168.64.1 (192.168.64.1) 56(84) bytes of data.\n\n--- 192.168.64.1 ping statistics ---\n1 packets transmitted, 0 received, 100% packet loss, time 0ms'
+PASS: V3 the runner drop counter grew after the blocked attempts - counter packets=12
+PASS: V7 passwordless sudo works in the runner - sudo -n true rc=0
+PASS: V7 nft is in PATH and prints its version - nftables v1.1.3 (Commodore Bullmoose #4)
+PASS: V7 qemu-img is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 qemu-system-x86_64 is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 qemu-system-aarch64 is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 /var/tmp is writable - write+remove rc=0
+PASS: V3 runner helper exits 0 - exit=0
+INFO: V3/V7 took 17.2 s
+INFO: running W1
+PASS: W1 /proc/cmdline carries sysemble.repo=ro - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.repo=ro
+PASS: W1 /work is readable with the original content - rc=0 content='original-content\n'
+INFO: W1 /work mount options: 'rw,relatime' (host-enforced read-only; the guest mount may still look rw)
+INFO: W1 the guest's root remounts /work read-write first: rc=0
+PASS: W1 all guest writes are rejected (dev and root) - create (dev): rc=1 "touch: cannot touch '/work/new-dev': Read-only file system\nrc=1" | create (root): rc=1 "touch: cannot touch '/work/new-root': Read-only file system\nrc=1" | modify (dev): rc=1 'bash: line 1: /work/file.txt: Read-only file system\nrc=1' | modify (root): rc=2 'sh: 1: cannot create /work/file.txt: Read-only file system\nrc=2' | delete (dev): rc=1 "rm: cannot remove '/work/file.txt': Read-only file system\nrc=1" | delete (root): rc=1 "rm: cannot remove '/work/file.txt': Read-only file system\nrc=1" | chmod (dev): rc=1 "ch
+PASS: W1 the control share is still writable - rc=0 host_content='control-ok'
+PASS: W1 the host repository is byte-for-byte unchanged - before entries=4, after entries=4, changed=[]
+PASS: W1 helper exits 0 - exit=0
+INFO: W1 took 7.5 s
+INFO: running W3
+PASS: W3 repo-ro + egress off carries both markers - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.repo=ro sysemble.egress=off
+PASS: W3 repo-ro + egress off rejects /work writes - rc=1 output="rc=1\ntouch: cannot touch '/work/w3-denied': Read-only file system"
+PASS: W3 repo-ro+egress external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5001 milliseconds'
+PASS: W3 repo-ro+egress public ICMP is blocked - ping rc=1
+PASS: W3 repo-ro+egress DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W3 repo-ro + egress off leaves the host repo unchanged - snapshot entries=4
+PASS: W3 repo-ro + egress off helper exits 0 - exit=0
+PASS: W3 no-repo + egress off carries both markers - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 sysemble.egress=off
+PASS: W3 no-repo + egress off has no /work mount - mountpoint rc=32, login='dev', pwd='/home/dev'
+PASS: W3 norepo+egress external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5001 milliseconds'
+PASS: W3 norepo+egress public ICMP is blocked - ping rc=1
+PASS: W3 norepo+egress DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W3 no-repo + egress off helper exits 0 - exit=0
+INFO: W3 took 45.1 s
+INFO: running L2
+PASS: L2 dev's and root's files belong to the user of this machine - rc=0, owners=[1000, 1000, 1000], 'dev\nrc=0'
+PASS: L2 both sides see what the other does - rc=0 ''
+PASS: L2 helper exits 0 - exit=0
+INFO: L2 took 7.4 s
+PASS: no processes left behind - none of those that were started
+INFO: removed state root <repo>/target/l2/debian/state/sysemble-control-de456hwb
+
+CONTROL SUMMARY: 62 passed, 0 failed, 0 skipped
+rc=0

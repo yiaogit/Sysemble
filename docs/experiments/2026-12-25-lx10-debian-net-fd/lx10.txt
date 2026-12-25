@@ -1,0 +1,43 @@
+
+== the whole helper with --net-fd
+INFO: ready after 6.3 s; programs: ['qemu-system-x86_64', 'sysemble-vm', 'virtiofsd', 'virtiofsd']
+PASS: ready reports the address from the cable - 192.168.127.2
+PASS: no ssh_socket: the way in belongs to whoever gave the card - {"boot_id": "23EA104D-E977-4EEF-85CB-6350D7013B2D", "event": "ready", "guest_ip": "192.168.127.2", "name": "dev", "pid": 187638, "serial_log": "<repo>/engine/vm/linux/target/release/sysemble-control-ti1ctg9i/net-fd/logs/serial.log", "ssh_port": 22, "started_at": "2026-12-25T04:35:27Z", "state": "running"}
+PASS: no passt beside it - ['qemu-system-x86_64', 'sysemble-vm', 'virtiofsd', 'virtiofsd']
+PASS: one card, with the given address - enp0s3           UP             02:33:00:00:00:02 <BROADCAST,MULTICAST,UP,LOWER_UP> 
+1
+192.168.127.1 40001 192.168.127.2 22
+PASS: closed: this machine is out of reach
+PASS: closed: the internet and DNS are out of reach - curl: (28) Connection timed out after 5002 milliseconds
+PASS: closed, without its own firewall: this machine is out of reach
+PASS: closed, without its own firewall: the internet and DNS are out of reach - curl: (28) Connection timed out after 5002 milliseconds
+PASS: five times paused (silent) and resumed (answers again) - ms: 5.1/3.5, 4.7/3.7, 3.9/4.1, 3.9/3.5, 2.9/4.8
+PASS: 200 MB arrive whole
+PASS: graceful stop - exit=0, 815.7ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=777, serial shutdown=True poweroff=True, programs left=none
+INFO: cable: Stats { frames_in: 147014, frames_out: 52786, arp_replies: 2, dhcp_offers: 1, dhcp_acks: 1, dhcp_naks: 0, address_given: true, drop_short: 0, drop_outbound: 26, drop_to_gateway: 20, out_of_order: 0, rto_retransmits: 3, fast_retransmits: 0, zero_window_probes: 0, conns_opened: 23, conns_closed
+PASS: QEMU killed: the helper says so and ends - exit=1 state=crashed error=VM stopped with an error: QEMU ended while the machine was running (signal: 9 (SIGKILL))
+PASS: helper killed: everything is gone - 2.43868900090456 ms
+
+== at the same time, 1 GiB each: a closed runner and a station
+PASS: runner: its service answers at home - 200
+PASS: station: its service answers at home - 200
+PASS: runner does not reach station, port 22 - rc=1
+PASS: runner does not reach station, port 7777 - rc=1
+PASS: station does not reach runner, port 22 - rc=124
+PASS: station does not reach runner, port 7777 - rc=124
+PASS: runner ends well beside the other
+PASS: station ends well beside the other
+
+== at the same time, 1 GiB each: a runner on the cable and a station
+PASS: cable: its service answers at home - 200
+PASS: station: its service answers at home - 200
+PASS: cable does not reach station, port 22 - rc=124
+PASS: cable does not reach station, port 7777 - rc=124
+PASS: station does not reach cable, port 22 - rc=124
+PASS: station does not reach cable, port 7777 - rc=124
+PASS: cable ends well beside the other
+PASS: station ends well beside the other
+PASS: no processes left behind - none
+
+SUMMARY: 30 passed, 0 failed
+rc=0

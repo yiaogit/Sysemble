@@ -1,0 +1,64 @@
+INFO: helper: <repo>/target/l2/debian/sysemble-vm
+INFO: image: 0.5.0 (amd64), disk sha256 4dc4b719bd431aa3, packages=466
+INFO: state root: <repo>/target/l2/debian/state/sysemble-control-4roo2lty
+INFO: running T01
+PASS: T01 status before ready reports starting/not ready - reply={"cmd": "status", "ms": 0, "ok": true, "paused": false, "ready": false, "state": "starting"}, round trip 0.7ms
+FAIL: T01 raised an exception - AssertionError("helper stdout reached EOF; its log ends with:  control <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t01-status/control, mac random, extra disks [none], serial <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t01-status/logs/serial.log\nsysemble-vm: error: VM failed to start: passt did not start (exit status: 1): Couldn't create user namespace: Operation not permitted\n---- serial.log (tail, <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t01-status/logs/serial.log) ----\n(empty)\n---- end serial.log ----\n")
+INFO: T01 took 0.0 s
+INFO: running T02/T03
+FAIL: T02/T03 raised an exception - AssertionError("helper stdout reached EOF; its log ends with: <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t02-pause-resume/control, mac random, extra disks [none], serial <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t02-pause-resume/logs/serial.log\nsysemble-vm: error: VM failed to start: passt did not start (exit status: 1): Couldn't create user namespace: Operation not permitted\n---- serial.log (tail, <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t02-pause-resume/logs/serial.log) ----\n(empty)\
+INFO: T02/T03 took 0.0 s
+INFO: running T04
+FAIL: T04 raised an exception - AssertionError("helper stdout reached EOF; its log ends with: 仓库, control <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t04-eof-1/control, mac random, extra disks [none], serial <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t04-eof-1/logs/serial.log\nsysemble-vm: error: VM failed to start: passt did not start (exit status: 1): Couldn't create user namespace: Operation not permitted\n---- serial.log (tail, <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t04-eof-1/logs/serial.log) ----\n(empty)\n---- end serial.log ----\n")
+INFO: T04 took 0.0 s
+INFO: running T10
+PASS: T10 --mode runner keeps sysemble.mode=env and adds sysemble.runner=1 - guest /proc/cmdline: console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.runner=1
+PASS: T10 runner-mode helper exits 0 - exit=0
+INFO: T10 took 7.1 s
+INFO: running V2
+FAIL: V2 raised an exception - AssertionError("helper stdout reached EOF; its log ends with: <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t14-no-repo-works/control, mac random, extra disks [none], serial <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t14-no-repo-works/logs/serial.log\nsysemble-vm: error: VM failed to start: passt did not start (exit status: 1): Couldn't create user namespace: Operation not permitted\n---- serial.log (tail, <repo>/target/l2/debian/state/sysemble-control-4roo2lty/t14-no-repo-works/logs/serial.log) ----\n(empty)\n----
+INFO: V2 took 0.0 s
+INFO: running V3/V7
+PASS: V3 runner ready without the 120 s /work retry - ready after 6377.0 ms; host SSH to 192.168.64.200 works
+PASS: V3 /proc/cmdline has both sysemble.runner=1 and sysemble.norepo=1 - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
+PASS: V3 a closed runner runs no passt - programs: ['qemu-system-x86_64', 'virtiofsd']
+PASS: V3 runner has no /work mount - mountpoint=rc=32
+PASS: V3 inet sysemble_runner table exists - nft rc=0, output='table inet sysemble_runner {\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname "lo" accept\n\t\tip saddr 192.168.64.1 tcp dport 22 accept\n\t\tcounter packets 0 bytes 0 drop\n\t}\n\n\tchain output {\n\t\ttype filter hook output priority filter; policy accept;\n\t\toifname "lo" accept\n'
+PASS: V3 external TCP is blocked (curl --max-time 5 fails) - curl rc=28 stderr='curl: (28) Resolving timed out after 5001 milliseconds'
+PASS: V3 public ICMP is blocked (ping 1.1.1.1 fails) - ping rc=1
+PASS: V3 loopback works; guest-initiated gateway ICMP is blocked (tightened runner) - loopback rc=0; gateway rc=1; 'gateway=192.168.64.1\nPING 192.168.64.1 (192.168.64.1) 56(84) bytes of data.\n\n--- 192.168.64.1 ping statistics ---\n1 packets transmitted, 0 received, 100% packet loss, time 0ms'
+PASS: V3 the runner drop counter grew after the blocked attempts - counter packets=12
+PASS: V7 passwordless sudo works in the runner - sudo -n true rc=0
+PASS: V7 nft is in PATH and prints its version - nftables v1.1.3 (Commodore Bullmoose #4)
+PASS: V7 qemu-img is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 qemu-system-x86_64 is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 qemu-system-aarch64 is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 /var/tmp is writable - write+remove rc=0
+PASS: V3 runner helper exits 0 - exit=0
+INFO: V3/V7 took 17.0 s
+INFO: running W1
+FAIL: W1 raised an exception - AssertionError("helper stdout reached EOF; its log ends with:  control <repo>/target/l2/debian/state/sysemble-control-4roo2lty/w1-repo-ro/control, mac random, extra disks [none], serial <repo>/target/l2/debian/state/sysemble-control-4roo2lty/w1-repo-ro/logs/serial.log\nsysemble-vm: error: VM failed to start: passt did not start (exit status: 1): Couldn't create user namespace: Operation not permitted\n---- serial.log (tail, <repo>/target/l2/debian/state/sysemble-control-4roo2lty/w1-repo-ro/logs/serial.log) ----\n(empty)\n---- end serial.log ----\n")
+INFO: W1 took 0.0 s
+INFO: running W3
+PASS: W3 repo-ro + egress off carries both markers - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.repo=ro sysemble.egress=off
+PASS: W3 repo-ro + egress off rejects /work writes - rc=1 output="rc=1\ntouch: cannot touch '/work/w3-denied': Read-only file system"
+PASS: W3 repo-ro+egress external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5001 milliseconds'
+PASS: W3 repo-ro+egress public ICMP is blocked - ping rc=1
+PASS: W3 repo-ro+egress DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W3 repo-ro + egress off leaves the host repo unchanged - snapshot entries=4
+PASS: W3 repo-ro + egress off helper exits 0 - exit=0
+PASS: W3 no-repo + egress off carries both markers - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 sysemble.egress=off
+PASS: W3 no-repo + egress off has no /work mount - mountpoint rc=32, login='dev', pwd='/home/dev'
+PASS: W3 norepo+egress external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5002 milliseconds'
+PASS: W3 norepo+egress public ICMP is blocked - ping rc=1
+PASS: W3 norepo+egress DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W3 no-repo + egress off helper exits 0 - exit=0
+INFO: W3 took 44.9 s
+INFO: running L2
+FAIL: L2 raised an exception - AssertionError("helper stdout reached EOF; its log ends with: ol <repo>/target/l2/debian/state/sysemble-control-4roo2lty/l2-ownership/control, mac random, extra disks [none], serial <repo>/target/l2/debian/state/sysemble-control-4roo2lty/l2-ownership/logs/serial.log\nsysemble-vm: error: VM failed to start: passt did not start (exit status: 1): Couldn't create user namespace: Operation not permitted\n---- serial.log (tail, <repo>/target/l2/debian/state/sysemble-control-4roo2lty/l2-ownership/logs/serial.log) ----\n(empty)\n---- end serial.log ----\n")
+INFO: L2 took 0.0 s
+PASS: no processes left behind - none of those that were started
+INFO: removed state root <repo>/target/l2/debian/state/sysemble-control-4roo2lty
+
+CONTROL SUMMARY: 33 passed, 6 failed, 0 skipped
+rc=1

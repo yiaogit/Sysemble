@@ -1,0 +1,201 @@
+INFO: helper: <repo>/target/l2/debian/sysemble-vm
+INFO: image: 0.5.0 (amd64), disk sha256 4dc4b719bd431aa3, packages=466
+INFO: state root: <repo>/target/l2/debian/state/sysemble-control-01ygdbgi
+INFO: running T01
+PASS: T01 status before ready reports starting/not ready - reply={"cmd": "status", "ms": 0, "ok": true, "paused": false, "ready": false, "state": "starting"}, round trip 1.0ms
+INFO: T01 ready after 5.8 s; the disk: disk: reflink clone <repo>/engine/vm/image/build/disk.img -> <repo>/target/l2/debian/state/sysemble-control-01ygdbgi/t01-status/vm-disk.img
+PASS: T01 status after ready reports running/ready - reply={"cmd": "status", "ms": 0, "ok": true, "paused": false, "ready": true, "state": "running"}, round trip 0.2ms
+PASS: T01 state.json is running/ready/not paused - state.json state=running ready=True paused=False
+PASS: T01 the helper runs QEMU, virtiofsd and passt - programs: ['passt', 'qemu-system-x86_64', 'virtiofsd', 'virtiofsd']
+INFO: T01 took 6.5 s
+INFO: running T02/T03
+PASS: T02 guest is reachable before the pause loop - SSH banner through /tmp/sysemble-1000/5b5450a323e7122a.sock
+PASS: T02 guest is frozen while paused (10/10, no SSH banner)
+PASS: T03 state.json paused is true while paused and false after resume (10/10)
+PASS: T02 guest is reachable again after every resume (10/10)
+PASS: T02 pause/resume each return within 100 ms (10 repetitions) - pause min/median/max = 2.9/4.4/7.3 ms (helper ms: 2.0/3.5/6.0); resume min/median/max = 3.5/5.0/7.0 ms (helper ms: 2.0/3.5/6.0)
+INFO: T02/T03 took 11.1 s
+INFO: running T04
+PASS: T04 rep 1 stdin close: graceful shutdown in 815.5 ms - exit=0, 815.5ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=771, serial shutdown=True poweroff=True, programs left=none
+PASS: T04 rep 2 stdin close: graceful shutdown in 765.2 ms - exit=0, 765.2ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=737, serial shutdown=True poweroff=True, programs left=none
+PASS: T04 rep 3 stdin close: graceful shutdown in 865.3 ms - exit=0, 865.3ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=825, serial shutdown=True poweroff=True, programs left=none
+PASS: T04 all stdin-close teardowns within 2 s (3 repetitions) - min/median/max = 765.2/815.5/865.3 ms
+INFO: T04 took 21.4 s
+INFO: running T04b
+PASS: T04b parent exit rep 1: graceful shutdown 744.3 ms after the parent exited - helper 253 gone; state=stopped stop_reason=stdin-eof graceful=True shutdown_ms=740 serial shutdown=True poweroff=True programs left=none
+PASS: T04b parent exit rep 2: graceful shutdown 746.9 ms after the parent exited - helper 297 gone; state=stopped stop_reason=stdin-eof graceful=True shutdown_ms=752 serial shutdown=True poweroff=True programs left=none
+PASS: T04b parent exit rep 3: graceful shutdown 784.3 ms after the parent exited - helper 337 gone; state=stopped stop_reason=stdin-eof graceful=True shutdown_ms=786 serial shutdown=True poweroff=True programs left=none
+INFO: T04b took 20.9 s
+INFO: running T05
+PASS: T05 rep 1 stdin writer kill -9: graceful shutdown in 716.1 ms - exit=0, 716.1ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=709, serial shutdown=True poweroff=True, programs left=none
+PASS: T05 rep 2 stdin writer kill -9: graceful shutdown in 716.2 ms - exit=0, 716.2ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=713, serial shutdown=True poweroff=True, programs left=none
+PASS: T05 rep 3 stdin writer kill -9: graceful shutdown in 716.2 ms - exit=0, 716.2ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=698, serial shutdown=True poweroff=True, programs left=none
+PASS: T05 all kill -9 teardowns within 2 s (3 repetitions) - min/median/max = 716.1/716.2/716.2 ms
+INFO: T05 took 21.2 s
+INFO: running T05b
+PASS: T05b parent kill -9 rep 1: graceful shutdown 929.1 ms after the parent was killed -9 - helper 544 gone; state=stopped stop_reason=stdin-eof graceful=True shutdown_ms=927 serial shutdown=True poweroff=True programs left=none
+PASS: T05b parent kill -9 rep 2: graceful shutdown 756.7 ms after the parent was killed -9 - helper 596 gone; state=stopped stop_reason=stdin-eof graceful=True shutdown_ms=752 serial shutdown=True poweroff=True programs left=none
+PASS: T05b parent kill -9 rep 3: graceful shutdown 782.1 ms after the parent was killed -9 - helper 686 gone; state=stopped stop_reason=stdin-eof graceful=True shutdown_ms=780 serial shutdown=True poweroff=True programs left=none
+INFO: T05b took 21.4 s
+INFO: running T06
+PASS: T06 guest is paused before stdin closes - reply={"cmd": "pause", "ms": 2, "ok": true, "paused": true, "state": "running"}
+PASS: T06 stdin close while paused: resume, then graceful shutdown in 815.6 ms - exit=0, 815.6ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=794, serial shutdown=True poweroff=True, programs left=none
+PASS: T06 teardown does not report a resume failure - helper.log has no 'cannot resume' line
+INFO: T06 took 7.2 s
+INFO: running T07
+PASS: T07 SIGTERM-ignoring guest unit is active - systemd unit ignore-term with TimeoutStopSec=90: 'active'
+PASS: T07 force stop after --shutdown-timeout 5: exit 0, not graceful - exit=0, close-to-exit 5075.3 ms, shutdown_ms=5068, graceful=False, serial saw stopping=True poweroff=False
+PASS: T07 after the force stop: QEMU, virtiofsd and passt are gone - were running: ['passt', 'qemu-system-x86_64', 'virtiofsd', 'virtiofsd']; left: {}
+INFO: T07 took 11.3 s
+INFO: running T08
+PASS: T08 stop command is acknowledged - reply={"cmd": "stop", "ms": 0, "ok": true, "paused": false, "state": "running"}
+PASS: T08 stop command: graceful shutdown in 765.3 ms - exit=0, 765.3ms, state=stopped, stop_reason=stop-command, graceful=True, shutdown_ms=746, serial shutdown=True poweroff=True, programs left=none
+PASS: T08 stop emits exactly one teardown event - events=[{"event": "teardown", "graceful": true, "ms": 746, "paused": false, "reason": "stop-command", "state": "stopped"}]
+INFO: T08 took 7.3 s
+INFO: running T09
+PASS: T09 guest sees both extra disks with the host file sizes - lsblk: vdb={'size': 67108864, 'ro': False} vdc={'size': 33554432, 'ro': True}
+PASS: T09 second extra disk is attached read-only - vdb ro=False vdc ro=True
+PASS: T09 writing to the read-write extra disk succeeds - dd rc=0
+PASS: T09 writing to the read-only extra disk fails - dd rc=1 stderr=dd: error writing '/dev/vdc': Operation not permitted
+PASS: T09 helper exits 0 after the extra-disk test - exit=0, 765.0 ms
+PASS: T09 the host files show the one write and not the other - first sectors of both files
+INFO: T09 took 7.0 s
+INFO: running T10
+PASS: T10 --mode runner keeps sysemble.mode=env and adds sysemble.runner=1 - guest /proc/cmdline: console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.runner=1
+PASS: T10 runner-mode helper exits 0 - exit=0
+INFO: T10 took 7.3 s
+INFO: running T11
+PASS: T11 --no-repo becomes ready without the 120 s /work retry - ready after 6092.5 ms
+PASS: T11 --no-repo kernel cmdline carries sysemble.norepo=1 - guest /proc/cmdline after 6092.5 ms: console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1
+PASS: T11 --no-repo boots without /work, logs in at the home directory - mountpoint rc=32, login='dev', pwd='/home/dev'
+PASS: T11 --no-repo helper exits 0 - exit=0
+INFO: T11 took 7.0 s
+INFO: running T11b
+PASS: T11b --no-repo guest /proc/cmdline carries sysemble.norepo=1 - guest /proc/cmdline after 2503.7 ms: console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 init=/bin/sh
+INFO: T11b stop reply: {"cmd": "stop", "ms": 0, "ok": true, "paused": false, "state": "starting"}
+INFO: T11b took 4.6 s
+INFO: running T12
+PASS: T12 state.json before kill -9 is running with pid and boot_id - state=running pid=1074 boot_id=6244EBE3-B749-47DC-8329-0FA37AFED30B
+PASS: T12 helper process disappears after kill -9 - pid 1074 gone after 0.0 ms
+PASS: T12 QEMU, virtiofsd and passt disappear with it - ['passt', 'qemu-system-x86_64', 'virtiofsd', 'virtiofsd'] gone after 2.3 ms; left: {}
+PASS: T12 VM disappears with the helper (no SSH banner) - through /tmp/sysemble-1000/88945b1cd33eaf2e.sock
+PASS: T12 state.json after kill -9 identifies an abnormal exit (state=running, dead pid, boot_id preserved) - state=running pid=1074 boot_id=6244EBE3-B749-47DC-8329-0FA37AFED30B pid_alive=False
+INFO: T12 took 6.2 s
+INFO: running T13
+PASS: T13 SIGTERM: same teardown path, graceful shutdown in 915.5 ms - exit=0, 915.5ms, state=stopped, stop_reason=sigterm, graceful=True, shutdown_ms=871, serial shutdown=True poweroff=True, programs left=none
+PASS: T13 SIGINT: same teardown path, graceful shutdown in 765.0 ms - exit=0, 765.0ms, state=stopped, stop_reason=sigint, graceful=True, shutdown_ms=734, serial shutdown=True poweroff=True, programs left=none
+INFO: T13 took 13.8 s
+INFO: running V2
+PASS: V2 --no-repo ready without the 120 s /work retry - ready after 6383.2 ms
+PASS: V2 /proc/cmdline has sysemble.norepo=1 and no sysemble.runner=1 - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1
+PASS: V2 /work is not mounted and login lands in /home/dev - mountpoint rc=32, login='dev', pwd='/home/dev'
+PASS: V2 guest reaches the external network (curl -I https://deb.debian.org) - rc=0, first line='HTTP/2 200 ', stderr=''
+PASS: V2 the gateway does not lead to services of this machine on 127.0.0.1 - port 40971
+PASS: V2 the same probe does reach this machine's address on the local network (known limit) - 192.168.1.162 port 44853
+PASS: V2 --no-repo loads no inet sysemble_runner nft table - nft list tables=''
+PASS: V2 --no-repo helper exits 0 - exit=0
+INFO: V2 took 10.7 s
+INFO: running V3/V7
+PASS: V3 runner ready without the 120 s /work retry - ready after 6376.4 ms; host SSH to 192.168.64.200 works
+PASS: V3 /proc/cmdline has both sysemble.runner=1 and sysemble.norepo=1 - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
+PASS: V3 a closed runner runs no passt - programs: ['qemu-system-x86_64', 'virtiofsd']
+PASS: V3 runner has no /work mount - mountpoint=rc=32
+PASS: V3 inet sysemble_runner table exists - nft rc=0, output='table inet sysemble_runner {\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname "lo" accept\n\t\tip saddr 192.168.64.1 tcp dport 22 accept\n\t\tcounter packets 0 bytes 0 drop\n\t}\n\n\tchain output {\n\t\ttype filter hook output priority filter; policy accept;\n\t\toifname "lo" accept\n'
+PASS: V3 external TCP is blocked (curl --max-time 5 fails) - curl rc=28 stderr='curl: (28) Resolving timed out after 5000 milliseconds'
+PASS: V3 public ICMP is blocked (ping 1.1.1.1 fails) - ping rc=1
+PASS: V3 loopback works; guest-initiated gateway ICMP is blocked (tightened runner) - loopback rc=0; gateway rc=1; 'gateway=192.168.64.1\nPING 192.168.64.1 (192.168.64.1) 56(84) bytes of data.\n\n--- 192.168.64.1 ping statistics ---\n1 packets transmitted, 0 received, 100% packet loss, time 0ms'
+PASS: V3 the runner drop counter grew after the blocked attempts - counter packets=12
+PASS: V7 passwordless sudo works in the runner - sudo -n true rc=0
+PASS: V7 nft is in PATH and prints its version - nftables v1.1.3 (Commodore Bullmoose #4)
+PASS: V7 qemu-img is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 qemu-system-x86_64 is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 qemu-system-aarch64 is in PATH and prints its version - Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers
+PASS: V7 /var/tmp is writable - write+remove rc=0
+PASS: V3 runner helper exits 0 - exit=0
+INFO: V3/V7 took 17.1 s
+INFO: running V4
+PASS: V4 ready event carries the static address - guest_ip=192.168.64.200, expected=192.168.64.200
+PASS: V4 ip.txt is the static address - ip.txt='192.168.64.200'
+PASS: V4 guest has exactly one global IPv4 address - addresses=['192.168.64.200/24']
+PASS: V4 static-address runner keeps both cmdline markers - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
+PASS: V4 no DHCP client process is running - pgrep=''
+PASS: V4 no DHCP lease file exists - lease files=''
+PASS: V4 runner rule is active on the static address - curl rc=28, nft table rc=0, counter packets=8
+PASS: V4 runner helper exits 0 - exit=0
+INFO: V4 took 12.9 s
+INFO: running V5
+SKIP: V5 two read-only extra ext4 disks - this machine has no mkfs.ext4 to make them with
+INFO: V5 took 0.0 s
+INFO: running V6
+PASS: V6 runner stdin close: graceful shutdown in 765.0 ms - exit=0, 765.0ms, state=stopped, stop_reason=stdin-eof, graceful=True, shutdown_ms=762, serial shutdown=True poweroff=True, programs left=none
+PASS: V6 exactly one teardown event - events=[{"event": "teardown", "graceful": true, "ms": 762, "paused": false, "reason": "stdin-eof", "state": "stopped"}]
+INFO: V6 took 6.9 s
+INFO: running W1
+PASS: W1 /proc/cmdline carries sysemble.repo=ro - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.repo=ro
+PASS: W1 /work is readable with the original content - rc=0 content='original-content\n'
+INFO: W1 /work mount options: 'rw,relatime' (host-enforced read-only; the guest mount may still look rw)
+INFO: W1 the guest's root remounts /work read-write first: rc=0
+PASS: W1 all guest writes are rejected (dev and root) - create (dev): rc=1 "touch: cannot touch '/work/new-dev': Read-only file system\nrc=1" | create (root): rc=1 "touch: cannot touch '/work/new-root': Read-only file system\nrc=1" | modify (dev): rc=1 'bash: line 1: /work/file.txt: Read-only file system\nrc=1' | modify (root): rc=2 'sh: 1: cannot create /work/file.txt: Read-only file system\nrc=2' | delete (dev): rc=1 "rm: cannot remove '/work/file.txt': Read-only file system\nrc=1" | delete (root): rc=1 "rm: cannot remove '/work/file.txt': Read-only file system\nrc=1" | chmod (dev): rc=1 "ch
+PASS: W1 the control share is still writable - rc=0 host_content='control-ok'
+PASS: W1 the host repository is byte-for-byte unchanged - before entries=4, after entries=4, changed=[]
+PASS: W1 helper exits 0 - exit=0
+INFO: W1 took 8.0 s
+INFO: running W2
+PASS: W2 /proc/cmdline carries sysemble.egress=off - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.egress=off
+PASS: W2 external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5000 milliseconds'
+PASS: W2 public ICMP is blocked - ping rc=1
+PASS: W2 DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W2 this machine is not reached at the gateway's address either - port 40821
+PASS: W2 /work remains writable with --egress off - rc=0 host_content='rw-ok'
+PASS: W2 inet sysemble_egress exists with a growing drop counter - nft rc=0 counter packets=3
+PASS: W2 nor once the guest has dropped its own rules - port 37993
+PASS: W2 without the guest's rules: external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5001 milliseconds'
+PASS: W2 without the guest's rules: public ICMP is blocked - ping rc=1
+PASS: W2 without the guest's rules: DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W2 helper exits 0 - exit=0
+INFO: W2 took 38.2 s
+INFO: running W3
+PASS: W3 repo-ro + egress off carries both markers - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.repo=ro sysemble.egress=off
+PASS: W3 repo-ro + egress off rejects /work writes - rc=1 output="rc=1\ntouch: cannot touch '/work/w3-denied': Read-only file system"
+PASS: W3 repo-ro+egress external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5001 milliseconds'
+PASS: W3 repo-ro+egress public ICMP is blocked - ping rc=1
+PASS: W3 repo-ro+egress DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W3 repo-ro + egress off leaves the host repo unchanged - snapshot entries=4
+PASS: W3 repo-ro + egress off helper exits 0 - exit=0
+PASS: W3 no-repo + egress off carries both markers - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 sysemble.egress=off
+PASS: W3 no-repo + egress off has no /work mount - mountpoint rc=32, login='dev', pwd='/home/dev'
+PASS: W3 norepo+egress external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5001 milliseconds'
+PASS: W3 norepo+egress public ICMP is blocked - ping rc=1
+PASS: W3 norepo+egress DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W3 no-repo + egress off helper exits 0 - exit=0
+INFO: W3 took 44.0 s
+INFO: running W4
+PASS: W4 runner is ready on its static address - guest_ip=192.168.64.200 expected=192.168.64.200
+PASS: W4 runner /proc/cmdline has both markers - console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.norepo=1 sysemble.runner=1
+PASS: W4 runner external TCP is blocked - curl rc=28 stderr='curl: (28) Resolving timed out after 5002 milliseconds'
+PASS: W4 runner public ICMP is blocked - ping rc=1
+PASS: W4 runner DNS resolution fails - getent rc=124 stdout='' stderr=''
+PASS: W4 runner cannot initiate a connection to the host - port 42821 on every address of this machine
+PASS: W4 runner cannot ping the host gateway (guest-initiated) - ping rc=1
+PASS: W4 tightened inet sysemble_runner has a growing counter - packets=30
+SKIP: W4 runner and an ordinary station cannot reach each other - one machine at a time here; on Linux each has a network of its own, with no bridge between them
+PASS: W4 runner helper exits 0 - exit=0
+INFO: W4 took 27.4 s
+INFO: running L1
+PASS: L1 a file on the machine's own disk - rc=0
+PASS: L1 nothing is left after kill -9 - left: {}
+PASS: L1 the next start works, past the files of the one that was killed - {"boot_id": "0BE7E21D-6C57-4645-8C28-228900FCB744", "guest_ip": "192.168.64.200", "paused": false, "pid": 1794, "ready": true, "serial_log": "<repo>/target/l2/debian/state/sysemble-control-01ygdbgi/l1-again/logs/serial.log", "shutdown_graceful": null, "shutdown_ms": null, "ssh_port": 22, "ssh_socket": "/tmp/sysemble-1000/63fc03be5e96d93f.sock", "started_at": "2026-12-25T04:30:27Z", "state": "running", "stop_reason": null}
+PASS: L1 it is the same disk - ~/kept='kept'
+PASS: L1 with the same host key - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGeJyzGRtOvyoB295WSY/z+V
+PASS: L1 helper exits 0 - exit=0
+INFO: L1 took 12.7 s
+INFO: running L2
+PASS: L2 dev's and root's files belong to the user of this machine - rc=0, owners=[1000, 1000, 1000], 'dev\nrc=0'
+PASS: L2 both sides see what the other does - rc=0 ''
+PASS: L2 helper exits 0 - exit=0
+INFO: L2 took 7.6 s
+PASS: no processes left behind - none of those that were started
+INFO: removed state root <repo>/target/l2/debian/state/sysemble-control-01ygdbgi
+
+CONTROL SUMMARY: 136 passed, 0 failed, 2 skipped
+rc=0
