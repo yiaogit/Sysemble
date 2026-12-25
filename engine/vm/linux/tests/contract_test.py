@@ -1677,6 +1677,10 @@ def a_target_is_started_through_its_firmware(box):
               "the firmware is read-only and the variables are its own", record["flash"])
     box.check(stat.S_IMODE(os.stat(variables).st_mode) == 0o600 and read(variables) == "pretend VARS.fd",
               "the variables are a copy of the template, for the user alone")
+    said = json.loads(read(os.path.join(helper.state_dir, "firmware.json")))
+    box.check(said == {"code": {"path": os.path.join(config, "CODE.fd"), "format": "raw"},
+                       "variables": {"path": os.path.join(config, "VARS.fd"), "format": "raw"}},
+              "which firmware it was is written down", said)
     box.check(record["kernel"] is None and not record["shares"] and not box.records("virtiofsd")
               and not box.records("passt"), "no kernel, no share, no network of the helper's", record["shares"])
     box.check(record["screen"] == [1024, 768] and "usb-tablet" in record["devices"] and "usb-kbd" not in record["devices"],

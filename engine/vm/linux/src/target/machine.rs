@@ -200,6 +200,9 @@ pub fn start(
     wait_until_free(&options.disk, DISK_PATIENCE)?;
     firmware::prepare_variables(&firmware.variables, &options.variables())
         .map_err(|error| failed("make the machine's variables", &error))?;
+    firmware
+        .record(&options.firmware())
+        .map_err(|error| failed("write down the machine's firmware", &error))?;
     let identity = identity(&options.state_dir.join("machine-id"))
         .map_err(|error| failed("name the machine", &error))?;
     let (ours, monitor) =

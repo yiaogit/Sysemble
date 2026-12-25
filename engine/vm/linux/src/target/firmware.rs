@@ -9,7 +9,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::error::HelperError;
 
@@ -103,6 +103,16 @@ fn fitting(description: &Value) -> Option<Firmware> {
         code: flash(&mapping["executable"])?,
         variables: flash(&mapping["nvram-template"])?,
     })
+}
+
+impl Firmware {
+    /// Say in `path` which files the machine is started with, for whoever
+    /// writes down what it was: where they are is this host's affair.
+    pub fn record(&self, path: &Path) -> io::Result<()> {
+        let one = |flash: &Flash| json!({"path": flash.path, "format": flash.format});
+        let said = json!({"code": one(&self.code), "variables": one(&self.variables)});
+        crate::state::replace(path, format!("{said}\n").as_bytes())
+    }
 }
 
 /// The machine's own variables: kept from one start to the next, and a copy of
@@ -229,5 +239,26 @@ mod tests {
         std::fs::write(&own, "changed").expect("the machine writes");
         assert!(!prepare_variables(&template, &own).expect("kept"));
         assert_eq!(std::fs::read_to_string(&own).expect("it"), "changed");
+    }
+
+    #[test]
+    fn what_was_used_is_written_down() {
+        let directory = TempDir::new("firmware-said");
+        let flash = |path: &str| Flash {
+            path: path.into(),
+            format: "raw".into(),
+        };
+        let used = Firmware {
+            code: flash("/f/CODE.fd"),
+            variables: flash("/f/VARS.fd"),
+        };
+        let path = directory.0.join("firmware.json");
+        used.record(&path).expect("a record");
+        let said: Value = serde_json::from_slice(&std::fs::read(&path).expect("it")).expect("JSON");
+        let expected = json!({
+            "code": {"path": "/f/CODE.fd", "format": "raw"},
+            "variables": {"path": "/f/VARS.fd", "format": "raw"},
+        });
+        assert_eq!(said, expected);
     }
 }

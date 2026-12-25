@@ -60,6 +60,11 @@ impl TargetOptions {
         self.state_dir.join("efi-vars.fd")
     }
 
+    /// Which firmware the machine was started with.
+    pub fn firmware(&self) -> PathBuf {
+        self.state_dir.join("firmware.json")
+    }
+
     /// Where QEMU puts a picture before it is looked at.
     fn scratch(&self) -> PathBuf {
         self.state_dir.join("screen.tmp")

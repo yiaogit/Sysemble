@@ -83,6 +83,7 @@ serve --mode target:
   OVMF, which it finds by the distribution's own descriptions
   (/usr/share/qemu/firmware); the machine's variables are kept in
   <state-dir>/efi-vars.fd, its serial console goes to <state-dir>/serial.log.
+  <state-dir>/firmware.json names the files it was started with.
   --display <width>x<height> is the size of its screen (default 1280x800).
   --net-fd and --mac give it a network card whose other end the runtime holds;
   without them it has none.
