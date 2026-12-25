@@ -4,8 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use sysemble_api::Arch;
 
 use super::PROTOCOL;
+use crate::supervisor::arch::{named, wrong_image};
 
 pub const IMAGE_NAME: &str = "sysemble-checker";
 /// The version this runtime uses; the same as `engine/vm/checker/version`.
@@ -40,15 +42,19 @@ pub struct CheckerImage {
     pub manifest: Manifest,
 }
 
-/// The image in `dir`, or why there is none to use. Whether the disk is the
-/// one the manifest names is known once it has been taken and hashed.
-pub fn load(dir: &Path) -> Result<CheckerImage, String> {
+/// The image in `dir`, or why there is none to use on a host with the
+/// processor `host` (`None`: not known, and not looked at). Whether the disk
+/// is the one the manifest names is known once it has been taken and hashed.
+pub fn load(dir: &Path, host: Option<Arch>) -> Result<CheckerImage, String> {
     let text = std::fs::read(dir.join(MANIFEST_FILE))
         .map_err(|error| format!("{MANIFEST_FILE} cannot be read: {error}"))?;
     let manifest: Manifest = serde_json::from_slice(&text)
         .map_err(|error| format!("{MANIFEST_FILE} is not a checker's manifest: {error}"))?;
-    if manifest.schema != 1 || manifest.name != IMAGE_NAME || manifest.arch != "arm64" {
-        return Err(format!("{MANIFEST_FILE} is not an arm64 checker's"));
+    if manifest.schema != 1 || manifest.name != IMAGE_NAME || named(&manifest.arch).is_none() {
+        return Err(format!("{MANIFEST_FILE} is not a checker's"));
+    }
+    if let Some(why) = wrong_image(Some(&manifest.arch), host) {
+        return Err(why);
     }
     if manifest.version != IMAGE_VERSION || manifest.protocol != PROTOCOL {
         return Err(format!(
@@ -78,11 +84,11 @@ pub fn load(dir: &Path) -> Result<CheckerImage, String> {
     })
 }
 
-/// The first of `dirs` with an image to use, or each with why not.
-pub fn find(dirs: &[PathBuf]) -> Result<CheckerImage, String> {
+/// The first of `dirs` with an image to use on `host`, or each with why not.
+pub fn find(dirs: &[PathBuf], host: Option<Arch>) -> Result<CheckerImage, String> {
     let mut reasons = Vec::new();
     for dir in dirs {
-        match load(dir) {
+        match load(dir, host) {
             Ok(image) => return Ok(image),
             Err(why) => reasons.push(format!("{}: {why}", dir.display())),
         }
@@ -118,13 +124,17 @@ mod tests {
             let mut manifest = good.clone();
             change(&mut manifest);
             std::fs::write(dir.join(MANIFEST_FILE), manifest.to_string()).unwrap();
-            load(&dir)
+            load(&dir, Some(Arch::Aarch64))
         };
         assert_eq!(load_with(&|_| {}).unwrap().manifest.disk.size_bytes, 1024);
         type Change = &'static dyn Fn(&mut Value);
-        let changes: [(&str, Change); 7] = [
-            ("arm64", &|m| m["arch"] = json!("x86_64")),
-            ("arm64", &|m| m["name"] = json!("sysemble-vm")),
+        let changes: [(&str, Change); 9] = [
+            ("an image for x86_64 hosts", &|m| m["arch"] = json!("amd64")),
+            ("an image for x86_64 hosts", &|m| {
+                m["arch"] = json!("x86_64")
+            }),
+            ("not a checker's", &|m| m["arch"] = json!("riscv64")),
+            ("not a checker's", &|m| m["name"] = json!("sysemble-vm")),
             ("this runtime uses", &|m| m["version"] = json!("0.9.0")),
             ("this runtime uses", &|m| m["protocol"] = json!(99)),
             ("plain file name", &|m| m["disk"]["path"] = json!("../x")),
@@ -136,10 +146,16 @@ mod tests {
             assert!(why.contains(word), "{why}");
         }
         let missing = dir.join("none");
-        let why = find(&[missing.clone(), dir.clone()]).unwrap_err();
+        let dirs = [missing.clone(), dir.clone()];
+        let why = find(&dirs, Some(Arch::Aarch64)).unwrap_err();
         assert!(why.contains(&missing.display().to_string()), "{why}");
         load_with(&|_| {}).unwrap();
-        assert_eq!(find(&[missing, dir.clone()]).unwrap().dir, dir);
+        assert_eq!(find(&dirs, Some(Arch::Aarch64)).unwrap().dir, dir);
+        // The same one on a host of the other kind, and the other one there.
+        let why = find(&dirs, Some(Arch::X86_64)).unwrap_err();
+        assert!(why.contains("an image for aarch64 hosts, and this one is x86_64"));
+        load_with(&|m| m["arch"] = json!("amd64")).unwrap_err();
+        assert_eq!(find(&dirs, Some(Arch::X86_64)).unwrap().dir, dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

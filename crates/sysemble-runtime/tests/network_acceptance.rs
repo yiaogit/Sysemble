@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use support::*;
 use sysemble_api::Lang;
 use sysemble_runtime::supervisor::forwards::ForwardEnd;
-use sysemble_runtime::supervisor::Supervisor;
+use sysemble_runtime::supervisor::{Supervisor, SupervisorConfig};
 use sysemble_runtime::target::peer::fake::FakePeerHost;
 use sysemble_runtime::target::FakeTarget;
 use sysemble_runtime::InProcessIdentity;
@@ -57,6 +57,10 @@ fn echo() -> u16 {
 
 impl Bench {
     fn new(tag: &str) -> Bench {
+        Bench::with(tag, |_| {})
+    }
+
+    fn with(tag: &str, change: impl FnOnce(&mut SupervisorConfig)) -> Bench {
         let fixture = Fixture::new(tag);
         let host = FakePeerHost::new();
         let dialled: Dialled = Arc::default();
@@ -78,6 +82,7 @@ impl Bench {
                 TcpStream::connect((Ipv4Addr::LOCALHOST, guest))
             })
         });
+        change(&mut config);
         let runtime = fixture.start_with(config, true, false, None);
         let client = Client::new(runtime.socket_path());
         fs::create_dir_all(fixture.repo.join("images")).unwrap();
@@ -873,6 +878,28 @@ fn without_a_yes_the_runtime_itself_does_not_start_it() {
         .unwrap_err();
     assert_eq!(error.code.as_str(), "SYSEMBLE_APPROVAL_REQUIRED");
     assert!(given(&bench).is_empty());
+}
+
+/// Nobody is asked to approve what then could not start.
+#[test]
+fn where_a_target_has_no_sound_nobody_is_asked_and_nothing_starts() {
+    let bench = Bench::with("out-no-sound", |config| config.target_sound = false);
+    for more in ["", "outbound: true\n"] {
+        bench.write("out.yaml", &format!("{PEER}{more}sound: true\n"));
+        for by in ["agent", "user"] {
+            let said = bench.ask(by, "target.up", json!({"env": "dev", "file": "out.yaml"}));
+            assert_eq!(error_code(&said), "SYSEMBLE_HOST_UNSUPPORTED", "{said}");
+            assert!(error_message(&said).starts_with("sound: "), "{said}");
+        }
+    }
+    let listed = bench.ask("agent", "approval.list", json!({}));
+    assert_eq!(ok(&listed)["approvals"], json!([]));
+    assert!(given(&bench).is_empty());
+    // The card alone is another matter.
+    bench.write("out.yaml", &format!("{PEER}outbound: true\n"));
+    let up = json!({"env": "dev", "file": "out.yaml"});
+    ok(&bench.ask("user", "target.up", up));
+    assert_eq!(given(&bench), [(true, false)]);
 }
 
 #[test]

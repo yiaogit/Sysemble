@@ -13,6 +13,8 @@ good() { GOOD=$((GOOD + 1)); printf 'PASS %s\n' "$*"; }
 bad() { BAD=$((BAD + 1)); printf 'FAIL %s\n' "$*"; }
 
 SEGMENT="$ROOT/tools/e2e/lib/sb_segment.sh"
+# shellcheck source=tools/e2e/lib/host.sh
+. "$ROOT/tools/e2e/lib/host.sh"
 # shellcheck source=tools/e2e/lib/sb_segment.sh
 . "$SEGMENT"
 # What runtime_real.sh and the MP segment give it.

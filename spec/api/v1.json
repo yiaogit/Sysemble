@@ -19283,7 +19283,7 @@
                 "type": "string"
               },
               {
-                "description": "On the host, beside the workspace, by the host's virtualization: arm64 images only, near native speed.",
+                "description": "On the host, beside the workspace, by the host's virtualization: images for the host's own processor only, near native speed.",
                 "enum": [
                   "peer"
                 ],
@@ -20311,7 +20311,7 @@
                 "type": "string"
               },
               {
-                "description": "On the host, beside the workspace, by the host's virtualization: arm64 images only, near native speed.",
+                "description": "On the host, beside the workspace, by the host's virtualization: images for the host's own processor only, near native speed.",
                 "enum": [
                   "peer"
                 ],

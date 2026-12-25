@@ -17,7 +17,7 @@ const RESUME_TIMEOUT: Duration = Duration::from_secs(20);
 pub enum SaveSupport {
     Yes,
     /// The host's system does not have it: the version it has, the one it
-    /// takes.
+    /// takes. No version of Linux does, and its helper says only `Linux`.
     System(String, String),
     /// The framework refuses the machine's configuration: its words, and
     /// the kinds of device without each of which it would not.
@@ -65,6 +65,9 @@ impl SaveSupport {
     pub fn why_not(&self) -> Option<String> {
         Some(match self {
             Self::Yes => return None,
+            Self::System(has, _) if has == "Linux" => {
+                tr("Linux 宿主上还不能保存机器的内存").to_string()
+            }
             Self::System(has, needs) => fill(
                 "这个系统版本没有这项能力（现在是 macOS {has}，需要 {needs}）",
                 &[("has", has), ("needs", needs)],
@@ -167,6 +170,11 @@ mod tests {
                 json!({"supported": false, "kind": "system", "system": "13.6.1", "needs": "14.0"}),
                 SaveSupport::System("13.6.1".into(), "14.0".into()),
                 "13.6.1",
+            ),
+            (
+                json!({"supported": false, "kind": "system", "system": "Linux", "error": "it is not"}),
+                SaveSupport::System("Linux".into(), "?".into()),
+                "Linux",
             ),
             (
                 json!({"supported": false, "kind": "configuration", "error": "no such luck",

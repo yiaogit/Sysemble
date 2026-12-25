@@ -855,8 +855,11 @@ fn the_user_suspends_a_workspace_with_its_target_from_the_app_and_goes_on() {
     fs::write(fixture.repo.join("images/a.img"), vec![7u8; 8192]).unwrap();
     fs::write(
         fixture.repo.join("peer.yaml"),
-        "apiVersion: sysemble.dev/target/v1\nimage: images/a.img\narch: aarch64\n\
-         backend: peer\nmemory_mb: 512\nnetwork: none\n",
+        format!(
+            "apiVersion: sysemble.dev/target/v1\nimage: images/a.img\narch: {}\n\
+             backend: peer\nmemory_mb: 512\nnetwork: none\n",
+            std::env::consts::ARCH
+        ),
     )
     .unwrap();
 

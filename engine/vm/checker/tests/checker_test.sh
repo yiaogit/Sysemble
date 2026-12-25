@@ -57,6 +57,14 @@ PY
 }
 make_image ""
 expect "a good image" 0 "OK sysemble-checker" bash "$build" --verify "$TMP/image"
+make_image 'manifest["arch"] = "amd64"'
+if [ "$(uname -s)" = Darwin ]; then
+  expect "one a Mac cannot start" 1 "arch is 'amd64', not 'arm64'" bash "$build" --verify "$TMP/image"
+else
+  expect "a good image for x86_64" 0 ", amd64, " bash "$build" --verify "$TMP/image"
+fi
+make_image 'manifest["arch"] = "riscv64"'
+expect "another architecture" 1 "arch is 'riscv64'" bash "$build" --verify "$TMP/image"
 make_image 'manifest["version"] = "0.0.1"'
 expect "another version" 1 "version is" bash "$build" --verify "$TMP/image"
 make_image 'manifest["disk"]["sha256"] = "0" * 64'

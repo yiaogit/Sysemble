@@ -12,7 +12,7 @@
 
 use sha2::{Digest, Sha256};
 use sysemble_api::{
-    ApiError, BalloonStatus, DisplayMode, ErrorCode, InterfaceStatus, PausedReason,
+    ApiError, Arch, BalloonStatus, DisplayMode, ErrorCode, InterfaceStatus, PausedReason,
     PeerNetworkStatus, PeerTargetStatus, TargetDefinition, TargetDownResult, TargetSerialResult,
     TargetState, TargetStatusResult, TargetUpResult, CLOCK_OFFSET_MAX_S,
 };
@@ -53,6 +53,13 @@ const SERIAL_FETCH_ROUNDS: usize = 80;
 /// Read a definition from the text of a `target.yaml`. Every problem is
 /// reported, each naming its field.
 pub fn parse_definition(text: &[u8]) -> Result<TargetDefinition, ApiError> {
+    parse_definition_on(text, None)
+}
+
+/// The same for a target that is to be made on a host with the processor
+/// `host`, which has to be a peer target's as well. A definition that was
+/// taken once is read with [`parse_definition`].
+pub fn parse_definition_on(text: &[u8], host: Option<Arch>) -> Result<TargetDefinition, ApiError> {
     if text.len() as u64 > DEFINITION_MAX_BYTES {
         return Err(ApiError::invalid(format!(
             "the target definition is larger than {DEFINITION_MAX_BYTES} bytes"
@@ -64,7 +71,7 @@ pub fn parse_definition(text: &[u8]) -> Result<TargetDefinition, ApiError> {
             without_values(&error.to_string())
         ))
     })?;
-    let problems = definition.problems();
+    let problems = definition.problems_on(host);
     if problems.is_empty() {
         Ok(definition.normalized())
     } else {

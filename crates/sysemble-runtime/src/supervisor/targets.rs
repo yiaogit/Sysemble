@@ -805,6 +805,12 @@ impl Supervisor {
         }
     }
 
+    /// Whether anything on this host reads text off frames: the helper of a
+    /// Mac does, with the system's own recognition.
+    pub(super) fn reads_screens(&self) -> bool {
+        self.config.recognizer.is_some() || cfg!(target_os = "macos")
+    }
+
     /// What reads text off frames on this host: the helper's `recognize`,
     /// where there is a helper.
     pub(super) fn recognizer(&self) -> Arc<dyn Recognizer> {
@@ -1112,7 +1118,7 @@ impl Supervisor {
                     roster.store(&which).definition().ok()?
                 }
             };
-            Some(parse_definition(&text).ok()?.wants_outbound())
+            Some(self.definition_for_here(&text).ok()?.wants_outbound())
         };
         look().unwrap_or(false)
     }
@@ -1155,7 +1161,7 @@ impl Supervisor {
         let existing = roster.store(&which).load().ok().flatten();
         let written = text
             .as_ref()
-            .and_then(|text| crate::target::service::parse_definition(text).ok());
+            .and_then(|text| self.definition_for_here(text).ok());
         let peer = match (&existing, &written) {
             (Some(record), _) => record.is_peer(),
             (None, Some(definition)) => definition.is_peer(),
@@ -1174,6 +1180,9 @@ impl Supervisor {
             let network_port = starts.and_then(peer_network_port);
             wants_outbound = starts.is_some_and(TargetDefinition::wants_outbound);
             let sound = starts.is_some_and(TargetDefinition::wants_sound);
+            if sound && !self.config.target_sound {
+                return Err(super::peers::no_sound_on_this_host());
+            }
             digest = definition_digest(text.as_deref().or(stored.as_deref()).unwrap_or_default());
             let grant = match &how {
                 UpAs::Allowed { grant, .. } if wants_outbound => Some(grant.clone()),
@@ -1192,7 +1201,10 @@ impl Supervisor {
         // targets and the networks are looked at: a list that cannot be
         // read must not hide a definition that is wrong.
         let definition = match &text {
-            Some(text) => Some(target.before_placing(text, record.memory_mb)?),
+            Some(text) => {
+                self.definition_for_here(text)?;
+                Some(target.before_placing(text, record.memory_mb)?)
+            }
             None => None,
         };
         // A peer target takes room in the host's budget, not the

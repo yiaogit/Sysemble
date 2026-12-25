@@ -90,14 +90,14 @@ P2b（另行开工，不在本稿验收里）：封闭判定里经 SSH 的三种
      | --- | --- | --- |
      | `helper.version` | 字符串 | 用的是 App 包里随运行时一起发布的那个辅助进程时，写运行时的版本；用了别的路径（例如测试里设的覆盖路径）时写 `unknown` |
      | `helper.sha256` | 字符串 | 运行时在第一次起机前对辅助进程可执行文件算的 SHA-256 |
-     | `host.os` | 字符串 | 固定 `macOS` |
+     | `host.os` | 字符串 | `macOS`；Linux 宿主上是 `Linux` |
      | `host.version`、`host.build` | 字符串 | `sysctlbyname("kern.osproductversion")`、`sysctlbyname("kern.osversion")`（经已有的 `libc` 依赖；只在 `#[cfg(target_os = "macos")]` 下调用，别处与失败时写 `unknown`，不 `unwrap`） |
-     | `arch` | `Arch` | `aarch64` |
+     | `arch` | `Arch` | 宿主的处理器：Mac 上是 `aarch64`，Linux 宿主上是 `x86_64` |
      | `cpus`、`memory_mb` | 整数 | 交给辅助进程的值 |
      | `display` | `{width, height}` | 交给辅助进程的值（平级被测机一定有显示） |
-     | `devices` | 对象 | `disk: "virtio-blk cached+fsync"`、`keyboard: "usb"`、`pointer: "usb"`（平级被测机一定有指点设备）、`serial: "virtio-console"`、`network: null` |
-     | `boot` | 字符串 | `efi, new variable store` |
-     | `recognizer` | 字符串 | `host text recognition, macOS <version> (<build>)` |
+     | `devices` | 对象 | `disk: "virtio-blk cached+fsync"`、`keyboard: "usb"`、`pointer: "usb"`（平级被测机一定有指点设备）、`serial: "virtio-console"`、`network: null`。Linux 宿主上两项不同：`disk: "virtio-blk cached+fdatasync"`（经宿主的缓存，客户机的刷新变成 `fdatasync`）、`keyboard: "ps/2"` |
+     | `boot` | 字符串 | `efi, new variable store`。Linux 宿主上固件是发行版的 OVMF，写明两个文件的名字与 SHA-256：`efi, <固件> sha256 <摘要>, new variable store from <变量区模板> sha256 <摘要>`；一台都没起来时是 `efi, firmware unknown, new variable store`。路径不写。来源是辅助进程放在被测机目录里的 `firmware.json`，摘要由运行时在第一次起机之后算 |
+     | `recognizer` | 字符串 | `host text recognition, macOS <version> (<build>)`；没有识别的宿主（Linux）上是 `none` |
 
      一次都没起来时 `machine` 照样写（它记的是配置，不是观察）；`emulated` 那条“模拟器未知”的写法不用于 `virtualized`。
    - `limitations` 对 `virtualized` 另记：“这次判定没有检验机，被测机是平级虚拟机”；有效的 `network()` 是 `ssh` 时记“判定时被测机没有网卡（定义的网络是 ssh）”（解析时 `network: ssh` 会归一成“没写”，所以按有效值判断，不按原文）；用到的近似来源（`ocr`）照旧记。
@@ -233,3 +233,4 @@ P2b（另行开工，不在本稿验收里）：封闭判定里经 SSH 的三种
 - 2026-12-20 第 2 节“让 `gc` 认得出它”那一条的实现修订：原来的实现先建 `runners/<id>/` 与 `peer/`、后写 `state.json`，中间有一小段目录已在而 `state.json` 还不在，这时 `gc` 把它当死的（超过宽限即可删）、`doctor` 报没有活着的辅助进程，与本条“从建立起就受保护”不符（CI 上一条验收测试的偶发失败引出了这次核对）。改为先在 home 下的暂存名 `.runner-staging-<进程号>-<序号>/` 里把 `peer/` 与 `state.json` 备好，再改名到 `runners/<id>/`；`recover()` 清掉残留的暂存目录。契约的要求不变。
 - 2026-12-24 第 8 条“窗口从不上屏”加一句说明，意思不变：它说的是判定用的平级虚拟机，这一条照旧成立；工位名下的平级被测机在用户控制期间可以开原生窗口（`docs/plan/MV-contract.md`）。
 - 2026-12-24 P2b 另写契约 `docs/plan/MP2b-contract.md`：第 2 条表里 `later`/`P2b` 那一行取消，第 8 条“没有网卡”与第 9 条的两条 `limitations`、第 11 条“不取钥匙”在检验含 `copy`、`assert exec`、`assert file_sha256` 时按那一份；不含这三种步骤的判定，本文各条不变。
+- 2026-12-25 第 9 条的机器记录加 Linux 宿主的取值（设计 0037 §6.1）：盘的缓存方式、键盘、固件的名字与摘要、处理器、没有识别时的 `none`。字段与类型不变，macOS 上写的一字不变。

@@ -714,7 +714,7 @@ impl Supervisor {
             check_image(&own, &manifest.members)?;
         }
         if manifest.kind == "checker" {
-            let image = checker::load(&filling.dir).map_err(|why| {
+            let image = checker::load(&filling.dir, self.config.arch).map_err(|why| {
                 ApiError::new(
                     ErrorCode::SysembleHostUnsupported,
                     format!("the archive holds no checker's image this runtime can use: {why}"),

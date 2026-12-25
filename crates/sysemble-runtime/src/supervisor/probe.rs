@@ -164,8 +164,12 @@ impl Supervisor {
                 )
                 .with_next("give the check a step that runs a command in the machine"));
             }
-            if let Some(error) = peer_step_refusal(PeerGate::VerifyRun, &defect.definition, target)
-            {
+            if let Some(error) = peer_step_refusal(
+                PeerGate::VerifyRun,
+                &defect.definition,
+                target,
+                self.reads_screens(),
+            ) {
                 return Err(error);
             }
         }

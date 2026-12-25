@@ -33,8 +33,7 @@ use super::portable::{disk_digest, host_path, KeptState};
 use super::probe::DEFECT_STEP;
 use super::states::{entry_refusal, JudgedDisk, Judging, StatePlan};
 use super::verdicts::{
-    boot_with, local_image_of, verifier_memory_mb, wanted, AfterVerdict, DefinitionsEntry, Plan,
-    Tag, Wanted,
+    local_image_of, verifier_memory_mb, wanted, AfterVerdict, DefinitionsEntry, Plan, Tag, Wanted,
 };
 use super::Supervisor;
 use crate::archive::hex;
@@ -441,7 +440,7 @@ impl Supervisor {
         if taken.is_none_or(|(_, input)| input.sha256 != here.sha256) {
             return Err(not_here("the one of that name here has another disk"));
         }
-        if *boot != boot_with(Some(&here.efi.sha256)) {
+        if !super::beside::started_with(boot, &here.efi.sha256) {
             return Err(not_here(
                 "the one of that name here has another variable store",
             ));

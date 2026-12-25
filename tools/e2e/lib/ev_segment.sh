@@ -118,15 +118,8 @@ r780() {
   fi
   [ -x "$EV_VERIFY" ] || { fail "there is no sysemble-verify at $EV_VERIFY"; return 0; }
   if ! ev_begin; then fail "a workspace for the EV segment did not start: $(ev_show "$OUT" 300) $(ev_show "$HOST_LOG" 300)"; return 0; fi
-  local judged
-  if [ "$HOST_PEERS" -eq 1 ]; then
-    if ! mp_material; then fail "the arm64 image: ${MP_WHY:-unknown}"; return 0; fi
-    ev_peer_check
-    judged="a peer target"
-  else
-    ev_state_check
-    judged="its own state"
-  fi
+  if ! mp_material; then fail "the image of a peer target: ${MP_WHY:-unknown}"; return 0; fi
+  ev_peer_check
   run_cli_timeout 30 verify "$EV_ENV" --file mp/check-out.yaml --json
   local job; job=$(ev_value '.data.job // empty')
   [ -n "$job" ] || { fail "the verdict did not start rc=$RC $(ev_code): $(ev_show "$OUT" 400)"; return 0; }
@@ -138,15 +131,15 @@ r780() {
     return 0
   fi
   EV_READY=1
-  pass "sealed verdict of $EV_ENV on $judged failed as written; evidence $EV_ID"
+  pass "sealed verdict of $EV_ENV on a peer target failed as written; evidence $EV_ID"
 }
 
 # Four steps each, of which the last fails.
 ev_peer_check() {
-  cat >"$EV_REPO/mp/peer-out.yaml" <<'TARGET'
+  cat >"$EV_REPO/mp/peer-out.yaml" <<TARGET
 apiVersion: sysemble.dev/target/v1
 image: mp/debian.raw
-arch: aarch64
+arch: $GUEST_ARCH
 backend: peer
 cpus: 2
 memory_mb: 2048
@@ -160,26 +153,6 @@ steps:
   - wait: {stage: login, timeout: 180}
   - assert: {stage: login}
   - assert: {serial: "NEVER-PRINTED-BY-THE-EV-TARGET"}
-CHECK
-}
-ev_state_check() {
-  cat >"$EV_REPO/mp/state-out.yaml" <<TARGET
-apiVersion: sysemble.dev/target/v1
-backend: workspace
-image: checkpoint
-arch: $GUEST_ARCH
-cpus: 2
-memory_mb: 2048
-TARGET
-  cat >"$EV_REPO/mp/check-out.yaml" <<'CHECK'
-apiVersion: sysemble.dev/check/v1
-target: mp/state-out.yaml
-security_baseline: {id: ev-never-printed, title: "The console prints a line that nothing prints", level: warning}
-steps:
-  - boot: {}
-  - assert: {exec: "systemctl is-system-running --wait >/dev/null 2>&1; true", timeout: 180}
-  - assert: {exec: "test $(id -u root) = 0"}
-  - assert: {exec: "sudo -n dmesg | grep NEVER-PRINTED-BY-THE-EV-TARGET"}
 CHECK
 }
 

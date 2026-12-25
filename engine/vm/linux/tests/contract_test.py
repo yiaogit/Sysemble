@@ -1668,7 +1668,8 @@ def a_target_is_started_through_its_firmware(box):
         "event": "ready", "state": "running", "name": "web", "pid": helper.pid,
         "boot_id": lambda value: isinstance(value, str) and len(value) == 36,
         "started_at": lambda value: re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value) is not None,
-        "save_restore": lambda value: value.get("supported") is False and isinstance(value.get("error"), str),
+        "save_restore": lambda value: (value.get("supported"), value.get("kind"), value.get("system")) == (
+            False, "system", "Linux") and isinstance(value.get("error"), str),
         "window": {"seq": 0, "open": False, "fullscreen": False, "resizes": False, "width": 1024, "height": 768}})
     record = box.record()
     variables = os.path.join(helper.state_dir, "efi-vars.fd")
@@ -1677,6 +1678,10 @@ def a_target_is_started_through_its_firmware(box):
               "the firmware is read-only and the variables are its own", record["flash"])
     box.check(stat.S_IMODE(os.stat(variables).st_mode) == 0o600 and read(variables) == "pretend VARS.fd",
               "the variables are a copy of the template, for the user alone")
+    said = json.loads(read(os.path.join(helper.state_dir, "firmware.json")))
+    box.check(said == {"code": {"path": os.path.join(config, "CODE.fd"), "format": "raw"},
+                       "variables": {"path": os.path.join(config, "VARS.fd"), "format": "raw"}},
+              "which firmware it was is written down", said)
     box.check(record["kernel"] is None and not record["shares"] and not box.records("virtiofsd")
               and not box.records("passt"), "no kernel, no share, no network of the helper's", record["shares"])
     box.check(record["screen"] == [1024, 768] and "usb-tablet" in record["devices"] and "usb-kbd" not in record["devices"],
@@ -1755,6 +1760,9 @@ def a_target_shows_its_screen_and_takes_input(box):
                        ("dance", {})):
         answer = helper.ask(what, **more)
         box.check(answer["ok"] is False and isinstance(answer["error"], str), "%s is refused by name" % what, answer)
+    closed = helper.ask("window", id=5, action="close")
+    box.check(closed["ok"] is True and closed["id"] == 5 and closed["window"]["open"] is False,
+              "closing the window it does not have is done", closed)
     helper.ask("stop")
     helper.ends_with("stop-command", 0, "stop")
     box.check("system_powerdown" not in str(box.record()["events"]), "nobody pressed its power button")
@@ -1789,6 +1797,36 @@ def a_target_ends_like_the_machine_it_is(box):
               "a QEMU that does not start: exit 4 with its words", "exit %d: %s" % (code, tail(helper.stderr())))
     helper = target(box, "--memory-mb", "64")
     box.check(helper.exit_code() == 2, "too little memory: exit 2", tail(helper.stderr()))
+
+
+@machine_test
+def a_target_reaches_out_through_a_card_of_its_own(box):
+    if without_targets(box):
+        return
+    out = "02:34:00:00:00:07"
+    helper = target(box, "--outbound-mac", out)
+    helper.event("ready")
+    record, passt = box.record(), box.record("passt")
+    box.check(record["nics"] == [{"mac": out, "netdev": "net1"}] and record["netdevs"]["net1"]["type"] == "stream",
+              "one card, joined with passt", (record["nics"], record["netdevs"]))
+    box.check(not passt["forwards"], "nothing leads in through it", passt["forwards"])
+    helper.ask("stop")
+    helper.ends_with("stop-command", 0, "stop")
+    box.nothing_left("passt goes with the machine")
+
+    helper = target(box, "--outbound-mac", out, scenario={"passt": {"exit_ms": 300}})
+    helper.event("ready")
+    helper.ends_with("error", 1, "a machine that has lost its way out")
+
+    started = len(box.records("qemu"))
+    state = box.make("no-passt")
+    shutil.copy(os.path.join(box.image, "disk.img"), os.path.join(state, "disk.img"))
+    code, _, error = box.run(
+        ["serve", "--mode", "target", "--state-dir", state, "--name", "web", "--disk", os.path.join(state, "disk.img"),
+         "--control-stdin", "--outbound-mac", out],
+        XDG_CONFIG_HOME=firmware(box), SYSEMBLE_VM_PASST="/nonexistent/passt")
+    box.check(code == 3 and "passt" in error and len(box.records("qemu")) == started and os.listdir(state) == ["disk.img"],
+              "without passt it is refused before anything is touched", "exit %d: %s" % (code, tail(error)))
 
 
 @machine_test

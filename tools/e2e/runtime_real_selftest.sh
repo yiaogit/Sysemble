@@ -653,6 +653,7 @@ r502_said() { # one recognized line per picture; the last one stays
   (
     # shellcheck source=tools/e2e/lib/mp_segment.sh
     . "$ROOT/tools/e2e/lib/mp_segment.sh"
+    HOST_READS_SCREENS=1 # on either host
     MP_READY=1; MP_ENV=x; MP_DIR="$TMP/r502"; OUT="$MP_DIR/out/answer"; RC=0; ID=R502
     rm -rf "$MP_DIR"; mkdir -p "$MP_DIR/out"
     pictures=("$@"); taken=0

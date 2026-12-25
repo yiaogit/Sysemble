@@ -241,12 +241,15 @@ fn a_verdicts_evidence_names_the_image_its_digest_and_its_variables() {
         json!([{"role": "image", "path": "local:deb", "sha256": sha256(&judge.disk),
             "size": judge.disk.len()}])
     );
-    assert_eq!(
-        manifest["machine"]["boot"],
-        format!(
-            "efi, variable store of the local image, sha256 {}",
-            sha256(VARIABLES)
-        )
+    // Where the firmware is the distribution's, it is named between the two.
+    let boot = manifest["machine"]["boot"].as_str().unwrap();
+    let store = format!(
+        ", variable store of the local image, sha256 {}",
+        sha256(VARIABLES)
+    );
+    assert!(
+        boot.starts_with("efi, ") && boot.ends_with(&store),
+        "{boot}"
     );
     // Each execution started with both as they were installed, and without
     // a window, a card or another disk.
@@ -277,7 +280,11 @@ fn a_verdicts_evidence_names_the_image_its_digest_and_its_variables() {
         .bench
         .share("target.yaml", LOCAL.replace("local:deb", "out/disk.img"));
     let manifest = judge.passes();
-    assert_eq!(manifest["machine"]["boot"], "efi, new variable store");
+    let boot = manifest["machine"]["boot"].as_str().unwrap();
+    assert!(
+        boot.contains("new variable store") && !boot.contains("local image"),
+        "{boot}"
+    );
     assert_eq!(judge.found.lock().unwrap().last().unwrap().variables, None);
 }
 

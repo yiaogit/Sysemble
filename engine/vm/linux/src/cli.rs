@@ -83,13 +83,15 @@ serve --mode target:
   OVMF, which it finds by the distribution's own descriptions
   (/usr/share/qemu/firmware); the machine's variables are kept in
   <state-dir>/efi-vars.fd, its serial console goes to <state-dir>/serial.log.
+  <state-dir>/firmware.json names the files it was started with.
   --display <width>x<height> is the size of its screen (default 1280x800).
   --net-fd and --mac give it a network card whose other end the runtime holds;
-  without them it has none.
+  without them it has none. --outbound-mac <addr> gives it another one that
+  reaches out, through passt; nothing leads in through it.
   Commands besides pause, resume, stop and status: frame (the picture as a PNG
   in the state directory), keys, pointer and serial. Stopping it cuts its
   power. A guest that powers off ends the helper with exit 0.
-  --sound, --restore and --outbound-mac are not available on Linux yet.
+  --sound and --restore are not available on Linux yet.
 
 connect:
   Join stdin and stdout to the socket that serve reports as ssh_socket. ssh
@@ -505,7 +507,7 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
 
 /// What the macOS helper can do for either kind of machine and this one cannot.
 fn missing(given: &Given) -> Option<&'static str> {
-    ["--sound", "--restore", "--outbound-mac"]
+    ["--sound", "--restore"]
         .into_iter()
         .find(|option| given.has(option))
 }
@@ -560,9 +562,10 @@ fn target(given: &Given) -> Result<Command, HelperError> {
         }
         _ => return Err(HelperError::usage("--net-fd and --mac go together")),
     };
-    if let Some(mac) = given.text("--outbound-mac") {
-        card_address("--outbound-mac", &mac)?;
-    }
+    let outbound = given
+        .text("--outbound-mac")
+        .map(|mac| card_address("--outbound-mac", &mac))
+        .transpose()?;
     let options = TargetOptions {
         state_dir,
         name,
@@ -571,6 +574,7 @@ fn target(given: &Given) -> Result<Command, HelperError> {
         memory_mb: given.positive("--memory-mb", 2048)?,
         display,
         network: network.map(|(mac, fd)| (fd, mac)),
+        outbound,
     };
     Ok(match missing(given) {
         Some(what) => Command::Unavailable { what },
@@ -1093,7 +1097,7 @@ mod tests {
             unavailable(&format!("{serve} --display 1280x800")),
             "--display"
         );
-        for option in ["--sound", "--restore", "--outbound-mac"] {
+        for option in ["--sound", "--restore"] {
             let value = match option {
                 "--sound" => "",
                 "--restore" => "/m",

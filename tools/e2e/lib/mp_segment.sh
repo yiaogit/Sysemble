@@ -7,9 +7,11 @@
 # Sourced after the MH segment.
 #
 # A peer target runs on the host beside the workspace.  Its image is a
-# distribution's arm64 cloud image: fetched and converted inside the
-# workspace (the host downloads nothing), then kept by digest in the e2e
-# cache so a later run takes it from there.  A second copy gets, inside the
+# distribution's cloud image for the host's processor: fetched and converted
+# inside the workspace (the host downloads nothing), then kept by digest in the
+# e2e cache so a later run takes it from there.  SYSEMBLE_E2E_PEER_DISK names a
+# raw disk to take instead (engine/vm/linux/tests/target/make-disk.sh makes one
+# out of the workspace image); R500 says so.  A second copy gets, inside the
 # workspace, a root login on the serial console and a small program that
 # prints what the pointer device reports: P1a has no way into a peer target
 # but its screen and its serial port.  A third copy gets a key for root, a
@@ -46,7 +48,7 @@ MP_LINE='Ab1 XYZ !@#$%^&*()_+{}|:"<>?~'
 # misread: ! @ $ % { } | ~ and Z. Which characters arrive is R508's.
 MP_OCR_LINE='Ab1 XY &()_+ : " > ?'
 MP_URL_BASE=https://cloud.debian.org/images/cloud/trixie/latest
-MP_IMAGE_NAME=debian-13-generic-arm64
+MP_IMAGE_NAME=debian-13-generic-$DEBIAN_ARCH
 
 mp_show() { head -c "${2:-300}" "$1" 2>/dev/null | tr '\n' ' '; }
 mp_add() { MP_PROBLEMS="$MP_PROBLEMS $*;"; }
@@ -152,12 +154,18 @@ mp_need() {
 mp_material() {
   local raw="$MP_CACHE/$MP_IMAGE_NAME.raw" meta="$MP_CACHE/$MP_IMAGE_NAME.json"
   MP_WHY=""
+  if [ -n "${SYSEMBLE_E2E_PEER_DISK:-}" ]; then
+    clone_file "$SYSEMBLE_E2E_PEER_DISK" "$MP_REPO/mp/debian.raw" || { MP_WHY="cannot copy the disk given"; return 1; }
+    MP_RAW_SHA=$($SHA256 "$MP_REPO/mp/debian.raw" | awk '{print $1}')
+    MP_HOW="NOT that image: the disk SYSEMBLE_E2E_PEER_DISK names"
+    return 0
+  fi
   if [ -f "$raw" ] && [ -f "$meta" ]; then
     local want got
     want=$(jq -r '.raw_sha256 // empty' "$meta" 2>/dev/null)
-    got=$(shasum -a 256 "$raw" | awk '{print $1}')
+    got=$($SHA256 "$raw" | awk '{print $1}')
     if [ -n "$want" ] && [ "$want" = "$got" ]; then
-      cp -c "$raw" "$MP_REPO/mp/debian.raw" 2>/dev/null || cp "$raw" "$MP_REPO/mp/debian.raw" \
+      clone_file "$raw" "$MP_REPO/mp/debian.raw" \
         || { MP_WHY="cannot copy the cached image"; return 1; }
       MP_RAW_SHA=$got
       MP_HOW="cached"
@@ -186,13 +194,12 @@ EOF
   fi
   local sha512
   sha512=$(jqr '.data.stdout // empty' "$OUT" | sed -n 's/^qcow2_sha512=//p')
-  MP_RAW_SHA=$(shasum -a 256 "$MP_REPO/mp/debian.raw" | awk '{print $1}')
+  MP_RAW_SHA=$($SHA256 "$MP_REPO/mp/debian.raw" | awk '{print $1}')
   rm -f "$MP_REPO/mp/fetch.sh" "$MP_REPO/mp/SHA512SUMS"
   MP_HOW="fetched in the workspace"
   # Keeping it is for the next run; this one goes on without.
   if mkdir -p "$MP_CACHE" 2>"$MP_DIR/out/cache.err" \
-    && { cp -c "$MP_REPO/mp/debian.raw" "$raw.partial" 2>>"$MP_DIR/out/cache.err" \
-      || cp "$MP_REPO/mp/debian.raw" "$raw.partial" 2>>"$MP_DIR/out/cache.err"; } \
+    && clone_file "$MP_REPO/mp/debian.raw" "$raw.partial" 2>>"$MP_DIR/out/cache.err" \
     && mv "$raw.partial" "$raw"; then
     printf '{"url":"%s/%s.qcow2","qcow2_sha512":"%s","raw_sha256":"%s","fetched":"%s"}\n' \
       "$MP_URL_BASE" "$MP_IMAGE_NAME" "$sha512" "$MP_RAW_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$meta"
@@ -207,8 +214,7 @@ EOF
 # reader, put in by the workspace (it has the tools; the host changes no
 # image).
 mp_prepare_ev() {
-  cp -c "$MP_REPO/mp/debian.raw" "$MP_REPO/mp/debian-ev.raw" 2>/dev/null \
-    || cp "$MP_REPO/mp/debian.raw" "$MP_REPO/mp/debian-ev.raw" || { MP_EV_WHY="cannot copy the image"; return 1; }
+  clone_file "$MP_REPO/mp/debian.raw" "$MP_REPO/mp/debian-ev.raw" 2>/dev/null || { MP_EV_WHY="cannot copy the image"; return 1; }
   cp "$ROOT/tools/e2e/fixtures/mp/mp-events.py" "$MP_REPO/mp/mp-events.py" || { MP_EV_WHY="no reader fixture"; return 1; }
   cat >"$MP_REPO/mp/inject.sh" <<'EOF'
 #!/bin/sh
@@ -248,8 +254,7 @@ EOF
 # workspace, kept in the repository as mp/id), a password account `mp`, host
 # keys, and DHCP on the card the runtime gives it.
 mp_prepare_ssh() {
-  cp -c "$MP_REPO/mp/debian.raw" "$MP_REPO/mp/debian-ssh.raw" 2>/dev/null \
-    || cp "$MP_REPO/mp/debian.raw" "$MP_REPO/mp/debian-ssh.raw" || { MP_SSH_WHY="cannot copy the image"; return 1; }
+  clone_file "$MP_REPO/mp/debian.raw" "$MP_REPO/mp/debian-ssh.raw" 2>/dev/null || { MP_SSH_WHY="cannot copy the image"; return 1; }
   MP_PASSWORD="mp-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
   printf 'mp:%s\n' "$MP_PASSWORD" >"$MP_REPO/mp/chpasswd.txt"
   cat >"$MP_REPO/mp/inject-ssh.sh" <<'INJECT'
@@ -441,8 +446,7 @@ mp_prepare_verdict() {
   }
   run_cli_timeout 90 target down "$MP_ENV" --name pv --keep --json
   [ "$RC" -eq 0 ] || { MP_VERDICT_WHY="target down --keep pv failed: $(mp_show "$OUT" 300)"; mp_drop pv; return 1; }
-  cp -c "$(mp_peer_dir pv)/disk.img" "$MP_REPO/mp/verdict.raw" 2>/dev/null \
-    || cp "$(mp_peer_dir pv)/disk.img" "$MP_REPO/mp/verdict.raw" \
+  clone_file "$(mp_peer_dir pv)/disk.img" "$MP_REPO/mp/verdict.raw" 2>/dev/null \
     || { MP_VERDICT_WHY="cannot copy the prepared disk into the repository"; mp_drop pv; return 1; }
   mp_drop pv
   mp_clear_workspace_sockets
@@ -454,10 +458,10 @@ mp_prepare_verdict() {
 # three steps), without it (the sealed verdict sees no card), and a small
 # one for the three-machines check.
 mp_verdict_definitions() {
-  cat >"$MP_REPO/mp/peer-verdict.yaml" <<'EOF'
+  cat >"$MP_REPO/mp/peer-verdict.yaml" <<EOF
 apiVersion: sysemble.dev/target/v1
 image: mp/verdict.raw
-arch: aarch64
+arch: $GUEST_ARCH
 backend: peer
 cpus: 2
 memory_mb: 2048
@@ -479,10 +483,10 @@ EOF
 }
 
 mp_definitions() {
-  cat >"$MP_REPO/mp/peer.yaml" <<'EOF'
+  cat >"$MP_REPO/mp/peer.yaml" <<EOF
 apiVersion: sysemble.dev/target/v1
 image: mp/debian.raw
-arch: aarch64
+arch: $GUEST_ARCH
 backend: peer
 cpus: 2
 memory_mb: 2048
@@ -491,7 +495,7 @@ EOF
   # More memory than the host's budget has left beside the workspace and
   # one peer target (60% of the host's memory).
   local host_mb budget_mb
-  host_mb=$(( $(sysctl -n hw.memsize) / 1048576 ))
+  host_mb=$(host_memory_mb)
   budget_mb=$(( host_mb * 60 / 100 ))
   MP_BIG_MB=$(( budget_mb ))
   sed "s#memory_mb: 2048#memory_mb: $MP_BIG_MB#" "$MP_REPO/mp/peer.yaml" >"$MP_REPO/mp/peer-big.yaml"
@@ -515,7 +519,7 @@ EOF
 r500() {
   ID=R500
   if ! mp_begin; then fail "a workspace for the MP segment did not start: $(mp_show "$HOST_LOG" 300)"; return 0; fi
-  if ! mp_material; then fail "the arm64 image: ${MP_WHY:-unknown}"; return 0; fi
+  if ! mp_material; then fail "the image of a peer target: ${MP_WHY:-unknown}"; return 0; fi
   if mp_prepare_ev; then MP_EV_READY=1; fi
   if mp_prepare_ssh; then MP_SSH_READY=1; fi
   mp_definitions
@@ -528,7 +532,17 @@ r500() {
   pass "image $MP_IMAGE_NAME ($MP_HOW, raw sha256 ${MP_RAW_SHA:0:12}); $MP_ENV ready; reader copy $ev; SSH copy $ssh; verdict fixture $verdict"
 }
 
-# Acceptance 8: up, the login prompt on the screen, and what status says.
+# The login prompt: on the screen where text is read off it, else on the serial
+# console, which has one too.
+if [ "$HOST_READS_SCREENS" -eq 1 ]; then
+  MP_PROMPT_ON="on the screen"
+  mp_wait_prompt() { run_cli_timeout 150 target wait "$MP_ENV" --name "$1" --text "login:" --timeout 120 --json; }
+else
+  MP_PROMPT_ON="on the serial console"
+  mp_wait_prompt() { run_cli_timeout 150 target wait "$MP_ENV" --name "$1" --serial "login:" --timeout 120 --json; }
+fi
+
+# Acceptance 8: up, the login prompt, and what status says.
 r501() {
   mp_need || return 0
   MP_PROBLEMS=""
@@ -536,8 +550,8 @@ r501() {
   run_cli_timeout 150 target up "$MP_ENV" --name pa --file mp/peer.yaml --json
   [ "$RC" -eq 0 ] || { fail "target up pa rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
   [ "$(mp_value '.data.backend')" = peer ] || mp_add "up result backend=$(mp_value '.data.backend')"
-  run_cli_timeout 150 target wait "$MP_ENV" --name pa --text "login:" --timeout 120 --json
-  [ "$RC" -eq 0 ] || { fail "no login prompt on the screen rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
+  mp_wait_prompt pa
+  [ "$RC" -eq 0 ] || { fail "no login prompt $MP_PROMPT_ON rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
   MP_LOGIN_S=$(python3 -c "print(round(($(now_ms) - $started) / 1000, 1))")
   run_cli_timeout 60 target status "$MP_ENV" --name pa --json
   [ "$(mp_value '.data.backend')" = peer ] || mp_add "status backend=$(mp_value '.data.backend')"
@@ -548,9 +562,33 @@ r501() {
   case "$(mp_value '.data.peer.network.address')" in null|192.168.127.2) ;; *) mp_add "address=$(mp_value '.data.peer.network.address')" ;; esac
   [ "$(mp_value '.data.display_mode')" = graphics ] || mp_add "display_mode=$(mp_value '.data.display_mode')"
   [ -f "$(mp_peer_dir pa)/disk.img" ] || mp_add "no clone at $(mp_peer_dir pa)/disk.img"
-  local mode; mode=$(stat -f %Lp "$(mp_peer_dir pa)" 2>/dev/null)
+  local mode; mode=$(file_mode "$(mp_peer_dir pa)" 2>/dev/null)
   [ "$mode" = 700 ] || mp_add "the peer directory has mode $mode, expected 700"
-  mp_done "login prompt on the screen ${MP_LOGIN_S}s after up; status backend=peer, helper running, network ssh, graphics"
+  mp_done "login prompt $MP_PROMPT_ON ${MP_LOGIN_S}s after up; status backend=peer, helper running, network ssh, graphics"
+}
+
+# Where nothing reads the screen: a picture of it is there all the same and
+# changes with what is typed, and a check that waits for text on it is refused
+# by both entries before anything starts, not failed.
+mp_no_reading() {
+  local before after method said
+  run_cli_timeout 60 target ui "$MP_ENV" --name pa --json
+  before=$(mp_value '.data.frame.digest // empty')
+  [ -n "$before" ] || mp_add "no picture of the screen: $(mp_show "$OUT" 300)"
+  run_cli_timeout 60 target input "$MP_ENV" --name pa --type "$MP_OCR_LINE" --json
+  [ "$RC" -eq 0 ] || mp_add "typing rc=$RC $(mp_code)"
+  sleep 1
+  run_cli_timeout 60 target ui "$MP_ENV" --name pa --json
+  after=$(mp_value '.data.frame.digest // empty')
+  [ -n "$after" ] && [ "$after" != "$before" ] || mp_add "the picture did not change with what was typed: $(mp_show "$OUT" 300)"
+  run_cli_timeout 30 target input "$MP_ENV" --name pa --key ctrl-u --json >/dev/null 2>&1 || true
+  printf 'apiVersion: sysemble.dev/check/v1\ntarget: mp/peer.yaml\nsteps:\n  - boot: {}\n  - wait: {text: "login:"}\n' >"$MP_REPO/mp/check-reads.yaml"
+  for method in "check run" verify; do
+    run_cli_timeout 60 $method "$MP_ENV" --file mp/check-reads.yaml --json
+    said=$(jq -cS '[.error.code, .error.details.available, .error.details.step]' "$OUT" 2>/dev/null)
+    [ "$said" = '["SYSEMBLE_INVALID_ARGUMENT","later",2]' ] || mp_add "$method of a check that waits for text on the screen: $said $(mp_show "$OUT" 200)"
+  done
+  mp_done "nothing reads the screen here: its picture changed with [$MP_OCR_LINE], and a check that waits for text on it is refused (R508 has every character)"
 }
 
 # Whether the login prompt's line, as it was read, ends in a lit cursor.
@@ -562,6 +600,7 @@ mp_cursor_lit() { printf '%s\n' "$1" | grep -q 'login:.*_$'; }
 r502() {
   mp_need || return 0
   MP_PROBLEMS=""
+  if [ "$HOST_READS_SCREENS" -eq 0 ]; then mp_no_reading; return 0; fi
   run_cli_timeout 60 target input "$MP_ENV" --name pa --type "$MP_OCR_LINE" --json
   [ "$RC" -eq 0 ] || { fail "typing rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
   # One of three readings must be exact. A picture with the cursor in it does
@@ -678,7 +717,7 @@ r506() {
   run_cli_timeout 90 target down "$MP_ENV" --name "$name" --keep --json
   [ "$RC" -eq 0 ] || mp_add "down --keep rc=$RC $(mp_code)"
   [ -f "$(mp_peer_dir "$name")/disk.img" ] || mp_add "the clone is gone after down --keep"
-  grep -q 'display: never shown' "$(mp_peer_dir "$name")/helper.log" 2>/dev/null \
+  [ "$HOST_WINDOWS" -eq 0 ] || grep -q 'display: never shown' "$(mp_peer_dir "$name")/helper.log" 2>/dev/null \
     || mp_add "the helper's log does not say the window was never shown: $(tail -n 3 "$(mp_peer_dir "$name")/helper.log" 2>/dev/null | tr '\n' ' ')"
   run_cli_timeout 150 target up "$MP_ENV" --name "$name" --json
   [ "$RC" -eq 0 ] || { fail "up again rc=$RC $(mp_code): $(mp_show "$OUT" 300)"; return 0; }
@@ -688,14 +727,14 @@ r506() {
     run_cli_timeout 40 target wait "$MP_ENV" --name pe --serial "$mark" --timeout 30 --json
     [ "$RC" -eq 0 ] || mp_add "what was written before the stop is not there after: $(mp_show "$OUT" 200)"
   else
-    run_cli_timeout 150 target wait "$MP_ENV" --name pa --text "login:" --timeout 120 --json
+    mp_wait_prompt pa
     [ "$RC" -eq 0 ] || mp_add "no login prompt after starting again"
   fi
   cp "$(mp_peer_dir "$name")/serial.log" "$MP_DIR/out/$name-serial.log" 2>/dev/null || true
   run_cli_timeout 90 target down "$MP_ENV" --name "$name" --json
   [ "$RC" -eq 0 ] || mp_add "down rc=$RC $(mp_code)"
   [ ! -e "$(mp_peer_dir "$name")" ] || mp_add "the peer directory is still there after down"
-  mp_done "$name: down --keep kept the clone${mark:+ and $mark}, up again, down removed it; window never shown"
+  mp_done "$name: down --keep kept the clone${mark:+ and $mark}, up again, down removed it$([ "$HOST_WINDOWS" -eq 0 ] || printf '; window never shown')"
 }
 
 # The gates after the second package: a bisection and a verdict with a
@@ -821,7 +860,14 @@ mp_clear_workspace_sockets() {
     'rm -f /tmp/sysemble/peer-*.sock 2>/dev/null || true' >/dev/null 2>&1 || true
 }
 
-mp_sockets() { find "$SYSEMBLE_HOME/run" -maxdepth 1 -name 'peer-*.sock' 2>/dev/null; }
+# In run/, or, where that makes too long a path, in the user's short directory
+# under a mark of this home (K16).
+mp_sockets() {
+  local mark
+  mark=$(printf '%s' "$(cd "$SYSEMBLE_HOME" && pwd -P)" | $SHA256 | cut -c1-8)
+  find "$SYSEMBLE_HOME/run" -maxdepth 1 -name 'peer-*.sock' 2>/dev/null
+  find "/tmp/sysemble-$(id -u)" -maxdepth 1 -name "peer-$mark-*.sock" 2>/dev/null
+}
 
 # A peer target removed, its serial log kept first in out/ for whoever reads
 # a failure.
@@ -846,10 +892,10 @@ r509() {
   [ "$RC" -eq 0 ] || { fail "target up ps rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
   mp_wait_address ps 120 || { fail "no address from DHCP in 120 s: $(jq -cS '.data.peer' "$OUT" 2>/dev/null) $(mp_serial_tail ps)"; return 0; }
   local address_s; address_s=$(python3 -c "print(round(($(now_ms) - $started) / 1000, 1))")
-  # One socket file in run/, for this running peer target, the user's alone.
+  # One socket file, for this running peer target, the user's alone.
   local sockets; sockets=$(mp_sockets)
-  [ "$(printf '%s\n' "$sockets" | grep -c .)" = 1 ] || mp_add "socket files in run/: $(printf '%s' "$sockets" | tr '\n' ' ')"
-  [ "$(stat -f %Lp "$sockets" 2>/dev/null)" = 600 ] || mp_add "the socket file has mode $(stat -f %Lp "$sockets" 2>/dev/null)"
+  [ "$(printf '%s\n' "$sockets" | grep -c .)" = 1 ] || mp_add "socket files: $(printf '%s' "$sockets" | tr '\n' ' ')"
+  [ "$(file_mode "$sockets" 2>/dev/null)" = 600 ] || mp_add "the socket file has mode $(file_mode "$sockets" 2>/dev/null)"
   local deadline=$(( $(date +%s) + 90 )) got=""
   while :; do
     run_cli_timeout 90 target exec "$MP_ENV" --name ps --json -- uname -sm
@@ -859,7 +905,7 @@ r509() {
   done
   [ "$RC" -eq 0 ] || { fail "target exec rc=$RC $(mp_code): $(mp_show "$OUT" 400) $(mp_serial_tail ps)"; return 0; }
   got=$(mp_value '.data.stdout' | tr -d '\n')
-  [ "$got" = "Linux aarch64" ] || mp_add "stdout=[$got]"
+  [ "$got" = "Linux $GUEST_ARCH" ] || mp_add "stdout=[$got]"
   # The socket file forwarded into the workspace, in a directory that is the
   # workspace user's alone.
   run_cli_timeout 60 env exec "$MP_ENV" --json -- sh -c 'stat -c %a /tmp/sysemble; ls /tmp/sysemble | grep -c "^peer-.*\.sock$"'
@@ -873,7 +919,7 @@ r510() {
   mp_need_ssh || return 0
   MP_PROBLEMS=""
   head -c 33554432 /dev/urandom >"$MP_REPO/mp/big.bin"
-  local want; want=$(shasum -a 256 "$MP_REPO/mp/big.bin" | awk '{print $1}')
+  local want; want=$($SHA256 "$MP_REPO/mp/big.bin" | awk '{print $1}')
   local started; started=$(now_ms)
   run_cli_timeout 300 target copy "$MP_ENV" --name ps --src mp/big.bin --to /root/big.bin --timeout 240 --json
   [ "$RC" -eq 0 ] || { fail "copy in rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
@@ -888,7 +934,7 @@ r510() {
   [ "$RC" -eq 0 ] || { fail "copy out rc=$RC $(mp_code): $(mp_show "$OUT" 400)"; return 0; }
   local out_s; out_s=$(python3 -c "print(round(($(now_ms) - $started) / 1000, 1))")
   [ "$(mp_value '.data.sha256')" = "$want" ] || mp_add "copy out sha256=$(mp_value '.data.sha256')"
-  [ "$(shasum -a 256 "$MP_REPO/mp/back.bin" 2>/dev/null | awk '{print $1}')" = "$want" ] || mp_add "the file in the workspace differs"
+  [ "$($SHA256 "$MP_REPO/mp/back.bin" 2>/dev/null | awk '{print $1}')" = "$want" ] || mp_add "the file in the workspace differs"
   rm -f "$MP_REPO/mp/big.bin" "$MP_REPO/mp/back.bin"
   mp_done "32 MiB in ${in_s}s and out ${out_s}s, sha256 ${want:0:12} on both sides"
 }
@@ -931,12 +977,12 @@ r512() {
   [ "$(mp_value '.data.stdout' | tr -d '\n')" = mp ] || mp_add "id -un=[$(mp_value '.data.stdout')]"
   # A file each way, as the account with the password.
   head -c 1048576 /dev/urandom >"$MP_REPO/mp/pw.bin"
-  local want; want=$(shasum -a 256 "$MP_REPO/mp/pw.bin" | awk '{print $1}')
+  local want; want=$($SHA256 "$MP_REPO/mp/pw.bin" | awk '{print $1}')
   run_cli_timeout 120 target copy "$MP_ENV" --name pw --src mp/pw.bin --to /home/mp/pw.bin --json
   [ "$RC" -eq 0 ] && [ "$(mp_value '.data.sha256')" = "$want" ] || mp_add "copy in rc=$RC $(mp_code) sha256=$(mp_value '.data.sha256')"
   rm -f "$MP_REPO/mp/pw-back.bin"
   run_cli_timeout 120 target copy "$MP_ENV" --name pw --from /home/mp/pw.bin --dst mp/pw-back.bin --json
-  [ "$RC" -eq 0 ] && [ "$(shasum -a 256 "$MP_REPO/mp/pw-back.bin" 2>/dev/null | awk '{print $1}')" = "$want" ] \
+  [ "$RC" -eq 0 ] && [ "$($SHA256 "$MP_REPO/mp/pw-back.bin" 2>/dev/null | awk '{print $1}')" = "$want" ] \
     || mp_add "copy out rc=$RC $(mp_code)"
   rm -f "$MP_REPO/mp/pw.bin" "$MP_REPO/mp/pw-back.bin"
   # The password is in no record or log of the runtime's (the definition it
@@ -1099,7 +1145,7 @@ r517() {
   mp_clear_targets
   printf 'mp verdict ssh copy\n' >"$MP_REPO/mp/ssh-copy.txt"
   local want
-  want=$(shasum -a 256 "$MP_REPO/mp/ssh-copy.txt" | awk '{print $1}')
+  want=$($SHA256 "$MP_REPO/mp/ssh-copy.txt" | awk '{print $1}')
   cat >"$MP_REPO/mp/check-vssh.yaml" <<EOF
 apiVersion: sysemble.dev/check/v1
 target: mp/peer-verdict-ssh.yaml
@@ -1136,8 +1182,8 @@ steps:
 EOF
   sed 's/NICS: lo"/NICS: no card"/' "$MP_REPO/mp/check-vverdict.yaml" >"$MP_REPO/mp/check-vverdict-fail.yaml"
   local hv helper_sha
-  hv=$(sw_vers -productVersion)
-  helper_sha=$(shasum -a 256 "$HELPER" | awk '{print $1}')
+  hv=$(host_version)
+  helper_sha=$($SHA256 "$HELPER" | awk '{print $1}')
 
   run_cli_timeout 420 verify "$MP_ENV" --file mp/check-vverdict.yaml --wait=360 --json
   local ev_pass; ev_pass=$(mp_value '.data.result.evidence')
@@ -1148,7 +1194,10 @@ EOF
   if [ -n "$ev_pass" ]; then
     run_cli_timeout 60 evidence show "$ev_pass" --json
     [ "$RC" -eq 0 ] || mp_add "evidence show $ev_pass rc=$RC $(mp_code): $(mp_show "$OUT" 300)"
-    if ! jq -e --arg hv "$hv" --arg sha "$helper_sha" '
+    local reader=none
+    [ "$HOST_READS_SCREENS" -eq 0 ] || reader="host text recognition, $HOST_SYSTEM "
+    if ! jq -e --arg hv "$hv" --arg sha "$helper_sha" --arg os "$HOST_SYSTEM" --arg arch "$GUEST_ARCH" \
+      --arg disk "$PEER_DISK" --arg keyboard "$PEER_KEYBOARD" --arg boot "$PEER_BOOT" --arg reader "$reader" '
       . as $r | $r.data.manifest as $m |
       ($m.environment == "virtualized")
       and ($m | has("machine")) and ($m.machine != null)
@@ -1159,17 +1208,17 @@ EOF
       and ($m.machine.display | (has("width") and has("height")))
       and ($m.machine.devices | (has("disk") and has("keyboard") and has("pointer") and has("serial") and has("network")))
       and ($m.machine.helper.sha256 == $sha)
-      and ($m.machine.host.os == "macOS")
+      and ($m.machine.host.os == $os)
       and ($m.machine.host.version == $hv)
       and (($m.machine.host.build | length) > 0)
-      and ($m.machine.arch == "aarch64")
+      and ($m.machine.arch == $arch)
       and ($m.machine.cpus == 2)
       and ($m.machine.memory_mb == 2048)
       and ($m.machine.display == {"width": 1280, "height": 800})
-      and ($m.machine.devices == {"disk": "virtio-blk cached+fsync", "keyboard": "usb",
+      and ($m.machine.devices == {"disk": $disk, "keyboard": $keyboard,
           "pointer": "usb", "serial": "virtio-console", "network": null})
-      and ($m.machine.boot == "efi, new variable store")
-      and ($m.machine.recognizer | startswith("host text recognition, macOS "))
+      and ($m.machine.boot | test($boot))
+      and ($m.machine.recognizer | startswith($reader))
       and (($m.inputs | has("base_image") | not)
            and ($m.inputs | has("base_image_sha256") | not)
            and ($m.inputs | has("emulator") | not))

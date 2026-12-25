@@ -178,13 +178,13 @@ INJECT
 r790() {
   ID=R790
   if ! bl_begin; then fail "a workspace for the BL segment did not start: $(bl_show "$OUT" 300) $(bl_show "$HOST_LOG" 300)"; return 0; fi
-  if ! mp_material; then fail "the arm64 image: ${MP_WHY:-unknown}"; return 0; fi
+  if ! mp_material; then fail "the image of a peer target: ${MP_WHY:-unknown}"; return 0; fi
   if ! mp_prepare_ssh; then fail "the SSH copy of the image: $MP_SSH_WHY"; return 0; fi
   if ! bl_prepare; then fail "bringing the image into the baseline's state rc=$RC: $(jqr '(.data.stdout // "") + (.data.stderr // "") + (.error.message // "")' "$OUT" | tail -c 500 | tr '\n' ' ')"; return 0; fi
-  cat >"$BL_REPO/checks/baseline/target.yaml" <<'YAML'
+  cat >"$BL_REPO/checks/baseline/target.yaml" <<YAML
 apiVersion: sysemble.dev/target/v1
 image: mp/debian-ssh.raw
-arch: aarch64
+arch: $GUEST_ARCH
 backend: peer
 cpus: 2
 memory_mb: 2048

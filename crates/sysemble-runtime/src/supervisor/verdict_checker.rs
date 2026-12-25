@@ -84,7 +84,7 @@ impl Supervisor {
                 .ok()
                 .map(|here| here.join("engine/vm/checker/build")),
         );
-        image::find(&dirs).map_err(|reasons| {
+        image::find(&dirs, self.config.arch).map_err(|reasons| {
             ApiError::new(
                 ErrorCode::SysembleHostUnsupported,
                 format!(

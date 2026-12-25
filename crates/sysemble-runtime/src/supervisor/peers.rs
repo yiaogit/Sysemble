@@ -16,6 +16,7 @@ use super::forwards::ForwardEnd;
 use super::window::WindowKey;
 use super::Supervisor;
 use crate::home::HomeLayout;
+use crate::i18n::tr;
 use crate::target::peer::room::{Occupant, Room, Stage};
 use crate::target::peer::{self, checker, PeerDriver};
 use crate::target::roster::Roster;
@@ -68,6 +69,16 @@ fn peer_refusal(
         .with_details(details)
 }
 
+/// A definition asks for sound, and a target has none on this host yet. Said
+/// before the user is asked about a card that reaches out.
+pub(super) fn no_sound_on_this_host() -> ApiError {
+    ApiError::new(
+        ErrorCode::SysembleHostUnsupported,
+        format!("sound: {}", tr("Linux 宿主上的平级被测机还没有声音")),
+    )
+    .with_next(tr("去掉 `sound: true`"))
+}
+
 /// The first row of the MP2 refusal table: a `check/v2` definition that
 /// names a peer target (it is a definition-level refusal, with no step).
 pub(super) fn check_v2_peer_refusal(gate: PeerGate) -> ApiError {
@@ -85,11 +96,13 @@ pub(super) fn check_v2_peer_refusal(gate: PeerGate) -> ApiError {
 /// hits for a peer `target` (MP2 contract item 2), in step order: the
 /// first step that matches, and within it the first row that matches.
 /// `None` when no row does (a `verify.run` then refuses for its own
-/// reason; a `check.run` may go on).
+/// reason; a `check.run` may go on). `reads_screens`: whether this host has
+/// anything that reads text off a picture.
 pub(super) fn peer_step_refusal(
     gate: PeerGate,
     definition: &CheckDefinition,
     target: &TargetDefinition,
+    reads_screens: bool,
 ) -> Option<ApiError> {
     let no_way_in = target.network() != Some(PeerNetworkMode::Ssh)
         || !target
@@ -102,6 +115,19 @@ pub(super) fn peer_step_refusal(
             .saturating_add(1);
         let into_or_out_of_the_target = match step {
             CheckStep::Copy(_) | CheckStep::Sbom(_) => true,
+            // A peer target has no text buffer, so its text is only read
+            // off its picture. Where nothing does that, the step would wait
+            // for nothing and fail the target for it.
+            CheckStep::Wait(wait) if wait.text.is_some() && !reads_screens => {
+                return Some(peer_refusal(
+                    gate,
+                    "later",
+                    None,
+                    Some(number),
+                    "这台宿主没有识别画面文字的程序，这一步等不到画面上的字",
+                    "改用 `wait serial`，或在 Mac 上执行这份检验",
+                ));
+            }
             CheckStep::Assert(assert) => match assert.kind() {
                 Some(AssertKind::Text) => {
                     return Some(peer_refusal(

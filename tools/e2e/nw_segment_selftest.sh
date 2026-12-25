@@ -15,6 +15,8 @@ bad() { BAD=$((BAD + 1)); printf 'FAIL %s\n' "$*"; }
 
 SEGMENT="$ROOT/tools/e2e/lib/nw_segment.sh"
 RUNNER="$ROOT/tools/e2e/runtime_real.sh"
+# shellcheck source=tools/e2e/lib/host.sh
+. "$ROOT/tools/e2e/lib/host.sh"
 # shellcheck source=tools/e2e/lib/nw_segment.sh
 . "$SEGMENT"
 ID=R85x

@@ -49,6 +49,8 @@ pub struct TargetOptions {
     pub display: (u32, u32),
     /// The runtime's end of a datagram socket pair, and the card's address.
     pub network: Option<(RawFd, MacAddress)>,
+    /// The address of a second card that reaches out.
+    pub outbound: Option<MacAddress>,
 }
 
 impl TargetOptions {
@@ -58,6 +60,11 @@ impl TargetOptions {
 
     pub fn variables(&self) -> PathBuf {
         self.state_dir.join("efi-vars.fd")
+    }
+
+    /// Which firmware the machine was started with.
+    pub fn firmware(&self) -> PathBuf {
+        self.state_dir.join("firmware.json")
     }
 
     /// Where QEMU puts a picture before it is looked at.
@@ -376,7 +383,13 @@ impl<'a, G: Guest> Server<'a, G> {
                 "a target's memory cannot be saved on Linux",
             )),
             "window" => {
-                let mut line = control::refusal(command, "a target has no window on Linux");
+                // Closing what is not open is done, as on macOS: the runtime
+                // has every window closed before it saves a workspace.
+                let mut line = if object["action"] == "close" {
+                    json!({"ok": true, "cmd": command, "ms": 0})
+                } else {
+                    control::refusal(command, "a target has no window on Linux")
+                };
                 line["window"] = self.window();
                 if let Some(id) = object["id"].as_i64() {
                     line["id"] = json!(id);
@@ -474,6 +487,7 @@ fn save_support() -> Value {
     json!({
         "supported": false,
         "kind": "system",
+        "system": "Linux",
         "error": "saving a machine's memory is not available on Linux",
     })
 }
@@ -611,6 +625,7 @@ mod tests {
                 memory_mb: 512,
                 display: (1280, 800),
                 network: None,
+                outbound: None,
             };
             let guest = Pretend(Arc::clone(&script));
             let server = std::thread::spawn(move || {

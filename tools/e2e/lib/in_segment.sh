@@ -296,7 +296,7 @@ r868() {
   manifest=$(find "$IN_DIR/home/evidence" -name manifest.json -path "*$evidence*" | head -1)
   jq -e --arg image "local:$IN_NAME" --arg sha "$IN_IMAGE_SHA" '[.. | strings] | (index($image) != null) and (index($sha) != null)' "$manifest" >/dev/null 2>&1 \
     || in_add "the evidence does not name the image and its digest: $(jq -c '.inputs' "$manifest" 2>/dev/null | cut -c1-400)"
-  jq -r '.machine.boot' "$manifest" 2>/dev/null | grep -q '^efi, variable store of the local image, sha256 [0-9a-f]\{64\}$' || in_add "machine.boot: $(jq -r '.machine.boot' "$manifest" 2>/dev/null)"
+  jq -r '.machine.boot' "$manifest" 2>/dev/null | grep -q '^efi, .*variable store of the local image, sha256 [0-9a-f]\{64\}$' || in_add "machine.boot: $(jq -r '.machine.boot' "$manifest" 2>/dev/null)"
   in_done "a sealed verdict on local:$IN_NAME; the evidence names it, its digest and the variable store's"
 }
 
