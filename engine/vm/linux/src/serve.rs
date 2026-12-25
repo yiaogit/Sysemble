@@ -945,7 +945,7 @@ fn wait_for_any(descriptors: [Option<RawFd>; 3], timeout: Duration) {
 
 /// SIGTERM and SIGINT as something to poll. They stay blocked for good: one
 /// more of them while the machine is being torn down must not end the helper.
-/// Children start with nothing blocked (the standard library sees to it).
+/// Children start with nothing blocked (`sys::ManagedChild` sees to it).
 struct Signals {
     fd: File,
 }
@@ -1741,22 +1741,39 @@ mod tests {
     }
 
     #[test]
-    fn a_child_does_not_inherit_the_blocked_signals() {
+    fn a_child_does_not_inherit_what_is_done_with_signals() {
         // On a thread of its own, which stays the only one with them blocked.
         std::thread::spawn(|| {
             let _signals = Signals::watch().expect("signals");
+            // SAFETY: ignoring a signal installs no handler; every Rust program
+            // starts out this way.
+            unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
             let directory = TempDir::new("mask");
             let mut child = crate::sys::ManagedChild::spawn(
                 "test",
-                Path::new("/bin/sh"),
-                &["-c".into(), "grep SigBlk /proc/self/status".into()],
+                // Not through a shell: some of them clear the mask themselves.
+                Path::new("/usr/bin/env"),
+                &[
+                    "grep".into(),
+                    "-E".into(),
+                    "^Sig(Blk|Ign)".into(),
+                    "/proc/self/status".into(),
+                ],
                 &[],
                 &directory.0.join("log"),
             )
             .expect("a shell");
             assert!(child.wait_for(PATIENCE).expect("a status").success());
-            let mask = child.log_tail().replace("SigBlk:", "");
-            assert_eq!(u64::from_str_radix(mask.trim(), 16), Ok(0));
+            let masks = child.log_tail();
+            for name in ["SigBlk:", "SigIgn:"] {
+                let line = masks.lines().find_map(|line| line.strip_prefix(name));
+                let mask = u64::from_str_radix(line.expect(name).trim(), 16).expect("a mask");
+                let ours = [libc::SIGTERM, libc::SIGINT, libc::SIGPIPE];
+                let left = ours
+                    .iter()
+                    .filter(|signal| mask & (1 << (*signal - 1)) != 0);
+                assert_eq!(left.count(), 0, "{name} {mask:x}");
+            }
         })
         .join()
         .expect("no panic");

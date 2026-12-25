@@ -187,6 +187,15 @@ impl ManagedChild {
         unsafe {
             let parent = libc::getpid();
             command.pre_exec(move || {
+                // `serve` blocks SIGTERM and SIGINT and ignores SIGPIPE for
+                // itself; a program inherits both unless they are undone.
+                let mut nothing: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut nothing);
+                if libc::sigprocmask(libc::SIG_SETMASK, &nothing, std::ptr::null_mut()) != 0
+                    || libc::signal(libc::SIGPIPE, libc::SIG_DFL) == libc::SIG_ERR
+                {
+                    return Err(io::Error::last_os_error());
+                }
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                     return Err(io::Error::last_os_error());
                 }
