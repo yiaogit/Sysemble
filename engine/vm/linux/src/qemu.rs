@@ -355,6 +355,7 @@ fn start<L: Link>(
         told_to_end: false,
         taken_down: false,
         shutdown: None,
+        disk_error_told: false,
         given_up: None,
         silent: None,
         over: None,
@@ -533,6 +534,8 @@ struct QemuMachine<L: Link> {
     taken_down: bool,
     /// Why QEMU is about to end, in its own words.
     shutdown: Option<String>,
+    /// Every request that fails is reported; one warning will do until `resume`.
+    disk_error_told: bool,
     /// QEMU gave up on the machine; the text is its name for that state.
     given_up: Option<String>,
     /// Since when the monitor is gone.
@@ -564,7 +567,8 @@ impl<L: Link> QemuMachine<L> {
                     let reason = event.data["reason"].as_str().unwrap_or("unknown");
                     self.shutdown = Some(reason.to_owned());
                 }
-                "BLOCK_IO_ERROR" => {
+                "BLOCK_IO_ERROR" if !self.disk_error_told => {
+                    self.disk_error_told = true;
                     let text = |name: &str| event.data[name].as_str().unwrap_or("?").to_owned();
                     let then = match text("action").as_str() {
                         "stop" => "the machine is paused, and `resume` tries again",
@@ -732,6 +736,7 @@ impl<L: Link> Machine for QemuMachine<L> {
         }
         self.change("cont", "RESUME", deadline)?;
         self.asked_to_pause = false;
+        self.disk_error_told = false;
         self.paused = false;
         // In this order: with a disk that is still full it has stopped again.
         self.take_events();
