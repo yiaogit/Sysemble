@@ -2452,11 +2452,14 @@ fn json_wait_has_no_stderr_notice_and_one_result_object() {
 
 #[test]
 fn cli_doctor_passes_on_a_fresh_home_with_all_components() {
-    // The local half checks macOS/arm64 and the host's ssh/caffeinate; this
-    // full-pass scenario is therefore macOS-only. Linux still runs the other
-    // doctor tests (including the offline failure path).
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        eprintln!("skipping: the local system check requires Apple Silicon macOS");
+    // The local half checks the system, so everything passes only on a
+    // supported host. Others still run the other doctor tests (including the
+    // offline failure path).
+    if !cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    )) {
+        eprintln!("skipping: this host is not a supported one");
         return;
     }
     let home = TempHome::new("doctor-fresh-pass");
