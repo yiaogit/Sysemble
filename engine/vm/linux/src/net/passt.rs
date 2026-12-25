@@ -59,8 +59,8 @@ impl Passt {
             }
             let arguments = arguments(net, port, own.as_raw_fd(), &pid_file);
             let inherited = [own.as_raw_fd()];
-            let mut child = ManagedChild::spawn("passt", program, &arguments, &inherited, &log)
-                .map_err(failed)?;
+            let mut child =
+                ManagedChild::spawn(program, &arguments, &inherited, &log).map_err(failed)?;
             drop(own);
             let ready = wait_until_ready(&mut child, &pid_file);
             let _ = std::fs::remove_file(&pid_file);

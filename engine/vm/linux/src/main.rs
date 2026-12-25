@@ -10,21 +10,19 @@
 //! | `cli` | arguments to [`options::Command`]; every usage error exits 2 before anything is touched |
 //! | `serve` | the life of one machine: validate, prepare, launch, wait, serve, tear down |
 //! | `control`, `state` | the stdin/stdout JSON lines; `state.json` |
-//! | `probe` | what this host can do |
+//! | `probe`, `kvm` | what this host can do |
 //! | `machine` | the interface between `serve` and whatever runs the guest |
 //! | `qemu`, `qmp` | the QEMU process and its monitor |
 //! | `share`, `disk` | virtiofsd; the machine's disk |
 //! | `net`, `connect` | the two user-mode networks, the SSH socket; the `connect` subcommand |
 //! | `options`, `error`, `sys` | shared types, errors, processes and small system calls |
 
-// The modules are being filled in; unused items go when they are done.
-#![allow(dead_code)]
-
 mod cli;
 mod connect;
 mod control;
 mod disk;
 mod error;
+mod kvm;
 mod machine;
 mod net;
 mod options;

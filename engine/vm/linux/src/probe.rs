@@ -5,8 +5,8 @@
 use std::ffi::CStr;
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -14,19 +14,15 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use crate::error::HelperError;
+use crate::kvm;
 use crate::sys::Programs;
-
-const KVM: &str = "/dev/kvm";
-const KVM_GET_API_VERSION: libc::c_ulong = 0xAE00;
-/// The one version there has been since 2007; anything else is not KVM.
-const KVM_API_VERSION: i32 = 12;
 
 /// For all programs together: `doctor` waits two seconds for the whole probe.
 const VERSION_TIMEOUT: Duration = Duration::from_millis(1200);
 
 pub fn run(json: bool, image_dir: Option<&Path>) -> Result<i32, HelperError> {
     let report = Report::gather(
-        Path::new(KVM),
+        kvm::problem(),
         &Programs::find(),
         read_build_mode(image_dir),
     );
@@ -53,12 +49,12 @@ struct Report {
 }
 
 impl Report {
-    fn gather(kvm: &Path, programs: &Programs, build_mode: BuildMode) -> Self {
+    fn gather(kvm: Option<String>, programs: &Programs, build_mode: BuildMode) -> Self {
         let (arch, kernel) = machine_and_kernel();
         let [qemu, virtiofsd, passt] =
             Program::ask([&programs.qemu, &programs.virtiofsd, &programs.passt]);
         let mut problems: Vec<String> = Vec::new();
-        problems.extend(kvm_problem(kvm));
+        problems.extend(kvm);
         if arch != "x86_64" {
             problems.push(format!(
                 "host architecture is {arch}; the guest image is for x86_64 only."
@@ -156,40 +152,6 @@ impl Report {
         lines.push(format!("  reason:    {}\n", self.reason));
         lines.join("\n")
     }
-}
-
-/// Why KVM cannot be used, in a full sentence.
-fn kvm_problem(device: &Path) -> Option<String> {
-    let name = device.display();
-    let device = match File::options()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_CLOEXEC)
-        .open(device)
-    {
-        Ok(device) => device,
-        Err(error) => {
-            let hint = match error.kind() {
-                io::ErrorKind::NotFound => {
-                    "virtualization may be off in the firmware, or the kvm module not loaded"
-                }
-                io::ErrorKind::PermissionDenied => {
-                    "this user needs access to it, usually as a member of the group `kvm`"
-                }
-                _ => "KVM is needed to run a machine",
-            };
-            return Some(format!("cannot open {name}: {error}; {hint}."));
-        }
-    };
-    // SAFETY: the request takes no argument.
-    let version = unsafe { libc::ioctl(device.as_raw_fd(), KVM_GET_API_VERSION as _, 0) };
-    if version < 0 {
-        let error = io::Error::last_os_error();
-        return Some(format!("{name} does not answer like KVM: {error}."));
-    }
-    (version != KVM_API_VERSION).then(|| {
-        format!("{name} has KVM API version {version}; version {KVM_API_VERSION} is needed.")
-    })
 }
 
 /// A program that was found, and what it said when asked for its version.
@@ -482,7 +444,7 @@ mod tests {
     fn a_missing_kvm_and_missing_programs_are_all_named() {
         let directory = TempDir::new("no-kvm");
         let report = Report::gather(
-            &directory.0.join("kvm"),
+            kvm::problem_with(&directory.0.join("kvm")),
             &Programs::default(),
             BuildMode::default(),
         );
@@ -507,17 +469,11 @@ mod tests {
     }
 
     #[test]
-    fn a_device_that_is_not_kvm_is_told_apart() {
-        let problem = kvm_problem(Path::new("/dev/null")).expect("a problem");
-        assert!(problem.contains("does not answer like KVM"), "{problem}");
-    }
-
-    #[test]
     fn a_found_program_shows_its_path_and_version() {
         let directory = TempDir::new("found");
         let qemu = program(&directory, "qemu", "echo QEMU emulator version 11.2.0");
         let report = Report::gather(
-            Path::new("/dev/null"),
+            kvm::problem_with(Path::new("/dev/null")),
             &Programs {
                 qemu: Some(qemu.clone()),
                 ..Programs::default()

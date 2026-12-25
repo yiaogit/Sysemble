@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::error::HelperError;
+use crate::kvm;
 use crate::machine::{LaunchPlan, Launcher, Machine, MachineState};
 use crate::net::{self, Network, NETDEV_ID};
 use crate::options::{MacAddress, ServeOptions};
@@ -61,7 +62,9 @@ impl Launcher for QemuLauncher {
         if self.programs.virtiofsd.is_none() {
             return Err(share::missing());
         }
-        check_kvm(Path::new("/dev/kvm"))?;
+        if let Some(problem) = kvm::problem() {
+            return Err(HelperError::environment(problem));
+        }
         net::check(options, &self.programs)
     }
 
@@ -104,38 +107,6 @@ fn host_processors() -> u32 {
 
 fn host_memory_mib() -> u64 {
     system_value(libc::_SC_PHYS_PAGES) * system_value(libc::_SC_PAGE_SIZE) / (1024 * 1024)
-}
-
-/// Whether this user can run machines on KVM.
-pub fn check_kvm(device: &Path) -> Result<(), HelperError> {
-    const KVM_GET_API_VERSION: libc::Ioctl = 0xAE00;
-    /// The only one there has been since 2007.
-    const API_VERSION: libc::c_int = 12;
-    let name = device.display();
-    let kvm = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(device)
-        .map_err(|error| {
-            HelperError::environment(match error.kind() {
-                std::io::ErrorKind::NotFound => format!(
-                    "{name} is missing: this host cannot run virtual machines, or virtualization \
-                     is turned off in its firmware settings"
-                ),
-                std::io::ErrorKind::PermissionDenied => format!(
-                    "{name} may not be used by this user: on most systems its group `kvm` has to \
-                     include the user"
-                ),
-                _ => format!("cannot open {name}: {error}"),
-            })
-        })?;
-    // SAFETY: the descriptor is open; this request takes no argument.
-    match unsafe { libc::ioctl(kvm.as_raw_fd(), KVM_GET_API_VERSION, 0) } {
-        API_VERSION => Ok(()),
-        other => Err(HelperError::environment(format!(
-            "{name} speaks version {other} of KVM's interface, not {API_VERSION}"
-        ))),
-    }
 }
 
 /// What this module needs of [`Network`]; the tests put a pretend one in its place.
@@ -408,7 +379,7 @@ fn run_once(
     };
     let arguments = arguments(plan, wiring);
     let log = logs.join("qemu.log");
-    let mut qemu = ManagedChild::spawn("QEMU", program, &arguments, &inherited, &log)
+    let mut qemu = ManagedChild::spawn(program, &arguments, &inherited, &log)
         .map_err(|error| failed(&format!("start {}", program.display()), error))?;
     // From here on the end of QEMU is the end of these connections.
     drop(theirs);
@@ -980,16 +951,6 @@ mod tests {
 
     #[test]
     fn what_the_host_lacks_is_named() {
-        let error = check_kvm(Path::new("/nonexistent/kvm")).expect_err("no device");
-        assert_eq!(error.code, 3);
-        assert!(
-            error.message.contains("/nonexistent/kvm is missing"),
-            "{error}"
-        );
-        // Not KVM: the version cannot be asked for.
-        let error = check_kvm(Path::new("/dev/null")).expect_err("not KVM");
-        assert_eq!(error.code, 3);
-
         let mut options = sample();
         let mut programs = Programs::default();
         let check = |options: &ServeOptions, programs: &Programs| {

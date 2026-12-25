@@ -154,7 +154,6 @@ pub fn stream_pair() -> io::Result<(OwnedFd, OwnedFd)> {
 /// `spawn` is for the main thread only.
 #[derive(Debug)]
 pub struct ManagedChild {
-    pub name: &'static str,
     log: PathBuf,
     child: Child,
     status: Option<ExitStatus>,
@@ -165,7 +164,6 @@ impl ManagedChild {
     /// Everything else the helper has open must be closed on exec, which is what
     /// Rust's own files and sockets are.
     pub fn spawn(
-        name: &'static str,
         program: &Path,
         arguments: &[OsString],
         inherit: &[RawFd],
@@ -212,7 +210,6 @@ impl ManagedChild {
             });
         }
         Ok(Self {
-            name,
             log: log.to_owned(),
             child: command.spawn()?,
             status: None,
@@ -328,7 +325,6 @@ pub(crate) mod tests {
 
     fn shell(directory: &TempDir, script: &str, inherit: &[RawFd]) -> ManagedChild {
         ManagedChild::spawn(
-            "test",
             Path::new("/bin/sh"),
             &[os("-c"), os(script)],
             inherit,

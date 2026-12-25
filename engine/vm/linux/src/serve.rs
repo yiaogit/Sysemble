@@ -1750,7 +1750,6 @@ mod tests {
             unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
             let directory = TempDir::new("mask");
             let mut child = crate::sys::ManagedChild::spawn(
-                "test",
                 // Not through a shell: some of them clear the mask themselves.
                 Path::new("/usr/bin/env"),
                 &[

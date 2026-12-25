@@ -93,7 +93,6 @@ impl Share {
         let (listener, connection) =
             connected_pair().map_err(|error| cannot("make a socket", error))?;
         let mut daemon = ManagedChild::spawn(
-            "virtiofsd",
             program,
             &arguments(directory, read_only, sandbox, listener.as_raw_fd()),
             &[listener.as_raw_fd()],
