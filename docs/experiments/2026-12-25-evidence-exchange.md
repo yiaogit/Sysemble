@@ -3,7 +3,7 @@
 - 日期：2026-12-25（UTC）。
 - 为什么做：证据包要能拿到别的机器上核对。这里在一种宿主上导出，在另一种上核对，两个方向都做。
 - 数据目录：[2026-12-25-evidence-exchange/](2026-12-25-evidence-exchange/)。
-- 现状：Linux 的两份已经放进来，在导出它们的那台机器上核对过。**在 Mac 上核对，以及 Mac 给 Linux 的那份，还没有做。**
+- 现状：Linux 的两份在 Mac 上核对过，都成立；各改一个字节，都不成立。**Mac 给 Linux 的那份还没有。**
 
 ## 1. 有什么
 
@@ -46,6 +46,13 @@ printf 'X' | dd of=/tmp/changed/evidence/steps/11/stdout bs=1 conv=notrunc 2>/de
 ```sh
 (cd linux-signed && ssh-keygen -Y verify -f SIGNERS -I lab@example.invalid -n sysemble-evidence -s MANIFEST.sha256.sig < MANIFEST.sha256)
 ```
+
+核对的结果：
+
+| 包 | 在哪里核对 | `sysemble-verify` | 改一个字节 | 不用本软件 |
+|---|---|---|---|---|
+| `linux-packet-filter` | 导出它的 Linux 机器；一台 Mac | 全部成立 | 不成立，退出码 1 | `shasum` 对得上 |
+| `linux-signed` | 同上 | 全部成立 | 不成立，退出码 1 | `shasum` 与 `ssh-keygen` 都对得上 |
 
 ## 3. 放进来之前查过什么
 
