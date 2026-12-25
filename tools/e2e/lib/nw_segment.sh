@@ -66,7 +66,9 @@ nw_free_port() {
 }
 
 # An agent's request that has to wait (its answer is in $OUT), then the
-# user's yes, then the job's end in $OUT. Says what went wrong, or nothing.
+# user's yes, then the job's end. Says what went wrong, or nothing; so it is
+# called in $(...), which keeps its $OUT to itself: what the job said is in
+# out/approved.json.
 nw_approve() { # gate
   local job got
   [ "$(nw_code)" = SYSEMBLE_APPROVAL_REQUIRED ] || { printf 'not held: rc=%s %s' "$RC" "$(nw_show "$OUT")"; return 1; }
@@ -76,6 +78,7 @@ nw_approve() { # gate
   [ -n "$job" ] || { printf 'no job in the answer'; return 1; }
   nw_user approval.decide "{\"job\":\"$job\",\"decision\":\"approve\"}" >"$NW_DIR/out/decided"
   run_cli_timeout 240 job wait --timeout 200 "$job" --json
+  cp "$OUT" "$NW_DIR/out/approved.json"
   [ "$RC" -eq 0 ] || { printf 'the approved job: rc=%s %s' "$RC" "$(nw_show "$OUT" 400)"; return 1; }
 }
 
@@ -196,7 +199,7 @@ YAML
     { cat "$NW_REPO/nw/plain.yaml"; printf 'outbound: true\n'; } >"$NW_REPO/nw/out.yaml"
     { cat "$NW_REPO/nw/plain.yaml"; printf 'sound: true\n'; } >"$NW_REPO/nw/sound.yaml"
     { cat "$NW_REPO/nw/out.yaml"; printf 'sound: true\n'; } >"$NW_REPO/nw/both.yaml"
-    printf 'apiVersion: sysemble.dev/check/v1\ntarget: nw/both.yaml\nsteps:\n  - boot: {}\n  - wait: {stage: login, timeout: 180}\n' >"$NW_REPO/nw/check.yaml"
+    printf 'apiVersion: sysemble.dev/check/v1\ntarget: nw/both.yaml\nsteps:\n  - boot: {}\n  - wait: {stage: login, timeout: 180}\n  - assert: {stage: login}\n' >"$NW_REPO/nw/check.yaml"
   fi
   if [ "$NW_SSH_READY" -eq 1 ]; then pass "$NW_ENV serves a page of 8 MiB; $peer"; else fail "$peer"; fi
 }
@@ -273,7 +276,8 @@ r852() {
   run_cli_timeout 60 target forward "$NW_ENV" --name nt --action add --guest-port 8000 --json
   why=$(nw_approve forward) || { fail "forward: $why"; return 0; }
   [ -z "$why" ] || nw_add "$why"
-  port=$(nw_value '.data.result.forward.host_port')
+  port=$(jqr '.data.result.forward.host_port // empty' "$NW_DIR/out/approved.json")
+  [ -n "$port" ] || { fail "no port in the approved job: $(nw_show "$NW_DIR/out/approved.json" 400)"; return 0; }
   got=$(nw_fetch "$port") || nw_add "curl: $(nw_show "$NW_DIR/out/curl.err")"
   [ "$got" = "$NW_SHA" ] || nw_add "the page has sha256 $got, expected $NW_SHA"
   # Eight at a time, over and over, while commands run in the target.

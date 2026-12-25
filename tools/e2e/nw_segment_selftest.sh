@@ -86,11 +86,13 @@ said_of "no way out" "default routes: " "$(nw_judge_out "$(printf '%s\n' "$look"
 # 5. A request that waits.
 NW_SESSION=nw
 socket_call() { printf '%s %s %s\n' "$1" "$2" "$4" >>"$TMP/asked"; }
-run_cli_timeout() { printf '{"data":{"state":"succeeded"}}' >"$OUT"; RC=$JOB_RC; }
+# As the real one: every call says what it has to say in a file of its own.
+run_cli_timeout() { OUT="$TMP/job-answer"; printf '{"data":{"state":"succeeded","result":{"forward":{"host_port":4242}}}}' >"$OUT"; RC=$JOB_RC; }
 JOB_RC=0
 held() { printf '{"error":{"code":"%s","details":{"gate":"%s","job":"j1"}}}' "$1" "$2" >"$OUT"; }
 held SYSEMBLE_APPROVAL_REQUIRED forward
 said_of "held, approved, done" "" "$(nw_approve forward)"
+[ "$(jq -r '.data.result.forward.host_port' "$NW_DIR/out/approved.json")" = 4242 ] && good "what the job said is there afterwards" || bad "no answer of the job's"
 grep -qxF 'approval.decide {"job":"j1","decision":"approve"} user' "$TMP/asked" && good "the yes is the user's" || bad "asked: $(cat "$TMP/asked")"
 held SYSEMBLE_APPROVAL_REQUIRED network
 said_of "held by another gate" "gate network" "$(nw_approve forward)"
