@@ -264,6 +264,8 @@ impl Bench for FakeBench {
             backend: sysemble_api::TargetBackend::Emulated,
             peer: None,
             window: None,
+            forwards: Vec::new(),
+            suspend: None,
             warnings: Vec::new(),
         }))
     }

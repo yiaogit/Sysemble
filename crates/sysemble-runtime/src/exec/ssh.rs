@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::process;
-use super::wrapper::{remote_command, shell_quote, WRAPPER};
+use super::wrapper::{forget_names, remote_command, shell_quote, WRAPPER};
 use super::{
     local, CapturedOutput, ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step,
     StepResult, UnitLogPaths, UnitLogs, UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
@@ -148,10 +148,8 @@ fn destination(command: &mut Command, access: &WorkspaceAccess) {
         // goes through the socket file the runtime forwards to it.
         Some(socket) => {
             command.args(["-o", &proxy_option(socket, access.connector.as_deref())]);
-            if access.connector.is_some() {
-                // The user's own shell may read the quotes differently.
-                command.env("SHELL", "/bin/sh");
-            }
+            // The user's own shell may read the quotes differently.
+            command.env("SHELL", "/bin/sh");
             SOCKET_HOST
         }
         None => &access.address,
@@ -160,17 +158,17 @@ fn destination(command: &mut Command, access: &WorkspaceAccess) {
 }
 
 /// The option that carries a connection over the socket file `socket`.
-/// OpenSSH expands `%` and hands the rest to a shell, with an `exec` of its
-/// own in front.
+/// OpenSSH expands `%` and hands the rest to the user's shell, with an `exec`
+/// of its own in front: a second one zsh accepts, and sh, bash and fish close
+/// the connection.
 pub fn proxy_option(socket: &str, connector: Option<&Path>) -> String {
     let words = match connector {
-        // Without a second `exec`, which zsh accepts and `sh` does not.
         Some(helper) => format!(
             "{} connect {}",
             shell_quote(&helper.to_string_lossy()),
             shell_quote(socket)
         ),
-        None => format!("exec nc -U {}", shell_quote(socket)),
+        None => format!("nc -U {}", shell_quote(socket)),
     };
     format!("ProxyCommand={}", words.replace('%', "%%"))
 }
@@ -569,7 +567,8 @@ impl Executor for SshExecutor {
             spec.guest_result
         );
         let mut remote = format!(
-            "sudo mkdir -p /var/tmp/sysemble-jobs && sudo rm -f {result} && sudo systemd-run --unit={} --property=Type=simple --property=StandardOutput=file:{} --property=StandardError=file:{}",
+            "{}sudo mkdir -p /var/tmp/sysemble-jobs && sudo rm -f {result} && sudo systemd-run --unit={} --property=Type=simple --property=StandardOutput=file:{} --property=StandardError=file:{}",
+            forget_names(),
             shell_quote(&spec.unit),
             shell_quote(&spec.guest_out),
             shell_quote(&spec.guest_err)
@@ -754,6 +753,48 @@ impl Executor for SshExecutor {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    fn loopback_socket(
+        &self,
+        access: &WorkspaceAccess,
+        port: u16,
+        local: &Path,
+    ) -> Result<crate::exec::Forward, ExecError> {
+        let mut command = self.carrier(access);
+        // The name and not 127.0.0.1: a server told to listen on `localhost`
+        // may have taken ::1 alone, and the far end tries both.
+        command
+            .args(["-o", "StreamLocalBindMask=0177"])
+            .arg("-L")
+            .arg(format!("{}:localhost:{port}", local.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        destination(&mut command, access);
+        let child = command.spawn().map_err(|error| {
+            ExecError::Failed(format!(
+                "cannot start the connection for a forward: {error}"
+            ))
+        })?;
+        let mut forward = crate::exec::Forward::process(child);
+        // The file is made once the connection stands.
+        let deadline = std::time::Instant::now() + FORWARD_READY;
+        while !local.exists() {
+            if !forward.alive() {
+                return Err(ExecError::Failed(
+                    "the workspace connection for a forward ended".to_string(),
+                ));
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(ExecError::Failed(format!(
+                    "the workspace connection for a forward did not stand within {} s",
+                    FORWARD_READY.as_secs()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(forward)
     }
 
     fn open_socket(
@@ -1149,7 +1190,7 @@ mod option_tests {
         };
         let through = words(&access);
         assert_eq!(through.last().unwrap(), "dev@sysemble-sealed");
-        assert!(through.contains(&"ProxyCommand=exec nc -U '/tmp/a b/50%%.net'".to_string()));
+        assert!(through.contains(&"ProxyCommand=nc -U '/tmp/a b/50%%.net'".to_string()));
         access.address = "192.168.64.200".to_string();
         let direct = words(&access);
         assert_eq!(direct.last().unwrap(), "dev@192.168.64.200");

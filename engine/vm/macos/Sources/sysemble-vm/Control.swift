@@ -6,7 +6,10 @@
 //   {"cmd":"pause"}   {"cmd":"resume"}   {"cmd":"stop"}   {"cmd":"status"}
 //   {"cmd":"frame","path":"<a file in the state directory>","known":"<seed>"}
 //   {"cmd":"window","id":1,"action":"open","title":"work","lang":"zh","cause":"app"}
+//   {"cmd":"save","path":"<state directory>/suspending/<a new file>"}
 //
+// `save` (design 0028 §5) pauses the machine, writes its memory to the file and
+// leaves it paused, for `stop` (which then cuts the power) or `resume`.
 // `frame` (design 0024 §3) is for a workspace started with `--display`: the
 // picture of its display is written to `path` as a PNG, unless `known` still
 // names the picture, in which case the answer says `"unchanged":true` and
@@ -36,6 +39,7 @@ struct ControlCommand {
         case stop
         case status
         case frame(path: String, known: String?)
+        case save(path: String)
         case window(WindowCommand)
         case testWindow([String: Any])
     }
@@ -77,6 +81,15 @@ struct ControlCommand {
                 )
             }
             action = .frame(path: path, known: object["known"] as? String)
+        case "save":
+            guard let path = object["path"] as? String, !path.isEmpty else {
+                return ControlCommand(
+                    action: nil,
+                    name: name,
+                    error: "save needs a string field \"path\""
+                )
+            }
+            action = .save(path: path)
         case "test-window":
             if ProcessInfo.processInfo.environment["SYSEMBLE_VM_TEST_WINDOW_ACTIONS"] == "1" {
                 return ControlCommand(

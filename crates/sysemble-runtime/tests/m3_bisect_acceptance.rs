@@ -817,3 +817,27 @@ fn a_takeover_after_the_last_step_keeps_the_result_and_reports_the_leftover() {
     assert!(leftover.contains(".sysemble/bisect/"), "{leftover}");
     assert!(bench.observed.remove_called.load(Ordering::SeqCst));
 }
+
+#[test]
+fn the_verifier_of_a_step_is_in_the_budget_while_the_step_is_judged_and_not_during_a_build() {
+    let switches = Switches {
+        // The first step's verdict takes its time, the third step's build
+        // does not end.
+        slow_check_commit: Some(format!("{:040x}", 1)),
+        block_build: Some(format!("{:040x}", 5)),
+        ..Switches::default()
+    };
+    let bench = new_with("m3b-room", switches, Some(8000));
+    let started = start(&bench.client, &bench.commits[0], &bench.commits[7]);
+    let job = job_of(&started);
+    let taking = || taking_memory(&bench.client, &bench._fixture.repo);
+    wait_until(|| taking() == format!("dev (4096 MiB), verdict:{job} (2048 MiB)"));
+    wait_until(|| bench.observed.build_entered.load(Ordering::SeqCst));
+    assert_eq!(taking(), "dev (4096 MiB)");
+    cancel(&bench.client, &job);
+    let waited = wait_raw(&bench.client, &started);
+    assert_eq!(
+        waited["result"]["result"]["status"], "cancelled",
+        "{waited}"
+    );
+}

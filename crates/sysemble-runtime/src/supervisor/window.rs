@@ -117,6 +117,8 @@ pub enum CloseReason {
     Reset,
     /// The machine is being stopped.
     Stop,
+    /// The machine is being kept with its memory (design 0028).
+    Suspend,
 }
 
 /// What a command that is about to be sent does.
@@ -754,6 +756,7 @@ impl<'a> WindowEvent<'a> {
                     Some(CloseReason::Restore) => "窗口关闭了（恢复）",
                     Some(CloseReason::Reset) => "窗口关闭了（重置）",
                     Some(CloseReason::Stop) => "窗口关闭了（停机）",
+                    Some(CloseReason::Suspend) => "窗口关闭了（挂起）",
                     None => "窗口关闭了（由运行时收起）",
                 },
             )

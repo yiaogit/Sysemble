@@ -76,6 +76,7 @@ pub const EN_FILES: &[(&str, &str)] = &[
     ("api", include_str!("../i18n/en/api.json")),
     ("cli", include_str!("../i18n/en/cli.json")),
     ("runtime", include_str!("../i18n/en/runtime.json")),
+    ("network", include_str!("../i18n/en/network.json")),
 ];
 
 /// Parse one catalog file: a JSON object from source text to translation.

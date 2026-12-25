@@ -290,6 +290,29 @@ pub struct TargetDefinition {
     /// `none` 时没有网卡，进出只有串口。写了 `ssh` 与不写相同；`emulated` 的被测机不能写。
     #[serde(default, skip_serializing_if = "network_unwritten")]
     pub network: Option<PeerNetworkMode>,
+    /// 只对 `backend: peer`（设计 0029）：`true` 时被测机多一块能出网的网卡，每次起机都要用户在 App 里批准。
+    /// 默认没有；写 `false` 与不写相同。自测与判定起的机器始终没有。
+    #[serde(
+        default,
+        deserialize_with = "switch_normalized",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub outbound: Option<bool>,
+    /// 只对 `backend: peer`（设计 0029）：`true` 时被测机有声音输出（没有麦克风）。默认没有；写 `false` 与不写相同。
+    #[serde(
+        default,
+        deserialize_with = "switch_normalized",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sound: Option<bool>,
+}
+
+/// A switch that is off is the same definition as one that is not written.
+fn switch_normalized<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(deserializer)?.filter(|on| *on))
 }
 
 /// `network: ssh` is the same definition as none: it is not written out
@@ -480,6 +503,17 @@ impl TargetDefinition {
             .then(|| self.network.unwrap_or(PeerNetworkMode::Ssh))
     }
 
+    /// Whether the definition asks for a card that reaches out (design 0029
+    /// §3). Asking is not having: starting it so takes the user's approval.
+    pub fn wants_outbound(&self) -> bool {
+        self.is_peer() && self.outbound == Some(true)
+    }
+
+    /// Whether the definition asks for sound output (design 0029 §4).
+    pub fn wants_sound(&self) -> bool {
+        self.is_peer() && self.sound == Some(true)
+    }
+
     /// The same definition with `network: ssh` taken as unwritten (MP
     /// contract item 10): the two are one definition.
     pub fn normalized(mut self) -> Self {
@@ -635,6 +669,7 @@ impl TargetDefinition {
                     .to_string(),
             );
         }
+        problems.extend(self.device_problems());
         if !(1..=8).contains(&self.cpus()) {
             problems.push(format!("cpus: {} is outside 1–8", self.cpus()));
         }
@@ -762,6 +797,27 @@ impl TargetDefinition {
                 "boot_timeout_s: {} is outside 1–{MAX_TIMEOUT_S}",
                 self.boot_timeout_s()
             ));
+        }
+        problems
+    }
+
+    /// `outbound` and `sound` (design 0029): only a peer target's, and
+    /// reaching out needs a network.
+    fn device_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if !self.is_peer() {
+            for (field, asked) in [("outbound", self.outbound), ("sound", self.sound)] {
+                if asked == Some(true) {
+                    problems.push(format!(
+                        "{field}: only a `backend: peer` target may have `{field}: true`; remove it, or write `backend: peer`"
+                    ));
+                }
+            }
+        } else if self.wants_outbound() && self.network() == Some(PeerNetworkMode::None) {
+            problems.push(
+                "outbound: a target with `network: none` has no network card, so it cannot reach out; remove one of the two"
+                    .to_string(),
+            );
         }
         problems
     }
@@ -1371,6 +1427,12 @@ pub struct TargetStatusResult {
     /// 只有 `backend` 是 `peer` 时才有：这台被测机的窗口与当前画面的大小。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<TargetWindowStatus>,
+    /// 现在开着的、进这台被测机的转发；没有时没有这一项。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forwards: Vec<super::ForwardInfo>,
+    /// 只有 `backend` 是 `peer` 时才有：这台被测机是否挂起着，以及能不能挂起。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspend: Option<super::SuspendStatus>,
     /// 工位停着、用记录回答时的说明，或窗口状态这一次没有确认的说明；其他时候没有。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
@@ -1408,6 +1470,12 @@ pub struct PeerTargetStatus {
     /// 串口上一直没有输出、离这次启动的 `started_at` 已过 30 秒时，说明可能的原因与办法；否则是 `null`。
     pub hint: Option<String>,
     pub network: PeerNetworkStatus,
+    /// 这一次启动给了能出网的网卡（设计 0029）；没有给时没有这一项。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outbound: bool,
+    /// 这一次启动有声音输出；没有时没有这一项。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sound: bool,
 }
 
 /// A peer target's network (MP contract items 7 and 10).
@@ -2068,6 +2136,9 @@ pub struct TargetSummary {
     /// 接着的网络，按定义里的顺序。
     pub networks: Vec<String>,
     pub made_by: super::MadeBy,
+    /// 平级被测机是否挂起着（内存存在文件里）；没有挂起时没有这一项，`state` 是 `stopped`。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspended: bool,
 }
 
 /// Result of `target.list`.
@@ -2892,6 +2963,8 @@ mod tests {
             backend: TargetBackend::Emulated,
             peer: None,
             window: None,
+            forwards: Vec::new(),
+            suspend: None,
             warnings: Vec::new(),
         };
         let value = serde_json::to_value(&status).unwrap();
@@ -2916,7 +2989,10 @@ mod tests {
                 serial_seen: false,
                 hint: None,
                 network: PeerNetworkStatus::none(),
+                outbound: false,
+                sound: false,
             }),
+            suspend: None,
             window: Some(TargetWindowStatus {
                 known: true,
                 as_of: "2026-12-04T03:00:10.000Z".to_string(),

@@ -121,6 +121,9 @@ pub struct EnvFile {
     /// or `{width, height}`. Absent or `false`: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<Display>,
+    /// Sound output (design 0029); needs a display. Absent or `false`: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<bool>,
 }
 
 /// `display` in `env.yaml`: the switch, or a size.

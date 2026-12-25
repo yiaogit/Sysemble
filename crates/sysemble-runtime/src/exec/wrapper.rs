@@ -85,6 +85,32 @@ pub fn shell_quote(value: &str) -> String {
     quoted
 }
 
+/// Has the workspace forget which files the directories it shares with the
+/// host hold, before a command looks: for a second after it last looked at a
+/// file it remembers the one that was there, and says `No such file` when the
+/// host has put another in its place, as every editor does when it saves
+/// (docs/experiments/2026-12-25-s42-shared-names.md). A remount changes nothing
+/// else, and what is open stays open. Measured with the shares of the macOS
+/// helper; what those of a Linux host do, and what a remount costs there, is
+/// another matter.
+const FORGET_NAMES: &str = r#"while read -r _ at type _; do case "$at $type" in "/work virtiofs"|"/run/sysemble virtiofs") mount -o remount "$at" </dev/null ;; esac; done </proc/mounts"#;
+
+/// What goes in front of a command that may read what the host just wrote.
+pub fn forget_names() -> String {
+    if cfg!(target_os = "macos") {
+        forgetting()
+    } else {
+        String::new()
+    }
+}
+
+fn forgetting() -> String {
+    format!(
+        "sudo -n sh -c {} </dev/null >/dev/null 2>&1; ",
+        shell_quote(FORGET_NAMES)
+    )
+}
+
 /// Build the remote command string for one exec.
 pub fn remote_command(
     argv: &[String],
@@ -92,7 +118,8 @@ pub fn remote_command(
     exec_id: &str,
 ) -> String {
     let mut command = format!(
-        "SYSEMBLE_EXEC_ID={} sh -c {} sysemble-exec",
+        "{}SYSEMBLE_EXEC_ID={} sh -c {} sysemble-exec",
+        forget_names(),
         shell_quote(exec_id),
         shell_quote(WRAPPER)
     );
@@ -123,6 +150,55 @@ mod tests {
             .status()
             .expect("sh -n");
         assert!(status.success());
+    }
+
+    /// With a `sudo` and a `mount` that say what they are asked, on a machine
+    /// that need not have either share.
+    #[test]
+    fn only_the_shares_forget_their_names_and_nothing_is_said_of_it() {
+        let dir =
+            std::env::temp_dir().join(format!("sysemble-forget-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = |name: &str, script: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let at = dir.to_str().unwrap();
+        program("sudo", r#"[ "$1" = -n ] && shift; exec "$@""#);
+        program(
+            "mount",
+            &format!(
+                "cat >>{at}/input; echo \"$*\" >>{at}/asked; echo said; echo said >&2; exit 32"
+            ),
+        );
+        std::fs::write(
+            dir.join("mounts"),
+            "/dev/vda / ext4 rw 0 0\nsysemble-control /run/sysemble virtiofs rw 0 0\n\
+             sysemble-repo /work virtiofs ro 0 0\nother /work/x virtiofs rw 0 0\n\
+             /dev/vdb /work ext4 rw 0 0\n",
+        )
+        .unwrap();
+        let script = forgetting().replace("/proc/mounts", &format!("{at}/mounts"));
+        let output = std::process::Command::new("sh")
+            .args(["-c", &format!("echo input | {{ {script}cat; }}")])
+            .env(
+                "PATH",
+                format!("{at}:{}", std::env::var("PATH").unwrap_or_default()),
+            )
+            .output()
+            .unwrap();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(
+            read("asked"),
+            "-o remount /run/sysemble\n-o remount /work\n"
+        );
+        assert_eq!(read("input"), "");
+        assert_eq!(output.stdout, b"input\n");
+        assert_eq!(output.stderr, b"");
+        assert!(output.status.success());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

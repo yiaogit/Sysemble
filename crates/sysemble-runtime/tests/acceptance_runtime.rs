@@ -492,6 +492,9 @@ fn acceptance_05_every_registered_method_dispatches() {
                         | "check.confirm"
                         | "check.status"
                         | "check.show"
+                        | "env.forward"
+                        | "target.forward"
+                        | "forward.list"
                 ) {
                     assert_eq!(
                         error(&frames)["message"],

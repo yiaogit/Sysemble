@@ -537,6 +537,32 @@ done
 expect_rc "serve --display with --mode runner is a usage error" 2 \
   "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
   --state-dir "$TMP/serve-state" --name dev --mode runner --display 1280x800
+# --sound and --outbound-mac (design 0029): only where they are offered.
+expect_rc "serve --sound with --mode runner is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mode runner --sound
+expect_rc "serve --sound without --display is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --sound
+expect_rc "serve --sound=yes is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --display 1280x800 --sound=yes
+expect_rc "serve --outbound-mac without --mode target is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --outbound-mac 02:34:00:00:00:02
+# --restore (design 0028): a workspace with a display and a control channel.
+expect_rc "serve --restore with --mode runner is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --mode runner --control-stdin --restore /x
+expect_rc "serve --restore without --display is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --control-stdin --restore /x
+expect_rc "serve --restore without --control-stdin is a usage error" 2 \
+  "$BIN" serve --image-dir "$FAKE/image" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --display 1280x800 --restore /x
+expect_rc "serve --display --sound is parsed and reaches the path check" 3 \
+  "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
+  --state-dir "$TMP/serve-state" --name dev --display 1280x800 --sound
 expect_rc "serve --display 1280x800 is parsed and reaches the path check" 3 \
   "$BIN" serve --image-dir "$FAKE/image-missing" --repo "$FAKE/repo" \
   --state-dir "$TMP/serve-state" --name dev --display 1280x800
@@ -1310,6 +1336,8 @@ check_peer_bad "--net-fd alone" "--net-fd and --mac go together" --net-fd 3
 check_peer_bad "--net-fd 1" "descriptor number above 2" --net-fd 1 --mac 02:33:00:00:00:02
 check_peer_bad "a closed --net-fd" "is not a datagram socket" --net-fd 9 --mac 02:33:00:00:00:02
 check_peer_bad "a bad --mac" "--mac must be six" --net-fd 3 --mac 02:33:00:00:00
+check_peer_bad "a bad --outbound-mac" "--outbound-mac must be six" --outbound-mac 02:34:00:00:00
+check_peer_bad "an empty --outbound-mac" "--outbound-mac requires a non-empty value" --outbound-mac=
 check_peer_bad "--egress" "--egress is not available" --egress off
 out=$("$BIN" serve --mode target --state-dir "$PEER_T" --name t --disk "$PEER_T/d.img" --control-stdin --net-fd 3 --mac 02:33:00:00:00:02 3<"$0" 2>&1); rc=$?
 if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF 'is not a datagram socket'; then pass "serve --mode target: a file as --net-fd is a usage error (exit 2)"; else fail "serve --mode target: a file as --net-fd (exit $rc): $out"; fi

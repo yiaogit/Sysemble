@@ -60,6 +60,7 @@ impl PolicyState {
         (now.rm && !then.rm)
             || (now.network && !then.network)
             || (now.credential && !then.credential)
+            || (now.forward && !then.forward)
             || next.approval_timeout_s > self.approval_timeout_s
     }
 }

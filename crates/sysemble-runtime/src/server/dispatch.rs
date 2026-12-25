@@ -11,15 +11,18 @@ use sysemble_api::{
     find, ApiError, DoctorParams, EnvCheckpointParams, EnvCheckpointsParams, EnvDownParams,
     EnvExecParams, EnvFinishParams, EnvInspectParams, EnvListParams, EnvResetParams,
     EnvRestoreParams, EnvRmParams, EnvRunParams, EnvStatusParams, EnvTakeoverParams, EnvUpParams,
-    ErrorCode, GcParams, HelloParams, HelloResult, HistoryQueryParams, HistoryQueryResult,
-    HistoryVerifyParams, JobCancelParams, JobListParams, JobLogsParams, JobStatusParams,
-    JobWaitParams, MethodParams, MethodSpec, METHODS, PROTOCOL_VERSION,
+    ErrorCode, ForwardBy, GcParams, HelloParams, HelloResult, HistoryQueryParams,
+    HistoryQueryResult, HistoryVerifyParams, JobCancelParams, JobListParams, JobLogsParams,
+    JobStatusParams, JobWaitParams, MethodParams, MethodSpec, METHODS, PROTOCOL_VERSION,
 };
 
 use super::event::EventSink;
 use super::Runtime;
 use crate::control::check_control;
 use crate::oplog::{params_sha256, since_to_millis, OplogEntry, QueryFilters};
+use crate::supervisor::forwards::Asked;
+use crate::supervisor::{UpAs, UpOutcome};
+use crate::target::peer::devices::OutboundGrant;
 
 /// A typed handler. It receives a context with typed parameter access, the
 /// caller information and an event sink, and returns a typed result.
@@ -45,9 +48,16 @@ pub(crate) struct RequestContext<'a> {
     pub actor: Actor,
     #[allow(dead_code)]
     pub events: EventSink,
+    pub origin: Origin,
 }
 
 impl RequestContext<'_> {
+    /// Whether the user asks in person: in the app, not through the socket,
+    /// whatever a request there says of itself.
+    fn by_the_user(&self) -> bool {
+        self.origin == Origin::InProcess && self.actor == Actor::User
+    }
+
     /// Parse the already-validated params into the method's typed struct.
     pub(super) fn parse_params<T: MethodParams>(&self) -> Result<T, ApiError> {
         serde_json::from_value(self.params.clone()).map_err(|error| {
@@ -100,6 +110,8 @@ fn select_handler(name: &'static str) -> Handler {
         "target.display" => handle_target_display,
         "env.window" => handle_env_window,
         "target.window" => handle_target_window,
+        "env.suspend" => handle_env_suspend,
+        "target.suspend" => handle_target_suspend,
         "target.input" => handle_target_input,
         "target.exec" => handle_target_exec,
         "target.copy" => handle_target_copy,
@@ -152,6 +164,9 @@ fn select_handler(name: &'static str) -> Handler {
         "history.query" => handle_history_query,
         "history.verify" => handle_history_verify,
         "doctor" => handle_doctor,
+        "env.forward" => handle_env_forward,
+        "target.forward" => handle_target_forward,
+        "forward.list" => handle_forward_list,
         "gc" => handle_gc,
         "evidence.export" => super::evidence_out::handle_evidence_export,
         // Never answers directly: signing always waits for the user.
@@ -403,7 +418,45 @@ fn handle_summary(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
 
 fn handle_target_up(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetUpParams = context.parse_params()?;
-    encode(supervisor(context)?.target_up(&params, &context.client.session)?)
+    let supervisor = supervisor(context)?;
+    let session = &context.client.session;
+    if !context.by_the_user() {
+        return encode(supervisor.target_up(&params, session)?);
+    }
+    // Asked by the user: asking is saying yes (design 0029 §3).
+    let how = UpAs::Allowed {
+        grant: OutboundGrant::asked_by_the_user(),
+        definition: None,
+    };
+    match supervisor.target_up_as(&params, session, how)? {
+        UpOutcome::Started(result) => encode(result),
+        _ => Err(ApiError::internal("target.up answered without starting")),
+    }
+}
+
+/// `env.forward` and `target.forward`, past the gate.
+fn forward(context: &RequestContext<'_>, asked: Asked<'_>) -> Result<Value, ApiError> {
+    let by = if context.by_the_user() {
+        ForwardBy::User
+    } else {
+        ForwardBy::Agent
+    };
+    encode(supervisor(context)?.forward(asked, &context.client.session, by)?)
+}
+
+fn handle_env_forward(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EnvForwardParams = context.parse_params()?;
+    forward(context, Asked::from(&params))
+}
+
+fn handle_target_forward(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetForwardParams = context.parse_params()?;
+    forward(context, Asked::from(&params))
+}
+
+fn handle_forward_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::ForwardListParams = context.parse_params()?;
+    encode(supervisor(context)?.forward_list(&params, &context.client.session)?)
 }
 
 fn handle_target_list(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -479,6 +532,16 @@ fn handle_env_window(context: &mut RequestContext<'_>) -> Result<Value, ApiError
 fn handle_target_window(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: sysemble_api::TargetWindowParams = context.parse_params()?;
     encode(supervisor(context)?.target_window(&params, context.client.answer_lang())?)
+}
+
+fn handle_env_suspend(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::EnvSuspendParams = context.parse_params()?;
+    encode(supervisor(context)?.env_suspend(&params)?)
+}
+
+fn handle_target_suspend(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
+    let params: sysemble_api::TargetSuspendParams = context.parse_params()?;
+    encode(supervisor(context)?.target_suspend(&params)?)
 }
 
 fn handle_target_input(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -908,6 +971,19 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
             Some(said.join(" "))
         }
         "evidence.export" => params.get("id").and_then(Value::as_str).map(str::to_string),
+        "env.forward" | "target.forward" => return forward_summary(params, None),
+        // Which target's, and what was asked, as a sentence.
+        "env.suspend" | "target.suspend" => {
+            let asked = match params.get("action").and_then(Value::as_str) {
+                Some("suspend") => crate::i18n::tr("挂起（连同内存）"),
+                Some("resume") => crate::i18n::tr("继续运行"),
+                Some("discard") => crate::i18n::tr("丢弃挂起的内存"),
+                _ => "",
+            };
+            let name = params.get("name").and_then(Value::as_str);
+            let said: Vec<&str> = name.into_iter().chain([asked]).collect();
+            Some(said.join(" ").trim().to_string())
+        }
         "history.query" => {
             let env = params.get("env").and_then(Value::as_str);
             let method = params.get("method").and_then(Value::as_str);
@@ -930,6 +1006,35 @@ pub(crate) fn summarize(method: &str, params: &Value) -> String {
         Some(detail) if !detail.is_empty() => format!("{short}: {detail}"),
         _ => short.to_string(),
     };
+    text.chars().take(200).collect()
+}
+
+/// The record of opening or closing a forward: which target's, and the two
+/// ports. `opened`: the forward itself, once there is one.
+fn forward_summary(params: &Value, opened: Option<&Value>) -> String {
+    let port = |field: &str| {
+        opened
+            .and_then(|forward| forward.get(field))
+            .or_else(|| params.get(field))
+            .and_then(Value::as_u64)
+    };
+    let mut text = "forward:".to_string();
+    let name = opened
+        .and_then(|forward| forward.get("target"))
+        .or_else(|| params.get("name"))
+        .and_then(Value::as_str);
+    for word in [params.get("action").and_then(Value::as_str), name]
+        .into_iter()
+        .flatten()
+    {
+        text.push(' ');
+        text.push_str(word);
+    }
+    let host = port("host_port").unwrap_or(0);
+    text.push_str(&format!(" {}:{host}", sysemble_api::FORWARD_HOST));
+    if let Some(guest) = port("guest_port") {
+        text.push_str(&format!(" -> {guest}"));
+    }
     text.chars().take(200).collect()
 }
 
@@ -1090,6 +1195,7 @@ pub(crate) fn dispatch_request(
             client: &request.client,
             actor,
             events,
+            origin,
         };
         handler(&mut context)
     })();
@@ -1108,6 +1214,12 @@ pub(crate) fn dispatch_request(
             summary = format!("{summary} -> {what}");
         } else if let Some(checkpoint) = value.get("checkpoint").and_then(Value::as_str) {
             summary = format!("{summary} -> {checkpoint}");
+        } else if let Some(forward) = value.get("forward") {
+            // The port the system assigned, too.
+            summary = forward_summary(&params, Some(forward));
+            if value.get("changed") == Some(&json!(false)) {
+                summary.push_str(" (open already)");
+            }
         }
     }
     let mut params_for_record = match &params {

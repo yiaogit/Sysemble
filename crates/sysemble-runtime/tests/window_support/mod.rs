@@ -90,16 +90,7 @@ impl Bench {
     pub fn made(tag: &str, timeout: Duration, change: impl FnOnce(&mut SupervisorConfig)) -> Self {
         let fixture = Fixture::new(tag);
         let helpers = ScriptedHelper::install(fixture.home.path());
-        let mut config = fixture
-            .config()
-            .with_helper(helpers.program())
-            .with_target_driver(Arc::new(FakeTarget::new()));
-        config.display_without_desktop = true;
-        config.window_timeout = timeout;
-        config.window_input_wait = timeout;
-        change(&mut config);
-        let freezes = MarkingExecutor::over(config.executor.clone(), &helpers);
-        config.executor = freezes.clone();
+        let (config, freezes) = Self::configured(&fixture, &helpers, timeout, change);
         let runtime = fixture.start_with(config, true, false, None);
         let client = Client::new(runtime.socket_path());
         for (file, bytes) in [
@@ -111,6 +102,49 @@ impl Bench {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, bytes).unwrap();
         }
+        Self {
+            runtime,
+            fixture,
+            helpers,
+            client,
+            freezes,
+        }
+    }
+
+    fn configured(
+        fixture: &Fixture,
+        helpers: &ScriptedHelper,
+        timeout: Duration,
+        change: impl FnOnce(&mut SupervisorConfig),
+    ) -> (SupervisorConfig, Arc<MarkingExecutor>) {
+        let mut config = fixture
+            .config()
+            .with_helper(helpers.program())
+            .with_target_driver(Arc::new(FakeTarget::new()));
+        config.display_without_desktop = true;
+        config.window_timeout = timeout;
+        config.window_input_wait = timeout;
+        change(&mut config);
+        let freezes = MarkingExecutor::over(config.executor.clone(), helpers);
+        config.executor = freezes.clone();
+        (config, freezes)
+    }
+
+    /// The runtime ends, `meanwhile` happens to its home, and another one
+    /// starts on it and recovers.
+    pub fn restarted(self, meanwhile: impl FnOnce(&std::path::Path)) -> Self {
+        let Self {
+            runtime,
+            fixture,
+            helpers,
+            ..
+        } = self;
+        drop(runtime);
+        meanwhile(fixture.home.path());
+        let (config, freezes) = Self::configured(&fixture, &helpers, LONG, |_| {});
+        let runtime = fixture.start_with(config, false, true, None);
+        assert!(wait_until(LONG, || runtime.runtime().ready()));
+        let client = Client::new(runtime.socket_path());
         Self {
             runtime,
             fixture,

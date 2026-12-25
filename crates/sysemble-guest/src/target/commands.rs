@@ -1217,12 +1217,7 @@ fn serial_write(state_dir: &Path, instance: &str, from: &Path) -> Result<Value, 
     // the target takes bytes. What is written stays in the pipe until then,
     // whoever wrote it being gone or not — nothing is dropped, and nothing
     // the target prints comes back this way.
-    let path = state::serial_input(state_dir);
-    let mut pipe = fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(&path)
-        .map_err(|error| Failure::not_ready(format!("cannot open the serial input: {error}")))?;
+    let mut pipe = open_serial_input(&state::serial_input(state_dir))?;
     let is_pipe = pipe
         .metadata()
         .map(|metadata| metadata.file_type().is_fifo())
@@ -1238,6 +1233,11 @@ fn serial_write(state_dir: &Path, instance: &str, from: &Path) -> Result<Value, 
                 Ok(count) => written += count,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                    return Err(Failure::not_running(
+                        "the target stopped while its serial input was being written",
+                    ))
+                }
                 Err(error) => {
                     return Err(Failure::not_ready(format!(
                         "cannot write to the serial input: {error}"
@@ -1288,6 +1288,19 @@ fn serial_write(state_dir: &Path, instance: &str, from: &Path) -> Result<Value, 
     Ok(json!({"bytes": bytes.len()}))
 }
 
+/// The writing end of the serial input. Nobody having the reading end means
+/// the emulator went away after it was last looked for.
+fn open_serial_input(path: &Path) -> Result<fs::File, Failure> {
+    fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|error| match error.raw_os_error() {
+            Some(libc::ENXIO) => Failure::not_running("the target is not running"),
+            _ => Failure::not_ready(format!("cannot open the serial input: {error}")),
+        })
+}
+
 /// How many bytes are in a pipe, written and not yet read.
 fn waiting_in(pipe: &fs::File) -> std::io::Result<usize> {
     let mut waiting: libc::c_int = 0;
@@ -1316,4 +1329,23 @@ fn sha256(bytes: &[u8]) -> String {
         text.push_str(&format!("{byte:02x}"));
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_serial_input_nobody_reads_belongs_to_a_target_that_is_not_running() {
+        let path =
+            std::env::temp_dir().join(format!("sysemble-serial-input-{}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        assert_eq!(open_serial_input(&path).unwrap_err().code, "not_ready");
+        let reader = util::fresh_pipe(&path).unwrap();
+        open_serial_input(&path).unwrap();
+        drop(reader);
+        let gone = open_serial_input(&path).map(|_| ());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(gone.unwrap_err().code, "not_running");
+    }
 }

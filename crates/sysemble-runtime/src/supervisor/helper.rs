@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sysemble_api::Lang;
 
+use super::save::SaveSupport;
 use super::window::{WindowKey, WindowLedger, WindowReader, WindowSeat};
 use super::window_receipts::{WindowGone, WindowReceipts, WindowWaiter};
 
@@ -44,6 +46,8 @@ pub struct HelperSpec {
     /// The machine's place in the window ledger; `None` for a helper that
     /// can have no window.
     pub window: Option<WindowSeat>,
+    /// Sound output (design 0029); only beside a display, never for a runner.
+    pub sound: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -166,6 +170,8 @@ pub struct Helper {
     /// Where the reader hands the receipts of `window` commands; they never
     /// come through `lines`.
     window_receipts: Arc<WindowReceipts>,
+    /// Set once the helper's output has ended: the helper has gone.
+    gone: Arc<AtomicBool>,
     pub pid: i32,
     pub boot_id: String,
     pub guest_ip: String,
@@ -173,28 +179,44 @@ pub struct Helper {
     pub started_at: String,
     pub state: String,
     pub paused: bool,
+    /// Whether its machine can be kept with its memory, as it said when it
+    /// was ready.
+    pub save_support: SaveSupport,
     log_path: PathBuf,
     control_dir: PathBuf,
 }
 
 impl Helper {
+    /// Becomes true when this helper has gone, for somebody who holds
+    /// nothing of the helper's (a port forward).
+    pub fn gone(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.gone)
+    }
+
     /// How long a `window` command may take to be answered.
     pub const WINDOW_TIMEOUT: Duration = Duration::from_secs(10);
 
     pub fn launch(spec: &HelperSpec) -> Result<Self, HelperError> {
-        Self::launch_with(spec, None)
+        Self::launch_with(spec, None, None)
     }
 
     /// [`launch`](Self::launch), with the machine's one network card
     /// attached to `net`, whose other end the runtime holds, instead of the
     /// host's network (MC contract item 3).
     pub fn launch_on(spec: &HelperSpec, net: std::os::fd::OwnedFd) -> Result<Self, HelperError> {
-        Self::launch_with(spec, Some(net))
+        Self::launch_with(spec, Some(net), None)
+    }
+
+    /// [`launch`](Self::launch), the machine going on from the memory in
+    /// `memory` instead of booting (design 0028 §5).
+    pub fn launch_from(spec: &HelperSpec, memory: Option<&Path>) -> Result<Self, HelperError> {
+        Self::launch_with(spec, None, memory)
     }
 
     fn launch_with(
         spec: &HelperSpec,
         net: Option<std::os::fd::OwnedFd>,
+        memory: Option<&Path>,
     ) -> Result<Self, HelperError> {
         let log = fs::File::create(&spec.log_path)
             .map_err(|error| HelperError::Spawn(format!("{}: {error}", spec.log_path.display())))?;
@@ -235,9 +257,15 @@ impl Helper {
         }
         if let Some((width, height)) = spec.display {
             command.arg("--display").arg(format!("{width}x{height}"));
+            if spec.sound {
+                command.arg("--sound");
+            }
         }
         if let Some(net) = &net {
             hand_over(&mut command, net);
+        }
+        if let Some(memory) = memory {
+            command.arg("--restore").arg(memory);
         }
         let helper = Self::spawn(
             command,
@@ -290,13 +318,18 @@ impl Helper {
             .arg("--display")
             .arg(format!("{}x{}", spec.display.0, spec.display.1))
             .arg("--control-stdin");
+        command.args(crate::target::peer::devices::helper_args(
+            net.as_ref()
+                .map(|_| (NET_FD, crate::target::peer::net::GUEST_MAC)),
+            &spec.devices,
+        ));
+        if let Some(memory) = &spec.restore {
+            command.arg("--restore").arg(memory);
+        }
         if let Some(net) = &net {
             // The card's other end is the helper's descriptor 3 (MP
             // contract item 10).
-            hand_over(&mut command, net);
-            command
-                .arg("--mac")
-                .arg(crate::target::peer::net::GUEST_MAC);
+            pass_on(&mut command, net);
         }
         let helper = Self::spawn(command, log, program, &spec.log, &spec.dir, window);
         drop(net);
@@ -330,11 +363,16 @@ impl Helper {
         let (sender, receiver): (Sender<Value>, Receiver<Value>) = mpsc::channel();
         let window_receipts = Arc::new(WindowReceipts::default());
         let window = window.map(WindowReader::new);
+        let gone = Arc::new(AtomicBool::new(false));
         thread::Builder::new()
             .name("sysemble-helper-reader".to_string())
             .spawn({
                 let window_receipts = Arc::clone(&window_receipts);
-                move || read_lines(stdout, sender, &window_receipts, window)
+                let gone = Arc::clone(&gone);
+                move || {
+                    read_lines(stdout, sender, &window_receipts, window);
+                    gone.store(true, Ordering::SeqCst);
+                }
             })
             .map_err(|error| HelperError::Spawn(error.to_string()))?;
         let pid = child.id() as i32;
@@ -344,6 +382,7 @@ impl Helper {
             lines: receiver,
             pending: VecDeque::new(),
             window_receipts,
+            gone,
             pid,
             boot_id: String::new(),
             guest_ip: String::new(),
@@ -351,6 +390,7 @@ impl Helper {
             started_at: String::new(),
             state: "starting".to_string(),
             paused: false,
+            save_support: SaveSupport::default(),
             log_path: log_path.to_path_buf(),
             control_dir: control_dir.to_path_buf(),
         })
@@ -660,6 +700,7 @@ impl Helper {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
+            self.save_support = SaveSupport::read(&value);
             return Some(HelperReady {
                 pid: self.pid,
                 boot_id: self.boot_id.clone(),
@@ -718,11 +759,17 @@ impl HelperPeerHost {
 const NET_FD: i32 = 3;
 
 /// Give `command` the machine's end of its network card as descriptor
-/// [`NET_FD`]. `net` must stay open until the command has been spawned.
+/// [`NET_FD`], and say so. `net` must stay open until the command has been
+/// spawned.
 fn hand_over(command: &mut Command, net: &std::os::fd::OwnedFd) {
+    command.arg("--net-fd").arg(NET_FD.to_string());
+    pass_on(command, net);
+}
+
+/// [`hand_over`] for a command that has the argument already.
+fn pass_on(command: &mut Command, net: &std::os::fd::OwnedFd) {
     use std::os::fd::AsRawFd;
     use std::os::unix::process::CommandExt;
-    command.arg("--net-fd").arg(NET_FD.to_string());
     let raw = net.as_raw_fd();
     // SAFETY: only `dup2` and `fcntl` run between fork and exec, both
     // async-signal-safe; the caller keeps `raw` open until the spawn has
@@ -808,6 +855,10 @@ impl crate::target::peer::PeerProcess for Helper {
         cause: WindowCause,
     ) -> Result<WindowWaiter, WindowGone> {
         Helper::send_window(self, id, action, cause)
+    }
+
+    fn save_support(&self) -> SaveSupport {
+        self.save_support.clone()
     }
 
     fn exited(&mut self) -> Option<Option<i32>> {
@@ -985,6 +1036,7 @@ mod tests {
             log_path: dir.0.join("helper.log"),
             display: Some((1280, 800)),
             window,
+            sound: false,
         })
         .unwrap();
         helper.wait_ready(WAIT).unwrap();
@@ -1233,6 +1285,8 @@ mod tests {
             log: dir.0.join("helper.log"),
             network: false,
             window: None,
+            devices: Default::default(),
+            restore: None,
         };
         let mut process = host.launch(&spec, None).unwrap();
         process.wait_started(WAIT).unwrap();

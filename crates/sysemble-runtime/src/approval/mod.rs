@@ -33,6 +33,11 @@ pub struct Held {
     pub summary: String,
     pub requested_at: String,
     pub expires_at: String,
+    /// The digest of what the request names and the user is asked about: a
+    /// file its parameters only point at (design 0029 §3). What runs once it
+    /// is approved must still be this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<HeldDecision>,
 }
@@ -120,13 +125,23 @@ impl Held {
             summary,
             requested_at: format_timestamp(now),
             expires_at: format_timestamp(now + Duration::from_secs(timeout_s)),
+            about: None,
             decision: None,
         }
     }
 
-    /// The same request as `other` (Q4 item 5): method and parameters.
+    /// The request is about the thing with this digest.
+    pub fn about(mut self, digest: Option<String>) -> Self {
+        self.about = digest;
+        self
+    }
+
+    /// The same request as `other` (Q4 item 5): method and parameters, and
+    /// what they point at.
     pub fn same_request(&self, other: &Held) -> bool {
-        self.method == other.method && params_sha256(&self.params) == params_sha256(&other.params)
+        self.method == other.method
+            && self.about == other.about
+            && params_sha256(&self.params) == params_sha256(&other.params)
     }
 
     /// Whether its time is up at `now_ms` (epoch milliseconds).
@@ -173,6 +188,7 @@ pub fn summary_of(gate: Gate, env: Option<&str>) -> String {
         Gate::Waiver => format!("waive a deviation from a baseline (workspace {env})"),
         Gate::Release => format!("sign a release statement (workspace {env})"),
         Gate::EvidenceSign => "sign an exported evidence bundle".to_string(),
+        Gate::Forward => format!("open a port of this Mac into workspace {env}"),
     }
 }
 

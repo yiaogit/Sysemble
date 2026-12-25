@@ -392,6 +392,19 @@ const CLI_ENV_UP: &[CliArg] = &[
         choices: &[],
         help: "给工位一块显示（1280×800，带桌面）；别的大小写在 env.yaml 的 display 里",
     },
+    CliArg {
+        field: "sound",
+        option: Some("--sound"),
+        value_name: None,
+        kind: CliValueKind::Bool,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "给工位声音输出；要同时有显示",
+    },
 ];
 
 const CLI_ENV_LIST: &[CliArg] = &[CliArg {
@@ -2282,6 +2295,65 @@ const CLI_EVIDENCE_SBOM_DIFF: &[CliArg] = &[
     },
 ];
 
+const FORWARD_ACTION: CliArg = CliArg {
+    field: "action",
+    option: Some("--action"),
+    value_name: Some("add|remove"),
+    kind: CliValueKind::Enum,
+    required: true,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &["add", "remove"],
+    help: "add 开一条转发，remove 收掉一条",
+};
+
+const FORWARD_GUEST_PORT: CliArg = CliArg {
+    field: "guest_port",
+    option: Some("--guest-port"),
+    value_name: Some("P"),
+    kind: CliValueKind::Integer,
+    required: false,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "客户机里的 TCP 端口；add 必须给",
+};
+
+const FORWARD_HOST_PORT: CliArg = CliArg {
+    field: "host_port",
+    option: Some("--host-port"),
+    value_name: Some("P"),
+    kind: CliValueKind::Integer,
+    required: false,
+    repeatable: false,
+    trailing: false,
+    key_value: false,
+    default: None,
+    choices: &[],
+    help: "宿主 127.0.0.1 上的端口；add 不写时由系统分配，remove 必须给",
+};
+
+const CLI_ENV_FORWARD: &[CliArg] = &[
+    ENV_POSITIONAL,
+    FORWARD_ACTION,
+    FORWARD_GUEST_PORT,
+    FORWARD_HOST_PORT,
+];
+
+const CLI_TARGET_FORWARD: &[CliArg] = &[
+    ENV_POSITIONAL,
+    TARGET_NAME,
+    FORWARD_ACTION,
+    FORWARD_GUEST_PORT,
+    FORWARD_HOST_PORT,
+];
+
+const CLI_FORWARD_LIST: &[CliArg] = &[ENV_POSITIONAL];
+
 /// Every M1 method, in contract K4 order.
 pub static METHODS: &[MethodSpec] = &[
 
@@ -2829,7 +2901,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "gate.get",
         cli: Some("gate get"),
         summary: "看审批的规则：哪些闸门开着、等多久。",
-        description: "五个闸门各是否开着（`waiver`、`release` 恒为开）、等批准的时限、规则从哪来（`ok`、`defaults`、`changed_outside`：在 App 之外被改过时一律按全开）。只读。规则只能在 App 里改（M4 契约 Q4）。",
+        description: "各个闸门是否开着（`waiver`、`release`、`evidence_sign` 恒为开）、等批准的时限、规则从哪来（`ok`、`defaults`、`changed_outside`：在 App 之外被改过时一律按全开）。只读。规则只能在 App 里改（M4 契约 Q4）。",
         streaming: false,
         long_running: false,
         read_only: true,
@@ -4443,6 +4515,127 @@ pub static METHODS: &[MethodSpec] = &[
         result_schema: result_schema::<EvidenceSbomDiffResult>,
         cli_args: CLI_EVIDENCE_SBOM_DIFF,
     },
+    MethodSpec {
+        name: "env.forward",
+        cli: Some("env forward"),
+        summary: "开或收一条从宿主回环到工位里一个端口的转发。",
+        description: "宿主 `127.0.0.1` 上的一个 TCP 端口转到工位里的 `guest_port`；只绑回环，别的地址没有办法给。`add`：`host_port` 是 0 或不写时由系统分配，被占时拒绝；`forward` 闸门开着时，从套接字来的请求先等用户在 App 里批准。`remove`：按 `host_port` 收掉一条，不要批准。工位里只听 localhost 的服务也够得着：直连工位的地址被拒时改走 SSH。工位停机、恢复、重置、交还时转发全部收掉，不自动重开（设计 0029）。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleApprovalRequired,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvForwardParams>,
+        params_semantic_check: semantic_checks::<EnvForwardParams>,
+        example_params: example_params::<EnvForwardParams>,
+        result_schema: result_schema::<ForwardResult>,
+        cli_args: CLI_ENV_FORWARD,
+    },
+    MethodSpec {
+        name: "target.forward",
+        cli: Some("target forward"),
+        summary: "开或收一条从宿主回环到一台平级被测机里一个端口的转发。",
+        description: "只对 `backend: peer`、有网卡的被测机；模拟的被测机在工位里，改用 `env.forward` 转到工位。被测机里的服务要听所有地址（例如 0.0.0.0），只听它自己的 127.0.0.1 时连不上。其余与 `env.forward` 相同。被测机停下、它的工位停机或交还时转发收掉，不自动重开（设计 0029）。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleApprovalRequired,
+            ErrorCode::SysembleTargetExited,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetForwardParams>,
+        params_semantic_check: semantic_checks::<TargetForwardParams>,
+        example_params: example_params::<TargetForwardParams>,
+        result_schema: result_schema::<ForwardResult>,
+        cli_args: CLI_TARGET_FORWARD,
+    },
+    MethodSpec {
+        name: "forward.list",
+        cli: Some("forward list"),
+        summary: "列出现在开着的转发。",
+        description: "每一条：哪台工位、哪台被测机（工位自己的是 `null`）、宿主回环上的端口、客户机里的端口、什么时候开的、谁要的。只读，不进操作记录。",
+        streaming: false,
+        long_running: false,
+        read_only: true,
+        target_param: Some("env"),
+        requires_user: false,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<ForwardListParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<ForwardListParams>,
+        result_schema: result_schema::<ForwardListResult>,
+        cli_args: CLI_FORWARD_LIST,
+    },
+    MethodSpec {
+        name: "env.suspend",
+        cli: None,
+        summary: "把工位连同内存挂起，之后继续，或丢弃存下的内存。",
+        description: "只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；工位要开了 `display`。`suspend`：先收起窗口、取下凭证，把内存写进文件，与那一刻的磁盘配成一对，机器随即结束，宿主的内存还回来；有命令或任务没结束、名下还有平级被测机在运行时拒绝。`resume`：从存下的内存继续，同样的进程、同样的画面；只能在同一台宿主、同一个系统版本、同一个辅助进程上，配置也要相同。`discard`：丢弃存下的内存，机器停着，磁盘是挂起那一刻的样子。重复的请求成功且不变。挂起着时不能交还、不能做检查点、不能 `env.up`；`env.down`、`env.rm`、`env.restore`、`env.reset` 会丢弃存下的内存。存下的内存不是检查点，不在节点树里。做完才返回，要几秒到几十秒。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: true,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleHostUnsupported,
+            ErrorCode::SysembleGuestUnreachable,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<EnvSuspendParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<EnvSuspendParams>,
+        result_schema: result_schema::<EnvSuspendResult>,
+        cli_args: CLI_NONE,
+    },
+    MethodSpec {
+        name: "target.suspend",
+        cli: None,
+        summary: "把一台平级被测机连同内存挂起，之后继续，或丢弃存下的内存。",
+        description: "只有平级被测机（`backend: peer`）能这样挂起，模拟的被测机用 `target.checkpoint`。其余与 `env.suspend` 相同：只能由 `actor: user` 调用（App 界面），并且只在用户控制这台工位时成立；`suspend` 把内存存进文件，`resume` 继续（工位要在运行），`discard` 丢弃。挂起着时除 `target.status`、`target.list`、`target.serial`、`target.down` 之外都拒绝；`target.down` 会丢弃存下的内存。",
+        streaming: false,
+        long_running: false,
+        read_only: false,
+        target_param: Some("env"),
+        requires_user: true,
+        errors: &[
+            ErrorCode::SysembleInvalidArgument,
+            ErrorCode::SysembleNotFound,
+            ErrorCode::SysembleBusy,
+            ErrorCode::SysembleProtected,
+            ErrorCode::SysembleBudgetExceeded,
+            ErrorCode::SysembleHostUnsupported,
+            ErrorCode::SysembleInternal,
+        ],
+        params_schema: params_schema::<TargetSuspendParams>,
+        params_semantic_check: no_checks,
+        example_params: example_params::<TargetSuspendParams>,
+        result_schema: result_schema::<TargetSuspendResult>,
+        cli_args: CLI_NONE,
+    },
 ];
 
 #[cfg(test)]
@@ -4475,7 +4668,9 @@ mod tests {
         // Design 0032 adds `evidence.export` and `evidence.sign`; design 0034
         // `image.*`, `checkpoint.*`, `state.*` and `verify.replay`.
         // Design 0036 adds `evidence.sbom_diff`.
-        assert_eq!(count, 93);
+        // Design 0029 adds `env.forward`, `target.forward` and `forward.list`.
+        // Design 0028 adds `env.suspend` and `target.suspend`.
+        assert_eq!(count, 98);
     }
 
     #[test]
@@ -4567,6 +4762,7 @@ mod tests {
             "claim.list",
             "check.status",
             "check.show",
+            "forward.list",
         ];
         expected.sort_unstable();
         assert_eq!(actual, expected);

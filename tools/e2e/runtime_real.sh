@@ -13,7 +13,12 @@
 # checkpoints carried away, replays (R800-R819, tools/e2e/lib/of_segment.sh;
 # docs/design/0034-offline-and-replay.md), and the PRB segment: the checker
 # machine's look from outside (R820-R829, tools/e2e/lib/prb_segment.sh;
-# docs/design/0035-assert-probe.md).
+# docs/design/0035-assert-probe.md), and the NW segment: port forwards, a
+# peer target that reaches out, sound (R850-R859,
+# tools/e2e/lib/nw_segment.sh; docs/design/0029-network-and-devices.md), and
+# the VS segment: a machine kept with its memory (R700-R709,
+# tools/e2e/lib/vs_segment.sh; docs/design/0028-suspend-resume.md), which
+# needs the Mac's screen unlocked and skips itself otherwise.
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -71,6 +76,10 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/cl_segment.sh"
 # shellcheck source=tools/e2e/lib/prb_segment.sh
 . "$ROOT/tools/e2e/lib/prb_segment.sh"
+# shellcheck source=tools/e2e/lib/nw_segment.sh
+. "$ROOT/tools/e2e/lib/nw_segment.sh"
+# shellcheck source=tools/e2e/lib/vs_segment.sh
+. "$ROOT/tools/e2e/lib/vs_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -2590,6 +2599,41 @@ r68() {
   fi
 }
 
+# A file the host puts in the place of one the workspace has just looked at, as
+# an editor does when it saves, is there for the very next command.
+r69() {
+  require_up || return 0
+  local problems="" n text replaced=0 again=0 job=""
+  for n in 1 2 3 4 5; do
+    run_cli env exec --json -- sh -c "echo old >/work/r69-$n; echo old >/work/r69-b$n; cat /work/r69-$n /work/r69-b$n"
+    printf 'new %s\n' "$n" >"$TMP/repo/r69.tmp" && mv "$TMP/repo/r69.tmp" "$TMP/repo/r69-$n"
+    rm -f "$TMP/repo/r69-b$n"
+    run_cli env exec --json -- cat "/work/r69-$n"
+    text=$(jqr '.data.stdout' "$OUT")
+    [ "$text" = "new $n" ] && replaced=$((replaced + 1)) || problems="$problems read-$n:[$text]$(jqr '.data.stderr' "$OUT" | head -c 120)"
+    run_cli env exec --json -- sh -c "echo there >/work/r69-b$n && cat /work/r69-b$n"
+    text=$(jqr '.data.stdout' "$OUT")
+    [ "$text" = there ] && again=$((again + 1)) || problems="$problems write-$n:[$text]$(jqr '.data.stderr' "$OUT" | head -c 120)"
+  done
+  # A command that is left running, too.
+  run_cli env exec --json -- cat /work/r69-1
+  printf 'for the job\n' >"$TMP/repo/r69.tmp" && mv "$TMP/repo/r69.tmp" "$TMP/repo/r69-1"
+  run_cli env exec --detach --json -- cat /work/r69-1
+  job=$(jqr '.data.job // empty' "$OUT")
+  run_cli_timeout 60 job wait --timeout 30 "$job" --json
+  run_cli job logs "$job" --json
+  grep -q 'for the job' "$OUT" || problems="$problems job:$(head -c 200 "$OUT")"
+  # And what the runtime itself asks twice in a row.
+  run_cli env inspect dev --json; run_cli env inspect dev --json
+  [ "$RC" -eq 0 ] || problems="$problems inspect-twice-rc:$RC"
+  rm -f "$TMP"/repo/r69-*
+  if [ -z "$problems" ]; then
+    pass "replaced by the host and read by the next command: $replaced of 5; removed by the host and made again: $again of 5; a job and a second inspect as well"
+  else
+    fail "files of the host's:$problems"
+  fi
+}
+
 r27() {
   require_up || return 0
   host_stop
@@ -2804,6 +2848,7 @@ check R64 "SIGINT readiness" r64
 check R66 "control ip subnet" r66
 check R67 "sshd penalties" r67
 check R68 "wait hint" r68
+check R69 "files the host replaces" r69
 check R10 "down" r10
 check R11 "up after down" r11
 check R12 "exec exit/streams" r12
@@ -2876,6 +2921,8 @@ if later_segments; then
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then cl_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then blw_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then prb_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then nw_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then vs_segment_run; fi
 elif [ "$ONLY_SET" -eq 0 ]; then
   ID="R100-R844"
   skip "the segments after R68 are off on a Linux host; --only, --m2-only, --m3-only or --m4-only runs one"

@@ -234,7 +234,8 @@ pub fn decide_review(
 
 /// `gate.set` (Q4 item 2): turning a gate off, or giving requests longer to
 /// wait for approval, is loosening the rules and asks the device owner
-/// first, as the runtime counts it. `gates` is `{rm, network, credential}`.
+/// first, as the runtime counts it. `gates` is `{rm, network, credential,
+/// forward}`.
 pub fn set_gates(
     caller: &dyn InProcessCaller,
     owner: &dyn OwnerCheck,
@@ -252,9 +253,11 @@ pub fn set_gates(
     let longer = now["approval_timeout_s"]
         .as_u64()
         .is_none_or(|current| approval_timeout_s > current);
-    let gate_off = ["rm", "network", "credential"].iter().any(|gate| {
-        now["gates"][gate].as_bool() == Some(true) && gates[gate].as_bool() == Some(false)
-    });
+    let gate_off = ["rm", "network", "credential", "forward"]
+        .iter()
+        .any(|gate| {
+            now["gates"][gate].as_bool() == Some(true) && gates[gate].as_bool() == Some(false)
+        });
     let loosened = longer || gate_off;
     // The system shows this to the device owner; it names what is loosened.
     let reason = if gate_off {
@@ -549,6 +552,36 @@ mod tests {
             Decided::Done { .. }
         ));
         assert_eq!(caller.sent("credential.rm"), [json!({"name": "gh"})]);
+    }
+
+    #[test]
+    fn letting_forwards_open_unasked_asks_the_owner_like_any_other_gate() {
+        let gates = |forward: bool| json!({"rm": true, "network": false, "credential": true, "forward": forward});
+        let caller = |forward: bool| Recorder {
+            gates_now: json!({"gates": gates(forward), "approval_timeout_s": 86400}),
+            ..Recorder::new("forward")
+        };
+        let cancelled = answer(OwnerAnswer::Cancelled);
+        let on = caller(true);
+        assert_eq!(
+            set_gates(&on, &cancelled, gates(false), 86400),
+            Decided::NotSent {
+                owner: OwnerAnswer::Cancelled
+            }
+        );
+        assert!(on.sent("gate.set").is_empty());
+
+        let passed = answer(OwnerAnswer::Passed);
+        set_gates(&on, &passed, gates(false), 86400);
+        let sent = on.sent("gate.set");
+        assert_eq!(sent[0]["gates"]["forward"], false);
+        assert_eq!(sent[0]["auth"], "device_owner");
+
+        // Turning it on again asks nobody.
+        let off = caller(false);
+        set_gates(&off, &passed, gates(true), 86400);
+        assert!(off.sent("gate.set")[0].get("auth").is_none());
+        assert_eq!(*passed.1.lock().unwrap(), 1);
     }
 
     #[test]

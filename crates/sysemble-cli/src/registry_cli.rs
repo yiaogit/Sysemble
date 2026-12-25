@@ -460,6 +460,10 @@ fn integer_sample(spec: &MethodSpec, arg: &CliArg) -> String {
     if let Some(default) = arg.default {
         return default.to_string();
     }
+    if arg.field == "host_port" {
+        // 0 or 1024 and up: the smallest that is not 0 would be refused.
+        return "18000".to_string();
+    }
     let schema = (spec.params_schema)();
     let minimum = schema
         .get("properties")
@@ -688,6 +692,9 @@ mod tests {
         if spec.name == "target.copy" {
             args.push("--to=/tmp/inside".to_string());
             args.push("--src=inside".to_string());
+        } else if matches!(spec.name, "env.forward" | "target.forward") {
+            // Needed with the `add` that is the action's first choice.
+            args.push("--guest-port=1".to_string());
         } else if let Some(arg) = first_group_argument(spec) {
             args.push(option_sample(spec, arg));
         }

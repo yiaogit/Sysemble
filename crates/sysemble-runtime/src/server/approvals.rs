@@ -8,13 +8,16 @@ use serde_json::Value;
 use sysemble_api::{
     ApiError, ApprovalDecideParams, ApprovalDecideResult, ApprovalFilter, ApprovalListParams,
     ApprovalListResult, Auth, BaselineWaiveParams, BaselineWaiveResult, Client, Decision,
-    EnvRmParams, EnvUpParams, ErrorBody, ErrorCode, Gate, JobState, MethodSpec, Owner,
+    EnvForwardParams, EnvRmParams, EnvUpParams, ErrorBody, ErrorCode, ForwardAction, ForwardBy,
+    ForwardResult, Gate, JobState, MethodSpec, Owner, TargetForwardParams, TargetUpParams,
 };
 
 use super::dispatch::RequestContext;
 use super::Runtime;
 use crate::approval::{approval_required, summary_of, Held, HeldDecision};
-use crate::supervisor::Supervisor;
+use crate::supervisor::forwards::{Asked, ForwardPlan};
+use crate::supervisor::{Supervisor, UpAs, UpOutcome};
+use crate::target::peer::devices::OutboundGrant;
 
 pub(crate) fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, ApiError> {
     serde_json::from_value(params.clone()).map_err(|error| {
@@ -41,6 +44,7 @@ pub(crate) fn intercept(
     // The sentence the user reads; for a credential it names the entry the
     // runtime found, not anything the agent wrote.
     let mut summary = None;
+    let mut about = None;
     let (gate, env) = match spec.name {
         "env.up" if policy.gates.is_on(Gate::Network) => {
             let typed: EnvUpParams = parse(params)?;
@@ -102,6 +106,44 @@ pub(crate) fn intercept(
             }
             (Gate::Rm, name)
         }
+        // A card that reaches out is the user's to give at every start,
+        // whether or not the gate of the workspaces' networks is on (design
+        // 0029 §3).
+        "target.up" => {
+            let typed: TargetUpParams = parse(params)?;
+            if !supervisor.target_up_mentions_outbound(&typed, &client.session) {
+                return Ok(None);
+            }
+            let UpOutcome::ToAsk {
+                env,
+                target,
+                definition,
+            } = supervisor.target_up_as(&typed, &client.session, UpAs::Checking)?
+            else {
+                return Ok(None);
+            };
+            summary = Some(format!(
+                "start target {target} of workspace {env} with a network card that reaches out"
+            ));
+            about = Some(definition);
+            (Gate::Network, env)
+        }
+        "env.forward" if policy.gates.is_on(Gate::Forward) => {
+            let typed: EnvForwardParams = parse(params)?;
+            let Some(plan) = forward_to_ask(supervisor, Asked::from(&typed), client)? else {
+                return Ok(None);
+            };
+            summary = Some(plan.summary);
+            (Gate::Forward, plan.env)
+        }
+        "target.forward" if policy.gates.is_on(Gate::Forward) => {
+            let typed: TargetForwardParams = parse(params)?;
+            let Some(plan) = forward_to_ask(supervisor, Asked::from(&typed), client)? else {
+                return Ok(None);
+            };
+            summary = Some(plan.summary);
+            (Gate::Forward, plan.env)
+        }
         _ => return Ok(None),
     };
     let held = Held::new(
@@ -111,11 +153,26 @@ pub(crate) fn intercept(
         client,
         summary.unwrap_or_else(|| summary_of(gate, Some(&env))),
         policy.approval_timeout_s,
-    );
+    )
+    .about(about);
     let job = supervisor
         .jobs
         .hold(spec.name, Some(env), &client.session, held)?;
     Ok(Some(approval_required(&job, gate)))
+}
+
+/// Opening a forward waits for the user; closing one does not, nor does
+/// asking for one that is open.
+fn forward_to_ask(
+    supervisor: &Supervisor,
+    asked: Asked<'_>,
+    client: &Client,
+) -> Result<Option<ForwardPlan>, ApiError> {
+    if asked.action == ForwardAction::Remove {
+        return Ok(None);
+    }
+    let plan = supervisor.forward_checks(asked, &client.session)?;
+    Ok((!plan.already).then_some(plan))
 }
 
 pub(crate) fn handle_gate_get(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -236,6 +293,28 @@ fn user_holds(supervisor: &Supervisor, env: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Open an approved forward in the job that held it, and write its row.
+fn open_forward(
+    supervisor: &Arc<Supervisor>,
+    job: &str,
+    held: &Held,
+    decision: HeldDecision,
+    open: impl FnOnce(&Supervisor, &str) -> Result<ForwardResult, ApiError> + Send + 'static,
+) -> Result<(), ApiError> {
+    let runner = Arc::clone(supervisor);
+    let session = held.session.clone();
+    supervisor
+        .jobs
+        .start_held_call(job, decision, move |_context| {
+            let answer = open(&runner, &session)?;
+            if answer.changed {
+                runner.forwards().record_approved(&answer.forward, &session);
+            }
+            super::dispatch::encode(answer)
+        })
+        .map(|_| ())
+}
+
 /// Run the held request in its own job (design 0017 §4).
 fn let_go(
     supervisor: &Arc<Supervisor>,
@@ -293,6 +372,46 @@ fn let_go(
                     })
                 })
                 .map(|_| ())
+        }
+        "target.up" => {
+            let params: TargetUpParams = parse(&held.params)?;
+            let session = held.session.clone();
+            let definition = held.about.clone();
+            let runner = Arc::clone(supervisor);
+            let (Some(grant), Some(definition)) = (OutboundGrant::approved(&decision), definition)
+            else {
+                return Err(ApiError::internal(
+                    "a held `target.up` without a yes or without its definition",
+                ));
+            };
+            supervisor
+                .jobs
+                .start_held_call(job, decision, move |_context| {
+                    let env = runner.resolve_existing(params.env.as_deref(), &session)?;
+                    user_holds(&runner, &env)?;
+                    let how = UpAs::Allowed {
+                        grant,
+                        definition: Some(&definition),
+                    };
+                    let UpOutcome::Started(answer) = runner.target_up_as(&params, &session, how)?
+                    else {
+                        return Err(ApiError::internal("target.up answered without starting"));
+                    };
+                    super::dispatch::encode(answer)
+                })
+                .map(|_| ())
+        }
+        "env.forward" => {
+            let params: EnvForwardParams = parse(&held.params)?;
+            open_forward(supervisor, job, held, decision, move |runner, session| {
+                runner.forward(Asked::from(&params), session, ForwardBy::Agent)
+            })
+        }
+        "target.forward" => {
+            let params: TargetForwardParams = parse(&held.params)?;
+            open_forward(supervisor, job, held, decision, move |runner, session| {
+                runner.forward(Asked::from(&params), session, ForwardBy::Agent)
+            })
         }
         "baseline.waive" => {
             let params: BaselineWaiveParams = parse(&held.params)?;

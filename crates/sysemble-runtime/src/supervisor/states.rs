@@ -964,6 +964,8 @@ impl Bench for StateBench<'_> {
             peer: None,
             window: None,
             warnings: Vec::new(),
+            forwards: Vec::new(),
+            suspend: None,
         }))
     }
 

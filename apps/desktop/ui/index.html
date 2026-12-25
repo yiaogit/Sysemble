@@ -23,6 +23,7 @@
       <symbol id="i-log" viewBox="0 0 24 24"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" /></symbol>
       <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8M7.500 7a7 7 0 1 0 9 0" /></symbol>
       <symbol id="i-restore" viewBox="0 0 24 24"><path d="M5 5v5h5M5.500 10a7.500 7.500 0 1 1-1 4" /></symbol>
+      <symbol id="i-resume" viewBox="0 0 24 24"><path d="M8 5.500l10.500 6.500L8 18.500z" /></symbol>
       <!-- how a job or a step went -->
       <symbol id="i-ok" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5" /></symbol>
       <symbol id="i-err" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6" /></symbol>
@@ -52,6 +53,7 @@
       <symbol id="i-m-user" viewBox="0 0 24 24"><path d="M12 11.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM3.500 21c0-4.500 3.800-7 8.500-7s8.500 2.500 8.500 7z" fill="currentColor" stroke="none" /></symbol>
       <symbol id="i-m-moving" viewBox="0 0 24 24"><path d="M10 11.500a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM3 20.500c0-4 3.200-6 7-6M14 17.500h7M18 14.500l3 3-3 3" stroke-width="2" /></symbol>
       <symbol id="i-m-frozen" viewBox="0 0 24 24"><path d="M12 2.500v19M3.800 7.200l16.400 9.600M20.200 7.200L3.800 16.800M9.500 4L12 6.300 14.500 4M9.500 20l2.500-2.300 2.500 2.300" stroke-width="1.900" /></symbol>
+      <symbol id="i-m-suspended" viewBox="0 0 24 24"><path d="M19.500 14.500A8 8 0 0 1 9.500 4.500a8 8 0 1 0 10 10z" stroke-width="2" /></symbol>
       <symbol id="i-m-busy" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9" stroke-width="2.200" /></symbol>
       <symbol id="i-m-off" viewBox="0 0 24 24"><path d="M6 6h12v12H6z" stroke-width="2" /></symbol>
       <symbol id="i-m-failed" viewBox="0 0 24 24"><path d="M12 3.500L22 20.500H2zM12 10v4.500M12 17.200v.3" stroke-width="2" /></symbol>
@@ -213,6 +215,7 @@
         <h2 id="quit-heading"></h2>
         <div id="quit-list" class="sheet-list"></div>
         <p class="undo" data-i18n="quit.body"></p>
+        <p id="quit-kept" class="undo" hidden></p>
         <div class="sheet-actions">
           <button id="quit-confirm" class="button danger" type="button" data-i18n="quit.stop"></button>
           <button id="quit-cancel" class="button primary" type="button" data-i18n="quit.keep"></button>

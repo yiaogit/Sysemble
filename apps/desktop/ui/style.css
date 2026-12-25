@@ -516,15 +516,18 @@ pre,
 
 .mark.frozen,
 .mark.busy,
+.mark.suspended,
 .mark.off,
 .mark-icon.frozen,
 .mark-icon.busy,
+.mark-icon.suspended,
 .mark-icon.off {
   color: var(--still);
 }
 
 .mark.frozen,
 .mark.busy,
+.mark.suspended,
 .mark.off {
   background: var(--still-tint);
 }
@@ -832,7 +835,8 @@ details[open] > summary {
   color: inherit;
 }
 
-.menu-item:disabled {
+/* what cannot be done is faint, the reason beside it is not */
+.menu-item:disabled > span:first-child {
   opacity: 0.55;
 }
 
@@ -901,6 +905,10 @@ dialog::backdrop {
   background: var(--fail-tint);
 }
 
+.sheet > .lead {
+  margin-top: 10px;
+}
+
 .sheet .effects {
   margin: 10px 0;
   padding-left: 18px;
@@ -916,6 +924,10 @@ dialog::backdrop {
   border-radius: var(--r);
   background: var(--sunken);
   color: var(--muted);
+}
+
+.sheet .undo + .undo {
+  margin-top: 6px;
 }
 
 .sheet-actions {
@@ -1337,7 +1349,9 @@ kbd {
   height: auto;
 }
 
+/* no picture yet: its place, without the browser's sign for a broken one */
 .screen-img:not([src]):not(canvas) {
+  visibility: hidden;
   aspect-ratio: var(--ratio, 1.6);
 }
 
@@ -1377,6 +1391,33 @@ kbd {
   color: var(--muted);
 }
 
+/* in place of the picture of a suspended machine */
+.kept {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: 20px var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--sunken);
+}
+
+.kept p {
+  max-width: 64ch;
+}
+
+.kept .title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.kept .actions {
+  margin-top: var(--s2);
+}
+
 .stage .list {
   margin: 0 calc(-1 * var(--s4));
 }
@@ -1405,6 +1446,24 @@ kbd {
 
 .no-picture + .now .output {
   max-height: 46vh;
+}
+
+/* the ports of the machine that are open on this Mac */
+.forwards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.forwards .ends {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s2);
+}
+
+.forwards .ends code {
+  user-select: all;
 }
 
 .reach {

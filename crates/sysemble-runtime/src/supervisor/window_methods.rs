@@ -124,6 +124,7 @@ impl Supervisor {
                 lang,
             };
             // Row 7 before row 8; the ledger looks again as it begins.
+            self.refuse_on_suspended_target(&name, &which, "target.window")?;
             if params.action == Asked::Open && self.windows.gate(&key) == WindowGate::Pending {
                 return Err(window_command_pending());
             }
@@ -168,6 +169,7 @@ impl Supervisor {
         if !user_controls(self.paths(name).read_ownership().owner()) {
             return Err(user_not_in_control());
         }
+        self.refuse_while_suspended(name)?;
         if self
             .record(name)
             .is_none_or(|record| record.state != "ready")
@@ -246,6 +248,17 @@ impl Supervisor {
             reason,
             self.config.window_input_wait,
         )
+    }
+
+    /// The same for one machine.
+    pub(super) fn close_window_of(
+        &self,
+        key: &WindowKey,
+        reason: CloseReason,
+    ) -> Result<(), ApiError> {
+        let mut keys = self.windows.machines(&key.env);
+        keys.retain(|other| other == key);
+        self.close_windows_of(&keys, reason, self.config.window_input_wait)
     }
 
     /// The same for a machine that is about to be stopped, whatever comes of

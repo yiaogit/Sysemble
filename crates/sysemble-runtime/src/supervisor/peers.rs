@@ -12,6 +12,7 @@ use sysemble_api::{
     ApiError, AssertKind, CheckDefinition, CheckStep, ErrorCode, PeerNetworkMode, TargetDefinition,
 };
 
+use super::forwards::ForwardEnd;
 use super::window::WindowKey;
 use super::Supervisor;
 use crate::home::HomeLayout;
@@ -203,6 +204,7 @@ impl Supervisor {
         target: &str,
         method: &str,
     ) -> Result<(), ApiError> {
+        self.refuse_on_suspended_target(name, target, method)?;
         match peer::refusal(method) {
             Some(refusal) if self.is_peer_target(name, target) => Err(refusal),
             None if peer::NEED_A_WAY_IN.contains(&method) && self.is_peer_target(name, target) => {
@@ -234,8 +236,10 @@ impl Supervisor {
     /// The machines beside the workspaces that take memory, or are about to
     /// (see [`crate::target::peer::room`]): they are in the host's memory
     /// budget, not in its count of workspaces.
-    fn peer_takers(&self) -> Vec<Occupant> {
-        self.peers.takers()
+    fn machine_takers(&self) -> Vec<Occupant> {
+        let mut takers = self.peers.takers();
+        takers.extend(self.verifiers.occupants());
+        takers
     }
 
     /// The workspaces in the budget but `except`: the active ones, and those
@@ -269,22 +273,63 @@ impl Supervisor {
 
     /// Whether one more virtual machine counted in the budget (a workspace,
     /// a verifier) with `adding_memory_mb` fits: the active workspaces but
-    /// `except` are counted and take memory, the peer targets take memory
-    /// only.
+    /// `except` are counted and take memory, the peer targets and the
+    /// validation machine take memory only.
     pub(super) fn budget_fits(
         &self,
         except: Option<&str>,
         adding_memory_mb: u64,
     ) -> Result<(), ApiError> {
-        let workspaces = self.workspace_takers(except);
-        let peers = said(self.peer_takers());
+        self.fits_beside(except, self.machine_takers(), adding_memory_mb, true)
+    }
+
+    fn fits_beside(
+        &self,
+        except: Option<&str>,
+        machines: Vec<Occupant>,
+        adding_memory_mb: u64,
+        adds_one: bool,
+    ) -> Result<(), ApiError> {
         super::budget::check_with(
             self.config.limits,
-            &as_refs(&workspaces),
-            &as_refs(&peers),
+            &as_refs(&self.workspace_takers(except)),
+            &as_refs(&said(machines)),
             adding_memory_mb,
-            true,
+            adds_one,
         )
+    }
+
+    /// What a verdict on emulated targets asks before it asks for the one
+    /// place there is for a verdict: whether its verifier would fit. A
+    /// validation machine under way is left out, because beside one there is
+    /// no verdict whatever the memory, and the answer to that is busy.
+    pub(super) fn verifier_would_fit(&self, memory_mb: u64) -> Result<(), ApiError> {
+        self.fits_beside(None, self.peers.takers(), memory_mb, true)
+    }
+
+    /// [`validation_room`](Self::validation_room) for a verdict on emulated
+    /// targets that has its place and no job yet.
+    pub(super) fn verifier_room(&self, memory_mb: u64) -> Result<Room, ApiError> {
+        self.validation_room(&new_verdict_label(), memory_mb, true)
+    }
+
+    /// Room in the host's memory for the validation machine, checked and
+    /// held under `label` in one step. What `label` holds already is not
+    /// counted against it: a verdict holds its verifier's room before it
+    /// starts one. It takes no place in the count of workspaces; whether
+    /// there must be one left is `adds_one` (a verdict asks, a comparison
+    /// never did).
+    pub(crate) fn validation_room(
+        &self,
+        label: &str,
+        memory_mb: u64,
+        adds_one: bool,
+    ) -> Result<Room, ApiError> {
+        let _gate = self.starting_gate();
+        let mut machines = self.machine_takers();
+        machines.retain(|one| one.label != label);
+        self.fits_beside(None, machines, memory_mb, adds_one)?;
+        Ok(self.verifiers.hold(label, memory_mb, Stage::Starting))
     }
 
     /// [`budget_fits`](Self::budget_fits) for workspace `name`, and its
@@ -299,25 +344,30 @@ impl Supervisor {
 
     /// Room in the host's memory for one more machine that takes no place in
     /// the count of workspaces, checked and held under `label` in one step.
-    /// What `label` holds already is not counted against it.
-    fn reserve_peer(&self, label: &str, memory_mb: u64) -> Result<Room, ApiError> {
+    /// What `label` holds already is not counted against it. `for_verdict`:
+    /// a validation machine under way is not either, as in
+    /// [`verifier_would_fit`](Self::verifier_would_fit); the caller asks for
+    /// the place next.
+    fn reserve_peer(
+        &self,
+        label: &str,
+        memory_mb: u64,
+        for_verdict: bool,
+    ) -> Result<Room, ApiError> {
         let _gate = self.starting_gate();
-        let workspaces = self.workspace_takers(None);
-        let mut peers = self.peer_takers();
-        peers.retain(|one| one.label != label);
-        super::budget::check_with(
-            self.config.limits,
-            &as_refs(&workspaces),
-            &as_refs(&said(peers)),
-            memory_mb,
-            false,
-        )
-        .map_err(|error| {
-            let message = format!("{}; {OTHER_MACHINES}", error.message);
-            ApiError::new(error.code, message).with_next(
-                "stop a workspace or another peer target first, or give this target less memory",
-            )
-        })?;
+        let mut machines = if for_verdict {
+            self.peers.takers()
+        } else {
+            self.machine_takers()
+        };
+        machines.retain(|one| one.label != label);
+        self.fits_beside(None, machines, memory_mb, false)
+            .map_err(|error| {
+                let message = format!("{}; {OTHER_MACHINES}", error.message);
+                ApiError::new(error.code, message).with_next(
+                    "stop a workspace or another peer target first, or give this target less memory",
+                )
+            })?;
         Ok(self.peers.rooms().hold(label, memory_mb, Stage::Starting))
     }
 
@@ -330,12 +380,8 @@ impl Supervisor {
         memory_mb: u64,
         with_checker: bool,
     ) -> Result<VerdictRoom, ApiError> {
-        // Only one verdict is made at a time, but two may ask at once: until
-        // there is a job to name it by, each goes by a number.
-        let number = NEXT_VERDICT.fetch_add(1, Ordering::Relaxed);
-        let label = format!("verdict:new-{number}");
         let checker_mb = if with_checker { checker::MEMORY_MB } else { 0 };
-        let machine = self.reserve_peer(&label, memory_mb + checker_mb)?;
+        let machine = self.reserve_peer(&new_verdict_label(), memory_mb + checker_mb, true)?;
         Ok(VerdictRoom {
             machine,
             memory_mb,
@@ -380,7 +426,7 @@ impl Supervisor {
                 )));
             }
         }
-        self.reserve_peer(&format!("{name}/{target}"), memory_mb)
+        self.reserve_peer(&format!("{name}/{target}"), memory_mb, false)
     }
 
     /// Stop every peer target of workspace `name`, keeping each (its
@@ -393,6 +439,7 @@ impl Supervisor {
             let Some(record) = record.filter(|record| record.is_peer()) else {
                 continue;
             };
+            self.close_forwards(name, Some(&target), ForwardEnd::Stop);
             // The one driver not handed out by `peer_driver_for`: stopping
             // a peer target needs neither its network card nor its reach
             // into the workspace's tool, so there is nothing to choose by
@@ -452,11 +499,29 @@ impl VerdictRoom {
     }
 }
 
-static NEXT_VERDICT: AtomicU64 = AtomicU64::new(1);
+/// What a verdict goes by until there is a job to name it by. Only one is
+/// made at a time, but two may ask at once: each has a number.
+fn new_verdict_label() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("verdict:new-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
 
-/// What the machine a verdict judges goes by.
+/// What the machine a verdict judges goes by, or the verifier its targets
+/// are emulated in.
 pub(super) fn verdict_label(job: &str) -> String {
     format!("verdict:{job}")
+}
+
+/// The verdict's job has begun: its verifier's room goes by the job from now
+/// on, whether the verifier is there at this moment or not.
+pub(super) fn kept_for_verdict(room: &Room, job: &str) {
+    room.becomes(&verdict_label(job), Stage::Kept);
+}
+
+/// What the machine that compares two disks for `job` goes by (`env.diff`,
+/// `review.diff`).
+pub(crate) fn comparison_label(job: &str) -> String {
+    format!("diff:{job}")
 }
 
 /// What a verdict's checker goes by.

@@ -131,10 +131,14 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => {});
   }
 
+  function copyButton(value, label) {
+    const copy = button(t("copy"), () => copyText(value, () => (copy.lastChild.textContent = t("copied"))), { small: true, "aria-label": `${t("copy")}: ${label}` });
+    return copy;
+  }
+
   // A long value whole, selectable, with a button that copies it.
   function copyable(value, label) {
-    const copy = button(t("copy"), () => copyText(value, () => (copy.lastChild.textContent = t("copied"))), { small: true, "aria-label": `${t("copy")}: ${label}` });
-    return h("div", { class: "copyable" }, h("code", { text: value }), copy);
+    return h("div", { class: "copyable" }, h("code", { text: value }), copyButton(value, label));
   }
 
   // The same for a value that is only recognised, not read: its beginning on
@@ -225,19 +229,31 @@
   // the act. Esc and Cancel leave everything as it was.
   // `body`: what is read or filled in first. `check`: says what is wrong with
   // what was filled in (a list of sentences); the sheet then stays. Without
-  // `run` there is nothing to do but to read.
-  function sheet({ title, effects, undo, label, danger, run, body, wide, check }) {
-    const cancel = button(t(run ? "sheet.cancel" : "sheet.close"), () => node.close());
+  // `run` there is nothing to do but to read. `attempt` in place of `run`:
+  // does it while the sheet waits, and answers with what went wrong as such a
+  // list; it is given a function that says whether the sheet is still there.
+  function sheet({ title, effects, undo, label, danger, run, body, wide, check, attempt }) {
+    const cancel = button(t(run || attempt ? "sheet.cancel" : "sheet.close"), () => node.close());
     const wrong = h("ul", { class: "problem", role: "alert", hidden: true });
-    const submit = () => {
-      const problems = check ? check() : [];
+    const complain = (problems) => {
       wrong.replaceChildren(...problems.map((text) => h("li", { text })));
       wrong.hidden = problems.length === 0;
-      if (problems.length > 0) return;
-      node.close();
-      run();
+      return problems.length > 0;
     };
-    const go = run ? button(label, submit, { kind: danger ? "primary danger" : "primary" }) : null;
+    const submit = async () => {
+      if (go.disabled || complain(check ? check() : [])) return;
+      if (attempt) {
+        go.disabled = true;
+        go.lastChild.textContent = t("action.working");
+        const problems = await attempt(() => node.open);
+        go.disabled = false;
+        go.lastChild.textContent = label;
+        if (!node.open || complain(problems)) return;
+      }
+      node.close();
+      if (run) run();
+    };
+    const go = run || attempt ? button(label, submit, { kind: danger ? "primary danger" : "primary" }) : null;
     const node = h(
       "dialog",
       { class: `sheet${wide ? " wide" : ""}`, "aria-label": title },
@@ -295,5 +311,5 @@
     return h("div", { class: "cred-form" }, ...rows.flatMap((row) => row.parts));
   }
 
-  window.SysembleParts = { h, svg, icon, mark, markIcon, button, segmented, choice, facts, section, empty, copyText, copyable, shortened, menuButton, closeMenu, sheet, formFields };
+  window.SysembleParts = { h, svg, icon, mark, markIcon, button, segmented, choice, facts, section, empty, copyText, copyButton, copyable, shortened, menuButton, closeMenu, sheet, formFields };
 })();

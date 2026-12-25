@@ -615,6 +615,61 @@ impl DesktopApp {
         self.action("target.window", window_params(params, fullscreen))
     }
 
+    /// Open (`add`) or close (`remove`) a forward from this Mac's loopback to
+    /// a port of a workspace (design 0029). The user asks for it here, so it
+    /// is not held for approval. Without `host_port` the system assigns one.
+    pub fn env_forward(
+        &self,
+        env: &str,
+        action: &str,
+        guest_port: Option<u16>,
+        host_port: Option<u16>,
+    ) -> ActionResult {
+        self.action(
+            "env.forward",
+            forward_params(
+                json!({ "env": env, "action": action }),
+                guest_port,
+                host_port,
+            ),
+        )
+    }
+
+    /// The same for a port of a peer target.
+    pub fn target_forward(
+        &self,
+        env: &str,
+        name: &str,
+        action: &str,
+        guest_port: Option<u16>,
+        host_port: Option<u16>,
+    ) -> ActionResult {
+        self.action(
+            "target.forward",
+            forward_params(
+                json!({ "env": env, "name": name, "action": action }),
+                guest_port,
+                host_port,
+            ),
+        )
+    }
+
+    /// Keep a workspace with its memory and end its machine (`suspend`), go
+    /// on from what was kept (`resume`) or drop it (`discard`; design 0028).
+    /// It answers when that is done, which takes as long as the memory takes
+    /// to write or to read.
+    pub fn env_suspend(&self, env: &str, action: &str) -> ActionResult {
+        self.action("env.suspend", json!({ "env": env, "action": action }))
+    }
+
+    /// The same for a peer target.
+    pub fn target_suspend(&self, env: &str, name: &str, action: &str) -> ActionResult {
+        self.action(
+            "target.suspend",
+            json!({ "env": env, "name": name, "action": action }),
+        )
+    }
+
     /// Export one piece of evidence into `out` (design 0032). `format` is
     /// `bundle`, `junit` or `sarif`; `lang` is the report's language and
     /// may be `es`. Without them the runtime takes the bundle and the app's
@@ -1309,6 +1364,16 @@ fn vault(system: bool) -> Arc<dyn sysemble_runtime::credential::store::Vault> {
 fn window_params(mut params: Value, fullscreen: Option<bool>) -> Value {
     if let Some(fullscreen) = fullscreen {
         params["fullscreen"] = json!(fullscreen);
+    }
+    params
+}
+
+fn forward_params(mut params: Value, guest_port: Option<u16>, host_port: Option<u16>) -> Value {
+    if let Some(port) = guest_port {
+        params["guest_port"] = json!(port);
+    }
+    if let Some(port) = host_port {
+        params["host_port"] = json!(port);
     }
     params
 }

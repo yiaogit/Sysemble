@@ -111,10 +111,10 @@ api=$(printf '/tmp/sysemble-501/api-12345678.sock')
   && pass "short API socket path" || fail "short API socket path"
 
 # 12. New check IDs exist in the main script.
-for id in R40 R41 R42 R43 R44 R45 R46 R47 R48 R49 R50 R52 R53 R54 R55 R56 R57 R58 R59 R60 R61 R62 R63 R64 R65 R66 R67 R68; do
+for id in R40 R41 R42 R43 R44 R45 R46 R47 R48 R49 R50 R52 R53 R54 R55 R56 R57 R58 R59 R60 R61 R62 R63 R64 R65 R66 R67 R68 R69; do
   grep -q "check $id " "$ROOT/tools/e2e/runtime_real.sh" || fail "missing check $id"
 done
-pass "new check ids R40-R68 are wired (R51 is conditional on --long)"
+pass "new check ids R40-R69 are wired (R51 is conditional on --long)"
 
 # 13. Timeout guard: a short fake CLI inside $(...) must return promptly and
 # leave no orphaned `sleep 120`; a hanging fake CLI must be killed at 2 s.
@@ -629,6 +629,37 @@ if [ "$(id -u)" -ne 0 ]; then
   { [ $? -eq 3 ] && grep -q 'sub/log' "$TMP/fb.err"; } && pass "secret search: says which file it could not read" || fail "secret search: an unreadable file passed for a clean one"
 fi
 rm -rf "$fb"
+
+# 21. R502 reads the typed line back: a picture with the cursor in it does not
+# count, three without it do. Every picture is canned.
+r502_said() { # one recognized line per picture; the last one stays
+  (
+    # shellcheck source=tools/e2e/lib/mp_segment.sh
+    . "$ROOT/tools/e2e/lib/mp_segment.sh"
+    MP_READY=1; MP_ENV=x; MP_DIR="$TMP/r502"; OUT="$MP_DIR/out/answer"; RC=0; ID=R502
+    rm -rf "$MP_DIR"; mkdir -p "$MP_DIR/out"
+    pictures=("$@"); taken=0
+    sleep() { :; }
+    pass() { printf 'PASS %s' "$*"; }
+    fail() { printf 'FAIL %s' "$*"; }
+    mp_keep_failure_logs() { :; }
+    run_cli_timeout() {
+      [ "$3" = ui ] || return 0
+      local line=${pictures[$taken]}
+      [ "$taken" -ge $((${#pictures[@]} - 1)) ] || taken=$((taken + 1))
+      jq -n --arg line "localhost login: $line" '{data: {lines: [{text: "Debian"}, {text: $line}]}}' >"$OUT"
+    }
+    r502
+  )
+}
+right='Ab1 XY &()_+ : " > ?'
+lit='Ab1 XY &()_* : " > ?_'
+said=$(r502_said "$lit" "$lit" "$lit" "$lit" "$right")
+[[ "$said" == PASS*"(reading 5)" ]] && pass "R502: pictures with the cursor do not count" || fail "R502 with the cursor lit four times: [$said]"
+said=$(r502_said 'Ab1 XY &()_* : " > ?')
+[[ "$said" == FAIL*"in 3 readings, 3 of them without the cursor"* ]] && pass "R502: three wrong readings without the cursor fail" || fail "R502 read wrong: [$said]"
+said=$(r502_said "$lit")
+[[ "$said" == FAIL*"in 12 readings, 0 of them"* ]] && pass "R502: a cursor that never goes out ends it" || fail "R502 always lit: [$said]"
 
 printf '\nSUMMARY %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

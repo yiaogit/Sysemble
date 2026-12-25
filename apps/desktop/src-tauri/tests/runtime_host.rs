@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::json;
 use sysemble_api::i18n::has_chinese;
 use sysemble_api::Lang;
+use sysemble_desktop_lib::host::quit::QuitPlan;
 use sysemble_desktop_lib::host::{DesktopApp, StartOutcome};
 
 fn repo_root() -> std::path::PathBuf {
@@ -772,6 +773,222 @@ fn the_app_opens_and_closes_a_workspace_window_in_the_language_of_the_interface(
     assert_eq!(
         wrong.error.expect("refused").code,
         "SYSEMBLE_INVALID_ARGUMENT"
+    );
+
+    host.shutdown();
+}
+
+#[test]
+fn the_user_opens_a_port_of_a_workspace_from_the_app_and_closes_it() {
+    let fixture = support::Fixture::new("forward");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    host.set_lang(Lang::En);
+    let up = host
+        .call(
+            "env.up",
+            json!({"name": "dev", "repo": fixture.repo.display().to_string(), "network": "off"}),
+        )
+        .expect("env.up");
+    let waited = host
+        .call("job.wait", json!({"job": up["job"], "timeout_s": 30}))
+        .expect("job.wait");
+    assert_eq!(waited["state"], "succeeded", "{waited}");
+
+    // The gate is on, and the user is not held by it: asking here is the yes.
+    let opened = host.env_forward("dev", "add", Some(8000), None);
+    assert!(opened.ok, "{:?}", opened.error);
+    let opened = opened.data.unwrap();
+    assert_eq!(opened["changed"], true);
+    let forward = opened["forward"].clone();
+    assert_eq!(forward["host"], "127.0.0.1");
+    assert_eq!(forward["by"], "user");
+    let port = u16::try_from(forward["host_port"].as_u64().unwrap()).unwrap();
+    assert!(host.pending().approvals.is_empty());
+
+    // It is in the snapshot the window draws from, whole.
+    let shown = || {
+        let snapshot = serde_json::to_value(host.snapshot()).unwrap();
+        snapshot["stations"][0]["status"]["forwards"].clone()
+    };
+    assert_eq!(shown(), json!([forward]));
+
+    // What the runtime refuses says what is wrong and what to do about it.
+    let taken = host.env_forward("dev", "add", Some(9000), Some(port));
+    let taken = taken.error.expect("the port is taken");
+    assert_eq!(taken.method, "env.forward");
+    assert_eq!(taken.code, "SYSEMBLE_BUSY");
+    assert!(
+        taken.message.contains(&port.to_string()),
+        "{}",
+        taken.message
+    );
+    assert!(taken.next.is_some());
+    let missing = host.target_forward("dev", "t1", "add", Some(80), None);
+    let missing = missing.error.expect("no such target");
+    assert_eq!(missing.method, "target.forward");
+    assert_eq!(missing.code, "SYSEMBLE_NOT_FOUND");
+
+    let closed = host.env_forward("dev", "remove", None, Some(port));
+    assert!(closed.ok, "{:?}", closed.error);
+    assert!(shown().is_null(), "{}", shown());
+
+    host.shutdown();
+}
+
+/// The machines go in the order the page sends them in: the peer target
+/// before its workspace, and after it on the way back.
+#[test]
+fn the_user_suspends_a_workspace_with_its_target_from_the_app_and_goes_on() {
+    let mut fixture = support::Fixture::new("suspend");
+    fixture.helper = support::ScriptedHelper::install(fixture.home()).program();
+    let manifest = fixture
+        .image_root
+        .join("sysemble-vm-0.4.0/sysemble-vm.json");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        text.replace(r#""dev":{"#, r#""dev":{"display":true,"#),
+    )
+    .unwrap();
+    fs::create_dir_all(fixture.repo.join("images")).unwrap();
+    fs::write(fixture.repo.join("images/a.img"), vec![7u8; 8192]).unwrap();
+    fs::write(
+        fixture.repo.join("peer.yaml"),
+        "apiVersion: sysemble.dev/target/v1\nimage: images/a.img\narch: aarch64\n\
+         backend: peer\nmemory_mb: 512\nnetwork: none\n",
+    )
+    .unwrap();
+
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    host.set_lang(Lang::En);
+    let up = host
+        .call(
+            "env.up",
+            json!({
+                "name": "dev", "repo": fixture.repo.display().to_string(),
+                "display": true, "memory_mb": 2048
+            }),
+        )
+        .expect("env.up with a display");
+    let waited = host
+        .call("job.wait", json!({"job": up["job"], "timeout_s": 30}))
+        .expect("job.wait");
+    assert_eq!(waited["state"], "succeeded", "{waited}");
+    host.call(
+        "target.up",
+        json!({"env": "dev", "name": "t1", "file": "peer.yaml"}),
+    )
+    .expect("target.up");
+
+    // What the window draws from: the workspace's from the snapshot, the
+    // target's from the read of its own.
+    let workspace = || {
+        let snapshot = serde_json::to_value(host.snapshot()).unwrap();
+        let view = snapshot["stations"][0].clone();
+        assert_eq!(snapshot["errors"], json!([]), "{snapshot}");
+        (
+            view["list"]["state"].clone(),
+            view["list"]["suspended"].clone(),
+            view["status"]["suspend"].clone(),
+        )
+    };
+    let target = || {
+        let read = host.read("target.status", json!({"env": "dev", "name": "t1"}));
+        read.data.expect("target.status")["suspend"].clone()
+    };
+    assert_eq!(workspace().2["supported"], true);
+    assert_eq!(target()["supported"], true);
+
+    // In the agent's hands: refused, with what to do about it.
+    let refused = host.env_suspend("dev", "suspend").error.expect("refused");
+    assert_eq!(refused.method, "env.suspend");
+    assert_eq!(refused.code, "SYSEMBLE_INVALID_ARGUMENT");
+    assert_eq!(refused.next.as_deref(), Some("take over first"));
+    assert!(host.takeover("dev").ok);
+
+    // The workspace waits for its target.
+    let early = host.env_suspend("dev", "suspend").error.expect("t1 runs");
+    assert_eq!(early.code, "SYSEMBLE_BUSY");
+    assert!(early.message.contains("t1"), "{}", early.message);
+    assert!(early.next.is_some());
+
+    let kept = host.target_suspend("dev", "t1", "suspend");
+    assert!(kept.ok, "{:?}", kept.error);
+    let kept = kept.data.unwrap();
+    assert_eq!(target()["suspended"], true);
+    assert_eq!(target()["bytes"], kept["bytes"]);
+    let back = host.handback("dev").error.expect("t1 is suspended");
+    assert_eq!(back.code, "SYSEMBLE_BUSY");
+
+    let kept = host.env_suspend("dev", "suspend");
+    assert!(kept.ok, "{:?}", kept.error);
+    let kept = kept.data.unwrap();
+    assert_eq!(kept["suspended"], true);
+    let (state, listed, suspend) = workspace();
+    assert_eq!((state, listed), (json!("stopped"), json!(true)));
+    assert_eq!(
+        suspend,
+        json!({
+            "suspended": true, "since": kept["since"], "bytes": kept["bytes"],
+            "supported": true, "resumable": true
+        })
+    );
+    // Read of a workspace that does not run.
+    assert_eq!(target()["suspended"], true);
+    let listed = host.read("target.list", json!({"env": "dev"}));
+    assert_eq!(listed.data.unwrap()["targets"][0]["state"], "stopped");
+    // Nothing runs, so quitting asks nothing and stops nothing.
+    let listed = host.call("env.list", json!({})).unwrap();
+    let listed: sysemble_api::EnvListResult = serde_json::from_value(listed).unwrap();
+    let plan = QuitPlan::evaluate(&listed.envs, &[], None, None);
+    assert_eq!(plan, QuitPlan::direct());
+
+    let early = host.target_suspend("dev", "t1", "resume");
+    assert_eq!(early.error.expect("dev does not run").code, "SYSEMBLE_BUSY");
+    let resumed = host.env_suspend("dev", "resume");
+    assert!(resumed.ok, "{:?}", resumed.error);
+    assert_eq!(resumed.data.unwrap()["suspended"], false);
+    let resumed = host.target_suspend("dev", "t1", "resume");
+    assert!(resumed.ok, "{:?}", resumed.error);
+    let (state, listed, suspend) = workspace();
+    assert_eq!(state, "ready");
+    assert!(listed.is_null(), "{listed}");
+    assert_eq!(suspend, json!({"suspended": false, "supported": true}));
+    assert_eq!(target(), json!({"suspended": false, "supported": true}));
+
+    // Dropped, the target is stopped and the workspace can go back.
+    assert!(host.target_suspend("dev", "t1", "suspend").ok);
+    let dropped = host.target_suspend("dev", "t1", "discard");
+    assert_eq!(dropped.data.unwrap()["suspended"], false);
+    assert_eq!(target()["suspended"], false);
+    let back = host.handback("dev");
+    assert!(back.ok, "{:?}", back.error);
+
+    // The rows Records words: `logic.suspendRecord` reads these sentences.
+    let history = host
+        .call("history.query", json!({"env": "dev", "limit": 100}))
+        .unwrap();
+    let said: Vec<_> = history["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| {
+            row["result"] == "ok" && row["method"].as_str().unwrap().ends_with(".suspend")
+        })
+        .map(|row| row["summary"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "suspend: t1 suspend with its memory",
+            "suspend: suspend with its memory",
+            "suspend: resume",
+            "suspend: t1 resume",
+            "suspend: t1 suspend with its memory",
+            "suspend: t1 discard the suspended memory",
+        ]
     );
 
     host.shutdown();

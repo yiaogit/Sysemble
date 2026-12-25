@@ -7,8 +7,11 @@
 #   bash tools/e2e/nightly.sh
 #
 # Recorded only when the suite passed whole: no failure, and nothing skipped
-# but the checks that ask for --long or --on-screen. The full suite holds the
-# smoke tier's checks, so its pass is recorded for that tier too.
+# but the checks that ask for --long or --on-screen, and those of the VS segment
+# that need the screen unlocked, as it seldom is at night: these are named, and
+# are to be run by themselves (runtime_real.sh --only VS) when what they check
+# has changed. The full suite holds the smoke tier's checks, so its pass is
+# recorded for that tier too.
 # The output is kept in <git dir>/sysemble/nightly.log.
 # Exit: 0 passed and recorded, 1 not passed or not recorded, 2 not started.
 #
@@ -60,11 +63,14 @@ refuse() {
 # ends with 0, without a summary.
 grep -Eq '^SUMMARY [1-9][0-9]* passed, 0 failed, [0-9]+ skipped$' "$LOG_FILE" || refuse "no summary of a passed suite"
 grep -q '^SMOKE ' "$LOG_FILE" && refuse "that was the smoke tier, not the full suite"
-skipped=$(grep '^SKIP ' "$LOG_FILE" | grep -Ev 'only with --(long|on-screen)$')
+locked='^SKIP R70[1-9] +the screen of this Mac is locked: '
+skipped=$(grep '^SKIP ' "$LOG_FILE" | grep -Ev 'only with --(long|on-screen)$' | grep -Ev "$locked")
 [ -z "$skipped" ] || refuse "checks were skipped that the full suite needs: $(printf '%s' "$skipped" | tr '\n' ';')"
 { [ "$(git -C "$REPO" rev-parse HEAD)" = "$COMMIT" ] && [ "$(fingerprint HEAD)" = "$FP" ] && ! inputs_dirty; } \
   || refuse "the checkout or the image changed while the suite ran"
 
 write_full_pass "$COMMIT" || refuse "cannot write $FULL_PASS_FILE"
 write_smoke_pass "$FP" || log "WARNING: the smoke tier's record could not be written: $PASS_FILE"
+waiting=$(grep -E "$locked" "$LOG_FILE" | awk '{print $2}' | tr '\n' ' ')
+[ -z "$waiting" ] || log "WARNING: not run, the screen was locked: ${waiting}(run them with the screen unlocked: runtime_real.sh --only VS)"
 log "the full suite passed on $(printf '%.12s' "$COMMIT"); recorded, good for $(full_max_hours) h."

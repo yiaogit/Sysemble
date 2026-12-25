@@ -369,7 +369,8 @@ mod tests {
             "address": "192.168.64.200",
             "owner": "user",
             "session": "s-1",
-            "memory_mb": 4096
+            "memory_mb": 4096,
+            "suspended": true
         });
         let status = json!({
             "name": "dev", "id": "id-1", "state": "ready", "ready": true,
@@ -385,6 +386,15 @@ mod tests {
             "handover": {
                 "taken_at": "2026-12-01T00:00:00.000Z", "returned_at": null,
                 "before": "c1", "after": null, "discarded": false, "next": null
+            },
+            "sound": true,
+            "forwards": [{
+                "env": "dev", "target": null, "host": "127.0.0.1", "host_port": 18000,
+                "guest_port": 8000, "since": "2026-12-01T00:00:00.000Z", "by": "agent"
+            }],
+            "suspend": {
+                "suspended": true, "since": "2026-12-01T00:00:00.000Z", "bytes": 68000000,
+                "supported": true, "resumable": false, "reason": "another host"
             }
         });
         let job = json!({

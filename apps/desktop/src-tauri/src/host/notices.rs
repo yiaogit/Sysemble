@@ -86,6 +86,9 @@ pub fn save_settings(home: &Path, settings: NoticeSettings) -> io::Result<()> {
 pub enum Notice {
     /// One new request waits for approval.
     Approval { gate: Gate, env: Option<String> },
+    /// One new request to start a target that reaches out: the network gate
+    /// holds it, but it is not about the workspace's own network.
+    Outbound { env: Option<String> },
     /// Several new requests at once.
     Approvals(usize),
     /// One background job failed.
@@ -143,7 +146,22 @@ pub fn sentence(notice: &Notice, tongue: Tongue) -> String {
             (Gate::EvidenceSign, false) => {
                 "An evidence bundle is waiting for your approval to be signed".to_string()
             }
+            (Gate::Forward, true) => format!(
+                "agent 想把 {} 的一个端口开到这台 Mac 上，等你批准",
+                place(env)
+            ),
+            (Gate::Forward, false) => format!(
+                "The agent wants to open a port of {} on this Mac; waiting for your approval",
+                place(env)
+            ),
         },
+        Notice::Outbound { env } if zh => {
+            format!("{} 里的一台被测机想访问外网，等你批准", place(env))
+        }
+        Notice::Outbound { env } => format!(
+            "A target of {} wants to reach the internet; waiting for your approval",
+            place(env)
+        ),
         Notice::Approvals(count) if zh => format!("有 {count} 件事等你批准"),
         Notice::Approvals(count) => format!("{count} requests are waiting for your approval"),
         Notice::Failed { env: Some(env) } if zh => format!("{env} 上的一个任务失败了"),
@@ -159,6 +177,7 @@ pub fn sentence(notice: &Notice, tongue: Tongue) -> String {
 pub fn kind(notice: &Notice) -> String {
     match notice {
         Notice::Approval { gate, .. } => format!("approval {}", gate.as_str()),
+        Notice::Outbound { .. } => "approval outbound".to_string(),
         Notice::Approvals(count) => format!("approvals {count}"),
         Notice::Failed { .. } => "failed".to_string(),
         Notice::Failures(count) => format!("failures {count}"),
@@ -202,6 +221,9 @@ impl Watcher {
                 if settings.approvals {
                     match new.as_slice() {
                         [] => {}
+                        [one] if one.method == "target.up" => notices.push(Notice::Outbound {
+                            env: one.env.clone(),
+                        }),
                         [one] => notices.push(Notice::Approval {
                             gate: one.gate,
                             env: one.env.clone(),
@@ -358,6 +380,22 @@ mod tests {
     }
 
     #[test]
+    fn a_target_that_wants_to_reach_out_is_not_said_to_be_the_workspace() {
+        let mut watcher = Watcher::new();
+        watcher.observe(Some(&[]), Some(&[]), Some(&[]), ON);
+        let one = [ApprovalInfo {
+            method: "target.up".to_string(),
+            ..approval("j1", Gate::Network, Some("dev"))
+        }];
+        assert_eq!(
+            watcher.observe(Some(&one), Some(&[]), Some(&[]), ON),
+            vec![Notice::Outbound {
+                env: Some("dev".to_string())
+            }]
+        );
+    }
+
+    #[test]
     fn one_new_request_is_named_and_several_are_counted() {
         let mut watcher = Watcher::new();
         watcher.observe(Some(&[]), Some(&[]), Some(&[]), ON);
@@ -492,6 +530,13 @@ mod tests {
                 env: None,
             },
             Notice::Approvals(3),
+            Notice::Approval {
+                gate: Gate::Forward,
+                env: Some("dev".to_string()),
+            },
+            Notice::Outbound {
+                env: Some("dev".to_string()),
+            },
             Notice::Failed {
                 env: Some("dev".to_string()),
             },

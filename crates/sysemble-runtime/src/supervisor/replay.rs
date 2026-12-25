@@ -28,6 +28,7 @@ use sysemble_env::ResolvedImage;
 
 use super::checks::parse_check;
 use super::leases::HostNetwork;
+use super::peers::kept_for_verdict;
 use super::portable::{disk_digest, host_path, KeptState};
 use super::probe::DEFECT_STEP;
 use super::states::{entry_refusal, JudgedDisk, Judging, StatePlan};
@@ -144,7 +145,7 @@ impl Supervisor {
             let with_checker = checker::needed_by(&replay.definition);
             room = Some(self.peer_verdict_room(memory_mb, with_checker)?);
         } else {
-            self.budget_fits(None, verifier_memory_mb(memory_mb))?;
+            self.verifier_would_fit(verifier_memory_mb(memory_mb))?;
         }
         // One verdict at a time, a replay being one; and the state stays
         // while it is used.
@@ -174,6 +175,11 @@ impl Supervisor {
         let slot = slots
             .map(|limit| crate::runner::acquire_slot(self.home(), limit))
             .transpose()?;
+        // As in `start_verdict`: the check that counts for a verifier.
+        let verifier = room
+            .is_none()
+            .then(|| self.verifier_room(verifier_memory_mb(memory_mb)))
+            .transpose()?;
         let state_in_use = self.use_state(&params.state)?;
         let state_held = state_in_use.guard();
         let supervisor = Arc::clone(self);
@@ -182,6 +188,7 @@ impl Supervisor {
             .spawn_host_judged(KIND, None, session, move |job| {
                 let _held = (held, slot, state_held);
                 let _room = room.map(|room| room.of_job(&job.job, &supervisor));
+                let _verifier = verifier.inspect(|room| kept_for_verdict(room, &job.job));
                 supervisor.replay(replay, &job)
             })?;
         place.named(&job);

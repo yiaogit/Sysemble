@@ -54,6 +54,9 @@ pub struct EnvUpParams {
     /// 的设置、关。`from` 另起的工位不沿用来源工位的：要就写出来。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<DisplayRequest>,
+    /// 声音输出（设计 0029）：要有 `display`；没有麦克风。省略时依次取 `env.yaml`、这台工位上次的设置、关。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<bool>,
 }
 
 /// A display as it is asked for: the switch, or a size.
@@ -243,6 +246,9 @@ pub struct EnvListItem {
     /// 创建它的会话标识。
     pub session: String,
     pub memory_mb: u64,
+    /// 是否挂起着（内存存在文件里）；没有挂起时没有这一项，`state` 是 `stopped`。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspended: bool,
 }
 
 /// Result of `env.list`.
@@ -310,6 +316,15 @@ pub struct EnvStatusResult {
     /// 声明的计数（`claim.list` 的 `counts`）；没有未撤回的声明时没有这一项。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claims: Option<super::ClaimCounts>,
+    /// 这台工位有声音输出；没有时没有这一项。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sound: bool,
+    /// 现在开着的、进这台工位的转发（不含它名下被测机的）；没有时没有这一项。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forwards: Vec<super::ForwardInfo>,
+    /// 这台工位是否挂起着，以及能不能挂起。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspend: Option<super::SuspendStatus>,
 }
 
 // ---------------------------------------------------------------------------

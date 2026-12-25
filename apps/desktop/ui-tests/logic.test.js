@@ -1145,7 +1145,7 @@ test("window: opening is offered only in the user's hands, on a running machine 
   assert.equal(logic.envWindow(null), null);
   const window = { known: true, as_of: "2026-12-24T10:00:00.000Z", open: false, fullscreen: false, resizes: false, current_width: 1280, current_height: 800 };
   const peer = logic.targetKnown(null, "dev", "t1", { ok: true, data: { backend: "peer", window } }, 5);
-  assert.deepEqual(peer, { env: "dev", name: "t1", backend: "peer", window: openable, at: 5 });
+  assert.deepEqual(peer, { env: "dev", name: "t1", backend: "peer", window: openable, devices: { network: null, outbound: false, sound: false }, forwards: [], suspend: null, at: 5 });
   const emulated = logic.targetKnown(null, "dev", "t1", { ok: true, data: { backend: "emulated" } }, 5);
   assert.equal(emulated.window, null);
 });
@@ -1609,7 +1609,7 @@ test("marks: each has a shape, a word and an explanation, in both languages", ()
   const read = (name) => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", name), "utf8");
   const html = read("index.html");
   const css = read("style.css");
-  const marks = ["claimed", "pass", "fail", "inconclusive", "confirmed", "rejected", "waiting", "caused", "already", "regressed", "refuted", "unconfirmed", "accepted", "sensitive", "insensitive", "agent", "user", "moving", "frozen", "busy", "off", "failed"];
+  const marks = ["claimed", "pass", "fail", "inconclusive", "confirmed", "rejected", "waiting", "caused", "already", "regressed", "refuted", "unconfirmed", "accepted", "sensitive", "insensitive", "agent", "user", "moving", "frozen", "busy", "suspended", "off", "failed"];
   const shapes = new Set();
   for (const kind of marks) {
     const shape = new RegExp(`<symbol id="i-m-${kind}"[^>]*>(.*?)</symbol>`).exec(html);
@@ -1880,4 +1880,362 @@ test("states: removing one is asked first and cannot be undone", () => {
   assert.deepEqual([what.danger, what.undo], [true, "none"]);
   const keys = [...what.effects.map((code) => `effect.${code}`), "ask.state_rm.title", "ask.state_rm.go", ...["open", "closed.reset", "closed.unreachable", "closed.plain", "no_answer", "methods", "let_in", "other", "wanted.open", "wanted.closed", "wanted.refused"].map((one) => `look.${one}`), "software.added", "software.removed", "software.changed", "reason.no_inventory"];
   for (const lang of ["zh", "en"]) assert.deepEqual(keys.filter((key) => !interfaceText(lang).has(key)), [], lang);
+});
+
+/* ------------------------------ ports opened on this Mac, sound (design 0029) */
+
+const opening = (host_port, guest_port, since, more) => ({ env: "dev", target: null, host: "127.0.0.1", host_port, guest_port, since: `2026-12-25T10:0${since}:00Z`, by: "agent", ...more });
+
+test("forwards: listed newest first with their address, and nothing where there are none", () => {
+  const given = [opening(18000, 8000, 1), opening(49213, 5432, 3, { by: "user" }), opening(18081, 81, 1)];
+  const before = JSON.stringify(given);
+  const rows = L.forwardRows(given);
+  assert.deepEqual(rows.map((row) => [row.address, row.guestPort, row.by]), [
+    ["127.0.0.1:49213", 5432, "user"],
+    ["127.0.0.1:18000", 8000, "agent"],
+    ["127.0.0.1:18081", 81, "agent"],
+  ]);
+  assert.equal(JSON.stringify(given), before, "the snapshot is left as it was");
+  // The same port numbers in two machines are two forwards.
+  assert.notEqual(rows[1].key, L.forwardRows([opening(18000, 8000, 1, { target: "main" })])[0].key);
+  // `env.status` has no `forwards` when there are none.
+  for (const none of [undefined, null, []]) assert.deepEqual(L.forwardRows(none), []);
+});
+
+test("forwards: offered where one can get in, and only while the machine runs", () => {
+  const view = (state) => ({ list: { name: "dev", state } });
+  assert.deepEqual(L.forwardOffer(view("ready"), null, null), { enabled: true });
+  for (const state of ["stopped", "starting", "stopping", "checkpointing", "failed"]) assert.deepEqual(L.forwardOffer(view(state), null, null), { enabled: false }, state);
+
+  const running = { name: "main", state: "running" };
+  const sort = (backend, mode) => ({ backend, devices: L.targetDevices({ backend, peer: mode ? { network: { mode } } : undefined }) });
+  assert.deepEqual(L.forwardOffer(view("ready"), running, sort("peer", "ssh")), { enabled: true });
+  assert.deepEqual(L.forwardOffer(view("ready"), { ...running, state: "stopped" }, sort("peer", "ssh")), { enabled: false });
+  // Never: no network card, inside the workspace, or not known what it is.
+  assert.equal(L.forwardOffer(view("ready"), running, sort("peer", "none")), null);
+  assert.equal(L.forwardOffer(view("ready"), running, sort("emulated")), null);
+  assert.equal(L.forwardOffer(view("ready"), running, null), null);
+});
+
+test("forwards: the ports as typed, each wrong one named", () => {
+  const draft = (guest, host) => L.forwardDraft({ guest, host });
+  assert.deepEqual(draft("8000", ""), { problems: [], args: { guestPort: 8000, hostPort: null } });
+  assert.deepEqual(draft(" 1 ", "65535"), { problems: [], args: { guestPort: 1, hostPort: 65535 } });
+  assert.deepEqual(draft("65535", "1024").args, { guestPort: 65535, hostPort: 1024 });
+  // Digits as a Chinese input method types them.
+  assert.deepEqual(draft("８０００", "").args, { guestPort: 8000, hostPort: null });
+  const codes = (guest, host) => draft(guest, host).problems.map((item) => `${item.field}:${item.code}`);
+  assert.deepEqual(codes("", ""), ["guest:empty"]);
+  for (const wrong of ["0", "65536", "80a", "-1", "8.0", "1e3", "8000 9000", "0x50"]) assert.deepEqual(codes(wrong, ""), ["guest:guest"], wrong);
+  // Below 1024 needs privileges; 0 is said by leaving it empty.
+  for (const wrong of ["0", "80", "1023", "65536", "auto"]) assert.deepEqual(codes("80", wrong), ["host:host"], wrong);
+  assert.deepEqual(codes("", "80"), ["guest:empty", "host:host"]);
+  assert.deepEqual(L.forwardDraft(undefined).problems.length, 1);
+});
+
+test("approvals: a forward and a target that reaches out are read from the runtime's own sentence", () => {
+  assert.deepEqual(L.forwardAsked("open 127.0.0.1:18000 on this Mac to port 8000 of workspace dev"), { address: "127.0.0.1:18000", guestPort: 8000, target: null, env: "dev" });
+  assert.deepEqual(L.forwardAsked("open a free port of 127.0.0.1 on this Mac to port 80 of target main of workspace dev"), { address: null, guestPort: 80, target: "main", env: "dev" });
+  assert.deepEqual(L.outboundAsked("start target main of workspace dev with a network card that reaches out"), { target: "main", env: "dev" });
+  // Anything else is not taken apart; the page then shows the sentence whole.
+  for (const other of ["", null, "open 0.0.0.0:18000 on this Mac to port 8000 of workspace dev", "start workspace dev with its network on"]) {
+    assert.equal(L.forwardAsked(other), null);
+    assert.equal(L.outboundAsked(other), null);
+  }
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    for (const key of ["decide.gate.forward.named", "decide.gate.forward.free", "decide.gate.outbound.named", "grant.allows.forward.named", "grant.allows.forward.free", "grant.allows.outbound.named"]) assert.ok(words.has(key), `${lang} ${key}`);
+  }
+  // These are the sentences the runtime writes.
+  const runtime = (file) => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "crates", "sysemble-runtime", "src", file), "utf8");
+  assert.ok(runtime("supervisor/forwards.rs").includes('"open {from} on this Mac to port {guest_port} of {machine}"'));
+  assert.ok(runtime("server/approvals.rs").includes('"start target {target} of workspace {env} with a network card that reaches out"'));
+});
+
+test("approvals: the network gate holds two different things, and each says how far it goes", () => {
+  const items = L.pendingItems({ approvals: [
+    { job: "j1", gate: "network", method: "env.up", env: "dev", summary: "s", requested_at: "1" },
+    { job: "j2", gate: "network", method: "target.up", env: "dev", summary: "s", requested_at: "2" },
+    { job: "j3", gate: "forward", method: "env.forward", env: "dev", summary: "s", requested_at: "3" },
+  ] }, 0);
+  assert.deepEqual(items.map(L.grantOf), ["network", "outbound", "forward"]);
+  assert.deepEqual(items.map((item) => L.approvalFacts(item).until), ["stopped", "this_start", "closed_with"]);
+  assert.ok(items.every((item) => !item.needsOwner), "approving these does not ask the device owner");
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    for (const item of items) {
+      const facts = L.approvalFacts(item);
+      for (const key of [`decide.gate.${facts.gate}`, `grant.allows.${facts.gate}`, `grant.until.${facts.until}`, `grant.back.${facts.back}`]) assert.ok(words.has(key), `${lang} ${key}`);
+    }
+  }
+});
+
+test("records: a forward's row says which one was opened or closed", () => {
+  const read = (summary, method) => L.forwardRecord({ method: method || "env.forward", summary });
+  assert.deepEqual(read("forward: add 127.0.0.1:18000 -> 8000 (approved)"), { act: "open", target: null, address: "127.0.0.1:18000", guestPort: 8000 });
+  // Asked for without a port, and not opened yet.
+  assert.deepEqual(read("forward: add main 127.0.0.1:0 -> 80", "target.forward"), { act: "open", target: "main", address: null, guestPort: 80 });
+  assert.deepEqual(read("forward: remove 127.0.0.1:18000"), { act: "close", target: null, address: "127.0.0.1:18000", guestPort: null });
+  assert.deepEqual(read("forward: closed main 127.0.0.1:18080 -> 80 (the machine is stopped)", "target.forward"), { act: "close", target: "main", address: "127.0.0.1:18080", guestPort: 80 });
+  assert.equal(read("something new"), null);
+  assert.equal(read("forward: add 127.0.0.1:18000 -> 8000", "env.up"), null);
+  assert.equal(L.forwardRecord(null), null);
+  assert.equal(L.recordKind({ method: "env.forward" }), L.recordKind({ method: "target.forward" }));
+});
+
+test("targets: what this start was given is known only of a peer, and only when it was given", () => {
+  assert.deepEqual(L.targetDevices({ backend: "peer", peer: { network: { mode: "ssh" }, outbound: true, sound: true } }), { network: "ssh", outbound: true, sound: true });
+  assert.deepEqual(L.targetDevices({ backend: "peer", peer: { network: { mode: "none" } } }), { network: "none", outbound: false, sound: false });
+  assert.equal(L.targetDevices({ backend: "emulated" }), null);
+  const answer = { ok: true, data: { backend: "peer", window: null, forwards: [opening(18080, 80, 1, { target: "main" })] } };
+  const known = L.targetKnown(null, "dev", "main", answer, 5);
+  assert.equal(known.forwards.length, 1);
+  // One read that failed does not take the forwards off the page.
+  assert.equal(L.targetKnown(known, "dev", "main", null, 6).forwards.length, 1);
+});
+
+test("texts: both languages have the same entries, those for forwards and sound among them", () => {
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", "i18n.js"), "utf8");
+  const [zh, en] = [["  const zh = {", "  const en = {"], ["  const en = {", "  const DICTS"]].map(([from, to]) =>
+    [...source.slice(source.indexOf(from), source.indexOf(to)).matchAll(/^ {4}"([^"]+)":/gm)].map((found) => found[1]),
+  );
+  assert.ok(zh.length > 1000);
+  assert.deepEqual(zh.filter((key) => !en.includes(key)), [], "only in Chinese");
+  assert.deepEqual(en.filter((key) => !zh.includes(key)), [], "only in English");
+  assert.equal(new Set(zh).size, zh.length, "no entry stands twice");
+  const wanted = [
+    ...["guest", "host"].flatMap((one) => [`forward.${one}`, `forward.problem.${one}`]),
+    ...["forward.guest.hint.target", "forward.host.hint"],
+    ...["forward.problem.empty", "forward.menu", "forward.title", "forward.by.agent", "forward.by.user", "forward.did.open", "forward.did.close", "rules.gate.forward", "detail.sound.on", "detail.network.outbound"],
+    ...["env.forward", "target.forward"].flatMap((one) => [`op.${one}`, `op.${one}.tried`, `job.kind.${one}`]),
+    ...["peer", "emulated"].map((one) => `detail.backend.${one}`),
+  ];
+  assert.deepEqual(wanted.filter((key) => !zh.includes(key)), []);
+  // Design 0029 §8: what a program in a target has to listen on.
+  for (const lang of ["zh", "en"]) assert.ok(interfaceText(lang).t("forward.guest.hint.target").includes("0.0.0.0"), lang);
+});
+
+test("forwards: the page asks logic.js for every one of these decisions", () => {
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", "app.js"), "utf8");
+  const count = (text) => app.split(text).length - 1;
+  assert.equal(count("logic.forwardRows("), 1, "the rows");
+  assert.equal(count("logic.forwardOffer("), 1, "whether it is offered");
+  assert.equal(count('"env_forward"'), 1, "one place sends the requests");
+  assert.equal(count("forward.list"), 0, "no reading of its own: the forwards come with the status");
+  // A program that listens only on loopback is out of reach in a target, not in a workspace.
+  assert.equal(count('hint: target ? t("forward.guest.hint.target") : null'), 1);
+});
+
+/* ------------------------------ machines kept with their memory (design 0028) */
+
+const memory = (more) => ({ suspended: true, since: "2026-12-25T03:00:00.000Z", bytes: 68000000, supported: true, resumable: true, ...more });
+const suspended = (state, status, more) => ({ list: { name: "dev", state, owner: "user", suspended: true, ...more }, status: { state, memory_mb: 2048, display: { width: 1280, height: 800 }, suspend: memory(), ...status } });
+const peerTarget = (name, more) => ({ name, state: "running", memory_mb: 1024, display: true, peer: true, kept: null, ...more });
+const keptTarget = (name, more) => peerTarget(name, { state: "stopped", kept: L.keptMemory(memory(more)) });
+
+test("suspend: what is kept, and from the row alone when the status was not read", () => {
+  assert.deepEqual(L.keptMemory(memory()), { since: "2026-12-25T03:00:00.000Z", bytes: 68000000, resumable: true, reason: null });
+  assert.deepEqual(L.keptMemory(memory({ resumable: false, reason: "another host" })), { since: "2026-12-25T03:00:00.000Z", bytes: 68000000, resumable: false, reason: "another host" });
+  for (const none of [null, undefined, {}, { suspended: false, supported: true }]) assert.equal(L.keptMemory(none), null);
+  assert.deepEqual(L.keptOf({ list: { name: "dev", state: "stopped", suspended: true }, status: null }), { since: null, bytes: null, resumable: true, reason: null });
+  assert.equal(L.keptOf(machine("stopped", "user")), null);
+  assert.equal(L.keptOf(null), null);
+});
+
+test("suspend: a suspended workspace is worded as such, never as stopped, and on the way there and back", () => {
+  assert.equal(L.machineState(suspended("stopped")), "suspended");
+  assert.equal(L.controlOf(suspended("stopped")), "suspended");
+  assert.equal(L.machineState(suspended("stopping")), "suspending");
+  assert.equal(L.machineState(suspended("starting")), "resuming");
+  assert.equal(L.controlOf(suspended("starting")), "busy");
+  // What the page is having done wins over the state read before it.
+  assert.equal(L.machineState(machine("ready", "user"), "suspend"), "suspending");
+  assert.equal(L.machineState(suspended("stopped"), "resume"), "resuming");
+  assert.equal(L.machineState(suspended("stopped"), "discard"), "suspended");
+  assert.equal(L.machineState(machine("stopped", "user")), "stopped");
+  assert.equal(L.machineState(machine("starting", "agent")), "starting");
+  assert.equal(L.machineState(machine("ready", "user", { helper: { paused: true } })), "paused");
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    const said = ["suspended", "suspending", "resuming", "stopped"].map((state) => words.t(`state.${state}`));
+    assert.equal(new Set(said).size, 4, said.join());
+  }
+});
+
+test("suspend: offered in the user's hands on a machine that runs, and why not where it cannot be", () => {
+  const view = (more, owner) => machine("ready", owner || "user", { display: { width: 1, height: 1 }, suspend: { suspended: false, supported: true }, ...more });
+  assert.deepEqual(L.suspendOffer(view(), null, null), { enabled: true, reason: null });
+  assert.equal(L.suspendOffer(view({}, "agent"), null, null), null, "not in the agent's hands");
+  assert.equal(L.suspendOffer(view({ display: null }), null, null), null, "no display");
+  assert.equal(L.suspendOffer(suspended("stopped"), null, null), null, "it is already");
+  // The runtime says no, or says nothing: greyed, with the reason there is.
+  assert.deepEqual(L.suspendOffer(view({ suspend: { suspended: false, supported: false, reason: "no such luck" } }), null, null), { enabled: false, reason: "no such luck" });
+  assert.deepEqual(L.suspendOffer(view({ suspend: { suspended: false } }), null, null), { enabled: false, reason: null });
+  assert.deepEqual(L.suspendOffer(view({ suspend: undefined }), null, null), { enabled: false, reason: null });
+
+  const target = peerTarget("main");
+  const known = (data) => L.targetKnown(null, "dev", "main", { ok: true, data }, 5);
+  assert.deepEqual(L.suspendOffer(view(), target, known({ backend: "peer", suspend: { suspended: false, supported: true } })), { enabled: true, reason: null });
+  assert.deepEqual(L.suspendOffer(view(), target, known({ backend: "peer", suspend: { suspended: false, supported: false, reason: "r" } })), { enabled: false, reason: "r" });
+  assert.equal(L.suspendOffer(view(), target, known({ backend: "emulated" })), null, "an emulated target");
+  assert.equal(L.suspendOffer(view(), target, null), null, "not read yet");
+  assert.equal(L.suspendOffer(view(), { ...target, state: "stopped" }, known({ backend: "peer" })), null);
+  // A workspace without a display can still have a peer target.
+  assert.deepEqual(L.suspendOffer(view({ display: null }), target, known({ backend: "peer", suspend: { suspended: false, supported: true } })), { enabled: true, reason: null });
+});
+
+test("suspend: the peer targets go before their workspace and come back after it", () => {
+  const targets = [peerTarget("a"), peerTarget("box", { peer: false }), keptTarget("b"), peerTarget("c"), peerTarget("off", { state: "stopped" })];
+  assert.deepEqual(L.suspendSteps("suspend", null, targets), ["a", "c", null]);
+  assert.deepEqual(L.suspendSteps("suspend", null, []), [null]);
+  assert.deepEqual(L.suspendSteps("suspend", null, null), [null], "targets that were not read");
+  assert.deepEqual(L.suspendSteps("suspend", "a", targets), ["a"]);
+  // One that cannot go on here is left as it is.
+  assert.deepEqual(L.suspendSteps("resume", null, [keptTarget("a"), keptTarget("b", { resumable: false }), peerTarget("off", { state: "stopped" })]), [null, "a"]);
+  assert.deepEqual(L.suspendSteps("resume", "a", targets), ["a"]);
+  // Only its own memory: the targets stay suspended.
+  assert.deepEqual(L.suspendSteps("discard", null, targets), [null]);
+  // The most that is written, for the sheet.
+  assert.equal(L.stepsMemory(["a", "c", null], suspended("ready"), targets), 4096);
+  assert.equal(L.stepsMemory(["a"], suspended("ready"), targets), 1024);
+});
+
+test("suspend: it stops at the first that is refused and says what went through", async () => {
+  const run = async (refuseAt) => {
+    const sent = [];
+    const told = [];
+    const outcome = await L.runSteps(["a", "b", null], async (step) => {
+      sent.push(step);
+      return step === refuseAt ? { ok: false, error: { code: "SYSEMBLE_BUSY", message: "m", next: "n" } } : { ok: true, data: { bytes: 7 } };
+    }, async (step) => told.push(step));
+    return { sent, told, outcome };
+  };
+  const whole = await run("nobody");
+  assert.deepEqual(whole.sent, ["a", "b", null]);
+  assert.deepEqual(whole.told, whole.sent);
+  assert.deepEqual(whole.outcome, { done: [{ step: "a", data: { bytes: 7 } }, { step: "b", data: { bytes: 7 } }, { step: null, data: { bytes: 7 } }], failed: null });
+  const half = await run("b");
+  assert.deepEqual(half.sent, ["a", "b"], "the workspace is not asked");
+  assert.deepEqual(half.outcome.done.map(({ step }) => step), ["a"]);
+  assert.deepEqual(half.outcome.failed, { step: "b", error: { code: "SYSEMBLE_BUSY", message: "m", next: "n" } });
+  // No answer at all is no success either.
+  assert.deepEqual((await L.runSteps([null], async () => null)).failed, { step: null, error: null });
+});
+
+test("suspend: what a suspended machine's page offers", () => {
+  const actions = L.machineActions(suspended("stopped"));
+  assert.deepEqual([actions.primary, actions.resume, actions.stop, actions.terminal, actions.discard], [null, true, true, false, null]);
+  const stuck = L.machineActions(suspended("stopped", { suspend: memory({ resumable: false }) }));
+  assert.deepEqual([stuck.primary, stuck.resume, stuck.stop], [null, false, true]);
+  const stopped = L.machineActions(machine("stopped", "user"));
+  assert.deepEqual([stopped.primary, stopped.resume, stopped.stop], ["start", false, false]);
+  // A handback waits for the targets that are suspended.
+  assert.deepEqual(L.machineActions(machine("ready", "user"), [peerTarget("a"), keptTarget("b")]).waits, ["b"]);
+  assert.deepEqual(L.machineActions(machine("ready", "user"), [peerTarget("a")]).waits, []);
+  assert.deepEqual(L.machineActions(machine("ready", "user")).waits, []);
+  assert.deepEqual(L.forwardOffer(suspended("stopped"), null, null), { enabled: false });
+
+  // A target goes on only in a workspace that runs.
+  const kept = L.keptMemory(memory());
+  assert.equal(L.resumeOffer(machine("ready", "user"), kept), "yes");
+  assert.equal(L.resumeOffer(suspended("stopped"), kept), "suspended");
+  assert.equal(L.resumeOffer(machine("stopped", "user"), kept), "stopped");
+  assert.equal(L.resumeOffer(suspended("starting"), kept), "busy");
+  assert.equal(L.resumeOffer(machine("ready", "user"), L.keptMemory(memory({ resumable: false }))), "not_here");
+  for (const lang of ["zh", "en"]) for (const why of ["suspended", "stopped", "busy"]) assert.ok(interfaceText(lang).has(`kept.needs.${why}`), `${lang} ${why}`);
+});
+
+test("suspend: the targets of a workspace that does not run are listed while something is kept", () => {
+  const all = [peerTarget("a", { state: "stopped" }), keptTarget("b"), peerTarget("box", { state: "paused", peer: false })];
+  const names = (view) => L.listedTargets(view, all).map((target) => target.name);
+  assert.deepEqual(names(machine("ready", "agent")), ["a", "b", "box"]);
+  assert.deepEqual(names(suspended("stopped")), ["a", "b", "box"]);
+  // After the app was quit: the workspace is stopped, its target still suspended.
+  assert.deepEqual(names(machine("stopped", "user")), ["b"]);
+  assert.deepEqual(L.listedTargets(machine("ready", "agent"), null), []);
+  assert.equal(L.readsTargets(machine("ready", "agent")), true);
+  assert.equal(L.readsTargets(suspended("stopped")), true);
+  assert.equal(L.readsTargets(machine("stopped", "user")), true);
+  assert.equal(L.readsTargets(machine("stopped", "agent")), false);
+  assert.equal(L.readsTargets(machine("archived", "user")), false);
+});
+
+test("suspend: the sheets say what is lost, what stays and what is closed", () => {
+  const whole = L.confirmation("suspend", { target: false });
+  assert.deepEqual([whole.danger, whole.undo], [false, "suspend"]);
+  assert.deepEqual(whole.effects, ["memory_to_disk", "memory_back", "goes_on_later", "ways_in_and_credentials", "no_handback"]);
+  // The credentials are the workspace's: a target alone does not take them off.
+  assert.deepEqual(L.confirmation("suspend", { target: true }).effects.slice(3), ["ways_in_close", "no_handback_of_env"]);
+  assert.deepEqual(L.confirmation("drop_memory", { kept: 0 }), { act: "drop_memory", danger: true, effects: ["memory_lost", "stopped_as_kept"], undo: "none" });
+  assert.deepEqual(L.confirmation("drop_memory", { kept: 2 }).effects.slice(-1), ["kept_targets_stay"]);
+  // Stopping a suspended workspace drops its memory and that of its targets.
+  const down = L.confirmation("down", { suspended: true, kept: 1, targets: 0 });
+  assert.deepEqual([down.danger, down.effects, down.undo], [true, ["memory_dropped", "disk_as_kept", "targets_memory_dropped"], "down_suspended"]);
+  assert.ok(!L.confirmation("down", { suspended: true, kept: 0 }).effects.includes("targets_memory_dropped"));
+  assert.ok(L.confirmation("down", { running: true, kept: 1 }).effects.includes("targets_memory_dropped"));
+  assert.ok(!L.confirmation("down", { running: true, kept: 0 }).effects.includes("targets_memory_dropped"));
+  const back = L.confirmation("restore", { suspended: true, kept: 1, mine: true });
+  assert.deepEqual(back.effects, ["disk_only", "disk_replaced", "memory_dropped", "targets_lost", "repo_stays"]);
+  for (const lang of ["zh", "en"]) {
+    const words = interfaceText(lang);
+    for (const said of [whole, L.confirmation("suspend", { target: true }), L.confirmation("drop_memory", { kept: 1 }), down, back]) {
+      for (const key of [`undo.${said.undo}`, ...said.effects.map((code) => `effect.${code}`), ...(said.act === "suspend" ? [] : [`ask.${said.act}.title`, `ask.${said.act}.go`])]) assert.ok(words.has(key), `${lang} ${key}`);
+    }
+    for (const key of ["ask.suspend.title", "ask.suspend.title.with", "ask.suspend.first", "ask.suspend.go", "effect.memory_to_disk.all", "effect.memory_back.all"]) assert.ok(words.has(key), `${lang} ${key}`);
+  }
+});
+
+test("records: suspending a machine is read from the runtime's own sentences, in both languages", () => {
+  const read = (summary, method) => L.suspendRecord({ method: method || "env.suspend", summary });
+  assert.deepEqual(read("suspend: 挂起（连同内存）"), { act: "suspend", target: null });
+  assert.deepEqual(read("suspend: suspend with its memory"), { act: "suspend", target: null });
+  assert.deepEqual(read("suspend: resume"), { act: "resume", target: null });
+  assert.deepEqual(read("suspend: t1 resume", "target.suspend"), { act: "resume", target: "t1" });
+  assert.deepEqual(read("suspend: t1 继续运行", "target.suspend"), { act: "resume", target: "t1" });
+  assert.deepEqual(read("suspend: t1 discard the suspended memory", "target.suspend"), { act: "discard", target: "t1" });
+  assert.deepEqual(read("t1: 挂起的内存丢弃了（停机）", "target.suspend"), { act: "dropped.stop", target: "t1" });
+  assert.deepEqual(read("suspended memory dropped (restore)"), { act: "dropped.restore", target: null });
+  assert.equal(read("something new"), null);
+  assert.equal(read("suspend: resume", "env.down"), null);
+  assert.equal(L.suspendRecord(null), null);
+  assert.equal(L.recordKind({ method: "target.suspend" }), L.recordKind({ method: "env.suspend" }));
+
+  // These are the sentences the runtime writes, and each has its words here.
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const english = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "..", "crates", "sysemble-api", "i18n", "en", "runtime.json"), "utf8"));
+  const sentences = Object.entries(english).filter(([zh]) => ["挂起（连同内存）", "继续运行", "丢弃挂起的内存", "上一次挂起没有做完，存到一半的内存删掉了"].includes(zh) || zh.startsWith("挂起的内存丢弃了"));
+  assert.equal(sentences.length, 8);
+  for (const [zh, en] of sentences) {
+    const said = read(`t1: ${zh}`, "target.suspend");
+    assert.ok(said, zh);
+    assert.deepEqual(read(`t1: ${en}`, "target.suspend"), said, en);
+    for (const lang of ["zh", "en"]) {
+      const words = interfaceText(lang);
+      assert.ok(words.has(`suspend.did.${said.act}`) && words.has(`event.suspend.${said.act.split(".")[0]}`), `${lang} ${said.act}`);
+    }
+  }
+  for (const lang of ["zh", "en"]) for (const act of ["suspend", "resume", "discard"]) assert.ok(interfaceText(lang).has(`suspend.tried.${act}`), `${lang} ${act}`);
+});
+
+test("timeline: suspending and going on are rows, on the target's own as well", () => {
+  const row = (seq, method, summary, result) => ({ seq, ts: `2026-01-01T00:0${seq}:00Z`, target: "dev", method, result: result || "ok", session: "app", summary });
+  const history = [
+    row(1, "target.suspend", "suspend: t1 suspend with its memory"),
+    row(2, "env.suspend", "suspend: suspend with its memory"),
+    row(3, "env.suspend", "suspend: resume", "SYSEMBLE_BUSY"),
+    row(4, "env.suspend", "suspend: resume"),
+  ];
+  const keys = (target) => L.machineTimeline({ tree: null, env: "dev", history, target }).rows.map((one) => one.key);
+  assert.deepEqual(keys(null), ["event:4", "event:2", "event:1"], "what was refused is no event");
+  assert.deepEqual(keys("t1"), ["event:1"]);
+});
+
+test("suspend: the page asks logic.js, and sends from one place", () => {
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", "app.js"), "utf8");
+  const count = (text) => app.split(text).length - 1;
+  assert.equal(count('"env_suspend"'), 1);
+  assert.equal(count('"target_suspend"'), 1);
+  assert.equal(count("logic.runSteps("), 1, "the order is not made up again");
+  assert.equal(count("t(`state.${stateOf(view)}`)"), 0, "a suspended machine would be worded as stopped");
 });
