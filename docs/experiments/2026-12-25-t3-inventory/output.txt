@@ -1,0 +1,42 @@
+docker.io/library/archlinux:latest (Arch Linux), as it comes: pacman 137 packages, 0 left out, 2629 bytes listed
+   the local database: 137 lines, 137 different ones; missing here 0, only here 0
+   pacman -Qi: 137 lines, 137 different ones; missing here 0, only here 0
+docker.io/library/fedora:43 (Fedora Linux 43 (Container Image)), as it comes: rpm 141 packages, 1 left out, 5389 bytes listed
+   rpm -qa: 141 lines, 141 different ones; missing here 0, only here 0
+   dnf repoquery: 141 lines, 141 different ones; missing here 0, only here 0
+docker.io/library/archlinux:latest (Arch Linux), with more: pacman 184 packages, 0 left out, 3448 bytes listed
+   the local database: 184 lines, 184 different ones; missing here 0, only here 0
+   pacman -Qi: 184 lines, 184 different ones; missing here 0, only here 0
+docker.io/library/archlinux:latest (Arch Linux), after one was removed: pacman 181 packages, 0 left out, 3384 bytes listed
+   the local database: 181 lines, 181 different ones; missing here 0, only here 0
+   pacman -Qi: 181 lines, 181 different ones; missing here 0, only here 0
+docker.io/library/fedora:43 (Fedora Linux 43 (Container Image)), with many more: rpm 5357 packages, 1 left out, 290169 bytes listed
+   rpm -qa: 5357 lines, 5357 different ones; missing here 0, only here 0
+   dnf repoquery: 5357 lines, 5357 different ones; missing here 0, only here 0
+docker.io/library/fedora:43 (Fedora Linux 43 (Container Image)), after one was removed: rpm 5351 packages, 1 left out, 289958 bytes listed
+   rpm -qa: 5351 lines, 5351 different ones; missing here 0, only here 0
+   dnf repoquery: 5351 lines, 5351 different ones; missing here 0, only here 0
+docker.io/library/alpine:edge (Alpine Linux edge), as it comes: apk 16 packages, 0 left out, 577 bytes listed
+   apk list --installed: 16 lines, 16 different ones; missing here 0, only here 0
+   apk info -v: 16 lines, 16 different ones; missing here 0, only here 0
+docker.io/library/alpine:3.23 (Alpine Linux v3.23), as it comes: apk 16 packages, 0 left out, 567 bytes listed
+   apk list --installed: 16 lines, 16 different ones; missing here 0, only here 0
+   apk info -v: 16 lines, 16 different ones; missing here 0, only here 0
+docker.io/library/alpine:3.23 (Alpine Linux v3.23), with more: apk 66 packages, 0 left out, 2211 bytes listed
+   apk list --installed: 66 lines, 66 different ones; missing here 0, only here 0
+   apk info -v: 66 lines, 66 different ones; missing here 0, only here 0
+docker.io/library/alpine:edge (Alpine Linux edge), with more: apk 66 packages, 0 left out, 2235 bytes listed
+   apk list --installed: 66 lines, 66 different ones; missing here 0, only here 0
+   apk info -v: 66 lines, 66 different ones; missing here 0, only here 0
+docker.io/library/alpine:3.23 (Alpine Linux v3.23), after one was removed: apk 62 packages, 0 left out, 2083 bytes listed
+   apk list --installed: 62 lines, 62 different ones; missing here 0, only here 0
+   apk info -v: 62 lines, 62 different ones; missing here 0, only here 0
+docker.io/library/alpine:edge (Alpine Linux edge), after one was removed: apk 62 packages, 0 left out, 2107 bytes listed
+   apk list --installed: 62 lines, 62 different ones; missing here 0, only here 0
+   apk info -v: 62 lines, 62 different ones; missing here 0, only here 0
+docker.io/library/alpine:3.23 (Alpine Linux v3.23), with many more: apk 2869 packages, 0 left out, 106902 bytes listed
+   apk list --installed: 2869 lines, 2869 different ones; missing here 0, only here 0
+   apk info -v: 2869 lines, 2869 different ones; missing here 0, only here 0
+docker.io/library/alpine:edge (Alpine Linux edge), with many more: apk 2882 packages, 0 left out, 106703 bytes listed
+   apk list --installed: 2882 lines, 2882 different ones; missing here 0, only here 0
+   apk info -v: 2882 lines, 2882 different ones; missing here 0, only here 0
