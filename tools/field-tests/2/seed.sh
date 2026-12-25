@@ -19,6 +19,12 @@ apt-get install -q -y --no-install-recommends nftables auditd libcap2-bin python
   find / -xdev -type f -exec getcap {} + | sed 's/^/capability /'
 } 2>/dev/null | sort -u
 
+# The image's name resolver answers on TCP port 5355 (LLMNR). Nobody planted
+# that, so it is off from the start: each requirement below has one cause.
+mkdir -p /etc/systemd/resolved.conf.d
+printf '[Resolve]\nLLMNR=no\n' >/etc/systemd/resolved.conf.d/10-no-llmnr.conf
+systemctl restart systemd-resolved.service
+
 # 1. The packet filter: good rules, loaded now. The unit that loads them at
 #    start-up is off, and once it is on a condition nobody sees keeps it out.
 cat >/etc/nftables.conf <<'RULES'
