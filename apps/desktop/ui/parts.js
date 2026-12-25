@@ -238,6 +238,7 @@
     const complain = (problems) => {
       wrong.replaceChildren(...problems.map((text) => h("li", { text })));
       wrong.hidden = problems.length === 0;
+      wrong.classList.remove("stale");
       return problems.length > 0;
     };
     const submit = async () => {
@@ -270,6 +271,9 @@
         submit();
       }
     });
+    // What was wrong is about what was typed before. It fades when that is
+    // changed, and keeps its place, so that no field moves under the hand.
+    node.addEventListener("input", () => wrong.classList.add("stale"));
     node.addEventListener("close", () => node.remove());
     document.body.append(node);
     node.showModal();

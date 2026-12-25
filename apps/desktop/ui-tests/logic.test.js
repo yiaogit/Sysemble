@@ -1152,11 +1152,13 @@ test("window: opening is offered only in the user's hands, on a running machine 
 
 test("window: an open one can be closed and put in and out of full screen", () => {
   const { windowRequest } = require("../ui/logic.js");
-  assert.deepEqual(acts(offered({ window: opened })), ["close", "enter_fullscreen"]);
-  assert.deepEqual(acts(offered({ window: { ...opened, fullscreen: true } })), ["close", "leave_fullscreen"]);
+  assert.deepEqual(acts(offered({ window: opened })), ["raise", "close", "enter_fullscreen"]);
+  assert.deepEqual(acts(offered({ window: { ...opened, fullscreen: true } })), ["raise", "close", "leave_fullscreen"]);
   assert.ok(offered({ window: opened }).buttons.every((button) => !button.disabled));
 
   assert.deepEqual(windowRequest("open"), { action: "open", fullscreen: null });
+  // One that is open but behind others: asking again brings it to the front.
+  assert.deepEqual(windowRequest("raise"), windowRequest("open"));
   assert.deepEqual(windowRequest("enter_fullscreen"), { action: "open", fullscreen: true });
   assert.deepEqual(windowRequest("leave_fullscreen"), { action: "open", fullscreen: false });
   // The runtime refuses `close` with `fullscreen`.
@@ -1227,7 +1229,7 @@ test("window: clicking twice sends one request", () => {
 
   assert.deepEqual(offered({ sending: "open" }).buttons, [{ act: "open", disabled: true, working: true }]);
   const closing = offered({ window: opened, sending: "close" }).buttons;
-  assert.deepEqual(closing.map((button) => [button.disabled, button.working]), [[true, true], [true, false]]);
+  assert.deepEqual(closing.map((button) => [button.disabled, button.working]), [[true, false], [true, true], [true, false]]);
   assert.ok(offered({ busy: true }).buttons.every((button) => button.disabled));
 });
 
@@ -1394,17 +1396,19 @@ test("timeline: checkpoints, verdicts and what happened are one list, each once,
     row(4, 25, "env.window", { session: "app", summary: "window: open" }),
     row(5, 26, "env.window", { result: "SYSEMBLE_BUSY" }),
     row(6, 27, "target.window", { session: "app", summary: "window: t1 open" }),
+    row(7, 28, "env.forward", { summary: "forward: add 127.0.0.1:58176 -> 8000" }),
+    row(8, 29, "target.forward", { summary: "forward: add t1 127.0.0.1:58177 -> 80" }),
   ];
   const made = L.machineTimeline({ tree, env: "dev", evidence, history, target: null, all: true });
   // No command, no attempt that was refused; the takeover stands on its
   // checkpoint and the verdicts of c2 on theirs.
-  assert.deepEqual(made.rows.map((one) => one.key), ["event:6", "event:4", "node:dev:c3", "evidence:e3", "node:dev:c2", "event:1", "node:dev:c1"]);
-  assert.equal(made.rows[2].record.seq, 3);
-  assert.equal(made.rows[4].verdict.id, "e2");
+  assert.deepEqual(made.rows.map((one) => one.key), ["event:8", "event:7", "event:6", "event:4", "node:dev:c3", "evidence:e3", "node:dev:c2", "event:1", "node:dev:c1"]);
+  assert.equal(made.rows[4].record.seq, 3);
+  assert.equal(made.rows[6].verdict.id, "e2");
   assert.equal(made.whole, true);
   // A target has its own events and none of the workspace's checkpoints.
   const target = L.machineTimeline({ tree, env: "dev", evidence, history, target: "t1" });
-  assert.deepEqual(target.rows.map((one) => one.key), ["event:6"]);
+  assert.deepEqual(target.rows.map((one) => one.key), ["event:8", "event:6"]);
   assert.deepEqual(L.machineTimeline({ tree: null, env: "dev" }).rows, []);
 });
 
@@ -2065,7 +2069,9 @@ test("suspend: a suspended workspace is worded as such, never as stopped, and on
 test("suspend: offered in the user's hands on a machine that runs, and why not where it cannot be", () => {
   const view = (more, owner) => machine("ready", owner || "user", { display: { width: 1, height: 1 }, suspend: { suspended: false, supported: true }, ...more });
   assert.deepEqual(L.suspendOffer(view(), null, null), { enabled: true, reason: null });
-  assert.equal(L.suspendOffer(view({}, "agent"), null, null), null, "not in the agent's hands");
+  assert.deepEqual(L.suspendOffer(view({}, "agent"), null, null), { enabled: false, reason: null, takeover: true }, "in the agent's hands it says what is missing");
+  assert.equal(L.suspendOffer(view({ display: null }, "agent"), null, null), null);
+  assert.deepEqual(L.suspendOffer(view({ suspend: { suspended: false, supported: false, reason: "no such luck" } }, "agent"), null, null), { enabled: false, reason: "no such luck" }, "taking over would not help");
   assert.equal(L.suspendOffer(view({ display: null }), null, null), null, "no display");
   assert.equal(L.suspendOffer(suspended("stopped"), null, null), null, "it is already");
   // The runtime says no, or says nothing: greyed, with the reason there is.
@@ -2352,6 +2358,20 @@ test("install: its window has the buttons every machine's has", () => {
   assert.equal(L.saidWindow(undefined), null);
   assert.deepEqual(L.windowControls({ window, mine: true, running: true, sending: null, busy: false }).buttons.map((button) => button.act), ["open"]);
   assert.equal(L.windowControls({ window, mine: true, running: false, sending: null, busy: false }), null);
+});
+
+test("install: sizes as an installer gives them, and a refusal in the form's own words", () => {
+  assert.equal(L.decimalSize(20 * GIB), "21.5 GB");
+  assert.equal(L.decimalSize(737456128), "737 MB");
+  assert.equal(L.decimalSize(undefined), "0 MB");
+  const labels = { iso: "安装盘", name: "名字" };
+  assert.equal(L.fieldNamed("iso：`/x.iso` 不在，或者到不了", labels), "安装盘：`/x.iso` 不在，或者到不了");
+  assert.equal(L.fieldNamed("iso: `/x.iso` is not there", { iso: "Disc" }), "Disc: `/x.iso` is not there");
+  // Only the beginning, and only what is a field of this form.
+  assert.equal(L.fieldNamed("disk：太小", labels), "disk：太小");
+  assert.equal(L.fieldNamed("名字 `debian` 已经有一份本机镜像在用", labels), "名字 `debian` 已经有一份本机镜像在用");
+  assert.equal(L.fieldNamed("constructor: x", labels), "constructor: x");
+  assert.equal(L.fieldNamed(undefined, labels), "");
 });
 
 test("install: progress, the memory it takes, and what draws the page again", () => {

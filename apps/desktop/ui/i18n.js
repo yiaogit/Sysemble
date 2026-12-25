@@ -551,12 +551,14 @@
     "desk.watch": "这里只能看；接管之后可以打开窗口或终端",
 
     "window.open": "打开窗口",
+    "window.raise": "带到前面",
     "window.close": "关闭窗口",
     "window.enter_fullscreen": "全屏",
     "window.leave_fullscreen": "退出全屏",
     "window.unknown": "状态未确认",
     "window.unknown.since": "状态未确认；最后一次收到是 {time}",
     "window.failed.open": "没能打开 {name} 的窗口",
+    "window.failed.raise": "没能把 {name} 的窗口带到前面",
     "window.failed.close": "没能关闭 {name} 的窗口",
     "window.failed.enter_fullscreen": "{name} 的窗口没能进入全屏",
     "window.failed.leave_fullscreen": "{name} 的窗口没能退出全屏",
@@ -566,6 +568,7 @@
     "window.asked.leave_fullscreen": "退出全屏",
     "window.is_open": "窗口开着",
     "window.open.of": "打开 {name} 的窗口",
+    "window.raise.of": "把 {name} 的窗口带到前面",
     "window.close.of": "关闭 {name} 的窗口",
     "window.enter_fullscreen.of": "让 {name} 的窗口全屏",
     "window.leave_fullscreen.of": "让 {name} 的窗口退出全屏",
@@ -777,6 +780,7 @@
     "by.system": "系统",
 
     "event.window": "窗口",
+    "event.forward": "端口",
     "event.env.takeover": "接管",
     "event.env.handback": "交还",
     "event.env.up": "启动",
@@ -1306,6 +1310,7 @@
     "forward.failed": "没能打开 {machine} 的端口",
 
     "suspend.menu": "挂起…",
+    "suspend.menu.takeover": "先接管这台机器",
     "suspend.menu.of": "挂起 {name}…",
     "suspend.unknown": "还不知道这台机器能不能挂起",
     "suspend.kept_in": "内存文件 {size}",
@@ -1390,6 +1395,7 @@
     "installs.disk.ro": "只读",
     "installs.disk.rw": "可写：客户机写的直接进这个文件",
     "installs.disks.running": "盘只能在它停着的时候加、去掉或扩容。",
+    "installs.disk.which": "安装程序问装到哪块盘时，选约 {main} 的那块。要是还列着一块约 {disc} 的，那是安装盘自己，不要选。",
     "installs.disks.full": "除主盘外最多 {n} 块；要再加，先去掉一块。",
 
     "installs.act.stop": "关机",
@@ -2113,12 +2119,14 @@
     "desk.watch": "Look only; take over to open its window or a terminal",
 
     "window.open": "Open window",
+    "window.raise": "Bring to front",
     "window.close": "Close window",
     "window.enter_fullscreen": "Full screen",
     "window.leave_fullscreen": "Leave full screen",
     "window.unknown": "State not confirmed",
     "window.unknown.since": "State not confirmed; last heard at {time}",
     "window.failed.open": "Could not open the window of {name}",
+    "window.failed.raise": "Could not bring the window of {name} to the front",
     "window.failed.close": "Could not close the window of {name}",
     "window.failed.enter_fullscreen": "The window of {name} did not go full screen",
     "window.failed.leave_fullscreen": "The window of {name} did not leave full screen",
@@ -2128,6 +2136,7 @@
     "window.asked.leave_fullscreen": "leave full screen",
     "window.is_open": "its window is open",
     "window.open.of": "Open window of {name}",
+    "window.raise.of": "Bring the window of {name} to the front",
     "window.close.of": "Close window of {name}",
     "window.enter_fullscreen.of": "Put the window of {name} in full screen",
     "window.leave_fullscreen.of": "Take the window of {name} out of full screen",
@@ -2339,6 +2348,7 @@
     "by.system": "system",
 
     "event.window": "Window",
+    "event.forward": "Port",
     "event.env.takeover": "Taken over",
     "event.env.handback": "Handed back",
     "event.env.up": "Started",
@@ -2868,6 +2878,7 @@
     "forward.failed": "Could not open a port of {machine}",
 
     "suspend.menu": "Suspend…",
+    "suspend.menu.takeover": "Take over the machine first",
     "suspend.menu.of": "Suspend {name}…",
     "suspend.unknown": "Not known yet whether this machine can be suspended",
     "suspend.kept_in": "Memory file: {size}",
@@ -2952,6 +2963,7 @@
     "installs.disk.ro": "read-only",
     "installs.disk.rw": "writable: what the guest writes goes into this file",
     "installs.disks.running": "Disks can be added, removed or grown only while it is stopped.",
+    "installs.disk.which": "When the installer asks which disk to use, choose the one of about {main}. If it also lists one of about {disc}, that is the disc itself: leave it.",
     "installs.disks.full": "At most {n} beside the main disk; remove one to add another.",
 
     "installs.act.stop": "Shut down",

@@ -593,7 +593,7 @@
     const kept = focusKey(box);
     const stations = sortedStations(snap);
     if (stations.length === 0) {
-      box.replaceChildren(snap ? h("div", { class: "nav-empty", text: t("stations.none") }) : "", ...installLinks(), budgetBlock(stations) || "");
+      box.replaceChildren(snap ? h("div", { class: "nav-empty", text: t("stations.none") }) : "", budgetBlock(stations) || "", ...installLinks());
       restoreFocus(box, kept);
       return;
     }
@@ -637,7 +637,7 @@
         ),
       );
     }
-    box.replaceChildren(...rows, ...installLinks(), budgetBlock(stations) || "");
+    box.replaceChildren(...rows, budgetBlock(stations) || "", ...installLinks());
     restoreFocus(box, kept);
   }
 
@@ -648,7 +648,7 @@
     if (!ui.installs || ui.installs.missing) return [];
     const here = ui.view === "installs";
     return [
-      h("button", { class: "nav-item nav-machine nav-installs", type: "button", title: t("installs.title"), "aria-current": here ? "page" : null, onclick: () => go("installs") }, icon("disc"), h("span", { class: "label", text: t("installs.nav") })),
+      h("button", { class: "nav-item nav-installs", type: "button", title: t("installs.title"), "aria-current": here ? "page" : null, onclick: () => go("installs") }, icon("disc"), h("span", { class: "label", text: t("installs.nav") })),
       ...installsOf().map((install) => {
         const said = `${t("place.install", { name: install.name })} · ${t(`installs.state.${install.state}`)}`;
         return h(
@@ -1243,7 +1243,8 @@
     return h(
       "div",
       { class: `strip ${control}`, role: "region", "aria-label": t("strip.label") },
-      mark(control, { text: since ? `${word} · ${t("strip.since", { when: I.duration(Date.now() - Date.parse(since)) })}` : word }),
+      // How long, once that is a minute or more.
+      mark(control, { text: since && Date.now() - Date.parse(since) >= 60000 ? `${word} · ${t("strip.since", { when: I.duration(Date.now() - Date.parse(since)) })}` : word }),
       h("span", { class: "text", text }),
       h("div", { class: "actions" }, ...buttons),
     );
@@ -1268,7 +1269,7 @@
     const suspend = logic.suspendOffer(view, target, target ? targetRead(name, target.name) : null);
     if (suspend) {
       const label = list(targetsOf(name)).length > 0 ? t("suspend.menu.of", { name: target ? target.name : name }) : t("suspend.menu");
-      items.push({ label, note: suspend.enabled ? null : suspend.reason || t("suspend.unknown"), disabled: busy || !suspend.enabled, run: () => askSuspend(name, target ? target.name : null) });
+      items.push({ label, note: suspend.enabled ? null : suspend.takeover ? t("suspend.menu.takeover") : suspend.reason || t("suspend.unknown"), disabled: busy || !suspend.enabled, run: () => askSuspend(name, target ? target.name : null) });
     }
     const grow = logic.growOffer(view, target);
     if (grow) items.push({ label: t("grow.menu"), note: grow.enabled ? null : t(`grow.menu.${grow.why}`), disabled: busy || !grow.enabled, run: () => askEnvGrow(name, logic.mainDiskOf(view)) });
@@ -2593,15 +2594,16 @@
   // A row of the timeline about something that happened to the machine.
   function eventWords(record) {
     const said = record.method === "env.window" || record.method === "target.window" ? windowWords(record) : null;
+    const forward = forwardWords(record);
     const kept = logic.suspendRecord(record);
     const act = kept && kept.act.split(".")[0];
     const grown = record.method === "env.grow" ? logic.installRecord(record) : null;
     const checkpoint = logic.recordCheckpoint(record) || (/restore: (c[0-9]+)/.exec(String(record.summary || "")) || [])[1] || "";
     return {
-      title: kept ? `${kept.target ? `${kept.target}: ` : ""}${t(`event.suspend.${act}`)}` : said ? `${t("event.window")} · ${said}` : t(record.method === "env.restore" && checkpoint ? "event.env.restore.to" : `event.${record.method}`, { checkpoint, gb: grown ? grown.gb : "?" }),
+      title: kept ? `${kept.target ? `${kept.target}: ` : ""}${t(`event.suspend.${act}`)}` : said ? `${t("event.window")} · ${said}` : forward ? `${t("event.forward")} · ${forward}` : t(record.method === "env.restore" && checkpoint ? "event.env.restore.to" : `event.${record.method}`, { checkpoint, gb: grown ? grown.gb : "?" }),
       who: t(`by.${record.actor || "system"}`),
       symbol: record.method === "env.takeover" ? "user" : record.method === "env.handback" ? "agent" : null,
-      icon: kept ? { suspend: "m-suspended", resume: "resume" }[act] || "m-off" : { "env.window": "window", "target.window": "window", "env.restore": "restore", "env.reset": "restore", "credential.attach": "key", "credential.detach": "key", "check.confirm": "m-confirmed", "env.grow": "machine" }[record.method] || "power",
+      icon: kept ? { suspend: "m-suspended", resume: "resume" }[act] || "m-off" : { "env.window": "window", "target.window": "window", "env.forward": "port", "target.forward": "port", "env.restore": "restore", "env.reset": "restore", "credential.attach": "key", "credential.detach": "key", "check.confirm": "m-confirmed", "env.grow": "machine" }[record.method] || "power",
     };
   }
 
@@ -4430,7 +4432,7 @@
       check: () => draft().problems.map(spelled),
       attempt: async (waiting) => {
         const answer = await act(draft().args, waiting);
-        return answer.ok ? [] : [(answer.error && answer.error.message) || t("read.failed"), answer.error && answer.error.next].filter(Boolean);
+        return answer.ok ? [] : [(answer.error && logic.fieldNamed(answer.error.message, labels)) || t("read.failed"), answer.error && answer.error.next].filter(Boolean);
       },
       run: done,
     });
@@ -4610,7 +4612,7 @@
     const press = (word, run, options) => button(t(`installs.act.${word}`), run, { small: true, disabled: off, "aria-label": t("installs.aria", { act: t(`installs.act.${word}`), name }), ...options });
     const line = windowButtons({
       env: place, name: null, label: name, window: logic.saidWindow(install.window), mine: true, running, several: false, busy: off || Boolean(ui.pending),
-      options: (what, named) => ({ small: true, kind: what === "open" ? "primary" : undefined, "aria-label": named }),
+      options: (what, named) => ({ small: true, kind: what === "open" || what === "raise" ? "primary" : undefined, "aria-label": named }),
     });
     const progress = logic.installProgress(install);
     const disc = install.disc;
@@ -4654,6 +4656,7 @@
           )
         : null,
       can.finish === "blank" ? h("p", { class: "sub small", text: t("installs.act.finish.blank") }) : null,
+      running && disc.attached ? h("p", { class: "sub small", text: t("installs.disk.which", { main: logic.decimalSize(install.disk_bytes), disc: logic.decimalSize(disc.bytes) }) }) : null,
       facts([[t("installs.disc"), h("span", null, h("code", { text: disc.file, title: disc.path }), ` · ${diskWords(disc.bytes)} · ${t(`installs.disc.${attached}`)}`)]]),
       h(
         "div",
