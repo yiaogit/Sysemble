@@ -46,7 +46,7 @@ serve:
   sysemble.egress=off (--egress off, not repeated for a runner) and
   sysemble.runner=1 (--mode runner).
   --egress off and --mode runner cut the guest off from the network and from
-  this host. Everything else needs passt.
+  this host. Any other workspace needs passt, unless --net-fd brings a network.
   --mac <addr> sets the network card's address (xx:xx:xx:xx:xx:xx); without it
   a random one is used.
   --net-fd <n> uses an inherited datagram socket, descriptor <n>, as the

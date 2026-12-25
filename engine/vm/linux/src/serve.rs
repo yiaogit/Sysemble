@@ -1929,10 +1929,13 @@ mod tests {
         ] {
             let bench = Bench::new();
             bench.world.lock().launch = Err(error);
+            std::fs::create_dir_all(bench.options.logs_dir()).expect("a directory");
+            std::fs::write(bench.options.serial_log(), "an earlier boot").expect("a log");
             let bench = bench.start().has_failed(code, "failed", message);
             assert_eq!(bench.calls(), ["check", "disk", "launch"]);
             assert_eq!(bench.state()["error"], message);
-            assert!(bench.log().contains("---- end serial.log ----"));
+            let log = bench.log();
+            assert!(log.contains("\n(empty)\n---- end serial.log ----"), "{log}");
         }
     }
 
@@ -2224,6 +2227,24 @@ mod tests {
             run.close_stdin();
             run.torn_down("stdin-eof", true);
         }
+    }
+
+    #[test]
+    fn a_machine_that_announces_its_end_is_not_waited_for() {
+        let quickest = (0..3)
+            .map(|_| {
+                let mut run = Bench::new().start();
+                run.become_ready();
+                // Into the middle of a sleep, which would last a second.
+                std::thread::sleep(Duration::from_millis(50));
+                let begin = Instant::now();
+                run.bench.world.become_state(MachineState::Stopped);
+                run.has_failed(1, "stopped", "guest stopped");
+                begin.elapsed()
+            })
+            .min()
+            .expect("a time");
+        assert!(quickest < SERVE_TICK / 2, "{quickest:?}");
     }
 
     #[test]
