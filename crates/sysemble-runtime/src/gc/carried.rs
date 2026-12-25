@@ -20,7 +20,7 @@ pub(crate) struct Kept {
     pub(crate) imported: Option<SystemTime>,
 }
 
-fn on_disk(path: &Path) -> u64 {
+pub(super) fn on_disk(path: &Path) -> u64 {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return 0;
     };

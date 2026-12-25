@@ -280,7 +280,7 @@ impl Supervisor {
     /// Send every close first, then wait for the receipts, all within the
     /// time of one command. Each window is tried; the first failure is the
     /// answer.
-    fn close_windows_of(
+    pub(super) fn close_windows_of(
         &self,
         keys: &[WindowKey],
         reason: CloseReason,
@@ -313,6 +313,9 @@ impl Supervisor {
     }
 
     fn send_close(&self, key: &WindowKey, id: u64) -> Result<WindowWaiter, WindowGone> {
+        if let Some(name) = key.installation() {
+            return self.send_install_window(name, id, WindowAction::Close, WindowCause::System);
+        }
         let Some(target) = &key.target else {
             return self
                 .helpers
@@ -422,6 +425,30 @@ impl Supervisor {
             None => display.window_as_of = crate::oplog::now_timestamp(),
         }
         Some(display)
+    }
+}
+
+impl Supervisor {
+    /// `install.window` once the installation is there, runs and nothing
+    /// else is being done to it (design 0031): the same command and the same
+    /// receipt as `target.window`. Nobody types into it from elsewhere, so
+    /// there is no input to wait for.
+    pub(super) fn window_of_install(
+        &self,
+        params: &sysemble_api::InstallWindowParams,
+        lang: Lang,
+    ) -> Result<EnvWindowResult, ApiError> {
+        let key = WindowKey::install(&params.name);
+        let order = WindowOrder {
+            asked: params.action,
+            fullscreen: params.fullscreen,
+            title: fill("安装：{name}", &[("name", &params.name)]),
+            lang,
+        };
+        self.window_command(&key, order.request(), Duration::ZERO, |id| {
+            self.send_install_window(&params.name, id, order.action(), WindowCause::App)
+        })
+        .map(result_of)
     }
 }
 

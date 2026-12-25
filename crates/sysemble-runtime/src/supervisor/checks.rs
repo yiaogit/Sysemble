@@ -159,17 +159,25 @@ impl Supervisor {
             .map(str::to_string)
             .collect();
         self.probe_check_files(&name, session, files, &sources, target.is_peer())?;
+        if let Some(local) = target.local_image() {
+            self.local_images
+                .look(local)
+                .map_err(super::installs::unusable)?;
+        }
         if target.is_peer() {
-            let file =
-                artifacts::open_plain(std::path::Path::new(&record.repo.host), &target.image)
+            let main = target.local_image().is_none().then_some(&target.image);
+            let sticks = target.disks.iter().filter_map(|disk| disk.image.as_ref());
+            for image in main.into_iter().chain(sticks) {
+                let file = artifacts::open_plain(std::path::Path::new(&record.repo.host), image)
                     .map_err(|error| {
                         ApiError::new(
                             ErrorCode::SysembleNotFound,
-                            format!("`{}` (under /work) cannot be read: {error}", target.image),
+                            format!("`{image}` (under /work) cannot be read: {error}"),
                         )
                     })?;
-            crate::target::peer::clone::check_image_file(&file, &target.image)
-                .map_err(|refusal| ApiError::invalid(refusal.0))?;
+                crate::target::peer::clone::check_image_file(&file, image)
+                    .map_err(|refusal| ApiError::invalid(refusal.0))?;
+            }
         }
 
         // A target an agent made, or has put work into, is not replaced.

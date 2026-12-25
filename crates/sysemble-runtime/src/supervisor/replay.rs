@@ -33,7 +33,8 @@ use super::portable::{disk_digest, host_path, KeptState};
 use super::probe::DEFECT_STEP;
 use super::states::{entry_refusal, JudgedDisk, Judging, StatePlan};
 use super::verdicts::{
-    verifier_memory_mb, wanted, AfterVerdict, DefinitionsEntry, Plan, Tag, Wanted,
+    boot_with, local_image_of, verifier_memory_mb, wanted, AfterVerdict, DefinitionsEntry, Plan,
+    Tag, Wanted,
 };
 use super::Supervisor;
 use crate::archive::hex;
@@ -80,6 +81,8 @@ struct Replay {
     targets: BTreeMap<String, (Vec<u8>, TargetDefinition)>,
     /// Each input, with the digest the original verdict took it by.
     inputs: Vec<(Wanted, InputFile)>,
+    /// The local image the target starts from: it is here, the same one.
+    local: Option<String>,
     repeat: u32,
     /// The state's own disk, when that is what the verdict judged.
     own_disk: Option<JudgedDisk>,
@@ -300,7 +303,14 @@ impl Supervisor {
             inputs.push((one, input));
         }
         let tied_by = tie(&bundle, &state, (!own_disk).then_some(&inputs))?;
-        for (_, input) in &inputs {
+        let local = local_image_of(targets.values().map(|(_, target)| target));
+        if let Some(name) = &local {
+            self.same_local_image(name, &inputs, &evidence["machine"]["boot"])?;
+        }
+        for (one, input) in &inputs {
+            if local.is_some() && one.role == InputRole::Image {
+                continue;
+            }
             if state.input(&input.sha256).is_none() {
                 given(withheld.as_deref(), &input.path, &input.sha256).map_err(|why| {
                     left_out(
@@ -395,9 +405,48 @@ impl Supervisor {
             definition,
             targets,
             inputs,
+            local,
             repeat: repeat as u32,
             own_disk: machine,
         })
+    }
+
+    /// Whether the local image `name` a verdict started from is here, the
+    /// very same: its disk by the digest the verdict took it by, its variable
+    /// store by the one `boot` in the evidence names. A person installed it
+    /// on one host and it is in no archive (design 0031 §2), so everywhere
+    /// else such a verdict cannot be run again.
+    fn same_local_image(
+        &self,
+        name: &str,
+        inputs: &[(Wanted, InputFile)],
+        boot: &Value,
+    ) -> Result<(), ApiError> {
+        let not_here = |why: &str| {
+            ApiError::new(
+                ErrorCode::SysembleHostUnsupported,
+                format!(
+                    "the verdict started from the local image `{name}`, which the user installed on the host it ran on and which no archive holds; {why}; nothing was run"
+                ),
+            )
+            .with_next(
+                "replay it on that host while the image is there as it was; for a verdict that can be replayed elsewhere, name an image in the shared directory",
+            )
+        };
+        let here = self
+            .local_images
+            .look(name)
+            .map_err(|unusable| not_here(unusable.message()))?;
+        let taken = inputs.iter().find(|(one, _)| one.role == InputRole::Image);
+        if taken.is_none_or(|(_, input)| input.sha256 != here.sha256) {
+            return Err(not_here("the one of that name here has another disk"));
+        }
+        if *boot != boot_with(Some(&here.efi.sha256)) {
+            return Err(not_here(
+                "the one of that name here has another variable store",
+            ));
+        }
+        Ok(())
     }
 
     /// The job behind `verify.replay`.
@@ -417,16 +466,17 @@ impl Supervisor {
         // that hashes them, so what runs is what the bundle names.
         let mut taken = Vec::new();
         for (one, input) in &replay.inputs {
-            let (root, path): (&Path, String) = match replay.state.input(&input.sha256) {
-                Some(path) => (&replay.state.dir, path),
-                None => (
+            let (root, path) = match replay.state.input(&input.sha256) {
+                Some(path) => (replay.state.dir.clone(), path),
+                None => self.where_taken(
                     replay.withheld.as_deref().unwrap_or(Path::new("")),
-                    input.path.clone(),
+                    &input.path,
+                    replay.local.as_deref(),
                 ),
             };
             let copy = match self
                 .artifacts()
-                .take(root, &path, Some(one.limit), &keep_going)
+                .take(&root, &path, Some(one.limit), &keep_going)
             {
                 Ok(copy) => copy,
                 Err(TakeError::Stopped) => {

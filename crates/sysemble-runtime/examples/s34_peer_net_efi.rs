@@ -360,6 +360,8 @@ fn start(
         window: None,
         devices: Default::default(),
         restore: None,
+        disc: None,
+        extras: Vec::new(),
     };
     let mut boot = Boot {
         variant: variant.to_string(),

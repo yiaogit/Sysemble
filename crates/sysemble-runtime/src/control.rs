@@ -163,8 +163,8 @@ mod tests {
             let blocked = check_control(spec, Actor::Agent, Some("dev"), &ownership).is_some();
             assert_eq!(
                 blocked,
-                spec.follows_control(),
-                "{}: control must follow the read-only flag (and the one read that follows who controls)",
+                spec.follows_control() || spec.requires_user,
+                "{}: control must follow the read-only flag (and the one read that follows who controls); what is the user's own is refused whoever controls",
                 spec.name
             );
         }

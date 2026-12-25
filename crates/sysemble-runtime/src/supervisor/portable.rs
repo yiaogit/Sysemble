@@ -813,6 +813,13 @@ impl Supervisor {
             }
             let file = if secret.contains(input.sha256.as_str()) {
                 Err("secret")
+            } else if input.role == InputRole::Image
+                && sysemble_api::local_image_name(&input.path).is_some()
+            {
+                // A system the user installed. Its disk alone would be of no
+                // use elsewhere: the variable store that goes with it is no
+                // input (design 0031 §2).
+                Err("local_image")
             } else {
                 File::open(self.artifacts().path_of(&input.sha256)).map_err(|_| "missing")
             };

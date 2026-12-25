@@ -47,6 +47,8 @@ pub struct FakePeerState {
     pub paused: bool,
     /// What the serial port says when the machine starts.
     pub serial_on_start: Vec<u8>,
+    /// The guest takes no notice of the power button.
+    pub ignores_power: bool,
     /// How many helpers were stopped.
     pub stopped: usize,
     /// The network card's other end of the last machine started with one:
@@ -102,6 +104,11 @@ impl PeerHost for FakePeerHost {
             .map_err(|error| error.to_string())?;
         log.write_all(&serial).map_err(|error| error.to_string())?;
         let _ = fs::write(&spec.log, b"fake peer helper\n");
+        // The real one makes a variable store where there is none.
+        let efi = spec.dir.join(crate::local_images::EFI_FILE);
+        if !efi.exists() {
+            let _ = fs::write(efi, b"fresh variables");
+        }
         Ok(Box::new(FakePeerProcess {
             host: self.clone(),
             spec: spec.clone(),
@@ -155,6 +162,16 @@ impl PeerProcess for FakePeerProcess {
         let (width, height) = state.screen.unwrap_or(self.spec.display);
         match question.get("cmd").and_then(Value::as_str) {
             Some("status") => Ok(json!({"ok": true, "cmd": "status", "paused": state.paused})),
+            Some("shutdown") => {
+                if state.paused {
+                    return refused("the machine is paused", Some("paused"));
+                }
+                if !state.ignores_power {
+                    drop(state);
+                    self.ended = Some(Some(0));
+                }
+                Ok(json!({"ok": true, "cmd": "shutdown"}))
+            }
             Some("frame") => {
                 let Some((png, w, h)) = state.picture.clone() else {
                     return refused("no picture yet", Some("no_picture"));

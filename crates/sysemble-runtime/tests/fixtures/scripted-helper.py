@@ -17,6 +17,12 @@ test's own directory; NAME is the helper's `--name` (`dev`, `dev.t1`):
                       saving; without it {"supported": true}
   helpers/NAME/restore-fails       the next start with `--restore` writes to the
                       disk, says this file's text and ends; used once
+  helpers/NAME/start-fails         the next start says this file's text and ends;
+                      used once
+  helpers/NAME/start-held          while it is there a helper that starts has
+                      its `state.json` and no machine yet
+  helpers/NAME/outlives            while it is there the helper goes on when its
+                      runtime is gone, until it is told by a signal
   guest-writes        while it is there the guest writes a line to its disk
                       whenever it is shut down (not when its power is cut)
 
@@ -36,6 +42,9 @@ used, once, or every time with "keep": true. What it can say:
   "error": TEXT       fail with this, changing nothing ("kind": TEXT too)
   "window": {...}     fields to replace in the window state of the answer
   "drop": [NAME...]   fields to leave out of the answer
+`shutdown` (a target's power button) ends the helper after its answer, as a
+guest that powers off does; a rule with "stay": true makes the guest take no
+notice, and one with "error" never lets it hear of it. In the target mode a variable store is made where there is none.
 A rule for `stop` says one thing only:
   "events": [{"kind": K, "cause": C}...]   what happens to the window first
 Meanwhile every other command is answered, but `window` commands are carried
@@ -122,6 +131,9 @@ class Helper:
                 "height": int(height),
             }
         write(os.path.join(self.state_dir, "helper-args.txt"), " ".join(argv) + "\n")
+        variables = os.path.join(self.state_dir, "efi-vars.fd")
+        if self.options.get("mode") == "target" and not os.path.exists(variables):
+            write(variables, "fresh variables")
 
     # ---- What it says.
 
@@ -190,8 +202,26 @@ class Helper:
         print("sysemble-vm: error: cannot restore the saved memory: " + why, file=sys.stderr, flush=True)
         os._exit(4)
 
+    def told_to(self, what):
+        return os.path.exists(os.path.join(self.script, what))
+
+    def begin(self):
+        """What a start comes to before there is a machine."""
+        if self.told_to("start-fails"):
+            path = os.path.join(self.script, "start-fails")
+            with open(path) as file:
+                why = file.read().strip()
+            os.remove(path)
+            print("sysemble-vm: error: " + why, file=sys.stderr, flush=True)
+            os._exit(4)
+        if self.told_to("start-held"):
+            self.write_state("starting")
+            while self.told_to("start-held"):
+                time.sleep(STEP)
+
     def start(self):
         self.address = "192.168.64.200"
+        self.begin()
         try:
             with open(os.path.join(self.control, "net")) as file:
                 for line in file:
@@ -357,6 +387,8 @@ class Helper:
                 "width": self.window["width"],
                 "height": self.window["height"],
             }
+        if name == "shutdown":
+            return {"state": "running", "paused": self.paused}
         if name == "serial":
             data = command.get("data", "")
             return {"sent": len(data) // 4 * 3 - data.count("=")}
@@ -441,6 +473,11 @@ class Helper:
                 ).start()
             else:
                 self.answer(command, rule)
+                heard = "stay" not in rule and "error" not in rule
+                if command.get("cmd") == "shutdown" and heard:
+                    self.end("guest-stopped")
+        while self.told_to("outlives"):
+            time.sleep(STEP)
         self.end("stdin-eof")
 
 

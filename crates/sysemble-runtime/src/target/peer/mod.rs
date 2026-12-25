@@ -13,6 +13,7 @@
 //!   SSH client (MP2b contract).
 //! * [`clone`] — taking the image without trusting the directory it is in.
 //! * [`keymap`] — the emulator's key names as the host's keys.
+//! * [`local_images`](crate::local_images) — the images a person installed.
 //! * [`net`] — the network card's other end: SSH in, nothing out (P1b).
 //! * [`room`] — the memory of machines, counted from before their launch.
 //! * [`PeerDriver`] — the driver interface for a peer target.
@@ -39,8 +40,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sysemble_api::{
-    PeerNetworkMode, PeerNetworkStatus, PeerTargetStatus, PointerAction, TargetWindowStatus,
-    PEER_SILENT_SERIAL_AFTER_S, PEER_SILENT_SERIAL_HINT, POINTER_ACTIONS_MAX,
+    local_image_name, PeerNetworkMode, PeerNetworkStatus, PeerTargetStatus, PointerAction,
+    TargetWindowStatus, PEER_SILENT_SERIAL_AFTER_S, PEER_SILENT_SERIAL_HINT, POINTER_ACTIONS_MAX,
 };
 
 use super::driver::{
@@ -50,6 +51,7 @@ use super::driver::{
     POINTER_GAP_MS, SERIAL_WRITE_MAX,
 };
 use super::launch::{Instance, LaunchSpec};
+use crate::local_images::{LocalImages, Unusable};
 use crate::supervisor::window::{WindowKey, WindowLedger};
 use crate::supervisor::window_receipts::{WindowGone, WindowWaiter};
 use crate::supervisor::{SaveSupport, WindowAction, WindowCause};
@@ -99,6 +101,25 @@ pub struct PeerSpec {
     /// The kept memory the machine goes on from instead of booting (design
     /// 0028); `None`: it boots.
     pub restore: Option<PathBuf>,
+    /// An installer disc: read-only removable storage (design 0031 §7).
+    pub disc: Option<PathBuf>,
+    /// The disks beside the main one, in the order the guest sees them.
+    pub extras: Vec<PeerDisk>,
+}
+
+/// A disk beside the main one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerDisk {
+    pub path: PathBuf,
+    pub kind: PeerDiskKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerDiskKind {
+    /// A disk like the main one.
+    Data,
+    /// Removable storage: a USB stick.
+    Removable { readonly: bool },
 }
 
 /// An answer the helper gave that was not `ok`.
@@ -204,6 +225,18 @@ struct PeerState {
     outbound: bool,
     #[serde(default)]
     sound: bool,
+    /// The disks beside the main one that its definition gave it; they are
+    /// in its directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extras: Vec<KeptDisk>,
+}
+
+/// A disk beside the main one, in the target's directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct KeptDisk {
+    file: String,
+    removable: bool,
+    readonly: bool,
 }
 
 fn by_name(by: ExitBy) -> &'static str {
@@ -441,6 +474,15 @@ impl Drop for PeerMachines {
     }
 }
 
+/// A disk of a definition, looked at and not yet in place.
+enum OpenedExtra {
+    Empty(u64),
+    Stick {
+        image: clone::OpenedImage,
+        readonly: bool,
+    },
+}
+
 fn driver_error(kind: DriverErrorKind, message: impl Into<String>) -> DriverError {
     DriverError::new(kind, message)
 }
@@ -489,6 +531,20 @@ pub struct PeerDriver {
     /// driver makes; and whether to give it sound (design 0029).
     outbound: Option<devices::OutboundGrant>,
     sound: bool,
+    /// Where `image: local:<name>` is taken from.
+    local_images: Option<Arc<LocalImages>>,
+    /// What an installation machine has beside its main disk; said by whoever
+    /// starts it, not kept here. `None`: what the definition gave.
+    attached: Option<Attached>,
+    /// How many bytes a GB of an empty disk is (tests make it small).
+    gb: u64,
+}
+
+/// What an installation machine has beside its main disk this time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attached {
+    pub disc: Option<PathBuf>,
+    pub disks: Vec<PeerDisk>,
 }
 
 impl PeerDriver {
@@ -513,6 +569,9 @@ impl PeerDriver {
             window: None,
             outbound: None,
             sound: false,
+            local_images: None,
+            attached: None,
+            gb: crate::disks::GB,
         }
     }
 
@@ -564,6 +623,24 @@ impl PeerDriver {
     /// The target may have a window, kept in `ledger` under `key`.
     pub fn with_window(mut self, ledger: Arc<WindowLedger>, key: WindowKey) -> Self {
         self.window = Some((ledger, key));
+        self
+    }
+
+    /// Take local images from `images`.
+    pub fn with_local_images(mut self, images: Arc<LocalImages>) -> Self {
+        self.local_images = Some(images);
+        self
+    }
+
+    /// What the machine has beside its main disk, at every start of this
+    /// driver's.
+    pub fn with_attached(mut self, attached: Attached) -> Self {
+        self.attached = Some(attached);
+        self
+    }
+
+    pub fn with_gb(mut self, bytes: u64) -> Self {
+        self.gb = bytes;
         self
     }
 
@@ -652,7 +729,18 @@ impl PeerDriver {
     /// Start a peer target whose disk was put in place beforehand (a
     /// verdict's clone of the artifact store's copy).
     fn up_preloaded(&self, launch: &LaunchSpec) -> Result<UpReport, DriverError> {
-        if self.machines.get(&launch.instance).is_some() {
+        self.start_on_disk(&launch.instance, launch.cpus, launch.memory_mb)
+    }
+
+    /// Start a new machine on the disk that is in `self.dir`. When it does
+    /// not start, nothing is left of the directory.
+    pub fn start_on_disk(
+        &self,
+        instance: &Instance,
+        cpus: u32,
+        memory_mb: u64,
+    ) -> Result<UpReport, DriverError> {
+        if self.machines.get(instance).is_some() {
             return Err(driver_error(
                 DriverErrorKind::Running,
                 format!("the peer target `{}` is running", self.name),
@@ -665,10 +753,10 @@ impl PeerDriver {
             ));
         }
         let state = PeerState {
-            instance: launch.instance.as_str().to_string(),
+            instance: instance.as_str().to_string(),
             boot: 1,
-            cpus: launch.cpus,
-            memory_mb: launch.memory_mb,
+            cpus,
+            memory_mb,
             started_at: now(),
             stopped_at: None,
             exit_code: None,
@@ -677,15 +765,126 @@ impl PeerDriver {
             network_port: self.network_port,
             outbound: false,
             sound: false,
+            extras: Vec::new(),
         };
         let made = (|| {
             self.save(&state)?;
-            self.start(&launch.instance, state)
+            self.start(instance, state)
         })();
         if made.is_err() {
             let _ = fs::remove_dir_all(&self.dir);
         }
         made
+    }
+
+    fn open_shared(&self, relative: &str) -> Result<clone::OpenedImage, DriverError> {
+        let repo = self.repo.as_deref().ok_or_else(|| {
+            driver_error(
+                DriverErrorKind::Invalid,
+                "image: this workspace shares no directory, so there is no image to take",
+            )
+        })?;
+        clone::open_image(repo, relative)
+            .map_err(|refusal| driver_error(DriverErrorKind::Invalid, refusal.0))
+    }
+
+    fn open_local(&self, name: &str) -> Result<crate::local_images::OpenedLocal, DriverError> {
+        let images = self.local_images.as_ref().ok_or_else(|| {
+            driver_error(
+                DriverErrorKind::Internal,
+                "no place is set to take local images from",
+            )
+        })?;
+        images.open(name).map_err(|unusable| {
+            let kind = match unusable {
+                Unusable::Missing(_) => DriverErrorKind::NotFound,
+                Unusable::Damaged(_) => DriverErrorKind::Invalid,
+            };
+            driver_error(kind, unusable.message())
+        })
+    }
+
+    /// Look at the disks a definition gives beside the main one: whether the
+    /// empty ones fit, and the images the way the main one is.
+    fn open_extras(&self, launch: &LaunchSpec) -> Result<Vec<OpenedExtra>, DriverError> {
+        let empty: u64 = launch
+            .disks
+            .iter()
+            .filter_map(|disk| disk.blank_gb)
+            .map(|size| u64::from(size).saturating_mul(self.gb))
+            .sum();
+        if empty > 0 {
+            let near = self.dir.ancestors().find(|dir| dir.is_dir());
+            if let Err(short) = crate::disks::room_for(near.unwrap_or(&self.dir), empty, None) {
+                return Err(driver_error(
+                    DriverErrorKind::NoSpace,
+                    format!(
+                        "disks: the empty disks may take {} bytes, margin included, and {} are free on the host",
+                        short.needed, short.free
+                    ),
+                ));
+            }
+        }
+        launch
+            .disks
+            .iter()
+            .map(|disk| match (&disk.path, disk.blank_gb) {
+                (Some(path), _) => self
+                    .open_shared(path)
+                    .map(|image| OpenedExtra::Stick {
+                        image,
+                        readonly: !disk.writable,
+                    })
+                    .map_err(|mut error| {
+                        error.message = format!("disks: {}", error.message);
+                        error
+                    }),
+                (None, size) => Ok(OpenedExtra::Empty(
+                    u64::from(size.unwrap_or(1)).saturating_mul(self.gb),
+                )),
+            })
+            .collect()
+    }
+
+    /// Put them in the target's directory.
+    fn place_extras(&self, extras: &[OpenedExtra]) -> Result<Vec<KeptDisk>, DriverError> {
+        let placed = |error| io_error("a disk cannot be put in place", error);
+        extras
+            .iter()
+            .enumerate()
+            .map(|(index, extra)| {
+                let number = index + 1;
+                match extra {
+                    OpenedExtra::Empty(bytes) => {
+                        let file = format!("blank-{number}.img");
+                        crate::disks::create_blank(&self.dir.join(&file), *bytes)
+                            .map_err(placed)?;
+                        Ok(KeptDisk {
+                            file,
+                            removable: false,
+                            readonly: false,
+                        })
+                    }
+                    OpenedExtra::Stick { image, readonly } => {
+                        let file = format!("stick-{number}.img");
+                        clone::place_as(image, &self.dir, &file, self.force_copy)
+                            .map_err(placed)?;
+                        Ok(KeptDisk {
+                            file,
+                            removable: true,
+                            readonly: *readonly,
+                        })
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Press the power button of `instance`'s machine. The guest decides
+    /// what comes of it: whether the machine ends is seen later.
+    pub fn press_power(&self, instance: &Instance) -> Result<(), DriverError> {
+        self.ask(instance, &json!({"cmd": "shutdown"}), ASK_TIMEOUT)
+            .map(|_| ())
     }
 
     /// The target's mark in the names of its socket files: 16 hexadecimal
@@ -767,6 +966,8 @@ impl PeerDriver {
             window: self.window.as_ref().map(|(_, key)| key.clone()),
             devices: devices::MachineDevices::default(),
             restore: None,
+            disc: None,
+            extras: Vec::new(),
         }
     }
 
@@ -795,6 +996,28 @@ impl PeerDriver {
         spec.devices = self.devices(instance);
         let (outbound, sound) = (spec.devices.outbound.is_some(), spec.devices.sound);
         spec.restore = memory;
+        match &self.attached {
+            Some(attached) => {
+                spec.disc = attached.disc.clone();
+                spec.extras = attached.disks.clone();
+            }
+            None => {
+                spec.extras = state
+                    .extras
+                    .iter()
+                    .map(|disk| PeerDisk {
+                        path: self.dir.join(&disk.file),
+                        kind: if disk.removable {
+                            PeerDiskKind::Removable {
+                                readonly: disk.readonly,
+                            }
+                        } else {
+                            PeerDiskKind::Data
+                        },
+                    })
+                    .collect();
+            }
+        }
         // The forwarder is there before the machine: its card is attached
         // to it from the first frame.
         let (forwarder, card) = match state.network_port {
@@ -1128,15 +1351,15 @@ impl TargetDriver for PeerDriver {
                 format!("the peer target `{}` is running", self.name),
             ));
         }
-        let repo = self.repo.as_deref().ok_or_else(|| {
-            driver_error(
-                DriverErrorKind::Invalid,
-                "image: this workspace shares no directory, so there is no image to take",
-            )
-        })?;
         // Checked before anything is made (MP contract item 2).
-        let image = clone::open_image(repo, &launch.main.path)
-            .map_err(|refusal| driver_error(DriverErrorKind::Invalid, refusal.0))?;
+        let (image, efi) = match local_image_name(&launch.main.path) {
+            Some(name) => {
+                let opened = self.open_local(name)?;
+                (opened.image, Some(opened.efi))
+            }
+            None => (self.open_shared(&launch.main.path)?, None),
+        };
+        let extras = self.open_extras(launch)?;
         // Whatever an earlier target left here is not this one's.
         match fs::remove_dir_all(&self.dir) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -1159,8 +1382,15 @@ impl TargetDriver for PeerDriver {
             .create(&self.dir)
             .map_err(|error| io_error("the peer target's directory cannot be made", error))?;
         let made = (|| {
-            let placed = clone::place(&image, &self.dir, self.force_copy)
-                .map_err(|error| io_error("the image cannot be put in place", error))?;
+            let placed = match &efi {
+                // The variables the installation left go with its disk: they
+                // say where to start from.
+                Some(efi) => crate::local_images::place_efi(&self.dir, efi)
+                    .and_then(|()| clone::place_sparse(&image, &self.dir, self.force_copy)),
+                None => clone::place(&image, &self.dir, self.force_copy),
+            }
+            .map_err(|error| io_error("the image cannot be put in place", error))?;
+            let extras = self.place_extras(&extras)?;
             let state = PeerState {
                 instance: launch.instance.as_str().to_string(),
                 boot: 1,
@@ -1177,6 +1407,7 @@ impl TargetDriver for PeerDriver {
                 network_port: self.network_port,
                 outbound: false,
                 sound: false,
+                extras,
             };
             self.save(&state)?;
             self.start(&launch.instance, state)
@@ -2340,6 +2571,7 @@ mod tests {
             network_port: None,
             outbound: false,
             sound: false,
+            extras: Vec::new(),
         };
         let path = driver.state_path();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
