@@ -36,6 +36,7 @@ use serde_json::{json, Value};
 use sysemble_api::{ApiError, EnvState, ErrorCode};
 use sysemble_env::ResolvedImage;
 
+use crate::exec::ssh::SOCKET_HOST;
 use crate::exec::{ExecError, ExecRequest, WorkspaceAccess};
 use crate::server::event::EventSink;
 use crate::supervisor::{
@@ -359,10 +360,19 @@ impl Runner {
             ));
         }
         let known_hosts = self.paths.ssh.join("known_hosts");
-        write_file(&known_hosts, format!("{ready_ip} {host_key}\n").as_bytes())?;
+        let (address, connector, known_as) = match ready.ssh_socket {
+            Some(socket) => (
+                socket,
+                Some(self.supervisor.settings().helper_program),
+                SOCKET_HOST.to_string(),
+            ),
+            None => (ready_ip.clone(), None, ready_ip),
+        };
+        write_file(&known_hosts, format!("{known_as} {host_key}\n").as_bytes())?;
         let access = WorkspaceAccess {
             name: self.id.clone(),
-            address: ready_ip,
+            address,
+            connector,
             user: ssh_user,
             port: ssh_port,
             key: self.key.clone(),
