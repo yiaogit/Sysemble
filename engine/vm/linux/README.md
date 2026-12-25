@@ -13,7 +13,11 @@ yet.
 cd engine/vm/linux
 cargo build --release
 cargo test
+python3 tests/contract_test.py    # the whole contract, with pretend programs
 ```
+
+[`tests/README.md`](tests/README.md) describes the contract suite and
+`control_test.py`, which needs a real machine and the built image.
 
 The package has a workspace of its own, so builds and tests at the repository
 root never include it.
@@ -26,6 +30,8 @@ root never include it.
   that as its ProxyCommand. The guest's address is reported as before, but the
   host cannot connect to it directly.
 - `--egress off` also cuts the guest off from the host.
+- When the host's disk is full, the machine stops by itself and loses nothing;
+  `resume` tries the write again.
 - `run`, `recognize`, `--display` and `--mode target` are refused with exit 3.
 
 ## The programs it runs
@@ -34,3 +40,6 @@ QEMU (`qemu-system-x86_64`), virtiofsd, and passt for workspaces that may reach
 the network. Tests can replace each of them: `SYSEMBLE_VM_QEMU`,
 `SYSEMBLE_VM_VIRTIOFSD`, `SYSEMBLE_VM_PASST`. The macOS helper's
 `SYSEMBLE_VM_TEST_EXTRA_CMDLINE` and `SYSEMBLE_VM_TEST_SERIAL_INPUT` work here too.
+`SYSEMBLE_VM_TEST_KVM=<path>` is for tests with a pretend QEMU on a host without
+KVM: the file is opened for reading and writing in place of `/dev/kvm`, and not
+asked anything.
