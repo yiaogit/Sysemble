@@ -1180,7 +1180,7 @@ impl Supervisor {
             let network_port = starts.and_then(peer_network_port);
             wants_outbound = starts.is_some_and(TargetDefinition::wants_outbound);
             let sound = starts.is_some_and(TargetDefinition::wants_sound);
-            if (wants_outbound || sound) && !self.peer_host().has_the_devices_of_0029() {
+            if (wants_outbound || sound) && !self.config.reaching_out_and_sound {
                 let field = if wants_outbound { "outbound" } else { "sound" };
                 return Err(super::peers::not_on_this_host(field));
             }

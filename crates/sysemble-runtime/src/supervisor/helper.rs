@@ -800,10 +800,6 @@ impl crate::target::peer::PeerHost for HelperPeerHost {
             .map(|helper| Box::new(helper) as Box<dyn crate::target::peer::PeerProcess>)
             .map_err(|error| error.to_string())
     }
-
-    fn has_the_devices_of_0029(&self) -> bool {
-        !cfg!(target_os = "linux")
-    }
 }
 
 impl crate::target::peer::PeerProcess for Helper {

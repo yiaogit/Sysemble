@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use support::*;
 use sysemble_api::Lang;
 use sysemble_runtime::supervisor::forwards::ForwardEnd;
-use sysemble_runtime::supervisor::Supervisor;
+use sysemble_runtime::supervisor::{Supervisor, SupervisorConfig};
 use sysemble_runtime::target::peer::fake::FakePeerHost;
 use sysemble_runtime::target::FakeTarget;
 use sysemble_runtime::InProcessIdentity;
@@ -57,6 +57,10 @@ fn echo() -> u16 {
 
 impl Bench {
     fn new(tag: &str) -> Bench {
+        Bench::with(tag, |_| {})
+    }
+
+    fn with(tag: &str, change: impl FnOnce(&mut SupervisorConfig)) -> Bench {
         let fixture = Fixture::new(tag);
         let host = FakePeerHost::new();
         let dialled: Dialled = Arc::default();
@@ -78,6 +82,7 @@ impl Bench {
                 TcpStream::connect((Ipv4Addr::LOCALHOST, guest))
             })
         });
+        change(&mut config);
         let runtime = fixture.start_with(config, true, false, None);
         let client = Client::new(runtime.socket_path());
         fs::create_dir_all(fixture.repo.join("images")).unwrap();
@@ -878,8 +883,7 @@ fn without_a_yes_the_runtime_itself_does_not_start_it() {
 /// A host whose machines have neither: nobody is asked for what cannot be.
 #[test]
 fn where_there_is_no_such_card_nobody_is_asked_and_nothing_starts() {
-    let bench = Bench::new("out-none");
-    bench.host.with(|state| state.without_devices = true);
+    let bench = Bench::with("out-none", |config| config.reaching_out_and_sound = false);
     for field in ["outbound", "sound"] {
         bench.write("out.yaml", &format!("{PEER}{field}: true\n"));
         for by in ["agent", "user"] {

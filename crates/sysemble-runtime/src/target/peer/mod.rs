@@ -115,13 +115,6 @@ pub trait PeerHost: Send + Sync {
     /// when `spec.network`.
     fn launch(&self, spec: &PeerSpec, net: Option<OwnedFd>)
         -> Result<Box<dyn PeerProcess>, String>;
-
-    /// Whether a machine started here can have a card that reaches out, and
-    /// sound (design 0029). Asked before anybody is, and before anything is
-    /// made.
-    fn has_the_devices_of_0029(&self) -> bool {
-        true
-    }
 }
 
 /// How a peer target is reached for a command or a file (MP contract item

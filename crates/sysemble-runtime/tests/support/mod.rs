@@ -160,6 +160,7 @@ impl Fixture {
         config.probe = Arc::new(NoAddressProbe);
         config.network = HostNetwork::default();
         config.arch = Some(*self.arch.lock().unwrap());
+        config.reaching_out_and_sound = true;
         config.limits = BudgetLimits {
             max_count: 10,
             max_memory_mb: 100_000,

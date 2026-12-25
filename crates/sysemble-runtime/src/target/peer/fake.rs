@@ -36,8 +36,6 @@ pub struct FakePeerState {
     pub screen: Option<(u32, u32)>,
     /// The next start fails with this.
     pub fail_start: Option<String>,
-    /// This host has no card that reaches out for a machine, and no sound.
-    pub without_devices: bool,
     /// Machines that were launched are not up yet, for as long as this is
     /// set: each start waits.
     pub starts_held: bool,
@@ -77,10 +75,6 @@ impl FakePeerHost {
 }
 
 impl PeerHost for FakePeerHost {
-    fn has_the_devices_of_0029(&self) -> bool {
-        self.with(|state| !state.without_devices)
-    }
-
     fn launch(
         &self,
         spec: &PeerSpec,

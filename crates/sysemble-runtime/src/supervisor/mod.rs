@@ -112,6 +112,9 @@ pub struct SupervisorConfig {
     /// The processor of the host, and so of its workspaces. `None` is one
     /// that is not known, and nothing is refused for it.
     pub arch: Option<sysemble_api::Arch>,
+    /// Whether a peer target can have a card that reaches out and sound
+    /// (design 0029) here; the helper of a Linux host does not have them yet.
+    pub reaching_out_and_sound: bool,
     pub sleep: Arc<AwakeState>,
     pub limits: BudgetLimits,
     pub ready_timeout: Duration,
@@ -237,6 +240,7 @@ impl SupervisorConfig {
             probe: leases::default_probe(),
             network: HostNetwork::from_env(),
             arch: arch::of_this_host(),
+            reaching_out_and_sound: !cfg!(target_os = "linux"),
             sleep: Arc::new(AwakeState::new(Box::new(PlatformSleepGuard))),
             limits: BudgetLimits::default(),
             ready_timeout: Duration::from_secs(180),
