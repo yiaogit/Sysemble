@@ -26,7 +26,7 @@ The hook does not run on hosts that cannot run Virtualization.framework (or do
 not have `cargo`/`swift`); it says so, lets the push go on and never records a
 pass there.
 
-The full suite is the M1 checks (`R01`–`R68`) and one segment for each later
+The full suite is the M1 checks (`R01`–`R69`) and one segment for each later
 stage (`runtime_real.sh --help`). `nightly.sh` runs the default
 set; three M2 checks that only wait (an empty disk for 60 s, 20 power cuts
 instead of one, three verdicts in a row) and the M3 checks that start a

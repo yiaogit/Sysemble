@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::process;
-use super::wrapper::{remote_command, shell_quote, WRAPPER};
+use super::wrapper::{forget_names, remote_command, shell_quote, WRAPPER};
 use super::{
     local, CapturedOutput, ExecError, ExecRequest, ExecResult, Executor, FreezeSession, Step,
     StepResult, UnitLogPaths, UnitLogs, UnitResult, UnitSpec, UnitStatus, WorkspaceAccess,
@@ -556,7 +556,8 @@ impl Executor for SshExecutor {
             spec.guest_result
         );
         let mut remote = format!(
-            "sudo mkdir -p /var/tmp/sysemble-jobs && sudo rm -f {result} && sudo systemd-run --unit={} --property=Type=simple --property=StandardOutput=file:{} --property=StandardError=file:{}",
+            "{}sudo mkdir -p /var/tmp/sysemble-jobs && sudo rm -f {result} && sudo systemd-run --unit={} --property=Type=simple --property=StandardOutput=file:{} --property=StandardError=file:{}",
+            forget_names(),
             shell_quote(&spec.unit),
             shell_quote(&spec.guest_out),
             shell_quote(&spec.guest_err)
