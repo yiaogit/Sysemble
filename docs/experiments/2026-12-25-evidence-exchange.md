@@ -10,7 +10,7 @@
 | 目录 | 在哪里导出 | 判的是什么 | 结论 | 签名 |
 |---|---|---|---|---|
 | `linux-packet-filter` | CachyOS，x86_64 | 随仓库发布的基线检验 `packet-filter-power-cut/check.workspace.yaml`，前后对照里“之后”的那一次 | 通过 | 没有 |
-| `linux-signed` | 同上 | 真机整套 EV 段自己的检验 | 通过 | 整套临时生成的测试钥匙，用完即弃 |
+| `linux-signed` | 同上 | 真机整套 EV 段自己的检验，它故意去找一行不会出现的文字 | **未通过**，本来就该这样 | 整套临时生成的测试钥匙，用完即弃 |
 
 判的都是测试专用的工位，镜像是仓库里的构建脚本用公开的 Debian 13 软件包做的，由 `tools/e2e/runtime_real.sh` 的 BLW 与 EV 两段产生。
 
@@ -27,7 +27,7 @@ cd docs/experiments/2026-12-25-evidence-exchange
 ../../../target/release/sysemble-verify linux-signed
 ```
 
-每份都应当写“全部成立”，退出码 0。再各改一个字节（在副本上改），应当写“不成立”、点出改了的那个文件，退出码 1：
+每份都应当写“全部成立”，退出码 0。这说的是包没有被动过，不是检验通过；检验的结论写在第一行。再各改一个字节（在副本上改），应当写“不成立”、点出改了的那个文件，退出码 1：
 
 ```sh
 cp -R linux-packet-filter /tmp/changed
@@ -55,5 +55,6 @@ printf 'X' | dd of=/tmp/changed/evidence/steps/11/stdout bs=1 conv=notrunc 2>/de
 - `192.168.64.1`、`192.168.64.200`：工位自己的虚拟网段，代码里写死的。
 - `machine.host`：宿主的内核版本与发行版的名字，证据本来就要写。
 - 签名的那份里有测试钥匙的公钥。
+- 串口记录里有 Linux 内核自己打印的两个上游作者的邮箱。
 
 `*.raw` 在仓库里默认不收，这个目录另外放行；少一个文件，核对就不通过。
