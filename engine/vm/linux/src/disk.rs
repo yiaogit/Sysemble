@@ -104,7 +104,7 @@ fn unfinished(disk: &Path) -> PathBuf {
 
 /// The guest would see a last sector that is not there.
 fn check_size(path: &Path, size: u64) -> Result<(), HelperError> {
-    if size > 0 && size % 512 == 0 {
+    if size > 0 && size.is_multiple_of(512) {
         return Ok(());
     }
     Err(HelperError::paths(format!(

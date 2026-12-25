@@ -187,8 +187,10 @@ fn arguments(directory: &Path, read_only: bool, sandbox: Sandbox, fd: RawFd) -> 
         os(format!("squash-guest:0:{uid}:{every}")),
         os("--translate-gid"),
         os(format!("squash-guest:0:{gid}:{every}")),
+        // Below this it complains about not being root at every start, and the
+        // last line of its log would be a wrong lead when it ends.
         os("--log-level"),
-        os("warn"),
+        os("error"),
     ];
     if read_only {
         arguments.push(os("--readonly"));
@@ -337,7 +339,7 @@ pub(crate) mod tests {
             "--translate-gid",
             &format!("squash-guest:0:{gid}:4294967295"),
             "--log-level",
-            "warn",
+            "error",
         ];
         let directory = Path::new("/一, two");
         assert_eq!(
