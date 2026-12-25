@@ -38,14 +38,15 @@ vs_user() { # method params
 vs_value() { jqr "$1" "$VS_ANSWER" 2>/dev/null; }
 vs_code() { vs_value '.error.code // empty'; }
 
-# A command of the user's in the workspace; what it said is printed.
+# A command of the user's in the workspace; what it said is printed. Each has
+# a file of its own to say it in: one the host removes and the guest makes
+# again a moment later is not there for the guest, which remembers the old one.
 vs_run() { # script
-  local answer="$VS_DIR/out/run.json" params
-  rm -f "$VS_REPO/vs/said"
-  params=$(jq -cn --arg env "$VS_ENV" --arg script "{ $1; } >/work/vs/said 2>&1" '{env: $env, argv: ["sh", "-c", $script], timeout_s: 60}')
+  local answer="$VS_DIR/out/run.json" said="said-$RANDOM$RANDOM" params
+  params=$(jq -cn --arg env "$VS_ENV" --arg script "{ $1; } >/work/vs/$said 2>&1" '{env: $env, argv: ["sh", "-c", $script], timeout_s: 60}')
   socket_call env.exec "$params" "$VS_SESSION" user >"$answer" 2>/dev/null
   [ "$(jqr '.result.exit_code' "$answer")" = 0 ] || printf 'NOT RUN %s ' "$(vs_show "$answer" 200)"
-  cat "$VS_REPO/vs/said" 2>/dev/null
+  cat "$VS_REPO/vs/$said" 2>/dev/null
 }
 vs_run_peer() { # script
   local answer="$VS_DIR/out/run-peer.json" params
@@ -53,6 +54,15 @@ vs_run_peer() { # script
   socket_call target.exec "$params" "$VS_SESSION" user >"$answer" 2>/dev/null
   [ "$(jqr '.result.exit_code' "$answer")" = 0 ] || printf 'NOT RUN %s ' "$(vs_show "$answer" 200)"
   jqr '.result.stdout // empty' "$answer"
+}
+# Start the workspace as the user: while it is in the user's hands an agent's
+# `env up` is refused.
+vs_up() {
+  vs_user env.up "{\"name\":\"$VS_ENV\",\"repo\":\"$VS_REPO\",\"display\":true,\"sound\":true}"
+  local job; job=$(vs_value '.result.job // empty')
+  [ -n "$job" ] || return 1
+  run_cli_timeout 400 job wait --timeout 300 "$job" --json
+  [ "$RC" -eq 0 ] && [ "$(jqr '.data.result.state // .data.state' "$OUT")" = ready ]
 }
 vs_env() { printf '{"env":"%s","action":"%s"}' "$VS_ENV" "$1"; }
 vs_peer() { printf '{"env":"%s","name":"vp","action":"%s"}' "$VS_ENV" "$1"; }
@@ -304,6 +314,7 @@ r705() {
 r706() {
   vs_need || return 0
   local before after why
+  vs_run "$VS_COUNT" >/dev/null
   before=$(vs_run "$VS_LOOK")
   vs_quiet_peer
   vs_user env.suspend "$(vs_env suspend)"
@@ -329,11 +340,11 @@ r706() {
   vs_user env.status "{\"env\":\"$VS_ENV\"}"
   local state; state=$(vs_value '"\(.result.state) \(.result.suspend.suspended)"')
   case "$state" in
-    "stopped false") run_cli_timeout 400 env up --name "$VS_ENV" --repo "$VS_REPO" --display --sound --wait=300 --json ;;
+    "stopped false") vs_up || vs_add "the workspace does not start again: $(vs_show "$VS_ANSWER") $(vs_show "$OUT")" ;;
     "stopped true") vs_user env.suspend "$(vs_env resume)" ;;
     *) vs_add "after a kill in the middle: $state" ;;
   esac
-  [ -n "$(vs_run 'echo there')" ] || vs_add "the workspace does not come back after it"
+  [ "$(vs_run 'echo there')" = there ] || vs_add "the workspace does not come back after it"
   vs_done "suspended through a kill of the runtime and gone on; killed in the middle: nothing half left, the workspace ($state) starts again"
 }
 
@@ -347,10 +358,7 @@ r707() {
   vs_user env.suspend "$(vs_env discard)"
   [ "$(vs_value '.result.suspended')" = false ] || vs_add "discard: $(vs_show "$VS_ANSWER")"
   [ -z "$(ls "$SYSEMBLE_HOME/workspaces/$VS_ENV" | grep -i suspend)" ] || vs_add "left: $(ls "$SYSEMBLE_HOME/workspaces/$VS_ENV" | grep -i suspend | tr '\n' ' ')"
-  vs_user env.handback "{\"env\":\"$VS_ENV\"}"
-  run_cli_timeout 400 env up --name "$VS_ENV" --repo "$VS_REPO" --display --sound --wait=300 --json
-  [ "$RC" -eq 0 ] || { fail "the workspace does not start after a discard: $(vs_show "$OUT")"; VS_READY=0; return 0; }
-  vs_user env.takeover "{\"env\":\"$VS_ENV\"}"
+  vs_up || { fail "the workspace does not start after a discard: $(vs_show "$VS_ANSWER") $(vs_show "$OUT")"; VS_READY=0; return 0; }
   [ "$(vs_run 'cat /home/dev/vs-kept')" = kept ] || vs_add "the file is not on the disk"
   local bad; bad=$(vs_run 'sudo -n dmesg | grep -i "ext4.*error\|I/O error" | head -n 3; true')
   [ -z "$bad" ] || vs_add "the kernel says: $bad"
