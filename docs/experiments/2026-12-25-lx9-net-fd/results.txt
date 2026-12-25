@@ -1,0 +1,265 @@
+# probe1.py
+
+== passt starts, holds the port, and leaves when the other end closes
+ready by its pid file after 7.7 ms; exit None ; log: ''
+Uid: 1000 1000 1000 1000 CapEff: 0000000000000000 NoNewPrivs: 1 Seccomp: 2
+user ns differs: user:[4026531837] CompletedProcess(args=['readlink', '/proc/159924/ns/user'], returncode=1, stdout='', stderr='')
+connect to the port: accepted
+exit status 0 after 1.1 ms
+
+== the port is taken
+exit 1 after 12.4 ms; log: "Listen failed for HOST TCP port 127.0.0.1/39399: Address already in use\nCouldn't listen on requested ports"
+
+== port 0
+exit 1 log: 'Forwarding rule attempts to map from port 0\nUnable to add rule TCP [127.0.0.1]:0  =>  22'
+
+== does the parent-death signal survive passt's sandbox?
+nobody holds QEMU's end: passt gone after 3.7 ms
+another process still holds QEMU's end: passt gone after 8.4 ms
+
+== QEMU's user network with port 0
+qemu-system-x86_64: -mon chardev=m,mode=control: warning: '-mon' is deprecated. Switch to either '-object monitor-hmp,id=ID,chardev=CHR-ID' or '-object monitor-qmp,id=ID,chardev=CHR-ID' instead. See '-object' docs in the QEMU manual for further configuration guidance: https://www.qemu.org/docs/master/system/invocation.html
+qemu-system-x86_64: warning: netdev net0 has no peer
+b'{"QMP": {"version": {"qemu": {"micro": 0, "minor": 2, "major": 11}, "package": "'
+'Hub -1 (net0):\r\n  Protocol[State]    FD  Source Address  Port   Dest. Address  Port RecvQ SendQ\r\n  TCP[HOST_FORWARD]  10       127.0.0.1 38507  192.168.64.200    22     0     0\r\n'
+1 listening socket(s) of this QEMU
+exit 0
+
+# probe2.py
+Couldn't get any nameserver address
+No IPv4 nameserver available for DHCP
+passt without a parent-death signal, parent killed: gone after 4 ms
+
+# offline.py，在只有 lo 的网络空间里
+lo               UNKNOWN        127.0.0.1/8 ::1/128
+running: True ready: True
+the port accepts connections
+0 No interfaces with usable IPv4 routes
+IPv4: no external interface as template, use local mode
+MAC:
+    host: 9a:55:9a:55:9a:55
+DHCP:
+    assign: 192.168.64.207
+    mask: 255.255.255.0
+    router: 192.168.64.1
+DNS:
+    192.168.64.1
+Inbound forwarding rules (HOST):
+    TCP [127.0.0.1]:40022  =>  22 
+Client connection closed, exiting
+
+
+# 单元测试里要真 passt 的两条
+test net::passt::tests::the_real_passt_leaves_when_its_connection_closes ... ok
+test net::passt::tests::the_real_passt_loses_its_port_and_gets_another ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.03s
+
+# lx9.py basic load
+
+== address, SSH, what goes over the wire
+info  netdev: dgram,id=net0,local.type=fd,local.str=3
+info  QEMU's descriptor 3 is: socket:[655951]
+info  the helper still holds it: False
+info  ready after (s): 5.88
+PASS  SSH through the forwarder  [dev
+192.168.127.1 40000 192.168.127.2 22
+enp0s5           UP             192.168.127.2/24 
+mtu 1500
+ether 02:33:00:00:00:02]
+PASS  DHCP from the forwarder  [enp0s5: DHCPv4 address 192.168.127.2/24, gateway 192.168.127.1 acquired from 192.168.127.1
+enp0s5: DHCP lease lost]
+PASS  reaches nothing  [{"gateway, a service on the host's 127.0.0.1": 'no: TimeoutError', 'gateway, a service on every address': 'no: TimeoutError', "the host's LAN address": 'no: TimeoutError', 'internet': 'no: TimeoutError', 'dns': 'no: gaierror'}]
+PASS  reaches nothing without its own firewall either  [{"gateway, a service on the host's 127.0.0.1": 'no: TimeoutError', 'gateway, a service on every address': 'no: TimeoutError', "the host's LAN address": 'no: TimeoutError', 'internet': 'no: TimeoutError', 'dns': 'no: gaierror'}]
+PASS  the forwarder gave the address  [{'frames_in': 3012, 'frames_out': 2322, 'arp_replies': 2, 'dhcp_offers': 1, 'dhcp_acks': 1, 'dhcp_naks': 0, 'drop_short': 0, 'drop_outbound': 20, 'drop_to_gateway': 17, 'out_of_order': 0, 'rto_retransmits': 0, 'fast_retransmits': 0, 'zero_window_probes': 0, 'conns_opened': 7, 'conns_closed': 6, 'conns_reset': 0, 'conns_failed': 0, 'bytes_to_guest': 3032870, 'bytes_to_host': 3035199, 'test_dropped']
+info  offloads in the guest: 
+info  first frames: 
+      0 out arp op=1 192.168.127.1 -> 192.168.127.2
+      3263 in ipv6 len=90
+      3263 in ipv6 len=86
+      3264 in udp 0.0.0.0:68 -> 255.255.255.255:67 dhcp=1
+      3264 out udp 192.168.127.1:67 -> 192.168.127.2:68 dhcp=2
+      3264 in udp 0.0.0.0:68 -> 255.255.255.255:67 dhcp=3
+      3264 out udp 192.168.127.1:67 -> 192.168.127.2:68 dhcp=5
+      3287 in ip proto=2 192.168.127.2 -> 224.0.0.22
+      3580 in udp 192.168.127.2:5355 -> 224.0.0.252:5355
+      3775 in ip proto=2 192.168.127.2 -> 224.0.0.22
+      3930 in udp 192.168.127.2:5355 -> 224.0.0.252:5355
+      4191 in ipv6 len=90
+      4287 in ipv6 len=90
+      4288 in udp 192.168.127.2:5355 -> 224.0.0.252:5355
+      4299 in ipv6 len=90
+      4361 in arp op=1 192.168.127.2 -> 192.168.127.1
+
+info  largest TCP frame in either direction: 1514
+info  frames: 5380
+
+== load
+PASS  200 MB each way  [{'in_MB_s': 208, 'in_ok': True, 'out_MB_s': 239, 'out_ok': True}]
+info  losses: {'rto_retransmits': 0, 'fast_retransmits': 0, 'out_of_order': 0, 'zero_window_probes': 0, 'conns_reset': 0, 'conns_failed': 0}
+info  send buffer (getsockopt): 2097152
+PASS  8 sessions at once  [(8, 2.1, [])]
+info  20 sessions at once: the forwarder takes 16 (ok, seconds, errors): (14, 2.2, ['Connection closed by UNKNOWN port 65535'])
+info  counters: {'frames_in': 178599, 'frames_out': 234661, 'arp_replies': 2, 'dhcp_offers': 1, 'dhcp_acks': 1, 'dhcp_naks': 0, 'drop_short': 0, 'drop_outbound': 14, 'drop_to_gateway': 0, 'out_of_order': 0, 'rto_retransmits': 0, 'fast_retransmits': 0, 'zero_window_probes': 0, 'conns_opened': 28, 'conns_closed': 28, 'conns_reset': 2, 'conns_failed': 4, 'bytes_to_guest': 210115560, 'bytes_to_host': 210158378, 'test_dropped': 0, 'test_dropped_in': 0}
+
+SUMMARY all checks passed
+
+# lx9.py slow
+
+== the forwarder stops for a while, then goes on
+PASS  guest to host: the transfer survives 5 s without the forwarder  [400 MB]
+info  QEMU's processor time in those 5 s: 0.11
+info  losses: {'rto_retransmits': 0, 'fast_retransmits': 0, 'out_of_order': 0, 'zero_window_probes': 0, 'conns_reset': 0, 'conns_failed': 0}
+PASS  host to guest: the same
+info  losses: {'rto_retransmits': 1, 'fast_retransmits': 7, 'out_of_order': 0, 'zero_window_probes': 0, 'conns_reset': 0, 'conns_failed': 0}
+PASS  a session started while the machine is paused works once it runs  [(None, (b'late\n', b''))]
+
+SUMMARY all checks passed
+
+# lx9.py gone
+
+== the forwarder goes away; then QEMU
+PASS  the open ssh ends  [255]
+PASS  QEMU runs on without spinning  [0.07 s of processor time in 5 s]
+info  info network: Ok("virtio-net-pci.0: index=0,type=nic,model=virtio-net-pci,macaddr=02:33:00:00:00:02\r\n \\ net0: index=0,type=dgram,fd=3 unix\r\n")
+PASS  power-off still works  [{'event': 'qemu-ended', 'failure': None, 'status': 'exit status: 0'}]
+info  QEMU's log: qemu-system-x86_64: -mon chardev=mon,mode=control: warning: '-mon' is deprecated. Switch to either '-object monitor-hmp,id=ID,chardev=CHR-ID' or '-object monitor-qmp,id=ID,chardev=CHR-ID' instead. See '-object' docs in the QEMU manual for further configuration guidance: https://www.qemu.org/docs/master/system/invocation.html
+info  QEMU killed; frames the forwarder sent since: 0
+info  a new ssh then: (255, 'Connection closed by UNKNOWN port 65535', '0.0 s')
+info  and one more: (255, 'Connection closed by UNKNOWN port 65535')
+PASS  kill -9 of the runtime: helper and QEMU have gone  [47 ms, 2 processes]
+
+SUMMARY all checks passed
+
+# lx9.py small
+
+== smaller send buffers: 212992 is what a host with the usual net.core.wmem_max allows
+info  SO_SNDBUF 212992: frames that fit, by max_dgram_qlen: {10: 185, 512: 185}
+PASS  getsockopt says 425984: ready after 6.47 s, 100 MB each way  [{'in_MB_s': 206, 'in_ok': True, 'out_MB_s': 268, 'out_ok': True}]
+info  losses: {'rto_retransmits': 0, 'fast_retransmits': 0, 'out_of_order': 0, 'zero_window_probes': 0, 'conns_reset': 0, 'conns_failed': 0}
+info  SO_SNDBUF 16384: frames that fit, by max_dgram_qlen: {10: 15, 512: 15}
+PASS  getsockopt says 32768: ready after 6.53 s, 100 MB each way  [{'in_MB_s': 185, 'in_ok': True, 'out_MB_s': 295, 'out_ok': True}]
+info  losses: {'rto_retransmits': 0, 'fast_retransmits': 0, 'out_of_order': 0, 'zero_window_probes': 0, 'conns_reset': 0, 'conns_failed': 0}
+
+SUMMARY all checks passed
+
+# nets.py isolated
+
+== a workspace with --egress off, passt not installed
+info  netdev: user,id=net0,restrict=on,ipv6=off,net=192.168.64.0/24,host=192.168.64.1,dns=192.168.64.2,dhcpstart=192.168.64.207,hostfwd=tcp:127.0.0.1:0-192.168.64.207:22
+info  prepare / attached (ms): (0, 41)
+info  ready after (s): 6.39
+info  info usernet: Ok("Hub -1 (net0):
+        Protocol[State]    FD  Source Address  Port   Dest. Address  Port RecvQ SendQ
+        TCP[HOST_FORWARD]  15       127.0.0.1 39821  192.168.64.207    22     0     0
+      ")
+PASS  the socket file is 0600  [/tmp/sysemble-1000/7967e3146ec22ce9.sock]
+PASS  SSH through the socket  [dev
+192.168.64.1 42866 192.168.64.207 22
+enp0s5           UP             192.168.64.207/24]
+PASS  DHCP came first, with the guest's address  [enp0s5: DHCPv4 address 192.168.64.207/24 acquired from 192.168.64.1
+enp0s5: DHCP lease lost]
+PASS  reaches nothing  [{"gateway, a service on the host's 127.0.0.1": 'no: ConnectionRefusedError', 'gateway, a service on every address': 'no: ConnectionRefusedError', "the host's LAN address": 'no: TimeoutError', 'internet': 'no: TimeoutError', 'dns': 'no: gaierror'}]
+PASS  reaches nothing without its own firewall either  [{"gateway, a service on the host's 127.0.0.1": 'no: ConnectionRefusedError', 'gateway, a service on every address': 'no: ConnectionRefusedError', "the host's LAN address": 'no: ConnectionRefusedError', 'internet': 'no: ConnectionRefusedError', 'dns': 'no: gaierror'}]
+PASS  200 MB each way  [{'in_MB_s': 337, 'in_ok': True, 'out_MB_s': 191, 'out_ok': True}]
+PASS  8 sessions at once  [(8, 2.1, [])]
+info  30 sessions at once (ok, seconds, errors): (28, 4.8, ['Connection closed by UNKNOWN port 65535'])
+PASS  open but idle connections cost the helper nothing  [0.0 s of processor time in 4 s]
+PASS  a second helper for the same state directory is refused  [(4, 'net-driver: error: cannot offer the SSH socket: another helper is serving <repo>/target/l2/net/state/vm')]
+PASS  the first one still works
+info  sshd on the sessions it dropped: drop connection #12 from [192.168.64.1]:59362 on [192.168.64.207]:22 Maxstartups
+drop connection #12 from [192.168.64.1]:59376 on [192.168.64.207]:22 Maxstartups
+info  after 0 s more: sockets of the helper: 4
+info    TCP connections to the port: 51
+info  after 5 s more: sockets of the helper: 4
+info    TCP connections to the port: 51
+info  after 15 s more: sockets of the helper: 4
+info    TCP connections to the port: 51
+PASS  a session started while paused waits and then works  [(None, b'late\n')]
+PASS  power-off: QEMU ends, no failure reported  [({'event': 'qemu-ended', 'failure': None, 'status': 'exit status: 0'}, 0.74)]
+PASS  the socket file is gone
+PASS  connect afterwards: exit 3, one line  [net-driver: error: /tmp/sysemble-1000/7967e3146ec22ce9.sock: there is no such socket; is the machine running?]
+
+SUMMARY all checks passed
+
+# nets.py dhcp_only bad_file
+
+== without a net file: DHCP alone
+info  the net file the helper left: True
+PASS  user: the guest gets the default address  [('192.168.64.200', 'Global:\nLink 2 (enp0s5): 192.168.64.1\n\nnameserver 127.0.0.53\noptions edns0 trust-ad\nsearch .\ndefault via 192.168.64.1 dev enp0s5 proto static \nmtu 1500')]
+info  the net file the helper left: False
+PASS  stream: the guest gets the default address  [('192.168.64.200', 'Global:\nLink 2 (enp0s5): 192.168.64.1\n\nnameserver 127.0.0.53\noptions edns0 trust-ad\nsearch .\ndefault via 192.168.64.1 dev enp0s5 proto dhcp src 192.168.64.200 metric 1024 \nmtu 1500')]
+PASS  names are resolved with the DHCP answer alone  [{"gateway, a service on the host's 127.0.0.1": 'no: TimeoutError', 'gateway, a service on every address': 'no: TimeoutError', "the host's LAN address": 'connected', 'internet': 'connected', 'dns': '151.101.134.132'}]
+
+== a net file the guest refuses
+PASS  the guest says what is wrong  [failed: invalid net file: missing gateway=]
+info  the helper's log: sysemble-vm: <repo>/target/l2/net/state/vm/control/net: the address has no prefix length; the guest will refuse it
+
+SUMMARY all checks passed
+
+# nets.py outward
+
+== a workspace that may go out
+info  children: {'passt.avx2': 154604, 'qemu-system-x86': 154606}
+info  netdev: stream,id=net0,server=off,addr.type=fd,addr.str=3
+info  prepare / attached (ms): (10, 67)
+info  ready after (s): 6.13
+info  passt: /usr/bin/passt --foreground --quiet --ipv4-only --no-map-gw --address 192.168.64.207 --netmask 24 --gateway 192.168.64.1 --dns-forward 192.168.64.1 --udp-ports none --tcp-ports 127.0.0.1/35855:22 --fd 5 --pid <repo>/target/l2/net/state/vm/logs/passt.pid 
+PASS  SSH through the socket  [dev
+192.168.64.1 59856 192.168.64.207 22
+enp0s5           UP             192.168.64.207/24]
+PASS  DHCP came first, with the guest's address  [enp0s5: DHCPv4 address 192.168.64.207/24, gateway 192.168.64.1 acquired from 192.168.64.1
+enp0s5: DHCP lease lost]
+PASS  internet and names yes, the host's own 127.0.0.1 no  [{"gateway, a service on the host's 127.0.0.1": 'no: TimeoutError', 'gateway, a service on every address': 'no: TimeoutError', "the host's LAN address": 'connected', 'internet': 'connected', 'dns': '199.232.34.132'}]
+PASS  200 MB each way  [{'in_MB_s': 335, 'in_ok': True, 'out_MB_s': 269, 'out_ok': True}]
+PASS  8 sessions at once  [(8, 2.1, [])]
+info  30 sessions at once (ok, seconds, errors): (18, 2.2, ['Connection closed by UNKNOWN port 65535'])
+info  sshd on the sessions it dropped: drop connection #10 from [192.168.64.1]:54090 on [192.168.64.207]:22 Maxstartups
+drop connection #11 from [192.168.64.1]:54098 on [192.168.64.207]:22 Maxstartups
+info  after 0 s more: sockets of the helper: 4
+info    TCP connections to the port: 35
+info  after 5 s more: sockets of the helper: 4
+info    TCP connections to the port: 35
+info  after 15 s more: sockets of the helper: 4
+info    TCP connections to the port: 35
+PASS  power-off: QEMU ends, no failure reported  [({'event': 'qemu-ended', 'failure': None, 'status': 'exit status: 0'}, 0.84)]
+PASS  passt has gone  [0]
+PASS  without passt it is refused before anything starts  [net-driver: error: passt is not installed (or not where SYSEMBLE_VM_PASST says): a workspace that may reach the network needs it. A workspace started with --egress off works without it.]
+PASS  passt is killed: reported  [('passt ended (signal: 9 (SIGKILL))', 14)]
+
+SUMMARY all checks passed
+
+# nets.py killed
+
+== kill -9 of the helper
+PASS  everything has gone (['passt.avx2', 'qemu-system-x86'], paused=False)  [5 ms]
+PASS  the open ssh ends  [255]
+info  the socket file is left behind: True
+PASS  connect to it: exit 3, one line  [net-driver: error: /tmp/sysemble-1000/7967e3146ec22ce9.sock: nobody answers on this socket; the machine has stopped]
+PASS  everything has gone (['passt.avx2', 'qemu-system-x86'], paused=True)  [3 ms]
+PASS  the open ssh ends  [255]
+info  the socket file is left behind: True
+PASS  connect to it: exit 3, one line  [net-driver: error: /tmp/sysemble-1000/7967e3146ec22ce9.sock: nobody answers on this socket; the machine has stopped]
+PASS  everything has gone (['qemu-system-x86'], paused=True)  [0 ms]
+PASS  the open ssh ends  [255]
+info  the socket file is left behind: True
+PASS  connect to it: exit 3, one line  [net-driver: error: /tmp/sysemble-1000/7967e3146ec22ce9.sock: nobody answers on this socket; the machine has stopped]
+PASS  the next start replaces the file
+
+SUMMARY all checks passed
+
+# startups.py
+info  user: sshd's setting: maxstartups 10:30:100
+info  user: 30 at once (ok, seconds, errors): (26, 2.0, ['Connection closed by UNKNOWN port 65535'])
+info  user: 30 at once (ok, seconds, errors): (24, 1.1, ['Connection closed by UNKNOWN port 65535'])
+PASS  user: with MaxStartups 200, 60 at once  [(60, 1.3, [])]
+PASS  user: with MaxStartups 200, 60 at once  [(60, 2.7, [])]
+PASS  user: with MaxStartups 200, 60 at once  [(60, 2.0, [])]
+info  stream: sshd's setting: maxstartups 10:30:100
+info  stream: 30 at once (ok, seconds, errors): (27, 0.4, ['Connection closed by UNKNOWN port 65535'])
+info  stream: 30 at once (ok, seconds, errors): (23, 0.3, ['Connection closed by UNKNOWN port 65535'])
+PASS  stream: with MaxStartups 200, 60 at once  [(60, 0.8, [])]
+PASS  stream: with MaxStartups 200, 60 at once  [(60, 0.8, [])]
+PASS  stream: with MaxStartups 200, 60 at once  [(60, 0.8, [])]
+
+# nets.py dhcp_only，断网、没有 net 文件，在辅助进程会补写这个文件之前
+RuntimeError: failed: egress=off: cannot determine the host gateway from the static net file or the IPv4 default route; loaded strict loopback-only rules
