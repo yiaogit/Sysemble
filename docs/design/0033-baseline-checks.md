@@ -71,6 +71,7 @@
 `verify.compare` 只对判工位自己的检验成立（MC 契约第 0 节），而这一套写的是平级被测机。所以每份检验旁边多一份 `check.workspace.yaml`，被测机是 `target.workspace.yaml`（`backend: workspace`）。
 
 - **两份只差被测机一行。** 脚本、参数、摘要、步骤、`security_baseline.id` 都一样：是同一条要求。六份用到的步骤，这种被测机全都支持，没有删减。`pin.sh` 本来就处理每个目录下所有的 `check*.yaml`，不用改。单元测试（`supervisor/baseline_workspace_files.rs`）逐份比较两种写法。
+- **被测机的定义不写 `arch`。** `backend: workspace` 时它就是工位自己的架构，所以同一份文件在 arm64 与 x86_64 的宿主上都能用。实际的架构在证据的 `machine.arch` 里。
 - `meta.json` 多一个字段 `workspace_check`；`verify.probe` 对 `check` 与 `workspace_check` 点名的文件都用同一个 `defect`。六个缺陷脚本在工位里都成立：它们只用 systemd、`nft`、`sshd_config` 与 auditd 的配置，都是盘上持久的改动。
 - **工位镜像的启动脚本在封闭的副本里每次启动都加载自己的 nftables 表**（`inet sysemble_runner`，接在 `input` 上）。不排除它，一台没有包过滤的机器也会在 `packet-filter-power-cut` 上通过，对照就成了 `already_true`。办法是在共用的 `params.conf` 里加两行 `IGNORE_TABLE`（另一张是 `sysemble_egress`），测试核对它们与启动脚本里的名字一致。平级被测机上没有这两张表，那里的结论不变。代价：参数的摘要变了，以前对 `packet-filter-power-cut/check.yaml` 的确认要重做；拿这两个名字给自己的表命名的机器，那两张表不算数。
 - **`audit-disk-full` 会把盘写满，而命令的输出原来先落在被判机器的 `/tmp`。** `/tmp` 在那块盘上时，连 `baseline: ok` 都写不下，会误判成不通过。现在先放 `/dev/shm`（内存里），没有才用 `/tmp`。代价：一条命令打印的内容多过那里放得下的，会在被判的机器里失败；保留的仍是每路前 64 KiB。

@@ -18,7 +18,7 @@
    apiVersion: sysemble.dev/target/v1
    backend: workspace
    image: checkpoint      # 只能是这个词：所判的那个检查点的盘
-   arch: aarch64
+   arch: aarch64          # 可省，就是工位自己的架构；写了就必须与它相同（x86_64 宿主上是 x86_64）
    memory_mb: 2048        # 可省；还可以写 cpus、boot_timeout_s，别的都不能写
    ```
 
@@ -27,7 +27,7 @@
 4. 地址、网关、网卡地址与工位里相同，这样状态里按网关写的防火墙规则在检验时照样成立。
 5. 检验里能写的步骤：`boot`、`wait stage`、送进去的 `copy`、`assert exec`、`assert file_sha256`、`sbom`（设计 0036）、`fault power_cut`（只有 `after_s`）。`boot` 返回时运行时已经登录过，`wait stage` 因此立刻成立，`limitations` 记一条。`copy` 的文件每个任务只取一次进产物库，各台机器用同一份，证据的 `inputs.files` 里有摘要。其余（取出来的 `copy`、等文字的 `wait`、`input`、`assert serial|text|stage`、`when_serial`）回 `SYSEMBLE_INVALID_ARGUMENT`，`details` 带 `backend`、`step`。只有 `check/v1`。`exec` 以工位的用户执行（与 `env.exec` 相同，可以 `sudo -n`）。`boot` 等到能登录为止，不等所有服务起完；检验要自己等（例如 `systemctl is-system-running --wait`）。
 6. `verify.run` 接受它：判当前状态（自动检查点；打不成就失败，因为没有东西可判——对点名镜像的检验，打不成只记一条限制，照旧）。`check.run`、`target.up`、`bisect.run`、`verify.run --baseline` 不接受，回 `SYSEMBLE_INVALID_ARGUMENT`。
-7. 证据：格式不变。`environment: virtualized`，`machine.boot` 以 `linux, workspace checkpoint` 开头，`base_image` 是工位的镜像，`origin.checkpoint` 就是所判的检查点。
+7. 证据：格式不变。`environment: virtualized`，`machine.boot` 以 `linux, workspace checkpoint` 开头，`base_image` 是工位的镜像，`origin.checkpoint` 就是所判的检查点。`machine.arch` 是这台机器实际的架构，取自宿主而不是定义：定义不写 `arch` 时，两种宿主上定义的摘要相同，只有这里分得开。
 
 ## 2. 对照：`verify.compare`
 

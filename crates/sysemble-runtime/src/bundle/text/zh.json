@@ -32,6 +32,7 @@
   "machine.checkpoint": "保存的状态",
   "machine.checkpoint_sha256": "保存的状态的 SHA-256",
   "machine.workspace_state": "被测系统就是工位自己：它的盘在那个保存的状态时的一份副本，在一台单独的虚拟机里运行，没有共享目录；这台虚拟机只为这一次检验而建，之后删除。它唯一的网卡只通向 Sysemble：检验里的命令由此送进去，别的什么都出不去。",
+  "machine.arch": "处理器架构",
   "machine.base_image": "基础镜像",
   "machine.base_image_sha256": "基础镜像的 SHA-256",
   "machine.image": "磁盘镜像",

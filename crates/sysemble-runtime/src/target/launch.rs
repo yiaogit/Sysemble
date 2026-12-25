@@ -264,7 +264,7 @@ pub fn translate(
             LAUNCH_VERSION
         },
         instance: instance.clone(),
-        arch: definition.arch,
+        arch: definition.written_arch(),
         firmware: definition.firmware(),
         cpus: definition.cpus(),
         memory_mb: definition.memory_mb(),

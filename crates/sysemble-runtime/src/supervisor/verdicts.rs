@@ -1326,7 +1326,7 @@ impl Supervisor {
         let first_arch = definitions
             .values()
             .next()
-            .map(|definition| definition.arch)
+            .map(TargetDefinition::written_arch)
             .unwrap_or(Arch::X86_64);
         let emulator = match definitions.keys().find_map(|name| seen_of(name)) {
             Some(seen) => EmulatorInfo {
@@ -1368,9 +1368,9 @@ impl Supervisor {
                             version: seen.version.clone(),
                             machine: seen.machine.clone(),
                             accel: seen.accel.clone(),
-                            arch: definition.arch,
+                            arch: definition.written_arch(),
                         },
-                        None => unknown_emulator(definition.arch),
+                        None => unknown_emulator(definition.written_arch()),
                     },
                     argv: seen.map(|seen| seen.argv).unwrap_or_default(),
                     clock_offset_ms: facts.get(name).map_or(0, |(_, offset)| *offset),
@@ -1744,7 +1744,7 @@ impl Supervisor {
                 host.os, host.version, host.build
             ),
             host,
-            arch: definition.arch,
+            arch: self.arch_beside(definition),
             cpus: definition.cpus(),
             memory_mb: definition.memory_mb(),
             display: MachineDisplay {

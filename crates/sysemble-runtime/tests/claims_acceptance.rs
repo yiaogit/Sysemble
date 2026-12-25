@@ -382,7 +382,8 @@ fn a_definition_that_names_another_processor_is_refused_with_the_right_one() {
         assert_eq!(error_code(&answer), INVALID, "{method}: {answer}");
         let why = "arch: the workspace is `aarch64`, and its definition says `x86_64`";
         assert!(error_message(&answer).contains(why), "{answer}");
-        assert_eq!(answer["error"]["next"], "write `arch: aarch64`", "{answer}");
+        let next = "write `arch: aarch64` or leave it out";
+        assert_eq!(answer["error"]["next"], next, "{answer}");
     }
     assert!(bench.evidence().is_empty());
 }

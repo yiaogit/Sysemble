@@ -241,10 +241,12 @@ pub struct TargetDefinition {
     /// 磁盘镜像（raw 或 qcow2）或 iso；路径相对于工位的 `/work`。是 iso 时从光驱启动。
     /// `backend: peer` 时只能是带 EFI 分区的 arm64 裸盘。
     pub image: String,
-    pub arch: Arch,
+    /// 处理器架构：`x86_64` 或 `aarch64`。只有 `backend: workspace` 可以不写，不写就是工位自己的；写了就必须与它相同。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<Arch>,
     /// 默认 `emulated`：在工位里模拟。`peer`：在宿主上作为与工位平级的虚拟机运行，只接受 arm64 裸盘，
     /// 总有画面与指点设备，没有额外的盘、具名网络与时钟；判定还不能用它。写了 `emulated` 与不写相同。
-    /// `workspace`：工位自己，只用于判定；`image` 写 `checkpoint`，另外只能写 `cpus`、`memory_mb`、`boot_timeout_s`。
+    /// `workspace`：工位自己，只用于判定；`image` 写 `checkpoint`，另外只能写 `arch`、`cpus`、`memory_mb`、`boot_timeout_s`。
     #[serde(
         default,
         deserialize_with = "backend_normalized",
@@ -466,6 +468,13 @@ impl TargetDefinition {
         self.firmware.unwrap_or_default()
     }
 
+    /// The architecture an emulated target's or a peer's definition writes:
+    /// they always do ([`TargetDefinition::problems`]). A workspace has its
+    /// host's, written or not, and only the runtime knows that one.
+    pub fn written_arch(&self) -> Arch {
+        self.arch.unwrap_or(Arch::X86_64)
+    }
+
     pub fn cpus(&self) -> u32 {
         self.cpus.unwrap_or(2)
     }
@@ -658,7 +667,13 @@ impl TargetDefinition {
                 self.image
             ));
         }
-        if self.arch == Arch::Aarch64 && self.firmware() == Firmware::Bios {
+        if self.arch.is_none() {
+            problems.push(
+                "arch: write `arch: x86_64` or `arch: aarch64`, the processor the image is for (only a `backend: workspace` target may leave it out)"
+                    .to_string(),
+            );
+        }
+        if self.arch == Some(Arch::Aarch64) && self.firmware() == Firmware::Bios {
             problems.push("firmware: aarch64 targets can only use `uefi`".to_string());
         }
         if self.is_peer() {
@@ -754,7 +769,8 @@ impl TargetDefinition {
 
     /// What a `backend: workspace` definition may say (MC contract, item 1):
     /// its size, and nothing about what the workspace already is. Its `arch`
-    /// is that of the host, which only the runtime knows.
+    /// is that of the host, which only the runtime knows, so it can be left
+    /// out: the definition then fits a workspace of either.
     fn workspace_problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
         if self.api_version != TARGET_API_VERSION {
@@ -825,7 +841,7 @@ impl TargetDefinition {
     /// disk is looked at where the file can be read.
     fn peer_problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
-        if self.arch != Arch::Aarch64 {
+        if self.arch == Some(Arch::X86_64) {
             problems.push(
                 "arch: a `backend: peer` target runs on the host's own processor, so it must be `aarch64`; write `arch: aarch64`, or leave out `backend` to emulate it"
                     .to_string(),
@@ -2340,6 +2356,12 @@ mod tests {
         assert_eq!(of(&[("arch", json!("x86_64"))]), Vec::<String>::new());
         let read: TargetDefinition = serde_json::from_value(good.clone()).unwrap();
         assert!(read.is_workspace() && !read.is_peer());
+        // Left out, it stays left out: nothing is written for the host's.
+        let mut without = good.clone();
+        without.as_object_mut().unwrap().remove("arch");
+        let left_out: TargetDefinition = serde_json::from_value(without.clone()).unwrap();
+        assert_eq!(left_out.problems(), Vec::<String>::new());
+        assert_eq!(serde_json::to_value(&left_out).unwrap(), without);
         assert!(read.referenced_files().is_empty());
         for (field, value) in [
             ("image", json!("out/disk.img")),
@@ -2505,7 +2527,7 @@ mod tests {
         };
         let cases: Vec<(Vec<String>, &str, &str)> = vec![
             (
-                of(&|t| t.arch = Arch::X86_64),
+                of(&|t| t.arch = Some(Arch::X86_64)),
                 "arch:",
                 "write `arch: aarch64`",
             ),
@@ -2569,7 +2591,7 @@ mod tests {
         }
         // An x86_64 one with `bios`: both named, once each.
         let both = of(&|t| {
-            t.arch = Arch::X86_64;
+            t.arch = Some(Arch::X86_64);
             t.firmware = Some(Firmware::Bios);
         });
         assert_eq!(both.len(), 2, "{both:?}");
@@ -2643,6 +2665,22 @@ mod tests {
     }
 
     #[test]
+    fn only_a_workspace_may_leave_its_architecture_out() {
+        for backend in [
+            None,
+            Some(TargetBackend::Emulated),
+            Some(TargetBackend::Peer),
+        ] {
+            let mut target = minimal();
+            target.backend = backend;
+            target.arch = None;
+            let problems = target.problems();
+            assert_eq!(problems.len(), 1, "{backend:?}: {problems:?}");
+            assert!(problems[0].starts_with("arch: write "), "{problems:?}");
+        }
+    }
+
+    #[test]
     fn each_problem_names_its_field() {
         let cases: Vec<(Vec<String>, &str)> = vec![
             (
@@ -2659,7 +2697,7 @@ mod tests {
             ),
             (
                 problems_of(|t| {
-                    t.arch = Arch::Aarch64;
+                    t.arch = Some(Arch::Aarch64);
                     t.firmware = Some(Firmware::Bios);
                 }),
                 "firmware",

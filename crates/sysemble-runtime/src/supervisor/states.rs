@@ -638,7 +638,7 @@ impl Supervisor {
                 sha256: helper_sha256.to_string(),
             },
             host: host_system(),
-            arch: plan.target.arch,
+            arch: self.arch_beside(&plan.target),
             cpus: plan.target.cpus(),
             memory_mb: plan.target.memory_mb(),
             display: MachineDisplay::default(),

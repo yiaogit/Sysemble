@@ -272,6 +272,7 @@ pub fn environment_differences(original: &Value, replayed: &Value) -> Vec<String
         ("emulator version", "/inputs/emulator/version"),
         ("emulated machine", "/inputs/emulator/machine"),
         ("emulator acceleration", "/inputs/emulator/accel"),
+        ("architecture", "/machine/arch"),
         ("host system version", "/machine/host/version"),
         ("host system build", "/machine/host/build"),
         ("helper digest", "/machine/helper/sha256"),

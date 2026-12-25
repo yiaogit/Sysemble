@@ -54,7 +54,11 @@ impl Host {
     /// A workspace `dev` without a firewall, kept as the state it returns,
     /// and then with one.
     fn worked(tag: &str) -> (Self, String) {
-        let host = Self::new(tag);
+        Self::worked_on(Fixture::new(tag))
+    }
+
+    fn worked_on(fixture: Fixture) -> (Self, String) {
+        let host = Self::on(fixture);
         let up = host.client.up("dev", &host.fixture.repo, json!({}));
         assert_eq!(up["result"]["state"], "succeeded", "{up}");
         fs::create_dir_all(host.fixture.repo.join("tools")).unwrap();
@@ -228,6 +232,61 @@ fn a_verdict_from_a_host_with_another_processor_is_told_from_one_that_differs() 
     assert!(to.executor.machines.lock().unwrap().is_empty());
     let listed = to.client.call("evidence.list", json!({}));
     assert_eq!(result(&listed)["evidence"], json!([]), "{listed}");
+}
+
+/// A host with `arch`, and its image for that.
+fn host_with(tag: &str, arch: sysemble_api::Arch) -> Fixture {
+    let fixture = Fixture::new(tag);
+    if arch == sysemble_api::Arch::X86_64 {
+        let manifest = fixture.image_root.join("0.5.0/sysemble-vm.json");
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(&manifest, text.replace("arm64", "amd64")).unwrap();
+    }
+    *fixture.arch.lock().unwrap() = arch;
+    fixture
+}
+
+/// One definition for workspaces of either processor: what it leaves out is
+/// in the evidence, and a replay goes by that.
+#[test]
+fn a_definition_without_an_architecture_fits_both_and_the_evidence_has_the_real_one() {
+    use sysemble_api::Arch;
+    let mut of_the_definition = Vec::new();
+    for (arch, name, other) in [
+        (Arch::Aarch64, "aarch64", Arch::X86_64),
+        (Arch::X86_64, "x86_64", Arch::Aarch64),
+    ] {
+        let (from, _) = Host::worked_on(host_with("own-any", arch));
+        from.write("target.yaml", &TARGET.replace("arch: aarch64\n", ""));
+        let id = from.verified();
+        let manifest = from.manifest(&id);
+        assert_eq!(manifest["verdict"], "pass", "{manifest}");
+        assert_eq!(manifest["machine"]["arch"], name, "{manifest}");
+        of_the_definition.push(manifest["inputs"]["target_sha256"].clone());
+
+        let (file, bundle) = (from.state_of(&id), from.bundle(&id));
+        let kept = fs::read_to_string(bundle.join("evidence/target.yaml")).unwrap();
+        assert!(!kept.contains("arch"), "{kept}");
+        let report = fs::read_to_string(bundle.join("report.html")).unwrap();
+        assert!(report.contains(name), "{report}");
+
+        for (here, exit_code) in [(arch, Some(0)), (other, None)] {
+            let to = Host::on(host_with("own-any-to", here));
+            let state = to.take(&file);
+            let asked = json!({"bundle": bundle, "state": state});
+            if let Some(exit_code) = exit_code {
+                let job = to.job("verify.replay", asked);
+                assert_eq!(job["exit_code"], exit_code, "{job}");
+                continue;
+            }
+            let said = to.client.call("verify.replay", asked);
+            assert_eq!(error_code(&said), "SYSEMBLE_HOST_UNSUPPORTED", "{said}");
+            let why = format!("given on a machine with {name}, and this host");
+            assert!(error_message(&said).contains(&why), "{said}");
+            assert!(to.executor.machines.lock().unwrap().is_empty());
+        }
+    }
+    assert_eq!(of_the_definition[0], of_the_definition[1]);
 }
 
 #[test]
