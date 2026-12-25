@@ -5,15 +5,16 @@
 //!   1. picks the baseline disk (the `--from` checkpoint, else the workspace
 //!      head checkpoint, else the base image);
 //!   2. makes a temporary, crash-consistent snapshot of the workspace disk
-//!      (freeze → clone → thaw) without adding a checkpoint, moving the head or
-//!      taking a checkpoint number;
+//!      (freeze → clone → thaw; where the file system cannot clone: freeze →
+//!      pause → copy → resume → thaw) without adding a checkpoint, moving the
+//!      head or taking a checkpoint number;
 //!   3. starts a validation machine with the two disks read-only;
 //!   4. delivers `sysemble-guest` and runs
 //!      `sysemble-guest diff --old /dev/vdb --new /dev/vdc --json`;
 //!   5. destroys the machine, removes the temporary snapshot and returns the
 //!      tool's JSON plus `baseline` and `timings_ms`.
 //!
-//! The workspace is reserved only for the freeze+clone step; the rest runs in
+//! The workspace is reserved only for the snapshot; the rest runs in
 //! the validation machine while the agent can keep using the workspace.
 
 use std::fs;
@@ -453,15 +454,22 @@ impl TemporarySnapshot {
                         format!("the workspace freeze tool failed: {error}"),
                     )
                 })?;
-            let cloned = clone_disk(&source, &self.disk);
+            let shared = share_disk(&source, &self.disk);
+            let pausing = matches!(shared, Ok(false));
+            let made = if pausing {
+                copy_paused(supervisor, env, &source, &self.disk)
+            } else {
+                shared.map(drop).map_err(not_cloned)
+            };
             freeze.close_stdin();
-            cloned.map_err(|error| {
-                ApiError::internal(format!("cannot clone the workspace disk: {error}"))
-            })?;
+            if pausing {
+                // The guest's clock stood still with the machine. A clock
+                // that is behind does not make the snapshot a worse one.
+                let _ = supervisor.executor().sync_clock(&access);
+            }
+            made?;
         } else {
-            clone_disk(&source, &self.disk).map_err(|error| {
-                ApiError::internal(format!("cannot clone the workspace disk: {error}"))
-            })?;
+            clone_disk(&source, &self.disk).map_err(not_cloned)?;
         }
         Ok(())
     }
@@ -498,9 +506,57 @@ fn summarize(text: &str) -> String {
     }
 }
 
-/// Clone one file. macOS uses `clonefile(2)`, Linux `FICLONE`; where that
-/// cannot be, and on other hosts, the file is copied.
+fn not_cloned(error: io::Error) -> ApiError {
+    ApiError::internal(format!("cannot clone the workspace disk: {error}"))
+}
+
+/// Copy the disk of a running workspace whose file systems are frozen. The
+/// guest's tool thaws them by itself after a while, and a copy may take longer
+/// than that; so, as for a checkpoint, the machine stands still meanwhile, and
+/// its time with it. It goes on in any case, also when the copy failed.
+fn copy_paused(
+    supervisor: &crate::supervisor::Supervisor,
+    env: &str,
+    source: &Path,
+    destination: &Path,
+) -> Result<(), ApiError> {
+    let failed = |what: &str, error: ApiError| {
+        ApiError::new(
+            ErrorCode::SysembleGuestUnreachable,
+            format!(
+                "helper {what} for the temporary checkpoint failed: {}",
+                error.message
+            ),
+        )
+    };
+    let copied = supervisor
+        .helper_command(env, "pause")
+        .map_err(|error| failed("pause", error))
+        .and_then(|_| clone_disk(source, destination).map_err(not_cloned));
+    let resumed = supervisor
+        .helper_command(env, "resume")
+        .map_err(|error| failed("resume", error));
+    copied?;
+    resumed?;
+    Ok(())
+}
+
+/// Clone one file; where that cannot be, copy it.
 fn clone_disk(source: &Path, destination: &Path) -> io::Result<()> {
+    if share_disk(source, destination)? {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    crate::reflink::clone_or_copy(source, destination)?;
+    #[cfg(not(target_os = "linux"))]
+    fs::copy(source, destination)?;
+    Ok(())
+}
+
+/// Clone one file, which takes no time however large it is: with
+/// `clonefile(2)` on macOS, with `FICLONE` on Linux. `false`, and nothing has
+/// the name `destination`, where that cannot be.
+fn share_disk(source: &Path, destination: &Path) -> io::Result<bool> {
     if destination.exists() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -516,16 +572,17 @@ fn clone_disk(source: &Path, destination: &Path) -> io::Result<()> {
         ) {
             // SAFETY: both paths are valid NUL-terminated C strings.
             let result = unsafe { clonefile(src.as_ptr(), dst.as_ptr(), 0) };
-            if result == 0 {
-                return Ok(());
-            }
+            return Ok(result == 0);
         }
     }
     #[cfg(target_os = "linux")]
-    crate::reflink::clone_or_copy(source, destination)?;
+    {
+        crate::reflink::clone_to(&fs::File::open(source)?, destination)
+    }
     #[cfg(not(target_os = "linux"))]
-    fs::copy(source, destination)?;
-    Ok(())
+    {
+        Ok(false)
+    }
 }
 
 #[cfg(target_os = "macos")]

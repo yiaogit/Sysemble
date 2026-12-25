@@ -2119,7 +2119,11 @@ impl Supervisor {
         frame::clear_files(&self.paths(name));
     }
 
-    fn helper_command(&self, name: &str, command: &str) -> Result<helper::HelperReply, ApiError> {
+    pub(crate) fn helper_command(
+        &self,
+        name: &str,
+        command: &str,
+    ) -> Result<helper::HelperReply, ApiError> {
         let mut helpers = self.helpers.lock().unwrap_or_else(|p| p.into_inner());
         let helper = helpers.get_mut(name).ok_or_else(|| {
             ApiError::new(
