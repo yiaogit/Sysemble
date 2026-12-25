@@ -1180,6 +1180,10 @@ impl Supervisor {
             let network_port = starts.and_then(peer_network_port);
             wants_outbound = starts.is_some_and(TargetDefinition::wants_outbound);
             let sound = starts.is_some_and(TargetDefinition::wants_sound);
+            if (wants_outbound || sound) && !self.peer_host().has_the_devices_of_0029() {
+                let field = if wants_outbound { "outbound" } else { "sound" };
+                return Err(super::peers::not_on_this_host(field));
+            }
             digest = definition_digest(text.as_deref().or(stored.as_deref()).unwrap_or_default());
             let grant = match &how {
                 UpAs::Allowed { grant, .. } if wants_outbound => Some(grant.clone()),

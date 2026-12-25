@@ -875,6 +875,28 @@ fn without_a_yes_the_runtime_itself_does_not_start_it() {
     assert!(given(&bench).is_empty());
 }
 
+/// A host whose machines have neither: nobody is asked for what cannot be.
+#[test]
+fn where_there_is_no_such_card_nobody_is_asked_and_nothing_starts() {
+    let bench = Bench::new("out-none");
+    bench.host.with(|state| state.without_devices = true);
+    for field in ["outbound", "sound"] {
+        bench.write("out.yaml", &format!("{PEER}{field}: true\n"));
+        for by in ["agent", "user"] {
+            let said = bench.ask(by, "target.up", json!({"env": "dev", "file": "out.yaml"}));
+            assert_eq!(error_code(&said), "SYSEMBLE_HOST_UNSUPPORTED", "{said}");
+            assert!(error_message(&said).starts_with(field), "{said}");
+        }
+    }
+    let listed = bench.ask("agent", "approval.list", json!({}));
+    assert_eq!(ok(&listed)["approvals"], json!([]));
+    assert!(given(&bench).is_empty());
+    bench.write("plain.yaml", PEER);
+    let up = json!({"env": "dev", "file": "plain.yaml"});
+    ok(&bench.ask("agent", "target.up", up));
+    assert_eq!(given(&bench), [(false, false)]);
+}
+
 #[test]
 fn the_user_starts_it_at_once_and_a_plain_target_never_gets_the_card() {
     let bench = Bench::new("out-user");

@@ -458,6 +458,7 @@ fn read_receipt(receipt: &Value) -> Result<WindowState, ApiError> {
     Err(match receipt.get("error").and_then(Value::as_str) {
         Some("no screen") => no_graphical_session(),
         Some("the machine has stopped") => helper_gone(),
+        Some("a target has no window on Linux") => no_window_on_linux(),
         Some(reason) => helper_failed(reason),
         None => helper_failed("a failure without a reason"),
     })
@@ -592,6 +593,15 @@ fn no_graphical_session() -> ApiError {
     )
 }
 
+/// The helper of a Linux host has no window to open.
+fn no_window_on_linux() -> ApiError {
+    refused(
+        ErrorCode::SysembleHostUnsupported,
+        "Linux 宿主上的机器还没有原生窗口",
+        "看画面用 `target ui`，或 App 里这台机器的画面",
+    )
+}
+
 /// Row 10a: there is no helper to ask, or the machine has just stopped.
 fn helper_gone() -> ApiError {
     refused(
@@ -722,6 +732,7 @@ mod tests {
         for (error, expected) in [
             ("no screen", no_graphical_session()),
             ("the machine has stopped", helper_gone()),
+            ("a target has no window on Linux", no_window_on_linux()),
             (
                 "fullscreen did not settle",
                 helper_failed("fullscreen did not settle"),
@@ -745,6 +756,12 @@ mod tests {
     #[test]
     fn row_8_the_target_has_stopped() {
         let error = check(target_stopped, ErrorCode::SysembleTargetExited);
+        assert_eq!(error.details, None);
+    }
+
+    #[test]
+    fn a_linux_host_has_no_windows_yet_and_says_so() {
+        let error = check(no_window_on_linux, ErrorCode::SysembleHostUnsupported);
         assert_eq!(error.details, None);
     }
 
