@@ -2909,6 +2909,11 @@ impl Supervisor {
             let _ = helper.stop(self.config.helper_shutdown_timeout);
             return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
         }
+        for warning in &ready.warnings {
+            if !record.warnings.contains(warning) {
+                record.warnings.push(warning.clone());
+            }
+        }
         let guest_ip = if ready.guest_ip.is_empty() {
             read_trimmed(&paths.control().join("ip.txt"))
         } else {

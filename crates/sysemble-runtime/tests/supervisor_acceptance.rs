@@ -1003,6 +1003,25 @@ fn behavior_21_oplog_target_job_summary_and_verify() {
     assert_eq!(verify["result"]["ok"], true);
 }
 
+// Design 0037: what the helper has to say about a start that worked reaches
+// the user word for word, and belongs to that start alone.
+#[test]
+fn what_the_helper_warns_of_is_in_the_status_until_the_next_start() {
+    let fixture = Fixture::new("helper-warns");
+    fixture.set_mode("warn");
+    let runtime = fixture.start();
+    let client = Client::new(runtime.socket_path());
+    let said = json!(["no sandbox here", "the disk was copied"]);
+    assert_eq!(up_status(&client, "dev", &fixture.repo)["warnings"], said);
+    let status = client.call("env.status", json!({"env":"dev"}));
+    assert_eq!(status["result"]["warnings"], said, "{status}");
+
+    fixture.set_mode("ok");
+    client.call("env.down", json!({"env":"dev"}));
+    let status = up_status(&client, "dev", &fixture.repo);
+    assert_eq!(status["warnings"], json!([]), "{status}");
+}
+
 // K16: status/list must notice a dead helper before answering.
 #[test]
 fn k16_status_and_list_report_a_dead_helper() {

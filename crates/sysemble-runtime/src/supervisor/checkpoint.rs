@@ -95,14 +95,18 @@ pub fn clone_disk(src: &Path, dst: &Path) -> io::Result<Placed> {
 }
 
 /// On a Linux host, whose file system may well be one that cannot share
-/// blocks, a workspace says so in its warnings, once.
+/// blocks, a workspace says so in its warnings: once, also when the helper has
+/// said it already of the disk it made.
 pub(super) fn say_if_copied(warnings: &mut Vec<String>, placed: Placed) {
+    const CANNOT_SHARE: &str = "cannot share blocks between files";
     const COPIED: &str = "the file system of the Sysemble home cannot share blocks between files, \
          so the disk was copied: every checkpoint, restore and reset takes the time and the room \
          of a whole copy";
     if cfg!(target_os = "linux")
         && matches!(placed, Placed::Copied(_))
-        && !warnings.iter().any(|warning| warning == COPIED)
+        && !warnings
+            .iter()
+            .any(|warning| warning.contains(CANNOT_SHARE))
     {
         warnings.push(COPIED.to_string());
     }
@@ -148,6 +152,11 @@ mod tests {
         say_if_copied(&mut warnings, Placed::Copied(2));
         assert_eq!(warnings.len(), 2);
         assert!(warnings[1].contains("copied"));
+
+        let helper = "the file system cannot share blocks between files, so the disk was copied";
+        let mut warnings = vec![helper.to_string()];
+        say_if_copied(&mut warnings, Placed::Copied(1));
+        assert_eq!(warnings, [helper]);
     }
 
     #[test]

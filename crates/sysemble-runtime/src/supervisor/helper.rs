@@ -46,6 +46,9 @@ pub struct HelperReady {
     pub ssh_port: u16,
     pub started_at: String,
     pub state: String,
+    /// What the user should know about this start though it worked, in the
+    /// helper's words. Only the Linux helper has any (design 0037 §5).
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -559,6 +562,14 @@ impl Helper {
                 ssh_port: self.ssh_port,
                 started_at: self.started_at.clone(),
                 state: self.state.clone(),
+                warnings: value
+                    .get("warnings")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
             });
         }
         if event == Some("teardown") {
