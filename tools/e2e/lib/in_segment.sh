@@ -3,10 +3,10 @@
 # S39), checks R860-R869. Sourced after the VS segment; it uses the MP
 # segment's helpers.
 #
-# The disc is Debian's own small arm64 one with the answers in it, made
-# inside a workspace (tools/e2e/fixtures/in/make-disc.sh: the host downloads
-# nothing) and kept for the next run. Its installer asks nothing, has no
-# network, leaves no boot loader where every firmware looks, and powers off
+# The disc is Debian's own small one for the host's processor with the answers
+# in it, made inside a workspace (tools/e2e/fixtures/in/make-disc.sh: the host
+# downloads nothing) and kept for the next run. Its installer asks nothing, has
+# no network, leaves no boot loader where every firmware looks, and powers off
 # when it is done. Installing is the user's: the requests go through the test
 # host's door for the user. No window is put on the screen.
 
@@ -93,16 +93,16 @@ in_begin() {
 # The disc: kept by what it is made from, or made now.
 in_disc() {
   local fixtures="$ROOT/tools/e2e/fixtures/in" cache="$ROOT/target/e2e-cache/in" key
-  key=$(cat "$fixtures"/* | shasum -a 256 | cut -c1-16)
+  key=$(cat "$fixtures"/* | $SHA256 | cut -c1-16)
   IN_DISC="$cache/disc-$key.iso"
-  if [ -s "$IN_DISC" ] && [ "$(cat "$IN_DISC.sha256" 2>/dev/null)" = "$(shasum -a 256 "$IN_DISC" | awk '{print $1}')" ]; then
+  if [ -s "$IN_DISC" ] && [ "$(cat "$IN_DISC.sha256" 2>/dev/null)" = "$($SHA256 "$IN_DISC" | awk '{print $1}')" ]; then
     IN_HOW="kept from an earlier run"
   else
     mkdir -p "$cache" "$IN_DIR/repo/in" && cp "$fixtures"/* "$IN_DIR/repo/in/" || return 1
     run_cli_timeout 1500 env exec "$IN_ENV" --timeout 1400 --json -- sh /work/in/make-disc.sh /work/in /work/out
     [ "$RC" -eq 0 ] && [ -s "$IN_DIR/repo/out/disc.iso" ] || { IN_HOW="rc=$RC $(in_show "$OUT" 500)"; return 1; }
     mv "$IN_DIR/repo/out/disc.iso" "$IN_DISC" || return 1
-    shasum -a 256 "$IN_DISC" | awk '{print $1}' >"$IN_DISC.sha256"
+    $SHA256 "$IN_DISC" | awk '{print $1}' >"$IN_DISC.sha256"
     IN_HOW="made in the workspace"
   fi
   IN_DISC_SHA=$(cat "$IN_DISC.sha256")
@@ -126,7 +126,7 @@ r860() {
   if ! in_begin; then fail "a workspace did not start: $(in_show "$OUT") $(in_show "$HOST_LOG")"; return 0; fi
   if ! in_disc; then fail "no installer disc: ${IN_HOW:-unknown}"; return 0; fi
   IN_READY=1
-  pass "an installer disc of $(( $(stat -f %z "$IN_DISC") / 1048576 )) MB, $IN_HOW"
+  pass "an installer disc of $(( $(file_bytes "$IN_DISC") / 1048576 )) MB, $IN_HOW"
 }
 
 # Starting is the user's, and an agent sees nothing of it.
@@ -157,7 +157,7 @@ r862() {
   local started; started=$(date +%s)
   if ! in_until stopped 1500; then in_add "the installer was not done after 25 minutes"; in_done; return 0; fi
   [ "$(in_value '.result.installs[0].disks | length')" = 0 ] || in_add "disks: $(in_show "$IN_ANSWER" 400)"
-  [ "$(shasum -a 256 "$IN_DISC" | awk '{print $1}')" = "$IN_DISC_SHA" ] || in_add "the disc's file was changed"
+  [ "$($SHA256 "$IN_DISC" | awk '{print $1}')" = "$IN_DISC_SHA" ] || in_add "the disc's file was changed"
   [ -z "$IN_PROBLEMS" ] && IN_INSTALLED=1
   in_done "the installer ran from the disc and powered the machine off after $(( $(date +%s) - started )) s; the disc is unchanged"
 }
@@ -192,7 +192,7 @@ for path, word in ((sys.argv[1], b"WRITE-TO-ME"), (sys.argv[2], b"ONLY-READ-ME")
         f.truncate(8 << 20)
         f.write(word)
 PY
-  local before; before=$(shasum -a 256 "$note" | awk '{print $1}')
+  local before; before=$($SHA256 "$note" | awk '{print $1}')
   in_user install.attach "{\"name\":\"$IN_NAME\",\"size_gb\":1}"; [ -z "$(in_code)" ] || in_add "an empty disk: $(in_show "$IN_ANSWER")"
   in_user install.attach "$(jq -cn --arg n "$IN_NAME" --arg i "$stick" '{name: $n, image: $i, readonly: false}')"; [ -z "$(in_code)" ] || in_add "a stick: $(in_show "$IN_ANSWER")"
   in_user install.attach "$(jq -cn --arg n "$IN_NAME" --arg i "$note" '{name: $n, image: $i, readonly: true}')"; [ -z "$(in_code)" ] || in_add "a read-only stick: $(in_show "$IN_ANSWER")"
@@ -208,7 +208,7 @@ PY
   [ -z "$IN_PROBLEMS" ] || in_add "it said: $(printf '%s' "$said" | tr '\n' '|')"
   in_user install.stop "$(in_name)"; [ "$(in_value '.result.state')" = stopped ] || in_add "the power button again: $(in_show "$IN_ANSWER")"
   [ "$(dd if="$stick" bs=4096 skip=1 count=1 2>/dev/null | head -c 20)" = WRITTEN-BY-THE-GUEST ] || in_add "the stick's file does not have what the guest wrote"
-  [ "$(shasum -a 256 "$note" | awk '{print $1}')" = "$before" ] || in_add "the read-only stick's file was changed"
+  [ "$($SHA256 "$note" | awk '{print $1}')" = "$before" ] || in_add "the read-only stick's file was changed"
   in_done "off by the power button in $took ms; the disk grew from 6 to 8 GB, a 1 GB disk is vdb, both sticks and the disc are there as told"
 }
 
@@ -230,7 +230,7 @@ r865() {
   # (design 0031 section 6.4). The later checks need it running.
   local disk before gb
   disk="$IN_DIR/home/workspaces/$IN_ENV/vm-disk.img"
-  before=$(stat -f %z "$disk")
+  before=$(file_bytes "$disk")
   gb=$(( before / 1073741824 + 2 ))
   in_user env.grow "{\"env\":\"$IN_ENV\",\"disk_gb\":$gb}"
   [ "$(in_value '.result | "\(.disk_bytes_before) \(.disk_bytes)"')" = "$before $(( gb * 1073741824 ))" ] || in_add "env.grow: $(in_show "$IN_ANSWER")"
@@ -260,7 +260,7 @@ r866() {
   IN_IMAGE_SHA=$(in_value '.result.sha256')
   started=$(( $(now_ms) - started ))
   [ ! -e "$IN_DIR/home/installs/$IN_NAME" ] || in_add "the installation's directory is still there"
-  [ "$(shasum -a 256 "$IN_DIR/home/local-images/$IN_NAME/disk.img" | awk '{print $1}')" = "$IN_IMAGE_SHA" ] || in_add "the image's digest is not its disk's"
+  [ "$($SHA256 "$IN_DIR/home/local-images/$IN_NAME/disk.img" | awk '{print $1}')" = "$IN_IMAGE_SHA" ] || in_add "the image's digest is not its disk's"
   [ -e "$IN_DIR/stick.img" ] && [ -e "$IN_DISC" ] || in_add "a file of the user's is gone"
   IN_IMAGE=1
   in_done "powered off and made into local:$IN_NAME in $started ms"
@@ -271,7 +271,7 @@ r866() {
 r867() {
   in_need 2 || return 0
   mkdir -p "$MP_REPO/in"
-  printf 'apiVersion: sysemble.dev/target/v1\nimage: local:%s\narch: aarch64\nbackend: peer\ncpus: 2\nmemory_mb: 2048\ndisks:\n  - size_gb: 1\n' "$IN_NAME" >"$MP_REPO/in/peer.yaml"
+  printf 'apiVersion: sysemble.dev/target/v1\nimage: local:%s\narch: %s\nbackend: peer\ncpus: 2\nmemory_mb: 2048\ndisks:\n  - size_gb: 1\n' "$IN_NAME" "$GUEST_ARCH" >"$MP_REPO/in/peer.yaml"
   run_cli_timeout 300 target up "$IN_ENV" --name pi --file in/peer.yaml --json
   [ "$RC" -eq 0 ] || { in_add "target up rc=$RC: $(in_show "$OUT" 600)"; in_done; return 0; }
   run_cli_timeout 180 target wait "$IN_ENV" --name pi --serial "MACHINE-END" --timeout 150 --json
@@ -281,14 +281,14 @@ r867() {
   grep -q '^DISK vda 16777216' "$log" && grep -q '^DISK vdb 2097152' "$log" || in_add "its disks: $(grep '^DISK' "$log" | tr '\n' '|')"
   run_cli_timeout 120 target down "$IN_ENV" --name pi --json
   [ "$RC" -eq 0 ] || in_add "target down rc=$RC"
-  [ "$(shasum -a 256 "$IN_DIR/home/local-images/$IN_NAME/disk.img" | awk '{print $1}')" = "$IN_IMAGE_SHA" ] || in_add "the image was changed"
+  [ "$($SHA256 "$IN_DIR/home/local-images/$IN_NAME/disk.img" | awk '{print $1}')" = "$IN_IMAGE_SHA" ] || in_add "the image was changed"
   in_done "an agent's peer target starts from local:$IN_NAME with a second disk; the image is unchanged"
 }
 
 # A sealed verdict on the image.
 r868() {
   in_need 2 || return 0
-  printf 'apiVersion: sysemble.dev/target/v1\nimage: local:%s\narch: aarch64\nbackend: peer\ncpus: 2\nmemory_mb: 2048\n' "$IN_NAME" >"$MP_REPO/in/judged.yaml"
+  printf 'apiVersion: sysemble.dev/target/v1\nimage: local:%s\narch: %s\nbackend: peer\ncpus: 2\nmemory_mb: 2048\n' "$IN_NAME" "$GUEST_ARCH" >"$MP_REPO/in/judged.yaml"
   printf 'apiVersion: sysemble.dev/check/v1\ntarget: in/judged.yaml\nsteps:\n  - boot: {}\n  - wait: {serial: "MACHINE-END", timeout: 180}\n  - assert: {serial: "CARDS lo"}\n' >"$MP_REPO/in/check.yaml"
   run_cli_timeout 900 verify "$IN_ENV" --file in/check.yaml --wait=800 --json
   [ "$RC" -eq 0 ] && [ "$(jqr '.data.result.verdict' "$OUT")" = pass ] || { in_add "verify rc=$RC: $(in_show "$OUT" 600)"; in_done; return 0; }
@@ -296,7 +296,7 @@ r868() {
   manifest=$(find "$IN_DIR/home/evidence" -name manifest.json -path "*$evidence*" | head -1)
   jq -e --arg image "local:$IN_NAME" --arg sha "$IN_IMAGE_SHA" '[.. | strings] | (index($image) != null) and (index($sha) != null)' "$manifest" >/dev/null 2>&1 \
     || in_add "the evidence does not name the image and its digest: $(jq -c '.inputs' "$manifest" 2>/dev/null | cut -c1-400)"
-  jq -r '.machine.boot' "$manifest" 2>/dev/null | grep -q '^efi, variable store of the local image, sha256 [0-9a-f]\{64\}$' || in_add "machine.boot: $(jq -r '.machine.boot' "$manifest" 2>/dev/null)"
+  jq -r '.machine.boot' "$manifest" 2>/dev/null | grep -Eq "$PEER_BOOT_LOCAL" || in_add "machine.boot: $(jq -r '.machine.boot' "$manifest" 2>/dev/null)"
   in_done "a sealed verdict on local:$IN_NAME; the evidence names it, its digest and the variable store's"
 }
 

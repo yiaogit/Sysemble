@@ -20,6 +20,8 @@ Linux)
   PEER_DISK="virtio-blk cached+fdatasync" # what a peer target has
   PEER_KEYBOARD=ps/2
   PEER_BOOT='^efi, [^ /]+ sha256 [0-9a-f]{64}, new variable store from [^ /]+ sha256 [0-9a-f]{64}$'
+  # One that starts from a local image, with the image's variable store.
+  PEER_BOOT_LOCAL='^efi, [^ /]+ sha256 [0-9a-f]{64}, variable store of the local image, sha256 [0-9a-f]{64}$'
   HOST_HELPER=engine/vm/linux/target/release/sysemble-vm
   HOST_CARGO=cargo
   # Checkpoints are copies of a 12 GiB disk, and /tmp is often in memory.
@@ -120,6 +122,7 @@ Linux)
   PEER_DISK="virtio-blk cached+fsync"
   PEER_KEYBOARD=usb
   PEER_BOOT='^efi, new variable store$'
+  PEER_BOOT_LOCAL='^efi, variable store of the local image, sha256 [0-9a-f]{64}$'
   HOST_HELPER=engine/vm/macos/.build/release/sysemble-vm
   HOST_CARGO=""                # that of use_toolchain
   HOST_TMP=/tmp
