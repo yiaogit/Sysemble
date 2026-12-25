@@ -527,7 +527,8 @@ impl Supervisor {
             .collect()
     }
 
-    fn peer_suspended(&self, name: &str, which: &str) -> bool {
+    /// Whether peer target `which` of workspace `name` is suspended.
+    pub(super) fn peer_suspended(&self, name: &str, which: &str) -> bool {
         self.peer_driver(name, which, None)
             .saved_place()
             .load()

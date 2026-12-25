@@ -64,7 +64,7 @@
     backends: new Map(), // by "workspace/target": { backend, devices }, what kind of machine it is
     budget: null, // { text, at }: the runtime's summary, for the memory budget
     pending: null, // { env, action } while something is done to a workspace; `step`: which of its machines, null for itself
-    kept: new Map(), // by "workspace/target": { seq, kept, never }, what was read of a target that does not run
+    kept: new Map(), // by "workspace/target": { seq, kept }, what was read of a suspended target
     fastWanted: true, // the live picture of a target opens when it can
     backend: null, // { env, name, backend, window, devices, forwards, suspend, at } from target.status
     closing: new Set(), // the forwards being closed, by their key
@@ -2074,23 +2074,21 @@
     const answer = await read("target.list", { env });
     const targets = answer.ok ? list(answer.data.targets) : null;
     // What kind of machine a target is does not change while it exists; it
-    // is asked once. Only a peer target takes memory of this Mac. That one is
-    // suspended the list does not say: in the user's hands one that does not
-    // run is asked, again whenever something was recorded; not an emulated
-    // one, for which asking means going into the workspace.
+    // is asked once. Only a peer target takes memory of this Mac. One that is
+    // suspended is asked since when and whether it can go on here, again
+    // whenever something was recorded.
     const seq = lastSeq();
-    const mine = logic.userHas(stationOf(env));
     for (const target of targets || []) {
       const key = `${env}/${target.name}`;
       const running = target.state === "running";
-      if (running) ui.kept.delete(key);
+      if (!target.suspended) ui.kept.delete(key);
       const known = ui.kept.get(key);
-      if (running ? !ui.backends.has(key) : mine && !(known && (known.seq === seq || known.never)) && (ui.backends.get(key) || {}).backend !== "emulated") {
+      if (target.suspended ? !(known && known.seq === seq) : running && !ui.backends.has(key)) {
         const status = await read("target.status", { env, name: target.name });
         if (status.ok && status.data.backend && running) ui.backends.set(key, { backend: status.data.backend, devices: logic.targetDevices(status.data) });
-        if (status.ok && !running) ui.kept.set(key, { seq, kept: logic.keptMemory(status.data.suspend), never: status.data.backend === "emulated" });
+        if (status.ok && target.suspended) ui.kept.set(key, { seq, kept: logic.keptMemory(status.data.suspend) });
       }
-      target.kept = running || !mine ? null : (ui.kept.get(key) || {}).kept || null;
+      target.kept = (ui.kept.get(key) || {}).kept || null;
       target.peer = Boolean(target.kept) || (ui.backends.get(key) || {}).backend === "peer";
     }
     ui.targets.set(env, { list: targets, at: Date.now() });

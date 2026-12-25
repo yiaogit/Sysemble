@@ -1303,6 +1303,7 @@ impl Supervisor {
                 }
             }
             targets.push(TargetSummary {
+                suspended: record.is_peer() && self.peer_suspended(&name, &target),
                 name: target,
                 state,
                 memory_mb: record.memory_mb,

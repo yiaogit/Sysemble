@@ -1260,7 +1260,7 @@
         const ready = at && at.list.state === "ready";
         // Inside a suspended workspace an emulated target is paused with it.
         const state = (target) => (ready || target.state === "stopped" ? target.state : at.list.suspended ? "paused" : "stopped");
-        return { ok: true, data: { targets: (at && fleet.get(args.params.env) || []).map((target) => ({ ...target, state: state(target) })) }, error: null };
+        return { ok: true, data: { targets: (at && fleet.get(args.params.env) || []).map((target) => ({ ...target, state: state(target), ...(keptOf.has(`${args.params.env}/${target.name}`) ? { suspended: true } : {}) })) }, error: null };
       }
       if (command === "read_method" && args.method === "target.status") {
         const { env, name: asked } = args.params;

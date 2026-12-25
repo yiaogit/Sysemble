@@ -778,8 +778,14 @@ fn a_workspace_waits_for_its_peer_targets_and_they_for_it() {
     let error = bench.refused_to(Peer, "resume", "SYSEMBLE_BUSY");
     assert!(error["next"].as_str().unwrap().contains("工位"), "{error}");
     assert_eq!(bench.suspension(Peer)["suspended"], true);
+    let listed = || bench.call("target.list", dev()).unwrap()["targets"][0].clone();
+    assert_eq!(listed()["state"], "stopped");
+    assert_eq!(listed()["suspended"], true);
     bench.act(Workspace, "resume");
+    assert_eq!(listed()["suspended"], true);
     bench.act(Peer, "resume");
+    assert_eq!(listed()["state"], "running");
+    assert_eq!(listed().get("suspended"), None);
     assert_eq!(bench.memory(Peer), word);
 }
 

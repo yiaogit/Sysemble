@@ -2136,6 +2136,9 @@ pub struct TargetSummary {
     /// 接着的网络，按定义里的顺序。
     pub networks: Vec<String>,
     pub made_by: super::MadeBy,
+    /// 平级被测机是否挂起着（内存存在文件里）；没有挂起时没有这一项，`state` 是 `stopped`。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspended: bool,
 }
 
 /// Result of `target.list`.

@@ -16260,6 +16260,10 @@
                       "type": "string"
                     }
                   ]
+                },
+                "suspended": {
+                  "description": "平级被测机是否挂起着（内存存在文件里）；没有挂起时没有这一项，`state` 是 `stopped`。",
+                  "type": "boolean"
                 }
               },
               "required": [
