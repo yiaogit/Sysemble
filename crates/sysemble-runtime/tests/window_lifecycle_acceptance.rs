@@ -850,9 +850,15 @@ impl Alone {
         self.supervisor.handback(&params, "s").unwrap().warnings
     }
 
+    /// Without the one that is about the host: a Linux file system that cannot
+    /// share blocks, as `/tmp` often is, has the checkpoints copied.
     fn warnings(&self, env: &str) -> Vec<String> {
         let params = serde_json::from_value(json!({"env": env})).unwrap();
-        self.supervisor.status(&params, "s").unwrap().warnings
+        let mut warnings = self.supervisor.status(&params, "s").unwrap().warnings;
+        if cfg!(target_os = "linux") {
+            warnings.retain(|warning| !warning.contains("cannot share blocks between files"));
+        }
+        warnings
     }
 }
 
