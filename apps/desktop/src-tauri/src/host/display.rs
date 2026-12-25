@@ -298,10 +298,13 @@ impl Display {
                 picture.keys_by_position,
             )
         };
+        // One further than the pixel that is meant: the emulator makes an
+        // absolute position of it and rounds down, and the guest's pointer
+        // ends up one short otherwise (LX19).
         let inside = |x: u32, y: u32| {
             (
-                x.min(width as u32 - 1) as u16,
-                y.min(height as u32 - 1) as u16,
+                x.min(width as u32 - 1) as u16 + 1,
+                y.min(height as u32 - 1) as u16 + 1,
             )
         };
         let mut bytes = Vec::new();
@@ -669,12 +672,35 @@ mod tests {
             ])
             .unwrap();
         assert_eq!(sent, 4);
-        assert_eq!(server.read(6), [5, 1, 0, 10, 0, 20]);
+        assert_eq!(server.read(6), [5, 1, 0, 11, 0, 21]);
         // Off the screen is its edge; only the three buttons are buttons.
-        assert_eq!(server.read(6), [5, 7, 0, 99, 0, 49]);
-        let up = [5, 8, 0, 3, 0, 4, 5, 0, 0, 3, 0, 4];
+        assert_eq!(server.read(6), [5, 7, 0, 100, 0, 50]);
+        let up = [5, 8, 0, 4, 0, 5, 5, 0, 0, 4, 0, 5];
         assert_eq!(server.read(24), [up, up].concat());
-        assert_eq!(server.read(12), [5, 16, 0, 3, 0, 4, 5, 0, 0, 3, 0, 4]);
+        assert_eq!(server.read(12), [5, 16, 0, 4, 0, 5, 5, 0, 0, 4, 0, 5]);
+    }
+
+    /// What the emulator and then the guest make of a position that was sent:
+    /// 0 to 32767 over the screen's side, rounded down both times.
+    #[test]
+    fn a_position_that_is_sent_comes_out_as_the_pixel_that_was_meant() {
+        for side in [640u16, 768, 800, 1024, 1080, 1280, 1366, 1920, 4096] {
+            let (display, mut server) = pair(side, 8);
+            for meant in (0..side).step_by(37).chain([1, side - 1]) {
+                display
+                    .touch(&[Touch::Pointer {
+                        x: meant.into(),
+                        y: 0,
+                        buttons: 0,
+                    }])
+                    .unwrap();
+                let bytes = server.read(6);
+                let sent = u32::from(u16::from_be_bytes([bytes[2], bytes[3]]));
+                let side = u32::from(side);
+                let axis = sent * 32767 / side;
+                assert_eq!(axis * side / 32768, u32::from(meant), "of {side}");
+            }
+        }
     }
 
     #[test]
