@@ -515,5 +515,56 @@ own_tree_writable ""; own_tree_writable "$TMP/never-was" && pass "clean-up: no t
 { grep -A14 '^cleanup() {' "$ROOT/tools/e2e/runtime_real.sh" | grep -q 'own_tree_writable "\$TMP"'; } \
   && pass "clean-up: runtime_real.sh uses it" || fail "runtime_real.sh does not use own_tree_writable"
 
+# 20. The search for a secret in the files of a home (R428).
+fb="$TMP/fb"; mkdir -p "$fb/home/sub" "$fb/out"
+python3 - "$fb" <<'PY'
+import os
+import sys
+
+home = sys.argv[1] + "/home/"
+needle = b"tok-0123456789abcdef"
+block = 8 << 20
+
+
+def sparse(name, size, writes):
+    with open(home + name, "wb") as f:
+        f.truncate(size)
+        for at, what in writes:
+            f.seek(at)
+            f.write(what)
+
+
+with open(home + "sub/log", "wb") as f:
+    f.write(b"a line\n" + needle + b"\nanother\n")
+sparse("sub/in-the-middle.img", 6 << 30, [(3 << 30, needle)])
+sparse("at-the-end.img", 2 << 30, [((2 << 30) - len(needle), needle)])
+# Across two blocks as they are read, in a file read whole and in a part of a
+# large one.
+sparse("across-small", 2 * block, [(block - 7, needle)])
+sparse("across-large.img", 1 << 30, [(0, b"x" * (3 * block)), (2 * block - 7, needle)])
+# What is not it: all but the last byte, the halves on both sides of a hole.
+sparse("almost.img", 1 << 30, [(5 << 20, needle[:-1] + b"X")])
+sparse("halves.img", 1 << 30, [((64 << 20) - 10, needle[:10]), (512 << 20, needle[10:])])
+sparse("nothing.img", 6 << 30, [])
+with open(sys.argv[1] + "/out/kept", "wb") as f:
+    f.write(needle)
+os.symlink("../out", home + "a-link")
+os.symlink("../out/kept", home + "a-file-link")
+os.mkfifo(home + "a-pipe")
+PY
+found=$(printf 'tok-0123456789abcdef' | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/home" 2>"$TMP/fb.err"; echo "rc=$?")
+want=$(printf '%s\n' "$fb/home/across-large.img" "$fb/home/across-small" "$fb/home/at-the-end.img" "$fb/home/sub/in-the-middle.img" "$fb/home/sub/log" "rc=0")
+[ "$found" = "$want" ] && pass "secret search: every file that has it, and no other" || fail "secret search: found [$found] $(head -c 200 "$TMP/fb.err")"
+found=$(printf 'tok-of-somebody-else' | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/home" 2>&1; echo "rc=$?")
+[ "$found" = "rc=0" ] && pass "secret search: nothing where there is none" || fail "secret search: found [$found]"
+python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/home" </dev/null >/dev/null 2>&1 && fail "secret search: looked for nothing" || pass "secret search: refuses to look for nothing"
+printf 'x' | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/no-such" >/dev/null 2>&1 && fail "secret search: a directory that is not there is clean" || pass "secret search: refuses a directory that is not there"
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$fb/home/sub/log"
+  printf 'tok-of-somebody-else' | python3 "$ROOT/tools/e2e/lib/find_bytes.py" "$fb/home" >/dev/null 2>"$TMP/fb.err"
+  { [ $? -eq 3 ] && grep -q 'sub/log' "$TMP/fb.err"; } && pass "secret search: says which file it could not read" || fail "secret search: an unreadable file passed for a clean one"
+fi
+rm -rf "$fb"
+
 printf '\nSUMMARY %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
