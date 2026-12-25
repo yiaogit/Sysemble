@@ -1760,6 +1760,9 @@ def a_target_shows_its_screen_and_takes_input(box):
                        ("dance", {})):
         answer = helper.ask(what, **more)
         box.check(answer["ok"] is False and isinstance(answer["error"], str), "%s is refused by name" % what, answer)
+    closed = helper.ask("window", id=5, action="close")
+    box.check(closed["ok"] is True and closed["id"] == 5 and closed["window"]["open"] is False,
+              "closing the window it does not have is done", closed)
     helper.ask("stop")
     helper.ends_with("stop-command", 0, "stop")
     box.check("system_powerdown" not in str(box.record()["events"]), "nobody pressed its power button")

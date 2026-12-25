@@ -381,7 +381,13 @@ impl<'a, G: Guest> Server<'a, G> {
                 "a target's memory cannot be saved on Linux",
             )),
             "window" => {
-                let mut line = control::refusal(command, "a target has no window on Linux");
+                // Closing what is not open is done, as on macOS: the runtime
+                // has every window closed before it saves a workspace.
+                let mut line = if object["action"] == "close" {
+                    json!({"ok": true, "cmd": command, "ms": 0})
+                } else {
+                    control::refusal(command, "a target has no window on Linux")
+                };
                 line["window"] = self.window();
                 if let Some(id) = object["id"].as_i64() {
                     line["id"] = json!(id);
