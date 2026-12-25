@@ -1,0 +1,231 @@
+{
+ "ready_s": 5.8,
+ "monitor": {
+  "return": {
+   "enabled": false
+  }
+ },
+ "desktop_at_rest_s": 9.1,
+ "screendump_png_ms": [
+  15.4,
+  12.3,
+  14.3,
+  12.5,
+  12.5
+ ],
+ "same_bytes_at_rest": 1,
+ "cmdline": "console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target sysemble.mode=env sysemble.display=1",
+ "modules": "bochs drm drm_kms_helper drm_shmem_helper drm_ttm_helper drm_vram_helper evdev psmouse usbhid virtio_gpu xhci_hcd xhci_pci",
+ "x": [
+  "root     /usr/lib/xorg/Xorg :0 vt7 -keeptty -nolisten tcp -s 0 -dpms -auth /tmp/serverauth.4DnKHHHjH5",
+  "[     5.835] (II) Loading sub module \"glamoregl\"",
+  "[     5.835] (II) LoadModule: \"glamoregl\"",
+  "[     5.835] (II) Loading /usr/lib/xorg/modules/libglamoregl.so",
+  "[     5.837] (II) Module glamoregl: vendor=\"X.Org Foundation\"",
+  "[     6.008] (II) modeset(0): Refusing to try glamor on llvmpipe",
+  "[     6.009] (II) modeset(0): glamor initialization failed",
+  "[     6.009] (II) modeset(0): ShadowFB: preferred NO, enabled NO",
+  "[     6.040] (II) Using input driver 'libinput' for 'Power Button'",
+  "[     6.060] (II) Using input driver 'libinput' for 'QEMU QEMU USB Tablet'",
+  "[     6.312] (II) Using input driver 'libinput' for 'AT Translated Set 2 keyboard'",
+  "[     6.342] (II) Using input driver 'libinput' for 'VirtualPS/2 VMware VMMouse'"
+ ],
+ "guest_used_mib": 318,
+ "qemu_memory_mib": {
+  "VmRSS": 685,
+  "RssAnon": 50,
+  "RssShmem": 576
+ },
+ "units_failed": "",
+ "cpu_at_rest_nobody_looking": 0.037,
+ "client": {
+  "connected_ms": 5,
+  "size": [
+   1280,
+   800
+  ]
+ },
+ "handed_over": [
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  },
+  {
+   "return": {}
+  }
+ ],
+ "client_sees_the_same": true,
+ "cpu_at_rest_with_a_client": 0.033,
+ "x_size": [
+  "1280",
+  "800"
+ ],
+ "pointer_sent_as_it_is": {
+  "points": 72,
+  "off_by": {
+   "+0 -1": 7,
+   "-1 +0": 8,
+   "-1 -1": 56
+  },
+  "median_ms": 0.7
+ },
+ "pointer_sent_one_further": {
+  "points": 72,
+  "off_by": {
+   "+0 +0": 55
+  },
+  "median_ms": 0.7
+ },
+ "buttons_as_x_has_them": {
+  "left": 1,
+  "middle": 2,
+  "right": 4,
+  "none": 0
+ },
+ "typed_with_a_pause_of_ms": {
+  "30": {
+   "characters": 224,
+   "ms": 6771,
+   "right": true,
+   "got": 224,
+   "different": null
+  },
+  "20": {
+   "characters": 224,
+   "ms": 4520,
+   "right": true,
+   "got": 224,
+   "different": null
+  },
+  "10": {
+   "characters": 224,
+   "ms": 2269,
+   "right": true,
+   "got": 224,
+   "different": null
+  }
+ },
+ "pause": {
+  "cmd": "pause",
+  "ms": 4,
+  "ok": true,
+  "paused": true,
+  "state": "running"
+ },
+ "resume": {
+  "cmd": "resume",
+  "ms": 1,
+  "ok": true,
+  "paused": false,
+  "state": "running"
+ },
+ "typed_around_a_pause": {
+  "client": {
+   "ms": 0
+  },
+  "file": "after\n",
+  "picture": "119f8025faf9f491"
+ },
+ "held_when_the_client_vanished": {
+  "letters": 12,
+  "picture_changed_after": false
+ },
+ "shift_held_when_the_client_vanished": "shift",
+ "watched": {
+  "ms": 5013,
+  "pieces": 168,
+  "pixels": 54640240,
+  "updates": 168,
+  "qemu_cpu": 0.4,
+  "a_second": 33.5
+ },
+ "cpu_drawing_nobody_looking": 0.23,
+ "probe": {
+  "connect_ms": 7.2,
+  "first_picture_ms": 99.1,
+  "height": 800,
+  "key": {
+   "answered": 40,
+   "code": "KeyA",
+   "gap_ms": 700,
+   "max_ms": 81.7,
+   "median_ms": 80.5,
+   "min_ms": 25.1,
+   "p95_ms": 81.5,
+   "sent": 40,
+   "unanswered": 0
+  },
+  "width": 1280
+ },
+ "two_clients": [
+  {
+   "ms": 301,
+   "pieces": 0,
+   "pixels": 0,
+   "updates": 0
+  },
+  {
+   "ms": 301,
+   "pieces": 0,
+   "pixels": 0,
+   "updates": 0
+  },
+  0
+ ],
+ "typed_too_fast": {
+  "5": {
+   "characters": 224,
+   "ms": 1143,
+   "right": false,
+   "got": 0,
+   "different": ""
+  },
+  "0": {
+   "characters": 224,
+   "ms": 0,
+   "right": false,
+   "got": 44,
+   "different": "cat: /tmp/typed0: No such file or directory\n"
+  }
+ },
+ "listening": [
+  "0",
+  "1"
+ ],
+ "left_behind": 0
+}
