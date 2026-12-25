@@ -11,7 +11,7 @@ use crate::target::service::parse_definition_on;
 
 /// The architecture `name` stands for: an image has Debian's names, a
 /// definition and Rust the processor's own.
-pub(super) fn named(name: &str) -> Option<Arch> {
+pub(crate) fn named(name: &str) -> Option<Arch> {
     match name {
         "arm64" | "aarch64" => Some(Arch::Aarch64),
         "amd64" | "x86_64" => Some(Arch::X86_64),
@@ -26,7 +26,7 @@ pub(super) fn of_this_host() -> Option<Arch> {
 
 /// Why an image that says `image` of itself is of no use on a host of
 /// `host`. One that says nothing, or nothing known, is not judged.
-pub(super) fn wrong_image(image: Option<&str>, host: Option<Arch>) -> Option<String> {
+pub(crate) fn wrong_image(image: Option<&str>, host: Option<Arch>) -> Option<String> {
     let (image, host) = (named(image?)?, host?);
     (image != host).then(|| {
         format!(

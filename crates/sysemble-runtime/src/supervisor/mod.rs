@@ -1,7 +1,7 @@
 //! Workspace supervision: definitions, helper lifecycle, addresses, budget,
 //! recovery, ownership and per-workspace serialisation.
 
-mod arch;
+pub(crate) mod arch;
 mod awake;
 mod bisect;
 mod bisect_guest;
