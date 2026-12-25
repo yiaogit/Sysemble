@@ -18,7 +18,9 @@
 # tools/e2e/lib/nw_segment.sh; docs/design/0029-network-and-devices.md), and
 # the VS segment: a machine kept with its memory (R700-R709,
 # tools/e2e/lib/vs_segment.sh; docs/design/0028-suspend-resume.md), which
-# needs the Mac's screen unlocked and skips itself otherwise.
+# needs the Mac's screen unlocked and skips itself otherwise, and the IN
+# segment: a system installed from a disc, local images (R860-R869,
+# tools/e2e/lib/in_segment.sh; docs/design/0031-install-and-disks.md).
 #
 # This script deliberately uses the REAL helper, the REAL base image and REAL
 # SSH. It is not a CI test. Every check is reported as PASS / FAIL / SKIP; a
@@ -81,6 +83,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 . "$ROOT/tools/e2e/lib/nw_segment.sh"
 # shellcheck source=tools/e2e/lib/vs_segment.sh
 . "$ROOT/tools/e2e/lib/vs_segment.sh"
+# shellcheck source=tools/e2e/lib/in_segment.sh
+. "$ROOT/tools/e2e/lib/in_segment.sh"
 TMP=""
 IMAGE_DIR="$ROOT/engine/vm/image/build"
 KEEP=0
@@ -2932,11 +2936,12 @@ if later_segments; then
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then prb_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then nw_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then vs_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then in_segment_run; fi
 elif [ "$ONLY_SET" -eq 0 ]; then
   ev_segment_run
   cl_segment_run
   blw_segment_run
-  ID="R100-R859"
+  ID="R100-R869"
   skip "of the segments after R69 only EV, CL and BLW run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
 fi
 
