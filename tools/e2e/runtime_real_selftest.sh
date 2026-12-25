@@ -4,6 +4,8 @@
 set -u
 set -o pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+# shellcheck source=tools/e2e/lib/host.sh
+. "$ROOT/tools/e2e/lib/host.sh"
 # shellcheck source=tools/e2e/lib/timeout_guard.sh
 . "$ROOT/tools/e2e/lib/timeout_guard.sh"
 # shellcheck source=tools/e2e/lib/assertions.sh
@@ -62,9 +64,9 @@ jq -e '(.data.checkpoints | length) as $n | ((.data.checkpoints[0].parent == nul
 # 6. /work ownership rule: host file uid/gid equals repo uid/gid.
 mkdir -p "$TMP/repo"
 printf x >"$TMP/repo/file"
-repo_uid=$(stat -f '%u' "$TMP/repo"); repo_gid=$(stat -f '%g' "$TMP/repo")
-file_uid=$(stat -f '%u' "$TMP/repo/file"); file_gid=$(stat -f '%g' "$TMP/repo/file")
-[ "$repo_uid" = "$file_uid" ] && [ "$repo_gid" = "$file_gid" ] \
+repo_uid=$(file_uid "$TMP/repo"); repo_gid=$(file_gid "$TMP/repo")
+new_uid=$(file_uid "$TMP/repo/file"); new_gid=$(file_gid "$TMP/repo/file")
+[ -n "$repo_uid" ] && [ "$repo_uid" = "$new_uid" ] && [ "$repo_gid" = "$new_gid" ] \
   && pass "host ownership follows repo dir ($repo_uid:$repo_gid)" || fail "host ownership rule"
 
 # 7. Network-off capability detection.
@@ -190,6 +192,68 @@ d=$(job_duration_in_range "2026-12-02T00:00:00Z" "2026-12-02T00:00:05Z" 1150 135
 d=$(job_duration_in_range "2026-12-02T00:00:00Z" "2026-12-02T00:33:20Z" 1150 1350) \
   && fail "20min range accepted 2000s" \
   || pass "20min range rejects 2000s"
+
+# 16b. What differs between the hosts (lib/host.sh). Both halves give the same
+# names, and the checks use them and not the commands of one platform.
+main="$ROOT/tools/e2e/runtime_real.sh"
+mkdir -p "$TMP/mac" "$TMP/linux"
+printf '#!/bin/sh\ncase "$1" in -m) echo arm64 ;; *) echo Darwin ;; esac\n' >"$TMP/mac/uname"
+printf '#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac\n' >"$TMP/linux/uname"
+chmod +x "$TMP/mac/uname" "$TMP/linux/uname"
+names_on() { # host: the functions and the settings that half defines
+  env -i PATH="$TMP/$1:$PATH" bash -c '. "$1"; declare -F | awk "{print \$3}"; compgen -v | grep -E "^(HOST_|AWAKE_BY|GUEST_ARCH|SHA256)"' _ "$ROOT/tools/e2e/lib/host.sh" \
+    | grep -vx 'guest_route' | sort
+}
+{ [ -n "$(names_on mac)" ] && [ "$(names_on mac)" = "$(names_on linux)" ]; } \
+  && pass "host: both halves define the same names" || fail "host: $(diff <(names_on mac) <(names_on linux) | tr '\n' ' ')"
+on_mac() { env -i PATH="$TMP/mac:$PATH" HELPER_PID=77 bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" "$@"; }
+on_linux() { env -i PATH="$TMP/linux:$PATH" bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" "$@"; }
+# (`stat -c` and `pgrep` inside `env exec` are the guest's.)
+raw=$(grep -nE "stat -f |shasum|pgrep [^|]*(\^/|caffeinate|inhibit)|cp -c|(^|[^_])ssh (-tt )?-i |/sbin/ifconfig|\.build/release|Darwin" "$main" | head -n 3 | tr '\n' ' ')
+[ -z "$raw" ] && pass "host: runtime_real.sh leaves the platform's commands to lib/host.sh" || fail "host: runtime_real.sh names a command of one platform: $raw"
+# This host's own half, measured against Python.
+printf '%4096s' x >"$TMP/repo/sized"; chmod 640 "$TMP/repo/sized"
+want=$(python3 -c 'import os,sys; s=os.stat(sys.argv[1]); print(s.st_size, s.st_blocks, s.st_ino, "%o" % (s.st_mode & 0o777), s.st_uid, s.st_gid)' "$TMP/repo/sized")
+f="$TMP/repo/sized"
+got="$(file_bytes "$f") $(file_blocks "$f") $(file_inode "$f") $(file_mode "$f") $(file_uid "$f") $(file_gid "$f")"
+[ "$got" = "$want" ] && pass "host: size, blocks, inode, mode and owner of a file" || fail "host: file facts [$got], expected [$want]"
+[ "$($SHA256 "$f" | awk '{print $1}')" = "$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$f")" ] \
+  && pass "host: digest of a file" || fail "host: digest of a file"
+clone_file "$f" "$TMP/repo/copied" && cmp -s "$f" "$TMP/repo/copied" && pass "host: copy of a file" || fail "host: copy of a file"
+sleep 30 & running=$!
+{ any_running "" "$running" && any_running "$running"; } && pass "host: a process that runs is seen" || fail "host: a running process was not seen"
+kill "$running"; wait "$running" 2>/dev/null
+{ ! any_running "$running" && ! any_running; } && pass "host: one that has gone is not" || fail "host: a process that has gone was seen"
+# Ended, and its parent (a sleep by now) will not ask.
+bash -c 'sleep 0 & echo $! >"$1"; exec sleep 3' _ "$TMP/ended" & parent=$!
+sleep 1
+on_linux any_running "$(cat "$TMP/ended")" && fail "host: on Linux an ended process nobody asked about was seen" || pass "host: on Linux one that nobody asked about is not"
+kill "$parent"; wait "$parent" 2>/dev/null
+[ "$(on_mac dev_helper) $(on_mac vm_processes 77)" = "77 77" ] && pass "host: on a Mac the machine is its helper" || fail "host: Mac helper"
+got=$(on_linux vm_processes "$$"); case "$got" in "$$"$'\n'*) pass "host: on Linux the machine is its helper and what that started" ;; *) fail "host: Linux machine processes [$got]" ;; esac
+
+# The way into a guest: on Linux the ProxyCommand of the workspace's own
+# command, whatever stands in the path; on a Mac nothing is added.
+w="$TMP/h/workspaces/dev"; mkdir -p "$w/ssh"
+printf '#!/bin/sh\nfor a in "$@"; do printf "<%%s>" "$a"; done\n' >"$TMP/linux/ssh"; cp "$TMP/linux/ssh" "$TMP/mac/ssh"; chmod +x "$TMP/linux/ssh" "$TMP/mac/ssh"
+cat >"$TMP/command" <<'SH'
+ssh -i '/a b/项目/id' -p 22 -o 'ProxyCommand='\''/a b/项目/it'\''\'\'''\''s/sysemble-vm'\'' connect '\''/run/x.sock'\''' dev@192.168.64.200
+SH
+jq -n --rawfile c "$TMP/command" '{ssh: {command: $c}}' >"$w/workspace.json"
+got=$(on_linux guest_ssh "$w/ssh/known_hosts" -i key dev@192.168.64.200 true)
+want="<-o><ProxyCommand='/a b/项目/it'\\''s/sysemble-vm' connect '/run/x.sock'><-i><key><dev@192.168.64.200><true>"
+[ "$got" = "$want" ] && pass "host: on Linux ssh goes the way of the workspace's own command" || fail "host: Linux ssh [$got], expected [$want]"
+got=$(on_mac guest_ssh "$w/ssh/known_hosts" -i key dev@192.168.64.200 true)
+[ "$got" = "<-i><key><dev@192.168.64.200><true>" ] && pass "host: on a Mac ssh is called as it is written" || fail "host: Mac ssh [$got]"
+printf '{"ssh":{"command":"ssh -i /k -p 22 dev@192.168.64.200"}}\n' >"$w/workspace.json"
+got=$(on_linux guest_ssh "$w/ssh/known_hosts" -i key dev@192.168.64.200 true 2>/dev/null); rc=$?
+{ [ -z "$got" ] && [ "$rc" -eq 255 ]; } && pass "host: on Linux a workspace that is down is not looked for on the user's network" || fail "host: Linux ssh without a way in rc=$rc [$got]"
+
+# After R68: everything on a Mac, on Linux what was asked for.
+eval "$(sed -n '/^later_segments() {/,/^}/p' "$main")"
+later() { ( HOST_OS=$1 ONLY=$2 M2_ONLY=${3:-0} M3_ONLY=0 M4_ONLY=0; later_segments ); }
+{ later Darwin "" && later Darwin R05 && ! later Linux "" && ! later Linux R05,R68 && later Linux R05,R101 && later Linux MP && later Linux "" 1; } \
+  && pass "host: on Linux the segments after R68 wait to be asked for" || fail "host: later segments"
 
 # 17. The M2 segment: its file helpers, without a virtual machine.
 m2tool() { python3 "$ROOT/tools/e2e/lib/m2_tool.py" "$@"; }
