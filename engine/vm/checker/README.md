@@ -17,12 +17,14 @@ every verdict that has one of those steps and throws it away after it.
 
 ## Building
 
-Needs Docker on an arm64 host, the network (Debian packages of the build
-only), and two things built before:
+The image has the architecture of the host it is built on: arm64 on Apple
+Silicon and arm64 Linux, amd64 on x86_64 Linux. The runtime takes only one that
+fits its host. Needs Docker (on Linux `docker` may be podman's, without root),
+the network (Debian packages of the build only), and two things built before:
 
 ```sh
 bash engine/vm/image/build-image.sh       # the workspace image: kernel, modules, ssh and its libraries
-bash tools/build-guest.sh                 # sysemble-guest, static, from this source
+bash tools/build-guest.sh                 # sysemble-guest, static, from this source (--arch x86_64 there)
 bash engine/vm/checker/build-checker.sh   # -> engine/vm/checker/build/{checker.img,sysemble-checker.json}
 ```
 
@@ -44,7 +46,7 @@ Packing it into the app is not done yet.
 
 A raw disk with one EFI system partition, and in it one file: the workspace
 image's kernel, an initial memory disk and the command line
-(`EFI/BOOT/BOOTAA64.EFI`). The memory disk: a static busybox, `ssh` with the
+(`EFI/BOOT/BOOTAA64.EFI`, `BOOTX64.EFI` on amd64). The memory disk: a static busybox, `ssh` with the
 libraries it names, `sysemble-guest`, `init`, the virtio drivers the kernel
 does not have built in. Version 1.1.0 (protocol 2)
 added the looks from outside; they need no tool the image did not have. No

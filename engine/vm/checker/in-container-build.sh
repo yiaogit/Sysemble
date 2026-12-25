@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build the image of the checker machine. Runs as root in Linux arm64
-# (a debian:trixie container; see build-checker.sh).
+# Build the image of the checker machine. Runs as root in Linux, arm64 or
+# x86_64 (a debian:trixie container; see build-checker.sh). The image has the
+# architecture of the machine it is built on.
 #
 #   in-container-build.sh --base <dir> --guest <sysemble-guest> --out <dir>
 #
@@ -11,8 +12,8 @@
 # EFI stub and the tools of this build come from Debian, over the network.
 #
 # Result: <out>/checker.img, a raw disk with one EFI system partition holding
-# EFI/BOOT/BOOTAA64.EFI (kernel, initial memory disk and command line in one
-# file), and <out>/sysemble-checker.json.
+# EFI/BOOT/BOOTAA64.EFI, on x86_64 BOOTX64.EFI (kernel, initial memory disk
+# and command line in one file), and <out>/sysemble-checker.json.
 set -Eeuo pipefail
 
 case "$0" in
@@ -22,7 +23,6 @@ esac
 SCRIPT_DIR=$(cd "$SCRIPT_DIR" && pwd -P)
 
 BASE="" GUEST="" OUT=""
-LIBDIR=/usr/lib/aarch64-linux-gnu
 # Drivers the machine needs. Whatever the kernel has built in is skipped.
 DRIVERS="virtio_pci virtio_blk virtio_console virtio_net virtio_rng"
 CMDLINE="console=hvc0 quiet loglevel=4 ipv6.disable=1 rdinit=/init"
@@ -44,7 +44,21 @@ while [ "$#" -gt 0 ]; do
 done
 VERSION=$(tr -d '[:space:]' <"$SCRIPT_DIR/version")
 [ "$(id -u)" -eq 0 ] || die "must run as root"
-case "$(uname -m)" in aarch64 | arm64) ;; *) die "arm64 only" ;; esac
+# The architecture as Debian calls it, the directory of its libraries, the
+# loader a program of it names, the stub that makes an EFI program of a
+# kernel, and the name firmware looks for that program under.
+case "$(uname -m)" in
+  aarch64 | arm64)
+    ARCH=arm64 TRIPLET=aarch64-linux-gnu LOADER=/lib/ld-linux-aarch64.so.1
+    STUB=linuxaa64.efi.stub EFI_NAME=BOOTAA64.EFI
+    ;;
+  x86_64)
+    ARCH=amd64 TRIPLET=x86_64-linux-gnu LOADER=/lib64/ld-linux-x86-64.so.2
+    STUB=linuxx64.efi.stub EFI_NAME=BOOTX64.EFI
+    ;;
+  *) die "arm64 and x86_64 only" ;;
+esac
+LIBDIR=/usr/lib/$TRIPLET
 for file in "$BASE/disk.img" "$BASE/vmlinuz" "$BASE/sysemble-vm.json" "$GUEST"; do
   [ -f "$file" ] || die "not there: $file"
 done
@@ -67,10 +81,12 @@ EPOCH=${SOURCE_DATE_EPOCH:-0}
 export SOURCE_DATE_EPOCH=$EPOCH
 
 # The base is what its manifest says it is.
-python3 - "$BASE" >"$WORK/base" <<'PY'
+python3 - "$BASE" "$ARCH" >"$WORK/base" <<'PY'
 import hashlib, json, os, sys
 base = sys.argv[1]
 manifest = json.load(open(os.path.join(base, "sysemble-vm.json"), encoding="utf-8"))
+if manifest.get("arch") != sys.argv[2]:
+    sys.exit("the base image is %s, and this machine %s" % (manifest.get("arch"), sys.argv[2]))
 for part in ("kernel", "disk"):
     digest = hashlib.sha256()
     with open(os.path.join(base, manifest[part]["path"]), "rb") as file:
@@ -129,11 +145,19 @@ while [ -n "$queue" ]; do
   [ -n "${queue// /}" ] || queue=""
 done
 INTERPRETER=$(readelf -l "$ROOT/usr/bin/ssh" | sed -n 's/.*interpreter: \(.*\)\]/\1/p')
-[ "$INTERPRETER" = /lib/ld-linux-aarch64.so.1 ] || die "unexpected loader: $INTERPRETER"
-[ -e "$ROOT$LIBDIR/ld-linux-aarch64.so.1" ] || cp -L "$LIBS/ld-linux-aarch64.so.1" "$ROOT$LIBDIR/"
-ln -s aarch64-linux-gnu/ld-linux-aarch64.so.1 "$ROOT/usr/lib/ld-linux-aarch64.so.1"
-# ssh does nothing without /dev/null; the machine makes its own /dev.
-mknod -m 0666 "$ROOT/dev/null" c 1 3
+[ "$INTERPRETER" = "$LOADER" ] || die "unexpected loader: $INTERPRETER"
+LOADER_NAME=${LOADER##*/}
+[ -e "$ROOT$LIBDIR/$LOADER_NAME" ] || cp -L "$LIBS/$LOADER_NAME" "$ROOT$LIBDIR/"
+if [ "${LOADER%/*}" = /lib64 ]; then
+  mkdir "$ROOT/usr/lib64"
+  ln -s usr/lib64 "$ROOT/lib64"
+  ln -s "../lib/$TRIPLET/$LOADER_NAME" "$ROOT/usr/lib64/$LOADER_NAME"
+else
+  ln -s "$TRIPLET/$LOADER_NAME" "$ROOT/usr/lib/$LOADER_NAME"
+fi
+# ssh does nothing without /dev/null; the machine makes its own /dev. Podman
+# without root lets nobody make a device, and an empty file does here.
+mknod -m 0666 "$ROOT/dev/null" c 1 3 2>/dev/null || : >"$ROOT/dev/null"
 chroot "$ROOT" /usr/bin/ssh -V 2>"$WORK/ssh-version" || die "ssh does not run on what was put with it: $(cat "$WORK/ssh-version")"
 SSH_VERSION=$(cat "$WORK/ssh-version")
 log "$SSH_VERSION"
@@ -174,23 +198,22 @@ find "$ROOT" -exec touch -h -d "@$EPOCH" {} +
 (cd "$ROOT" && find . -print0 | LC_ALL=C sort -z \
   | cpio --null -o -H newc --reproducible --owner=0:0 --quiet) | gzip -n -9 >"$WORK/initrd"
 printf 'ID=sysemble-checker\nVERSION_ID=%s\n' "$VERSION" >"$WORK/os-release"
-STUB=/usr/lib/systemd/boot/efi/linuxaa64.efi.stub
 UKIFY=$(command -v ukify || echo /usr/lib/systemd/ukify)
 "$UKIFY" build --linux="$BASE/vmlinuz" --initrd="$WORK/initrd" \
   --cmdline="$CMDLINE" --os-release="@$WORK/os-release" --uname="$RELEASE" \
-  --stub="$STUB" --output="$WORK/BOOTAA64.EFI" >/dev/null
+  --stub="/usr/lib/systemd/boot/efi/$STUB" --output="$WORK/$EFI_NAME" >/dev/null
 
 # A partition with a quarter and 4 MiB to spare, from the first MiB on, and a
 # MiB behind it for the second partition table.
 MIB=1048576
-SIZE=$(stat -c %s "$WORK/BOOTAA64.EFI")
+SIZE=$(stat -c %s "$WORK/$EFI_NAME")
 PART_MIB=$(((SIZE + SIZE / 4) / MIB + 5))
 [ "$PART_MIB" -ge 40 ] || PART_MIB=40
 truncate -s "${PART_MIB}M" "$WORK/esp"
 mkfs.vfat --invariant -F 32 -n CHECKER "$WORK/esp" >/dev/null
-touch -d "@$EPOCH" "$WORK/BOOTAA64.EFI"
+touch -d "@$EPOCH" "$WORK/$EFI_NAME"
 mmd -i "$WORK/esp" ::/EFI ::/EFI/BOOT
-mcopy -m -i "$WORK/esp" "$WORK/BOOTAA64.EFI" ::/EFI/BOOT/BOOTAA64.EFI
+mcopy -m -i "$WORK/esp" "$WORK/$EFI_NAME" "::/EFI/BOOT/$EFI_NAME"
 truncate -s "$((PART_MIB + 2))M" "$WORK/disk"
 sfdisk --quiet "$WORK/disk" <<SFDISK
 label: gpt
@@ -203,10 +226,10 @@ dd if="$WORK/esp" of="$WORK/disk" bs=1M seek=1 conv=notrunc status=none
 # Both under other names first: a build that is stopped leaves no half image.
 cp "$WORK/disk" "$OUT/.checker.img.tmp"
 python3 - "$OUT/.checker.img.tmp" "$OUT/.manifest.tmp" "$VERSION" "$PROTOCOL" "$RELEASE" \
-  "$BASE_VERSION" "$BASE_SHA" "$SSH_VERSION" "$GUEST" "$ROOT" "$CMDLINE" <<'PY'
+  "$BASE_VERSION" "$BASE_SHA" "$SSH_VERSION" "$GUEST" "$ROOT" "$CMDLINE" "$ARCH" <<'PY'
 import hashlib, json, os, sys
 (disk, manifest, version, protocol, release, base_version, base_sha, ssh, guest, root,
- cmdline) = sys.argv[1:12]
+ cmdline, arch) = sys.argv[1:13]
 def sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as file:
@@ -225,7 +248,7 @@ with open(manifest, "w", encoding="utf-8") as file:
         "name": "sysemble-checker",
         "version": version,
         "protocol": int(protocol),
-        "arch": "arm64",
+        "arch": arch,
         "disk": {
             "path": "checker.img",
             "size_bytes": os.path.getsize(disk),
