@@ -273,7 +273,6 @@ fn a_disc_or_a_size_that_will_not_do_is_refused_before_anything_is_made() {
 
 #[test]
 fn the_whole_length_of_a_disk_must_fit_with_a_margin() {
-    let margin = 1 << 30;
     let bench = Bench::with("inst-room", &|config| {
         config.disk_free_bytes = Some((1 << 30) + 4 * GB);
     });
@@ -281,10 +280,7 @@ fn the_whole_length_of_a_disk_must_fit_with_a_margin() {
     params["disk_gb"] = json!(5);
     let error = bench.refused("install.start", params, "SYSEMBLE_INVALID_ARGUMENT");
     let message = error["message"].as_str().unwrap();
-    assert!(
-        message.contains(&(margin + 5 * GB).to_string()),
-        "{message}"
-    );
+    assert!(message.starts_with("宿主的盘放不下"), "{message}");
     assert_gone(&bench, "deb");
     bench.start("deb");
     bench.done("install.stop", json!({"name": "deb", "force": true}));
@@ -884,6 +880,9 @@ fn finishing_makes_the_disk_and_its_variables_a_local_image() {
     );
     bench.done("install.resume", json!({"name": "deb", "disc": true}));
     let disk = fs::read(bench.peer("deb").join("disk.img")).unwrap();
+    let inode = fs::metadata(bench.peer("deb").join("disk.img"))
+        .unwrap()
+        .ino();
 
     // Asked of a machine that runs: the power button first.
     let image = bench.done("install.finish", deb());
@@ -914,8 +913,8 @@ fn finishing_makes_the_disk_and_its_variables_a_local_image() {
     assert_eq!(mode(&dir.join("disk.img")), 0o400);
     assert_eq!(mode(&dir.join("efi-vars.fd")), 0o400);
     assert_eq!(mode(&dir.join("manifest.json")), 0o600);
-    // The holes in the disk are still holes.
-    assert!(fs::metadata(dir.join("disk.img")).unwrap().blocks() * 512 < 4 * GB);
+    // Moved, not copied: its holes are still holes.
+    assert_eq!(fs::metadata(dir.join("disk.img")).unwrap().ino(), inode);
     assert_gone(&bench, "deb");
     // The user's files are where they were.
     assert_eq!(fs::read(&disc).unwrap(), DISC);

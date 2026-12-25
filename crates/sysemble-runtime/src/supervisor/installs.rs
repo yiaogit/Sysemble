@@ -990,7 +990,7 @@ impl Supervisor {
                 .ok_or_else(|| no_such_image(name))?;
             let bytes = self.larger(before.bytes, params.disk_gb, INSTALL_AGAIN)?;
             self.local_images
-                .grow(name, bytes)
+                .grow(name, bytes, &mut |_| {})
                 .map(|manifest| manifest.shown())
                 .map_err(not_grown)
         })
@@ -1226,3 +1226,21 @@ fn not_started(error: DriverError) -> ApiError {
 /// to it before anything here is reached.
 const _: () =
     assert!(INSTALL_DISK_GB_MAX * disks::GB == crate::target::peer::clone::IMAGE_MAX_BYTES);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_said_as_a_person_says_them() {
+        for (bytes, words) in [
+            (0, "0 MB"),
+            (5 << 20, "5 MB"),
+            (disks::GB, "1 GB"),
+            (20 * disks::GB, "20 GB"),
+            (disks::GB * 3 / 2, "1.5 GB"),
+        ] {
+            assert_eq!(said(bytes), words);
+        }
+    }
+}

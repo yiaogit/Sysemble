@@ -358,11 +358,20 @@ impl LocalImages {
     /// Give an image's disk a new, larger length and the digest it then
     /// has. The manifest says so first: an interrupted one is undone by
     /// [`sweep`](Self::sweep).
-    pub fn grow(&self, name: &str, bytes: u64) -> io::Result<Manifest> {
-        let _changing = self
-            .changing
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
+    /// `progress` is told how far the new digest is. While it is taken the
+    /// image is marked and nobody starts from it ([`look`](Self::look) says
+    /// why); the other images are free all the while.
+    pub fn grow(
+        &self,
+        name: &str,
+        bytes: u64,
+        progress: &mut dyn FnMut(u64),
+    ) -> io::Result<Manifest> {
+        let changing = || {
+            self.changing
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
         let dir = self.dir(name);
         let before = read_manifest(&dir).ok_or(io::ErrorKind::NotFound)?;
         let disk = dir.join(DISK_FILE);
@@ -379,21 +388,26 @@ impl LocalImages {
         let write = |manifest: &Manifest| {
             crate::supervisor::write_json_atomic(&dir.join(MANIFEST_FILE), manifest)
         };
-        write(&Manifest {
-            growing: true,
-            ..before.clone()
-        })?;
+        {
+            // Whoever is opening it is done first.
+            let _changing = changing();
+            write(&Manifest {
+                growing: true,
+                ..before.clone()
+            })?;
+        }
         let grown = (|| {
             fs::set_permissions(&disk, fs::Permissions::from_mode(0o600))?;
             disks::set_length(&disk, bytes)?;
             let file = File::open(&disk)?;
-            let sha256 = disks::sha256_of(&file, &mut |_| {})?;
+            let sha256 = disks::sha256_of(&file, progress)?;
             protect(&disk)?;
             let after = Manifest {
                 bytes,
                 sha256: sha256.clone(),
                 ..before.clone()
             };
+            let _changing = changing();
             write(&after)?;
             self.remember(name, Stamp::of(&file)?, sha256);
             Ok(after)
@@ -549,6 +563,24 @@ mod tests {
     }
 
     #[test]
+    fn while_an_image_grows_it_says_so_and_the_others_can_be_opened() {
+        let bench = Bench::new("local-grow-meanwhile");
+        bench.file("deb");
+        bench.file("arch");
+        let mut looks = 0;
+        let grown = bench.images.grow("deb", 8192, &mut |_| {
+            looks += 1;
+            assert!(bench.images.changing.try_read().is_ok(), "all are kept out");
+            assert!(bench.images.open("arch").is_ok());
+            let refused = bench.images.open("deb").unwrap_err();
+            assert!(refused.message().contains("is being grown"), "{refused:?}");
+        });
+        assert!(looks > 0);
+        assert_eq!(grown.unwrap().bytes, 8192);
+        assert_eq!(bench.images.open("deb").unwrap().image.bytes, 8192);
+    }
+
+    #[test]
     fn an_image_is_filed_listed_opened_and_removed() {
         let bench = Bench::new("round");
         assert!(bench.images.list().is_empty());
@@ -583,7 +615,7 @@ mod tests {
         bench.overwrite("deb/disk.img", &[8u8; 4096]);
         let refused = bench.images.open("deb").unwrap_err();
         assert!(refused.message().contains("SHA-256 differs"), "{refused:?}");
-        assert!(bench.images.grow("deb", 8192).is_err());
+        assert!(bench.images.grow("deb", 8192, &mut |_| {}).is_err());
         assert!(!bench.images.manifest("deb").unwrap().growing);
         bench.overwrite("deb/disk.img", &[7u8; 4096]);
         bench.images.open("deb").unwrap();
@@ -596,7 +628,7 @@ mod tests {
     fn a_grown_image_has_the_digest_of_what_it_is_now() {
         let bench = Bench::new("grown");
         let before = bench.file("deb");
-        let after = bench.images.grow("deb", 8192).unwrap();
+        let after = bench.images.grow("deb", 8192, &mut |_| {}).unwrap();
         let mut whole = vec![7u8; 4096];
         whole.resize(8192, 0);
         assert_eq!(after.bytes, 8192);
