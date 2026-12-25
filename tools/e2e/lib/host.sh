@@ -12,6 +12,7 @@ case "$HOST_OS" in
 Linux)
   SHA256="sha256sum"           # reads files or standard input, digest first
   GUEST_ARCH=x86_64            # what `uname -m` says in a workspace
+  HOST_PEERS=0                 # whether peer targets run here
   HOST_HELPER=engine/vm/linux/target/release/sysemble-vm
   HOST_CARGO=cargo
   # Checkpoints are copies of a 12 GiB disk, and /tmp is often in memory.
@@ -100,6 +101,7 @@ Linux)
 *)
   SHA256="shasum -a 256"
   GUEST_ARCH=aarch64
+  HOST_PEERS=1
   HOST_HELPER=engine/vm/macos/.build/release/sysemble-vm
   HOST_CARGO=""                # that of use_toolchain
   HOST_TMP=/tmp
