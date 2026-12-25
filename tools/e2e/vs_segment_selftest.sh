@@ -66,7 +66,8 @@ said_of "no program at the start" "was not there" "$(vs_judge "gone 41" "$(look 
 [ "$(vs_clock_off "clock 1000")" -gt 1000 ] && good "a clock that is far off" || bad "a clock that is far off"
 
 # 4. The screen.
-ioreg() { printf '    "IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes,"CGSSessionScreenIsLocked"=Yes})\n'; }
+# The real answer is long, and goes on after the line that counts.
+ioreg() { printf '    "IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes,"CGSSessionScreenIsLocked"=Yes})\n'; seq 200000; }
 vs_locked && good "a locked screen" || bad "a locked screen"
 VS_READY=1
 wrong=""

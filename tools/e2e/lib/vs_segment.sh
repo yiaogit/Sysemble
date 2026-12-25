@@ -28,7 +28,9 @@ vs_done() {
     fail "$VS_PROBLEMS"
   fi
 }
-vs_locked() { ioreg -n Root -d1 2>/dev/null | grep -q '"CGSSessionScreenIsLocked"=Yes'; }
+# Not `ioreg | grep -q`: grep leaves at the match, and with pipefail what ioreg
+# says to that counts as no match.
+vs_locked() { [[ "$(ioreg -n Root -d1 2>/dev/null)" == *'"CGSSessionScreenIsLocked"=Yes'* ]]; }
 
 # One request of the user's; its last frame is $VS_ANSWER.
 vs_user() { # method params

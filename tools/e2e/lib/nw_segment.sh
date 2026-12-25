@@ -199,7 +199,7 @@ YAML
     { cat "$NW_REPO/nw/plain.yaml"; printf 'outbound: true\n'; } >"$NW_REPO/nw/out.yaml"
     { cat "$NW_REPO/nw/plain.yaml"; printf 'sound: true\n'; } >"$NW_REPO/nw/sound.yaml"
     { cat "$NW_REPO/nw/out.yaml"; printf 'sound: true\n'; } >"$NW_REPO/nw/both.yaml"
-    printf 'apiVersion: sysemble.dev/check/v1\ntarget: nw/both.yaml\nsteps:\n  - boot: {}\n  - wait: {stage: login, timeout: 180}\n  - assert: {stage: login}\n' >"$NW_REPO/nw/check.yaml"
+    printf 'apiVersion: sysemble.dev/check/v1\ntarget: nw/both.yaml\nsteps:\n  - boot: {}\n  - wait: {serial: "login:", timeout: 180}\n  - assert: {serial: "login:"}\n' >"$NW_REPO/nw/check.yaml"
   fi
   if [ "$NW_SSH_READY" -eq 1 ]; then pass "$NW_ENV serves a page of 8 MiB; $peer"; else fail "$peer"; fi
 }
