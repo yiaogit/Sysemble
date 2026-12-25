@@ -13,7 +13,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long the loop waits for a connection before it looks at whether it
 /// is to stop, and whether the machine is still there.
@@ -21,6 +21,12 @@ const TURN_MS: i32 = 100;
 /// How long somebody on the port may take to answer before the port counts
 /// as free (on the loopback an answer comes at once).
 const TAKEN_PROBE: Duration = Duration::from_millis(250);
+/// For how long a closed port may still answer, and how often it is asked.
+/// Another thread that starts a program at that moment hands it a copy of
+/// every descriptor, and until the program itself runs, some milliseconds
+/// later, the listener is there: measured on both hosts, up to 6 ms.
+const LETTING_GO: Duration = Duration::from_millis(250);
+const LETTING_GO_TURN: Duration = Duration::from_millis(1);
 /// At most this many connections through one forward at once; more wait in
 /// the listener's queue.
 pub const CONNECTIONS_MAX: usize = 32;
@@ -119,6 +125,17 @@ pub fn listen(port: u16) -> Result<(TcpListener, u16), OpenError> {
     Ok((listener, bound.port()))
 }
 
+/// Close the listener, and come back once nobody answers on its port.
+fn let_go(listener: TcpListener) {
+    let address = listener.local_addr();
+    drop(listener);
+    let Ok(address) = address else { return };
+    let deadline = Instant::now() + LETTING_GO;
+    while TcpStream::connect_timeout(&address, TAKEN_PROBE).is_ok() && Instant::now() < deadline {
+        std::thread::sleep(LETTING_GO_TURN);
+    }
+}
+
 /// Both sides of one connection, kept so that closing the forward ends it.
 struct Pair {
     client: TcpStream,
@@ -188,7 +205,7 @@ impl Relay {
                 move || {
                     let gone = accept(&listener, &way, &shared);
                     // The port is free before anybody is told.
-                    drop(listener);
+                    let_go(listener);
                     shared.cut_all();
                     if gone {
                         ended();
@@ -359,7 +376,6 @@ fn copy(from: &mut impl Read, to: &mut impl Write) -> bool {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
-    use std::time::Instant;
 
     /// The guest: a server on the loopback that sends back what it gets,
     /// after the other side has ended for `late`.
@@ -502,6 +518,22 @@ mod tests {
         assert!(rest.is_empty());
         assert_eq!(ended.load(Ordering::SeqCst), 0, "closed, not ended");
         assert!(listen(port).is_ok(), "the port is free again");
+    }
+
+    /// Another thread starting a program holds a copy of the listener for a
+    /// moment: here one is held on purpose, for much longer.
+    #[test]
+    fn it_is_closed_only_when_nobody_answers_on_the_port() {
+        let (listener, port) = listen(0).unwrap();
+        let copy = listener.try_clone().unwrap();
+        let relay = Relay::start(listener, Echo::new(8), || {}).unwrap();
+        let holding = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(copy);
+        });
+        drop(relay);
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+        holding.join().unwrap();
     }
 
     #[test]
