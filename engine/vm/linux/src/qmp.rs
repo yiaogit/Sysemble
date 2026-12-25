@@ -241,10 +241,7 @@ impl Qmp {
         match message.get("event").and_then(Value::as_str) {
             Some(name) => self.events.push_back(Event {
                 name: name.to_owned(),
-                data: message
-                    .get_mut("data")
-                    .map(Value::take)
-                    .unwrap_or_default(),
+                data: message.get_mut("data").map(Value::take).unwrap_or_default(),
             }),
             None => self.messages.push_back(message),
         }
