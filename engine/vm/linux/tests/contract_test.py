@@ -1800,6 +1800,36 @@ def a_target_ends_like_the_machine_it_is(box):
 
 
 @machine_test
+def a_target_reaches_out_through_a_card_of_its_own(box):
+    if without_targets(box):
+        return
+    out = "02:34:00:00:00:07"
+    helper = target(box, "--outbound-mac", out)
+    helper.event("ready")
+    record, passt = box.record(), box.record("passt")
+    box.check(record["nics"] == [{"mac": out, "netdev": "net1"}] and record["netdevs"]["net1"]["type"] == "stream",
+              "one card, joined with passt", (record["nics"], record["netdevs"]))
+    box.check(not passt["forwards"], "nothing leads in through it", passt["forwards"])
+    helper.ask("stop")
+    helper.ends_with("stop-command", 0, "stop")
+    box.nothing_left("passt goes with the machine")
+
+    helper = target(box, "--outbound-mac", out, scenario={"passt": {"exit_ms": 300}})
+    helper.event("ready")
+    helper.ends_with("error", 1, "a machine that has lost its way out")
+
+    started = len(box.records("qemu"))
+    state = box.make("no-passt")
+    shutil.copy(os.path.join(box.image, "disk.img"), os.path.join(state, "disk.img"))
+    code, _, error = box.run(
+        ["serve", "--mode", "target", "--state-dir", state, "--name", "web", "--disk", os.path.join(state, "disk.img"),
+         "--control-stdin", "--outbound-mac", out],
+        XDG_CONFIG_HOME=firmware(box), SYSEMBLE_VM_PASST="/nonexistent/passt")
+    box.check(code == 3 and "passt" in error and len(box.records("qemu")) == started and os.listdir(state) == ["disk.img"],
+              "without passt it is refused before anything is touched", "exit %d: %s" % (code, tail(error)))
+
+
+@machine_test
 def a_target_without_a_fitting_firmware_exits_3(box):
     if without_targets(box):
         return

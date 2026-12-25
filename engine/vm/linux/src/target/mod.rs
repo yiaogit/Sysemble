@@ -49,6 +49,8 @@ pub struct TargetOptions {
     pub display: (u32, u32),
     /// The runtime's end of a datagram socket pair, and the card's address.
     pub network: Option<(RawFd, MacAddress)>,
+    /// The address of a second card that reaches out.
+    pub outbound: Option<MacAddress>,
 }
 
 impl TargetOptions {
@@ -623,6 +625,7 @@ mod tests {
                 memory_mb: 512,
                 display: (1280, 800),
                 network: None,
+                outbound: None,
             };
             let guest = Pretend(Arc::clone(&script));
             let server = std::thread::spawn(move || {

@@ -14,6 +14,7 @@ use super::firmware::{self, Firmware};
 use super::TargetOptions;
 use crate::error::HelperError;
 use crate::machine::MachineState;
+use crate::net::Outbound;
 use crate::qemu::{check_resources, host_memory_mib, host_processors, wait_until_free, with};
 use crate::qmp::Qmp;
 use crate::sys::{os, ManagedChild, Programs};
@@ -84,6 +85,9 @@ pub fn check(options: &TargetOptions, programs: &Programs) -> Result<Firmware, H
     if let Some(problem) = kvm::problem() {
         return Err(HelperError::environment(problem));
     }
+    if options.outbound.is_some() {
+        Outbound::check(programs)?;
+    }
     firmware::find()
 }
 
@@ -92,6 +96,7 @@ struct Wiring {
     monitor: RawFd,
     serial_input: RawFd,
     card: Option<RawFd>,
+    outbound: Option<RawFd>,
 }
 
 fn arguments(
@@ -169,6 +174,11 @@ fn arguments(
             os(format!("virtio-net-pci,netdev={NETDEV},mac={mac},romfile=")),
         );
     }
+    if let (Some(card), Some(mac)) = (wiring.outbound, &options.outbound) {
+        for (name, value) in Outbound::qemu_arguments(card, mac) {
+            add(name, os(value));
+        }
+    }
     // Not running yet: the screen is looked at first.
     line.extend(["-S", "-nodefaults", "-no-user-config"].map(os));
     line
@@ -177,6 +187,7 @@ fn arguments(
 #[derive(Debug)]
 pub struct QemuGuest {
     qemu: ManagedChild,
+    outbound: Option<Outbound>,
     qmp: Qmp,
     serial: File,
     /// What QEMU itself draws until the guest has set up its display.
@@ -214,14 +225,22 @@ pub fn start(
         .network
         .as_ref()
         .map(|(fd, _)| unsafe { OwnedFd::from_raw_fd(*fd) });
+    // Ends with this function when the machine does not come to run.
+    let mut outbound = options
+        .outbound
+        .as_ref()
+        .map(|_| Outbound::start(programs, &options.state_dir))
+        .transpose()?;
     let wiring = Wiring {
         monitor: monitor.as_raw_fd(),
         serial_input: serial_input.as_raw_fd(),
         card: card.as_ref().map(AsRawFd::as_raw_fd),
+        outbound: outbound.as_ref().map(Outbound::card),
     };
     let inherited: Vec<RawFd> = [wiring.monitor, wiring.serial_input]
         .into_iter()
         .chain(wiring.card)
+        .chain(wiring.outbound)
         .collect();
     let program = programs
         .qemu
@@ -236,6 +255,9 @@ pub fn start(
     .map_err(|error| failed(&format!("start {}", program.display()), &error))?;
     // From here on the end of QEMU is the end of these.
     drop((monitor, serial_input, card));
+    if let Some(outbound) = &mut outbound {
+        outbound.attached();
+    }
 
     let deadline = Instant::now() + START_PATIENCE;
     let left = || deadline.saturating_duration_since(Instant::now());
@@ -251,6 +273,7 @@ pub fn start(
     match begun {
         Ok((qmp, blank)) => Ok(QemuGuest {
             qemu,
+            outbound,
             qmp,
             serial,
             blank,
@@ -366,6 +389,7 @@ impl Guest for QemuGuest {
         // In this order: what a QEMU that has ended said is all there by now.
         let ended = self.qemu.poll();
         self.take_events();
+        let lost = self.outbound.as_mut().and_then(Outbound::failure);
         let over = match ended {
             Some(_) if self.cut || self.shutdown.as_deref() == Some("guest-shutdown") => {
                 MachineState::Stopped
@@ -383,6 +407,10 @@ impl Guest for QemuGuest {
             {
                 MachineState::Failed("QEMU runs but its monitor is gone".into())
             }
+            None if lost.is_some() => MachineState::Failed(format!(
+                "the network of the card that reaches out has gone: {}",
+                lost.unwrap_or_default()
+            )),
             None if self.paused => return MachineState::Paused,
             None => return MachineState::Running,
         };
@@ -442,6 +470,9 @@ impl Guest for QemuGuest {
     fn cut(&mut self) {
         self.cut = true;
         self.qemu.end(Duration::ZERO);
+        if let Some(outbound) = &mut self.outbound {
+            outbound.end();
+        }
         self.poll();
     }
 }
@@ -462,6 +493,7 @@ mod tests {
             memory_mb: 1024,
             display: (1280, 800),
             network: Some((3, MacAddress([2, 0, 0, 0, 0, 1]))),
+            outbound: None,
         }
     }
 
@@ -481,6 +513,7 @@ mod tests {
             monitor: 5,
             serial_input: 6,
             card,
+            outbound: options.outbound.as_ref().map(|_| 8),
         };
         let arguments = arguments(options, &firmware(), "an-id", &wiring);
         let whole = arguments.join(std::ffi::OsStr::new(" "));
@@ -521,6 +554,25 @@ mod tests {
         let line = line(&options, None);
         assert!(!line.contains("net"), "{line}");
         assert!(!line.contains("usb-kbd"), "{line}");
+    }
+
+    #[test]
+    fn a_card_that_reaches_out_is_a_second_one() {
+        let mut options = options();
+        options.outbound = Some(MacAddress([2, 0x34, 0, 0, 0, 1]));
+        let both = line(&options, Some(7));
+        assert!(
+            both.contains(
+                "mac=02:00:00:00:00:01,romfile= \
+                 -netdev stream,id=net1,server=off,addr.type=fd,addr.str=8 \
+                 -device virtio-net-pci,netdev=net1,mac=02:34:00:00:00:01,romfile= -S"
+            ),
+            "{both}"
+        );
+        // Neither depends on the other.
+        options.network = None;
+        let alone = line(&options, None);
+        assert!(!alone.contains("net0") && alone.contains("net1"), "{alone}");
     }
 
     #[test]

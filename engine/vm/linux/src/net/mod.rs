@@ -5,6 +5,7 @@
 //! | a closed runner, `--egress off` | QEMU's own user network with `restrict=on` |
 //! | a workspace that may go out | passt |
 //! | `--net-fd` | the datagram socket the runtime handed over |
+//! | a target's second card, `--outbound-mac` | passt, with nothing leading in |
 //!
 //! With the first two, the helper listens on a Unix socket and joins every
 //! connection to the guest's port 22 through a temporary port on 127.0.0.1.
@@ -183,7 +184,9 @@ impl Network {
             }
             Kind::Passt { passt, card } => {
                 *card = None;
-                passt.port
+                passt
+                    .port
+                    .ok_or_else(|| HelperError::vm("passt was started without a port"))?
             }
             Kind::Handed { card } => {
                 *card = None;
@@ -229,6 +232,78 @@ impl Network {
             }
             Kind::Handed { card } => *card = None,
         }
+    }
+}
+
+/// The second card of a target: out through the host as any program of the
+/// user's, and nothing in. It has a network to itself, with the addresses of a
+/// workspace's.
+#[derive(Debug)]
+pub struct Outbound {
+    passt: Passt,
+    card: Option<OwnedFd>,
+}
+
+impl Outbound {
+    const NETDEV_ID: &'static str = "net1";
+
+    pub fn check(programs: &Programs) -> Result<(), HelperError> {
+        match programs.passt {
+            Some(_) => Ok(()),
+            None => Err(HelperError::environment(
+                "passt is not installed (or not where SYSEMBLE_VM_PASST says): a target with a \
+                 network card that reaches out needs it",
+            )),
+        }
+    }
+
+    /// Before QEMU. `logs`: where passt's own log goes.
+    pub fn start(programs: &Programs, logs: &Path) -> Result<Self, HelperError> {
+        Self::check(programs)?;
+        let program = programs.passt.as_deref().unwrap_or(Path::new("passt"));
+        let (passt, card) = Passt::start_outbound(program, &GuestNet::default(), logs)?;
+        Ok(Self {
+            passt,
+            card: Some(card),
+        })
+    }
+
+    /// The descriptor QEMU must inherit.
+    pub fn card(&self) -> RawFd {
+        number(&self.card)
+    }
+
+    /// QEMU's two arguments for it, given the descriptor.
+    pub fn qemu_arguments(
+        card: RawFd,
+        mac: &impl std::fmt::Display,
+    ) -> [(&'static str, String); 2] {
+        let id = Self::NETDEV_ID;
+        [
+            (
+                "-netdev",
+                format!("stream,id={id},server=off,addr.type=fd,addr.str={card}"),
+            ),
+            (
+                "-device",
+                format!("virtio-net-pci,netdev={id},mac={mac},romfile="),
+            ),
+        ]
+    }
+
+    /// QEMU has it: from now on passt notices when QEMU is gone.
+    pub fn attached(&mut self) {
+        self.card = None;
+    }
+
+    /// See [`Network::failure`].
+    pub fn failure(&mut self) -> Option<String> {
+        self.passt.failure()
+    }
+
+    pub fn end(&mut self) {
+        self.card = None;
+        self.passt.end(Duration::from_millis(200));
     }
 }
 

@@ -1,4 +1,4 @@
-//! passt: the network of a workspace that may go out.
+//! passt: the network of a machine that may go out.
 
 use std::ffi::OsString;
 use std::io;
@@ -17,8 +17,9 @@ const START_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Debug)]
 pub struct Passt {
     child: ManagedChild,
-    /// The port on 127.0.0.1 that it forwards to the guest's port 22.
-    pub port: u16,
+    /// The port on 127.0.0.1 that it forwards to the guest's port 22; `None`:
+    /// nothing leads into the guest.
+    pub port: Option<u16>,
     left_at: Option<Instant>,
 }
 
@@ -30,7 +31,16 @@ impl Passt {
         net: &GuestNet,
         logs: &Path,
     ) -> Result<(Self, OwnedFd), HelperError> {
-        Self::start_on(program, net, logs, &mut free_port)
+        Self::start_on(program, net, logs, &mut || free_port().map(Some))
+    }
+
+    /// The same for a card that only leads out.
+    pub fn start_outbound(
+        program: &Path,
+        net: &GuestNet,
+        logs: &Path,
+    ) -> Result<(Self, OwnedFd), HelperError> {
+        Self::start_on(program, net, logs, &mut || Ok(None))
     }
 
     /// passt cannot choose a port by itself, and between our choice and its
@@ -39,7 +49,7 @@ impl Passt {
         program: &Path,
         net: &GuestNet,
         logs: &Path,
-        choose: &mut dyn FnMut() -> io::Result<u16>,
+        choose: &mut dyn FnMut() -> io::Result<Option<u16>>,
     ) -> Result<(Self, OwnedFd), HelperError> {
         let failed = |error: io::Error| {
             HelperError::vm(format!(
@@ -80,18 +90,19 @@ impl Passt {
                 )));
             };
             let said = child.log_tail();
-            if !(said.contains("already in use") || is_taken(port)) {
+            let Some(port) = port.filter(|port| said.contains("already in use") || is_taken(*port))
+            else {
                 // It has no way to go on without one, unlike virtiofsd.
                 let hint = if said.contains("user namespace") {
-                    "\nThis system does not let passt make a user namespace. Without one a \
-                     workspace cannot reach the network; one with `--egress off` works."
+                    "\nThis system does not let passt make a user namespace. Without one no \
+                     machine can reach the network; a workspace with `--egress off` works."
                 } else {
                     ""
                 };
                 return Err(HelperError::vm(format!(
                     "passt did not start ({status}): {said}{hint}"
                 )));
-            }
+            };
             taken.push(port.to_string());
         }
         Err(HelperError::vm(format!(
@@ -151,7 +162,7 @@ fn is_taken(port: u16) -> bool {
 
 /// IPv4 only, like the subnet and the guest's firewall. DHCP stays on: the
 /// image waits for an address before its bootstrap sets the static one.
-fn arguments(net: &GuestNet, port: u16, socket: RawFd, pid_file: &Path) -> Vec<OsString> {
+fn arguments(net: &GuestNet, port: Option<u16>, socket: RawFd, pid_file: &Path) -> Vec<OsString> {
     let mut arguments: Vec<OsString> = [
         "--foreground",
         "--quiet",
@@ -167,7 +178,12 @@ fn arguments(net: &GuestNet, port: u16, socket: RawFd, pid_file: &Path) -> Vec<O
         ("--gateway", net.gateway.to_string()),
         ("--dns-forward", net.resolver().to_string()),
         ("--udp-ports", "none".to_owned()),
-        ("--tcp-ports", format!("{}/{port}:22", Ipv4Addr::LOCALHOST)),
+        (
+            "--tcp-ports",
+            port.map_or("none".to_owned(), |port| {
+                format!("{}/{port}:22", Ipv4Addr::LOCALHOST)
+            }),
+        ),
         ("--fd", socket.to_string()),
     ] {
         arguments.extend([os(name), os(value)]);
@@ -231,13 +247,18 @@ pub(super) mod tests {
             address: Ipv4Addr::new(192, 168, 64, 207),
             ..GuestNet::default()
         };
-        let list = arguments(&net, 40123, 9, Path::new("/state/logs/passt.pid"));
-        assert_eq!(
-            list.join(std::ffi::OsStr::new(" ")),
-            "--foreground --quiet --ipv4-only --no-map-gw --address 192.168.64.207 --netmask 24 \
-             --gateway 192.168.64.1 --dns-forward 192.168.64.1 --udp-ports none \
-             --tcp-ports 127.0.0.1/40123:22 --fd 9 --pid /state/logs/passt.pid"
-        );
+        for (port, ports) in [(Some(40123), "127.0.0.1/40123:22"), (None, "none")] {
+            let list = arguments(&net, port, 9, Path::new("/state/logs/passt.pid"));
+            let line = list.join(std::ffi::OsStr::new(" "));
+            assert_eq!(
+                line.to_str().expect("plain text"),
+                format!(
+                    "--foreground --quiet --ipv4-only --no-map-gw --address 192.168.64.207 \
+                     --netmask 24 --gateway 192.168.64.1 --dns-forward 192.168.64.1 \
+                     --udp-ports none --tcp-ports {ports} --fd 9 --pid /state/logs/passt.pid"
+                )
+            );
+        }
     }
 
     #[test]
@@ -266,10 +287,10 @@ pub(super) mod tests {
                 } else {
                     free_port()?
                 });
-                Ok(chosen[chosen.len() - 1])
+                Ok(Some(chosen[chosen.len() - 1]))
             })
             .expect("passt on another port");
-        assert_ne!(passt.port, taken);
+        assert_eq!(passt.port, Some(chosen[2]));
         assert_eq!(chosen.len(), 3);
     }
 
@@ -283,10 +304,22 @@ pub(super) mod tests {
             &program,
             &GuestNet::default(),
             &directory.0,
-            &mut || Ok(taken),
+            &mut || Ok(Some(taken)),
         ));
         assert_eq!(error.code, 4);
         assert_eq!(error.message.matches(&taken.to_string()).count(), ATTEMPTS);
+    }
+
+    #[test]
+    fn without_a_way_in_there_is_no_port_to_lose() {
+        let directory = TempDir::new("passt-out");
+        let program = script(&directory, PRETEND_PASST);
+        let net = GuestNet::default();
+        let (passt, _card) = Passt::start_outbound(&program, &net, &directory.0).expect("passt");
+        assert_eq!(passt.port, None);
+        let program = script(&directory, "echo 'already in use'; exit 1");
+        let error = error_of(Passt::start_outbound(&program, &net, &directory.0));
+        assert!(error.message.contains("did not start"), "{error}");
     }
 
     #[test]
@@ -300,7 +333,7 @@ pub(super) mod tests {
             &directory.0,
             &mut || {
                 asked += 1;
-                free_port()
+                free_port().map(Some)
             },
         ));
         assert_eq!((error.code, asked), (4, 1));
@@ -365,15 +398,15 @@ pub(super) mod tests {
             &mut || {
                 asked += 1;
                 if asked < 3 {
-                    Ok(taken)
+                    Ok(Some(taken))
                 } else {
-                    free_port()
+                    free_port().map(Some)
                 }
             },
         )
         .expect("passt on another port");
         assert_eq!(asked, 3);
-        assert!(is_taken(passt.port), "passt does not listen");
+        assert!(is_taken(passt.port.expect("one")), "passt does not listen");
     }
 
     #[test]
