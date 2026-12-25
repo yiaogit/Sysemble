@@ -29,6 +29,8 @@ pub mod jobs;
 pub mod names;
 pub mod nodes;
 pub mod oplog;
+#[cfg(target_os = "linux")]
+mod reflink;
 pub mod review;
 pub mod runner;
 pub mod server;

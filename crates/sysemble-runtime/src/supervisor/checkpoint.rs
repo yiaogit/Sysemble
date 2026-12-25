@@ -2,12 +2,15 @@
 
 #[cfg(target_os = "macos")]
 use std::ffi::CString;
+#[cfg(not(target_os = "linux"))]
 use std::fs;
 use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sysemble_api::{BaseImageRef, CheckpointKind, RepoPoint};
+
+use crate::target::peer::clone::Placed;
 
 pub const GUEST_TOOL: &str = "/run/sysemble-tools/sysemble-guest";
 
@@ -51,8 +54,15 @@ pub struct CheckpointMeta {
 }
 
 /// Clone `src` to `dst`. macOS uses `clonefile(2)` and falls back to a copy;
-/// other hosts copy. `dst` must not exist.
+/// Linux uses `FICLONE` and falls back to a copy that keeps the holes; other
+/// hosts copy. `dst` must not exist.
 pub fn clone_disk(src: &Path, dst: &Path) -> io::Result<()> {
+    clone_disk_how(src, dst).map(|_| ())
+}
+
+/// [`clone_disk`], saying which of the two it came to: a copy takes time and
+/// room, and the user should learn of it.
+pub fn clone_disk_how(src: &Path, dst: &Path) -> io::Result<Placed> {
     if !src.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -74,13 +84,19 @@ pub fn clone_disk(src: &Path, dst: &Path) -> io::Result<()> {
             // SAFETY: both paths are valid NUL-terminated C strings.
             let result = unsafe { clonefile(source.as_ptr(), destination.as_ptr(), 0) };
             if result == 0 {
-                return Ok(());
+                return Ok(Placed::Cloned);
             }
             // clonefile is unavailable on some filesystems; fall back.
         }
     }
-    fs::copy(src, dst)?;
-    Ok(())
+    #[cfg(target_os = "linux")]
+    {
+        crate::reflink::clone_or_copy(src, dst)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(Placed::Copied(fs::copy(src, dst)?))
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -95,4 +111,37 @@ extern "C" {
 /// Numeric checkpoint id ordering (`c10` after `c9`).
 pub fn checkpoint_number(id: &str) -> Option<u64> {
     id.strip_prefix('c')?.parse().ok()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::reflink::tests::{assert_same_disk, can_clone, sparse_disk, Dir};
+
+    #[test]
+    fn a_disk_keeps_its_holes_and_it_is_told_whether_it_was_cloned() {
+        let dir = Dir::new("checkpoint");
+        let disk = dir.0.join("disk.img");
+        sparse_disk(&disk);
+        let how = clone_disk_how(&disk, &dir.0.join("c1.img")).unwrap();
+        assert_eq!(how == Placed::Cloned, can_clone(&dir.0));
+        assert_same_disk(&disk, &dir.0.join("c1.img"));
+        clone_disk(&disk, &dir.0.join("c2.img")).unwrap();
+        assert_same_disk(&disk, &dir.0.join("c2.img"));
+    }
+
+    #[test]
+    fn a_missing_source_and_a_taken_destination_are_named() {
+        let dir = Dir::new("checkpoint-refused");
+        let (disk, taken) = (dir.0.join("disk.img"), dir.0.join("taken.img"));
+        std::fs::write(&taken, b"kept").unwrap();
+        let error = clone_disk(&disk, &dir.0.join("new.img")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(error.to_string().contains("disk.img does not exist"));
+        std::fs::write(&disk, b"disk").unwrap();
+        let error = clone_disk(&disk, &taken).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(error.to_string().contains("taken.img already exists"));
+        assert_eq!(std::fs::read(&taken).unwrap(), b"kept");
+    }
 }

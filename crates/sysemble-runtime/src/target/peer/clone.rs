@@ -376,7 +376,7 @@ fn sparse_copy(
 
 /// The next stretch with data at or after `from`: `None` when the file
 /// system cannot say, so the caller reads everything.
-fn next_data(file: &File, from: u64, end: u64) -> Option<Option<(u64, u64)>> {
+pub(crate) fn next_data(file: &File, from: u64, end: u64) -> Option<Option<(u64, u64)>> {
     let data = unsafe { libc::lseek(file.as_raw_fd(), from as libc::off_t, libc::SEEK_DATA) };
     if data < 0 {
         return (io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO)).then_some(None);
