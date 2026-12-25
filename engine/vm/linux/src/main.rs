@@ -54,7 +54,8 @@ fn main() {
 fn run(arguments: &[std::ffi::OsString]) -> Result<i32, HelperError> {
     match cli::parse(arguments)? {
         Command::Help => {
-            print!("{}", cli::USAGE);
+            // Not `print!`, which panics when the reader has gone (`--help | head`).
+            sys::write_ignoring_errors(libc::STDOUT_FILENO, cli::USAGE.as_bytes());
             Ok(0)
         }
         Command::Probe { json, image_dir } => probe::run(json, image_dir.as_deref()),

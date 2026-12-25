@@ -177,7 +177,10 @@ impl ManagedChild {
             .args(arguments)
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
-            .stderr(output);
+            .stderr(output)
+            // Ctrl-C in a terminal reaches the whole foreground group. Only the
+            // helper may hear it, or the guest would lose its orderly shutdown.
+            .process_group(0);
         let inherit = inherit.to_vec();
         // SAFETY: getpid cannot fail; the closure only makes async-signal-safe
         // calls and reads memory that was allocated before the fork.
@@ -348,6 +351,16 @@ pub(crate) mod tests {
             std::os::unix::process::ExitStatusExt::signal(&status),
             Some(libc::SIGKILL)
         );
+    }
+
+    #[test]
+    fn a_child_has_a_process_group_of_its_own() {
+        let directory = TempDir::new("group");
+        let mut child = shell(&directory, "sleep 5", &[]);
+        // SAFETY: getpgid only reads, and the child has not been reaped.
+        let group = unsafe { libc::getpgid(child.id() as libc::pid_t) };
+        assert_eq!(group, child.id() as libc::pid_t);
+        child.end(Duration::ZERO);
     }
 
     #[test]
