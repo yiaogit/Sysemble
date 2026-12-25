@@ -76,7 +76,7 @@ impl Share {
         sys::write_stderr(&format!(
             "share: {tag}: virtiofsd's sandbox does not work on this system, continuing without \
              it: {}",
-            why.lines().last().unwrap_or_default()
+            reason_in(&why)
         ));
         Ok(share)
     }
@@ -146,11 +146,15 @@ impl Share {
     pub fn failure(&mut self) -> Option<String> {
         let status = self.daemon.poll()?;
         let log = self.daemon.log_tail();
-        let last = log.lines().last().unwrap_or("it said nothing");
-        Some(format!(
-            "the shared directory {} is gone: virtiofsd ended ({status}): {last}",
+        let mut why = format!(
+            "the shared directory {} is gone: virtiofsd ended ({status})",
             self.tag
-        ))
+        );
+        if !log.is_empty() {
+            why.push_str(": ");
+            why.push_str(reason_in(&log));
+        }
+        Some(why)
     }
 
     /// virtiofsd leaves by itself when QEMU has.
@@ -196,6 +200,13 @@ fn arguments(directory: &Path, read_only: bool, sandbox: Sandbox, fd: RawFd) -> 
         arguments.push(os("--readonly"));
     }
     arguments
+}
+
+/// One line that says most. The last one can be a hint about backtraces.
+fn reason_in(log: &str) -> &str {
+    let mut lines = log.lines().rev();
+    let last = lines.clone().next().unwrap_or_default();
+    lines.find(|line| line.contains("ERROR")).unwrap_or(last)
 }
 
 /// A listening socket with one connection waiting in it. For a moment it has a
@@ -407,6 +418,14 @@ pub(crate) mod tests {
             echo 'Error entering sandbox: Unshare' >&2; exit 1;; esac";
         let mut share = start(&directory, refuse).expect("a share all the same");
         assert_eq!(share.failure(), None);
+    }
+
+    #[test]
+    fn the_reason_is_the_last_error_or_the_last_line() {
+        assert_eq!(reason_in(""), "");
+        assert_eq!(reason_in("one\ntwo"), "two");
+        let log = "[ERROR a] early\n[ERROR b] late\nthread panicked\nnote: run with";
+        assert_eq!(reason_in(log), "[ERROR b] late");
     }
 
     #[test]
