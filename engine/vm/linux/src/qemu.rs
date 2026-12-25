@@ -53,7 +53,13 @@ impl QemuLauncher {
 
 impl Launcher for QemuLauncher {
     fn check(&self, options: &ServeOptions) -> Result<(), HelperError> {
-        check_resources(options, host_processors(), host_memory_mib())?;
+        check_resources(
+            options.cpus,
+            options.memory_mb,
+            MINIMUM_MEMORY_MIB,
+            host_processors(),
+            host_memory_mib(),
+        )?;
         if self.programs.qemu.is_none() {
             return Err(HelperError::environment(
                 "QEMU is not installed (qemu-system-x86_64)",
@@ -75,21 +81,21 @@ impl Launcher for QemuLauncher {
 }
 
 /// These are usage errors, noticed before anything is touched.
-fn check_resources(
-    options: &ServeOptions,
+pub(crate) fn check_resources(
+    cpus: u32,
+    memory_mb: u64,
+    least_mib: u64,
     processors: u32,
     memory_mib: u64,
 ) -> Result<(), HelperError> {
-    if !(1..=processors).contains(&options.cpus) {
+    if !(1..=processors).contains(&cpus) {
         return Err(HelperError::usage(format!(
-            "--cpus {} is outside this host's range 1...{processors}",
-            options.cpus
+            "--cpus {cpus} is outside this host's range 1...{processors}"
         )));
     }
-    if !(MINIMUM_MEMORY_MIB..=memory_mib).contains(&options.memory_mb) {
+    if !(least_mib..=memory_mib).contains(&memory_mb) {
         return Err(HelperError::usage(format!(
-            "--memory-mb {} is outside this host's range {MINIMUM_MEMORY_MIB}...{memory_mib} MiB",
-            options.memory_mb
+            "--memory-mb {memory_mb} is outside this host's range {least_mib}...{memory_mib} MiB"
         )));
     }
     Ok(())
@@ -100,12 +106,12 @@ fn system_value(name: libc::c_int) -> u64 {
     u64::try_from(unsafe { libc::sysconf(name) }).unwrap_or(0)
 }
 
-fn host_processors() -> u32 {
+pub(crate) fn host_processors() -> u32 {
     let processors = system_value(libc::_SC_NPROCESSORS_ONLN);
     u32::try_from(processors).unwrap_or(u32::MAX).max(1)
 }
 
-fn host_memory_mib() -> u64 {
+pub(crate) fn host_memory_mib() -> u64 {
     system_value(libc::_SC_PHYS_PAGES) * system_value(libc::_SC_PAGE_SIZE) / (1024 * 1024)
 }
 
@@ -221,7 +227,7 @@ fn arguments(plan: &LaunchPlan<'_>, wiring: Wiring) -> Vec<OsString> {
 
 /// `prefix` and a value in QEMU's option syntax, where a comma in a value is
 /// written twice.
-fn with(prefix: &str, value: &OsStr) -> OsString {
+pub(crate) fn with(prefix: &str, value: &OsStr) -> OsString {
     let mut bytes = prefix.as_bytes().to_vec();
     for byte in value.as_bytes() {
         bytes.push(*byte);
@@ -437,7 +443,7 @@ fn check_extra_disk(path: &Path) -> Result<(), HelperError> {
 
 /// QEMU locks the disks it uses and refuses one that is locked already. That
 /// remains the last word; here it is only waited for, and put in plain words.
-fn wait_until_free(disk: &Path, patience: Duration) -> Result<(), HelperError> {
+pub(crate) fn wait_until_free(disk: &Path, patience: Duration) -> Result<(), HelperError> {
     let cannot = |error| HelperError::paths(format!("cannot open {}: {error}", disk.display()));
     let file = File::open(disk).map_err(cannot)?;
     let deadline = Instant::now() + patience;
@@ -930,7 +936,7 @@ mod tests {
             let mut options = sample();
             options.cpus = cpus;
             options.memory_mb = memory_mb;
-            check_resources(&options, 14, 15428)
+            check_resources(options.cpus, options.memory_mb, 256, 14, 15428)
         };
         for (cpus, memory) in [(1, 256), (14, 15428), (2, 2048)] {
             assert_eq!(check(cpus, memory), Ok(()));

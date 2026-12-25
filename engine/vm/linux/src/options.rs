@@ -5,6 +5,8 @@ use std::os::fd::RawFd;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::target::TargetOptions;
+
 #[derive(Debug)]
 pub enum Command {
     Help,
@@ -17,6 +19,8 @@ pub enum Command {
         socket: PathBuf,
     },
     Serve(Box<ServeOptions>),
+    /// `serve --mode target`: a machine under test, with a screen.
+    Target(Box<TargetOptions>),
     /// A macOS subcommand or mode that has no Linux counterpart (yet).
     Unavailable {
         what: &'static str,

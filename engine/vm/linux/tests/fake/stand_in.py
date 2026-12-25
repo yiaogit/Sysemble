@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True
 
 ONCE = {"--image-dir", "--repo", "--state-dir", "--name", "--cpus", "--memory-mb", "--ready-timeout",
         "--mac", "--shutdown-timeout", "--mode", "--egress", "--display", "--disk", "--net-fd"}
-FLAGS = {"--json", "--control-stdin", "--no-repo", "--repo-ro"}
+FLAGS = {"--json", "--control-stdin", "--no-repo", "--repo-ro", "--sound"}
 FROZEN = ("console=hvc0 root=/dev/vda rw rootfstype=ext4 systemd.unit=multi-user.target "
           "sysemble.mode=env")
 
@@ -107,7 +107,9 @@ def serve_options(words):
     if mode not in ("env", "runner", "target"):
         usage("--mode must be 'env', 'runner' or 'target', got '%s'" % mode)
     if mode == "target":
-        raise Failure(3, "serve --mode target is not available on Linux")
+        if "--sound" in values:
+            raise Failure(3, "--sound is not available on Linux")
+        raise Failure(3, "the stand-in has no targets")
     if "--disk" in values:
         usage("--disk is only for --mode target")
     for name in ("--image-dir", "--state-dir", "--name"):
@@ -204,6 +206,7 @@ class Machine:
         digest = "%08x" % (hash_of(options["state"]) & 0xffffffff)
         self.prefix = os.path.join(directory, digest)
         self.ssh_socket = None if options["net_fd"] else self.prefix + ".ssh"
+        self.warnings = set()
 
     def spawn(self, name, arguments, descriptors=()):
         def before():
@@ -243,6 +246,8 @@ class Machine:
             output = self.spawn(tag, arguments + (["--readonly"] if read_only else []))
             try:
                 self.wait_socket(tag, path, output)
+                if sandbox == "none":
+                    self.warnings.add("virtiofsd runs without its sandbox: this host has no user namespaces")
                 break
             except Failure:
                 if sandbox == "none" or "Error entering sandbox" not in read(output):
@@ -671,9 +676,11 @@ class Serve:
     def ready(self, address):
         if self.machine.ssh_socket:
             self.fields["ssh_socket"] = self.machine.ssh_socket
+        if self.machine.warnings:
+            self.fields["warnings"] = sorted(self.machine.warnings)
         self.save(state="running", ready=True, guest_ip=address)
         event = {key: self.fields[key] for key in ("state", "pid", "boot_id", "guest_ip", "ssh_port", "serial_log",
-                                                   "started_at", "ssh_socket") if key in self.fields}
+                                                   "started_at", "ssh_socket", "warnings") if key in self.fields}
         event["name"] = self.options["name"]
         if self.options["control"]:
             out(compact({"event": "ready", **event}))

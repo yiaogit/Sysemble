@@ -3,7 +3,7 @@
 - 日期：2026-12-25（UTC）。
 - 为什么做：证据包要能拿到别的机器上核对。这里在一种宿主上导出，在另一种上核对，两个方向都做。
 - 数据目录：[2026-12-25-evidence-exchange/](2026-12-25-evidence-exchange/)。
-- 现状：Linux 的两份在 Mac 上核对过，成立（§4）。Mac 的一份也放进来了，在 Mac 上核对过。**在 Linux 上核对 Mac 的那份，还没有做。**
+- 现状：Linux 的两份在 Mac 上核对过，成立（§4）。Mac 的一份在 Linux 上核对过，也成立。
 
 ## 1. 有什么
 
@@ -72,6 +72,14 @@ printf 'X' | dd of=/tmp/changed/evidence/steps/11/stdout bs=1 conv=notrunc 2>/de
 | `ssh-keygen -Y verify` | 没有签名 | 签名有效 |
 | 改掉副本里的一个字节 | 不成立，退出码 1 | 没有试 |
 
+**Mac 的一份，在 Linux 上核对**（2026-12-25 14:34 UTC，CachyOS，提交 `135a29b`）：
+
+| 做了什么 | `mac-packet-filter` |
+|---|---|
+| `sysemble-verify` | 全部成立，退出码 0 |
+| `sha256sum -c` | 14 行都对得上 |
+| 改掉副本里的一个字节（`evidence/steps/11/stdout`） | 不成立，点出这个文件，退出码 1；其余三项仍成立 |
+
 **同一份检验，两种宿主各判一次**，直接比 `linux-packet-filter` 与 `mac-packet-filter`：
 
 | 项 | 比较 |
@@ -81,5 +89,7 @@ printf 'X' | dd of=/tmp/changed/evidence/steps/11/stdout bs=1 conv=notrunc 2>/de
 | 基础镜像的名字与版本 | 相同，`sysemble-vm:0.5.0` |
 | 基础镜像的摘要 | 不同：两种处理器各有一份 |
 | `machine.arch` | Linux 上是 `x86_64`，Mac 上是 `aarch64` |
+
+两份 `verdict.json` 逐个字段比过（Linux 上又比了一次）：各 161 个，127 个相同；不同的 34 个是时刻、作业与工位的编号、登记的摘要、基础镜像与所判的盘的摘要，没有一个是结论、退出码或检验内容。
 
 这说明的是：同一份检验不用改一个字，就能在两种处理器、两种宿主上判，拿到的证据能逐项对照。它不说明两台工位的盘相同，那是两份不同的盘。

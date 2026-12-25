@@ -627,7 +627,7 @@ impl<'a> Server<'a> {
     fn sleep(&self, timeout: Duration) {
         wait_for_any(
             [
-                Some(self.signals.fd.as_raw_fd()),
+                Some(self.signals.as_raw_fd()),
                 self.control.as_ref().map(AsRawFd::as_raw_fd),
                 self.machine.as_ref().and_then(|machine| machine.event_fd()),
             ],
@@ -939,7 +939,7 @@ fn read_guest_file(path: &Path) -> Option<String> {
 }
 
 /// Sleep until one of the descriptors is readable or the time is up.
-fn wait_for_any(descriptors: [Option<RawFd>; 3], timeout: Duration) {
+pub(crate) fn wait_for_any(descriptors: [Option<RawFd>; 3], timeout: Duration) {
     let mut entries = descriptors.map(|fd| libc::pollfd {
         // poll skips negative descriptors.
         fd: fd.unwrap_or(-1),
@@ -955,12 +955,18 @@ fn wait_for_any(descriptors: [Option<RawFd>; 3], timeout: Duration) {
 /// SIGTERM and SIGINT as something to poll. They stay blocked for good: one
 /// more of them while the machine is being torn down must not end the helper.
 /// Children start with nothing blocked (`sys::ManagedChild` sees to it).
-struct Signals {
+pub(crate) struct Signals {
     fd: File,
 }
 
+impl AsRawFd for Signals {
+    fn as_raw_fd(&self) -> RawFd {
+        self.fd.as_raw_fd()
+    }
+}
+
 impl Signals {
-    fn watch() -> io::Result<Self> {
+    pub(crate) fn watch() -> io::Result<Self> {
         // SAFETY: `set` is initialised by sigemptyset before anything reads it,
         // and the new descriptor belongs to nobody else.
         unsafe {
@@ -983,7 +989,7 @@ impl Signals {
     }
 
     /// The number of a signal that has arrived, once.
-    fn take(&mut self) -> Option<i32> {
+    pub(crate) fn take(&mut self) -> Option<i32> {
         let mut entry = [0; std::mem::size_of::<libc::signalfd_siginfo>()];
         let length = self.fd.read(&mut entry).ok()?;
         // `ssi_signo` is the first field.

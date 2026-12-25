@@ -9,9 +9,11 @@ import os
 import signal
 import socket
 import stat
+import struct
 import sys
 import threading
 import time
+import zlib
 
 sys.dont_write_bytecode = True
 import fakelib  # noqa: E402
@@ -53,8 +55,12 @@ DEVICES = {
     "virtio-balloon-pci": TRANSITIONAL | {"deflate-on-oom", "free-page-reporting", "guest-stats-polling-interval"},
     "pcie-root-port": PCI | {"chassis", "port", "slot", "hotplug", "speed", "width", "io-reserve", "mem-reserve"},
     "isa-serial": {"id", "bus", "chardev", "index", "iobase", "irq", "wakeup"},
+    "bochs-display": PCI | {"xres", "yres", "xmax", "ymax", "edid", "refresh_rate", "vgamem", "big-endian-framebuffer"},
+    "qemu-xhci": PCI | {"p2", "p3", "slots", "intrs"},
+    "usb-tablet": {"id", "bus", "port", "display", "head", "serial", "usb_version", "pcap", "attached"},
+    "usb-kbd": {"id", "bus", "port", "display", "serial", "usb_version", "pcap", "attached"},
 }
-BUSES = {"virtio-serial-pci", "pcie-root-port"}
+BUSES = {"virtio-serial-pci", "pcie-root-port", "qemu-xhci"}
 MEMORY = set("id size share merge dump prealloc prealloc-threads host-nodes policy reserve".split())
 OBJECTS = {
     "memory-backend-memfd": MEMORY | {"seal", "hugetlb", "hugetlbsize"},
@@ -68,8 +74,8 @@ OBJECTS = {
 }
 MACHINE = set("""type accel memory-backend acpi append aux-ram-share boot default-bus-bypass-iommu
 dump-guest-core fd-bootchk graphics hpet i8042 initrd kernel kernel-irqchip kvm-shadow-mem
-max-ram-below-4g mem-merge nvdimm hmat pcspk-audiodev pic pit sata smbus smm usb vmport wdat
-suppress-vmdesc""".split())
+max-ram-below-4g mem-merge nvdimm hmat pcspk-audiodev pflash0 pflash1 pic pit sata smbus smm usb
+vmport wdat suppress-vmdesc""".split())
 CHARDEV_COMMON = {"id", "mux", "logfile", "logappend", "logtimestamp"}
 CHARDEVS = {
     "socket": set("""path fd host port to ipv4 ipv6 server wait delay nodelay reconnect-ms telnet
@@ -549,6 +555,10 @@ class Machine:
             path = self.options.get(name)
             if path is not None and not os.path.isfile(path):
                 self.die("could not open %s file '%s': No such file or directory" % (name, path))
+        for chip in ("pflash0", "pflash1"):
+            node = self.options.get("machine", {}).get(chip)
+            if node is not None and node not in self.drives:
+                self.die("Property 'pc-q35-11.2-machine.%s' can't find value '%s'" % (chip, node))
         memory = size_mib(self.options.get("m", {}).get("size", "128"))
         backend = self.objects.get(self.options.get("machine", {}).get("memory-backend"), {})
         if "memory-backend" in self.options.get("machine", {}):
@@ -610,7 +620,34 @@ class Machine:
                   for device in self.devices if device["driver"] == "virtio-net-pci"],
             netdevs={name: {key: value for key, value in found.items() if key not in ("socket", "used")}
                      for name, found in self.netdevs.items()},
+            flash=[{"file": self.drives[node]["file"], "format": self.drives[node]["format"],
+                    "read_only": self.drives[node]["read_only"]}
+                   for node in (options.get("machine", {}).get(chip) for chip in ("pflash0", "pflash1")) if node],
+            uuid=options.get("uuid"), screen=self.screen(),
             forwards=list(self.forwards.values()), not_played=options.get("not played", []))
+
+    # --- the screen ------------------------------------------------------
+
+    def screen(self):
+        for device in self.devices:
+            if device["driver"] == "bochs-display":
+                return [int(device.get("xres", 1280)), int(device.get("yres", 800))]
+        return None
+
+    def picture(self):
+        """A PNG of the right size, one shade of grey: QEMU's own words, as it
+        were, until the guest has set up its display, and then a shade that
+        goes on with every key."""
+        if self.screen() is None:
+            raise Bad("There is no console to take a screendump from")
+        width, height = self.screen() if self.guest.shows else (640, 480)
+        shade = 1 + self.guest.keys_seen % 250 if self.guest.shows else 0
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        rows = (b"\0" + bytes([shade]) * width) * height
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
     # --- running ---------------------------------------------------------
 
@@ -741,6 +778,18 @@ class Machine:
                 threading.Timer(delay, self.set_running, [name == "cont"]).start()
             else:
                 self.set_running(name == "cont")
+        elif name == "screendump":
+            if arguments.get("format", "ppm") != "png":
+                raise Bad("the pretend QEMU draws PNG only")
+            try:
+                with open(arguments["filename"], "wb") as handle:
+                    handle.write(self.picture())
+            except OSError as error:
+                raise Bad("failed to open file '%s': %s" % (arguments["filename"], error.strerror))
+        elif name == "input-send-event":
+            if not self.running:
+                raise Bad("VM not running")
+            self.guest.input(arguments["events"])
         elif name == "system_powerdown":
             self.emit("POWERDOWN")
             self.guest.power_button()
@@ -763,6 +812,7 @@ COMMANDS = {
     "query-commands": set(), "query-chardev": set(), "stop": set(), "cont": set(),
     "system_powerdown": set(), "system_reset": set(), "quit": set(),
     "human-monitor-command": {"command-line", "cpu-index"},
+    "screendump": {"filename", "format", "device", "head"}, "input-send-event": {"events", "device", "head"},
 }
 
 
@@ -836,8 +886,10 @@ class Session:
         for key in arguments:
             if key not in COMMANDS[name]:
                 return self.error("GenericError", "Parameter '%s' is unexpected" % key, request)
-        if name == "human-monitor-command" and "command-line" not in arguments:
-            return self.error("GenericError", "Parameter 'command-line' is missing", request)
+        for command, needed in (("human-monitor-command", "command-line"), ("screendump", "filename"),
+                                ("input-send-event", "events")):
+            if name == command and needed not in arguments:
+                return self.error("GenericError", "Parameter '%s' is missing" % needed, request)
         try:
             result, after = self.machine.command(name, arguments)
         except Bad as error:

@@ -231,7 +231,8 @@ def a_whole_life():
         check("QMP" in (monitor.line() or {}), "the monitor greets")
         check(monitor.ask("query-status")["error"]["class"] == "CommandNotFound", "nothing before qmp_capabilities")
         check(monitor.ask("qmp_capabilities") == {"return": {}}, "qmp_capabilities")
-        until(lambda: bench.get("control/ip.txt"))
+        # Not just any `ready`: the one from before lies there until the guest writes its own.
+        until(lambda: bench.get("control/ready") not in ("", "stale\n"))
         bench.ready(child)
         record = bench.record(child, "qemu")
         check(record["stale"] == ["ready"], "the guest notes what lay in its control directory", record["stale"])

@@ -1,0 +1,7 @@
+[Unit]
+Description=LX15: say what the keyboard and the pointer do
+After=systemd-user-sessions.service getty.target
+[Service]
+ExecStart=/usr/bin/python3 -u /usr/local/lib/lx15/guest.py
+Restart=no
+StandardError=journal+console

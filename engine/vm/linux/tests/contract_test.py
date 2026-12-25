@@ -579,7 +579,7 @@ def what_linux_does_not_have_exits_3(box):
     refused(box, "serve --display", serve + ["--display", "1280x800"], 3, ["display", "linux"])
     target = ["serve", "--mode", "target", "--state-dir", state, "--name", "one", "--disk",
               os.path.join(box.image, "disk.img"), "--control-stdin"]
-    refused(box, "serve --mode target", target, 3, ["target", "linux"])
+    refused(box, "serve --mode target --sound", target + ["--sound"], 3, ["sound", "linux"])
 
 
 @test
@@ -1597,6 +1597,213 @@ def without_kvm_nothing_is_started(box):
         return box.skip("no KVM", "the helper does not take SYSEMBLE_VM_TEST_KVM, and this host has KVM")
     box.check(code == 3 and "kvm" in error.lower() and not out and not os.path.exists(state),
               "exit 3, KVM is named, and nothing was touched", "exit %d: %s" % (code, tail(error)))
+
+
+# --- targets -------------------------------------------------------------------
+
+class Target(Helper):
+    """`serve --mode target`; what it leaves is not a workspace's record."""
+
+    def ends_with(self, reason, code, what):
+        got = self.exit_code()
+        rest = self.remaining()
+        wanted = {"event": "teardown", "reason": reason, "state": "stopped", "paused": False}
+        self.box.check(got == code and rest == [wanted], "%s: exit %d and one teardown event" % (what, code),
+                       "exit %d, %s; it said: %s" % (got, rest, tail(self.stderr())))
+        self.box.nothing_left("%s: no process is left" % what)
+
+
+def firmware(box, *features):
+    """The description of a pretend firmware, before all others by its name."""
+    directory = box.make("config-%d" % len(os.listdir(box.root)))
+    os.makedirs(os.path.join(directory, "qemu/firmware"))
+    for name in ("CODE.fd", "VARS.fd"):
+        with open(os.path.join(directory, name), "wb") as handle:
+            handle.write(b"pretend " + name.encode())
+    flash = lambda name: {"filename": os.path.join(directory, name), "format": "raw"}  # noqa: E731
+    with open(os.path.join(directory, "qemu/firmware/00-pretend.json"), "w", encoding="utf-8") as handle:
+        json.dump({"interface-types": ["uefi"], "features": list(features),
+                   "mapping": {"device": "flash", "executable": flash("CODE.fd"), "nvram-template": flash("VARS.fd")},
+                   "targets": [{"architecture": "x86_64", "machines": ["pc-q35-*"]}]}, handle)
+    return directory
+
+
+def target(box, *extra, scenario=None, state=None, config=None, pass_fds=()):
+    state = state or box.make("状态/target-%d" % len(box.helpers))
+    disk = os.path.join(state, "disk.img")
+    if not os.path.exists(disk):
+        shutil.copy(os.path.join(box.image, "disk.img"), disk)
+    arguments = ["serve", "--mode", "target", "--state-dir", state, "--name", "web", "--disk", disk, "--cpus", "2",
+                 "--memory-mb", "512", "--display", "1024x768", "--control-stdin", *extra]
+    helper = Target(box, state, arguments, box.environment(scenario, XDG_CONFIG_HOME=config or firmware(box)), pass_fds)
+    box.helpers.append(helper)
+    return helper
+
+
+def without_targets(box):
+    """The stand-in has none, and says so."""
+    helper = target(box)
+    helper.close_stdin()
+    code = helper.exit_code()
+    if code == 3 and "no targets" in helper.stderr():
+        box.skip("targets", tail(helper.stderr()))
+        return True
+    return False
+
+
+def frame(helper, **more):
+    return helper.ask("frame", path=os.path.join(helper.state_dir, "frame.png"), **more)
+
+
+@machine_test
+def a_target_is_started_through_its_firmware(box):
+    if without_targets(box):
+        return
+    config = firmware(box)
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    helper = target(box, "--net-fd", str(theirs.fileno()), "--mac", MAC, config=config, pass_fds=(theirs.fileno(),))
+    theirs.close()
+    ready = helper.event("ready")
+    box.fields("the ready event", ready, {
+        "event": "ready", "state": "running", "name": "web", "pid": helper.pid,
+        "boot_id": lambda value: isinstance(value, str) and len(value) == 36,
+        "started_at": lambda value: re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value) is not None,
+        "save_restore": lambda value: value.get("supported") is False and isinstance(value.get("error"), str),
+        "window": {"seq": 0, "open": False, "fullscreen": False, "resizes": False, "width": 1024, "height": 768}})
+    record = box.record()
+    variables = os.path.join(helper.state_dir, "efi-vars.fd")
+    box.check(record["flash"] == [{"file": os.path.join(config, "CODE.fd"), "format": "raw", "read_only": True},
+                                  {"file": variables, "format": "raw", "read_only": False}],
+              "the firmware is read-only and the variables are its own", record["flash"])
+    box.check(stat.S_IMODE(os.stat(variables).st_mode) == 0o600 and read(variables) == "pretend VARS.fd",
+              "the variables are a copy of the template, for the user alone")
+    box.check(record["kernel"] is None and not record["shares"] and not box.records("virtiofsd")
+              and not box.records("passt"), "no kernel, no share, no network of the helper's", record["shares"])
+    box.check(record["screen"] == [1024, 768] and "usb-tablet" in record["devices"] and "usb-kbd" not in record["devices"],
+              "a screen, a USB pointer, and no USB keyboard", record["devices"])
+    box.check([disk["file"] for disk in record["disks"]] == [os.path.join(helper.state_dir, "disk.img")]
+              and record["memory_mib"] == 512 and record["smp"].get("cpus") == "2", "the one disk, the size asked for",
+              (record["disks"], record["memory_mib"], record["smp"]))
+    box.check(record["nics"] == [{"mac": MAC, "netdev": "net0"}] and record["netdevs"]["net0"]["type"] == "dgram",
+              "one card, on the runtime's socket", record["nics"])
+    helper.close_stdin()
+    helper.ends_with("stdin-eof", 0, "a closed channel")
+    ours.close()
+
+    with open(variables, "w", encoding="utf-8") as handle:
+        handle.write("changed by the guest")
+    again = target(box, state=helper.state_dir, config=config)
+    again.event("ready")
+    second = box.record(ppid=again.pid)
+    box.check(second["uuid"] == record["uuid"] and len(second["uuid"]) == 36 and read(variables) == "changed by the guest",
+              "a second start is the same machine with its variables", (record["uuid"], second["uuid"]))
+    box.check(second["nics"] == [] and second["netdevs"] == {}, "without --net-fd it has no card", second["nics"])
+    again.ask("stop")
+    again.ends_with("stop-command", 0, "stop")
+
+
+@machine_test
+def a_target_shows_its_screen_and_takes_input(box):
+    if without_targets(box):
+        return
+    helper = target(box, scenario={"display_ms": 400})
+    helper.event("ready")
+    first = frame(helper)
+    box.check(first["ok"] is False and first["kind"] == "no_picture", "nothing to see before the guest shows something", first)
+    shown = until(lambda: next((answer for answer in [frame(helper)] if answer["ok"]), None))
+    box.fields("a picture", shown or {}, {
+        "ok": True, "cmd": "frame", "state": "running", "paused": False, "width": 1024, "height": 768,
+        "seed": lambda value: isinstance(value, str) and value != "", "bytes": lambda value: type(value) is int and value > 0})
+    path = os.path.join(helper.state_dir, "frame.png")
+    with open(path, "rb") as handle:
+        box.check(handle.read(8) == b"\x89PNG\r\n\x1a\n", "it is a PNG in the state directory")
+    os.unlink(path)
+    same = frame(helper, known=shown["seed"])
+    box.check(same.get("unchanged") is True and not os.path.exists(path), "the same picture is not written again", same)
+    outside = helper.ask("frame", path=os.path.join(box.work, "elsewhere.png"))
+    box.check(outside["ok"] is False and outside["kind"] == "invalid", "nowhere but in the state directory", outside)
+
+    inputs = lambda: [event["events"] for event in box.record()["events"] if event["what"] == "input"]  # noqa: E731
+    keys = helper.ask("keys", presses=[{"mods": ["shift"], "keys": [{"code": 0, "chars": "A", "plain": "a", "fn": False}]},
+                                       {"mods": [], "keys": [{"code": 36}]}], hold_ms=5, gap_ms=5)
+    box.check(keys["ok"] and keys["sent"] == 2 and inputs() == [
+        ["shift down"], ["a down"], ["a up"], ["shift up"], ["ret down"], ["ret up"]], "a press is a press", inputs())
+    box.check(frame(helper, known=shown["seed"]).get("unchanged") is None, "a picture that has changed is another one")
+    before = len(inputs())
+    pointer = helper.ask("pointer", gap_ms=1, actions=[{"action": "click", "x": 1023, "y": 0, "button": "left"},
+                                                       {"action": "scroll", "lines": 1}])
+    box.check(pointer["ok"] and (pointer["width"], pointer["height"]) == (1024, 768) and inputs()[before:] == [
+        ["x=32752", "y=21"], ["left down"], ["left up"], ["wheel-down down", "wheel-down up"]],
+        "the pointer points at the middle of a pixel", inputs()[before:])
+    before = len(inputs())
+    for what, command in (("keys", {"presses": [{"keys": [{"code": 999}]}]}),
+                          ("pointer", {"actions": [{"action": "move", "x": 1024, "y": 0}]}), ("serial", {"data": "?"})):
+        answer = helper.ask(what, **command)
+        box.check(answer["ok"] is False and answer["kind"] == "invalid", "%s: nonsense is refused" % what, answer)
+    box.check(len(inputs()) == before, "and nothing of it was sent")
+
+    serial = helper.ask("serial", data="aGVsbG8gdGhlcmUK")
+    log = os.path.join(helper.state_dir, "serial.log")
+    box.check(serial["sent"] == 12 and until(lambda: "hello there" in read(log), 5), "the serial port both ways", read(log))
+
+    helper.ask("pause")
+    refusals = [helper.ask("keys", presses=[]), helper.ask("pointer", actions=[]), helper.ask("serial", data="")]
+    box.check(all(answer["ok"] is False and answer["kind"] == "paused" for answer in refusals) and frame(helper)["ok"],
+              "paused: no input, but a picture", refusals)
+    box.check(helper.ask("status")["paused"] is True and helper.ask("resume")["paused"] is False, "status knows, resume works")
+    for what, more in (("window", {"id": 4, "action": "open"}), ("save", {"path": os.path.join(helper.state_dir, "memory")}),
+                       ("dance", {})):
+        answer = helper.ask(what, **more)
+        box.check(answer["ok"] is False and isinstance(answer["error"], str), "%s is refused by name" % what, answer)
+    helper.ask("stop")
+    helper.ends_with("stop-command", 0, "stop")
+    box.check("system_powerdown" not in str(box.record()["events"]), "nobody pressed its power button")
+
+
+@machine_test
+def a_target_ends_like_the_machine_it_is(box):
+    if without_targets(box):
+        return
+    for what, scenario, reason, code in (
+            ("the guest powers off", {"poweroff_ms": 100}, "guest-stopped", 0),
+            ("QEMU dies", {"crash_ms": 100}, "error", 1)):
+        helper = target(box, scenario=scenario)
+        helper.event("ready")
+        helper.ends_with(reason, code, what)
+    helper = target(box, scenario={"reboot_ms": 100})
+    helper.event("ready")
+    again = until(lambda: any(event["what"] == "RESET" for event in box.record(ppid=helper.pid)["events"]), 5)
+    box.check(again and helper.ask("status")["ok"], "a guest that restarts goes on")
+    helper.process.send_signal(signal.SIGTERM)
+    helper.ends_with("sigterm", 0, "SIGTERM")
+
+    helper = target(box)
+    helper.event("ready")
+    helper.process.kill()
+    helper.exit_code()
+    box.nothing_left("a killed helper leaves no machine")
+
+    helper = target(box, scenario={"start_error": {"message": "no such thing", "code": 1}})
+    code = helper.exit_code()
+    box.check(code == 4 and not helper.remaining() and "no such thing" in helper.stderr(),
+              "a QEMU that does not start: exit 4 with its words", "exit %d: %s" % (code, tail(helper.stderr())))
+    helper = target(box, "--memory-mb", "64")
+    box.check(helper.exit_code() == 2, "too little memory: exit 2", tail(helper.stderr()))
+
+
+@machine_test
+def a_target_without_a_fitting_firmware_exits_3(box):
+    if without_targets(box):
+        return
+    config = firmware(box, "secure-boot", "requires-smm")
+    # An empty file hides its namesake, whatever this host has.
+    for directory in ("/usr/share/qemu/firmware", "/etc/qemu/firmware"):
+        for name in os.listdir(directory) if os.path.isdir(directory) else ():
+            open(os.path.join(config, "qemu/firmware", name), "w", encoding="utf-8").close()
+    helper = target(box, config=config)
+    code = helper.exit_code()
+    box.check(code == 3 and "OVMF" in helper.stderr() and not box.records("qemu")[1:],
+              "the missing firmware is named, and QEMU is not started", "exit %d: %s" % (code, tail(helper.stderr())))
 
 
 @machine_test

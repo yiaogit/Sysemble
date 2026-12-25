@@ -1,0 +1,35 @@
+{
+ "usb only": {
+  "up": 5.045,
+  "devices": [
+   "QEMU QEMU USB Keyboard"
+  ],
+  "typed while it booted, arrives": "123",
+  "then a q arrives at try (0: never)": 1,
+  "after a flood": 1,
+  "a key goes on by itself": "",
+  "paced afterwards is right": false
+ },
+ "ps2": {
+  "up": 4.852,
+  "devices": [
+   "AT Translated Set 2 keyboard"
+  ],
+  "typed while it booted, arrives": "z0123",
+  "then a q arrives at try (0: never)": 1,
+  "after a flood": 1,
+  "a key goes on by itself": "",
+  "paced afterwards is right": true
+ },
+ "virtio": {
+  "up": 4.854,
+  "devices": [
+   "QEMU Virtio Keyboard"
+  ],
+  "typed while it booted, arrives": "z0123",
+  "then a q arrives at try (0: never)": 1,
+  "after a flood": 1,
+  "a key goes on by itself": "",
+  "paced afterwards is right": true
+ }
+}

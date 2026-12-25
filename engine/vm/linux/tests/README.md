@@ -4,6 +4,7 @@
 |---|---|---|
 | `contract_test.py` | Linux, Python 3.10 or newer | The helper keeps the documented contract: arguments and exit codes, `state.json`, the JSON lines, every way to start and to end, what it asks QEMU, virtiofsd and passt for, `connect`. The three programs are pretend ones, so it says nothing about the real ones. |
 | `control_test.py` | KVM, QEMU, virtiofsd, passt, `ssh`, the built image | The same machine the runtime will use: T01 to T13 and V2 to W4 of `engine/vm/macos/tests/control_test.py` under the same names and with the same limits, and two tests of what only Linux has. |
+| `target_test.py` | KVM, QEMU, OVMF, systemd-boot, mtools, dosfstools, the built image | `serve --mode target`: the picture from the first moment, every key and pointer action the runtime sends, the serial port, the card, every way to end. The disk is put together out of the workspace image (`target/make-disk.sh`); nothing is downloaded. |
 | `fake/selftest.py` | Linux, Python 3.10 or newer | The pretend programs behave as their notes say, without the helper. |
 
 The expected behaviour comes from [`engine/vm/macos/README.md`](../../macos/README.md) ("serve", "state.json",
@@ -68,6 +69,7 @@ error; add it there when the helper has a reason to use it.
 | `refuse` | QMP commands that fail |
 | `stuck` | neither `quit` nor SIGTERM ends it |
 | `version` | another version; before 10.2 there is no `exit-with-parent` |
+| `display_ms` | a machine under test sets up its display after so many milliseconds (30); `null`: never |
 | `virtiofsd` | `{"error"}`, `{"no_user_namespaces"}`, `{"exit_ms"}` |
 | `passt` | `{"error"}`, `{"old_messages"}` (another wording for a taken port), `{"exit_ms"}` |
 
@@ -82,3 +84,5 @@ One machine of 2 GiB at a time; the run holds `/run/user/<uid>/sysemble-vm.lock`
 also works inside `flock <that file> …`. The state directories are made next to the helper, or next to the image when that
 is another file system, so that the disk can be cloned without copying it; `SYSEMBLE_VM_TEST_DIR` names another place.
 V2 needs the internet.
+
+`target_test.py` takes the same variables and the same lock; it runs in about two minutes.
