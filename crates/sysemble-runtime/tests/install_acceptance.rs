@@ -24,6 +24,37 @@ fn deb() -> Value {
     json!({"name": "deb"})
 }
 
+// ---- Where it cannot be done.
+
+/// Where the machine has no window nobody could see what is being installed:
+/// it does not start, and nothing is looked at or made. The rest goes on.
+#[test]
+fn without_a_window_nothing_is_installed_and_what_is_there_stays() {
+    let bench = Bench::new("inst-no-window");
+    bench.start("begun");
+    bench.done("install.stop", json!({"name": "begun", "force": true}));
+    let bench = bench.restarted_with(|_| {}, &|config| config.install_window = false);
+    // Not even the disc is asked for: there is none at this path.
+    let start = json!({"name": "deb", "iso": "/nowhere/deb.iso", "disk_gb": 1});
+    for (method, params) in [
+        ("install.start", start),
+        ("install.resume", json!({"name": "begun", "disc": true})),
+        ("install.resume", json!({"name": "begun", "disc": false})),
+    ] {
+        let error = bench.refused(method, params, "SYSEMBLE_HOST_UNSUPPORTED");
+        assert!(error.to_string().contains("窗口"), "{error}");
+        assert!(error["next"].is_string(), "{error}");
+    }
+    assert!(!bench.home().join("installs/deb").exists());
+    let listed = bench.done("install.list", json!({}));
+    let installs = listed["installs"].as_array().unwrap();
+    assert_eq!(installs.len(), 1, "{listed}");
+    assert_eq!(installs[0]["state"], "stopped", "{listed}");
+    assert_eq!(bench.done("image.list", json!({}))["images"], json!([]));
+    bench.done("install.abandon", json!({"name": "begun"}));
+    assert!(!bench.home().join("installs/begun").exists());
+}
+
 // ---- Whose it is.
 
 #[test]

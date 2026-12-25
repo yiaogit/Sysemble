@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! sysemble-testhost --home <dir> [--not-ready] [--trust-client-actor]
+//!     [--install-without-window]
 //! ```
 //!
 //! Prints `ready <socket path>` once the socket is accepting connections.
@@ -20,6 +21,10 @@
 //! the interface: it reads the runtime's window ledger as it is, asking no
 //! helper — `{"snapshot": .. or null, "gate": "closed|pending|open",
 //! "inputs": n}`.
+//!
+//! `--install-without-window` lets a system be installed from a disc (design
+//! 0031) on a host whose machines have no window, for a disc that asks
+//! nothing. No other program has this way.
 //!
 //! This binary links no GUI framework (no AppKit, WebKit or Tauri); it is the
 //! K12 "protocol and kernel" test host.
@@ -63,16 +68,19 @@ struct Arguments {
     home: PathBuf,
     not_ready: bool,
     trust_client_actor: bool,
+    install_without_window: bool,
 }
 
 fn usage() -> &'static str {
-    "usage: sysemble-testhost --home <dir> [--not-ready] [--trust-client-actor]"
+    "usage: sysemble-testhost --home <dir> [--not-ready] [--trust-client-actor] \
+     [--install-without-window]"
 }
 
 fn parse_arguments() -> Result<Arguments, String> {
     let mut home: Option<PathBuf> = None;
     let mut not_ready = false;
     let mut trust_client_actor = false;
+    let mut install_without_window = false;
     let mut args = std::env::args().skip(1);
     while let Some(argument) = args.next() {
         match argument.as_str() {
@@ -84,6 +92,7 @@ fn parse_arguments() -> Result<Arguments, String> {
             }
             "--not-ready" => not_ready = true,
             "--trust-client-actor" => trust_client_actor = true,
+            "--install-without-window" => install_without_window = true,
             "--help" | "-h" => {
                 println!("{}", usage());
                 std::process::exit(0);
@@ -99,6 +108,7 @@ fn parse_arguments() -> Result<Arguments, String> {
         home,
         not_ready,
         trust_client_actor,
+        install_without_window,
     })
 }
 
@@ -118,6 +128,9 @@ fn main() -> ExitCode {
     // Credential values in memory, gone with the process (design 0016 §2):
     // the test host never touches the system keychain.
     supervisor.vault = Arc::new(sysemble_runtime::credential::store::MemoryVault::default());
+    if arguments.install_without_window {
+        supervisor.install_window = true;
+    }
     if let Ok(helper) = std::env::var("SYSEMBLE_TEST_HELPER") {
         supervisor.helper_program = PathBuf::from(helper);
     }

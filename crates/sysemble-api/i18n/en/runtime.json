@@ -275,6 +275,8 @@
   "Linux 宿主上还不能保存机器的内存": "a machine's memory cannot be saved on a Linux host yet",
   "Linux 宿主上的平级被测机还没有声音": "a peer target on a Linux host cannot have sound yet",
   "Linux 宿主上的机器还没有原生窗口": "a machine on a Linux host has no window of its own yet",
+  "Linux 宿主上的机器还没有原生窗口，装系统时看不到画面，所以还不能从安装盘装": "a machine on a Linux host has no window of its own yet; the system being installed could not be seen, so nothing can be installed from a disc yet",
+  "用发行版现成的裸盘镜像（cloud image）起平级被测机": "start a peer target from a distribution's ready-made raw image (a cloud image)",
   "看画面用 `target ui`，或 App 里这台机器的画面": "look at the screen with `target ui`, or at the machine's picture in the app",
   "去掉 `sound: true`": "remove `sound: true`"
 }
