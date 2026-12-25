@@ -1,0 +1,12 @@
+#cloud-config
+hostname: ubuntu
+users:
+  - name: tester
+    uid: 1000
+    groups: [kvm]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - @KEY@
+ssh_pwauth: false

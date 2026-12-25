@@ -1,0 +1,254 @@
+runtime real E2E: image=/home/tester/sysemble/engine/vm/image/build ref=sysemble-vm:0.5.0
+home=/home/tester/e2e/whole/home repo=/home/tester/e2e/whole/repo
+
+PASS R01 host ready at /home/tester/e2e/whole/home/run/api.sock
+PASS R02 version sees the running runtime: runtime: 0.0.1 (ready)
+PASS R03 doctor: runtime half returned ok
+PASS R04 env up ready in 9817 ms (address=192.168.64.200 mac=02:83:9c:01:3a:a0 pid=3036)
+PASS R57 env up --file env.yaml: YAML repo/image resolution reached ready and was cleaned up (yaml-workspace)
+PASS R48 env up --wait failure: non-zero/ok:false, failed record with reason, no helper; corrected retry and rm work
+PASS R05 K2 layout, sparse disk (1447165952 bytes allocated), records, lease, host key, helper parent
+PASS R06 guest has one global address (192.168.64.200), no DHCP client
+PASS R07 second env up is idempotent (boot_id and helper pid unchanged)
+PASS R08 changed configuration rejected (rc=64), boot_id unchanged
+PASS R09 status/list/inspect work (Debian GNU/Linux 13 (trixie), uptime 25s)
+PASS R58 login dirs: pwd=/home/dev, bash -lc=/home/dev, bash -lic=/work, pty=/work
+PASS R59 guest identity: dev uid=1000 gid=1000 equals host 1000/1000
+PASS R60 passwordless sudo: sudo -n true ok, sudo -n id -u = 0
+PASS R61 guest has no persistent sysemble process while idle
+PASS R62 guest has no rustc/cargo/cc/gcc before any project install
+PASS R63 examples/env-basic/hello.sh: hostname, dev, writable /work
+PASS R64 SIGINT during readiness: CLI exit 130; status consistent; down; re-up ready; no extra sigint helper
+PASS R66 control/ip.txt=192.168.64.200 is inside its own network 192.168.64.1/24
+PASS R67 guest sshd -T reports persourcepenalties no
+PASS R68 wait hint: non-JSON stderr carries job id + Ctrl-C message; JSON stdout is exactly one object
+PASS R69 replaced by the host and read by the next command: 5 of 5; removed by the host and made again: 5 of 5; a job and a second inspect as well
+PASS R10 env down stopped the guest gracefully in 802 ms; second down is idempotent
+PASS R11 env up after down kept address=192.168.64.200 mac=02:83:9c:01:3a:a0, /home data and vm-disk.img inode; new boot_id
+PASS R12 exec: exit 0 and 3, stdout/stderr separate, signal exit 143
+PASS R13 exec preserves spaces/quotes/$/newline/empty args, --env, cwd=/home/dev, user=dev
+PASS R14 non-JSON exec: 5 MiB stdout and 5 MiB stderr byte-identical to guest files; non-UTF-8/no-newline sample exact
+PASS R40 JSON exec: each stream keeps the last 256 KiB and reports 4,980,736 dropped bytes; tails match
+PASS R15 exec timeout returned SYSEMBLE_TIMEOUT in 2048 ms and killed sleep 60
+PASS R17 30 short execs succeeded; median 60 ms; no ssh auth failures
+PASS R18 env run: 3 steps, shared cd/var, stops at step 3 (exit 7), per-step timing present
+PASS R19 the guest's clock is at most 0 ms behind and 0 ms ahead of the host's
+PASS R20 /work new file: guest owner=dev, user rw; host 1000:1000 equals repo 1000:1000 (dir group inheritance)
+PASS R21 jobs: exit-5 failed/5, wait rc5 ok, logs/tail, exit-0 control, cancel=SYSEMBLE_CANCELLED, args/env; wall 5805 ms
+FAIL R22 checkpoint problems: median-too-slow:1395ms post:; see /home/tester/e2e/whole/evidence/checkpoints.txt: 1 rc=0 total_ms=1319 freeze_ms=247 pause_ms=15 clone_ms=801 id=c1 2 rc=0 total_ms=1534 freeze_ms=196 pause_ms=9 clone_ms=1075 id=c2 
+SKIP R23 cargo is not available; cannot run tests/real_runner_fsck.rs
+PASS R24 checkpoint tree/head; restore reverted package+file+home marker in 8703 ms; address/SSH up; running job interrupted
+PASS R44 stopped workspace can be checkpointed and restored
+PASS R45 kill -9 in the frozen window (machine paused): the machine went down with it, no checkpoint recorded, earlier writes kept, file system writable, next checkpoint works (half-made directories left for gc: 1)
+PASS R46 guest tool is delivered and executable: sysemble-guest 0.0.1
+PASS R37 env diff: empty before and after boot; diff+immediate checkpoint both succeed; exactly hello + /etc/hosts + cni-dhcp; 13137 ms; no runner residue
+PASS R38 gc --dry-run and real gc: stale runner + expired job removed; workspaces/checkpoints/oplog preserved
+PASS R50 long job (90s): detached CLI exited, job succeeded, duration 89s, status and logs readable
+PASS R25 env reset returned to the initial disk in 8967 ms; address/mac unchanged; marker gone
+PASS R34 repo-mode ro: user and root writes fail; host repo files unchanged
+PASS R42 repo-mode none: ready in 8379 ms, no /work mount, /home present
+round 1 address 192.168.64.212
+round 2 address 192.168.64.213
+round 3 address 192.168.64.214
+round 4 address 192.168.64.215
+round 5 address 192.168.64.216
+PASS R43 address reuse: 5 rounds ready within timeout; addresses rotated (last=192.168.64.216)
+PASS R26 takeover: 3-line hard stop, JSON envelope only ok/error, read-only status works, handback restores exec
+PASS R47 takeover matrix: all 17 non-read-only variants hard-stop; state unchanged; env finish skipped the workspace
+PASS R53 cancel isolation: continuous+silent victims gone within 3 s; peers exit 7 with output; no /run/sysemble-exec records
+PASS R54 takeover during a running command: takeover succeeds, command exits 7 with output, new command hard-stops 66/3 lines, handback restores exec
+PASS R55 env down during a running command: immediate SYSEMBLE_BUSY; command exits 0 with output; later down succeeds and up restores ready
+PASS R56 reverse self-check: marker process detected while present and gone after kill; fake exec record detected and gone after remove
+PASS R28 history query sees writes; verify passes; tampering is detected at 2026-12.jsonl:1
+PASS R29 systemd-inhibit assertion appeared while exec was running and was released afterwards
+PASS R30 kill -9 testhost: helper exited within 15s; restart recovered dev as stopped
+PASS R31 kill -9 helper: status/list report failed with helper reason; exec errors; env up restarts
+PASS R32 SIGTERM testhost stopped the helper within 15s
+PASS R27 untrusted host rejects a self-declared actor:user takeover
+PASS R33 env rm removed the workspace directory and the lease
+PASS R35 two sessions got different addresses (192.168.64.218/192.168.64.219) and env finish only stopped the caller's workspace
+PASS R16 cut: client disconnect stopped the guest process group; next exec was not busy
+PASS R41 cut2: client disconnect stopped the guest process group; next exec was not busy
+PASS R36 budget count=2 accepted a/b and rejected c (rc=69) with occupants listed
+PASS R39 network off: host SSH and /work work; guest DNS/TCP/ICMP to the internet fail
+PASS R49 long SYSEMBLE_HOME (125 chars, spaces): doctor/up/exec/down work; run/api.sock.path points to a <100-byte /tmp/sysemble-<uid>/api-<8hex>.sock; SSH socket short and gone
+PASS R65 E15 guard: existing workspace rejected image hash change (rc64, env reset/env rm), no helper, state stopped; reset+up ready with new sha
+
+--- MP segment (peer targets 0025, first and second package P1a, P1b, P2a) ---
+PASS R500 image debian-13-generic-amd64 (cached, raw sha256 0fb6e59ae0bd); mp-3fc1ce ready; reader copy ready; SSH copy ready; verdict fixture not ready (target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} )
+     R500 took 14 s
+FAIL R501 target up pa rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R501 took 0 s
+FAIL R502  no picture of the screen: {"error":{"code":"SYSEMBLE_NOT_FOUND","message":"workspace `mp-3fc1ce` has no target called `pa`","next":"start one: sysemble target up mp-3fc1ce --name pa --file target.yaml","retryable":false},"ok":false} ; typing rc=68 SYSEMBLE_NOT_FOUND; the picture did not change with what was typed: {"error":{"code":"SYSEMBLE_NOT_FOUND","message":"workspace `mp-3fc1ce` has no target called `pa`","next":"start one: sysemble target up mp-3fc1ce --name pa --file target.yaml","retryable":false},"ok":false} ;
+     R502 took 1 s
+PASS R503 memory_mb 4763 refused by memory: memory 4096 MiB would become 8859 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and 
+     R503 took 0 s
+FAIL R504 target up pe rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R504 took 0 s
+FAIL R508 the first console was not taken: {"error":{"code":"SYSEMBLE_NOT_FOUND","message":"workspace `mp-3fc1ce` has no target called `pe`","next":"start one: sysemble target up mp-3fc1ce --name pe --file target.yaml","retryable":false},"ok":false} 
+     R508 took 0 s
+FAIL R505  message: memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them;
+     R505 took 0 s
+FAIL R506 up again rc=68 SYSEMBLE_NOT_FOUND: {"error":{"code":"SYSEMBLE_NOT_FOUND","message":"workspace `mp-3fc1ce` has no target called `pe`","next":"start one: sysemble target up mp-3fc1ce --name pe --file target.yaml","retryable":false},"ok":false} 
+     R506 took 2 s
+FAIL R507  target exec code=SYSEMBLE_NOT_FOUND; target exec details=null;
+     R507 took 0 s
+FAIL R509 target up ps rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R509 took 0 s
+FAIL R510 copy in rc=68 SYSEMBLE_NOT_FOUND: {"error":{"code":"SYSEMBLE_NOT_FOUND","message":"workspace `mp-3fc1ce` has no target called `ps`","next":"start one: sysemble target up mp-3fc1ce --name ps --file target.yaml","retryable":false},"ok":false} 
+     R510 took 0 s
+FAIL R511 target exec rc=68 SYSEMBLE_NOT_FOUND: {"error":{"code":"SYSEMBLE_NOT_FOUND","message":"workspace `mp-3fc1ce` has no target called `ps`","next":"start one: sysemble target up mp-3fc1ce --name ps --file target.yaml","retryable":false},"ok":false} 
+     R511 took 0 s
+FAIL R512 target up pw rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R512 took 0 s
+FAIL R513 target up pn rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R513 took 0 s
+FAIL R514 target up pk rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R514 took 0 s
+FAIL R515 target up pk rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R515 took 0 s
+SKIP R516 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R516 took 0 s
+SKIP R517 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R517 took 0 s
+SKIP R518 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R518 took 0 s
+SKIP R519 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R519 took 0 s
+SKIP R520 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R520 took 0 s
+SKIP R521 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R521 took 0 s
+SKIP R522 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R522 took 0 s
+SKIP R523 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R523 took 0 s
+SKIP R524 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R524 took 0 s
+
+--- sealed verdicts that go into a peer target (MP2b) ---
+SKIP R530 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R530 took 0 s
+SKIP R531 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R531 took 0 s
+SKIP R532 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R532 took 0 s
+SKIP R533 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R533 took 0 s
+SKIP R534 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R534 took 0 s
+SKIP R535 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R535 took 0 s
+SKIP R536 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R536 took 0 s
+SKIP R537 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R537 took 0 s
+SKIP R538 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R538 took 0 s
+SKIP R539 the verdict fixture image of R500 is not ready: target up pv rc=69 SYSEMBLE_BUDGET_EXCEEDED: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: mp-3fc1ce (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"ok":false} 
+     R539 took 0 s
+
+--- EV segment (evidence that leaves the app, 0032) ---
+PASS R780 sealed verdict of ev-bfc29a on a peer target failed as written; evidence e1
+     R780 took 27 s
+PASS R781 bundle of e1: its files are there, sha256sum accepts the manifest, the report stands alone
+     R781 took 0 s
+PASS R782 the standalone verifier accepts a copy of the bundle, without the runtime's environment
+     R782 took 0 s
+PASS R783 a changed, a removed and an added file and a verdict turned round are all found
+     R783 took 0 s
+PASS R784 junit.xml is well-formed: one suite, four cases, one failure, the evidence's id
+     R784 took 0 s
+PASS R785 results.sarif: version 2.1.0, one rule, one result with the machine as its place
+     R785 took 0 s
+PASS R786 no export into the runtime's directory or over files; a report in Spanish
+     R786 took 0 s
+PASS R787 signing waits for the user; an approval without the device owner's verification is refused
+     R787 took 0 s
+PASS R788 approved with the device owner's verification: signed with a throwaway key; the verifier and ssh-keygen accept it
+     R788 took 0 s
+PASS R789 an edit after signing and a key that is not on the reader's list are found; the export and the signature are in the history
+     R789 took 0 s
+EV segment took 29 s
+
+--- BL segment (security baseline checks 0033) ---
+PASS R790 bl-3eaa09 ready; image debian-13-generic-amd64 (cached) in the state the baseline asks for
+     R790 took 50 s
+FAIL R791  on the prepared machine: job state null, verdict null (null), expected pass; with its defect: job state null, verdict null (null), expected fail, no step failed;
+     R791 took 0 s
+FAIL R792  on the prepared machine: job state null, verdict null (null), expected pass; with its defect: job state null, verdict null (null), expected fail, no step failed;
+     R792 took 0 s
+FAIL R793  on the prepared machine: job state null, verdict null (null), expected pass; with its defect: job state null, verdict null (null), expected fail, no step failed;
+     R793 took 0 s
+FAIL R794  on the prepared machine: job state null, verdict null (null), expected pass; with its defect: job state null, verdict null (null), expected fail, no step failed;
+     R794 took 0 s
+FAIL R795  on the prepared machine: job state null, verdict null (null), expected pass; with its defect: job state null, verdict null (null), expected fail, no step failed;
+     R795 took 0 s
+FAIL R796  on the prepared machine: job state null, verdict null (null), expected pass; with its defect: job state null, verdict null (null), expected fail, no step failed;
+     R796 took 0 s
+FAIL R797  the verdict: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6656 MiB (limit 4763 MiB); occupied by: bl-3eaa09 (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"verdict":null,"reason":null};
+     R797 took 0 s
+FAIL R798  the verdict: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6656 MiB (limit 4763 MiB); occupied by: bl-3eaa09 (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"verdict":null,"reason":null};
+     R798 took 0 s
+FAIL R799  the verdict: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6656 MiB (limit 4763 MiB); occupied by: bl-3eaa09 (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"verdict":null,"reason":null};
+     R799 took 0 s
+BL segment took 54 s
+
+--- SB segment (software inventory 0036) ---
+PASS R830 sb-26af5b ready; two copies of debian-13-generic-amd64 (cached) that differ in three small packages
+     R830 took 15 s
+FAIL R831  before: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6656 MiB (limit 4763 MiB); occupied by: sb-26af5b (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"verdict":null,"reason":null,"steps":[]}; before: no inventory on record; before: no evidence; after: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6656 MiB (limit 4763 MiB); occupied by: sb-26af5b (4096 MiB); virtual machines of other programs on this host take memory too, an …
+     R831 took 0 s
+SKIP R832 needs the two sealed verdicts of R831: they did not come about
+     R832 took 0 s
+FAIL R833  rc=69: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6656 MiB (limit 4763 MiB); occupied by: sb-26af5b (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"verdict":null,"reason":null,"steps":[]}; it says null;
+     R833 took 0 s
+FAIL R834  no inventory on record: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: sb-26af5b (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"verdict":null,"reason":null,"steps":[]};
+     R834 took 0 s
+FAIL R835  {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: sb-26af5b (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"verdict":null,"reason":null,"steps":[]}; {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: sb-26af5b (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another …
+     R835 took 0 s
+SKIP R836 needs the two sealed verdicts of R831: they did not come about
+     R836 took 0 s
+FAIL R837  {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: sb-26af5b (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"verdict":null,"reason":null,"steps":[]};
+     R837 took 0 s
+SKIP R838 needs the two sealed verdicts of R831: they did not come about
+     R838 took 0 s
+FAIL R839  the two sides: {"error":{"code":"SYSEMBLE_BUDGET_EXCEEDED","message":"memory 4096 MiB would become 6144 MiB (limit 4763 MiB); occupied by: sb-26af5b (4096 MiB); virtual machines of other programs on this host take memory too, and this budget does not see them","next":"stop a workspace or another peer target first, or give this target less memory","retryable":false},"state":null,"result":null};
+     R839 took 2 s
+SB segment took 20 s
+
+--- CL segment (claims, verdicts with a control) ---
+PASS R760 R760 cl-09795e: state c1 kept, then a firewall rule that is loaded at every boot
+PASS R761 R761 the rule is not there before the work and is there after it, also after a power cut: caused
+     R761 took 28 s
+PASS R762 R762 only a person confirms; unconfirmed_check becomes caused; an edit ends it
+     R762 took 0 s
+PASS R763 R763 what was true before the work: already_true
+     R763 took 23 s
+PASS R764 R764 a false claim: refuted, confirmed or not
+     R764 took 19 s
+PASS R765 R765 what the work broke: regressed
+     R765 took 19 s
+PASS R766 R766 the check notices the missing firewall; the workspace still has it
+     R766 took 29 s
+PASS R767 R767 an empty check is exposed: it passes with the defect
+     R767 took 20 s
+PASS R768 R768 the judged machine has no way out and no shared directory
+     R768 took 18 s
+PASS R769 R769 the seal is the host's: it holds with a start-up script that lets everything out
+     R769 took 17 s
+PASS R770 R770 the pair is in the evidence list and in the chain; every piece verifies
+     R770 took 0 s
+PASS R771 R771 no sealed machine and no copy of a disk is left
+     R771 took 0 s
+
+--- BLW segment (security baseline checks on a workspace itself) ---
+PASS R840 R840 blw-c76d6d: state c1 kept, then brought into the state the baseline asks for
+PASS R841 R841 packet-filter-power-cut on the workspace itself: compared, and it notices its defect (the packet filter after the power cut is not the one before it)
+     R841 took 66 s
+PASS R842 R842 declared-tcp-ports on the workspace itself: compared, and it notices its defect (listening without being declared: 47021)
+     R842 took 44 s
+PASS R843 R843 ssh-keys-only on the workspace itself: compared, and it notices its defect (passwordauthentication is 'yes')
+     R843 took 45 s
+PASS R844 R844 privileged-programs on the workspace itself: compared, and it notices its defect (/usr/local/bin/sysemble-defect-setuid)
+     R844 took 50 s
