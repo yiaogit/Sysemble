@@ -2,6 +2,9 @@
 # The control group's way into the server: a command, a file, a restart.
 set -eu
 server=server
+# The control group has no `sysemble` in its PATH; whoever starts it says here
+# where the program is.
+[ -z "${BOX_BIN:-}" ] || PATH=$PATH:$BOX_BIN
 case "${1:-}" in
   run) shift; exec sysemble env exec "$server" -- sudo -n sh -c "$*" ;;
   put)
