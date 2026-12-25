@@ -181,7 +181,7 @@ impl SupervisorConfig {
             default_image_ref: crate::DEFAULT_IMAGE_REF.to_string(),
             executor: Arc::new(crate::exec::ssh::SshExecutor),
             keys: Arc::new(SshKeygenProvider),
-            probe: Arc::new(TcpAddressProbe::default()),
+            probe: leases::default_probe(),
             network: HostNetwork::from_env(),
             sleep: Arc::new(AwakeState::new(Box::new(PlatformSleepGuard))),
             limits: BudgetLimits::default(),
@@ -3295,7 +3295,7 @@ impl Supervisor {
         candidates.push(
             std::env::current_dir()
                 .unwrap_or_else(|_| PathBuf::from("."))
-                .join("target/guest/aarch64/sysemble-guest"),
+                .join(built_guest_tool()),
         );
         candidates.into_iter().find(|candidate| candidate.is_file())
     }
@@ -3311,7 +3311,8 @@ impl Supervisor {
             .map(|path| format!("configured path `{}`; ", path.display()))
             .unwrap_or_default();
         Err(ApiError::internal(format!(
-            "sysemble-guest not found ({configured}looked for $SYSEMBLE_GUEST_TOOL, the app resources, and target/guest/aarch64/sysemble-guest); build it with tools/build-guest.sh"
+            "sysemble-guest not found ({configured}looked for $SYSEMBLE_GUEST_TOOL, the app resources, and {}); build it with {BUILD_GUEST_TOOL}",
+            built_guest_tool()
         )))
     }
 
@@ -4337,6 +4338,19 @@ fn resolve_image_with_config(
         .with_next("install the image under $SYSEMBLE_HOME/images/<name>-<version>/ or set SYSEMBLE_VM_IMAGE_DIR"))
 }
 
+/// Where `tools/build-guest.sh` puts the guest tool, from the root of the
+/// repository. A guest has its host's architecture.
+pub(crate) fn built_guest_tool() -> String {
+    format!("target/guest/{}/sysemble-guest", std::env::consts::ARCH)
+}
+
+/// What builds it. The script builds for aarch64 unless it is told otherwise.
+pub(crate) const BUILD_GUEST_TOOL: &str = if cfg!(target_arch = "x86_64") {
+    "tools/build-guest.sh --arch x86_64"
+} else {
+    "tools/build-guest.sh"
+};
+
 fn write_checkpoint_marker(marker: &Path, name: &str) -> std::io::Result<()> {
     let mut temporary = marker.as_os_str().to_os_string();
     temporary.push(".tmp");
@@ -4366,6 +4380,25 @@ mod paste_tests {
         assert_eq!(paste_safe("/tmp/it's"), "'/tmp/it'\\''s'");
         assert_eq!(paste_safe("/tmp/$HOME"), "'/tmp/$HOME'");
         assert_eq!(paste_safe(""), "''");
+    }
+}
+
+#[cfg(test)]
+mod guest_tool_tests {
+    use super::*;
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn the_guest_tool_of_an_aarch64_host_is_built_for_aarch64() {
+        assert_eq!(built_guest_tool(), "target/guest/aarch64/sysemble-guest");
+        assert_eq!(BUILD_GUEST_TOOL, "tools/build-guest.sh");
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_guest_tool_of_an_x86_64_host_is_built_for_x86_64() {
+        assert_eq!(built_guest_tool(), "target/guest/x86_64/sysemble-guest");
+        assert_eq!(BUILD_GUEST_TOOL, "tools/build-guest.sh --arch x86_64");
     }
 }
 
