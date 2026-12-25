@@ -1,0 +1,63 @@
+{"ok":true,"warnings":["the file system cannot share blocks between files, so the disk was copied from the image: every checkpoint takes the time and the room of a whole copy, too"]}
+---------------C------ home-copy/workspaces/dev
+---------------------- home-copy/workspaces/dev/checkpoints
+---------------C------ home-copy/workspaces/dev/vm-disk.img
+
+== env checkpoint dev --json
+{"data":{"checkpoint":"c1","clone_ms":479,"duration_ms":765,"freeze_ms":200,"kind":"manual","parent":null,"pause_ms":4,"repo_commit":null,"repo_dirty":null,"stage":null,"thaw_ms":20},"job":null,"ok":true,"warnings":[]}
+-- rc=0, 791 ms
+ticks before and after one second: 46 81
+
+== env diff dev --from c1 --wait=180
+  job        j1lghelowf8
+  state      succeeded
+  exit_code  0
+baseline: checkpoint c1
+files:
+  modified: 3
+    /home/dev/noise [mtime,content]
+    /home/dev/state [mtime,content]
+    /home/dev/ticks [size,mtime,content]
+packages (dpkg):
+services (systemd):
+accounts:
+timings: checkpoint 783 ms, runner 6829 ms, deliver 110 ms, compare 550 ms, destroy 805 ms, total 9080 ms
+-- rc=0, 9102 ms
+
+== env restore dev c1 --json
+{"data":{"checkpoint":"c1","env":"dev","memory_preserved":false,"note":"Memory is not kept; the workspace has been restarted.","repo_commit":null,"repo_dirty":null,"repo_note":"What was restored is the workspace's disk; the repository directory was not rolled back and is still as it is now. Below is the repository commit recorded when this node was made.","state":"ready"},"job":null,"ok":true,"warnings":[]}
+-- rc=0, 7856 ms
+state after restore: one, ticks 43
+[    1.085317] raid6: using avx2x2 recovery algorithm
+
+== env checkpoint dev --json
+{"data":{"checkpoint":"c2","clone_ms":443,"duration_ms":670,"freeze_ms":157,"kind":"manual","parent":"c1","pause_ms":5,"repo_commit":null,"repo_dirty":null,"stage":null,"thaw_ms":20},"job":null,"ok":true,"warnings":[]}
+-- rc=0, 748 ms
+
+== env reset dev --json
+{"data":{"env":"dev","state":"ready"},"job":null,"ok":true,"warnings":[]}
+-- rc=0, 7423 ms
+ls: cannot access '/home/dev/state': No such file or directory
+after reset
+
+== env down dev
+  env    dev
+  state  stopped
+-- rc=0, 856 ms
+
+== env checkpoint dev --json
+{"data":{"checkpoint":"c3","clone_ms":659,"duration_ms":662,"freeze_ms":0,"kind":"manual","parent":null,"pause_ms":0,"repo_commit":null,"repo_dirty":null,"stage":null,"thaw_ms":0},"job":null,"ok":true,"warnings":[]}
+-- rc=0, 669 ms
+{"state":"stopped","warnings":["the file system of the Sysemble home cannot share blocks between files, so the disk was copied: every checkpoint, restore and reset takes the time and the room of a whole copy"]}
+12G	home-copy/workspaces/dev/vm-disk.img
+12G	home-copy/workspaces/dev/checkpoints/c1/disk.img
+12G	home-copy/workspaces/dev/checkpoints/c2/disk.img
+12G	home-copy/workspaces/dev/checkpoints/c3/disk.img
+1.4G	home-copy/workspaces/dev/vm-disk.img
+1.4G	home-copy/workspaces/dev/checkpoints/c1/disk.img
+1.4G	home-copy/workspaces/dev/checkpoints/c2/disk.img
+1.4G	home-copy/workspaces/dev/checkpoints/c3/disk.img
+shared extents in c1: 0
+shared extents in c2: 0
+shared extents in c3: 0
+host rc=0
