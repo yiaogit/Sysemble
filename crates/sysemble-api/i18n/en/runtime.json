@@ -177,5 +177,6 @@
   "继续运行": "resume",
   "丢弃挂起的内存": "discard the suspended memory",
   "这台宿主没有识别画面文字的程序，这一步等不到画面上的字": "this host has nothing that recognises text on the screen, so this step would wait for it in vain",
-  "改用 `wait serial`，或在 Mac 上执行这份检验": "use `wait serial`, or run this check on a Mac"
+  "改用 `wait serial`，或在 Mac 上执行这份检验": "use `wait serial`, or run this check on a Mac",
+  "Linux 宿主上还不能保存机器的内存": "a machine's memory cannot be saved on a Linux host yet"
 }

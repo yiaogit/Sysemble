@@ -1668,7 +1668,8 @@ def a_target_is_started_through_its_firmware(box):
         "event": "ready", "state": "running", "name": "web", "pid": helper.pid,
         "boot_id": lambda value: isinstance(value, str) and len(value) == 36,
         "started_at": lambda value: re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value) is not None,
-        "save_restore": lambda value: value.get("supported") is False and isinstance(value.get("error"), str),
+        "save_restore": lambda value: (value.get("supported"), value.get("kind"), value.get("system")) == (
+            False, "system", "Linux") and isinstance(value.get("error"), str),
         "window": {"seq": 0, "open": False, "fullscreen": False, "resizes": False, "width": 1024, "height": 768}})
     record = box.record()
     variables = os.path.join(helper.state_dir, "efi-vars.fd")

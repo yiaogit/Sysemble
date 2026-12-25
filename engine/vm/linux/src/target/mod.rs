@@ -479,6 +479,7 @@ fn save_support() -> Value {
     json!({
         "supported": false,
         "kind": "system",
+        "system": "Linux",
         "error": "saving a machine's memory is not available on Linux",
     })
 }
