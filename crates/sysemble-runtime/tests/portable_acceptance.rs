@@ -335,6 +335,44 @@ fn an_image_travels_in_one_small_file_and_works_on_the_other_machine() {
 }
 
 #[test]
+fn an_image_for_the_other_processor_is_neither_imported_nor_started() {
+    let from = Host::with("image-arm", true_image);
+    let file = from.path("image.tar");
+    from.done(
+        "image.export",
+        json!({"image": "sysemble-vm:0.5.0", "out": file}),
+    );
+    let to = Host::with("image-amd", |fixture| {
+        without_image(fixture);
+        *fixture.arch.lock().unwrap() = sysemble_api::Arch::X86_64;
+    });
+    let refused = to.client.call("image.import", json!({"file": file}));
+    assert_eq!(
+        error_code(&refused),
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "{refused}"
+    );
+    let said = "it is an image for aarch64 hosts, and this one is x86_64";
+    assert!(error_message(&refused).contains(said), "{refused}");
+    assert_eq!(to.names("images"), Vec::<String>::new());
+
+    // Nor when somebody has put it there by hand, or brought a whole home.
+    let to = Host::with("image-by-hand", |fixture| {
+        *fixture.arch.lock().unwrap() = sysemble_api::Arch::X86_64;
+    });
+    let refused = to
+        .client
+        .call("env.up", json!({"name": "dev", "repo": to.fixture.repo}));
+    assert_eq!(
+        error_code(&refused),
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "{refused}"
+    );
+    assert!(error_message(&refused).contains(said), "{refused}");
+    assert_eq!(to.names("workspaces"), Vec::<String>::new());
+}
+
+#[test]
 fn a_damaged_image_never_appears() {
     let from = Host::with("image-hurt-from", true_image);
     let to = Host::with("image-hurt-to", without_image);

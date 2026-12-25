@@ -198,7 +198,12 @@ fn a_virtualized_verdict_passes_and_fails_and_its_evidence_is_virtualized() {
         64,
         "{got}"
     );
-    assert_eq!(machine["host"]["os"], "macOS", "{got}");
+    let os = if cfg!(target_os = "linux") {
+        "Linux"
+    } else {
+        "macOS"
+    };
+    assert_eq!(machine["host"]["os"], os, "{got}");
     assert!(
         !machine["host"]["version"].as_str().unwrap().is_empty(),
         "{got}"
@@ -231,7 +236,7 @@ fn a_virtualized_verdict_passes_and_fails_and_its_evidence_is_virtualized() {
         machine["recognizer"]
             .as_str()
             .unwrap()
-            .starts_with("host text recognition, macOS "),
+            .starts_with(&format!("host text recognition, {os} ")),
         "{got}"
     );
     let limitations = manifest["limitations"].as_array().unwrap();

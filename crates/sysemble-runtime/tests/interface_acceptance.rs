@@ -29,10 +29,12 @@ fn write_image(directory: &std::path::Path, reference: &str) {
         fs::write(directory.join(file), b"x").unwrap();
     }
     let (name, version) = reference.split_once(':').unwrap();
+    // One for the host the tests run on: another is passed over.
+    let arch = std::env::consts::ARCH;
     fs::write(
         directory.join("sysemble-vm.json"),
         format!(
-            r#"{{"schema":1,"name":"{name}","version":"{version}","ref":"{reference}","arch":"arm64","disk":{{"path":"disk.img","sha256":"abc","size_bytes":1}},"dev":{{"modes":["env"],"ssh":{{"port":22,"user":"dev"}}}}}}"#
+            r#"{{"schema":1,"name":"{name}","version":"{version}","ref":"{reference}","arch":"{arch}","disk":{{"path":"disk.img","sha256":"abc","size_bytes":1}},"dev":{{"modes":["env"],"ssh":{{"port":22,"user":"dev"}}}}}}"#
         ),
     )
     .unwrap();

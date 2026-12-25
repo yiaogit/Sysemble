@@ -20,15 +20,15 @@ use sysemble_api::{
     About, AccessChannel, ApiError, AssertKind, CheckDefinition, CheckResult, CheckRunStarted,
     CheckStep, DisplayMode, ErrorCode, EvidenceEnvironment, EvidenceInputs, EvidenceManifest,
     EvidenceOrigin, InputFile, InputSink, MachineDevices, MachineDisplay, MachineHelper,
-    MachineHost, MachineRecord, Outcome, Protection, Reason, Sealed, StepKind, TargetBackend,
-    TargetCopyResult, TargetDefinition, TargetExecResult, TargetState, TargetStatusResult,
-    TargetUiResult, TargetWaitResult, TextSource, EXEC_OUTPUT_MAX_BYTES,
+    MachineRecord, Outcome, Protection, Reason, Sealed, StepKind, TargetBackend, TargetCopyResult,
+    TargetDefinition, TargetExecResult, TargetState, TargetStatusResult, TargetUiResult,
+    TargetWaitResult, TextSource, EXEC_OUTPUT_MAX_BYTES,
 };
 use sysemble_env::ResolvedImage;
 
 use super::verdict_inventory::KeptAt;
 use super::verdicts::{
-    hex, host_os_version, not_an_input, peer_helper_version, wanted, Definitions, DefinitionsEntry,
+    hex, host_system, not_an_input, peer_helper_version, wanted, Definitions, DefinitionsEntry,
     SpokenFor, Wanted, TAKE_TIME_LIMIT,
 };
 use super::Supervisor;
@@ -223,6 +223,7 @@ impl Supervisor {
         else {
             return Ok(None);
         };
+        self.refuse_other_arch(&target)?;
         let shared_root = self
             .record(name)
             .map(|record| PathBuf::from(record.repo.host))
@@ -625,7 +626,6 @@ impl Supervisor {
         image: &str,
         helper_sha256: &str,
     ) -> MachineRecord {
-        let (version, build) = host_os_version();
         let (default, origin) = super::helper::default_helper_program_with_origin(None);
         MachineRecord {
             helper: MachineHelper {
@@ -637,11 +637,7 @@ impl Supervisor {
                 ),
                 sha256: helper_sha256.to_string(),
             },
-            host: MachineHost {
-                os: "macOS".to_string(),
-                version,
-                build,
-            },
+            host: host_system(),
             arch: plan.target.arch,
             cpus: plan.target.cpus(),
             memory_mb: plan.target.memory_mb(),

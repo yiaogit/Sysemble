@@ -32,7 +32,10 @@ struct Host {
 
 impl Host {
     fn new(tag: &str) -> Self {
-        let fixture = Fixture::new(tag);
+        Self::on(Fixture::new(tag))
+    }
+
+    fn on(fixture: Fixture) -> Self {
         val_support::write_runtime_key(fixture.home.path());
         let executor = Arc::new(StateExecutor::new());
         let mut config = fixture.config();
@@ -205,6 +208,26 @@ fn a_verdict_on_a_workspaces_own_state_is_reproduced_on_another_machine() {
     let again = to.done("verify.replay", json!({"bundle": bundle, "state": state}));
     assert_eq!(again["outcome"], "reproduced");
     result(&to.client.call("state.rm", json!({"state": state})));
+}
+
+#[test]
+fn a_verdict_from_a_host_with_another_processor_is_told_from_one_that_differs() {
+    let (from, _) = Host::worked("own-arm");
+    let id = from.verified();
+    let (file, bundle) = (from.state_of(&id), from.bundle(&id));
+    let fixture = Fixture::new("own-amd");
+    *fixture.arch.lock().unwrap() = sysemble_api::Arch::X86_64;
+    let to = Host::on(fixture);
+    let state = to.take(&file);
+    let said = to
+        .client
+        .call("verify.replay", json!({"bundle": bundle, "state": state}));
+    assert_eq!(error_code(&said), "SYSEMBLE_HOST_UNSUPPORTED", "{said}");
+    let why = "given on a machine with aarch64, and this host runs only x86_64 ones";
+    assert!(error_message(&said).contains(why), "{said}");
+    assert!(to.executor.machines.lock().unwrap().is_empty());
+    let listed = to.client.call("evidence.list", json!({}));
+    assert_eq!(result(&listed)["evidence"], json!([]), "{listed}");
 }
 
 #[test]

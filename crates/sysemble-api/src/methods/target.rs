@@ -753,7 +753,8 @@ impl TargetDefinition {
     }
 
     /// What a `backend: workspace` definition may say (MC contract, item 1):
-    /// its size, and nothing about what the workspace already is.
+    /// its size, and nothing about what the workspace already is. Its `arch`
+    /// is that of the host, which only the runtime knows.
     fn workspace_problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
         if self.api_version != TARGET_API_VERSION {
@@ -763,9 +764,6 @@ impl TargetDefinition {
             problems.push(format!(
                 "image: with `backend: workspace` write `image: {CHECKPOINT_IMAGE}`: the disk judged is the checkpoint's"
             ));
-        }
-        if self.arch != Arch::Aarch64 {
-            problems.push("arch: a workspace is `aarch64`".to_string());
         }
         for (written, field) in [
             (self.firmware.is_some(), "firmware"),
@@ -2338,12 +2336,13 @@ mod tests {
                 .problems()
         };
         assert_eq!(of(&[]), Vec::<String>::new());
+        // Which of the two it has to be depends on the host.
+        assert_eq!(of(&[("arch", json!("x86_64"))]), Vec::<String>::new());
         let read: TargetDefinition = serde_json::from_value(good.clone()).unwrap();
         assert!(read.is_workspace() && !read.is_peer());
         assert!(read.referenced_files().is_empty());
         for (field, value) in [
             ("image", json!("out/disk.img")),
-            ("arch", json!("x86_64")),
             ("firmware", json!("uefi")),
             ("display", json!(false)),
             ("pointer", json!(true)),

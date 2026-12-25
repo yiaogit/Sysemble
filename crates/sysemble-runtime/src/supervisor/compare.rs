@@ -72,7 +72,10 @@ impl Supervisor {
             ApiError::invalid(format!(
                 "`{file}` judges an image from the shared directory, which no checkpoint holds: it would be the same image before and after the work"
             ))
-            .with_next("write its target as the workspace itself: `backend: workspace`, `image: checkpoint`, `arch: aarch64`")
+            .with_next(format!(
+                "write its target as the workspace itself: `backend: workspace`, `image: checkpoint`, `arch: {}`",
+                super::arch::written(self.config.arch.unwrap_or(sysemble_api::Arch::Aarch64))
+            ))
         })
     }
 
