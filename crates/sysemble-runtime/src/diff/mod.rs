@@ -496,7 +496,8 @@ fn summarize(text: &str) -> String {
     }
 }
 
-/// Clone one file. macOS uses `clonefile(2)`; other hosts copy.
+/// Clone one file. macOS uses `clonefile(2)`, Linux `FICLONE`; where that
+/// cannot be, and on other hosts, the file is copied.
 fn clone_disk(source: &Path, destination: &Path) -> io::Result<()> {
     if destination.exists() {
         return Err(io::Error::new(
@@ -518,6 +519,9 @@ fn clone_disk(source: &Path, destination: &Path) -> io::Result<()> {
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    crate::reflink::clone_or_copy(source, destination)?;
+    #[cfg(not(target_os = "linux"))]
     fs::copy(source, destination)?;
     Ok(())
 }
@@ -529,4 +533,22 @@ extern "C" {
         dst: *const std::os::raw::c_char,
         flags: i32,
     ) -> i32;
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::reflink::tests::{assert_same_disk, sparse_disk, Dir};
+
+    #[test]
+    fn a_temporary_snapshot_has_the_holes_of_the_disk_and_takes_no_name_in_use() {
+        let dir = Dir::new("diff");
+        let (disk, snapshot) = (dir.0.join("disk.img"), dir.0.join("snapshot.img"));
+        sparse_disk(&disk);
+        clone_disk(&disk, &snapshot).unwrap();
+        assert_same_disk(&disk, &snapshot);
+        let error = clone_disk(&disk, &snapshot).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_same_disk(&disk, &snapshot);
+    }
 }
