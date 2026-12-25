@@ -654,6 +654,22 @@ impl DesktopApp {
         )
     }
 
+    /// Keep a workspace with its memory and end its machine (`suspend`), go
+    /// on from what was kept (`resume`) or drop it (`discard`; design 0028).
+    /// It answers when that is done, which takes as long as the memory takes
+    /// to write or to read.
+    pub fn env_suspend(&self, env: &str, action: &str) -> ActionResult {
+        self.action("env.suspend", json!({ "env": env, "action": action }))
+    }
+
+    /// The same for a peer target.
+    pub fn target_suspend(&self, env: &str, name: &str, action: &str) -> ActionResult {
+        self.action(
+            "target.suspend",
+            json!({ "env": env, "name": name, "action": action }),
+        )
+    }
+
     /// Export one piece of evidence into `out` (design 0032). `format` is
     /// `bundle`, `junit` or `sarif`; `lang` is the report's language and
     /// may be `es`. Without them the runtime takes the bundle and the app's

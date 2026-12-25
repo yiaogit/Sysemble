@@ -643,8 +643,9 @@
   }
 
   // What the page knows of a target from an answer of `target.status`:
-  // `{env, name, backend, window, devices, forwards, at}`. Only a peer target
-  // has a window, devices of its own (`targetDevices`) and forwards.
+  // `{env, name, backend, window, devices, forwards, suspend, at}`. Only a
+  // peer target has a window, devices of its own (`targetDevices`), forwards
+  // and something to say of suspending it.
   // When it could not be read, what was known stays, with its window no
   // longer confirmed; `before` for another target counts for nothing.
   function targetKnown(before, env, name, answer, nowMs) {
@@ -654,7 +655,7 @@
       const window = said
         ? { known: said.known === true, open: Boolean(said.open), fullscreen: Boolean(said.fullscreen), asOf: said.as_of || null }
         : null;
-      return { env, name, backend: data.backend, window, devices: targetDevices(data), forwards: Array.isArray(data.forwards) ? data.forwards : [], at: nowMs };
+      return { env, name, backend: data.backend, window, devices: targetDevices(data), forwards: Array.isArray(data.forwards) ? data.forwards : [], suspend: data.suspend || null, at: nowMs };
     }
     if (!before || before.env !== env || before.name !== name) return null;
     return before.window ? { ...before, window: { ...before.window, known: false } } : before;
@@ -819,6 +820,150 @@
     const said = /^forward: (add|remove|closed) (?:([a-z][a-z0-9-]*) )?127\.0\.0\.1:([0-9]+)(?: -> ([0-9]+))?/.exec(String(record.summary || ""));
     if (!said) return null;
     return { act: said[1] === "add" ? "open" : "close", target: said[2] || null, address: said[3] === "0" ? null : `127.0.0.1:${said[3]}`, guestPort: said[4] ? Number(said[4]) : null };
+  }
+
+  /* ------------------------ machines kept with their memory (0028) */
+
+  // What is kept of a suspended machine, from the `suspend` of `env.status`
+  // or `target.status`: `{since, bytes, resumable, reason}`, or null when it
+  // is not suspended. `resumable` is false only when the runtime says so;
+  // `reason` then says why.
+  function keptMemory(suspend) {
+    if (!suspend || suspend.suspended !== true) return null;
+    return {
+      since: suspend.since || null,
+      bytes: typeof suspend.bytes === "number" ? suspend.bytes : null,
+      resumable: suspend.resumable !== false,
+      reason: suspend.reason || null,
+    };
+  }
+
+  // The same for a workspace of the snapshot. Its row says that it is
+  // suspended even while its status could not be read.
+  function keptOf(view) {
+    const kept = keptMemory(view && view.status && view.status.suspend);
+    return kept || (view && view.list && view.list.suspended ? keptMemory({ suspended: true }) : null);
+  }
+
+  // Whether a workspace, running or not, is the user's. Only then can it or
+  // one of its targets be suspended.
+  const userHas = (view) => Boolean(view && view.list && (view.list.owner === "user" || view.list.owner === "agent_to_user"));
+
+  // The state of a workspace as the page words it. A suspended one is
+  // `stopped` for the runtime, and passes through `stopping` and `starting`.
+  // `doing`: what the page is having done to it, or null.
+  function machineState(view, doing) {
+    const state = (view && view.list && view.list.state) || "stopped";
+    if (doing === "suspend") return "suspending";
+    if (doing === "resume") return "resuming";
+    const word = { stopped: "suspended", stopping: "suspending", starting: "resuming" }[state];
+    if (word && keptOf(view)) return word;
+    return controlOf(view) === "frozen" ? "paused" : state;
+  }
+
+  // Whether the targets of a workspace have to be read: those of a stopped
+  // one only while one of them may be suspended.
+  function readsTargets(view) {
+    const state = (view && view.list && view.list.state) || "stopped";
+    if (state === "archived") return false;
+    return !AT_REST.has(state) || Boolean(keptOf(view)) || userHas(view);
+  }
+
+  // The targets the page lists: all of a machine that runs or is suspended.
+  // What ran in a stopped one went with it, except what is suspended.
+  // `targets` is `target.list`, each with `kept` (`keptMemory`) beside it.
+  function listedTargets(view, targets) {
+    const all = Array.isArray(targets) ? targets : [];
+    const state = (view && view.list && view.list.state) || "stopped";
+    return AT_REST.has(state) && !keptOf(view) ? all.filter((target) => target.kept) : all;
+  }
+
+  // Whether "Suspend" is offered for a machine: `{enabled, reason}`, or null
+  // where it never is: the user is not in control, the machine does not run,
+  // the workspace has no display, the target is emulated. `known` is what
+  // the target's status said (`targetKnown`). Not known counts as no: only
+  // the running helper can say.
+  function suspendOffer(view, target, known) {
+    if (!userHas(view) || view.list.state !== "ready") return null;
+    if (target ? target.state !== "running" || !known || known.backend !== "peer" : !(view.status && view.status.display)) return null;
+    const said = target ? known.suspend : view.status.suspend;
+    if (said && said.supported === true) return { enabled: true, reason: null };
+    return { enabled: false, reason: (said && said.reason) || null };
+  }
+
+  // Which machines an action goes through and in what order: the names of
+  // targets, null for the workspace itself. The runtime takes one at a time:
+  // a workspace is suspended after its peer targets and goes on before them.
+  // `name`: only this target. A target that cannot go on here is left alone.
+  function suspendSteps(action, name, targets) {
+    if (name) return [name];
+    const names = (wanted) => (Array.isArray(targets) ? targets : []).filter(wanted).map((target) => target.name);
+    if (action === "suspend") return [...names((target) => target.peer && target.state === "running"), null];
+    if (action === "resume") return [null, ...names((target) => target.kept && target.kept.resumable)];
+    return [null];
+  }
+
+  // Go through the steps with `send(step)`, which gives an answer of the
+  // host, and stop at the first that is refused. `done` is what went through
+  // before that, each `{step, data}`; `failed` the step that did not, with
+  // its `error`. `each(step)` is told of a step, and waited for, before it is
+  // sent.
+  async function runSteps(steps, send, each) {
+    const done = [];
+    for (const step of steps) {
+      if (each) await each(step);
+      const answer = await send(step);
+      if (!answer || answer.ok !== true) return { done, failed: { step, error: (answer && answer.error) || null } };
+      done.push({ step, data: answer.data || {} });
+    }
+    return { done, failed: null };
+  }
+
+  // The memory of the machines of these steps, in MiB: the most that is
+  // written for them.
+  function stepsMemory(steps, view, targets) {
+    const own = (view && ((view.status && view.status.memory_mb) || (view.list && view.list.memory_mb))) || 0;
+    const of = (name) => ((Array.isArray(targets) ? targets : []).find((target) => target.name === name) || {}).memory_mb || 0;
+    return steps.reduce((sum, step) => sum + (step === null ? own : of(step)), 0);
+  }
+
+  // Whether a suspended target can go on now: "yes", or why not. "not_here":
+  // something is no longer as it was; "suspended", "stopped", "busy": what
+  // its workspace is, which has to run first.
+  function resumeOffer(view, kept) {
+    if (!kept || !kept.resumable) return "not_here";
+    const state = (view && view.list && view.list.state) || "stopped";
+    if (state === "ready") return "yes";
+    if (state === "stopped" && keptOf(view)) return "suspended";
+    return AT_REST.has(state) ? "stopped" : "busy";
+  }
+
+  // What a History row says of suspending a machine: `{act, target}`, or
+  // null when it does not read as expected. The sentences are the runtime's,
+  // in either language: those of a request after the target's name, those of
+  // its own after "name: ". `act` with a dot: the memory went with what the
+  // second half names.
+  const SUSPEND_ROWS = [
+    ["suspend", "挂起（连同内存）", "suspend with its memory"],
+    ["resume", "继续运行", "resume"],
+    ["discard", "丢弃挂起的内存", "discard the suspended memory"],
+    ["dropped.stop", "挂起的内存丢弃了（停机）", "suspended memory dropped (stop)"],
+    ["dropped.remove", "挂起的内存丢弃了（删除）", "suspended memory dropped (removal)"],
+    ["dropped.restore", "挂起的内存丢弃了（恢复）", "suspended memory dropped (restore)"],
+    ["dropped.reset", "挂起的内存丢弃了（重置）", "suspended memory dropped (reset)"],
+    ["cut_short", "上一次挂起没有做完，存到一半的内存删掉了", "the last suspend did not finish; the half-written memory was removed"],
+  ];
+  function suspendRecord(record) {
+    if (!record || (record.method !== "env.suspend" && record.method !== "target.suspend")) return null;
+    const summary = String(record.summary || "").trim();
+    for (const [act, ...sentences] of SUSPEND_ROWS) {
+      for (const sentence of sentences) {
+        if (!summary.endsWith(sentence)) continue;
+        const lead = /^(?:suspend: )?(?:([a-z][a-z0-9-]*):? )?$/.exec(summary.slice(0, -sentence.length));
+        if (lead) return { act, target: lead[1] || null };
+      }
+    }
+    return null;
   }
 
   /* ------------------------------------------------- the target's screen */
@@ -1185,10 +1330,12 @@
 
   // Who is in control of a workspace and what state it is in, as one of the
   // marks every page uses: `agent`, `user`, `moving` (being handed to the
-  // user), `frozen` (paused), `busy` (a step is under way), `off`, `failed`.
+  // user), `frozen` (paused), `busy` (a step is under way), `suspended`,
+  // `off`, `failed`.
   const AT_WORK = new Set(["creating", "starting", "stopping", "checkpointing"]);
   function controlOf(view) {
     const state = (view && view.list && view.list.state) || "stopped";
+    if (state === "stopped" && keptOf(view)) return "suspended";
     if (state === "stopped" || state === "archived") return "off";
     if (state === "failed") return "failed";
     if (AT_WORK.has(state)) return "busy";
@@ -1199,16 +1346,22 @@
   }
 
   // What a person can do to a workspace now. `primary` is the one action the
-  // control strip carries: `takeover`, `handback`, `start` or null.
-  function machineActions(view) {
+  // control strip carries: `takeover`, `handback`, `start` or null. `waits`
+  // names the suspended ones among `targets`: until they go on or lose their
+  // memory the runtime refuses a handback. A suspended workspace can only be
+  // resumed (where its page has the picture) or stopped.
+  function machineActions(view, targets) {
     const state = (view && view.list && view.list.state) || "stopped";
     const owner = view && view.list && view.list.owner;
     const ready = state === "ready";
     const mine = ready && (owner === "user" || owner === "agent_to_user");
     const handover = handoverView(view && view.status, mine);
+    const kept = state === "stopped" ? keptOf(view) : null;
     return {
-      primary: ready ? (mine ? "handback" : "takeover") : state === "stopped" || state === "failed" ? "start" : null,
-      stop: ready || state === "failed",
+      primary: ready ? (mine ? "handback" : "takeover") : (state === "stopped" && !kept) || state === "failed" ? "start" : null,
+      resume: Boolean(kept && kept.resumable),
+      waits: mine ? (Array.isArray(targets) ? targets : []).filter((target) => target.kept).map((target) => target.name) : [],
+      stop: ready || state === "failed" || Boolean(kept),
       terminal: mine,
       discard: mine && handover.discard ? handover.before : null,
       changes: ready && !mine ? handover.changes : null,
@@ -1286,7 +1439,7 @@
     if (method === "env.takeover" || method === "env.handback") return "control";
     if (method === "env.window" || method === "target.window" || method === "target.input" || method === "target.display") return "control";
     if (/^(approval|review|gate|credential)\./.test(method) || method === "baseline.waive" || method === "check.confirm" || method === "evidence.sign") return "decision";
-    if (method === "target.forward") return "machine"; // as `env.forward`
+    if (method === "target.forward" || method === "target.suspend") return "machine"; // as those of the workspace
     if (method === "env.exec" || method === "env.run" || /^(target|job|check|claim|verify|bisect|net|evidence|image|checkpoint|state)\./.test(method)) return "command";
     return "machine";
   }
@@ -1295,13 +1448,15 @@
   // what happened to the machine, not every command that ran in it.
   const TIMELINE_METHODS = new Set([
     "env.takeover", "env.handback", "env.window", "target.window", "env.restore", "env.reset", "env.up", "env.down",
-    "credential.attach", "credential.detach", "check.confirm",
+    "env.suspend", "target.suspend", "credential.attach", "credential.detach", "check.confirm",
   ]);
 
   // Which target a row is about: its name, or null when it is about the
   // workspace, or does not say.
   function recordTarget(record) {
     if (!record || !String(record.method).startsWith("target.")) return null;
+    const kept = suspendRecord(record);
+    if (kept) return kept.target;
     const said = windowRecord(record);
     if (said && said.name) return said.name;
     const lead = said && said.text ? /^([a-z][a-z0-9-]*): /.exec(said.text) : null;
@@ -1426,18 +1581,36 @@
     const effects = [];
     if (act === "restore") {
       effects.push(known.running ? "restart" : "disk_only", "disk_replaced");
+      if (known.suspended) effects.push("memory_dropped");
       if (known.jobs > 0) effects.push("jobs_end");
       if (known.running && known.credentials > 0) effects.push("credentials_off");
-      if (known.targets > 0) effects.push("targets_lost");
+      if (known.targets > 0 || known.kept > 0) effects.push("targets_lost");
       if (known.running && !known.mine) effects.push("agent_sees");
       effects.push("repo_stays");
       return { act, danger: true, effects, undo: known.mine ? "restore_mine" : "restore_agent" };
+    }
+    // `target`: the machine is a peer target, not the workspace. `kept`: how
+    // many of the workspace's targets are suspended.
+    if (act === "suspend") {
+      return {
+        act,
+        danger: false,
+        effects: ["memory_to_disk", "memory_back", "goes_on_later", known.target ? "ways_in_close" : "ways_in_and_credentials", known.target ? "no_handback_of_env" : "no_handback"],
+        undo: "suspend",
+      };
+    }
+    if (act === "drop_memory") {
+      return { act, danger: true, effects: ["memory_lost", "stopped_as_kept", ...(known.kept > 0 ? ["kept_targets_stay"] : [])], undo: "none" };
+    }
+    if (act === "down" && known.suspended) {
+      return { act, danger: true, effects: ["memory_dropped", "disk_as_kept", ...(known.kept > 0 ? ["targets_memory_dropped"] : [])], undo: "down_suspended" };
     }
     if (act === "down") {
       effects.push("processes_end");
       if (known.jobs > 0) effects.push("jobs_end");
       if (known.credentials > 0) effects.push("credentials_off");
       if (known.targets > 0) effects.push("targets_stop");
+      if (known.kept > 0) effects.push("targets_memory_dropped");
       effects.push("disk_stays");
       return { act, danger: true, effects, undo: "down" };
     }
@@ -2188,6 +2361,18 @@
     forwardAsked,
     outboundAsked,
     forwardRecord,
+    keptMemory,
+    keptOf,
+    userHas,
+    machineState,
+    readsTargets,
+    listedTargets,
+    suspendOffer,
+    suspendSteps,
+    runSteps,
+    stepsMemory,
+    resumeOffer,
+    suspendRecord,
     attachChoices,
     RECORD_KINDS,
     RECORD_FILTER,

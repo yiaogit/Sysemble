@@ -13,7 +13,8 @@ use super::dashboard::UiError;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct QuitPlan {
     pub needs_confirmation: bool,
-    /// Workspaces whose state is not stopped/failed.
+    /// Workspaces whose state is not stopped/failed. A suspended one is
+    /// stopped (design 0028): quitting leaves it as it is.
     pub running_envs: Vec<String>,
     /// Jobs still queued or running.
     pub running_jobs: Vec<String>,
@@ -284,6 +285,31 @@ mod tests {
         assert!(mixed.needs_confirmation);
         assert_eq!(mixed.running_envs, vec!["dev"]);
         assert!(!mixed.message.contains("old"));
+    }
+
+    #[test]
+    fn a_suspended_workspace_is_not_something_to_stop() {
+        let suspended = |name: &str| EnvListItem {
+            suspended: true,
+            ..station(name, EnvState::Stopped)
+        };
+        let plan = QuitPlan::evaluate(&[suspended("later")], &[], None, None);
+        assert!(!plan.needs_confirmation);
+        let mixed = QuitPlan::evaluate(
+            &[suspended("later"), station("dev", EnvState::Ready)],
+            &[],
+            None,
+            None,
+        );
+        assert_eq!(mixed.running_envs, vec!["dev"]);
+        assert!(!mixed.message.contains("later"), "{}", mixed.message);
+        // While its memory is being written the machine still runs.
+        let writing = EnvListItem {
+            state: EnvState::Stopping,
+            ..suspended("later")
+        };
+        let plan = QuitPlan::evaluate(&[writing], &[], None, None);
+        assert_eq!(plan.running_envs, vec!["later"]);
     }
 
     #[test]

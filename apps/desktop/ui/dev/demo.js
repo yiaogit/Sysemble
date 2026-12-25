@@ -5,7 +5,7 @@
 // The shapes follow `DashboardSnapshot` in src-tauri/src/host/dashboard.rs,
 // filled only as far as the window reads them; names and ids are made up.
 // Scenarios: claims, busy, calm, empty, setup, trouble, quit, many, flaky, down, rules,
-// starting, peer, unconfirmed, network.
+// starting, peer, unconfirmed, network, suspended.
 (() => {
   "use strict";
 
@@ -188,6 +188,41 @@
         { ...record(55, "agent", "env.forward", "dev"), summary: "forward: add 127.0.0.1:18000 -> 8000 (approved)" },
         { ...record(6, "user", "env.forward", "dev"), session: "app", summary: "forward: add 127.0.0.1:49213 -> 5432" },
         { ...record(3, "system", "target.forward", "dev"), session: "system", summary: "forward: closed main 127.0.0.1:18081 -> 443 (the machine is stopped)" },
+      );
+      return snap;
+    },
+    // Machines kept with their memory (design 0028): `dev` can be suspended,
+    // its peer target `main` before it; `ops` is suspended with a peer target
+    // (`router`) and an emulated one (`box`); `old` cannot go on here any more.
+    // `&locked=on`: the screen of the Mac is locked. `&fail=dev`: no room for
+    // the memory of that machine. `&cannot=on`: the system cannot do it.
+    suspended() {
+      const snap = scenarios.peer();
+      const [dev, test] = snap.stations;
+      const kept = (name, minutes, bytes, memory_mb, more) => {
+        const view = station(name, "stopped", "user");
+        view.list.suspended = true;
+        Object.assign(view.status, {
+          memory_mb,
+          display: { ...dev.status.display },
+          suspend: { suspended: true, since: ago(minutes), bytes, supported: true, resumable: true, ...more },
+        });
+        return view;
+      };
+      snap.stations = [
+        dev,
+        kept("old", 60 * 24 * 9, Math.round(2.1 * 1024 ** 3), 4096, { resumable: false }),
+        kept("ops", 130, Math.round(1.2 * 1024 ** 3), 4096),
+        test,
+      ];
+      const app = (row, session) => ({ ...row, session: session || "app" });
+      snap.history.push(
+        app(record(131, "user", "target.suspend", "ops", "ok", "suspend: router 挂起（连同内存）")),
+        app(record(130, "user", "env.suspend", "ops", "ok", "suspend: suspend with its memory")),
+        app(record(24, "user", "env.suspend", "dev", "ok", "suspend: 挂起（连同内存）")),
+        app(record(22, "user", "env.suspend", "dev", "SYSEMBLE_BUSY", "suspend: resume")),
+        app(record(21, "user", "env.suspend", "dev", "ok", "suspend: 继续运行")),
+        app(record(3, "system", "target.suspend", "dev", "ok", "main: 挂起的内存丢弃了（停机）"), "system"),
       );
       return snap;
     },
@@ -812,7 +847,7 @@
     const desk = pretendDesk();
     // The native windows (MV contract): `dev`'s own lives in its status, the
     // peer target's here. Nothing opens; only the state changes.
-    const peer = name === "peer" || name === "unconfirmed" || name === "network";
+    const peer = name === "peer" || name === "unconfirmed" || name === "network" || name === "suspended";
     const targetWindow = {
       known: name !== "unconfirmed", as_of: ago(2), open: name === "unconfirmed", fullscreen: false, resizes: false,
       current_width: 720, current_height: 400,
@@ -868,6 +903,94 @@
     const closeForwards = (env) => {
       for (const key of [...forwards.keys()]) if (key.split("/")[0] === env) keepForwards(env, key.split("/")[1] || null, []);
     };
+    // The targets, by workspace, and what is kept of the suspended ones.
+    const made = (id, display, more) => ({ name: id, state: "running", memory_mb: 1024, networks: [], made_by: "agent", display, pointer: display, ...more });
+    const fleet = new Map([["dev", name === "network" ? [made("box", false), made("main", true), made("sealed", false)] : [made("main", true)]]]);
+    const keptOf = new Map(); // by "workspace/target": its `suspend`
+    if (name === "suspended") {
+      fleet.set("ops", [made("box", true, { memory_mb: 512 }), made("router", true, { state: "stopped" })]);
+      keptOf.set("ops/router", { suspended: true, since: ago(131), bytes: 41 * 1024 ** 2, supported: true, resumable: true });
+      find("old").status.suspend.reason = said("存下的内存不能在这里继续，与挂起时不同的是：宿主的系统版本", "the kept memory cannot be resumed here; what differs from when it was suspended: the host's system version");
+    }
+    const flag = (word) => new URLSearchParams(location.search).get(word);
+    const cannot = () => said("这台机器存不了内存：框架不接受它的设备组合（directory_shares）", "the memory of this machine cannot be saved: the framework does not take its devices (directory_shares)");
+    // What a machine that is not suspended says of it.
+    const canBeKept = (running, display) =>
+      !running
+        ? { suspended: false, reason: said("机器没在运行；能不能挂起，运行时才知道", "the machine is not running; whether it can be suspended is known only while it runs") }
+        : !display
+          ? { suspended: false, supported: false, reason: said("这台机器起机时没有显示，不能挂起", "this machine was started without a display and cannot be suspended") }
+          : flag("cannot") === "on"
+            ? { suspended: false, supported: false, reason: cannot() }
+            : { suspended: false, supported: true };
+    const settle = (view) => {
+      if (view.status && !(view.status.suspend && view.status.suspend.suspended)) view.status.suspend = canBeKept(view.list.state === "ready", view.status.display);
+    };
+    for (const view of snap.stations) settle(view);
+    async function moveMemory(method, args) {
+      const view = find(args.env);
+      const target = args.name ? (fleet.get(args.env) || []).find((one) => one.name === args.name) : null;
+      const key = args.name ? `${args.env}/${args.name}` : null;
+      const now = key ? keptOf.get(key) : view.status.suspend.suspended ? view.status.suspend : null;
+      const machine = args.name || args.env;
+      const tell = (zh, en) => snap.history.push({ ...record(0, "user", method, args.env), session: "app", summary: `suspend: ${args.name ? `${args.name} ` : ""}${said(zh, en)}` });
+      if (view.list.owner !== "user") return refusal(method, "SYSEMBLE_INVALID_ARGUMENT", said("控制权不在用户手里，不能挂起或继续", "the user is not in control, so it cannot be suspended or resumed"), said("先接管", "take over first"));
+      if (args.action === "suspend" && !args.name) {
+        const running = (fleet.get(args.env) || []).filter((one) => one.state === "running" && peer && one.name !== "box").map((one) => one.name);
+        if (running.length > 0) return refusal(method, "SYSEMBLE_BUSY", said(`名下的平级被测机还在运行：${running.join(", ")}`, `peer targets of it are still running: ${running.join(", ")}`), said("先挂起或停掉它们，再挂起工位", "suspend or stop them first, then suspend the workspace"));
+      }
+      if (args.action === "resume" && args.name && view.list.state !== "ready") return refusal(method, "SYSEMBLE_BUSY", said("被测机所在的工位没在运行", "the workspace of the target is not running"), said("先启动或继续工位，等它就绪后再继续被测机", "start or resume the workspace, then resume the target once it is ready"));
+      if (!args.name && args.action !== "discard") view.list.state = view.status.state = args.action === "suspend" ? "stopping" : "starting";
+      await new Promise((resolve) => setTimeout(resolve, args.action === "discard" ? 200 : 1100));
+      const back = () => {
+        if (!args.name) view.list.state = view.status.state = now ? "stopped" : "ready";
+      };
+      if (flag("locked") === "on" && args.action !== "discard") {
+        back();
+        return refusal(method, "SYSEMBLE_BUSY", said("这台 Mac 的屏幕锁着：保存内存、从内存继续都要用一把只在解锁时才给的钥匙", "the screen of this Mac is locked: saving memory and resuming from it both need a key that is given out only while it is unlocked"), said("解锁屏幕后再试", "unlock the screen and try again"));
+      }
+      if (flag("fail") === machine && args.action !== "discard") {
+        back();
+        return refusal(method, "SYSEMBLE_BUDGET_EXCEEDED", said("宿主的盘放不下这台机器的内存：需要 3072 MB，还有 1200 MB", "the host's disk has no room for the memory of this machine: 3072 MB needed, 1200 MB free"), said("先在宿主上腾出空间，再挂起", "free some space on the host, then suspend"));
+      }
+      const warnings = [];
+      let suspend = canBeKept(args.action === "resume", true);
+      if (args.action === "suspend") {
+        suspend = { suspended: true, since: ago(0), bytes: Math.round((args.name ? 23 : 68) * 1024 ** 2), supported: true, resumable: true };
+        tell("挂起（连同内存）", "suspend with its memory");
+        if (args.name) keepForwards(args.env, args.name, []);
+        else {
+          closeForwards(args.env);
+          if (credentials.some((entry) => entry.attached_to.includes(args.env))) warnings.push(said("附上的凭证已经取下，继续之后要用就重新附上", "the attached credentials were taken off; attach them again after resuming if you need them"));
+          for (const entry of credentials) entry.attached_to = entry.attached_to.filter((env) => env !== args.env);
+        }
+        if (args.name) Object.assign(targetWindow, { open: false, fullscreen: false });
+        else Object.assign(view.status.display, { window_open: false, fullscreen: false });
+      } else if (args.action === "resume") tell("继续运行", "resume");
+      else tell("丢弃挂起的内存", "discard the suspended memory");
+      if (args.name) {
+        if (suspend.suspended) keptOf.set(key, suspend);
+        else keptOf.delete(key);
+        target.state = args.action === "resume" ? "running" : "stopped";
+      } else {
+        view.list.suspended = suspend.suspended || undefined;
+        view.list.state = view.status.state = args.action === "resume" ? "ready" : "stopped";
+        view.status.suspend = suspend;
+      }
+      return { ok: true, data: { suspended: suspend.suspended, since: suspend.since, bytes: suspend.bytes, ms: 1100, warnings }, error: null };
+    }
+    // Stopping a workspace drops what is kept of it and of its targets.
+    const dropMemory = (view) => {
+      const env = view.list.name;
+      const row = (method, summary) => snap.history.push({ ...record(0, "system", method, env), session: "system", summary });
+      if (view.list.suspended) row("env.suspend", said("挂起的内存丢弃了（停机）", "suspended memory dropped (stop)"));
+      delete view.list.suspended;
+      view.status.suspend = null;
+      for (const target of fleet.get(env) || []) {
+        target.state = "stopped";
+        if (keptOf.delete(`${env}/${target.name}`)) row("target.suspend", `${target.name}: ${said("挂起的内存丢弃了（停机）", "suspended memory dropped (stop)")}`);
+      }
+    };
     // The comparison after a handback: a job that takes a moment.
     async function startDiff(env, kind) {
       const job = `jdiff${String(seq).padStart(6, "0")}`;
@@ -916,6 +1039,8 @@
       }
       if (command === "env_forward") return moveForward("env.forward", args);
       if (command === "target_forward") return moveForward("target.forward", args);
+      if (command === "env_suspend") return moveMemory("env.suspend", args);
+      if (command === "target_suspend") return moveMemory("target.suspend", args);
       if (command === "target_window") return moveWindow("target.window", args, targetWindow, "open");
       if (command === "display_open") {
         if (new URLSearchParams(location.search).get("fast") === "off") {
@@ -970,6 +1095,7 @@
           view.list.state = "ready";
           view.status.state = "ready";
           view.status.ready = true;
+          settle(view);
           snap.jobs.push({ job: `jstart${String(seq).padStart(5, "0")}`, kind: "env.up", state: "succeeded", env: args.env, created_at: ago(0) });
           snap.history.push(record(0, "user", "env.up", args.env));
         } else if (args.action === "discard") {
@@ -991,10 +1117,11 @@
           snap.history.push(record(0, "user", "env.handback", args.env));
         } else if (args.action === "down") {
           closeForwards(args.env);
+          dropMemory(view);
           view.list.state = "stopped";
           view.status.state = "stopped";
+          settle(view);
           for (const entry of credentials) entry.attached_to = entry.attached_to.filter((env) => env !== args.env);
-          view.list.owner = "agent";
           snap.history.push(record(0, "user", "env.down", args.env));
         }
         return { ok: true, data: {}, error: null };
@@ -1130,19 +1257,21 @@
       }
       if (command === "read_method" && args.method === "target.list") {
         const at = find(args.params.env);
-        if (!at || at.list.state !== "ready" || args.params.env !== "dev") return { ok: true, data: { targets: [] }, error: null };
-        const target = (id, display) => ({ name: id, state: "running", memory_mb: 1024, networks: [], made_by: "agent", display, pointer: display });
-        return { ok: true, data: { targets: name === "network" ? [target("box", false), target("main", true), target("sealed", false)] : [target("main", true)] }, error: null };
+        const ready = at && at.list.state === "ready";
+        // Inside a suspended workspace an emulated target is paused with it.
+        const state = (target) => (ready || target.state === "stopped" ? target.state : at.list.suspended ? "paused" : "stopped");
+        return { ok: true, data: { targets: (at && fleet.get(args.params.env) || []).map((target) => ({ ...target, state: state(target) })) }, error: null };
       }
       if (command === "read_method" && args.method === "target.status") {
         const { env, name: asked } = args.params;
         if (!peer || asked === "box") return { ok: true, data: { backend: "emulated" }, error: null };
         const card = asked === "sealed" ? "none" : "ssh";
         const open = forwardsInto(env, asked);
+        const running = (fleet.get(env) || []).some((one) => one.name === asked && one.state === "running");
         return {
           ok: true,
           data: {
-            backend: "peer", window: { ...targetWindow }, ...(open.length > 0 ? { forwards: JSON.parse(JSON.stringify(open)) } : {}),
+            backend: "peer", window: { ...targetWindow }, suspend: { ...(keptOf.get(`${env}/${asked}`) || canBeKept(running, true)) }, ...(open.length > 0 ? { forwards: JSON.parse(JSON.stringify(open)) } : {}),
             peer: { helper_running: true, serial_seen: true, hint: null, network: { mode: card, address: null, dropped_outbound: 0, dropped_to_gateway: 0 }, ...(name === "network" && asked === "main" ? { outbound: true, sound: true } : {}) },
           },
           error: null,

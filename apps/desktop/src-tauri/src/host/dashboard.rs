@@ -369,7 +369,8 @@ mod tests {
             "address": "192.168.64.200",
             "owner": "user",
             "session": "s-1",
-            "memory_mb": 4096
+            "memory_mb": 4096,
+            "suspended": true
         });
         let status = json!({
             "name": "dev", "id": "id-1", "state": "ready", "ready": true,
@@ -390,7 +391,11 @@ mod tests {
             "forwards": [{
                 "env": "dev", "target": null, "host": "127.0.0.1", "host_port": 18000,
                 "guest_port": 8000, "since": "2026-12-01T00:00:00.000Z", "by": "agent"
-            }]
+            }],
+            "suspend": {
+                "suspended": true, "since": "2026-12-01T00:00:00.000Z", "bytes": 68000000,
+                "supported": true, "resumable": false, "reason": "another host"
+            }
         });
         let job = json!({
             "job": "j0000000001", "kind": "env.up", "state": "running",

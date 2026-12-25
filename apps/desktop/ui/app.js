@@ -63,9 +63,10 @@
     claimsOpen: false, // the machine's page shows its claims in place of the picture
     backends: new Map(), // by "workspace/target": { backend, devices }, what kind of machine it is
     budget: null, // { text, at }: the runtime's summary, for the memory budget
-    pending: null, // { env, action } while something is done to a workspace
+    pending: null, // { env, action } while something is done to a workspace; `step`: which of its machines, null for itself
+    kept: new Map(), // by "workspace/target": { seq, kept, never }, what was read of a target that does not run
     fastWanted: true, // the live picture of a target opens when it can
-    backend: null, // { env, name, backend, window, devices, forwards, at } from target.status
+    backend: null, // { env, name, backend, window, devices, forwards, suspend, at } from target.status
     closing: new Set(), // the forwards being closed, by their key
     windowSending: new Set(), // machines with a window command on its way
     windowActs: new Map(), // which command that is, by machine
@@ -158,6 +159,15 @@
   function userControls(view) {
     const owner = view.list && view.list.owner;
     return isLive(view) && (owner === "user" || owner === "agent_to_user");
+  }
+
+  // Sentences one after the other.
+  const sentences = (parts) => parts.filter(Boolean).join(I.lang() === "zh" ? "" : " ");
+
+  // The word for the state of a workspace, and what is being done to it.
+  function stateWord(view) {
+    const doing = ui.pending && ui.pending.env === view.list.name && ui.pending.whole ? ui.pending.action : null;
+    return t(`state.${logic.machineState(view, doing)}`);
   }
 
   function stationOf(name) {
@@ -330,15 +340,18 @@
       }
       if (userControls(view)) {
         const since = takeoverSince(snap, name);
+        const { waits } = logic.machineActions(view, targetsOf(name));
         push({
           id: `control:${name}`,
           group: "held",
           level: "warn",
           title: t("inbox.control.title", { name }),
-          sub:
-            t("inbox.control.sub") +
-            (since ? ` ${t("inbox.control.since", { when: I.relative(since, now) })}` : ""),
-          action: { label: t("action.handback"), run: { env: name, action: "handback" } },
+          sub: [
+            t("inbox.control.sub"),
+            since ? t("inbox.control.since", { when: I.relative(since, now) }) : "",
+            waits.length > 0 ? t("strip.user.waits", { names: waits.join(t("list.sep")) }) : "",
+          ].filter(Boolean).join(" "),
+          action: waits.length > 0 ? { label: t("machine.open", { name }), station: name } : { label: t("action.handback"), run: { env: name, action: "handback" } },
         });
       }
     }
@@ -413,6 +426,9 @@
   function sentence(record) {
     const who = t(`who.${record.actor || "system"}`);
     const done = !record.result || record.result === "ok";
+    const kept = logic.suspendRecord(record);
+    const act = kept && `suspend.${done ? "did" : "tried"}.${kept.act}`;
+    if (act && I.has(act)) return t(act, { who, machine: machineName(record.target || "", kept.target) }).trim();
     const base = `op.${record.method}`;
     const key = done ? base : `${base}.tried`;
     const fallback = done ? "op.other" : "op.other.tried";
@@ -493,7 +509,10 @@
     const stations = list(snap.stations);
     if (stations.length === 0) return t("inbox.idle.none");
     const live = stations.filter(isLive);
-    if (live.length === 0) return t("inbox.idle.stopped");
+    if (live.length === 0) {
+      const kept = stations.filter(logic.keptOf).map((view) => view.list.name);
+      return kept.length > 0 ? t("inbox.idle.suspended", { names: kept.join(t("list.sep")) }) : t("inbox.idle.stopped");
+    }
     const active = list(snap.jobs).filter((job) => ACTIVE_JOB.has(job.state)).length;
     const names = live.map((view) => view.list.name).join(t("list.sep"));
     return (
@@ -568,10 +587,10 @@
     for (const view of stations) {
       const name = view.list.name;
       const control = logic.controlOf(view);
-      const targets = isLive(view) ? targetsOf(name) || [] : [];
+      const targets = listedTargets(view);
       const here = ui.view === "stations" && ui.selected === name;
       const shown = here ? shownTarget(view) : null;
-      const said = t(control === "off" || control === "failed" || control === "busy" ? `state.${stateOf(view)}` : `mark.${control}`);
+      const said = control === "off" || control === "failed" || control === "busy" || control === "suspended" ? stateWord(view) : t(`mark.${control}`);
       rows.push(
         h(
           "button",
@@ -584,7 +603,7 @@
           },
           h("span", { class: `dot${control === "failed" ? " bad" : isLive(view) ? " run" : ""}` }),
           h("span", { class: "label", text: name }),
-          control === "off" ? h("span", { class: "small muted", text: t("state.stopped") }) : markIcon(control, said),
+          control === "off" || control === "suspended" ? h("span", { class: "small muted", text: said }) : markIcon(control, said),
         ),
         ...targets.map((target) =>
           h(
@@ -592,13 +611,14 @@
             {
               class: "nav-item nav-machine target",
               type: "button",
-              title: t("target.of", { name: target.name, env: name }),
-              "aria-label": t("target.of", { name: target.name, env: name }),
+              title: targetSaid(view, target),
+              "aria-label": targetSaid(view, target),
               "aria-current": here && shown === target.name ? "page" : null,
               onclick: () => openStation(name, target.name),
             },
             h("span", { class: `dot${target.state === "running" ? " run" : ""}` }),
             h("span", { class: "label", text: target.name }),
+            targetRests(view, target) ? h("span", { class: "small muted", text: t("state.suspended") }) : null,
           ),
         ),
       );
@@ -606,6 +626,13 @@
     box.replaceChildren(...rows, budgetBlock(stations) || "");
     restoreFocus(box, kept);
   }
+
+  // Whether a target is suspended: by itself, or, for one that runs inside
+  // the workspace, with it.
+  const targetRests = (view, target) => Boolean(target.kept || (target.state === "paused" && logic.keptOf(view)));
+
+  // "Target main (of dev)", and that it is suspended when it is.
+  const targetSaid = (view, target) => t("target.of", { name: target.name, env: view.list.name }) + (targetRests(view, target) ? ` · ${t("state.suspended")}` : "");
 
   // How much of the memory budget is taken, and what still fits.
   function budgetBlock(stations) {
@@ -678,7 +705,7 @@
       // with which key stands in the request's own sentence. The same where
       // that sentence cannot be taken apart.
       grant.gate === "evidence_sign" || (!asked && (grant.gate === "forward" || grant.gate === "outbound")) ? ["grant.asked", item.summary] : null,
-      grant.gate === "evidence_sign" ? null : ["grant.machine", asked && asked.target ? machineName(env, asked.target) : view ? `${env} · ${t(`state.${stateOf(view)}`)}` : t("grant.machine.absent", names)],
+      grant.gate === "evidence_sign" ? null : ["grant.machine", asked && asked.target ? machineName(env, asked.target) : view ? `${env} · ${stateWord(view)}` : t("grant.machine.absent", names)],
       ["grant.allows", t(`grant.allows.${grant.gate}${form}`, names)],
       ["grant.until", [t(`grant.until.${grant.until}`, names), t(`grant.back.${grant.back}`, names)].join(I.lang() === "zh" ? "" : " ").trim()],
       ["grant.request", waitedText(item, now)],
@@ -1078,10 +1105,12 @@
 
   /* ----------------------------------------------------- a machine's page */
 
+  // Those that run, then those that are suspended, then the stopped ones.
   function sortedStations(snap) {
+    const rank = (view) => (isLive(view) ? 0 : logic.keptOf(view) ? 1 : 2);
     return list(snap && snap.stations)
       .slice()
-      .sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
+      .sort((a, b) => rank(a) - rank(b));
   }
 
   function jobIcon(state) {
@@ -1097,12 +1126,15 @@
     return known ? known.list : null;
   }
 
+  const listedTargets = (view) => logic.listedTargets(view, targetsOf(view.list.name));
+
   // The target the page shows for this workspace, or null for the workspace.
   function shownTarget(view) {
-    const name = view.list.name;
-    if (!isLive(view)) return null;
-    return logic.shownMachine(view, targetsOf(name), ui.picked.get(name));
+    return logic.shownMachine(view, listedTargets(view), ui.picked.get(view.list.name));
   }
+
+  // The targets of a workspace that are suspended.
+  const keptNames = (env) => list(targetsOf(env)).filter((target) => target.kept).map((target) => target.name);
 
   // What a confirmation about this workspace has to take into account.
   function stakes(view) {
@@ -1113,7 +1145,9 @@
       mine: userControls(view),
       jobs: list(snapshot && snapshot.jobs).filter((job) => job.env === name && ACTIVE_JOB.has(job.state)).length,
       credentials: credentials ? credentials.length : 0,
-      targets: list(targetsOf(name)).length,
+      targets: list(targetsOf(name)).filter((target) => !target.kept).length,
+      suspended: Boolean(logic.keptOf(view)),
+      kept: keptNames(name).length,
     };
   }
 
@@ -1132,7 +1166,7 @@
 
   function askStop(name) {
     const view = stationOf(name);
-    if (view) ask("down", stakes(view), { name }, () => runStationAction(name, "down"));
+    if (view) ask("down", stakes(view), { name, names: keptNames(name).join(t("list.sep")) }, () => runStationAction(name, "down"));
   }
 
   // The control strip: who is in control, what that means, and the one
@@ -1140,33 +1174,37 @@
   function controlStrip(view, actions) {
     const name = view.list.name;
     const control = logic.controlOf(view);
-    const state = stateOf(view);
     const doing = ui.pending && ui.pending.env === name ? ui.pending.action : null;
     const busy = Boolean(ui.pending) || [...ui.windowSending].some((key) => key.split("/")[0] === name);
     const since = control === "user" ? takeoverSince(snapshot, name) : null;
+    // Being suspended or resumed: nothing else can be done to it meanwhile.
+    const under = Boolean(doing && ui.pending.whole);
+    const waits = actions.waits.length > 0 && !under ? t("strip.user.waits", { names: actions.waits.join(t("list.sep")) }) : null;
     let text;
-    if (control === "user" || control === "moving") {
+    if (under) text = t("strip.busy");
+    else if (control === "user" || control === "moving") {
       text = [
         t("strip.user"),
-        logic.deskOf(view) ? t("strip.user.desk") : "",
+        waits || (logic.deskOf(view) ? t("strip.user.desk") : ""),
         actions.before ? "" : t("strip.user.unkept"),
       ].filter(Boolean).join(" ");
     } else if (control === "off") text = t("strip.off");
     else if (control === "failed") text = (view.status_error && view.status_error.message) || t("strip.failed");
+    else if (control === "suspended") text = t(actions.resume ? "strip.suspended" : "strip.suspended.stuck");
     else text = t(`strip.${control}`);
-    const word = control === "off" || control === "failed" || control === "busy" ? t(`state.${state}`) : t(`mark.${control}`);
+    const word = control === "off" || control === "failed" || control === "busy" || control === "suspended" ? stateWord(view) : t(`mark.${control}`);
     const buttons = [];
     if (actions.discard) {
       buttons.push(
         button(
           doing === "discard" ? t("action.working") : t("action.discard"),
           () => ask("discard", {}, { name, id: actions.discard }, () => runStationAction(name, "discard")),
-          { disabled: busy, class: "button wide-only" },
+          { disabled: busy || Boolean(waits), title: waits, class: "button wide-only" },
         ),
       );
     }
     if (actions.primary) {
-      buttons.push(button(doing === actions.primary ? t("action.working") : t(`action.${actions.primary}`), () => runStationAction(name, actions.primary), { kind: "primary", disabled: busy }));
+      buttons.push(button(doing === actions.primary ? t("action.working") : t(`action.${actions.primary}`), () => runStationAction(name, actions.primary), { kind: "primary", disabled: busy || Boolean(waits), title: waits }));
     }
     return h(
       "div",
@@ -1178,20 +1216,27 @@
   }
 
   // Everything else that can be done to the machine. What later packages add
-  // to a machine (suspend, disks) goes into this list.
+  // to a machine (disks) goes into this list.
   function moreItems(view, actions, target) {
     const name = view.list.name;
     const busy = Boolean(ui.pending);
     const items = [];
     if (actions.discard) {
-      items.push({ label: t("action.discard"), disabled: busy, run: () => ask("discard", {}, { name, id: actions.discard }, () => runStationAction(name, "discard")) }, null);
+      items.push({ label: t("action.discard"), note: actions.waits.length > 0 ? t("strip.user.waits", { names: actions.waits.join(t("list.sep")) }) : null, disabled: busy || actions.waits.length > 0, run: () => ask("discard", {}, { name, id: actions.discard }, () => runStationAction(name, "discard")) }, null);
     }
     if (actions.changes) items.push({ label: t("action.changes"), note: t("cost.changes"), disabled: busy, run: () => runStationAction(name, "changes") });
     if (target && target.display && screenBackend(name, target.name) === "emulated" && userControls(view) && target.state === "running") {
       items.push({ label: t(ui.fastWanted ? "screen.fast.turnoff" : "screen.fast.turnon"), run: toggleFast });
     }
     const offer = logic.forwardOffer(view, target, target ? targetKind(name, target.name) : null);
-    if (offer) items.push({ label: t("forward.menu"), note: offer.enabled ? null : t("forward.menu.off"), disabled: !offer.enabled, run: () => askForward(name, target ? target.name : null) });
+    const kept = logic.keptOf(view) || (target && target.kept);
+    if (offer) items.push({ label: t("forward.menu"), note: offer.enabled ? null : t(kept ? "forward.menu.suspended" : "forward.menu.off"), disabled: !offer.enabled, run: () => askForward(name, target ? target.name : null) });
+    // With more than one machine it says which one it is about.
+    const suspend = logic.suspendOffer(view, target, target ? targetRead(name, target.name) : null);
+    if (suspend) {
+      const label = list(targetsOf(name)).length > 0 ? t("suspend.menu.of", { name: target ? target.name : name }) : t("suspend.menu");
+      items.push({ label, note: suspend.enabled ? null : suspend.reason || t("suspend.unknown"), disabled: busy || !suspend.enabled, run: () => askSuspend(name, target ? target.name : null) });
+    }
     items.push(null);
     items.push({ label: t("machine.about"), run: () => showDetail({ kind: "about", id: target ? `${name} ${target.name}` : name }) });
     items.push({ label: t("machine.records"), run: () => openRecords({ machine: name }) });
@@ -1212,12 +1257,12 @@
     }
     if (actions.stop) buttons.push(button(doing === "down" ? t("action.working") : t("action.down"), () => askStop(name), { symbol: "power", disabled: busy, title: t("palette.down", { name }) }));
     buttons.push(menuButton(t("more"), () => moreItems(view, actions, target), { symbol: "more", bare: true }));
-    const paused = logic.controlOf(view) === "frozen";
+    const state = [stateWord(view), target && targetRests(view, target) ? t("target.suspended", { name: target.name }) : null].filter(Boolean).join(" · ");
     return h(
       "header",
       { class: "toolbar" },
       h("h1", { text: name, title: name }),
-      h("span", { class: "context", text: t(paused ? "state.paused" : `state.${stateOf(view)}`) }),
+      h("span", { class: "context", text: state }),
       line && line.note ? h("span", { class: "context problem", role: "status", text: line.note, title: line.note }) : null,
       h("div", { class: "actions" }, ...buttons),
     );
@@ -1322,7 +1367,8 @@
   }
 
   function screenHint(view, target) {
-    if (target.state !== "running") return t("screen.stopped.hint");
+    const shown = ui.screen && ui.screen.env === view.list.name && ui.screen.name === target.name && ui.screen.src;
+    if (target.state !== "running") return shown ? t("screen.stopped.hint") : "";
     if (!userControls(view)) return t("screen.watch");
     if (!screenOpenToInput(view, target)) {
       const moving = ui.windowSending.has(logic.windowKey(view.list.name, target.name));
@@ -2016,7 +2062,7 @@
     if ((pageTarget(env) || {}).name !== name) return;
     const shown = (known) =>
       known
-        ? JSON.stringify([known.env, known.name, known.backend, known.window && [known.window.known, known.window.open, known.window.fullscreen], known.devices, known.forwards])
+        ? JSON.stringify([known.env, known.name, known.backend, known.window && [known.window.known, known.window.open, known.window.fullscreen], known.devices, known.forwards, known.suspend])
         : "null";
     const before = shown(ui.backend);
     ui.backend = logic.targetKnown(ui.backend, env, name, answer, Date.now());
@@ -2028,14 +2074,24 @@
     const answer = await read("target.list", { env });
     const targets = answer.ok ? list(answer.data.targets) : null;
     // What kind of machine a target is does not change while it exists; it
-    // is asked once. Only a peer target takes memory of this Mac.
+    // is asked once. Only a peer target takes memory of this Mac. That one is
+    // suspended the list does not say: in the user's hands one that does not
+    // run is asked, again whenever something was recorded; not an emulated
+    // one, for which asking means going into the workspace.
+    const seq = lastSeq();
+    const mine = logic.userHas(stationOf(env));
     for (const target of targets || []) {
       const key = `${env}/${target.name}`;
-      if (target.state === "running" && !ui.backends.has(key)) {
+      const running = target.state === "running";
+      if (running) ui.kept.delete(key);
+      const known = ui.kept.get(key);
+      if (running ? !ui.backends.has(key) : mine && !(known && (known.seq === seq || known.never)) && (ui.backends.get(key) || {}).backend !== "emulated") {
         const status = await read("target.status", { env, name: target.name });
-        if (status.ok && status.data.backend) ui.backends.set(key, { backend: status.data.backend, devices: logic.targetDevices(status.data) });
+        if (status.ok && status.data.backend && running) ui.backends.set(key, { backend: status.data.backend, devices: logic.targetDevices(status.data) });
+        if (status.ok && !running) ui.kept.set(key, { seq, kept: logic.keptMemory(status.data.suspend), never: status.data.backend === "emulated" });
       }
-      target.peer = (ui.backends.get(key) || {}).backend === "peer";
+      target.kept = running || !mine ? null : (ui.kept.get(key) || {}).kept || null;
+      target.peer = Boolean(target.kept) || (ui.backends.get(key) || {}).backend === "peer";
     }
     ui.targets.set(env, { list: targets, at: Date.now() });
     return JSON.stringify(targetsOf(env)) !== before;
@@ -2051,7 +2107,7 @@
     try {
       for (const view of list(snapshot && snapshot.stations)) {
         const env = view.list.name;
-        if (!isLive(view) || (ui.view === "stations" && env === ui.selected)) continue;
+        if (!logic.readsTargets(view) || (ui.view === "stations" && env === ui.selected)) continue;
         const known = ui.targets.get(env);
         if (!known || Date.now() - known.at >= TARGETS_FRESH_MS) changed = (await readTargets(env)) || changed;
       }
@@ -2132,7 +2188,7 @@
     const view = stationOf(env);
     if (!view) return;
     readMachine(env, false);
-    if (isLive(view)) {
+    if (logic.readsTargets(view)) {
       if (await readTargets(env)) render(true);
     }
     if (ui.selected === env) {
@@ -2317,6 +2373,42 @@
     return h("section", { class: "block" }, h("h3", { class: "block-title", text: t("station.boundary") }), h("ul", { class: "reach" }, ...lines.map((text) => h("li", { text }))));
   }
 
+  // In place of the picture of a suspended machine: since when, how much is
+  // kept, and the two ways on from there.
+  function keptBlock(view, target, kept, now) {
+    const env = view.list.name;
+    const name = target ? target.name : null;
+    const machine = machineName(env, name);
+    const sep = t("list.sep");
+    const doing = ui.pending && ui.pending.env === env ? ui.pending : null;
+    const here = Boolean(doing && (doing.whole || doing.step === name));
+    const offer = target ? logic.resumeOffer(view, kept) : kept.resumable ? "yes" : "not_here";
+    const targets = target ? [] : list(targetsOf(env)).filter((one) => one.kept);
+    const names = (can) => targets.filter((one) => one.kept.resumable === can).map((one) => one.name).join(sep);
+    const steps = logic.suspendSteps("resume", name, targets);
+    const more = [
+      offer === "yes" || offer === "not_here" ? null : t(`kept.needs.${offer}`, { env }),
+      offer === "yes" ? t("kept.goes_on", { size: memoryWords(logic.stepsMemory(steps, view, target ? [target] : targets)) }) : null,
+      offer === "yes" && names(true) ? t("kept.then", { names: names(true) }) : null,
+      names(false) ? t("kept.stay", { names: names(false) }) : null,
+      t(offer === "not_here" ? "kept.only_discard" : "kept.limit"),
+    ];
+    return h(
+      "section",
+      { class: "kept", "aria-label": t("kept.title", { machine }) },
+      h("h3", { class: "title" }, icon("m-suspended"), t("kept.title", { machine })),
+      h("p", { text: sentences([kept.since && t("kept.since", { when: I.relative(kept.since, now), exact: exact(kept.since) }), kept.bytes !== null && t("kept.file", { size: sizeWords(kept.bytes) })]) }),
+      offer === "not_here" && kept.reason ? h("p", { class: "problem", text: kept.reason }) : null,
+      h("p", { class: "sub", text: sentences(more) }),
+      h(
+        "div",
+        { class: "actions" },
+        button(here && doing.action === "resume" ? t("state.resuming") : t("action.resume"), () => runSuspension(env, name, "resume"), { kind: "primary", symbol: "resume", disabled: Boolean(ui.pending) || offer !== "yes", title: offer === "yes" ? t("palette.resume", { name: machine }) : offer === "not_here" ? kept.reason : t(`kept.needs.${offer}`, { env }) }),
+        button(here && doing.action === "discard" ? t("action.working") : t("action.drop"), () => askDropMemory(env, name), { disabled: Boolean(ui.pending) }),
+      ),
+    );
+  }
+
   function latestOf(name) {
     const known = ui.machines.get(name);
     return known && known.evidence ? logic.latestVerdict(logic.stateVerdicts(known.evidence, snapshot && snapshot.jobs)) : null;
@@ -2347,7 +2439,7 @@
 
   function stage(view, target, now) {
     const name = view.list.name;
-    const choices = isLive(view) ? logic.machineChoices(name, targetsOf(name)) : [];
+    const choices = logic.machineChoices(name, listedTargets(view));
     const latest = latestOf(name);
     const chip = latest
       ? h("button", { class: "link narrow-only", type: "button", "aria-label": t("latest.title"), onclick: () => showDetail({ kind: "evidence", id: latest.row.id }) }, mark(latest.verdict))
@@ -2389,7 +2481,10 @@
       return h("div", { class: "stage", "data-scroll": `claims:${name}` }, head, claimsTable(name, digest));
     }
     let picture = null;
-    if (target) picture = screenBlock(view, target);
+    const kept = target ? target.kept : logic.keptOf(view);
+    if (kept) picture = keptBlock(view, target, kept, now);
+    else if (target && targetRests(view, target)) picture = h("div", { class: "no-picture", text: t("kept.inside", { name: target.name, env: name }) });
+    else if (target) picture = screenBlock(view, target);
     else if (isLive(view)) picture = deskBlock(view) || h("div", { class: "no-picture", text: t("desk.none") });
     else picture = h("div", { class: "no-picture", text: t(stateOf(view) === "failed" ? "machine.failed" : "machine.off") });
     return h(
@@ -2466,12 +2561,14 @@
   // A row of the timeline about something that happened to the machine.
   function eventWords(record) {
     const said = record.method === "env.window" || record.method === "target.window" ? windowWords(record) : null;
+    const kept = logic.suspendRecord(record);
+    const act = kept && kept.act.split(".")[0];
     const checkpoint = logic.recordCheckpoint(record) || (/restore: (c[0-9]+)/.exec(String(record.summary || "")) || [])[1] || "";
     return {
-      title: said ? `${t("event.window")} · ${said}` : t(record.method === "env.restore" && checkpoint ? "event.env.restore.to" : `event.${record.method}`, { checkpoint }),
+      title: kept ? `${kept.target ? `${kept.target}: ` : ""}${t(`event.suspend.${act}`)}` : said ? `${t("event.window")} · ${said}` : t(record.method === "env.restore" && checkpoint ? "event.env.restore.to" : `event.${record.method}`, { checkpoint }),
       who: t(`by.${record.actor || "system"}`),
       symbol: record.method === "env.takeover" ? "user" : record.method === "env.handback" ? "agent" : null,
-      icon: { "env.window": "window", "target.window": "window", "env.restore": "restore", "env.reset": "restore", "credential.attach": "key", "credential.detach": "key", "check.confirm": "m-confirmed" }[record.method] || "power",
+      icon: kept ? { suspend: "m-suspended", resume: "resume" }[act] || "m-off" : { "env.window": "window", "target.window": "window", "env.restore": "restore", "env.reset": "restore", "credential.attach": "key", "credential.detach": "key", "check.confirm": "m-confirmed" }[record.method] || "power",
     };
   }
 
@@ -2621,8 +2718,8 @@
     const name = view.list.name;
     if (!ui.machines.has(name)) readMachine(name, true);
     const shown = shownTarget(view);
-    const target = shown ? list(targetsOf(name)).find((item) => item.name === shown) || null : null;
-    const actions = logic.machineActions(view);
+    const target = shown ? listedTargets(view).find((item) => item.name === shown) || null : null;
+    const actions = logic.machineActions(view, targetsOf(name));
     root.replaceChildren(
       machineBar(view, actions, target),
       controlStrip(view, actions),
@@ -3509,6 +3606,83 @@
     return answer;
   }
 
+  // Suspend a machine (design 0028). The peer targets of a workspace have to
+  // be suspended before it: the sheet names them, and they go first. What the
+  // runtime refuses is said in the sheet, which stays, with what is suspended
+  // by then; going on from there does the rest.
+  function askSuspend(env, name) {
+    const view = stationOf(env);
+    if (!view) return;
+    const targets = targetsOf(env);
+    const steps = logic.suspendSteps("suspend", name, targets);
+    const peers = steps.filter((step) => step !== null);
+    const several = !name && peers.length > 0;
+    const names = { env, machine: machineName(env, name), names: peers.join(t("list.sep")), n: peers.length, size: memoryWords(logic.stepsMemory(steps, view, targets)) };
+    const what = logic.confirmation("suspend", { target: Boolean(name) });
+    sheet({
+      title: t(several ? "ask.suspend.title.with" : "ask.suspend.title", names),
+      body: several ? h("p", { class: "lead", text: t("ask.suspend.first", names) }) : null,
+      effects: what.effects.map((code) => t(`effect.${code}${several && I.has(`effect.${code}.all`) ? ".all" : ""}`, names)),
+      undo: t(`undo.${what.undo}`),
+      label: t("ask.suspend.go"),
+      attempt: async (waiting) => {
+        const { done, failed } = await runSuspension(env, name, "suspend", waiting);
+        if (!failed) return [];
+        const error = failed.error || {};
+        return [soFar(env, "suspend", done), several ? t("suspend.not_done", { machine: machineName(env, failed.step) }) : null, error.message || t("read.failed"), error.next].filter(Boolean);
+      },
+    });
+  }
+
+  function askDropMemory(env, name) {
+    const names = name ? [] : keptNames(env);
+    const machine = machineName(env, name);
+    ask("drop_memory", { kept: names.length }, { machine, name: env, names: names.join(t("list.sep")) }, () => runSuspension(env, name, "discard"));
+  }
+
+  const soFar = (env, action, done) => (done.length > 0 ? t(`suspend.so_far.${action}`, { names: done.map(({ step }) => step || env).join(t("list.sep")) }) : null);
+
+  // Suspend, resume or discard: a target (`name`), or a workspace with the
+  // targets that go with it, one after the other. It stops at the first that
+  // is refused; what went through before stays as it is now and is said.
+  // `waiting()`: whether a sheet is still there to say what went wrong.
+  async function runSuspension(env, name, action, waiting) {
+    if (!invoke || ui.pending) return { done: [], failed: { step: name, error: { message: t("hint.SYSEMBLE_BUSY") } } };
+    const steps = logic.suspendSteps(action, name, targetsOf(env));
+    ui.pending = { env, action, whole: !name, step: steps[0] };
+    ui.windowTurn += 1;
+    render(true);
+    const { done, failed } = await logic.runSteps(
+      steps,
+      (step) => send(step ? "target_suspend" : "env_suspend", step ? { env, name: step, action } : { env, action }),
+      async (step) => {
+        if (step !== steps[0]) await readTargets(env);
+        ui.pending.step = step;
+        render(true);
+      },
+    );
+    // What is on the page is from before; it is read again before the
+    // buttons come back.
+    ui.windowTurn += 1;
+    await readAgain(env, null);
+    await readTargets(env);
+    if (!name) await loadCredentials(true); // suspending takes them off
+    ui.pending = null;
+    readMachine(env, true);
+    render(true);
+    if (!failed) {
+      const said = done.length === 1 ? machineName(env, done[0].step) : done.map(({ step }) => step || env).join(t("list.sep"));
+      const bytes = done.reduce((sum, { data }) => sum + (data.bytes || 0), 0);
+      const notes = [action === "suspend" && bytes > 0 ? t("suspend.kept_in", { size: sizeWords(bytes) }) : "", ...done.flatMap(({ data }) => list(data.warnings))];
+      showToast("ok", t(`suspend.done.${action}`, { names: said }), notes.filter(Boolean).join(" · "));
+    } else if (!waiting || !waiting()) {
+      const error = failed.error || {};
+      const before = soFar(env, action, done);
+      showRefusal(t(`suspend.failed.${action}`, { machine: machineName(env, failed.step) }), { ...error, message: sentences([before, error.message || t("read.failed")]) });
+    }
+    return { done, failed };
+  }
+
   async function send(command, args) {
     try {
       return (await invoke(command, args)) || { ok: false, error: null };
@@ -3587,6 +3761,8 @@
   }
 
   const sizeWords = (bytes) => (bytes >= 1024 ** 3 ? t("unit.gib", { n: (bytes / 1024 ** 3).toFixed(1) }) : t("unit.mib", { n: Math.max(1, Math.round((bytes || 0) / 1024 ** 2)) }));
+
+  const memoryWords = (mb) => (mb >= 1024 ? t("unit.gib", { n: (mb / 1024).toFixed(1).replace(/\.0$/, "") }) : t("unit.mib", { n: mb }));
 
   // Inputs of verdicts that an archive does not hold, and why.
   function withheldBlock(items) {
@@ -4831,6 +5007,10 @@
     if (jobs.length > 0) rows.push(h("div", { class: "sub muted", text: t("quit.jobs", { n: jobs.length }) }));
     $("quit-list").replaceChildren(...rows);
     $("quit-list").hidden = rows.length === 0;
+    // Not among those that are stopped: a suspended one stays as it is.
+    const kept = list(snapshot && snapshot.stations).filter((view) => logic.keptOf(view) && !envs.includes(view.list.name)).map((view) => view.list.name);
+    $("quit-kept").hidden = kept.length === 0;
+    $("quit-kept").textContent = kept.length > 0 ? t("quit.kept", { names: kept.join(t("list.sep")) }) : "";
     if (modal.hidden) {
       modal.hidden = false;
       $("quit-cancel").focus();
@@ -5200,10 +5380,13 @@
       const name = view.list.name;
       const act = (label, run) => ({ label, run, group: t("palette.group.do") });
       commands.push(place(t("machine.open", { name }), () => openStation(name)));
-      for (const target of isLive(view) ? list(targetsOf(name)) : []) commands.push(place(t("target.of", { name: target.name, env: name }), () => openStation(name, target.name)));
-      const actions = logic.machineActions(view);
-      if (actions.primary) commands.push(act(t(`palette.${actions.primary}`, { name }), () => runStationAction(name, actions.primary)));
+      for (const target of listedTargets(view)) commands.push(place(t("target.of", { name: target.name, env: name }), () => openStation(name, target.name)));
+      const actions = logic.machineActions(view, targetsOf(name));
+      const suspend = logic.suspendOffer(view, null, null);
+      if (actions.primary && actions.waits.length === 0) commands.push(act(t(`palette.${actions.primary}`, { name }), () => runStationAction(name, actions.primary)));
       if (actions.terminal) commands.push(act(t("action.terminal.of", { name }), () => runStationAction(name, "terminal")));
+      if (suspend && suspend.enabled) commands.push(act(t("suspend.menu.of", { name }), () => askSuspend(name, null)));
+      if (actions.resume) commands.push(act(t("palette.resume", { name }), () => runSuspension(name, null, "resume")));
       if (actions.stop) commands.push(act(t("palette.down", { name }), () => askStop(name)));
     }
     for (const [env, answer] of ui.claims) {
