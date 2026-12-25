@@ -485,7 +485,7 @@ fn read_receipt(receipt: &Value) -> Result<WindowState, ApiError> {
     Err(match receipt.get("error").and_then(Value::as_str) {
         Some("no screen") => no_graphical_session(),
         Some("the machine has stopped") => helper_gone(),
-        Some("a target has no window on Linux") => no_window_on_linux(),
+        Some("a machine has no window on Linux") => no_window_on_linux(),
         Some(reason) => helper_failed(reason),
         None => helper_failed("a failure without a reason"),
     })
@@ -759,7 +759,7 @@ mod tests {
         for (error, expected) in [
             ("no screen", no_graphical_session()),
             ("the machine has stopped", helper_gone()),
-            ("a target has no window on Linux", no_window_on_linux()),
+            ("a machine has no window on Linux", no_window_on_linux()),
             (
                 "fullscreen did not settle",
                 helper_failed("fullscreen did not settle"),
