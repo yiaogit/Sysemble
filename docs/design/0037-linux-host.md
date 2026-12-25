@@ -2,7 +2,7 @@
 
 - 状态：**已审过**（2026-12-25）。§8 的小试验结果写回了各节；审核提的六条已经改进来，§9 的三个问题有了答复。
 - 试验记录：[`docs/experiments/2026-12-25-lx0-linux-host.md`](../experiments/2026-12-25-lx0-linux-host.md)。
-- 依据：`engine/vm/macos/README.md` 的 serve 两节，`Control.swift`、`Serve.swift`、`Target.swift`，`engine/vm/guest/sysemble-bootstrap`，0005 §3、§6、§14，0025。代码版本 `e3ca933`；标明“新版”的几处来自审核意见，那时新的 `main` 还没有合进来，合进来后要对着代码再核一遍。
+- 依据：`engine/vm/macos/README.md` 的 serve 两节，`Control.swift`、`Serve.swift`、`Target.swift`，`engine/vm/guest/sysemble-bootstrap`，0005 §3、§6、§14，0025。先照代码版本 `e3ca933` 写，2026-12-25 合进 `9ea4751` 之后对着新代码核过。
 - 试验用的机器：CachyOS，内核 7.4，x86_64，14 线程，15 GiB 内存，Btrfs，`/dev/kvm` 可读写。装的版本是 QEMU 11.2.0、virtiofsd 1.15.0、passt 2026_12_04。
 
 标记的含义：【已核对】对过代码；【实测】在这台机器上试过，编号见 §8；【文档】来自上游文档，没有实测。
@@ -126,7 +126,7 @@ macOS 上宿主能直接连 `192.168.64.x`。Linux 上要做到同样的事，�
 
 **已知限制**：允许出网的工位能连到宿主在局域网地址（或所有地址）上监听的服务，【实测 LX3】。macOS 上同样连得到。要挡住就用 `--egress off`。
 
-第三行不只给平级被测机用。新版在判定工位的某个检查点时，会以 `serve --mode runner --net-fd <n> --mac <地址>` 起一台封闭机，网卡就接这个描述符，前后对照靠它。所以它属于 L2。【实测 LX9】现有的转发器一行不改就能接上：一个数据报就是一个以太网帧，检验机从它那里拿到地址并接受 SSH，别处都到不了。
+第三行不只给平级被测机用。判定工位的某个检查点时，运行时会以（`runner/state.rs`） `serve --mode runner --net-fd <n> --mac <地址>` 起一台封闭机，网卡就接这个描述符，前后对照靠它。所以它属于 L2。【实测 LX9】现有的转发器一行不改就能接上：一个数据报就是一个以太网帧，检验机从它那里拿到地址并接受 SSH，别处都到不了。
 
 - 客户机里的配置一个字不改：网段仍是 `192.168.64.0/24`，网关 `.1`，地址由运行时的租约给，`net` 文件照写。
 - 两种网络都**必须能应答 DHCP**。镜像开机先走 DHCP，引导脚本等“网络就绪”之后才换成 `net` 文件里的静态地址；没有应答就会一直等。【实测】QEMU 自带网络本来就有，passt 不能加 `--no-dhcp`。断网时 QEMU 的 DHCP 不给网关，没有 `net` 文件的机器会因此起不来；运行时总会写这个文件，手工启动时由辅助进程补一份默认的。
@@ -135,9 +135,11 @@ macOS 上宿主能直接连 `192.168.64.x`。Linux 上要做到同样的事，�
 - **临时端口会被抢**，两种网络的办法不同【实测 LX9】。QEMU 自带网络：端口写 0，由 QEMU 自己选，再经 QMP 的 `info usernet` 问到，不存在争抢。passt 不接受 0：由辅助进程选，占不上就换一个，最多五次，都不成就报出被占的端口；测试里造出过这种情况。
 - QEMU 10.2 起可以直接转发到套接字文件，【实测 LX1】也成立，但第一版不用：Debian 稳定版的 QEMU 还是 10.0，用了就得维护两条路。
 - 临时端口本机其他用户也连得上，要有钥匙才能登录。macOS 上本机用户同样能直接连 `192.168.64.x`，没有变得更松。
-- 运行时一侧**接新版已有的路，不另写一套**：`exec/mod.rs` 的 `WorkspaceAccess::socket()` 加 `exec/ssh.rs` 的 `proxy_option`，现在用的是 `nc -U`。给 `WorkspaceAccess` 加一个可选的套接字字段，Linux 上把 `nc -U` 换成 `sysemble-vm connect <套接字>`。
-- `address` 仍是 `192.168.64.x`，因为它要显示给人、写进记录；主机公钥的核对、连接复用都不变。
-- 同一文件里还有两处直接拼 `用户@address`（`-R` 转发），也改走同一个函数。
+- 运行时一侧**接已有的路，没有另写一套**：`WorkspaceAccess` 的 `address` 是一个绝对路径时，`exec/ssh.rs` 就经那个套接字文件连。Linux 的工位与封闭机都把 `ready` 事件里的 `ssh_socket` 放进这个 `address`；由谁来接，由新的可选字段 `connector` 说：Linux 上是辅助进程自己（`sysemble-vm connect <套接字>`），没有这个字段就照旧用 `nc -U`，因为 `nc` 的这个选项不是每个 Linux 都有。
+- 工位记录另存这条路（`workspace.json` 的 `ssh.via`）；给人粘贴的 `ssh` 命令里带上同样的 `ProxyCommand`。
+- `ProxyCommand` 的内容不能再以 `exec` 开头：OpenSSH 自己会加一个，两个 `exec` 只有 zsh 认，`sh`、bash、fish 都会报错断开【实测】。
+- 记录与 `env.status` 里的 `address` 仍是 `192.168.64.x`，因为它要给人看；主机公钥的核对、连接复用都不变。
+- 同一文件里原来另有两处自己拼 `用户@address`：转发套接字（`-R`）和直接打开客户机里的套接字，现在走同一个函数。
 
 ### 4.3 为什么不是别的办法
 
@@ -199,7 +201,7 @@ git 提交、编译、SQLite（WAL）、共享内存映射都正常。已知的�
 
 | 位置 | 改什么 | 属于哪一步 |
 |---|---|---|
-| `exec/mod.rs` 的 `WorkspaceAccess`、`exec/ssh.rs` 的 `proxy_option` 与两处 `-R` 转发，`supervisor/mod.rs` 拼给用户看的 `ssh` 命令 | 见 §4.2：加可选的套接字字段，都走同一个函数 | 新的 `main` 合进来之后 |
+| `exec/mod.rs` 的 `WorkspaceAccess`、`exec/ssh.rs` 的 `proxy_option` 与两处 `-R` 转发，`supervisor/mod.rs` 拼给用户看的 `ssh` 命令 | **已改。** 见 §4.2：每一处起 `ssh` 的地方都走同一个函数 | L3 |
 | `supervisor/leases.rs` 的地址探测 | **已改。** Linux 上不探测：每台虚拟机的网络互不相通，而探测会把包发到用户真实的局域网 | L3 |
 | `supervisor/checkpoint.rs`、`diff/mod.rs`、`artifacts/mod.rs`、`target/peer/clone.rs` 四处克隆 | **已改。** 用 `FICLONE`；文件系统不支持时整盘复制，保留空洞，在工位的 `warnings` 里说一次 | L3 |
 | `supervisor/mod.rs` 的 `guest_tool_path` | **已改。** 按架构找 `target/guest/<架构>/` | L1 |
@@ -240,7 +242,7 @@ passt 的手册说，关掉网关映射后，从 `127.0.0.1` 转发进来的连�
 
 | 什么 | 什么时候验 |
 |---|---|
-| 经运行时以 `--mode runner --net-fd` 起的整条路 | 新的 `main` 合进来之后 |
+| 经运行时以 `--mode runner --net-fd` 起的整条路 | L4 |
 | 不支持 reflink 的文件系统（整盘复制） | L3 |
 | 装在真机上的别的发行版：LX10 换的只是程序，内核与 AppArmor 仍是这台机器的 | L4 之前至少试一台 |
 | virtio 显卡、键盘与指点 | L5 |
