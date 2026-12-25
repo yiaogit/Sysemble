@@ -30,11 +30,17 @@
 # target/debug/sysemble and target/debug/sysemble-testhost. The script
 # may build the CLI/testhost with cargo; it never builds the helper or image.
 # It never touches ~/Library/Application Support/Sysemble.
+#
+# Or x86_64 Linux with KVM (docs/design/0037-linux-host.md), with the same
+# things built for it. There R01-R68 run; the segments after them only when
+# asked for. What differs between the hosts is in tools/e2e/lib/host.sh.
 
 set -u
 set -o pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+# shellcheck source=tools/e2e/lib/host.sh
+. "$ROOT/tools/e2e/lib/host.sh"
 # shellcheck source=tools/e2e/lib/timeout_guard.sh
 . "$ROOT/tools/e2e/lib/timeout_guard.sh"
 # shellcheck source=tools/e2e/lib/assertions.sh
@@ -149,6 +155,11 @@ Usage: bash tools/e2e/runtime_real.sh [options]
 The script uses a fresh mktemp directory as SYSEMBLE_HOME by default. It never
 touches ~/Library/Application Support/Sysemble.
 
+On an x86_64 Linux host R01-R68 run; the segments after them run only when
+--only or --m2-only, --m3-only, --m4-only asks for one. The temporary
+directory is made in /var/tmp there. With --tmp, choose a file system that can
+clone files (Btrfs, XFS): on another one every checkpoint copies the disk.
+
 Two checks compare against the previous image: R451 (the modules a workspace
 without a display loads) and, with --long, R226 (the inputs of a verdict).
 That image is a build product kept under target/images/ (the segments name
@@ -241,19 +252,20 @@ if [ "$SMOKE" -eq 1 ]; then
   ONLY_SET=1
 fi
 
-[ "$(uname -s)" = "Darwin" ] || { printf 'SKIP not macOS\n'; exit 0; }
-[ "$(uname -m)" = "arm64" ] || { printf 'SKIP not Apple Silicon\n'; exit 0; }
+host_supported || exit 0
+if [ "$SMOKE" -eq 1 ] && [ "$HOST_OS" = "Linux" ]; then
+  printf 'SKIP the smoke tier needs peer targets and a display, which a Linux host does not have yet\n'
+  exit 0
+fi
 command -v jq >/dev/null 2>&1 || die "jq is required"
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
 
-export CARGO_HOME="$ROOT/../.tools/cargo"
-export RUSTUP_HOME="$ROOT/../.tools/rustup"
-export PATH="$CARGO_HOME/bin:$PATH"
+use_toolchain "$ROOT"
 
 CLI="${E2E_CLI:-$ROOT/target/debug/sysemble}"
 HOST="${E2E_TESTHOST:-$ROOT/target/debug/sysemble-testhost}"
-HELPER="${E2E_HELPER:-$ROOT/engine/vm/macos/.build/release/sysemble-vm}"
-GUEST_TOOL="${E2E_GUEST_TOOL:-$ROOT/target/guest/aarch64/sysemble-guest}"
+HELPER="${E2E_HELPER:-$ROOT/$HOST_HELPER}"
+GUEST_TOOL="${E2E_GUEST_TOOL:-$ROOT/target/guest/$GUEST_ARCH/sysemble-guest}"
 
 [ -x "$HELPER" ] || { printf 'SKIP helper not built: %s\n' "$HELPER"; exit 0; }
 [ -d "$IMAGE_DIR" ] || { printf 'SKIP image directory not found: %s\n' "$IMAGE_DIR"; exit 0; }
@@ -270,7 +282,7 @@ IMAGE_SHA=$(jq -r '.disk.sha256 // empty' "$IMAGE_DIR/sysemble-vm.json" 2>/dev/n
 # is used as it is.
 if [ -z "${E2E_CLI:-}" ] || [ -z "${E2E_TESTHOST:-}" ]; then
   printf 'building sysemble-cli and sysemble-testhost ...\n'
-  ( cd "$ROOT" && "$CARGO_HOME/bin/cargo" build -q -p sysemble-cli -p sysemble-testhost ) || {
+  ( cd "$ROOT" && "$HOST_CARGO" build -q -p sysemble-cli -p sysemble-testhost ) || {
     printf 'SKIP cargo build failed\n'
     exit 0
   }
@@ -290,20 +302,20 @@ if [ -x "$GUEST_TOOL" ] && [ -z "${E2E_GUEST_TOOL:-}" ]; then
 fi
 
 # The host must be free: this script is the only VM user during its run.
-if pgrep -f '^/[^ ]*sysemble-vm' >/dev/null 2>&1; then
+if vm_helpers >/dev/null; then
   printf 'another sysemble-vm is running; waiting up to 20s ...\n'
   for _ in $(seq 1 20); do
-    pgrep -f '^/[^ ]*sysemble-vm' >/dev/null 2>&1 || break
+    vm_helpers >/dev/null || break
     sleep 1
   done
-  if pgrep -f '^/[^ ]*sysemble-vm' >/dev/null 2>&1; then
+  if vm_helpers >/dev/null; then
     printf 'SKIP another sysemble-vm is still running\n'
     exit 0
   fi
 fi
 
 if [ -z "$TMP" ]; then
-  TMP=$(mktemp -d /tmp/sysemble-runtime-real.XXXXXX) || die "cannot create a temporary directory"
+  TMP=$(mktemp -d "$HOST_TMP/sysemble-runtime-real.XXXXXX") || die "cannot create a temporary directory"
 else
   if [ -e "$TMP" ] && [ -n "$(ls -A "$TMP" 2>/dev/null)" ]; then
     die "--tmp must be empty or not exist: $TMP"
@@ -380,7 +392,7 @@ host_start() { # [trusted=1] [budget-count]
 
 wait_no_vm() {
   for _ in $(seq 1 150); do
-    pgrep -f '^/[^ ]*sysemble-vm' >/dev/null 2>&1 || return 0
+    vm_helpers >/dev/null || return 0
     sleep 0.1
   done
   return 1
@@ -473,7 +485,7 @@ socket_call() { # method params session [actor]
 guest_pgrep_marker() { # addr key known marker
   local addr=$1 key=$2 known=$3 marker=$4 pattern
   pattern="[${marker:0:1}]${marker:1}"
-  ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
+  guest_ssh "$known" -i "$key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$known" -o ControlMaster=no -o ControlPath=none \
     "dev@$addr" 'sh -s' 2>/dev/null <<EOF
 pgrep -f -- '$pattern' || true
@@ -490,7 +502,7 @@ guest_exec_records() { # addr key known
   local attempt out
   for attempt in "$runtime_key" "$key"; do
     [ -f "$attempt" ] || continue
-    out=$(ssh -i "$attempt" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
+    out=$(guest_ssh "$known" -i "$attempt" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
       -o UserKnownHostsFile="$known" -o ControlMaster=no -o ControlPath=none \
       "dev@$addr" 'sudo find /run/sysemble-exec -maxdepth 1 -type f -printf "%f\n"; echo __E2E_RECORDS_OK__' 2>/dev/null) || continue
     case "$out" in
@@ -624,7 +636,7 @@ r49() {
     api_len=$(printf '%s' "$api_socket" | wc -c | tr -d ' ')
     [ "$api_len" -lt 100 ] || problems="$problems api-sock-too-long:$api_len"
     [ -S "$api_socket" ] || problems="$problems api-sock-not-listening:$api_socket"
-    local api_mode; api_mode=$(stat -f '%Lp' "$api_file" 2>/dev/null || echo missing)
+    local api_mode; api_mode=$(file_mode "$api_file" 2>/dev/null || echo missing)
     [ "$api_mode" = "600" ] || problems="$problems api-sock-path-mode:$api_mode"
   fi
   run_cli_timeout 330 env up --name long --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json
@@ -633,7 +645,7 @@ r49() {
   else
     run_cli env exec long --json -- sh -c 'printf long-ok'
     [ "$RC" -eq 0 ] && jqb '.data.stdout | contains("long-ok")' "$OUT" || problems="$problems exec"
-    local perms; perms=$(stat -f '%Lp' "$sockdir" 2>/dev/null || echo missing)
+    local perms; perms=$(file_mode "$sockdir" 2>/dev/null || echo missing)
     [ "$perms" = "700" ] || problems="$problems socket-dir-perms:$perms"
     [ ! -L "$sockdir" ] || problems="$problems socket-dir-symlink"
     socks_after=$(find "$sockdir" -maxdepth 1 -type s 2>/dev/null | sort || true)
@@ -722,7 +734,7 @@ r48() {
   local missing="$TMP/definitely-missing-repo"
   rm -rf "$missing"
   local problems="" helpers_before helpers_after
-  helpers_before=$(pgrep -f '^/[^ ]*sysemble-vm' 2>/dev/null | wc -l | tr -d ' ')
+  helpers_before=$(vm_helpers | wc -l | tr -d ' ')
   run_cli env up --name bad --repo "$missing" --cpus 2 --memory-mb 2048 --wait=60 --json
   if [ "$RC" -eq 0 ] || ! jqb '.ok == false' "$OUT"; then
     problems="$problems failure-envelope-rc:$RC"
@@ -735,7 +747,7 @@ r48() {
   else
     problems="$problems no-failed-record-rc:$RC"
   fi
-  helpers_after=$(pgrep -f '^/[^ ]*sysemble-vm' 2>/dev/null | wc -l | tr -d ' ')
+  helpers_after=$(vm_helpers | wc -l | tr -d ' ')
   [ "$helpers_after" -le "$helpers_before" ] || problems="$problems helper-residue"
   mkdir -p "$TMP/repo-bad"
   run_cli env up --name bad --repo "$TMP/repo-bad" --cpus 2 --memory-mb 2048 --wait=300 --json
@@ -806,8 +818,8 @@ r05() {
   done
   [ -L "$w/vm-disk.img" ] && problems="$problems vm-disk-is-symlink"
   local size blocks alloc
-  size=$(stat -f '%z' "$w/vm-disk.img" 2>/dev/null || echo 0)
-  blocks=$(stat -f '%b' "$w/vm-disk.img" 2>/dev/null || echo 0)
+  size=$(file_bytes "$w/vm-disk.img" 2>/dev/null || echo 0)
+  blocks=$(file_blocks "$w/vm-disk.img" 2>/dev/null || echo 0)
   alloc=$((blocks * 512))
   [ "$size" = "12884901888" ] || problems="$problems disk-size:$size"
   [ "$alloc" -lt 1610612736 ] || problems="$problems disk-allocated:$alloc"
@@ -881,7 +893,7 @@ r09() {
   [ "$RC" -eq 0 ] && jqb '.data.envs | any(.name == "dev" and .state == "ready")' "$OUT" || problems="$problems list"
   run_cli env inspect dev --json
   if [ "$RC" -eq 0 ]; then
-    jqb '.data.system.arch == "aarch64" and (.data.listening | any(.port == 22))' "$OUT" || problems="$problems inspect"
+    jqb '.data.system.arch == "'"$GUEST_ARCH"'" and (.data.listening | any(.port == 22))' "$OUT" || problems="$problems inspect"
     inspect_os=$(jqr '.data.system.os' "$OUT")
     inspect_uptime=$(jqr '.data.uptime_s' "$OUT")
   else
@@ -922,7 +934,7 @@ r58() {
   # On a terminal that can do it, bash writes ESC[?2004l in front of a command's
   # output, on the same line. ssh hands over the caller's TERM, so it is fixed
   # here: what is asked is the directory, not the terminal.
-  pwd_pty=$(printf 'pwd\nexit\n' | TERM=dumb ssh -tt -i "$key" -o BatchMode=yes -o ConnectTimeout=10 \
+  pwd_pty=$(printf 'pwd\nexit\n' | TERM=dumb guest_ssh "$known" -tt -i "$key" -o BatchMode=yes -o ConnectTimeout=10 \
     -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ControlMaster=no -o ControlPath=none \
     "dev@$addr" 2>/dev/null | tr -d '\r' | grep -x '/work' | head -n 1 || true)
   [ "$pwd_plain" = "/home/dev" ] || problems="$problems pwd:$pwd_plain"
@@ -1029,7 +1041,7 @@ os.execv(sys.argv[1], sys.argv[1:])' "$CLI" env up --name sigint --repo "$TMP/re
   set +m
   local deadline=$(( $(date +%s) + 15 )) started=0
   while [ "$(date +%s)" -le "$deadline" ]; do
-    if pgrep -f '^/[^ ]*sysemble-vm.*--name sigint' >/dev/null 2>&1; then started=1; break; fi
+    if vm_helpers sigint >/dev/null; then started=1; break; fi
     sleep 0.1
   done
   if [ "$started" -ne 1 ]; then
@@ -1095,11 +1107,11 @@ os.execv(sys.argv[1], sys.argv[1:])' "$CLI" env up --name sigint --repo "$TMP/re
     printf 'sigint observation: exit=130 status=%s down_busy_retries=%d down_rc=%s code=%s\n' "$state" "$down_busy" "$RC" "$down_code" >>"$TMP/evidence/sigint-observation.txt"
     [ "$down_ok" -eq 1 ] || problems="$problems down-rc:$RC/$down_code"
     deadline=$(( $(date +%s) + 5 ))
-    while pgrep -f '^/[^ ]*sysemble-vm.*--name sigint' >/dev/null 2>&1 && [ "$(date +%s)" -le "$deadline" ]; do sleep 0.1; done
-    pgrep -f '^/[^ ]*sysemble-vm.*--name sigint' >/dev/null 2>&1 && problems="$problems helper-survived-down"
+    while vm_helpers sigint >/dev/null && [ "$(date +%s)" -le "$deadline" ]; do sleep 0.1; done
+    vm_helpers sigint >/dev/null && problems="$problems helper-survived-down"
     run_cli_timeout 330 env up --name sigint --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json
     if [ "$RC" -eq 0 ] && jqb '.ok == true' "$OUT" && [ "$(jqr '.data.result.state' "$OUT")" = "ready" ]; then
-      local count; count=$(pgrep -f '^/[^ ]*sysemble-vm.*--name sigint' | wc -l | tr -d ' ')
+      local count; count=$(vm_helpers sigint | wc -l | tr -d ' ')
       [ "$count" = "1" ] || problems="$problems reup-helper-count:$count"
     else
       problems="$problems reup-rc:$RC"
@@ -1118,7 +1130,7 @@ r66() {
   require_up || return 0
   local ipfile="$SYSEMBLE_HOME/workspaces/dev/control/ip.txt" ip bridge bip mask prefix dec net guest
   ip=$(cat "$ipfile" 2>/dev/null | tr -d '\r\n')
-  bridge=$(/sbin/ifconfig 2>/dev/null | awk '/^[A-Za-z0-9]+:/{iface=$1} iface ~ /^bridge/ && $1=="inet"{print $2, $4; exit}')
+  bridge=$(host_bridge)
   [ -n "$bridge" ] || bridge="192.168.64.1 0xffffff00"
   bip=$(printf '%s' "$bridge" | awk '{print $1}')
   mask=$(printf '%s' "$bridge" | awk '{print $2}')
@@ -1128,7 +1140,7 @@ r66() {
   ip_int() { IFS=. read -r a b c d <<<"$1"; echo $(( (a<<24)|(b<<16)|(c<<8)|d )); }
   net=$(( $(ip_int "$bip") & dec )); guest=$(( $(ip_int "$ip") & dec ))
   if [ -n "$ip" ] && [ "$net" -eq "$guest" ]; then
-    pass "control/ip.txt=$ip is inside host bridge $bip/$prefix"
+    pass "control/ip.txt=$ip is inside $HOST_NET $bip/$prefix"
   else
     fail "control/ip.txt outside bridge: ip=[$ip] bridge=$bip/$prefix net=$net guest=$guest"
   fi
@@ -1149,16 +1161,16 @@ r10() {
   require_up || return 0
   run_cli env exec --json -- sh -c 'printf persist > /home/dev/persist'
   local disk="$SYSEMBLE_HOME/workspaces/dev/vm-disk.img" inode_before inode_after
-  inode_before=$(stat -f '%i' "$disk" 2>/dev/null || echo missing)
+  inode_before=$(file_inode "$disk" 2>/dev/null || echo missing)
   start
   run_cli_timeout 30 env down dev --json
   local down_ms; down_ms=$(elapsed_ms)
   local problems=""
   [ "$RC" -eq 0 ] || problems="$problems down-rc:$RC"
   [ "$(state_field '.shutdown_graceful')" = "true" ] || problems="$problems shutdown-not-graceful"
-  pgrep -f '^/[^ ]*sysemble-vm' >/dev/null 2>&1 && problems="$problems helper-still-running"
+  vm_helpers >/dev/null && problems="$problems helper-still-running"
   [ -f "$disk" ] || problems="$problems vm-disk-missing"
-  inode_after=$(stat -f '%i' "$disk" 2>/dev/null || echo missing)
+  inode_after=$(file_inode "$disk" 2>/dev/null || echo missing)
   [ "$inode_after" = "$inode_before" ] || problems="$problems disk-inode:$inode_before/$inode_after"
   run_cli_timeout 30 env down dev --json
   [ "$RC" -eq 0 ] || problems="$problems second-down-rc:$RC"
@@ -1173,9 +1185,9 @@ r11() {
   require_up || return 0
   local old_boot; old_boot=$(state_field '.boot_id')
   local disk="$SYSEMBLE_HOME/workspaces/dev/vm-disk.img" inode_before inode_after
-  inode_before=$(stat -f '%i' "$disk" 2>/dev/null || echo missing)
+  inode_before=$(file_inode "$disk" 2>/dev/null || echo missing)
   run_cli_timeout 330 env up --name dev --repo "$TMP/repo" --cpus 2 --memory-mb 2048 --wait=300 --json
-  inode_after=$(stat -f '%i' "$disk" 2>/dev/null || echo missing)
+  inode_after=$(file_inode "$disk" 2>/dev/null || echo missing)
   local new_boot; new_boot=$(jqr '.data.result.helper.boot_id' "$OUT")
   local new_addr; new_addr=$(jqr '.data.result.address' "$OUT")
   local new_mac; new_mac=$(jqr '.data.result.mac' "$OUT")
@@ -1240,7 +1252,7 @@ r14() {
   run_cli env exec --json -- sh -c 'yes A | head -c 5242880 > /tmp/big-a; sha256sum /tmp/big-a'
   local guest_hash; guest_hash=$(jqr '.data.stdout' "$OUT" | sed 's/ .*//')
   run_cli env exec -- cat /tmp/big-a
-  local host_hash; host_hash=$(shasum -a 256 "$OUT" | awk '{print $1}')
+  local host_hash; host_hash=$($SHA256 "$OUT" | awk '{print $1}')
   [ "$RC" -eq 0 ] || problems="$problems stdout-rc:$RC"
   cmp -s "$OUT" "$expected" || problems="$problems stdout-not-byte-identical"
   [ "$guest_hash" = "$host_hash" ] || problems="$problems stdout-hash:$guest_hash/$host_hash"
@@ -1248,7 +1260,7 @@ r14() {
   run_cli env exec --json -- sh -c 'yes B | head -c 5242880 > /tmp/big-b; sha256sum /tmp/big-b'
   local guest_err_hash; guest_err_hash=$(jqr '.data.stdout' "$OUT" | sed 's/ .*//')
   run_cli env exec -- sh -c 'cat /tmp/big-b >&2'
-  local host_err_hash; host_err_hash=$(shasum -a 256 "$ERR" | awk '{print $1}')
+  local host_err_hash; host_err_hash=$($SHA256 "$ERR" | awk '{print $1}')
   [ "$RC" -eq 0 ] || problems="$problems stderr-rc:$RC"
   cmp -s "$ERR" "$expected_err" || problems="$problems stderr-not-byte-identical"
   [ "$guest_err_hash" = "$host_err_hash" ] || problems="$problems stderr-hash:$guest_err_hash/$host_err_hash"
@@ -1271,7 +1283,7 @@ r40() {
   [ "$RC" -eq 0 ] || problems="$problems stdout-rc:$RC"
   local big_json=$OUT
   local len drop; len=$(jq -j '.data.stdout' "$big_json" | wc -c | tr -d ' '); drop=$(jqr '.data.stdout_dropped_bytes' "$big_json")
-  local host_tail; host_tail=$(jq -j '.data.stdout' "$big_json" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  local host_tail; host_tail=$(jq -j '.data.stdout' "$big_json" 2>/dev/null | $SHA256 | awk '{print $1}')
   run_cli env exec -- sh -c 'tail -c 262144 /tmp/big-a | sha256sum'
   tail_out=$(awk 'NR==1{print $1}' "$OUT")
   [ "$len" = "262144" ] || problems="$problems stdout-length:$len"
@@ -1281,8 +1293,8 @@ r40() {
   run_cli env exec --json -- sh -c 'cat /tmp/big-b >&2'
   len=$(jq -j '.data.stderr' "$OUT" | wc -c | tr -d ' '); drop=$(jqr '.data.stderr_dropped_bytes' "$OUT")
   # The guest file is on stdout; recompute the intended stderr tail from the known B stream.
-  tail_err=$(yes B | head -c 262144 | shasum -a 256 | awk '{print $1}')
-  host_tail=$(jq -j '.data.stderr' "$OUT" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  tail_err=$(yes B | head -c 262144 | $SHA256 | awk '{print $1}')
+  host_tail=$(jq -j '.data.stderr' "$OUT" 2>/dev/null | $SHA256 | awk '{print $1}')
   [ "$len" = "262144" ] || problems="$problems stderr-length:$len"
   [ "$drop" = "4980736" ] || problems="$problems stderr-drop:$drop"
   [ "$tail_err" = "$host_tail" ] || problems="$problems stderr-tail-hash"
@@ -1442,8 +1454,8 @@ r20() {
   rm -f "$TMP/repo/guest-created" "$TMP/repo/host-owned.txt"
   printf 'host-owned\n' >"$TMP/repo/host-owned.txt"
   local repo_uid repo_gid
-  repo_uid=$(stat -f '%u' "$TMP/repo")
-  repo_gid=$(stat -f '%g' "$TMP/repo")
+  repo_uid=$(file_uid "$TMP/repo")
+  repo_gid=$(file_gid "$TMP/repo")
   run_cli env exec --json -- sh -c 'printf guest > /work/guest-created; stat -c "%U %a" /work/guest-created; test -r /work/guest-created && test -w /work/guest-created && echo rw-ok'
   local guest_line guest_owner guest_mode guest_rw
   guest_line=$(jqr '.data.stdout' "$OUT" | sed -n '1p')
@@ -1451,8 +1463,8 @@ r20() {
   guest_mode=$(printf '%s' "$guest_line" | awk '{print $2}')
   guest_rw=$(jqr '.data.stdout' "$OUT" | sed -n '2p')
   local host_uid host_gid
-  host_uid=$(stat -f '%u' "$TMP/repo/guest-created" 2>/dev/null || echo missing)
-  host_gid=$(stat -f '%g' "$TMP/repo/guest-created" 2>/dev/null || echo missing)
+  host_uid=$(file_uid "$TMP/repo/guest-created" 2>/dev/null || echo missing)
+  host_gid=$(file_gid "$TMP/repo/guest-created" 2>/dev/null || echo missing)
   local problems=""
   [ "$RC" -eq 0 ] || problems="$problems exec-rc:$RC"
   [ "$guest_owner" = "dev" ] || problems="$problems guest-owner:$guest_owner"
@@ -1595,7 +1607,7 @@ r22() {
         problems="$problems checkpoint-disk-missing:$id"
         continue
       fi
-      size=$(stat -f '%z' "$disk" 2>/dev/null || echo 0)
+      size=$(file_bytes "$disk" 2>/dev/null || echo 0)
       case "$size" in ''|*[!0-9]*) problems="$problems checkpoint-disk-size:$id:$size" ;; *) [ "$size" -gt 0 ] || problems="$problems checkpoint-disk-empty:$id" ;; esac
     done
   fi
@@ -1631,9 +1643,7 @@ r23() {
   local disk
   disk=$(find "$SYSEMBLE_HOME/workspaces/dev/checkpoints" -name disk.img -type f 2>/dev/null | sort | tail -n 1)
   if [ -z "$disk" ]; then skip "no checkpoint disk to fsck (R22 failed)"; return 0; fi
-  export CARGO_HOME="/Users/yiao/Documents/linux软件设计框架/.tools/cargo"
-  export RUSTUP_HOME="/Users/yiao/Documents/linux软件设计框架/.tools/rustup"
-  export PATH="/Users/yiao/Documents/linux软件设计框架/.tools/cargo/bin:$PATH"
+  use_fsck_toolchain
   if ! command -v cargo >/dev/null 2>&1; then
     skip "cargo is not available; cannot run tests/real_runner_fsck.rs"
     return 0
@@ -1641,11 +1651,9 @@ r23() {
   local check_home="$TMP/fsck-home" live="$TMP/evidence/fsck-live.img" log="$TMP/evidence/fsck.log"
   rm -rf "$check_home"; mkdir -p "$check_home"
   rm -f "$live"
-  cp -c "$SYSEMBLE_HOME/workspaces/dev/vm-disk.img" "$live" 2>/dev/null || cp "$SYSEMBLE_HOME/workspaces/dev/vm-disk.img" "$live"
+  clone_file "$SYSEMBLE_HOME/workspaces/dev/vm-disk.img" "$live"
   (
-    export CARGO_HOME="/Users/yiao/Documents/linux软件设计框架/.tools/cargo"
-    export RUSTUP_HOME="/Users/yiao/Documents/linux软件设计框架/.tools/rustup"
-    export PATH="/Users/yiao/Documents/linux软件设计框架/.tools/cargo/bin:$PATH"
+    use_fsck_toolchain
     export M19_CHECK_HOME="$check_home"
     export M19_IMAGE_ROOT="$TMP/image-root"
     export M19_CHECKPOINT_DISK="$disk"
@@ -1776,7 +1784,8 @@ r45() {
     fail "R45 dev did not come up under the holding test host (rc=$RC)"
     return 0
   fi
-  local helper; helper=$(jqr '.data.result.helper.pid' "$OUT")
+  local helper machine; helper=$(jqr '.data.result.helper.pid' "$OUT")
+  machine=$(vm_processes "$helper")
   local ckout="$TMP/evidence/r45-checkpoint.out"
   ( cd "$TMP/repo" && "$CLI" env checkpoint dev --label r45 --json ) >"$ckout" 2>&1 &
   local ckpid=$!
@@ -1802,7 +1811,7 @@ r45() {
   wait "$ckpid" 2>/dev/null || true
   local gone=0
   for _ in $(seq 1 150); do
-    if [ -z "$helper" ] || ! kill -0 "$helper" 2>/dev/null; then gone=1; break; fi
+    if [ -z "$helper" ] || ! any_running $machine; then gone=1; break; fi
     sleep 0.1
   done
   [ "$gone" -eq 1 ] || problems="$problems helper-$helper-survived"
@@ -1885,7 +1894,7 @@ r25() {
 # ---------------------------------------------------------------------------
 
 repo_snapshot() {
-  find "$TMP/repo" -path "$TMP/repo/.git" -prune -o -type f -print0 2>/dev/null     | xargs -0 shasum -a 256 2>/dev/null | sort
+  find "$TMP/repo" -path "$TMP/repo/.git" -prune -o -type f -print0 2>/dev/null     | xargs -0 $SHA256 2>/dev/null | sort
 }
 
 r34() {
@@ -2441,7 +2450,7 @@ r56() {
   # Negative controls: a marker that is not running and an empty record dir.
   [ -z "$(guest_pgrep_marker "$addr" "$key" "$known" "$marker")" ] || problems="$problems preexisting-marker-process"
   [ -z "$(guest_exec_records "$addr" "$key" "$known")" ] || problems="$problems preexisting-exec-record"
-  ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
+  guest_ssh "$known" -i "$key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$known" -o ControlMaster=no -o ControlPath=none \
     "dev@$addr" "sh -c 'sleep 30; : # $marker' >/dev/null 2>&1 &" >/dev/null 2>&1 || true
   local deadline=$(( $(date +%s) + 2 )) found=""
@@ -2451,11 +2460,11 @@ r56() {
     sleep 0.05
   done
   [ -n "$found" ] || problems="$problems marker-process-not-detected"
-  ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
+  guest_ssh "$known" -i "$key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$known" -o ControlMaster=no -o ControlPath=none \
     "dev@$addr" "sudo install -m 600 /dev/null /run/sysemble-exec/$record" >/dev/null 2>&1 || true
   [ -n "$(guest_exec_records "$addr" "$key" "$known")" ] || problems="$problems record-not-detected"
-  ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
+  guest_ssh "$known" -i "$key" -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$known" -o ControlMaster=no -o ControlPath=none \
     "dev@$addr" 'sh -s' >/dev/null 2>&1 <<EOF
 pkill -f -- '[s]leep 30' 2>/dev/null || true
@@ -2490,7 +2499,7 @@ r65() {
     if [ "$base" = "sysemble-vm.json" ]; then
       cp "$f" "$bad_image/$base"
     else
-      ln "$f" "$bad_image/$base" 2>/dev/null || cp -c "$f" "$bad_image/$base" 2>/dev/null || cp "$f" "$bad_image/$base"
+      ln "$f" "$bad_image/$base" 2>/dev/null || clone_file "$f" "$bad_image/$base"
     fi
   done
   jq '.disk.sha256 = "0000000000000000000000000000000000000000000000000000000000000000"' \
@@ -2526,7 +2535,7 @@ r65() {
     [ "$code" = "SYSEMBLE_INVALID_ARGUMENT" ] || problems="$problems guard-code:$code"
     printf '%s' "$message" | grep -q 'env reset' || problems="$problems no-env-reset"
     printf '%s' "$message" | grep -q 'env rm' || problems="$problems no-env-rm"
-    local helpers; helpers=$(pgrep -f '^/[^ ]*sysemble-vm' 2>/dev/null | wc -l | tr -d ' ')
+    local helpers; helpers=$(vm_helpers | wc -l | tr -d ' ')
     [ "$helpers" -eq 0 ] || problems="$problems helper-launched:$helpers"
     run_cli_timeout 30 env status guard --json
     [ "$RC" -eq 0 ] || problems="$problems status-rc:$RC"
@@ -2638,18 +2647,18 @@ r29() {
   local cpid=$!
   local seen=0
   for _ in $(seq 1 20); do
-    if pgrep -P "$HOST_PID" -fl caffeinate >/dev/null 2>&1; then seen=1; break; fi
+    if [ -n "$(awake_holders "$HOST_PID")" ]; then seen=1; break; fi
     sleep 0.2
   done
   wait "$cpid" 2>/dev/null || true
   if [ "$seen" -eq 1 ]; then
-    if pgrep -P "$HOST_PID" -fl caffeinate >/dev/null 2>&1; then
-      fail "caffeinate assertion still held after exec finished"
+    if [ -n "$(awake_holders "$HOST_PID")" ]; then
+      fail "$AWAKE_BY assertion still held after exec finished"
     else
-      pass "caffeinate assertion appeared while exec was running and was released afterwards"
+      pass "$AWAKE_BY assertion appeared while exec was running and was released afterwards"
     fi
   else
-    fail "no caffeinate child of the testhost was observed during exec"
+    fail "no $AWAKE_BY child of the testhost was observed during exec"
   fi
 }
 
@@ -2659,13 +2668,15 @@ r29() {
 
 r30() {
   require_up || return 0
-  local helper=$HELPER_PID
+  local helper machine
+  helper=$(dev_helper)
+  machine=$(vm_processes "$helper")
   kill -9 "$HOST_PID" 2>/dev/null || true
   wait "$HOST_PID" 2>/dev/null || true
   HOST_PID=""
   local gone=0
   for _ in $(seq 1 150); do
-    if ! kill -0 "$helper" 2>/dev/null; then gone=1; break; fi
+    if ! any_running $machine; then gone=1; break; fi
     sleep 0.1
   done
   if [ "$gone" -ne 1 ]; then
@@ -2696,8 +2707,10 @@ r31() {
   fi
   local helper; helper=$(jqr '.data.result.helper.pid' "$OUT")
   [ -n "$helper" ] || { fail "kill -9 helper: no helper pid"; return 0; }
+  local machine; machine=$(vm_processes "$helper")
   kill -9 "$helper" 2>/dev/null || true
-  for _ in $(seq 1 50); do kill -0 "$helper" 2>/dev/null || break; sleep 0.1; done
+  for _ in $(seq 1 50); do any_running $machine || break; sleep 0.1; done
+  machine_outlived $machine && problems="$problems machine-survived"
   run_cli env status dev --json
   [ "$RC" -eq 0 ] || problems="$problems status-rc:$RC"
   [ "$(jqr '.data.state' "$OUT")" = "failed" ] || problems="$problems status-state:$(jqr '.data.state' "$OUT")"
@@ -2724,7 +2737,9 @@ r31() {
 
 r32() {
   require_up || return 0
-  local helper=$HELPER_PID
+  local helper machine
+  helper=$(dev_helper)
+  machine=$(vm_processes "$helper")
   kill -TERM "$HOST_PID" 2>/dev/null || true
   for _ in $(seq 1 200); do
     kill -0 "$HOST_PID" 2>/dev/null || break
@@ -2733,7 +2748,7 @@ r32() {
   HOST_PID=""
   local gone=0
   for _ in $(seq 1 150); do
-    if ! kill -0 "$helper" 2>/dev/null; then gone=1; break; fi
+    if ! any_running $machine; then gone=1; break; fi
     sleep 0.1
   done
   if [ "$gone" -eq 1 ]; then
@@ -2836,19 +2851,35 @@ check R39 "network off" r39
 check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
-if [ "$NO_M2" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m2_segment_run; fi
-if [ "$NO_M3" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m3_segment_run; fi
-if [ "$NO_M4" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ]; then m4_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mh_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mp_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mv_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then ev_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then bl_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then sb_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then of_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then cl_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then blw_segment_run; fi
-if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then prb_segment_run; fi
+# On a Linux host the segments after R68 run only when asked for.
+later_segments() {
+  [ "$HOST_OS" = "Linux" ] || return 0
+  [ "$((M2_ONLY + M3_ONLY + M4_ONLY))" -eq 0 ] || return 0
+  local id
+  for id in ${ONLY//,/ }; do
+    case "$id" in R[0-9][0-9]) ;; *) return 0 ;; esac
+  done
+  return 1
+}
+
+if later_segments; then
+  if [ "$NO_M2" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m2_segment_run; fi
+  if [ "$NO_M3" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then m3_segment_run; fi
+  if [ "$NO_M4" -eq 0 ] && [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ]; then m4_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mh_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mp_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then mv_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then ev_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then bl_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then sb_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then of_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then cl_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then blw_segment_run; fi
+  if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then prb_segment_run; fi
+elif [ "$ONLY_SET" -eq 0 ]; then
+  ID="R100-R844"
+  skip "the segments after R68 are off on a Linux host; --only, --m2-only, --m3-only or --m4-only runs one"
+fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ -n "$FAILED_IDS" ] && printf 'FAILED:%s\n' "$FAILED_IDS"

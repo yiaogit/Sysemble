@@ -131,6 +131,7 @@ SOCKET="$SYSEMBLE_HOME/run/api.sock"
 # they are.  runtime_real.sh cannot be sourced directly (its top level runs
 # the whole suite), so take out its top-level function definitions by brace
 # depth and source those; mp_segment.sh is a pure library.
+. "$ROOT/tools/e2e/lib/host.sh"
 . "$ROOT/tools/e2e/lib/timeout_guard.sh"
 python3 - "$ROOT/tools/e2e/runtime_real.sh" "$TMP/runtime-functions.sh" <<'PY'
 import re
