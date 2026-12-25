@@ -5,7 +5,7 @@
 //! transitions from every entry point it can intercept.
 
 use serde::Serialize;
-use sysemble_api::{EnvListItem, EnvState, JobState, JobSummary};
+use sysemble_api::{EnvListItem, EnvState, InstallState, InstallStatus, JobState, JobSummary};
 
 use super::dashboard::UiError;
 
@@ -18,6 +18,12 @@ pub struct QuitPlan {
     pub running_envs: Vec<String>,
     /// Jobs still queued or running.
     pub running_jobs: Vec<String>,
+    /// Installation machines that run (design 0031 §4): their power goes
+    /// with the runtime, they are not shut down.
+    pub running_installs: Vec<String>,
+    /// Installations being made into a local image, which would be broken
+    /// off; it can be done again.
+    pub finishing_installs: Vec<String>,
     /// Human-readable confirmation text. Empty when no confirmation is needed.
     pub message: String,
 }
@@ -28,6 +34,8 @@ impl QuitPlan {
             needs_confirmation: false,
             running_envs: Vec::new(),
             running_jobs: Vec::new(),
+            running_installs: Vec::new(),
+            finishing_installs: Vec::new(),
             message: String::new(),
         }
     }
@@ -99,8 +107,54 @@ impl QuitPlan {
             needs_confirmation: true,
             running_envs,
             running_jobs,
+            running_installs: Vec::new(),
+            finishing_installs: Vec::new(),
             message: lines.join("\n"),
         }
+    }
+
+    /// The plan with the installations taken in. As with the other two
+    /// listings, not knowing them is a reason to ask.
+    pub fn with_installs(mut self, installs: &[InstallStatus], error: Option<&UiError>) -> Self {
+        let named = |state: InstallState| -> Vec<String> {
+            installs
+                .iter()
+                .filter(|install| install.state == state)
+                .map(|install| install.name.clone())
+                .collect()
+        };
+        self.running_installs = named(InstallState::Running);
+        self.finishing_installs = named(InstallState::Finishing);
+        let mut lines = Vec::new();
+        if !self.running_installs.is_empty() {
+            lines.push(format!(
+                "{} installation machine(s) still running: {}. Quitting cuts their power: what \
+                 is not yet written to disk is lost.",
+                self.running_installs.len(),
+                self.running_installs.join(", ")
+            ));
+        }
+        if !self.finishing_installs.is_empty() {
+            lines.push(format!(
+                "Being made into a local image: {}. Quitting breaks this off; the installation \
+                 is kept.",
+                self.finishing_installs.join(", ")
+            ));
+        }
+        if let Some(error) = error {
+            lines.push(format!(
+                "the list of installations could not be read ({}: {}).",
+                error.code, error.message
+            ));
+        }
+        if !lines.is_empty() {
+            self.needs_confirmation = true;
+            if !self.message.is_empty() {
+                lines.insert(0, std::mem::take(&mut self.message));
+            }
+            self.message = lines.join("\n");
+        }
+        self
     }
 }
 
@@ -310,6 +364,60 @@ mod tests {
         };
         let plan = QuitPlan::evaluate(&[writing], &[], None, None);
         assert_eq!(plan.running_envs, vec!["later"]);
+    }
+
+    fn install(name: &str, state: &str) -> InstallStatus {
+        serde_json::from_value(json!({
+            "name": name, "state": state, "created_at": "2026-12-01T00:00:00.000Z",
+            "cpus": 2, "memory_mb": 4096, "disk_bytes": 1024,
+            "disc": {"path": "/x/a.iso", "file": "a.iso", "bytes": 512, "sha256": "", "attached": true},
+            "disks": [], "network": "none", "boots": 1,
+            "started_at": "2026-12-01T00:00:00.000Z",
+            "window": {
+                "known": true, "as_of": "2026-12-01T00:00:00.000Z", "open": false,
+                "fullscreen": false, "resizes": false, "current_width": 1280, "current_height": 800
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_running_installation_is_named_before_its_power_is_cut() {
+        let nothing = || QuitPlan::evaluate(&[], &[], None, None);
+        let stopped = [install("old", "stopped")];
+        assert_eq!(nothing().with_installs(&stopped, None), QuitPlan::direct());
+
+        let mine = [
+            install("deb", "running"),
+            install("old", "stopped"),
+            install("arch", "finishing"),
+        ];
+        let plan = nothing().with_installs(&mine, None);
+        assert!(plan.needs_confirmation);
+        assert_eq!(plan.running_installs, vec!["deb"]);
+        assert_eq!(plan.finishing_installs, vec!["arch"]);
+        assert!(plan.running_envs.is_empty(), "it is no workspace");
+        assert!(plan.message.contains("deb") && plan.message.contains("power"));
+        assert!(plan.message.contains("arch"));
+        assert!(!plan.message.contains("old"), "{}", plan.message);
+
+        // Beside a workspace, both are said.
+        let both = QuitPlan::evaluate(&[station("dev", EnvState::Ready)], &[], None, None)
+            .with_installs(&mine, None);
+        assert_eq!(both.running_envs, vec!["dev"]);
+        assert!(both.message.contains("dev") && both.message.contains("deb"));
+    }
+
+    #[test]
+    fn not_knowing_the_installations_is_a_reason_to_ask() {
+        let error = UiError::internal("install.list", "broken");
+        let plan = QuitPlan::direct().with_installs(&[], Some(&error));
+        assert!(plan.needs_confirmation);
+        assert!(
+            plan.message.contains("SYSEMBLE_INTERNAL"),
+            "{}",
+            plan.message
+        );
     }
 
     #[test]

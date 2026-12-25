@@ -127,6 +127,10 @@ pub struct LaunchDisk {
     pub blank_gb: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// A peer target's stick that may be written to (design 0031 §6.1).
+    /// Never in what the tool in the workspace is given.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub writable: bool,
 }
 
 /// `launch.json`.
@@ -280,10 +284,12 @@ pub fn translate(
                 (_, Some(image)) => LaunchDisk {
                     blank_gb: None,
                     path: Some(place(image)),
+                    writable: definition.is_peer() && disk.readonly == Some(false),
                 },
                 (size, None) => LaunchDisk {
                     blank_gb: Some(size.unwrap_or(1)),
                     path: None,
+                    writable: false,
                 },
             })
             .collect(),

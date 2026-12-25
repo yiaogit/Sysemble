@@ -326,6 +326,9 @@ impl Helper {
         if let Some(memory) = &spec.restore {
             command.arg("--restore").arg(memory);
         }
+        for (option, path) in storage_options(spec) {
+            command.arg(option).arg(path);
+        }
         if let Some(net) = &net {
             // The card's other end is the helper's descriptor 3 (MP
             // contract item 10).
@@ -735,6 +738,22 @@ impl Helper {
             self.pending.pop_front();
         }
     }
+}
+
+/// The disks beside the main one, as the helper's options (design 0031 §7).
+fn storage_options(
+    spec: &crate::target::peer::PeerSpec,
+) -> impl Iterator<Item = (&'static str, &Path)> {
+    use crate::target::peer::PeerDiskKind;
+    let disc = spec.disc.iter().map(|path| ("--disc", path.as_path()));
+    disc.chain(spec.extras.iter().map(|disk| {
+        let option = match disk.kind {
+            PeerDiskKind::Data => "--data-disk",
+            PeerDiskKind::Removable { readonly: false } => "--usb-disk",
+            PeerDiskKind::Removable { readonly: true } => "--usb-disk-ro",
+        };
+        (option, disk.path.as_path())
+    }))
 }
 
 /// The helpers of peer targets (design 0025): the real `sysemble-vm`.
@@ -1287,6 +1306,8 @@ mod tests {
             window: None,
             devices: Default::default(),
             restore: None,
+            disc: None,
+            extras: Vec::new(),
         };
         let mut process = host.launch(&spec, None).unwrap();
         process.wait_started(WAIT).unwrap();

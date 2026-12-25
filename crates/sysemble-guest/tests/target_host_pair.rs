@@ -132,10 +132,12 @@ impl Pair {
                 LaunchDisk {
                     blank_gb: Some(1),
                     path: None,
+                    writable: false,
                 },
                 LaunchDisk {
                     blank_gb: None,
                     path: Some(seed.to_string_lossy().into_owned()),
+                    writable: false,
                 },
             ],
             ssh_guest_port: ssh,

@@ -2009,7 +2009,7 @@
           "value_name": "FILE"
         }
       ],
-      "description": "文件里有检查点的盘、由哪个镜像来的（引用与摘要；镜像本身不在里面，用 `image.export` 带）、工位的处理器、内存、显示等定义，以及以这个检查点为来源的封闭判定所取的输入。私钥与口令不放进去，结果的 `withheld` 里列出来；盘是原样的，盘里有什么秘密文件里就有什么，所以文件只有自己能读。已归档的工位的检查点也可以导出。不覆盖已有的文件。耗时操作，返回任务号。",
+      "description": "文件里有检查点的盘、由哪个镜像来的（引用与摘要；镜像本身不在里面，用 `image.export` 带）、工位的处理器、内存、显示等定义，以及以这个检查点为来源的封闭判定所取的输入。私钥、口令与本机镜像（`local:<名字>`）的盘不放进去，结果的 `withheld` 里列出来；盘是原样的，盘里有什么秘密文件里就有什么，所以文件只有自己能读。已归档的工位的检查点也可以导出。不覆盖已有的文件。耗时操作，返回任务号。",
       "errors": [
         "SYSEMBLE_INVALID_ARGUMENT",
         "SYSEMBLE_NOT_FOUND",
@@ -4355,6 +4355,79 @@
       },
       "streaming": false,
       "summary": "工位的显示此刻的画面（PNG）；工位要开了 display。",
+      "target_param": "env"
+    },
+    "env.grow": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。只能变大，工位要停着。已有的冻结点不变：恢复到扩容之前的冻结点，盘也回到那时的大小。工位再起来之后，在里面运行 `sudo resize2fs /dev/vda` 才用得上多出来的部分。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_PROTECTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `env.grow`.",
+        "properties": {
+          "disk_gb": {
+            "description": "主盘的新大小，单位 GiB；要比现在大。",
+            "format": "uint64",
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "env": {
+            "description": "工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "disk_gb",
+          "env"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.grow`.",
+        "properties": {
+          "disk_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk_bytes_before": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "env": {
+            "type": "string"
+          },
+          "note": {
+            "description": "工位里还要做什么，以及恢复到更早的冻结点意味着什么。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "disk_bytes",
+          "disk_bytes_before",
+          "env",
+          "note"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "给停着的工位的主盘扩容。",
       "target_param": "env"
     },
     "env.handback": {
@@ -10669,6 +10742,138 @@
       "summary": "把一份镜像写成一个文件，带到不联网的机器上。",
       "target_param": null
     },
+    "image.grow": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。只能变大；改完重算 SHA-256。已经用它做出来的被测机不变。客户机里的分区与文件系统要自己扩。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.grow` and `image.grow`.",
+        "properties": {
+          "disk_gb": {
+            "description": "主盘的新大小，单位 GiB；要比现在大。",
+            "format": "uint64",
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "安装或本机镜像的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "disk_gb",
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "A local image: the result of `install.finish` and `image.grow`.",
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "description": "安装时用的处理器个数与内存。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "description": "Who caused a request. The contract's control rules and the operation log both need this; it rides along in the request's `client` object.",
+            "oneOf": [
+              {
+                "description": "An AI agent (the default when the field is absent).",
+                "enum": [
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The human, usually through the app's own interface.",
+                "enum": [
+                  "user"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Sysemble itself (recovery, scheduled work).",
+                "enum": [
+                  "system"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "iso": {
+            "additionalProperties": false,
+            "description": "The disc a local image was installed from.",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reference": {
+            "description": "定义里 `image` 该写的值。",
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bytes",
+          "cpus",
+          "created_at",
+          "created_by",
+          "iso",
+          "memory_mb",
+          "name",
+          "reference",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "给本机镜像的盘扩容。",
+      "target_param": null
+    },
     "image.import": {
       "cli": "image import",
       "cli_args": [
@@ -10729,6 +10934,2467 @@
       },
       "streaming": false,
       "summary": "收进 `image export` 写出的镜像，逐个核对摘要。",
+      "target_param": null
+    },
+    "image.list": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。从安装盘装出来的镜像：大小、SHA-256、什么时候从哪张安装盘装的，以及定义里该写的 `reference`。",
+      "errors": [
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `image.list`.",
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `image.list`.",
+        "properties": {
+          "images": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A local image: the result of `install.finish` and `image.grow`.",
+              "properties": {
+                "bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cpus": {
+                  "description": "安装时用的处理器个数与内存。",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "created_by": {
+                  "description": "Who caused a request. The contract's control rules and the operation log both need this; it rides along in the request's `client` object.",
+                  "oneOf": [
+                    {
+                      "description": "An AI agent (the default when the field is absent).",
+                      "enum": [
+                        "agent"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "The human, usually through the app's own interface.",
+                      "enum": [
+                        "user"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Sysemble itself (recovery, scheduled work).",
+                      "enum": [
+                        "system"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "iso": {
+                  "additionalProperties": false,
+                  "description": "The disc a local image was installed from.",
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "sha256"
+                  ],
+                  "type": "object"
+                },
+                "memory_mb": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reference": {
+                  "description": "定义里 `image` 该写的值。",
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bytes",
+                "cpus",
+                "created_at",
+                "created_by",
+                "iso",
+                "memory_mb",
+                "name",
+                "reference",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "images"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出本机镜像。",
+      "target_param": null
+    },
+    "image.rm": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。已经用它做出来的被测机与已有的证据不受影响；之后再写它名字的定义会失败。不能撤回。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of the methods that take a name and nothing else: `install.finish`, `install.abandon` and `image.rm`.",
+        "properties": {
+          "name": {
+            "description": "安装或本机镜像的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `install.abandon` and `image.rm`.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "删除一份本机镜像。",
+      "target_param": null
+    },
+    "install.abandon": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。断电，删掉新盘、加的空盘与记录；安装盘与 U 盘镜像的文件不动。不能撤回。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of the methods that take a name and nothing else: `install.finish`, `install.abandon` and `image.rm`.",
+        "properties": {
+          "name": {
+            "description": "安装或本机镜像的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `install.abandon` and `image.rm`.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "放弃一次安装，全部删掉。",
+      "target_param": null
+    },
+    "install.attach": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。`size_gb`：一块空盘。`image` 加 `readonly`：把用户的一个盘镜像文件当作 U 盘挂上；可写时客户机写的内容直接写进那个文件。两样合计至多 4 块。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.attach`.",
+        "properties": {
+          "image": {
+            "description": "当作 U 盘挂上的盘镜像文件（裸盘或 ISO）在宿主上的绝对路径。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "安装的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "readonly": {
+            "description": "与 `image` 一起必填。`false` 时客户机写的内容直接写进那个文件。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "size_gb": {
+            "description": "加一块这么大的空盘，单位 GiB。与 `image` 只能给一个。",
+            "format": "uint64",
+            "maximum": 64,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "An installation: the result of every `install.*` method that leaves one.",
+        "properties": {
+          "boots": {
+            "description": "起过几次。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "disc": {
+            "additionalProperties": false,
+            "description": "The installer disc of an installation.",
+            "properties": {
+              "attached": {
+                "description": "这次（停着时：下次）启动是否挂着它。",
+                "type": "boolean"
+              },
+              "bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "file": {
+                "description": "路径的最后一段。",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "attached",
+              "bytes",
+              "file",
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "disk_bytes": {
+            "description": "主盘的长度。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disks": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A disk beside the main one.",
+              "properties": {
+                "bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "An empty disk the runtime made.",
+                      "enum": [
+                        "blank"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A disk image of the user's, attached as removable storage.",
+                      "enum": [
+                        "removable"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "path": {
+                  "description": "只有 `removable` 有：那个文件的路径。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "readonly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bytes",
+                "id",
+                "kind",
+                "readonly"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "network": {
+            "description": "The network of an installation. Only `none` today: a network card for the time of the installation is a later package's (design 0031 §8).",
+            "enum": [
+              "none"
+            ],
+            "type": "string"
+          },
+          "progress": {
+            "additionalProperties": false,
+            "description": "只在 `finishing` 时有。",
+            "properties": {
+              "done_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done_bytes",
+              "total_bytes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What an installation is doing.",
+            "oneOf": [
+              {
+                "enum": [
+                  "running",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Being made into a local image.",
+                "enum": [
+                  "finishing"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "stopped_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "additionalProperties": false,
+            "description": "The window of a peer target, in `target.status` (MV contract 2.2).",
+            "properties": {
+              "as_of": {
+                "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                "type": "string"
+              },
+              "current_height": {
+                "description": "客户机当前画面的高度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "current_width": {
+                "description": "客户机当前画面的宽度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "fullscreen": {
+                "description": "窗口是否全屏。",
+                "type": "boolean"
+              },
+              "known": {
+                "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                "type": "boolean"
+              },
+              "open": {
+                "description": "窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。",
+                "type": "boolean"
+              },
+              "resizes": {
+                "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "as_of",
+              "current_height",
+              "current_width",
+              "fullscreen",
+              "known",
+              "open",
+              "resizes"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "boots",
+          "cpus",
+          "created_at",
+          "disc",
+          "disk_bytes",
+          "disks",
+          "memory_mb",
+          "name",
+          "network",
+          "started_at",
+          "state",
+          "window"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "给停着的安装机加一块空盘或挂一份 U 盘镜像。",
+      "target_param": null
+    },
+    "install.detach": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。空盘连内容一起删；U 盘镜像的文件不动。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.detach`.",
+        "properties": {
+          "disk": {
+            "description": "安装的状态里那块盘的编号（`id`）。",
+            "pattern": "^d[0-9]{1,6}$",
+            "type": "string"
+          },
+          "name": {
+            "description": "安装的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "disk",
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "An installation: the result of every `install.*` method that leaves one.",
+        "properties": {
+          "boots": {
+            "description": "起过几次。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "disc": {
+            "additionalProperties": false,
+            "description": "The installer disc of an installation.",
+            "properties": {
+              "attached": {
+                "description": "这次（停着时：下次）启动是否挂着它。",
+                "type": "boolean"
+              },
+              "bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "file": {
+                "description": "路径的最后一段。",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "attached",
+              "bytes",
+              "file",
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "disk_bytes": {
+            "description": "主盘的长度。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disks": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A disk beside the main one.",
+              "properties": {
+                "bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "An empty disk the runtime made.",
+                      "enum": [
+                        "blank"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A disk image of the user's, attached as removable storage.",
+                      "enum": [
+                        "removable"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "path": {
+                  "description": "只有 `removable` 有：那个文件的路径。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "readonly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bytes",
+                "id",
+                "kind",
+                "readonly"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "network": {
+            "description": "The network of an installation. Only `none` today: a network card for the time of the installation is a later package's (design 0031 §8).",
+            "enum": [
+              "none"
+            ],
+            "type": "string"
+          },
+          "progress": {
+            "additionalProperties": false,
+            "description": "只在 `finishing` 时有。",
+            "properties": {
+              "done_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done_bytes",
+              "total_bytes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What an installation is doing.",
+            "oneOf": [
+              {
+                "enum": [
+                  "running",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Being made into a local image.",
+                "enum": [
+                  "finishing"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "stopped_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "additionalProperties": false,
+            "description": "The window of a peer target, in `target.status` (MV contract 2.2).",
+            "properties": {
+              "as_of": {
+                "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                "type": "string"
+              },
+              "current_height": {
+                "description": "客户机当前画面的高度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "current_width": {
+                "description": "客户机当前画面的宽度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "fullscreen": {
+                "description": "窗口是否全屏。",
+                "type": "boolean"
+              },
+              "known": {
+                "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                "type": "boolean"
+              },
+              "open": {
+                "description": "窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。",
+                "type": "boolean"
+              },
+              "resizes": {
+                "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "as_of",
+              "current_height",
+              "current_width",
+              "fullscreen",
+              "known",
+              "open",
+              "resizes"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "boots",
+          "cpus",
+          "created_at",
+          "disc",
+          "disk_bytes",
+          "disks",
+          "memory_mb",
+          "name",
+          "network",
+          "started_at",
+          "state",
+          "window"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "从停着的安装机去掉一块额外的盘。",
+      "target_param": null
+    },
+    "install.finish": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。运行中的机器先按电源键，没有关机就拒绝。之后算整块盘的 SHA-256（几秒到几分钟，`install.list` 里有进度），连同 EFI 变量存储存成本机镜像；平级被测机的定义里写 `image: local:<名字>` 就能用。盘上什么都没写过，或者还挂着空盘时拒绝。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of the methods that take a name and nothing else: `install.finish`, `install.abandon` and `image.rm`.",
+        "properties": {
+          "name": {
+            "description": "安装或本机镜像的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "A local image: the result of `install.finish` and `image.grow`.",
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "description": "安装时用的处理器个数与内存。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "description": "Who caused a request. The contract's control rules and the operation log both need this; it rides along in the request's `client` object.",
+            "oneOf": [
+              {
+                "description": "An AI agent (the default when the field is absent).",
+                "enum": [
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "The human, usually through the app's own interface.",
+                "enum": [
+                  "user"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Sysemble itself (recovery, scheduled work).",
+                "enum": [
+                  "system"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "iso": {
+            "additionalProperties": false,
+            "description": "The disc a local image was installed from.",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reference": {
+            "description": "定义里 `image` 该写的值。",
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bytes",
+          "cpus",
+          "created_at",
+          "created_by",
+          "iso",
+          "memory_mb",
+          "name",
+          "reference",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "停机，把装好的盘变成本机镜像。",
+      "target_param": null
+    },
+    "install.grow": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。只能变大。客户机下次启动看到新的大小；分区与文件系统要不要跟着变大，在客户机里自己做。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.grow` and `image.grow`.",
+        "properties": {
+          "disk_gb": {
+            "description": "主盘的新大小，单位 GiB；要比现在大。",
+            "format": "uint64",
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "安装或本机镜像的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "disk_gb",
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "An installation: the result of every `install.*` method that leaves one.",
+        "properties": {
+          "boots": {
+            "description": "起过几次。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "disc": {
+            "additionalProperties": false,
+            "description": "The installer disc of an installation.",
+            "properties": {
+              "attached": {
+                "description": "这次（停着时：下次）启动是否挂着它。",
+                "type": "boolean"
+              },
+              "bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "file": {
+                "description": "路径的最后一段。",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "attached",
+              "bytes",
+              "file",
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "disk_bytes": {
+            "description": "主盘的长度。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disks": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A disk beside the main one.",
+              "properties": {
+                "bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "An empty disk the runtime made.",
+                      "enum": [
+                        "blank"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A disk image of the user's, attached as removable storage.",
+                      "enum": [
+                        "removable"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "path": {
+                  "description": "只有 `removable` 有：那个文件的路径。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "readonly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bytes",
+                "id",
+                "kind",
+                "readonly"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "network": {
+            "description": "The network of an installation. Only `none` today: a network card for the time of the installation is a later package's (design 0031 §8).",
+            "enum": [
+              "none"
+            ],
+            "type": "string"
+          },
+          "progress": {
+            "additionalProperties": false,
+            "description": "只在 `finishing` 时有。",
+            "properties": {
+              "done_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done_bytes",
+              "total_bytes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What an installation is doing.",
+            "oneOf": [
+              {
+                "enum": [
+                  "running",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Being made into a local image.",
+                "enum": [
+                  "finishing"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "stopped_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "additionalProperties": false,
+            "description": "The window of a peer target, in `target.status` (MV contract 2.2).",
+            "properties": {
+              "as_of": {
+                "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                "type": "string"
+              },
+              "current_height": {
+                "description": "客户机当前画面的高度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "current_width": {
+                "description": "客户机当前画面的宽度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "fullscreen": {
+                "description": "窗口是否全屏。",
+                "type": "boolean"
+              },
+              "known": {
+                "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                "type": "boolean"
+              },
+              "open": {
+                "description": "窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。",
+                "type": "boolean"
+              },
+              "resizes": {
+                "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "as_of",
+              "current_height",
+              "current_width",
+              "fullscreen",
+              "known",
+              "open",
+              "resizes"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "boots",
+          "cpus",
+          "created_at",
+          "disc",
+          "disk_bytes",
+          "disks",
+          "memory_mb",
+          "name",
+          "network",
+          "started_at",
+          "state",
+          "window"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "给停着的安装机的主盘扩容。",
+      "target_param": null
+    },
+    "install.list": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。每个安装的状态、盘、安装盘与窗口；正在做成镜像的带着进度。运行时重启之后，没做完的安装以停着的样子留在这里。",
+      "errors": [
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.list`.",
+        "properties": {
+          "name": {
+            "description": "只看这一个。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "read_only": true,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `install.list`.",
+        "properties": {
+          "installs": {
+            "items": {
+              "additionalProperties": false,
+              "description": "An installation: the result of every `install.*` method that leaves one.",
+              "properties": {
+                "boots": {
+                  "description": "起过几次。",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cpus": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "disc": {
+                  "additionalProperties": false,
+                  "description": "The installer disc of an installation.",
+                  "properties": {
+                    "attached": {
+                      "description": "这次（停着时：下次）启动是否挂着它。",
+                      "type": "boolean"
+                    },
+                    "bytes": {
+                      "format": "uint64",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "file": {
+                      "description": "路径的最后一段。",
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "attached",
+                    "bytes",
+                    "file",
+                    "path",
+                    "sha256"
+                  ],
+                  "type": "object"
+                },
+                "disk_bytes": {
+                  "description": "主盘的长度。",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "disks": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A disk beside the main one.",
+                    "properties": {
+                      "bytes": {
+                        "format": "uint64",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "oneOf": [
+                          {
+                            "description": "An empty disk the runtime made.",
+                            "enum": [
+                              "blank"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "description": "A disk image of the user's, attached as removable storage.",
+                            "enum": [
+                              "removable"
+                            ],
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "path": {
+                        "description": "只有 `removable` 有：那个文件的路径。",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "readonly": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "bytes",
+                      "id",
+                      "kind",
+                      "readonly"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "memory_mb": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "network": {
+                  "description": "The network of an installation. Only `none` today: a network card for the time of the installation is a later package's (design 0031 §8).",
+                  "enum": [
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "progress": {
+                  "additionalProperties": false,
+                  "description": "只在 `finishing` 时有。",
+                  "properties": {
+                    "done_bytes": {
+                      "format": "uint64",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "total_bytes": {
+                      "format": "uint64",
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "done_bytes",
+                    "total_bytes"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "state": {
+                  "description": "What an installation is doing.",
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "running",
+                        "stopped"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "Being made into a local image.",
+                      "enum": [
+                        "finishing"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "stopped_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "window": {
+                  "additionalProperties": false,
+                  "description": "The window of a peer target, in `target.status` (MV contract 2.2).",
+                  "properties": {
+                    "as_of": {
+                      "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                      "type": "string"
+                    },
+                    "current_height": {
+                      "description": "客户机当前画面的高度，单位像素。",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "current_width": {
+                      "description": "客户机当前画面的宽度，单位像素。",
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "fullscreen": {
+                      "description": "窗口是否全屏。",
+                      "type": "boolean"
+                    },
+                    "known": {
+                      "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                      "type": "boolean"
+                    },
+                    "open": {
+                      "description": "窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。",
+                      "type": "boolean"
+                    },
+                    "resizes": {
+                      "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "as_of",
+                    "current_height",
+                    "current_width",
+                    "fullscreen",
+                    "known",
+                    "open",
+                    "resizes"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "boots",
+                "cpus",
+                "created_at",
+                "disc",
+                "disk_bytes",
+                "disks",
+                "memory_mb",
+                "name",
+                "network",
+                "started_at",
+                "state",
+                "window"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "installs"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "列出进行中的安装。",
+      "target_param": null
+    },
+    "install.resume": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。`disc: false` 时不挂安装盘，用来确认装好的系统自己起得来。安装盘的文件在这期间换了内容就拒绝。内存重新计入预算。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.resume`.",
+        "properties": {
+          "disc": {
+            "description": "`true`：挂着安装盘起；`false`：弹出安装盘再起。",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "安装的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "disc",
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "An installation: the result of every `install.*` method that leaves one.",
+        "properties": {
+          "boots": {
+            "description": "起过几次。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "disc": {
+            "additionalProperties": false,
+            "description": "The installer disc of an installation.",
+            "properties": {
+              "attached": {
+                "description": "这次（停着时：下次）启动是否挂着它。",
+                "type": "boolean"
+              },
+              "bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "file": {
+                "description": "路径的最后一段。",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "attached",
+              "bytes",
+              "file",
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "disk_bytes": {
+            "description": "主盘的长度。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disks": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A disk beside the main one.",
+              "properties": {
+                "bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "An empty disk the runtime made.",
+                      "enum": [
+                        "blank"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A disk image of the user's, attached as removable storage.",
+                      "enum": [
+                        "removable"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "path": {
+                  "description": "只有 `removable` 有：那个文件的路径。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "readonly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bytes",
+                "id",
+                "kind",
+                "readonly"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "network": {
+            "description": "The network of an installation. Only `none` today: a network card for the time of the installation is a later package's (design 0031 §8).",
+            "enum": [
+              "none"
+            ],
+            "type": "string"
+          },
+          "progress": {
+            "additionalProperties": false,
+            "description": "只在 `finishing` 时有。",
+            "properties": {
+              "done_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done_bytes",
+              "total_bytes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What an installation is doing.",
+            "oneOf": [
+              {
+                "enum": [
+                  "running",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Being made into a local image.",
+                "enum": [
+                  "finishing"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "stopped_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "additionalProperties": false,
+            "description": "The window of a peer target, in `target.status` (MV contract 2.2).",
+            "properties": {
+              "as_of": {
+                "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                "type": "string"
+              },
+              "current_height": {
+                "description": "客户机当前画面的高度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "current_width": {
+                "description": "客户机当前画面的宽度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "fullscreen": {
+                "description": "窗口是否全屏。",
+                "type": "boolean"
+              },
+              "known": {
+                "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                "type": "boolean"
+              },
+              "open": {
+                "description": "窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。",
+                "type": "boolean"
+              },
+              "resizes": {
+                "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "as_of",
+              "current_height",
+              "current_width",
+              "fullscreen",
+              "known",
+              "open",
+              "resizes"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "boots",
+          "cpus",
+          "created_at",
+          "disc",
+          "disk_bytes",
+          "disks",
+          "memory_mb",
+          "name",
+          "network",
+          "started_at",
+          "state",
+          "window"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "再起停着的安装机，挂着或弹出安装盘。",
+      "target_param": null
+    },
+    "install.start": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。检查安装盘文件并算出它的 SHA-256，建一块空盘，起一台安装机：EFI 启动，安装盘只读挂在可移除存储上，没有网卡，不属于任何工位。用户在它的窗口里装系统，装完用 `install.finish` 把盘变成本机镜像。安装盘由用户自己提供，宿主不下载。安装机的内存计入宿主的内存预算。算摘要要读完整个文件，会花几秒到几十秒。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_BUDGET_EXCEEDED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.start`.",
+        "properties": {
+          "cpus": {
+            "description": "处理器个数，默认 2。",
+            "format": "uint32",
+            "maximum": 8,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "disk_gb": {
+            "description": "新盘的大小，单位 GiB。",
+            "format": "uint64",
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "iso": {
+            "description": "安装盘（ISO 文件）在宿主上的绝对路径。",
+            "type": "string"
+          },
+          "memory_mb": {
+            "description": "内存，单位 MiB，默认 4096；计入宿主的内存预算。",
+            "format": "uint64",
+            "minimum": 512,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "安装的名字，也是装完之后本机镜像的名字；规则同工位名。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "disk_gb",
+          "iso",
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "An installation: the result of every `install.*` method that leaves one.",
+        "properties": {
+          "boots": {
+            "description": "起过几次。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "disc": {
+            "additionalProperties": false,
+            "description": "The installer disc of an installation.",
+            "properties": {
+              "attached": {
+                "description": "这次（停着时：下次）启动是否挂着它。",
+                "type": "boolean"
+              },
+              "bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "file": {
+                "description": "路径的最后一段。",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "attached",
+              "bytes",
+              "file",
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "disk_bytes": {
+            "description": "主盘的长度。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disks": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A disk beside the main one.",
+              "properties": {
+                "bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "An empty disk the runtime made.",
+                      "enum": [
+                        "blank"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A disk image of the user's, attached as removable storage.",
+                      "enum": [
+                        "removable"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "path": {
+                  "description": "只有 `removable` 有：那个文件的路径。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "readonly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bytes",
+                "id",
+                "kind",
+                "readonly"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "network": {
+            "description": "The network of an installation. Only `none` today: a network card for the time of the installation is a later package's (design 0031 §8).",
+            "enum": [
+              "none"
+            ],
+            "type": "string"
+          },
+          "progress": {
+            "additionalProperties": false,
+            "description": "只在 `finishing` 时有。",
+            "properties": {
+              "done_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done_bytes",
+              "total_bytes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What an installation is doing.",
+            "oneOf": [
+              {
+                "enum": [
+                  "running",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Being made into a local image.",
+                "enum": [
+                  "finishing"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "stopped_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "additionalProperties": false,
+            "description": "The window of a peer target, in `target.status` (MV contract 2.2).",
+            "properties": {
+              "as_of": {
+                "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                "type": "string"
+              },
+              "current_height": {
+                "description": "客户机当前画面的高度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "current_width": {
+                "description": "客户机当前画面的宽度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "fullscreen": {
+                "description": "窗口是否全屏。",
+                "type": "boolean"
+              },
+              "known": {
+                "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                "type": "boolean"
+              },
+              "open": {
+                "description": "窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。",
+                "type": "boolean"
+              },
+              "resizes": {
+                "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "as_of",
+              "current_height",
+              "current_width",
+              "fullscreen",
+              "known",
+              "open",
+              "resizes"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "boots",
+          "cpus",
+          "created_at",
+          "disc",
+          "disk_bytes",
+          "disks",
+          "memory_mb",
+          "name",
+          "network",
+          "started_at",
+          "state",
+          "window"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "从安装盘开始装一台新机器。",
+      "target_param": null
+    },
+    "install.stop": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。默认按一下电源键，等它自己关机；时限内没关就拒绝，机器照常运行。`force: true` 直接断电，没落盘的数据会丢。已经停着时成功且不变。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.stop`.",
+        "properties": {
+          "force": {
+            "default": false,
+            "description": "`true`：直接断电。不给或 `false`：按一下电源键，等它自己关机；没关就拒绝，不会改成断电。",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "安装的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "An installation: the result of every `install.*` method that leaves one.",
+        "properties": {
+          "boots": {
+            "description": "起过几次。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "disc": {
+            "additionalProperties": false,
+            "description": "The installer disc of an installation.",
+            "properties": {
+              "attached": {
+                "description": "这次（停着时：下次）启动是否挂着它。",
+                "type": "boolean"
+              },
+              "bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "file": {
+                "description": "路径的最后一段。",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "attached",
+              "bytes",
+              "file",
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "disk_bytes": {
+            "description": "主盘的长度。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disks": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A disk beside the main one.",
+              "properties": {
+                "bytes": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "An empty disk the runtime made.",
+                      "enum": [
+                        "blank"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "description": "A disk image of the user's, attached as removable storage.",
+                      "enum": [
+                        "removable"
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "path": {
+                  "description": "只有 `removable` 有：那个文件的路径。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "readonly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bytes",
+                "id",
+                "kind",
+                "readonly"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memory_mb": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "network": {
+            "description": "The network of an installation. Only `none` today: a network card for the time of the installation is a later package's (design 0031 §8).",
+            "enum": [
+              "none"
+            ],
+            "type": "string"
+          },
+          "progress": {
+            "additionalProperties": false,
+            "description": "只在 `finishing` 时有。",
+            "properties": {
+              "done_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done_bytes",
+              "total_bytes"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "What an installation is doing.",
+            "oneOf": [
+              {
+                "enum": [
+                  "running",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "description": "Being made into a local image.",
+                "enum": [
+                  "finishing"
+                ],
+                "type": "string"
+              }
+            ]
+          },
+          "stopped_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "additionalProperties": false,
+            "description": "The window of a peer target, in `target.status` (MV contract 2.2).",
+            "properties": {
+              "as_of": {
+                "description": "窗口的各项是什么时候的，UTC，毫秒精度。",
+                "type": "string"
+              },
+              "current_height": {
+                "description": "客户机当前画面的高度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "current_width": {
+                "description": "客户机当前画面的宽度，单位像素。",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "fullscreen": {
+                "description": "窗口是否全屏。",
+                "type": "boolean"
+              },
+              "known": {
+                "description": "窗口状态是否确认过。`false`：这一次没有问到，窗口的各项是最后一次收到的值。",
+                "type": "boolean"
+              },
+              "open": {
+                "description": "窗口是否开着。先看 `known`：它是 `false` 时，这个值不代表现在。",
+                "type": "boolean"
+              },
+              "resizes": {
+                "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "as_of",
+              "current_height",
+              "current_width",
+              "fullscreen",
+              "known",
+              "open",
+              "resizes"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "boots",
+          "cpus",
+          "created_at",
+          "disc",
+          "disk_bytes",
+          "disks",
+          "memory_mb",
+          "name",
+          "network",
+          "started_at",
+          "state",
+          "window"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "停下安装机，盘留着。",
+      "target_param": null
+    },
+    "install.window": {
+      "cli": null,
+      "cli_args": [],
+      "description": "只能由 `actor: user` 调用（App 界面）。参数与结果同 `target.window`；安装机不属于工位，所以不看控制权。",
+      "errors": [
+        "SYSEMBLE_INVALID_ARGUMENT",
+        "SYSEMBLE_NOT_FOUND",
+        "SYSEMBLE_BUSY",
+        "SYSEMBLE_TARGET_EXITED",
+        "SYSEMBLE_HOST_UNSUPPORTED",
+        "SYSEMBLE_INTERNAL",
+        "SYSEMBLE_NOT_READY",
+        "SYSEMBLE_USER_IN_CONTROL"
+      ],
+      "long_running": false,
+      "params": {
+        "additionalProperties": false,
+        "description": "Parameters of `install.window`.",
+        "properties": {
+          "action": {
+            "description": "`open`：打开窗口，已经开着就提到最前；`close`：收起窗口。",
+            "enum": [
+              "open",
+              "close"
+            ],
+            "type": "string"
+          },
+          "fullscreen": {
+            "description": "进入（`true`）或退出（`false`）全屏；只能和 `open` 一起给。不给时，新开的窗口不全屏，开着的窗口不变。",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "安装的名字。",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "name"
+        ],
+        "type": "object"
+      },
+      "read_only": false,
+      "requires_user": true,
+      "result": {
+        "additionalProperties": false,
+        "description": "Result of `env.window`: the window after the command, as the helper reported it.",
+        "properties": {
+          "fullscreen": {
+            "description": "窗口是否全屏。",
+            "type": "boolean"
+          },
+          "height": {
+            "description": "客户机当前画面的高度，单位像素。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "open": {
+            "description": "窗口是否开着。",
+            "type": "boolean"
+          },
+          "resizes": {
+            "description": "客户机的分辨率是否跟随窗口的大小。现在恒为 `false`：窗口拉大时画面等比缩放。",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "width": {
+            "description": "客户机当前画面的宽度，单位像素。",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fullscreen",
+          "height",
+          "open",
+          "resizes",
+          "width"
+        ],
+        "type": "object"
+      },
+      "streaming": false,
+      "summary": "打开或收起安装机的原生窗口。",
       "target_param": null
     },
     "job.cancel": {
@@ -13995,7 +16661,7 @@
                         "type": "string"
                       },
                       "reason": {
-                        "description": "`secret` or `missing`.",
+                        "description": "`secret`, `missing`, or `local_image`: the disk of a local image, which stays on the host the user installed it on.",
                         "type": "string"
                       },
                       "role": {

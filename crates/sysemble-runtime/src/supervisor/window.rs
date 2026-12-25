@@ -48,7 +48,24 @@ impl WindowKey {
             target: Some(target.to_string()),
         }
     }
+
+    /// An installation machine (design 0031). It is in no workspace; what
+    /// its key starts with is in no workspace's name.
+    pub fn install(name: &str) -> Self {
+        Self {
+            env: format!("{INSTALL_KEY}{name}"),
+            target: None,
+        }
+    }
+
+    /// The installation this is the machine of.
+    pub fn installation(&self) -> Option<&str> {
+        self.env.strip_prefix(INSTALL_KEY)
+    }
 }
+
+/// How the history and the ledger mark an installation.
+pub const INSTALL_KEY: &str = "install:";
 
 /// What a helper is launched with so that its reader keeps the ledger.
 #[derive(Debug, Clone)]
@@ -768,6 +785,7 @@ impl<'a> WindowEvent<'a> {
             _ => return None,
         };
         let (method, summary) = match &key.target {
+            None if key.installation().is_some() => ("install.window", sentence),
             None => ("env.window", sentence),
             Some(target) => ("target.window", format!("{target}: {sentence}")),
         };
@@ -1054,6 +1072,22 @@ mod tests {
         );
         assert_eq!(ledger.snapshot(&dev()), before);
         assert_eq!(ledger.gate(&dev()), WindowGate::Open);
+    }
+
+    #[test]
+    fn an_installations_window_is_recorded_as_its_own() {
+        let key = WindowKey::install("deb");
+        assert_eq!(key.installation(), Some("deb"));
+        assert_eq!(WindowKey::workspace("deb").installation(), None);
+        assert_eq!(WindowKey::target("dev", "deb").installation(), None);
+        let (ledger, ticket) = running(&key);
+        let records = collect(&ledger);
+        ledger.update(&ticket, &event("close", "window", 1, false));
+        let entry = written(&ledger, &records).remove(0);
+        assert_eq!(entry.method, "install.window");
+        assert_eq!(entry.target, "install:deb");
+        // A workspace of the same name has no part in it.
+        assert!(ledger.machines("deb").is_empty());
     }
 
     #[test]

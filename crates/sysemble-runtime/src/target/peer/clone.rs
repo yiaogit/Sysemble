@@ -37,6 +37,19 @@ pub struct OpenedImage {
     pub bytes: u64,
 }
 
+impl OpenedImage {
+    /// A file the runtime opened itself, held to the same rules about its
+    /// contents. `name` is what a refusal calls it.
+    pub fn checked(file: File, name: &str) -> Result<Self, Refusal> {
+        let bytes = check_image_file(&file, name)?;
+        Ok(Self { file, bytes })
+    }
+
+    pub fn file(&self) -> &File {
+        &self.file
+    }
+}
+
 /// What putting the image in place came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placed {
@@ -201,8 +214,18 @@ fn read_at_most(file: &File, buffer: &mut [u8]) -> Result<usize, Refusal> {
 /// copy, both from the open descriptor. `force_copy` copies anyway (to test
 /// that way). Nothing is left behind when it fails.
 pub fn place(image: &OpenedImage, dir: &Path, force_copy: bool) -> io::Result<Placed> {
-    let target = dir.join(DISK_NAME);
-    if !force_copy && clone_from(&image.file, dir)? {
+    place_as(image, dir, DISK_NAME, force_copy)
+}
+
+/// [`place`], under another name.
+pub fn place_as(
+    image: &OpenedImage,
+    dir: &Path,
+    name: &str,
+    force_copy: bool,
+) -> io::Result<Placed> {
+    let target = dir.join(name);
+    if !force_copy && clone_from(&image.file, dir, name)? {
         // A clone takes the file as it is now: one that grew after it was
         // checked is not the file that was checked.
         let cloned = std::fs::symlink_metadata(&target)?.len();
@@ -241,6 +264,25 @@ fn clear_away(target: &Path, error: &io::Error) {
     }
 }
 
+/// [`place`] for a local image: a disk of its whole length with holes in it,
+/// which stay holes where it has to be copied.
+pub fn place_sparse(image: &OpenedImage, dir: &Path, force_copy: bool) -> io::Result<Placed> {
+    if !force_copy && clone_from(&image.file, dir, DISK_NAME)? {
+        std::fs::set_permissions(dir.join(DISK_NAME), std::fs::Permissions::from_mode(0o600))?;
+        return Ok(Placed::Cloned);
+    }
+    let target = dir.join(DISK_NAME);
+    match sparse_copy(&image.file, &target, image.bytes, &|| true, None) {
+        Ok(Some(copied)) if copied == image.bytes => Ok(Placed::Copied(copied)),
+        other => {
+            let _ = std::fs::remove_file(&target);
+            Err(other
+                .err()
+                .unwrap_or_else(|| io::Error::other("the local image became shorter")))
+        }
+    }
+}
+
 /// Why a verdict's disk could not be put in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerdictPlaceError {
@@ -268,7 +310,8 @@ pub fn place_verdict(
     let cloned = if force_copy {
         false
     } else {
-        clone_from(file, dir).map_err(|error| VerdictPlaceError::Failed(error.to_string()))?
+        clone_from(file, dir, DISK_NAME)
+            .map_err(|error| VerdictPlaceError::Failed(error.to_string()))?
     };
     if cloned {
         let target = dir.join(DISK_NAME);
@@ -407,12 +450,12 @@ pub(crate) fn next_data(file: &File, from: u64, end: u64) -> Option<Option<(u64,
     Some((start < stop).then_some((start, stop)))
 }
 
-/// A clone of `file` named [`DISK_NAME`] in `dir`. `false` when the file
+/// A clone of `file` named `name` in `dir`. `false` when the file
 /// system cannot clone it there (another volume, or no clones at all).
 #[cfg(target_os = "macos")]
-fn clone_from(file: &File, dir: &Path) -> io::Result<bool> {
+fn clone_from(file: &File, dir: &Path, name: &str) -> io::Result<bool> {
     let dir = File::open(dir)?;
-    let name = CString::new(DISK_NAME).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let name = CString::new(name).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: both are open descriptors and `name` a valid C string.
     let result = unsafe { libc::fclonefileat(file.as_raw_fd(), dir.as_raw_fd(), name.as_ptr(), 0) };
     if result == 0 {
@@ -426,12 +469,12 @@ fn clone_from(file: &File, dir: &Path) -> io::Result<bool> {
 }
 
 #[cfg(target_os = "linux")]
-fn clone_from(file: &File, dir: &Path) -> io::Result<bool> {
-    crate::reflink::clone_to(file, &dir.join(DISK_NAME))
+fn clone_from(file: &File, dir: &Path, name: &str) -> io::Result<bool> {
+    crate::reflink::clone_to(file, &dir.join(name))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn clone_from(_file: &File, _dir: &Path) -> io::Result<bool> {
+fn clone_from(_file: &File, _dir: &Path, _name: &str) -> io::Result<bool> {
     Ok(false)
 }
 

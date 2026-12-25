@@ -90,7 +90,7 @@
 
   `"save_restore":{"supported":bool,"kind":K?,"system":"15.2.0","needs":"14.0","error":"…"?,"blocked_by":[…]?}`
 
-  `kind` 只在不支持时有：`system`（系统低于 14.0，或不是 arm64）、`configuration`（框架的 `validateSaveRestoreSupport` 拒绝，`error` 是它的原话）、`mode`（这台机器起机时没有显示，不问）。`configuration` 时再逐类去掉设备各问一次：`directory_shares`、`network`、`graphics`、`audio`、`keyboards`、`pointing_devices`、`serial_ports`、`entropy`；去掉哪一类之后框架就接受，就把它列进 `blocked_by`。没有一类单独能解释的，列表是空的。**哪些会被拒绝现在不知道，程序里不写任何假定。**
+  `kind` 只在不支持时有：`system`（系统低于 14.0，或不是 arm64）、`configuration`（框架的 `validateSaveRestoreSupport` 拒绝，`error` 是它的原话）、`mode`（这台机器起机时没有显示，不问）。`configuration` 时再逐类去掉设备各问一次：`directory_shares`、`network`、`graphics`、`audio`、`keyboards`、`pointing_devices`、`serial_ports`、`entropy`、`removable_storage`（设计 0031 的光盘与 U 盘）；去掉哪一类之后框架就接受，就把它列进 `blocked_by`。没有一类单独能解释的，列表是空的。**哪些会被拒绝现在不知道，程序里不写任何假定。**
 
 - **保存**：`{"cmd":"save","path":"<state-dir>/suspending/memory.vzstate"}`
 

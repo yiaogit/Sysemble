@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use sysemble_api::{DoctorCheck, DoctorResult};
 
+use crate::gc::installed::Installed;
 use crate::home::HomeLayout;
 use crate::oplog::{sha256_hex, Oplog};
 use crate::supervisor::{
@@ -82,6 +83,8 @@ pub struct DoctorOptions {
     pub check_timeout: Duration,
     pub oplog_tail_threshold: u64,
     pub oplog_tail_lines: usize,
+    /// Asked by the user in the app: what is only the user's is mentioned.
+    pub for_the_user: bool,
 }
 
 impl Default for DoctorOptions {
@@ -97,6 +100,7 @@ impl Default for DoctorOptions {
             check_timeout: DEFAULT_CHECK_TIMEOUT,
             oplog_tail_threshold: OPLOG_TAIL_THRESHOLD,
             oplog_tail_lines: OPLOG_TAIL_LINES,
+            for_the_user: false,
         }
     }
 }
@@ -270,6 +274,25 @@ pub fn run(
         plans.push(Plan::new(
             "runtime-replay-states",
             "informational; remove one with `sysemble state rm <id>`",
+            Box::new(move || (true, said)),
+        ));
+    }
+    if let Some(images) = Installed::images(&home) {
+        let said = images.doctor_line("local image(s)", "the user removes them in the app");
+        plans.push(Plan::new(
+            "runtime-local-images",
+            "informational; the user removes one in the app",
+            Box::new(move || (true, said)),
+        ));
+    }
+    if let Some(installs) = Installed::installations(&home).filter(|_| options.for_the_user) {
+        let said = installs.doctor_line(
+            "installation(s) under way",
+            "they are finished or given up in the app",
+        );
+        plans.push(Plan::new(
+            "runtime-installs",
+            "informational; finish one or give it up in the app",
             Box::new(move || (true, said)),
         ));
     }
@@ -1505,6 +1528,7 @@ mod tests {
             check_timeout: Duration::from_millis(800),
             oplog_tail_threshold: OPLOG_TAIL_THRESHOLD,
             oplog_tail_lines: OPLOG_TAIL_LINES,
+            for_the_user: false,
         }
     }
 

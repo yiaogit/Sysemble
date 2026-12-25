@@ -164,6 +164,20 @@ pub(super) fn peer_step_refusal(
     None
 }
 
+/// A `verify.run` whose peer target has disks beside its main one: a
+/// verdict puts one disk in place, and leaving one out would judge another
+/// machine than the one defined (design 0031 §6.2).
+pub(super) fn verdict_disks_refusal() -> ApiError {
+    peer_refusal(
+        PeerGate::VerifyRun,
+        "later",
+        None,
+        None,
+        "平级被测机的封闭判定还不能带额外的盘",
+        "去掉定义里的 `disks`，或先用自测（`check.run`）",
+    )
+}
+
 impl Supervisor {
     pub(super) fn peer_host(&self) -> Arc<dyn peer::PeerHost> {
         self.config.peer_host.clone().unwrap_or_else(|| {
@@ -202,6 +216,8 @@ impl Supervisor {
         )
         .with_socket_stem(HomeLayout::new(&self.config.home).peer_socket_stem())
         .with_window(Arc::clone(&self.windows), WindowKey::target(name, target))
+        .with_local_images(Arc::clone(&self.local_images))
+        .with_gb(self.config.disk_gb)
     }
 
     /// The driver of a verdict's own peer target. Its directory is
@@ -453,6 +469,13 @@ impl Supervisor {
             }
         }
         self.reserve_peer(&format!("{name}/{target}"), memory_mb, false)
+    }
+
+    /// Whether an installation machine with `memory_mb` may start (design
+    /// 0031 §5): counted like a peer target, under the label its driver has.
+    /// To be held until it has started.
+    pub(super) fn install_room(&self, label: &str, memory_mb: u64) -> Result<Room, ApiError> {
+        self.reserve_peer(label, memory_mb, false)
     }
 
     /// Stop every peer target of workspace `name`, keeping each (its

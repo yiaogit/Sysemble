@@ -22,6 +22,11 @@ Covered acceptance rows (task M1-2, session H):
      guest bootstrap insists on the repo share (do not modify the guest)
  12  helper killed -9: VM disappears, state.json still identifies the boot
 
+And for a peer target (`--mode target`, design 0031 section 7):
+ D1  --data-disk, --disc, --usb-disk, --usb-disk-ro: what the guest sees, in
+     which order, and what it can write to
+ D2  `shutdown`: refused while paused; otherwise the guest powers off, exit 0
+
 Rows 13 (tools/e2e/env_real.sh) and 14 (vm_test.sh --boot) are separate runs;
 they are not duplicated here.
 
@@ -226,7 +231,9 @@ class Helper:
         if control:
             args += ["--control-stdin"]
         args += list(extra_args)
+        self._spawn(args, stdin_fd, env_extra)
 
+    def _spawn(self, args, stdin_fd=None, env_extra=None):
         stdin = stdin_fd if stdin_fd is not None else subprocess.PIPE
         env = dict(os.environ)
         if env_extra:
@@ -298,11 +305,11 @@ class Helper:
             # Replies that arrive before the ready event are kept for the
             # caller (the early-status check) and otherwise ignored here.
 
-    def send(self, command, timeout=10):
+    def send(self, command, timeout=10, **fields):
         if self.proc.stdin is None:
             raise AssertionError("this helper has no writable stdin")
         started = now_ms()
-        self.proc.stdin.write(json.dumps({"cmd": command}) + "\n")
+        self.proc.stdin.write(json.dumps({"cmd": command, **fields}) + "\n")
         self.proc.stdin.flush()
         deadline = time.perf_counter() + timeout
         while True:
@@ -381,6 +388,69 @@ class Helper:
             pass
 
 
+class Target(Helper):
+    """One `serve --mode target` child. Its disk is prepare_target_image's, so
+    the guest has a root shell on the serial port: the only way in there is."""
+
+    def __init__(self, state_dir, disk, extra_args=()):
+        self.state_dir = state_dir
+        self.events = []
+        self.returncode = None
+        self.stderr_path = os.path.join(state_dir, "helper.log")
+        self._stderr = open(self.stderr_path, "ab")
+        self.commands = 0
+        self._spawn([
+            HELPER, "serve", "--mode", "target",
+            "--state-dir", state_dir,
+            "--name", "peer",
+            "--disk", disk,
+            "--cpus", "2",
+            "--memory-mb", "2048",
+            "--control-stdin",
+        ] + list(extra_args))
+
+    def serial(self):
+        return read_text(os.path.join(self.state_dir, "serial.log"))
+
+    def wait_shell(self, timeout=150):
+        deadline = time.perf_counter() + timeout
+        while "root@" not in self.serial():
+            if self.proc.poll() is not None:
+                raise AssertionError("the helper ended with %r before the shell"
+                                     % self.proc.returncode)
+            if time.perf_counter() >= deadline:
+                raise AssertionError("no root shell on the serial port in %ss: %r"
+                                     % (timeout, self.serial()[-600:]))
+            time.sleep(0.2)
+        # The kernel writes to the same console: not into our answers.
+        self.shell("dmesg -n 1")
+
+    def shell(self, command, timeout=60):
+        """Run `command` in the guest: its exit code and its output."""
+        self.commands += 1
+        # The answer is one line that no kernel message, echo or line end can
+        # be mistaken for: what is typed has `%s` where the answer has values.
+        line = ("o=$( { %s; } 2>&1 ); r=$?; "
+                "printf '\\nTS%%s:%%s:%%s:TE\\n' %d $r \"$(printf %%s \"$o\" | base64 -w0)\"\n"
+                % (command, self.commands))
+        reply, _ = self.send(
+            "serial", timeout=timeout,
+            data=base64.b64encode(line.encode("utf-8")).decode("ascii"),
+        )
+        if reply.get("ok") is not True:
+            raise AssertionError("the serial port refused a command: %r" % reply)
+        wanted = re.compile(r"TS%d:(\d+):([A-Za-z0-9+/=]*):TE" % self.commands)
+        deadline = time.perf_counter() + timeout
+        while time.perf_counter() < deadline:
+            found = wanted.search(self.serial())
+            if found:
+                output = base64.b64decode(found.group(2)).decode("utf-8", "replace")
+                return int(found.group(1)), output
+            time.sleep(0.05)
+        raise AssertionError("no answer in %ss to %r; the serial port ends with %r"
+                             % (timeout, command, self.serial()[-600:]))
+
+
 class Driver:
     def __init__(self):
         self.root = tempfile.mkdtemp(prefix="sysemble-m1-helper-", dir="/tmp")
@@ -390,6 +460,8 @@ class Driver:
             check=True,
         )
         self.key_pub = read_text(self.key + ".pub").strip()
+        # prepare_target_image's disk, made by the first case that needs it.
+        self.target_image = None
 
     def state_dir(self, name):
         path = os.path.join(self.root, name)
@@ -2174,6 +2246,322 @@ def test_22_runner_tight(driver):
 
 
 # ---------------------------------------------------------------------------
+# Peer targets: further disks and the power button (design 0031 section 7)
+# ---------------------------------------------------------------------------
+
+MIB = 1024 * 1024
+TARGET_IMAGE_URL = "https://cloud.debian.org/images/cloud/trixie/latest"
+TARGET_IMAGE_NAME = "debian-13-generic-arm64"
+
+# Inside a workspace, as root: the distribution's image, when it is to be
+# fetched, and a root login on the serial port put into it. The same steps as
+# in tools/e2e/lib/mp_segment.sh.
+TARGET_PREPARE = r"""#!/bin/sh
+set -eu
+cd /run/sysemble
+if [ "$1" = fetch ]; then
+  curl -fsSL --retry 3 -o SHA512SUMS "@URL@/SHA512SUMS"
+  want=$(awk '$2 == "@NAME@.qcow2" { print $1 }' SHA512SUMS)
+  [ -n "$want" ] || { echo "the publisher's sums do not name the image" >&2; exit 5; }
+  curl -fsSL --retry 3 -o image.qcow2 "@URL@/@NAME@.qcow2"
+  got=$(sha512sum image.qcow2 | awk '{ print $1 }')
+  [ "$got" = "$want" ] || { echo "digest mismatch" >&2; exit 5; }
+  qemu-img convert -O raw image.qcow2 target.img
+  rm -f image.qcow2 SHA512SUMS
+fi
+dev=$(losetup -fP --show /run/sysemble/target.img)
+trap 'umount /mnt/target 2>/dev/null || true; losetup -d "$dev" 2>/dev/null || true' EXIT
+udevadm settle 2>/dev/null || sleep 1
+root=""
+for part in "$dev"p*; do
+  if [ "$(blkid -o value -s TYPE "$part" 2>/dev/null)" = ext4 ]; then root=$part; break; fi
+done
+[ -n "$root" ] || { echo "no ext4 partition" >&2; exit 4; }
+mkdir -p /mnt/target
+mount "$root" /mnt/target
+unit=/mnt/target/etc/systemd/system/serial-getty@hvc0.service.d
+mkdir -p "$unit"
+cat >"$unit/autologin.conf" <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --noclear %I 115200 vt220
+UNIT
+sync
+echo injected
+"""
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(4 * MIB), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def clone_file(source, target):
+    if subprocess.run(["cp", "-c", source, target], capture_output=True).returncode != 0:
+        shutil.copyfile(source, target)
+
+
+def kept_target_image():
+    """The raw image without a login: the one SYSEMBLE_VM_TARGET_IMAGE names,
+    or the one tools/e2e keeps while it still has the digest it was kept
+    under. None: it has to be fetched."""
+    named = os.environ.get("SYSEMBLE_VM_TARGET_IMAGE", "")
+    if named:
+        if not os.path.isfile(named):
+            raise AssertionError("SYSEMBLE_VM_TARGET_IMAGE is not a file: %s" % named)
+        return named
+    raw = os.path.join(REPO, "target", "e2e-cache", "mp", TARGET_IMAGE_NAME + ".raw")
+    try:
+        wanted = read_json(raw[:-len(".raw")] + ".json").get("raw_sha256")
+    except (OSError, json.JSONDecodeError):
+        return None
+    if wanted and os.path.isfile(raw) and file_sha256(raw) == wanted:
+        return raw
+    return None
+
+
+def prepare_target_image(driver):
+    """A disk that boots through EFI to a root shell on its serial port.
+
+    As the peer target checks of tools/e2e do it: a distribution's arm64 cloud
+    image, changed inside a workspace. The image of a workspace itself has no
+    boot loader and does not boot as a target.
+    """
+    if driver.target_image:
+        return driver.target_image
+    state = driver.state_dir("target-prep")
+    control = os.path.join(state, "control")
+    disk = os.path.join(control, "target.img")
+    kept = kept_target_image()
+    if kept:
+        clone_file(kept, disk)
+        os.chmod(disk, 0o600)
+    with open(os.path.join(control, "prepare.sh"), "w", encoding="utf-8") as handle:
+        handle.write(TARGET_PREPARE.replace("@URL@", TARGET_IMAGE_URL)
+                     .replace("@NAME@", TARGET_IMAGE_NAME))
+    helper = Helper(state, ["--no-repo"], repo=False)
+    try:
+        event = helper.wait_event("ready", timeout=180)
+        helper.ip = event["guest_ip"]
+        guest = Guest.prepare(helper.ip, state, driver.key)
+        guest.wait(timeout=30)
+        result = guest.ssh(
+            "sudo sh /run/sysemble/prepare.sh " + ("have" if kept else "fetch"), timeout=900,
+        )
+        if result.returncode != 0 or "injected" not in result.stdout:
+            raise AssertionError("preparing the target's image: rc=%d stdout=%r stderr=%r"
+                                 % (result.returncode, result.stdout[-300:],
+                                    result.stderr[-300:]))
+        helper.close_stdin()
+        helper.wait_exit(timeout=20)
+        prepared = os.path.join(driver.root, "target.img")
+        os.rename(disk, prepared)
+        driver.target_image = prepared
+        info("target image: %s" % (kept or "fetched in a workspace"))
+        return prepared
+    finally:
+        helper.finish()
+        shutil.rmtree(state, ignore_errors=True)
+
+
+def start_target(driver, name, extra_args=()):
+    """A target booted to its shell, and what its `ready` event said."""
+    image = prepare_target_image(driver)
+    state = driver.state_dir(name)
+    disk = os.path.join(state, "disk.img")
+    clone_file(image, disk)
+    target = Target(state, disk, extra_args)
+    try:
+        ready = target.wait_event("ready", timeout=90)
+        target.wait_shell()
+        return target, ready
+    except Exception as error:
+        target.finish()
+        log = target.stderr_text()[-600:]
+        shutil.rmtree(state, ignore_errors=True)
+        raise AssertionError("%s; the helper's log ends with %r" % (error, log)) from error
+
+
+def text_image(path, text, size_mb):
+    """A raw image that begins with `text`."""
+    with open(path, "wb") as handle:
+        handle.write(text.encode("ascii"))
+        handle.truncate(size_mb * MIB)
+    return path
+
+
+def begins_with(path, text):
+    with open(path, "rb") as handle:
+        return handle.read(len(text)) == text.encode("ascii")
+
+
+def target_disks(target):
+    """Every disk of the guest: name -> bytes, whether it is read-only, and
+    for one on USB its place there (controller, bus, ports)."""
+    code, output = target.shell(
+        "for b in /sys/block/vd* /sys/block/sd*; do [ -e $b ] || continue; "
+        "echo $(basename $b) $(cat $b/size) $(cat $b/ro) $(readlink -f $b); done"
+    )
+    if code != 0:
+        raise AssertionError("cannot list the guest's disks: rc=%d %r" % (code, output))
+    disks = {}
+    for line in output.splitlines():
+        name, sectors, read_only, path = line.split(None, 3)
+        place = re.search(r"/([^/]+)/usb(\d+)/(?:[^/]+/)*?\d+-([\d.]+)/\d+-[\d.]+:", path)
+        disks[name] = {
+            "bytes": int(sectors) * 512,
+            "ro": read_only == "1",
+            "usb": place and (place.group(1), int(place.group(2)),
+                              [int(port) for port in place.group(3).split(".")]),
+        }
+    return disks
+
+
+def test_23_target_disks(driver):
+    """D1: two data disks, a disc and two sticks beside the main disk."""
+    files = os.path.join(driver.root, "target-files")
+    os.makedirs(files, exist_ok=True)
+    data_a = text_image(os.path.join(files, "data-a.img"), "D1-DATA-A", 32)
+    data_b = text_image(os.path.join(files, "data-b.img"), "D1-DATA-B", 48)
+    disc = text_image(os.path.join(files, "disc.iso"), "D1-DISC", 8)
+    stick = text_image(os.path.join(files, "stick.img"), "D1-STICK", 16)
+    fixed = text_image(os.path.join(files, "stick-ro.img"), "D1-FIXED", 24)
+    untouched = {path: file_sha256(path) for path in (disc, fixed)}
+    # Not in the order the guest is to see: the disc first, as the runtime
+    # gives it, and the kinds mixed.
+    target, ready = start_target(driver, "d1-target-disks", [
+        "--disc", disc, "--data-disk", data_a, "--usb-disk", stick,
+        "--data-disk", data_b, "--usb-disk-ro", fixed,
+    ])
+    try:
+        # USB is still being looked through when the shell is there.
+        deadline = time.perf_counter() + 30
+        disks = target_disks(target)
+        while (len([name for name in disks if name.startswith("sd")]) < 3
+               and time.perf_counter() < deadline):
+            time.sleep(0.5)
+            disks = target_disks(target)
+        info("D1 disks of the guest: %r" % disks)
+
+        main_bytes = os.path.getsize(os.path.join(target.state_dir, "disk.img"))
+        virtio = {name: disk["bytes"] for name, disk in disks.items() if name.startswith("vd")}
+        check(
+            virtio == {"vda": main_bytes, "vdb": 32 * MIB, "vdc": 48 * MIB},
+            "D1 the main disk is vda, the data disks are vdb and vdc in the order given",
+            "%r" % virtio,
+        )
+        code, output = target.shell(
+            "head -c 9 /dev/vdb; head -c 9 /dev/vdc; "
+            "printf D1-WROTE- | dd of=/dev/vdb conv=notrunc,fsync status=none"
+        )
+        check(code == 0 and output == "D1-DATA-AD1-DATA-B"
+              and not disks.get("vdb", {}).get("ro", True),
+              "D1 a data disk has its file's content and can be written to",
+              "rc=%d output=%r" % (code, output))
+
+        # The names sda, sdb... say which was found first, not which comes
+        # first: the disks on USB are told apart by their size.
+        removable = {disk["bytes"] // MIB: name for name, disk in disks.items()
+                     if name.startswith("sd")}
+        if not check(set(removable) == {8, 16, 24},
+                     "D1 the disc and both sticks are there as removable storage",
+                     "MiB -> name: %r" % removable):
+            return
+        for size, words, label in [(8, "D1-DISC", "the disc"),
+                                   (24, "D1-FIXED", "a stick given with --usb-disk-ro")]:
+            name = removable[size]
+            code, output = target.shell("head -c %d /dev/%s" % (len(words), name))
+            wrote, said = target.shell(
+                "printf D1-WROTE- | dd of=/dev/%s conv=notrunc,fsync status=none" % name
+            )
+            check(code == 0 and output == words and disks[name]["ro"] and wrote != 0,
+                  "D1 %s can be read, is read-only to the guest and takes no write" % label,
+                  "%s ro=%r read rc=%d %r, dd rc=%d %r"
+                  % (name, disks[name]["ro"], code, output, wrote, said[-160:]))
+        name = removable[16]
+        code, output = target.shell(
+            "head -c 8 /dev/%s; printf D1-WROTE- | dd of=/dev/%s conv=notrunc,fsync status=none"
+            % (name, name)
+        )
+        check(code == 0 and output == "D1-STICK" and not disks[name]["ro"],
+              "D1 a stick given with --usb-disk can be read and written to",
+              "%s rc=%d output=%r" % (name, code, output))
+
+        places = [disks[removable[size]]["usb"] for size in (8, 16, 24)]
+        check(None not in places and places == sorted(places),
+              "D1 on USB the disc comes first, then the sticks in the order given",
+              "disc, stick, read-only stick: %r" % places)
+
+        # Whether this machine's memory can be kept is the framework's to say.
+        support = ready.get("save_restore") or {}
+        info("D1 save_restore with removable storage: %r" % support)
+        check(support.get("supported") is True
+              or support.get("kind") == "system"
+              or (support.get("kind") == "configuration" and bool(support.get("error"))),
+              "D1 save_restore is the framework's answer, a refusal in its words",
+              "%r" % support)
+
+        reply, _ = target.send("stop")
+        rc = target.wait_exit(timeout=20)
+        check(reply.get("ok") is True and rc == 0, "D1 the helper exits 0 when told to stop",
+              "exit=%r" % rc)
+        check(begins_with(data_a, "D1-WROTE-") and begins_with(stick, "D1-WROTE-"),
+              "D1 what the guest wrote is in the files of the data disk and the stick")
+        changed = [path for path, digest in untouched.items() if file_sha256(path) != digest]
+        check(not changed, "D1 the files of the disc and the read-only stick are as they were",
+              "changed: %r" % changed)
+    finally:
+        target.finish()
+        shutil.rmtree(target.state_dir, ignore_errors=True)
+        shutil.rmtree(files, ignore_errors=True)
+
+
+def test_24_target_shutdown(driver):
+    """D2: the power button of a target without any further disk."""
+    target, _ = start_target(driver, "d2-target-shutdown")
+    try:
+        disks = target_disks(target)
+        check(sorted(disks) == ["vda"], "D2 without the options the guest has one disk",
+              "%r" % sorted(disks))
+        paused, _ = target.send("pause")
+        refused, _ = target.send("shutdown")
+        check(paused.get("ok") is True and refused.get("ok") is False
+              and refused.get("kind") == "paused" and bool(refused.get("error")),
+              "D2 shutdown is refused while the machine is paused", "%r" % refused)
+        resumed, _ = target.send("resume")
+        # Long enough for a press that had arrived after all to be acted on.
+        time.sleep(3)
+        code, output = target.shell("echo still-here; systemctl is-system-running")
+        check(resumed.get("ok") is True and "still-here" in output and "stopping" not in output,
+              "D2 the refused press reached the guest neither then nor later",
+              "rc=%d output=%r" % (code, output))
+
+        started = now_ms()
+        reply, answered_ms = target.send("shutdown")
+        check(reply.get("ok") is True and reply.get("state") == "running" and answered_ms < 1000,
+              "D2 shutdown is answered at once, before the guest is down",
+              "%r after %s" % (reply, fmt_ms(answered_ms)))
+        try:
+            rc = target.wait_exit(timeout=60)
+        except subprocess.TimeoutExpired:
+            rc = None
+        elapsed = now_ms() - started
+        target.drain()
+        reasons = [event.get("reason") for event in target.events
+                   if event.get("event") == "teardown"]
+        check(rc == 0 and reasons == ["guest-stopped"],
+              "D2 the guest powers off and the helper exits 0",
+              "exit=%r, %s, teardown reasons %r, serial ends with %r"
+              % (rc, fmt_ms(elapsed), reasons, target.serial()[-200:] if rc != 0 else ""))
+    finally:
+        target.finish()
+        shutil.rmtree(target.state_dir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -2320,6 +2708,8 @@ def main():
             ("W2", test_20_egress_off),
             ("W3", test_21_egress_combinations),
             ("W4", test_22_runner_tight),
+            ("D1", test_23_target_disks),
+            ("D2", test_24_target_shutdown),
         ]:
             if only and name not in only:
                 continue

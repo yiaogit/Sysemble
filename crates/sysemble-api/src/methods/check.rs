@@ -1260,9 +1260,17 @@ impl CheckDefinition {
             for value in values {
                 let wrong = match (name, value) {
                     ("image", MatrixValue::Text(path)) => {
-                        (!is_work_relative_path(path)).then(|| {
-                            format!("`{path}` must be a path under /work (not absolute, no `..`)")
-                        })
+                        if super::local_image_name(path).is_some() {
+                            Some(format!(
+                                "`{path}` is a local image, and a matrix varies only images under /work"
+                            ))
+                        } else {
+                            (!is_work_relative_path(path)).then(|| {
+                                format!(
+                                    "`{path}` must be a path under /work (not absolute, no `..`)"
+                                )
+                            })
+                        }
                     }
                     ("firmware", MatrixValue::Text(text)) => match text.as_str() {
                         "uefi" => None,

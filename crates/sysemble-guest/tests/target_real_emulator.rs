@@ -273,6 +273,7 @@ impl Bench {
             disks: vec![LaunchDisk {
                 blank_gb: Some(1),
                 path: None,
+                writable: false,
             }],
             ssh_guest_port: None,
             ssh_host_port: None,
@@ -694,6 +695,7 @@ fn images_that_point_outside_themselves_are_refused_as_the_real_tool_reports_the
         as_extra.disks = vec![LaunchDisk {
             blank_gb: None,
             path: Some(image.to_string_lossy().into_owned()),
+            writable: false,
         }];
         for (role, launch) in [("main", as_main), ("extra", as_extra)] {
             let error = bench.driver.up(&launch).unwrap_err();

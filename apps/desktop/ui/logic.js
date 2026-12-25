@@ -8,7 +8,7 @@
 
   // Views whose text contains relative times ("12 min ago"). Only these are
   // redrawn when the minute changes; the others show no such text.
-  const CLOCKED_VIEWS = new Set(["inbox", "stations", "records", "tree", "log"]);
+  const CLOCKED_VIEWS = new Set(["inbox", "stations", "installs", "records", "tree", "log"]);
 
   // The page is rebuilt whenever this string changes, and a rebuild closes an
   // open menu and drops the keyboard focus. So it may change only when what
@@ -642,6 +642,11 @@
     };
   }
 
+  // The same from the `window` of a target's or an installation's status.
+  function saidWindow(said) {
+    return said ? { known: said.known === true, open: Boolean(said.open), fullscreen: Boolean(said.fullscreen), asOf: said.as_of || null } : null;
+  }
+
   // What the page knows of a target from an answer of `target.status`:
   // `{env, name, backend, window, devices, forwards, suspend, at}`. Only a
   // peer target has a window, devices of its own (`targetDevices`), forwards
@@ -651,10 +656,7 @@
   function targetKnown(before, env, name, answer, nowMs) {
     const data = answer && answer.ok === true ? answer.data : null;
     if (data && typeof data.backend === "string") {
-      const said = data.backend === "peer" ? data.window : null;
-      const window = said
-        ? { known: said.known === true, open: Boolean(said.open), fullscreen: Boolean(said.fullscreen), asOf: said.as_of || null }
-        : null;
+      const window = data.backend === "peer" ? saidWindow(data.window) : null;
       return { env, name, backend: data.backend, window, devices: targetDevices(data), forwards: Array.isArray(data.forwards) ? data.forwards : [], suspend: data.suspend || null, at: nowMs };
     }
     if (!before || before.env !== env || before.name !== name) return null;
@@ -738,9 +740,10 @@
   // runtime's own sentence, for what was done in the window or by the
   // system, as `{text}`; for a request from this page, whose summary only
   // names it, the target and what was asked, as `{name, act}`. Null for
-  // every other row.
+  // every other row. What a person asked of an installation's window is read
+  // by `installRecord`.
   function windowRecord(record) {
-    if (!record || (record.method !== "env.window" && record.method !== "target.window")) return null;
+    if (!record || (record.method !== "env.window" && record.method !== "target.window" && record.method !== "install.window")) return null;
     const summary = String(record.summary || "").trim();
     if (!summary) return null;
     const asked = /^window: (?:(\S+) )?(open|close)(?: fullscreen (on|off))?$/.exec(summary);
@@ -962,6 +965,190 @@
         const lead = /^(?:suspend: )?(?:([a-z][a-z0-9-]*):? )?$/.exec(summary.slice(0, -sentence.length));
         if (lead) return { act, target: lead[1] || null };
       }
+    }
+    return null;
+  }
+
+  /* ------------- machines installed from a disc, local images (0031) */
+
+  // The limits and defaults of the methods (methods/install.rs), so that a
+  // form says what is wrong before anything is sent. `disk` is no default of
+  // theirs, only what the form begins with.
+  const INSTALL = { disk: 20, diskMax: 64, envDiskMax: 1024, disksMax: 4, cpus: 2, cpusMax: 8, memory: 4096, memoryMin: 512 };
+  const INSTALL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+  const GIB = 1024 ** 3;
+
+  const plain = (text) => String(text === undefined || text === null ? "" : text).normalize("NFKC").trim();
+  const wholeNumber = (text, least, most) => (/^[0-9]{1,9}$/.test(plain(text)) && Number(plain(text)) >= least && Number(plain(text)) <= most ? Number(plain(text)) : null);
+
+  // A file as it is dropped or pasted: some programs give its address
+  // ("file:///Users/me/a%20b.iso") in place of its path.
+  function filePath(text) {
+    const typed = String(text || "").trim();
+    const address = /^file:\/\/(?:localhost)?(\/[^\r\n]*)/.exec(typed);
+    if (!address) return typed;
+    try {
+      return decodeURIComponent(address[1]);
+    } catch {
+      return address[1];
+    }
+  }
+
+  // The form for a new installation as the arguments of its command. Nothing
+  // in `cpus` or `memory` leaves the choice to the runtime. `problems`:
+  // [{field, code, least, most}] in the order of the fields.
+  function installDraft(form, home) {
+    const problems = [];
+    const name = plain(form.name);
+    if (!INSTALL_NAME.test(name)) problems.push({ field: "name", code: name ? "name" : "empty" });
+    const iso = hostPath(filePath(form.iso), home);
+    if (iso.problem) problems.push({ field: "iso", code: iso.problem });
+    const number = (field, least, most, optional) => {
+      if (optional && !plain(form[field])) return null;
+      const value = wholeNumber(form[field], least, most);
+      if (value === null) problems.push({ field, code: most === Infinity ? "least" : "between", least, most });
+      return value;
+    };
+    const diskGb = number("disk", 1, INSTALL.diskMax);
+    const cpus = number("cpus", 1, INSTALL.cpusMax, true);
+    const memoryMb = number("memory", INSTALL.memoryMin, Infinity, true);
+    return { problems, args: { name, iso: iso.path, diskGb, cpus, memoryMb } };
+  }
+
+  // The new size of a disk that is `bytes` long now (null: not known here,
+  // and the runtime says so if it is not larger). `most` is in GiB.
+  function growDraft(form, bytes, most) {
+    const diskGb = wholeNumber(form.disk, 1, most);
+    if (diskGb === null) return { problems: [{ field: "disk", code: "between", least: 1, most }], args: {} };
+    if (typeof bytes === "number" && diskGb * GIB <= bytes) return { problems: [{ field: "disk", code: "larger" }], args: {} };
+    return { problems: [], args: { diskGb } };
+  }
+
+  // A disk to add: an empty one, or a stick image, which is writable only
+  // when that was chosen.
+  function blankDraft(form) {
+    const sizeGb = wholeNumber(form.size, 1, INSTALL.diskMax);
+    return { problems: sizeGb === null ? [{ field: "size", code: "between", least: 1, most: INSTALL.diskMax }] : [], args: { sizeGb, image: null, readonly: null } };
+  }
+  function stickDraft(form, home) {
+    const image = hostPath(filePath(form.image), home);
+    return { problems: image.problem ? [{ field: "image", code: image.problem }] : [], args: { sizeGb: null, image: image.path, readonly: form.mode !== "rw" } };
+  }
+
+  // What can be done to an installation now. `act`: what the page is having
+  // done to it, or null; one thing at a time, and nothing while it is being
+  // made into an image. `finish` is "yes", or why not: "blank", an image has
+  // the main disk only and an empty one is still there.
+  function installActions(install, act) {
+    const state = install.state;
+    const disks = install.disks || [];
+    const idle = state === "running" || state === "stopped";
+    return {
+      busy: Boolean(act) || !idle,
+      stop: state === "running",
+      start: state === "stopped",
+      finish: !idle ? null : disks.some((disk) => disk.kind === "blank") ? "blank" : "yes",
+      abandon: idle,
+      disks: state === "stopped",
+      attach: state === "stopped" && disks.length < INSTALL.disksMax,
+    };
+  }
+
+  // How far the disk has been read for its checksum: `{done, total, percent}`,
+  // null while that is not said (the machine is still shutting down).
+  function installProgress(install) {
+    const said = install && install.progress;
+    if (!said || !(said.total_bytes > 0)) return null;
+    const done = Math.min(said.done_bytes, said.total_bytes);
+    return { done, total: said.total_bytes, percent: Math.floor((done / said.total_bytes) * 100) };
+  }
+
+  // The page is drawn again when this changes; when a window was last heard
+  // of changes with every read and is shown only while it is not confirmed.
+  const installsKey = (known) => JSON.stringify(known, (key, value) => (key === "window" && value && value.known ? { ...value, as_of: null } : value));
+
+  // The memory the installations take of the budget, for `machineBudget`.
+  function installMachines(installs) {
+    return (installs || []).map((install) => ({ peer: true, state: install.state, memory_mb: install.memory_mb }));
+  }
+
+  // Whether "Grow the main disk" is offered for a machine: `{enabled, why}`,
+  // null for a target (its disk is its definition's). `why`: "running" or
+  // "suspended".
+  function growOffer(view, target) {
+    if (target || !view || !view.list) return null;
+    if (keptOf(view)) return { enabled: false, why: "suspended" };
+    const still = view.list.state === "stopped" || view.list.state === "failed";
+    return still ? { enabled: true, why: null } : { enabled: false, why: "running" };
+  }
+
+  // The command in the runtime's note on a grown disk, to copy: what stands
+  // between its first two backquotes.
+  function notedCommand(note) {
+    const found = /`([^`]+)`/.exec(String(note || ""));
+    return found ? found[1] : null;
+  }
+
+  // What the question before quitting has to say. `title`: "one", "many",
+  // "jobs", "install" or "finishing"; `stops`: workspaces or jobs are
+  // stopped; `cuts`: these installation machines lose their power; `breaks`:
+  // these are being made into an image, which is broken off.
+  function quitSays(plan) {
+    const names = (field) => (plan && Array.isArray(plan[field]) ? plan[field] : []);
+    const envs = names("running_envs");
+    const cuts = names("running_installs");
+    const breaks = names("finishing_installs");
+    const own = cuts.length > 0 || breaks.length > 0;
+    const stops = envs.length > 0 || names("running_jobs").length > 0 || !own;
+    return {
+      title: envs.length > 1 ? "many" : envs.length === 1 ? "one" : cuts.length > 0 ? "install" : breaks.length > 0 ? "finishing" : "jobs",
+      stops,
+      cuts,
+      breaks,
+    };
+  }
+
+  // The place of a row that is about no workspace: an installation or a
+  // local image, by the mark the runtime puts before its name.
+  function markedPlace(target) {
+    const found = /^(install|image):([a-z][a-z0-9-]*)$/.exec(String(target || ""));
+    return found ? { kind: found[1], name: found[2] } : null;
+  }
+
+  // What a row about an installation, a local image or a grown disk says,
+  // from the runtime's sentences in either language: `{act, name, file, gb,
+  // disk}`, or null when it does not read as expected.
+  const INSTALL_ROWS = [
+    ["start", "开始安装 {name}：安装盘 {file}，盘 {gb} GB", "start installing {name}: disc {file}, disk {gb} GB"],
+    ["window_open", "打开安装 {name} 的窗口", "open the window of installation {name}"],
+    ["window_full", "打开安装 {name} 的窗口并全屏", "open the window of installation {name}, full screen"],
+    ["window_close", "收起安装 {name} 的窗口", "close the window of installation {name}"],
+    ["cut", "给安装机 {name} 断电", "cut the power of installation machine {name}"],
+    ["stop", "请安装机 {name} 关机", "ask installation machine {name} to shut down"],
+    ["with_disc", "再起安装机 {name}，挂着安装盘", "start installation machine {name} again, with the disc"],
+    ["without_disc", "再起安装机 {name}，不带安装盘", "start installation machine {name} again, without the disc"],
+    ["stick_rw", "给安装机 {name} 挂上 U 盘镜像 {file}（可写）", "attach USB stick image {file} to installation machine {name} (writable)"],
+    ["stick_ro", "给安装机 {name} 挂上 U 盘镜像 {file}（只读）", "attach USB stick image {file} to installation machine {name} (read-only)"],
+    ["blank", "给安装机 {name} 加一块 {gb} GB 的空盘", "add an empty disk of {gb} GB to installation machine {name}"],
+    ["detach", "从安装机 {name} 去掉盘 {disk}", "take disk {disk} away from installation machine {name}"],
+    ["grow", "安装机 {name} 的主盘扩容到 {gb} GB", "grow the main disk of installation machine {name} to {gb} GB"],
+    ["finish", "完成安装 {name}，存成本机镜像", "finish installation {name} as a local image"],
+    ["abandon", "放弃安装 {name}，全部删掉", "give up installation {name} and delete it"],
+    ["image_rm", "删除本机镜像 {name}", "delete local image {name}"],
+    ["image_grow", "本机镜像 {name} 扩容到 {gb} GB", "grow local image {name} to {gb} GB"],
+    ["env_grow", "工位主盘扩容到 {gb} GB", "workspace main disk grown to {gb} GB"],
+  ];
+  const ROW_PARTS = { name: "[a-z][a-z0-9-]*", file: ".+", gb: "[0-9]+", disk: "d[0-9]+" };
+  // What came of it follows the sentence: the checksum of the image.
+  const rowPattern = (sentence) =>
+    new RegExp(`^${sentence.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{(\w+)\}/g, (whole, part) => `(?<${part}>${ROW_PARTS[part]})`)}(?:(?:，|, )sha256 [0-9a-f]+)?$`);
+  const INSTALL_PATTERNS = INSTALL_ROWS.flatMap(([act, ...sentences]) => sentences.map((sentence) => ({ act, pattern: rowPattern(sentence) })));
+  function installRecord(record) {
+    if (!record || !(/^(install\.|image\.(rm|grow)$)/.test(record.method) || record.method === "env.grow")) return null;
+    const summary = String(record.summary || "").trim();
+    for (const { act, pattern } of INSTALL_PATTERNS) {
+      const found = pattern.exec(summary);
+      if (found) return { act, ...found.groups };
     }
     return null;
   }
@@ -1437,7 +1624,7 @@
   function recordKind(record) {
     const method = String((record && record.method) || "");
     if (method === "env.takeover" || method === "env.handback") return "control";
-    if (method === "env.window" || method === "target.window" || method === "target.input" || method === "target.display") return "control";
+    if (method === "env.window" || method === "target.window" || method === "install.window" || method === "target.input" || method === "target.display") return "control";
     if (/^(approval|review|gate|credential)\./.test(method) || method === "baseline.waive" || method === "check.confirm" || method === "evidence.sign") return "decision";
     if (method === "target.forward" || method === "target.suspend") return "machine"; // as those of the workspace
     if (method === "env.exec" || method === "env.run" || /^(target|job|check|claim|verify|bisect|net|evidence|image|checkpoint|state)\./.test(method)) return "command";
@@ -1448,7 +1635,7 @@
   // what happened to the machine, not every command that ran in it.
   const TIMELINE_METHODS = new Set([
     "env.takeover", "env.handback", "env.window", "target.window", "env.restore", "env.reset", "env.up", "env.down",
-    "env.suspend", "target.suspend", "credential.attach", "credential.detach", "check.confirm",
+    "env.suspend", "target.suspend", "env.grow", "credential.attach", "credential.detach", "check.confirm",
   ]);
 
   // Which target a row is about: its name, or null when it is about the
@@ -1621,6 +1808,15 @@
     if (act === "accept") return { act, danger: false, effects: ["accept_content", "accept_until_edited", "accept_counts"], undo: "accept" };
     if (act === "compare") return { act, danger: false, effects: ["two_machines", "machine_untouched"], undo: "compare" };
     if (act === "state_rm") return { act, danger: true, effects: ["state_gone", "state_replays_stay"], undo: "none" };
+    // An installation machine (design 0031). `running`: it runs now;
+    // `disc`: its last start was with the installer disc.
+    if (act === "install_cut") return { act, danger: true, effects: ["power_cut", "install_disks_stay"], undo: "install_cut" };
+    if (act === "install_finish") {
+      return { act, danger: false, effects: [...(known.disc ? ["try_without_disc"] : []), ...(known.running ? ["power_off_first"] : []), "install_read_through", "install_becomes_image", "install_files_stay"], undo: "install_finish" };
+    }
+    if (act === "install_abandon") return { act, danger: true, effects: [...(known.running ? ["power_cut"] : []), "install_gone", "install_files_stay"], undo: "none" };
+    if (act === "install_detach") return { act, danger: true, effects: ["blank_gone"], undo: "none" };
+    if (act === "image_rm") return { act, danger: true, effects: ["image_gone", "image_copies_stay", "image_named_no_more"], undo: "none" };
     if (act === "attach") return { act, danger: false, effects: ["agent_uses", "until_stopped"], undo: "attach" };
     if (act === "credential_rm") {
       return { act, danger: true, effects: known.attached > 0 ? ["off_everywhere", "keychain"] : ["keychain"], undo: "none" };
@@ -2337,7 +2533,7 @@
   const MOVED_VIEWS = { tree: "stations", machines: "stations", evidence: "records", log: "records", todo: "inbox" };
   function viewOf(name) {
     const view = MOVED_VIEWS[name] || name;
-    return ["inbox", "stations", "records", "settings", "builder"].includes(view) ? view : null;
+    return ["inbox", "stations", "installs", "records", "settings", "builder"].includes(view) ? view : null;
   }
 
   const api = {
@@ -2430,6 +2626,23 @@
     windowControls,
     windowRequest,
     windowRecord,
+    saidWindow,
+    INSTALL,
+    INSTALL_ROWS,
+    filePath,
+    installDraft,
+    growDraft,
+    blankDraft,
+    stickDraft,
+    installActions,
+    installProgress,
+    installsKey,
+    installMachines,
+    growOffer,
+    notedCommand,
+    quitSays,
+    markedPlace,
+    installRecord,
     screenTakesInput,
     deskOf,
     deskReads,

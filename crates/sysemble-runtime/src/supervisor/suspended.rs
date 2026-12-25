@@ -114,7 +114,7 @@ impl Belongs {
 pub struct Place {
     dir: PathBuf,
     disk: &'static str,
-    beside: &'static [&'static str],
+    beside: Vec<String>,
 }
 
 impl Place {
@@ -122,26 +122,30 @@ impl Place {
         Self {
             dir: dir.to_path_buf(),
             disk: "vm-disk.img",
-            beside: &[],
+            beside: Vec::new(),
         }
     }
 
-    /// `dir`: the peer target's own directory (`<store>/peer`).
-    pub fn peer(dir: &Path) -> Self {
+    /// `dir`: the peer target's own directory (`<store>/peer`). `disks`:
+    /// those in it beside the main one that the machine can write to (design
+    /// 0031 §6.1): what the guest has open on them belongs to its memory too.
+    pub fn peer(dir: &Path, disks: impl IntoIterator<Item = String>) -> Self {
         Self {
             dir: dir.to_path_buf(),
             disk: crate::target::peer::clone::DISK_NAME,
-            beside: &["efi-vars.fd"],
+            beside: std::iter::once(crate::local_images::EFI_FILE.to_string())
+                .chain(disks)
+                .collect(),
         }
     }
 
     /// The machine's files and what each is called among the kept ones. A
     /// file beside the disk that is not in `from` is passed over.
-    fn files<'a>(&'a self, from: &'a Path) -> impl Iterator<Item = (PathBuf, &'static str)> + 'a {
+    fn files<'a>(&'a self, from: &'a Path) -> impl Iterator<Item = (PathBuf, &'a str)> + 'a {
         std::iter::once((self.dir.join(self.disk), DISK)).chain(
             self.beside
                 .iter()
-                .map(|name| (self.dir.join(name), *name))
+                .map(|name| (self.dir.join(name), name.as_str()))
                 .filter(move |(_, kept)| from.join(kept).exists()),
         )
     }
@@ -151,9 +155,12 @@ impl Place {
         self.dir.join(KEPT).join(MEMORY)
     }
 
-    /// The size of the machine's disk file, for hosts that copy it.
+    /// The size of the machine's files that are kept, for hosts that copy
+    /// them.
     pub fn disk_bytes(&self) -> u64 {
-        fs::metadata(self.dir.join(self.disk)).map_or(0, |file| file.len())
+        self.files(&self.dir)
+            .map(|(file, _)| fs::metadata(file).map_or(0, |file| file.len()))
+            .sum()
     }
 
     /// Begin: a new empty directory, and the file the memory is to go to.
@@ -418,7 +425,7 @@ mod tests {
     /// A peer target's directory, suspended with the disk `then`.
     fn suspended(tag: &str) -> (Dir, Place, SavedRecord) {
         let dir = Dir::new(tag);
-        let place = Place::peer(&dir.0);
+        let place = Place::peer(&dir.0, []);
         fs::write(dir.0.join(place.disk), "disk then").unwrap();
         fs::write(dir.0.join("efi-vars.fd"), "variables then").unwrap();
         fs::write(place.begin().unwrap(), "memory").unwrap();

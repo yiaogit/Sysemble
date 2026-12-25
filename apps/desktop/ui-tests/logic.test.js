@@ -2239,3 +2239,256 @@ test("suspend: the page asks logic.js, and sends from one place", () => {
   assert.equal(count("logic.runSteps("), 1, "the order is not made up again");
   assert.equal(count("t(`state.${stateOf(view)}`)"), 0, "a suspended machine would be worded as stopped");
 });
+
+/* ------------ machines installed from a disc, local images (design 0031) */
+
+const readFrom = (...parts) => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", ...parts), "utf8");
+const GIB = 1024 ** 3;
+const installing = (more) => ({
+  name: "deb", state: "stopped", cpus: 2, memory_mb: 4096, disk_bytes: 20 * GIB, disc: { file: "deb.iso", attached: true }, disks: [], boots: 1,
+  window: { known: true, as_of: "2026-01-01T00:00:00Z", open: false, fullscreen: false }, ...more,
+});
+
+// The words as they stand in i18n.js, language by language: `t` and `has`
+// would say an English word for one that is missing.
+function dictionaries() {
+  const text = readFrom("ui", "i18n.js");
+  const read = (name) => {
+    const at = text.indexOf(`  const ${name} = {`);
+    return require("node:vm").runInNewContext(`(${text.slice(text.indexOf("{", at), text.indexOf("\n  };", at) + 4)})`);
+  };
+  return { zh: read("zh"), en: read("en") };
+}
+
+test("install: the form holds to the limits and defaults of the runtime's own types", () => {
+  const types = readFrom("..", "..", "crates", "sysemble-api", "src", "methods", "install.rs");
+  const constant = (name) => Number(new RegExp(`pub const ${name}: \\w+ = ([0-9]+);`).exec(types)[1]);
+  assert.deepEqual(
+    [L.INSTALL.diskMax, L.INSTALL.envDiskMax, L.INSTALL.disksMax, L.INSTALL.cpus, L.INSTALL.memory],
+    ["INSTALL_DISK_GB_MAX", "ENV_DISK_GB_MAX", "EXTRA_DISKS_MAX", "INSTALL_CPUS_DEFAULT", "INSTALL_MEMORY_MB_DEFAULT"].map(constant),
+  );
+  const start = types.slice(types.indexOf("pub struct InstallStartParams"), types.indexOf("impl MethodParams for InstallStartParams"));
+  assert.ok(start.includes(`range(min = 1, max = ${L.INSTALL.cpusMax})`) && start.includes(`range(min = ${L.INSTALL.memoryMin})`));
+  assert.ok(L.INSTALL.disk >= 1 && L.INSTALL.disk <= L.INSTALL.diskMax);
+});
+
+test("install: what was typed becomes the arguments, and each wrong field is named", () => {
+  const draft = (more) => L.installDraft({ name: "deb", iso: "/Users/lin/deb.iso", disk: "20", cpus: "2", memory: "4096", ...more }, "/Users/lin");
+  assert.deepEqual(draft({}), { problems: [], args: { name: "deb", iso: "/Users/lin/deb.iso", diskGb: 20, cpus: 2, memoryMb: 4096 } });
+  assert.equal(draft({ iso: "~/Downloads/a b.iso" }).args.iso, "/Users/lin/Downloads/a b.iso");
+  assert.equal(draft({ iso: "file:///Users/lin/a%20b.iso" }).args.iso, "/Users/lin/a b.iso");
+  // Left empty, the runtime takes its own; the size of the disk it has to be told.
+  assert.deepEqual([draft({ cpus: "", memory: " " }).problems, draft({ cpus: "", memory: " " }).args.cpus, draft({ memory: "" }).args.memoryMb], [[], null, null]);
+  assert.equal(draft({ disk: "２０" }).args.diskGb, 20, "typed with a Chinese input method");
+  const wrong = (more) => draft(more).problems.map((item) => `${item.field}:${item.code}`);
+  assert.deepEqual(wrong({ name: "" }), ["name:empty"]);
+  for (const name of ["Deb", "1deb", "a/b", "a b", "a".repeat(33), "装"]) assert.deepEqual(wrong({ name }), ["name:name"], name);
+  assert.deepEqual(wrong({ iso: "deb.iso" }), ["iso:relative"]);
+  for (const disk of ["", "0", "65", "1.5", "-1", "ten"]) assert.deepEqual(wrong({ disk }), ["disk:between"], disk);
+  assert.deepEqual(draft({ disk: "65" }).problems, [{ field: "disk", code: "between", least: 1, most: 64 }]);
+  assert.deepEqual(wrong({ cpus: "9", memory: "511" }), ["cpus:between", "memory:least"]);
+  assert.deepEqual(L.installDraft({}, null).problems.map((item) => item.field), ["name", "iso", "disk"]);
+});
+
+test("install: a disk to add is empty, or a stick that is written to only when that was chosen", () => {
+  assert.deepEqual(L.blankDraft({ size: "8" }), { problems: [], args: { sizeGb: 8, image: null, readonly: null } });
+  assert.deepEqual(L.blankDraft({ size: "65" }).problems, [{ field: "size", code: "between", least: 1, most: 64 }]);
+  const stick = (form) => L.stickDraft(form, "/Users/lin");
+  assert.deepEqual(stick({ image: "/a/stick.img", mode: "rw" }), { problems: [], args: { sizeGb: null, image: "/a/stick.img", readonly: false } });
+  for (const mode of ["ro", undefined, "", "other"]) assert.equal(stick({ image: "/a/stick.img", mode }).args.readonly, true);
+  assert.deepEqual(stick({ image: "" }).problems, [{ field: "image", code: "empty" }]);
+});
+
+test("grow: only larger where the page knows the size, and never past the limit", () => {
+  assert.deepEqual(L.growDraft({ disk: "40" }, 20 * GIB, 64), { problems: [], args: { diskGb: 40 } });
+  for (const disk of ["20", "19"]) assert.deepEqual(L.growDraft({ disk }, 20 * GIB, 64).problems, [{ field: "disk", code: "larger" }]);
+  assert.equal(L.growDraft({ disk: "21" }, 20 * GIB + 1, 64).problems.length, 0);
+  assert.deepEqual(L.growDraft({ disk: "65" }, 20 * GIB, 64).problems, [{ field: "disk", code: "between", least: 1, most: 64 }]);
+  // A workspace's size is not known here: the runtime says so if it is wrong.
+  assert.deepEqual(L.growDraft({ disk: "1" }, null, 1024), { problems: [], args: { diskGb: 1 } });
+  assert.equal(L.growDraft({ disk: "1025" }, null, 1024).problems.length, 1);
+});
+
+test("grow: offered for a workspace that is stopped, with the reason where it is not", () => {
+  const view = (state, more) => ({ list: { name: "dev", state, owner: "agent", ...more }, status: {} });
+  for (const state of ["stopped", "failed"]) assert.deepEqual(L.growOffer(view(state), null), { enabled: true, why: null }, state);
+  for (const state of ["ready", "starting", "stopping", "checkpointing", "creating"]) assert.deepEqual(L.growOffer(view(state), null), { enabled: false, why: "running" }, state);
+  assert.deepEqual(L.growOffer(view("stopped", { suspended: true }), null), { enabled: false, why: "suspended" });
+  assert.equal(L.growOffer(view("stopped"), { name: "t1" }), null, "a target's disk is its definition's");
+  assert.equal(L.growOffer(null, null), null);
+  for (const words of Object.values(dictionaries())) assert.ok(words["grow.menu.running"] && words["grow.menu.suspended"]);
+  // The command to run afterwards is taken from the runtime's own note.
+  const english = JSON.parse(readFrom("..", "..", "crates", "sysemble-api", "i18n", "en", "runtime.json"));
+  const [zh, en] = Object.entries(english).find(([text]) => text.includes("resize2fs"));
+  for (const note of [zh, en]) assert.equal(L.notedCommand(note), "sudo resize2fs /dev/vda");
+  assert.equal(L.notedCommand("nothing to run"), null);
+});
+
+test("install: what can be done follows the state, one thing at a time", () => {
+  const can = (more, act) => L.installActions(installing(more), act || null);
+  assert.deepEqual(can({ state: "running" }), { busy: false, stop: true, start: false, finish: "yes", abandon: true, disks: false, attach: false });
+  assert.deepEqual(can({ state: "stopped" }), { busy: false, stop: false, start: true, finish: "yes", abandon: true, disks: true, attach: true });
+  // Being made into an image, nothing else is done to it.
+  assert.deepEqual(can({ state: "finishing" }), { busy: true, stop: false, start: false, finish: null, abandon: false, disks: false, attach: false });
+  assert.equal(can({ state: "running" }, "stop").busy, true);
+  const disk = (kind) => ({ id: "d1", kind, bytes: GIB, readonly: false });
+  assert.equal(can({ disks: [disk("blank")] }).finish, "blank");
+  assert.equal(can({ disks: [disk("removable")] }).finish, "yes", "a stick is no part of the image");
+  assert.equal(can({ disks: Array(4).fill(disk("removable")) }).attach, false);
+});
+
+test("install: its window has the buttons every machine's has", () => {
+  const window = L.saidWindow(installing({}).window);
+  assert.deepEqual(window, { known: true, open: false, fullscreen: false, asOf: "2026-01-01T00:00:00Z" });
+  assert.equal(L.saidWindow(undefined), null);
+  assert.deepEqual(L.windowControls({ window, mine: true, running: true, sending: null, busy: false }).buttons.map((button) => button.act), ["open"]);
+  assert.equal(L.windowControls({ window, mine: true, running: false, sending: null, busy: false }), null);
+});
+
+test("install: progress, the memory it takes, and what draws the page again", () => {
+  assert.equal(L.installProgress(installing({})), null);
+  assert.deepEqual(L.installProgress(installing({ progress: { done_bytes: GIB, total_bytes: 3 * GIB } })), { done: GIB, total: 3 * GIB, percent: 33 });
+  assert.equal(L.installProgress({ progress: { done_bytes: 5, total_bytes: 4 } }).percent, 100);
+  assert.equal(L.installProgress({ progress: { done_bytes: 0, total_bytes: 0 } }), null);
+
+  const line = "Workspaces: 1 taking budget (at most 4), memory 2048 / 16384 MiB";
+  const used = (installs) => L.machineBudget(line, [null, L.installMachines(installs)]).used;
+  assert.equal(used([installing({ state: "running" })]), 2048 + 4096);
+  assert.equal(used([installing({ state: "stopped" }), installing({ state: "finishing" })]), 2048, "one that does not run takes none");
+  assert.equal(used(undefined), 2048);
+
+  const seen = (window, more) => L.installsKey({ list: [installing({ window: { ...installing({}).window, ...window }, ...more })] });
+  assert.equal(seen({}), seen({ as_of: "2026-01-01T00:00:09Z" }));
+  assert.notEqual(seen({}), seen({ open: true }));
+  assert.notEqual(seen({}), seen({}, { state: "running" }));
+  assert.notEqual(seen({ known: false }), seen({ known: false, as_of: "2026-01-01T00:00:09Z" }), "shown while it is not confirmed");
+  assert.notEqual(L.installsKey(null), L.installsKey({ list: [] }));
+});
+
+test("install: what ends, loses or deletes something is asked first, and says so", () => {
+  const ask = L.confirmation;
+  const cut = ask("install_cut", { running: true });
+  assert.deepEqual([cut.danger, cut.effects[0]], [true, "power_cut"]);
+  assert.deepEqual(ask("install_abandon", { running: false }), { act: "install_abandon", danger: true, effects: ["install_gone", "install_files_stay"], undo: "none" });
+  assert.equal(ask("install_abandon", { running: true }).effects[0], "power_cut");
+  const finish = ask("install_finish", { running: true, disc: true });
+  assert.deepEqual([finish.danger, finish.effects], [false, ["try_without_disc", "power_off_first", "install_read_through", "install_becomes_image", "install_files_stay"]]);
+  assert.deepEqual(ask("install_finish", { running: false, disc: false }).effects, finish.effects.slice(2));
+  assert.deepEqual([ask("install_detach").danger, ask("install_detach").undo], [true, "none"]);
+  assert.deepEqual([ask("image_rm").danger, ask("image_rm").undo], [true, "none"]);
+  for (const [lang, words] of Object.entries(dictionaries())) {
+    for (const said of [cut, finish, ask("install_abandon", { running: true }), ask("install_detach"), ask("image_rm")]) {
+      for (const key of [`undo.${said.undo}`, `ask.${said.act}.title`, `ask.${said.act}.go`, ...said.effects.map((code) => `effect.${code}`)]) assert.ok(words[key], `${lang} ${key}`);
+    }
+  }
+});
+
+test("quit: an installation machine that would lose its power is named", () => {
+  const plan = (more) => ({ needs_confirmation: true, running_envs: [], running_jobs: [], running_installs: [], finishing_installs: [], message: "", ...more });
+  assert.deepEqual(L.quitSays(plan({ running_installs: ["deb"] })), { title: "install", stops: false, cuts: ["deb"], breaks: [] });
+  assert.deepEqual(L.quitSays(plan({ finishing_installs: ["arch"] })), { title: "finishing", stops: false, cuts: [], breaks: ["arch"] });
+  assert.deepEqual(L.quitSays(plan({ running_envs: ["dev"], running_installs: ["deb"] })), { title: "one", stops: true, cuts: ["deb"], breaks: [] });
+  assert.equal(L.quitSays(plan({ running_jobs: ["j1"], running_installs: ["deb"] })).stops, true);
+  // As it was before: a host that says nothing of them.
+  assert.deepEqual(L.quitSays({ running_envs: ["a", "b"], running_jobs: [] }), { title: "many", stops: true, cuts: [], breaks: [] });
+  assert.deepEqual(L.quitSays({ running_envs: [], running_jobs: ["j1"] }).title, "jobs");
+  for (const [lang, words] of Object.entries(dictionaries())) {
+    for (const key of ["one", "many", "jobs", "install", "finishing"]) assert.ok(words[`quit.title.${key}`], `${lang} ${key}`);
+    assert.ok(words["quit.cuts"].includes("{names}") && words["quit.breaks"].includes("{names}"), lang);
+  }
+});
+
+test("records: rows about installations are read from the runtime's own sentences, in both languages", () => {
+  const english = JSON.parse(readFrom("..", "..", "crates", "sysemble-api", "i18n", "en", "runtime.json"));
+  const words = dictionaries();
+  const parts = { name: "deb", file: "debian 13（1）.iso", gb: "20", disk: "d1" };
+  const fill = (text) => text.replace(/\{(\w+)\}/g, (whole, name) => parts[name]);
+  const acts = new Set();
+  for (const [act, zh, en] of L.INSTALL_ROWS) {
+    assert.equal(english[zh], en, `the runtime does not say this: ${zh}`);
+    acts.add(act);
+    const method = act === "env_grow" ? "env.grow" : act.startsWith("image_") ? act.replace("_", ".") : "install.any";
+    for (const sentence of [zh, en]) {
+      const said = L.installRecord({ method, summary: fill(sentence) });
+      assert.equal(said && said.act, act, sentence);
+      for (const [whole, name] of sentence.matchAll(/\{(\w+)\}/g)) assert.equal(said[name], parts[name], sentence + whole);
+    }
+    for (const [lang, all] of Object.entries(words)) {
+      for (const form of ["did", "tried"]) {
+        const text = all[`install.${form}.${act}`];
+        assert.ok(text && text.includes("{who}"), `${lang} ${form} ${act}`);
+        // It leaves nothing out that the runtime's own sentence has.
+        for (const [whole] of zh.matchAll(/\{(\w+)\}/g)) assert.ok(text.includes(whole), `${lang} ${form} ${act} ${whole}`);
+      }
+    }
+  }
+  assert.equal(acts.size, L.INSTALL_ROWS.length);
+  // Every sentence the handler can write is among them.
+  const handler = readFrom("..", "..", "crates", "sysemble-runtime", "src", "server", "installs.rs");
+  const body = handler.slice(handler.indexOf("pub(super) fn sentence("), handler.indexOf("pub(super) fn outcome("));
+  const written = [...body.matchAll(/"([^"\n]*[\u4e00-\u9fff][^"\n]*)"/g)].map((found) => found[1]);
+  assert.deepEqual(written.filter((text) => !L.INSTALL_ROWS.some(([, zh]) => zh === text)), []);
+  assert.equal(new Set(written).size, L.INSTALL_ROWS.length);
+
+  // What came of it stands after the sentence.
+  assert.deepEqual({ ...L.installRecord({ method: "install.finish", summary: `finish installation deb as a local image, sha256 ${"a".repeat(64)}` }) }, { act: "finish", name: "deb" });
+  assert.equal(L.installRecord({ method: "image.grow", summary: `本机镜像 deb 扩容到 40 GB，sha256 ${"a".repeat(64)}` }).gb, "40");
+  // Not such a row, or not as expected.
+  assert.equal(L.installRecord({ method: "image.export", summary: "delete local image deb" }), null);
+  assert.equal(L.installRecord({ method: "install.start", summary: "start" }), null);
+  assert.equal(L.installRecord(null), null);
+  // Done in its window or by the system: the runtime's sentence, as for the others.
+  assert.deepEqual(L.windowRecord({ method: "install.window", session: "ui:window", summary: "window closed (close button)" }), { text: "window closed (close button)" });
+  assert.equal(L.recordKind({ method: "install.window" }), "control");
+  assert.equal(L.recordKind({ method: "install.start" }), "machine");
+  assert.deepEqual([L.markedPlace("install:deb"), L.markedPlace("image:deb"), L.markedPlace("deb"), L.markedPlace("")], [{ kind: "install", name: "deb" }, { kind: "image", name: "deb" }, null, null]);
+});
+
+test("timeline: a grown disk is a row of its workspace", () => {
+  const row = { seq: 1, ts: "2026-01-01T00:01:00Z", target: "dev", method: "env.grow", result: "ok", session: "app", summary: "workspace main disk grown to 64 GB" };
+  assert.deepEqual(L.machineTimeline({ tree: null, env: "dev", history: [row] }).rows.map((one) => one.key), ["event:1"]);
+  for (const words of Object.values(dictionaries())) assert.ok(words["event.env.grow"].includes("{gb}"));
+});
+
+test("texts: the pages on installations are whole in both languages", () => {
+  const { zh, en } = dictionaries();
+  const ours = Object.keys(en).filter((key) => /^(installs|install|limages|grow|place|quit)\./.test(key));
+  assert.ok(ours.length > 150, String(ours.length));
+  const holes = (text) => [...new Set([...text.matchAll(/\{\w+\}/g)].map((found) => found[0]))].sort();
+  for (const key of ours) {
+    assert.ok(zh[key], `zh ${key}`);
+    assert.deepEqual(holes(zh[key]), holes(en[key]), `zh ${key}`);
+  }
+  assert.deepEqual(Object.keys(zh).filter((key) => !(key in en)), []);
+  // Every word this page says by name is there, too.
+  const app = readFrom("ui", "app.js");
+  const page = app.slice(app.indexOf("  const installsOf = "), app.indexOf("/* ---------------------------------------------------- Settings: health */"));
+  const named = [...page.matchAll(/\bt\((?:[^()"]*\? )?"([\w.]+)"/g)].map((found) => found[1]);
+  assert.ok(named.length > 50);
+  assert.deepEqual([...new Set(named)].filter((key) => !en[key]), []);
+});
+
+test("install: every command is sent from one place, with the names the host takes", () => {
+  const app = readFrom("ui", "app.js");
+  const shell = readFrom("src-tauri", "src", "shell.rs");
+  const count = (text) => app.split(text).length - 1;
+  const camel = (name) => name.replace(/_(\w)/g, (whole, letter) => letter.toUpperCase());
+  const takes = (command) => {
+    const found = new RegExp(`async fn ${command}\\(([^)]*)\\)`).exec(shell);
+    assert.ok(found && shell.includes(`            ${command},`), command);
+    return [...found[1].matchAll(/^\s+(\w+): (?!tauri)/gm)].map((one) => camel(one[1])).sort();
+  };
+  const args = (draft, ...more) => [...Object.keys(draft.args), ...more].sort();
+  assert.deepEqual(takes("install_start"), args(L.installDraft({}, null)));
+  assert.deepEqual(takes("install_attach"), args(L.blankDraft({ size: "1" }), "name"));
+  assert.deepEqual(takes("install_attach"), args(L.stickDraft({ image: "/a" }), "name"));
+  for (const command of ["install_grow", "image_grow"]) assert.deepEqual(takes(command), args(L.growDraft({ disk: "2" }, 1, 64), "name"));
+  assert.deepEqual(takes("env_grow"), args(L.growDraft({ disk: "2" }, 1, 64), "env"));
+  assert.deepEqual(takes("install_window"), [...Object.keys(L.windowRequest("open")), "name"].sort());
+  assert.deepEqual([takes("install_stop"), takes("install_resume"), takes("install_detach"), takes("install_finish")], [["force", "name"], ["disc", "name"], ["disk", "name"], ["name"]]);
+  for (const command of ["install_list", "install_start", "install_window", "install_finish", "install_abandon", "install_grow", "image_list", "env_grow"]) assert.equal(count(`"${command}"`), 1, command);
+  // Cutting the power is never what pressing the button turns into.
+  assert.equal(count("force: true"), 1);
+  assert.ok(app.includes('askAboutInstall(install, "cut", "install_stop", { force: true })'));
+  assert.equal(count("logic.installActions("), 1);
+});

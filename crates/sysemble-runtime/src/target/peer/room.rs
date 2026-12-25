@@ -14,6 +14,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::supervisor::window::INSTALL_KEY;
+
 /// How far the machine is that a room is held for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -43,6 +45,9 @@ pub struct Rooms {
     held: Mutex<Held>,
 }
 
+/// What an installation machine is called to whoever it leaves no room.
+const INSTALLATION: &str = "a system the user is installing";
+
 /// One label and the memory it takes.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Occupant {
@@ -53,9 +58,12 @@ pub struct Occupant {
 }
 
 impl Occupant {
-    /// How a refusal names it.
+    /// How a refusal names it. Agents read refusals too, and are not told
+    /// which systems the user is installing (design 0031 §2).
     pub fn said(&self) -> String {
-        if self.starting {
+        if self.label.starts_with(INSTALL_KEY) {
+            INSTALLATION.to_string()
+        } else if self.starting {
             format!("starting {}", self.label)
         } else {
             self.label.clone()

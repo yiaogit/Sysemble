@@ -905,7 +905,7 @@ dialog::backdrop {
   background: var(--fail-tint);
 }
 
-.sheet > .lead {
+.sheet .lead {
   margin-top: 10px;
 }
 
@@ -930,6 +930,12 @@ dialog::backdrop {
   margin-top: 6px;
 }
 
+/* what is lost and cannot be had back */
+.sheet .undo.loses {
+  background: var(--you-tint);
+  color: var(--text);
+}
+
 .sheet-actions {
   display: flex;
   flex-wrap: wrap;
@@ -939,7 +945,7 @@ dialog::backdrop {
 }
 
 .sheet-list {
-  margin-top: 10px;
+  margin: 10px 0;
 }
 
 .zoom {
@@ -1153,6 +1159,11 @@ kbd {
 
 .nav-machine {
   padding-left: 14px;
+}
+
+.nav-installs {
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .nav-machine.target {
@@ -2151,6 +2162,40 @@ progress {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px var(--s2);
+}
+
+/* a machine that is being installed, and a local image */
+.cred-head > .dot {
+  align-self: center;
+  margin: 0;
+}
+
+.install {
+  gap: var(--s2);
+  padding: 12px 0;
+}
+
+.setting-body > .install:first-child {
+  padding-top: 0;
+}
+
+#view-installs .cred:last-child {
+  border-bottom: 0;
+}
+
+.install-disks {
+  border-top: 1px solid var(--line);
+}
+
+.install-disks .row:last-child {
+  border-bottom: 0;
+}
+
+.install-progress-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--s3);
 }
 
 .held-by {

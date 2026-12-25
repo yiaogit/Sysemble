@@ -96,7 +96,7 @@ P2b（另行开工，不在本稿验收里）：封闭判定里经 SSH 的三种
      | `cpus`、`memory_mb` | 整数 | 交给辅助进程的值 |
      | `display` | `{width, height}` | 交给辅助进程的值（平级被测机一定有显示） |
      | `devices` | 对象 | `disk: "virtio-blk cached+fsync"`、`keyboard: "usb"`、`pointer: "usb"`（平级被测机一定有指点设备）、`serial: "virtio-console"`、`network: null`。Linux 宿主上两项不同：`disk: "virtio-blk cached+fdatasync"`（经宿主的缓存，客户机的刷新变成 `fdatasync`）、`keyboard: "ps/2"` |
-     | `boot` | 字符串 | `efi, new variable store`。Linux 宿主上固件是发行版的 OVMF，写明两个文件的名字与 SHA-256：`efi, <固件> sha256 <摘要>, new variable store from <变量区模板> sha256 <摘要>`；一台都没起来时是 `efi, firmware unknown, new variable store`。路径不写。来源是辅助进程放在被测机目录里的 `firmware.json`，摘要由运行时在第一次起机之后算 |
+     | `boot` | 字符串 | `efi, new variable store`。Linux 宿主上固件是发行版的 OVMF，写明两个文件的名字与 SHA-256：`efi, <固件> sha256 <摘要>, new variable store from <变量区模板> sha256 <摘要>`；一台都没起来时是 `efi, firmware unknown, new variable store`。从本机镜像起的（设计 0031 §6.2），后半句换成 `variable store of the local image, sha256 <摘要>`。路径不写。来源是辅助进程放在被测机目录里的 `firmware.json`，摘要由运行时在第一次起机之后算 |
      | `recognizer` | 字符串 | `host text recognition, macOS <version> (<build>)`；没有识别的宿主（Linux）上是 `none` |
 
      一次都没起来时 `machine` 照样写（它记的是配置，不是观察）；`emulated` 那条“模拟器未知”的写法不用于 `virtualized`。

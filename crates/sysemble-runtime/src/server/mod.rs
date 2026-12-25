@@ -8,6 +8,7 @@ pub(crate) mod connection;
 pub(crate) mod dispatch;
 pub mod event;
 mod evidence_out;
+mod installs;
 pub(crate) mod peer;
 mod portable;
 pub(crate) mod probe;

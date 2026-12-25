@@ -224,7 +224,8 @@ pub struct WithheldInput {
     pub role: super::InputRole,
     pub path: String,
     pub sha256: String,
-    /// `secret` or `missing`.
+    /// `secret`, `missing`, or `local_image`: the disk of a local image, which
+    /// stays on the host the user installed it on.
     pub reason: String,
 }
 

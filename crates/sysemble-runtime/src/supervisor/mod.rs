@@ -15,6 +15,7 @@ pub mod forwards;
 mod frame;
 mod handover;
 mod helper;
+mod installs;
 pub mod relay;
 mod suspend_methods;
 pub mod suspended;
@@ -210,6 +211,13 @@ pub struct SupervisorConfig {
     pub suspend_timeout: Duration,
     /// Test hook: the room on the host's disk a suspend is told of.
     pub suspend_free_bytes: Option<u64>,
+    /// How long an installation machine may take to power off once its power
+    /// button was pressed (design 0031 §5).
+    pub install_off_wait: Duration,
+    /// How many bytes a GB of a disk is. Tests make it small.
+    pub disk_gb: u64,
+    /// Test hook: what the volume is said to have free for a disk.
+    pub disk_free_bytes: Option<u64>,
 }
 
 /// A test hook that runs between the stages of a peer verdict.
@@ -276,6 +284,9 @@ impl SupervisorConfig {
             forward_dial: None,
             suspend_timeout: suspend_methods::SUSPEND_TIMEOUT,
             suspend_free_bytes: None,
+            install_off_wait: Duration::from_secs(20),
+            disk_gb: crate::disks::GB,
+            disk_free_bytes: None,
         }
     }
 
@@ -567,6 +578,10 @@ pub struct Supervisor {
     /// The open port forwards (design 0029). Dropped with the supervisor:
     /// nothing listens after it.
     forwards: Arc<forwards::ForwardLedger>,
+    /// The images a person installed (design 0031).
+    local_images: Arc<crate::local_images::LocalImages>,
+    /// What is being done to installations.
+    installs: installs::Installs,
 }
 
 impl crate::control::OwnershipLookup for Supervisor {
@@ -686,11 +701,14 @@ impl Supervisor {
             forwards: Arc::new(forwards::ForwardLedger::default()),
             windows: window::WindowLedger::new(),
             carried: portable::Carried::default(),
+            local_images: Arc::new(crate::local_images::LocalImages::new(&config.home)),
+            installs: installs::Installs::default(),
             config,
         });
         // No peer target runs yet: what one left behind that no record
         // names is removed (MP contract item 3).
         supervisor.sweep_peers();
+        supervisor.sweep_installs();
         Ok(supervisor)
     }
 
@@ -4186,6 +4204,7 @@ impl Supervisor {
                 }
             }
         }
+        self.stop_leftover_installs();
         let names: Vec<String> = self.records().keys().cloned().collect();
         for name in names {
             // No workspace is left running by a recovery, so no target is

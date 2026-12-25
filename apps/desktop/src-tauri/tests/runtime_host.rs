@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::json;
 use sysemble_api::i18n::has_chinese;
 use sysemble_api::Lang;
-use sysemble_desktop_lib::host::quit::QuitPlan;
+use sysemble_desktop_lib::host::quit::{QuitAction, QuitPlan};
 use sysemble_desktop_lib::host::{DesktopApp, StartOutcome};
 
 fn repo_root() -> std::path::PathBuf {
@@ -993,6 +993,227 @@ fn the_user_suspends_a_workspace_with_its_target_from_the_app_and_goes_on() {
             "suspend: t1 discard the suspended memory",
         ]
     );
+
+    host.shutdown();
+}
+
+/// From the disc to a local image, as the page asks for it. A GB of a disk
+/// is a MiB in the test runtime.
+#[test]
+fn a_person_installs_from_a_disc_in_the_app_and_makes_a_local_image_of_it() {
+    const MB: u64 = 1024 * 1024;
+    let mut fixture = support::Fixture::new("install");
+    let helper = support::ScriptedHelper::install(fixture.home());
+    fixture.helper = helper.program();
+    // The runtime takes no file from its own directory.
+    let own = support::TempDir::new("install-files");
+    let disc = own.path().join("debian.iso");
+    fs::write(&disc, vec![0x5a; 4096]).unwrap();
+    let stick = own.path().join("stick.img");
+    fs::write(&stick, vec![0x33; 1024]).unwrap();
+    let (disc, stick) = (disc.to_str().unwrap(), stick.to_str().unwrap());
+
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    host.set_lang(Lang::En);
+    let shown = || host.install_list().data.expect("install.list")["installs"].clone();
+
+    // What the runtime refuses says what is wrong and what to do about it.
+    let missing = host.install_start("deb", "/nowhere/a.iso", 2, None, None);
+    let missing = missing.error.expect("no such disc");
+    assert_eq!(missing.method, "install.start");
+    assert_eq!(missing.code, "SYSEMBLE_INVALID_ARGUMENT");
+    assert!(!has_chinese(&missing.message), "{}", missing.message);
+    assert_eq!(shown(), json!([]));
+
+    let made = host.install_start("deb", disc, 2, None, None);
+    assert!(made.ok, "{:?}", made.error);
+    let made = made.data.unwrap();
+    assert_eq!(made["state"], "running");
+    // Left out: the runtime's own.
+    assert_eq!(made["cpus"], sysemble_api::INSTALL_CPUS_DEFAULT);
+    assert_eq!(made["memory_mb"], sysemble_api::INSTALL_MEMORY_MB_DEFAULT);
+    assert_eq!(made["disk_bytes"], 2 * MB);
+    assert_eq!(shown()[0]["name"], "deb");
+    assert_eq!(shown()[0]["disc"]["file"], "debian.iso");
+
+    // Not a workspace, and not to be reached any other way: neither by the
+    // page's reading path nor by the socket, whoever asks there.
+    assert!(host.snapshot().stations.is_empty());
+    assert!(!host.read("install.list", json!({})).ok);
+    assert!(!host.read("image.list", json!({})).ok);
+    for spec in sysemble_api::METHODS {
+        let ours = spec.name.starts_with("install.")
+            || ["image.list", "image.rm", "image.grow", "env.grow"].contains(&spec.name);
+        if !ours {
+            continue;
+        }
+        let params = (spec.example_params)();
+        let frame = support::socket_frame(&fixture.socket(), spec.name, params, "user");
+        assert_eq!(
+            support::socket_error_code(&frame),
+            "SYSEMBLE_USER_IN_CONTROL",
+            "{}: {frame}",
+            spec.name
+        );
+    }
+
+    // Quitting would cut its power, so it is asked about by name.
+    let QuitAction::Confirm(plan) = host.request_quit() else {
+        panic!("a running installation must be asked about");
+    };
+    assert_eq!(plan.running_installs, vec!["deb"]);
+    assert!(plan.running_envs.is_empty());
+    assert!(host.cancel_quit());
+
+    let window = host.install_window("deb", "open", None);
+    assert!(window.ok, "{:?}", window.error);
+    assert_eq!(window.data.unwrap()["open"], true);
+    assert_eq!(shown()[0]["window"]["open"], true);
+    let window = host.install_window("deb", "open", Some(true)).data.unwrap();
+    assert_eq!(window["fullscreen"], true);
+    let window = host.install_window("deb", "close", None).data.unwrap();
+    assert_eq!(window["open"], false);
+
+    // Its disks are left alone while it runs.
+    let early = host.install_attach("deb", Some(1), None, None);
+    assert_eq!(early.error.expect("it runs").code, "SYSEMBLE_BUSY");
+    let early = host.install_grow("deb", 3).error.expect("it runs");
+    assert_eq!(early.code, "SYSEMBLE_BUSY");
+    assert!(early.next.is_some());
+
+    // A guest that takes no notice of the power button stays as it is.
+    let who = helper
+        .window_commands_by()
+        .into_iter()
+        .next()
+        .expect("the window commands went to its helper");
+    helper.script(&who, "rules", &json!({"cmd": "shutdown", "stay": true}));
+    let stays = host.install_stop("deb", false).error.expect("it stays");
+    assert_eq!(stays.code, "SYSEMBLE_BUSY");
+    assert!(stays.next.is_some());
+    assert_eq!(shown()[0]["state"], "running");
+    let stopped = host.install_stop("deb", false);
+    assert!(stopped.ok, "{:?}", stopped.error);
+    assert_eq!(stopped.data.unwrap()["state"], "stopped");
+
+    // An empty disk and a stick; the stick's file stays what it was.
+    let with = host.install_attach("deb", Some(1), None, None);
+    assert_eq!(with.data.expect("an empty disk")["disks"][0]["bytes"], MB);
+    let neither = host.install_attach("deb", None, Some(stick), None);
+    assert_eq!(
+        neither.error.expect("writable or not?").code,
+        "SYSEMBLE_INVALID_ARGUMENT"
+    );
+    let with = host.install_attach("deb", None, Some(stick), Some(false));
+    let disks = with.data.expect("a stick")["disks"].clone();
+    assert_eq!(disks[1]["kind"], "removable");
+    assert_eq!(disks[1]["readonly"], false);
+    let grown = host.install_grow("deb", 3).data.expect("install.grow");
+    assert_eq!(grown["disk_bytes"], 3 * MB);
+
+    // Not while an empty disk is on it, and not when nothing was installed.
+    let refused = host.install_finish("deb").error.expect("an empty disk");
+    assert_eq!(refused.code, "SYSEMBLE_INVALID_ARGUMENT");
+    let left = host.install_detach("deb", disks[0]["id"].as_str().unwrap());
+    let left = left.data.expect("install.detach")["disks"].clone();
+    assert_eq!(left.as_array().unwrap().len(), 1);
+    let refused = host.install_finish("deb").error.expect("nothing installed");
+    assert_eq!(refused.code, "SYSEMBLE_INVALID_ARGUMENT");
+
+    let again = host.install_resume("deb", false);
+    assert!(again.ok, "{:?}", again.error);
+    let again = again.data.unwrap();
+    assert_eq!(again["boots"], 2);
+    assert_eq!(again["disc"]["attached"], false);
+    let cut = host.install_stop("deb", true).data.expect("a cut");
+    assert_eq!(cut["state"], "stopped");
+    let disk = fixture.home().join("installs/deb/peer/disk.img");
+    let mut system = fs::OpenOptions::new().write(true).open(disk).unwrap();
+    std::io::Write::write_all(&mut system, &[7; 4096]).unwrap();
+    drop(system);
+    let image = host.install_finish("deb");
+    assert!(image.ok, "{:?}", image.error);
+    let image = image.data.unwrap();
+    assert_eq!(image["reference"], "local:deb");
+    assert_eq!(image["bytes"], 3 * MB);
+    assert_eq!(shown(), json!([]));
+    assert_eq!(fs::read(stick).unwrap(), vec![0x33; 1024]);
+
+    let images = || host.image_list().data.expect("image.list")["images"].clone();
+    assert_eq!(images(), json!([image]));
+    let grown = host.image_grow("deb", 4).data.expect("image.grow");
+    assert_eq!(grown["bytes"], 4 * MB);
+    assert_ne!(grown["sha256"], image["sha256"]);
+    let gone = host.image_rm("deb").data.expect("image.rm");
+    assert_eq!(gone, json!({"name": "deb", "removed": true}));
+    assert_eq!(images(), json!([]));
+
+    // Given up: nothing is left, and the disc is where it was.
+    assert!(host.install_start("deb", disc, 1, Some(1), Some(512)).ok);
+    let gone = host.install_abandon("deb").data.expect("install.abandon");
+    assert_eq!(gone["removed"], true);
+    assert_eq!(shown(), json!([]));
+    assert!(Path::new(disc).is_file());
+
+    // The rows Records words: `logic.installRecord` reads these sentences.
+    let history = host
+        .call("history.query", json!({"env": "install:deb", "limit": 100}))
+        .unwrap();
+    let said: Vec<_> = history["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["result"] == "ok" && row["method"] != "install.window")
+        .map(|row| row["summary"].as_str().unwrap().to_string())
+        .collect();
+    let finished = format!(
+        "finish installation deb as a local image, sha256 {}",
+        image["sha256"].as_str().unwrap()
+    );
+    assert_eq!(
+        said,
+        [
+            "start installing deb: disc debian.iso, disk 2 GB",
+            "ask installation machine deb to shut down",
+            "add an empty disk of 1 GB to installation machine deb",
+            "attach USB stick image stick.img to installation machine deb (writable)",
+            "grow the main disk of installation machine deb to 3 GB",
+            "take disk d1 away from installation machine deb",
+            "start installation machine deb again, without the disc",
+            "cut the power of installation machine deb",
+            finished.as_str(),
+            "start installing deb: disc debian.iso, disk 1 GB",
+            "give up installation deb and delete it",
+        ]
+    );
+
+    host.shutdown();
+}
+
+#[test]
+fn the_disk_of_a_stopped_workspace_is_grown_from_the_app_and_says_what_is_left_to_do() {
+    let fixture = support::Fixture::new("grow");
+    let host = fixture.start();
+    assert!(support::wait_ready(&host));
+    host.set_lang(Lang::En);
+    support::up(&host, "dev", &fixture.repo);
+    let early = host.env_grow("dev", 8).error.expect("it runs");
+    assert_eq!(early.method, "env.grow");
+    assert_eq!(early.code, "SYSEMBLE_BUSY");
+    assert!(early.next.is_some());
+
+    assert!(host.down("dev").ok);
+    let grown = host.env_grow("dev", 8);
+    assert!(grown.ok, "{:?}", grown.error);
+    let grown = grown.data.unwrap();
+    assert_eq!(grown["disk_bytes"], 8 * 1024 * 1024);
+    assert!(grown["disk_bytes_before"].as_u64().unwrap() < grown["disk_bytes"].as_u64().unwrap());
+    let note = grown["note"].as_str().unwrap();
+    assert!(note.contains("sudo resize2fs /dev/vda"), "{note}");
+    // Never smaller.
+    let smaller = host.env_grow("dev", 8).error.expect("not larger");
+    assert_eq!(smaller.code, "SYSEMBLE_INVALID_ARGUMENT");
 
     host.shutdown();
 }

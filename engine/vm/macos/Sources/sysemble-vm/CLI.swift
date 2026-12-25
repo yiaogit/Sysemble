@@ -17,6 +17,8 @@
 //   sysemble-vm serve --mode target --state-dir <dir> --name <target>
 //                     --disk <raw image> [--cpus 2] [--memory-mb 2048]
 //                     [--display 1280x800] --control-stdin
+//                     [--data-disk <file>]... [--disc <file>]
+//                     [--usb-disk <file> | --usb-disk-ro <file>]...
 //
 // No third-party argument parser is used; unknown options, missing values, and
 // invalid numbers all exit 2 before any filesystem or VM work happens.
@@ -44,6 +46,8 @@ enum CLI {
       sysemble-vm serve --mode target --state-dir <dir> --name <target>
                     --disk <raw image> [--cpus 2] [--memory-mb 2048]
                     [--display 1280x800] --control-stdin
+                    [--data-disk <file>]... [--disc <file>]
+                    [--usb-disk <file> | --usb-disk-ro <file>]...
       sysemble-vm --help
 
     recognize:
@@ -141,11 +145,19 @@ enum CLI {
       --net-fd <n> --mac <addr> gives it a network card whose other end is the
       caller's datagram socket; --outbound-mac <addr> a second card on the
       host's shared network, which reaches out; --sound sound output. Without
-      them it has none of these. Its control channel adds keys, pointer and serial to status,
-      pause, resume, stop and frame; keys and the pointer are refused while
-      the machine is paused. "ready" is sent once the machine has started;
-      stopping cuts its power. Exit 0 when told to stop or when the guest
-      powers off, 1 on a machine error, 4 when it cannot start.
+      them it has none of these.
+      --data-disk, --disc, --usb-disk and --usb-disk-ro attach more raw images
+      beside --disk, which stays /dev/vda: the data disks (virtio, read-write),
+      then the one installation disc (USB mass storage, read-only), then the
+      sticks (USB mass storage, "-ro" read-only), each kind in the order given.
+      Every path must name an existing regular file whose length is a positive
+      multiple of 512 bytes, and no file may be given twice.
+      Its control channel adds keys, pointer, serial and shutdown to status,
+      pause, resume, stop and frame; keys, the pointer and shutdown are refused
+      while the machine is paused. "ready" is sent once the machine has
+      started; stop cuts its power, shutdown presses the power button. Exit 0
+      when told to stop or when the guest powers off, 1 on a machine error, 4
+      when it cannot start.
       <state-dir>/state.json is written atomically with the fixed fields state,
       pid, boot_id, ready, paused, stop_reason, shutdown_graceful, shutdown_ms
       (plus the M0 guest_ip/ssh_port/serial_log/started_at/error fields).
@@ -399,12 +411,26 @@ enum CLI {
         var noRepo = false
         var repoReadOnly = false
         var sound = false
+        var storage = TargetStorage()
 
         var index = 0
         while index < arguments.count {
             let raw = arguments[index]
             let (name, inlineValue) = splitOption(raw)
 
+            if let option = TargetDiskOption(rawValue: name) {
+                if let inlineValue {
+                    try storage.add(option, inlineValue)
+                    index += 1
+                } else {
+                    guard index + 1 < arguments.count else {
+                        throw HelperError.usage("\(name) requires a value")
+                    }
+                    try storage.add(option, arguments[index + 1])
+                    index += 2
+                }
+                continue
+            }
             switch name {
             case "--help", "-h":
                 if inlineValue != nil {
@@ -483,7 +509,12 @@ enum CLI {
             if noRepo { given.insert("--no-repo") }
             if repoReadOnly { given.insert("--repo-ro") }
             if !extraDiskValues.isEmpty { given.insert("--extra-disk") }
-            return try runTarget(values, given: given, controlStdin: controlStdin, sound: sound)
+            return try runTarget(
+                values, given: given, controlStdin: controlStdin, sound: sound, storage: storage
+            )
+        }
+        if let disk = storage.given.first {
+            throw HelperError.usage("\(disk.option.rawValue) is only for --mode target")
         }
         if values["--disk"] != nil {
             throw HelperError.usage("--disk is only for --mode target")
@@ -608,12 +639,13 @@ enum CLI {
 
     /// `serve --mode target` (Target.swift): a peer target. What a workspace
     /// has and a target does not — an image directory, a repository, a
-    /// network, more disks, a handshake to wait for — is refused by name.
+    /// network, `--extra-disk`, a handshake to wait for — is refused by name.
     private static func runTarget(
         _ values: [String: String],
         given: Set<String>,
         controlStdin: Bool,
-        sound: Bool
+        sound: Bool,
+        storage: TargetStorage
     ) throws -> Int32 {
         let refused: [(String, String)] = [
             ("--image-dir", "a target boots its own disk, not an image directory"),
@@ -621,7 +653,7 @@ enum CLI {
             ("--repo-ro", "a target shares no directory"),
             ("--no-repo", "a target shares no directory anyway"),
             ("--egress", "a target's network card lets SSH in and nothing out"),
-            ("--extra-disk", "a target has one disk, --disk"),
+            ("--extra-disk", "a target's disks beside --disk are --data-disk"),
             ("--ready-timeout", "a target is not waited for"),
             ("--shutdown-timeout", "stopping a target cuts its power"),
             ("--json", "a target answers on the control channel only"),
@@ -691,7 +723,8 @@ enum CLI {
             network: network,
             outboundMAC: outboundMAC,
             sound: sound,
-            restore: values["--restore"].map { URL(fileURLWithPath: absolutePath($0)) }
+            restore: values["--restore"].map { URL(fileURLWithPath: absolutePath($0)) },
+            storage: storage
         )
         // Kept for the whole run: the machine's completion handlers hold it
         // weakly.

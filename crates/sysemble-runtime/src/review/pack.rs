@@ -553,6 +553,10 @@ fn images_of(supervisor: &Supervisor, latest: Option<&EvidenceManifest>) -> Vec<
                 ImageNow::NotCompared(
                     tr("二分的证据：输入取自某一步的源目录，不是共享目录本身，不比").to_string(),
                 )
+            } else if sysemble_api::local_image_name(&file.path).is_some() {
+                ImageNow::NotCompared(
+                    tr("本机镜像由运行时自己保管，不在共享目录里，不比").to_string(),
+                )
             } else {
                 match (&root, verdict_ms) {
                     (None, _) => ImageNow::NotCompared(fill(

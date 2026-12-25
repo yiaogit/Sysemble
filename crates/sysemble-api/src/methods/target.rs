@@ -249,13 +249,13 @@ pub struct TargetDefinition {
     #[serde(rename = "apiVersion")]
     pub api_version: String,
     /// 磁盘镜像（raw 或 qcow2）或 iso；路径相对于工位的 `/work`。是 iso 时从光驱启动。
-    /// `backend: peer` 时只能是带 EFI 分区的裸盘，处理器架构与宿主相同。
+    /// `backend: peer` 时只能是带 EFI 分区的裸盘，处理器架构与宿主相同；或 `local:<名字>`：用户在 App 里从安装盘装出来的本机镜像。
     pub image: String,
     /// 处理器架构：`x86_64` 或 `aarch64`。只有 `backend: workspace` 可以不写，不写就是工位自己的；写了就必须与它相同。`backend: peer` 时必须与宿主相同。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arch: Option<Arch>,
     /// 默认 `emulated`：在工位里模拟。`peer`：在宿主上作为与工位平级的虚拟机运行，只接受与宿主同架构的裸盘，
-    /// 总有画面与指点设备，没有额外的盘、具名网络与时钟；判定还不能用它。写了 `emulated` 与不写相同。
+    /// 总有画面与指点设备，没有具名网络与时钟；判定还不能用它。写了 `emulated` 与不写相同。
     /// `workspace`：工位自己，只用于判定；`image` 写 `checkpoint`，另外只能写 `arch`、`cpus`、`memory_mb`、`boot_timeout_s`。
     #[serde(
         default,
@@ -282,7 +282,7 @@ pub struct TargetDefinition {
     /// 它改变被测机的硬件，所以要写在定义里；需要有画面。`peer` 总有指点设备（默认 `true`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<bool>,
-    /// 额外的盘，按顺序接在主盘后面。
+    /// 额外的盘，按顺序接在主盘后面。`peer` 至多 4 块；其中的 `image` 当作 U 盘挂上，被测机写的是它的一份克隆，所以也可以写 `readonly: false`。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<TargetDisk>,
     /// 整个启动的上限，单位秒，默认 300。
@@ -556,6 +556,13 @@ impl TargetDefinition {
         self.api_version == TARGET_API_VERSION_V2
     }
 
+    /// The local image a peer target starts from, by name (design 0031).
+    pub fn local_image(&self) -> Option<&str> {
+        self.is_peer()
+            .then(|| super::local_image_name(&self.image))
+            .flatten()
+    }
+
     /// Whether the main image is a CD (the file name ends in `.iso`, any
     /// case; contract L4, amendment 4).
     pub fn main_is_cdrom(&self) -> bool {
@@ -684,6 +691,21 @@ impl TargetDefinition {
                 self.image
             ));
         }
+        if let Some(name) = super::local_image_name(&self.image) {
+            if !self.is_peer() {
+                problems.push(
+                    "image: only a `backend: peer` target starts from a local image; write `backend: peer`, or name a file under /work"
+                        .to_string(),
+                );
+            } else if !crate::is_env_name(name) {
+                problems.push(format!(
+                    "image: `{}` does not name a local image; the name after `{}` must match {}",
+                    self.image,
+                    super::LOCAL_IMAGE_PREFIX,
+                    crate::ENV_NAME_PATTERN
+                ));
+            }
+        }
         if self.arch.is_none() {
             problems.push(
                 "arch: write `arch: x86_64` or `arch: aarch64`, the processor the image is for (only a `backend: workspace` target may leave it out)"
@@ -736,7 +758,14 @@ impl TargetDefinition {
                             "{field}.image: `{image}` must be a path under /work (not absolute, no `..`)"
                         ));
                     }
-                    if disk.readonly != Some(true) {
+                    if self.is_peer() {
+                        // A stick: the target writes to a clone of it.
+                        if disk.readonly.is_none() {
+                            problems.push(format!(
+                                "{field}.readonly: write `readonly: true`, or `readonly: false` to let the target write to its own copy"
+                            ));
+                        }
+                    } else if disk.readonly != Some(true) {
                         problems.push(format!(
                             "{field}.readonly: an existing image can only be attached read-only; write `readonly: true`"
                         ));
@@ -878,11 +907,22 @@ impl TargetDefinition {
                     .to_string(),
             );
         }
-        if !self.disks.is_empty() {
-            problems.push(
-                "disks: a `backend: peer` target has only its main disk; remove `disks`"
-                    .to_string(),
-            );
+        if self.disks.len() > super::EXTRA_DISKS_MAX {
+            problems.push(format!(
+                "disks: a `backend: peer` target has at most {} disks beside its main one; remove `disks` beyond that",
+                super::EXTRA_DISKS_MAX
+            ));
+        }
+        for (index, disk) in self.disks.iter().enumerate() {
+            if disk
+                .size_gb
+                .is_some_and(|size| u64::from(size) > super::INSTALL_DISK_GB_MAX)
+            {
+                problems.push(format!(
+                    "disks[{index}].size_gb: an empty disk of a `backend: peer` target is at most {} GB",
+                    super::INSTALL_DISK_GB_MAX
+                ));
+            }
         }
         if !self.networks.is_empty() {
             problems.push(
@@ -947,12 +987,16 @@ impl TargetDefinition {
     }
 
     /// Every file under `/work` the definition refers to: the main image,
-    /// existing disk images, and the private key.
+    /// existing disk images, and the private key. A local image is not one:
+    /// the runtime keeps it.
     pub fn referenced_files(&self) -> Vec<&str> {
         if self.is_workspace() {
             return Vec::new();
         }
-        let mut files = vec![self.image.as_str()];
+        let mut files = Vec::new();
+        if self.local_image().is_none() {
+            files.push(self.image.as_str());
+        }
         files.extend(self.disks.iter().filter_map(|disk| disk.image.as_deref()));
         if let Some(key) = self
             .access
@@ -2557,11 +2601,14 @@ mod tests {
             ),
             (
                 of(&|t| {
-                    t.disks = vec![TargetDisk {
-                        size_gb: Some(1),
-                        image: None,
-                        readonly: None,
-                    }]
+                    t.disks = vec![
+                        TargetDisk {
+                            size_gb: Some(1),
+                            image: None,
+                            readonly: None,
+                        };
+                        5
+                    ]
                 }),
                 "disks:",
                 "remove `disks`",
@@ -2608,6 +2655,52 @@ mod tests {
             assert!(ours[0].starts_with(field), "{field}: {problems:?}");
             assert!(ours[0].contains(next), "{field}: {problems:?}");
         }
+        // Up to four disks are taken, and a stick may be written to; an
+        // emulated target's image may not (design 0031 §6.1).
+        let disk = |size_gb: Option<u32>, readonly: Option<bool>| TargetDisk {
+            size_gb,
+            image: size_gb.is_none().then(|| "out/stick.img".to_string()),
+            readonly,
+        };
+        assert!(of(&|t| {
+            t.disks = vec![
+                disk(Some(64), None),
+                disk(Some(1), None),
+                disk(None, Some(true)),
+                disk(None, Some(false)),
+            ]
+        })
+        .is_empty());
+        for (disks, field) in [
+            (vec![disk(Some(65), None)], "disks[0].size_gb"),
+            (vec![disk(None, None)], "disks[0].readonly"),
+        ] {
+            let problems = of(&|t| t.disks = disks.clone());
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(problems[0].starts_with(field), "{problems:?}");
+        }
+        // A local image is named, by a peer target only.
+        assert!(of(&|t| t.image = "local:deb".to_string()).is_empty());
+        for (image, backend) in [
+            ("local:", Some(TargetBackend::Peer)),
+            ("local:Deb", Some(TargetBackend::Peer)),
+            ("local:../x", Some(TargetBackend::Peer)),
+            ("local:deb", None),
+        ] {
+            let problems = of(&|t| {
+                t.image = image.to_string();
+                t.backend = backend;
+                t.network = None;
+            });
+            assert!(
+                problems.iter().any(|problem| problem.starts_with("image:")),
+                "{image}: {problems:?}"
+            );
+        }
+        let mut local = peer();
+        local.image = "local:deb".to_string();
+        assert_eq!(local.local_image(), Some("deb"));
+        assert!(!local.referenced_files().contains(&"local:deb"));
         // An x86_64 one with `bios`: both named, once each.
         let both = of(&|t| {
             t.arch = Some(Arch::X86_64);

@@ -16,7 +16,14 @@ use crate::target::driver::{DriverError, StopReason, TargetDriver};
 impl PeerDriver {
     /// Where the kept memory of the target is, if it is suspended.
     pub fn saved_place(&self) -> Place {
-        Place::peer(&self.dir)
+        let extras = self.load().map(|state| state.extras).unwrap_or_default();
+        Place::peer(
+            &self.dir,
+            extras
+                .into_iter()
+                .filter(|disk| !disk.readonly)
+                .map(|disk| disk.file),
+        )
     }
 
     /// Whether the running machine of `instance` can be kept with its
@@ -35,7 +42,7 @@ impl PeerDriver {
     /// The parts of the target's configuration its memory depends on.
     pub fn configuration(&self, instance: &Instance) -> Option<Vec<(&'static str, String)>> {
         let state = self.state_of(instance)?;
-        Some(vec![
+        let mut parts = vec![
             ("instance", state.instance.clone()),
             ("boot", state.boot.to_string()),
             ("cpus", state.cpus.to_string()),
@@ -52,7 +59,21 @@ impl PeerDriver {
             ),
             ("outbound", state.outbound.to_string()),
             ("sound", state.sound.to_string()),
-        ])
+        ];
+        // Said only where there are any, as before there could be.
+        if !state.extras.is_empty() {
+            let disks: Vec<String> = state
+                .extras
+                .iter()
+                .map(|disk| match (disk.removable, disk.readonly) {
+                    (false, _) => disk.file.clone(),
+                    (true, false) => format!("{} (usb)", disk.file),
+                    (true, true) => format!("{} (usb, read-only)", disk.file),
+                })
+                .collect();
+            parts.push(("disks", disks.join(", ")));
+        }
+        Some(parts)
     }
 
     /// This driver with what the boot of `instance` was given (design 0029):

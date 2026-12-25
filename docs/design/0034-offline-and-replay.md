@@ -49,7 +49,7 @@
 | `base_image` | `{reference, disk_sha256}`：由哪个镜像来的。镜像不在归档里，走 2.2 |
 | `machine` | `cpus`、`memory_mb`、`display`（`{width, height}` 或 `null`）、`address`、`mac`、`ssh_user`、`ssh_port`、`network`：导出时工位的定义 |
 | `verdicts[]` | 以这个检查点为来源的封闭判定：`{evidence, check_sha256, targets:[{name, definition_sha256, definition}], inputs:[{role, path, sha256, size}]}`。`definition` 是证据里那份，口令已经换掉 |
-| `withheld[]` | 没有放进来的输入：`{role, path, sha256, reason}`。`reason`：`secret`（私钥）、`missing`（产物库里已经没有） |
+| `withheld[]` | 没有放进来的输入：`{role, path, sha256, reason}`。`reason`：`secret`（私钥）、`missing`（产物库里已经没有）、`local_image`（用户从光盘装的本机镜像，留在那台宿主上，见 0031 §6.2） |
 | `created_at`、`runtime_version` | 导出的时刻、导出它的运行时 |
 | `members` | `disk.img`，然后每个不同的输入一个 `inputs/<sha256>` |
 

@@ -49,18 +49,37 @@ impl Firmware {
     }
 }
 
-/// `boot` of the machine record of a peer verdict. On a Linux host the
-/// firmware is unknown when no target was started.
-pub(super) fn boot(firmware: Option<&Firmware>) -> String {
-    match firmware {
-        Some(Firmware { code, variables }) => {
-            format!("efi, {code}, new variable store from {variables}")
+/// `boot` of the machine record of a peer verdict: the firmware, where it is
+/// not the system's own, and the variable store the machine started with, a
+/// new one or that of the local image `image_variables` is the digest of. On a
+/// Linux host the firmware is unknown when no target was started.
+pub(super) fn boot(firmware: Option<&Firmware>, image_variables: Option<&str>) -> String {
+    let code = match firmware {
+        Some(Firmware { code, .. }) => format!("{code}, "),
+        None if cfg!(target_os = "linux") => "firmware unknown, ".to_string(),
+        None => String::new(),
+    };
+    let variables = match (image_variables, firmware) {
+        (Some(sha256), _) => of_the_image(sha256),
+        (None, Some(Firmware { variables, .. })) => {
+            format!("new variable store from {variables}")
         }
-        None if cfg!(target_os = "linux") => {
-            "efi, firmware unknown, new variable store".to_string()
-        }
-        None => "efi, new variable store".to_string(),
-    }
+        (None, None) => "new variable store".to_string(),
+    };
+    format!("efi, {code}{variables}")
+}
+
+/// Whether `boot` of some evidence says that its machine started with this
+/// variable store of a local image, whatever the firmware.
+pub(super) fn started_with(boot: &Value, image_variables: &str) -> bool {
+    boot.as_str().is_some_and(|boot| {
+        boot.strip_suffix(&of_the_image(image_variables))
+            .is_some_and(|before| before.starts_with("efi, "))
+    })
+}
+
+fn of_the_image(sha256: &str) -> String {
+    format!("variable store of the local image, sha256 {sha256}")
 }
 
 /// The file's name, not where it is: that may name a user.
@@ -104,13 +123,25 @@ mod tests {
         // Half of it is none of it.
         assert_eq!(say(), None);
         std::fs::write(dir.join("VARS.fd"), "variables").unwrap();
-        let said = boot(say().as_ref());
+        let said = boot(say().as_ref(), None);
         assert_eq!(
             said,
             "efi, CODE.fd sha256 5694d08a2e53ffcae0c3103e5ad6f6076abd960eb1f8a56577040bc1028f702b, \
              new variable store from VARS.fd sha256 7af0b3e47c35820fabef69cc542392bd2d0f6e37c349851728f0c683013563ce"
         );
         assert!(!said.contains(&*dir.to_string_lossy()));
+        let said = json!(boot(say().as_ref(), Some("abc")));
+        assert_eq!(
+            said,
+            "efi, CODE.fd sha256 5694d08a2e53ffcae0c3103e5ad6f6076abd960eb1f8a56577040bc1028f702b, \
+             variable store of the local image, sha256 abc"
+        );
+        assert!(started_with(&said, "abc"));
+        assert!(!started_with(&said, "bc") && !started_with(&said, "abcd"));
+        let unknown = json!(boot(None, Some("abc")));
+        assert!(started_with(&unknown, "abc"), "{unknown}");
+        assert!(!started_with(&json!(boot(None, None)), "abc"));
+        assert!(!started_with(&Value::Null, "abc"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

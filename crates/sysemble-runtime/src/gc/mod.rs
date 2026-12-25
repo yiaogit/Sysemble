@@ -7,6 +7,7 @@
 //! formal checkpoints, operation log, keys, images, evidence) are untouched.
 
 pub(crate) mod carried;
+pub(crate) mod installed;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -110,6 +111,8 @@ pub struct GcOptions {
     /// Test injection point for K16's `/tmp/sysemble-<uid>/`; `None` means the
     /// real per-user directory.
     pub ssh_socket_root: Option<PathBuf>,
+    /// Asked by the user in the app: what is only the user's is mentioned.
+    pub for_the_user: bool,
 }
 
 impl Default for GcOptions {
@@ -120,6 +123,7 @@ impl Default for GcOptions {
             now: SystemTime::now(),
             dry_run: false,
             ssh_socket_root: None,
+            for_the_user: false,
         }
     }
 }
@@ -144,11 +148,14 @@ impl GcOptions {
 
 /// Run `gc` for a runtime request and record it (the dispatcher records the
 /// operation log entry; this function only computes and deletes).
-pub fn run(runtime: &Runtime, params: GcParams) -> Result<GcResult, ApiError> {
+pub fn run(runtime: &Runtime, params: GcParams, for_the_user: bool) -> Result<GcResult, ApiError> {
     run_with(
         runtime.home(),
         runtime.supervisor().cloned(),
-        GcOptions::from_env(params.dry_run),
+        GcOptions {
+            for_the_user,
+            ..GcOptions::from_env(params.dry_run)
+        },
     )
 }
 
@@ -194,6 +201,7 @@ fn collect(
     plan_kept_checkpoints(home, supervisor, &mut plan);
     plan_artifacts(home, &mut plan);
     carried::plan(home, options, &mut plan);
+    installed::plan(home, options, &mut plan);
     plan_runners(home, options, &mut plan);
     plan_jobs(home, options, &jobs, &mut plan);
     plan_leases(home, supervisor, options, &mut plan);

@@ -491,9 +491,21 @@ impl Supervisor {
 
         // The files they name: opened the careful way, looked at, closed.
         let wanted = wanted(parsed.values(), &definition);
+        if parsed
+            .values()
+            .any(|target| target.is_peer() && !target.disks.is_empty())
+        {
+            return Err(super::peers::verdict_disks_refusal());
+        }
+        let local = local_image_of(parsed.values());
+        if let Some(name) = &local {
+            self.local_images
+                .look(name)
+                .map_err(super::installs::unusable)?;
+        }
         for one in &wanted {
-            let seen = artifacts::look(&shared_root, &one.path)
-                .map_err(|error| not_an_input(one, &error))?;
+            let (root, path) = self.where_taken(&shared_root, &one.path, local.as_deref());
+            let seen = artifacts::look(&root, &path).map_err(|error| not_an_input(one, &error))?;
             if seen.size > one.limit {
                 return Err(not_an_input(
                     one,
@@ -504,7 +516,7 @@ impl Supervisor {
                 ));
             }
             if peer && one.role == InputRole::Image {
-                let file = artifacts::open_plain(&shared_root, &one.path)
+                let file = artifacts::open_plain(&root, &path)
                     .map_err(|error| not_an_input(one, &error))?;
                 clone::check_image_file(&file, &one.path)
                     .map_err(|refusal| ApiError::invalid(refusal.0))?;
@@ -861,6 +873,7 @@ impl Supervisor {
         let store = self.artifacts();
         let started = Instant::now();
         let mut inputs: Vec<InputFile> = Vec::with_capacity(plan.wanted.len());
+        let local = local_image_of(plan.targets.values().map(|(_, target)| target));
         for one in &plan.wanted {
             if let Some(before) = plan.after.as_ref().and_then(|after| {
                 after
@@ -875,8 +888,10 @@ impl Supervisor {
                 inputs.push(before.clone());
                 continue;
             }
+            let (root, path) =
+                self.where_taken(&plan.shared_root, &plan.source(&one.path), local.as_deref());
             let taken = store
-                .take(&plan.shared_root, &plan.source(&one.path), Some(one.limit), &|| {
+                .take(&root, &path, Some(one.limit), &|| {
                     !job.cancelled() && started.elapsed() < TAKE_TIME_LIMIT
                 })
                 .map_err(|error| match error {
@@ -1456,6 +1471,23 @@ impl Supervisor {
         Ok(result)
     }
 
+    /// Where an input is read: the shared directory, or for the image a peer
+    /// target names with `local:` the runtime's own store.
+    pub(super) fn where_taken(
+        &self,
+        shared_root: &std::path::Path,
+        path: &str,
+        local: Option<&str>,
+    ) -> (PathBuf, String) {
+        match local {
+            Some(name) if sysemble_api::local_image_name(path) == Some(name) => (
+                self.local_images.root().to_path_buf(),
+                crate::local_images::LocalImages::disk_below_root(name),
+            ),
+            _ => (shared_root.to_path_buf(), path.to_string()),
+        }
+    }
+
     /// One verdict on a peer target: no verifier, a clone of the artifact
     /// store's image under `runners/<id>/peer/`, and the same executor over
     /// the same evidence entry (MP2 contract items 7-9).
@@ -1527,6 +1559,14 @@ impl Supervisor {
             .metadata()
             .map(|metadata| metadata.blocks().saturating_mul(512))
             .unwrap_or(0);
+        // A local image: what was taken is what its manifest says, and the
+        // variable store the installation left goes with it (design 0031
+        // §2, §5).
+        let efi = definition
+            .local_image()
+            .map(|name| self.local_images.efi_beside(name, &image.sha256))
+            .transpose()
+            .map_err(super::installs::unusable)?;
         // The helper is read once, before the first start: what is in the
         // evidence is the program that was there then, not what the path
         // says after the executor has run.
@@ -1570,6 +1610,7 @@ impl Supervisor {
             self.config.peer_verdict_force_copy,
             self.config.peer_verdict_copy_pause,
         )?;
+        place_efi(&peer_dir, efi.as_deref())?;
         if let Some(hook) = &self.config.peer_verdict_disk_placed {
             hook(&peer_dir.join(clone::DISK_NAME));
         }
@@ -1637,6 +1678,7 @@ impl Supervisor {
             image: &image_file,
             image_bytes: image.size,
             image_on_disk: on_disk,
+            efi: efi.as_deref(),
             keep_going: &keep_going,
             checker: verdict_checker.as_ref(),
         };
@@ -1691,7 +1733,12 @@ impl Supervisor {
             emulator: None,
         };
         let firmware = shared.borrow().firmware.clone();
-        let mut machine = self.peer_machine_record(definition, &helper_sha256, firmware.as_ref());
+        let mut machine = self.peer_machine_record(
+            definition,
+            &helper_sha256,
+            firmware.as_ref(),
+            efi.as_deref(),
+        );
         if with_checker {
             machine.devices.network = Some(INTERNAL_LINK.to_string());
         }
@@ -1732,6 +1779,7 @@ impl Supervisor {
         definition: &TargetDefinition,
         helper_sha256: &str,
         firmware: Option<&beside::Firmware>,
+        efi: Option<&[u8]>,
     ) -> MachineRecord {
         let host = host_system();
         let (default, origin) = super::helper::default_helper_program_with_origin(None);
@@ -1770,7 +1818,7 @@ impl Supervisor {
                 serial: "virtio-console".to_string(),
                 network: None,
             },
-            boot: beside::boot(firmware),
+            boot: beside::boot(firmware, efi.map(|efi| hex(Sha256::digest(efi))).as_deref()),
             checkpoint_sha256: None,
         }
     }
@@ -2174,6 +2222,26 @@ pub(super) fn place_verdict_disk(
             "the verdict's disk cannot be put in place: {message}"
         ))),
     }
+}
+
+/// Give a verdict's machine the variable store of the local image it starts
+/// from, if it starts from one.
+fn place_efi(dir: &std::path::Path, efi: Option<&[u8]>) -> Result<(), ApiError> {
+    let Some(efi) = efi else { return Ok(()) };
+    crate::local_images::place_efi(dir, efi).map_err(|error| {
+        ApiError::internal(format!(
+            "the verdict's variable store cannot be put in place: {error}"
+        ))
+    })
+}
+
+/// The local image a verdict's peer target starts from.
+pub(super) fn local_image_of<'t>(
+    targets: impl IntoIterator<Item = &'t TargetDefinition>,
+) -> Option<String> {
+    targets
+        .into_iter()
+        .find_map(|target| target.local_image().map(str::to_string))
 }
 
 /// Stops the verdict's peer target and removes its runner directory when
@@ -2851,6 +2919,8 @@ struct PeerVerdictSite<'a> {
     image: &'a std::fs::File,
     image_bytes: u64,
     image_on_disk: u64,
+    /// The variable store every execution starts with; `None`: a new one.
+    efi: Option<&'a [u8]>,
     keep_going: &'a dyn Fn() -> bool,
     /// The machine that goes into the target, for a check that does.
     checker: Option<&'a VerdictChecker>,
@@ -2916,6 +2986,7 @@ impl PeerVerdictSite<'_> {
             self.supervisor.config.peer_verdict_force_copy,
             self.supervisor.config.peer_verdict_copy_pause,
         )?;
+        place_efi(&self.peer_dir, self.efi)?;
         if let Some(hook) = &self.supervisor.config.peer_verdict_disk_placed {
             hook(&self.peer_dir.join(clone::DISK_NAME));
         }

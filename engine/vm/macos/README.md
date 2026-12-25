@@ -508,9 +508,11 @@ exactly one of:
   `status` and the `ready` event also carry `"save_restore"`: `supported`, and
   when it is `false` a `kind` (`system`, `configuration` with the framework's
   words and the kinds of device in the way, `mode` for a machine without a
-  display). `save` (design 0028) pauses the machine, writes its memory to
-  `path`, a new file directly in `<state-dir>/suspending`, and leaves it
-  paused: `"ms"`, `"pause_ms"`, `"bytes"`. A `stop` after that cuts the power,
+  display). It is asked of the machine as it is, with a target's disc and
+  sticks in it; when they are in the way, `blocked_by` has
+  `removable_storage`. `save` (design 0028) pauses the machine, writes its
+  memory to `path`, a new file directly in `<state-dir>/suspending`, and leaves
+  it paused: `"ms"`, `"pause_ms"`, `"bytes"`. A `stop` after that cuts the power,
   `resume` lets it go on as before. When it fails (`kind`: `unsupported`,
   `invalid`, `locked`, `failed`) nothing is left at `path` and a machine it had
   paused goes on. `locked`: the system encrypts the file with a key it gives
@@ -756,7 +758,9 @@ that the v3 guest bootstrap implements.
 sysemble-vm serve --mode target --state-dir <dir> --name <target> \
     --disk <raw image> [--cpus 2] [--memory-mb 2048] [--display 1280x800] \
     --control-stdin [--net-fd 3 --mac 02:33:00:00:00:02] \
-    [--outbound-mac 02:34:00:00:00:02] [--sound]
+    [--outbound-mac 02:34:00:00:00:02] [--sound] \
+    [--data-disk <file>]... [--disc <file>] \
+    [--usb-disk <file> | --usb-disk-ro <file>]...
 ```
 
 A peer target: a target under test that runs on the host beside the
@@ -781,6 +785,33 @@ is sent once the machine has started. The picture starts in the same hidden
 placeholder window as a workspace and can be opened by the same `window`
 command.
 
+Further disks (design 0031) are raw images given beside `--disk`, for a target
+that has more than one and for a machine that a system is being installed on:
+
+| Option | Device |
+|---|---|
+| `--data-disk <file>` | A disk like the main one: virtio, read-write, cached the same way. Repeatable. |
+| `--disc <file>` | The installation disc: USB mass storage, read-only. At most one. |
+| `--usb-disk <file>` | The image of a USB stick: USB mass storage, read-write: what the guest writes goes into that file. Repeatable. |
+| `--usb-disk-ro <file>` | The same, read-only. Repeatable. |
+
+The guest is given them in a fixed order, whatever the order on the command
+line: `--disk` (always `/dev/vda`), the data disks (`/dev/vdb`, `/dev/vdc`,
+...), the disc, the sticks; those of one kind, and the two options for sticks
+are one kind, in the order they were given. Read-only is enforced by the host.
+No boot order is set: the firmware goes by the boot entries in its variables,
+and with nothing on the main disk it is to come to the disc by itself (S39, not
+tried on a real machine yet).
+
+Every one of these files is looked at before anything is made or started. A
+file that is not there or is not a regular one (a link to one is followed), or
+whose length is not a positive multiple of 512 bytes, is exit 3. Exit 2: a
+second `--disc`, an empty value, the same file twice (under another name too,
+and the main disk's counts), and any of the four options in the other modes. On
+a system without a USB mass storage device for guests, which is one older than
+macOS 13 and so older than this helper runs on, the three options that need it
+are `this system version has no removable storage device` and exit 4.
+
 Refused with exit 2 before anything is touched: `--image-dir`, `--repo`,
 `--repo-ro`, `--no-repo`, `--egress`, `--extra-disk`,
 `--ready-timeout`, `--shutdown-timeout`, `--json`; a missing `--state-dir`,
@@ -791,16 +822,23 @@ socket, an address that is not six two-digit hexadecimal groups. `--disk`,
 `--net-fd <n>` with `--mac`: its one network card is then attached to that
 socket and not to the host (a machine made from a checkpoint, MC contract).
 
-Its control channel has `status`, `pause`, `resume`, `stop`, `frame` and
-`window` as above, and three more. `status` reports the current picture
+Its control channel has `status`, `pause`, `resume`, `stop`, `frame`, `save`
+and `window` as above, and four more. `status` reports the current picture
 width/height (not the baseline) in both `display` and `window`:
 
 ```json
+{"cmd":"shutdown"}
 {"cmd":"keys","presses":[{"mods":["shift"],"keys":[{"code":0,"chars":"A","plain":"a","fn":false}]}],"hold_ms":50,"gap_ms":50}
 {"cmd":"pointer","actions":[{"action":"click","x":10,"y":20,"button":"left"}],"gap_ms":10}
 {"cmd":"serial","data":"<base64>"}
 ```
 
+- `shutdown`: presses the machine's power button. The answer
+  (`"state":"running"`) says that it was pressed and comes at once; what the
+  guest makes of it is its own affair, and an installer may well take no
+  notice. When it does power off, the helper ends as it does whenever a guest
+  powers off by itself. Refused while the machine is paused (`kind`: `paused`)
+  and when the framework says that the machine cannot be asked.
 - `keys`: each press holds its modifiers (`shift`, `control`, `option`) while
   its keys go down and up. A modifier is sent as a "flags changed" event with
   the device bits a real keyboard sets as well (S33-K); `code` is the host's
@@ -822,21 +860,23 @@ width/height (not the baseline) in both `display` and `window`:
 A refusal may carry `"kind"`: `invalid` (a bad command or position),
 `paused` (keys, the pointer and the serial port are refused while the
 machine is paused: what is sent then would only arrive after it resumes,
-S33-P), `no_picture`. While one `keys`, `pointer` or `serial` is being sent,
-the next command waits for it.
+S33-P; `shutdown` is refused too), `no_picture`. While one `keys`, `pointer`
+or `serial` is being sent, the next command waits for it.
 
 Stopping a target is cutting its power: `stop`, stdin EOF, SIGTERM and SIGINT
-all stop the machine at once, without asking the guest to shut down, and
+all stop the machine at once, without asking the guest to shut down (that is
+`shutdown`), and
 `{"event":"teardown","reason":…,"state":"stopped","paused":false}` follows.
 The last lines of its log (stderr) say `sysemble-vm: display: never shown`
 (or `was shown`, with a warning at the moment it was), for a test to read.
-Exit codes: `0` when told to stop or when the guest powered off by itself
-(reason `guest-stopped`), `1` when the machine stopped with an error, `2`
-usage, `3` a missing state directory or disk, `4` when the machine could not
-start. One line of `scroll` is one step of the guest's wheel: the helper
-sends twelve of the host's scroll lines for it (measured on a Linux guest: a
-host line arrives as a high-resolution wheel movement of 10, a step is 120).
-The middle button has not been tried on a real guest yet.
+Exit codes: `0` when told to stop or when the guest powered off, by itself or
+after a `shutdown` (reason `guest-stopped`), `1` when the machine stopped with
+an error, `2` usage, `3` a missing state directory or disk or a further disk
+that is no raw image, `4` when the machine could not start. One line of
+`scroll` is one step of the guest's wheel: the helper sends twelve of the
+host's scroll lines for it (measured on a Linux guest: a host line arrives as a
+high-resolution wheel movement of 10, a step is 120). The middle button has not
+been tried on a real guest yet.
 
 ## Tests
 
@@ -882,6 +922,10 @@ The default suite (164 checks on this host) never starts a VM:
   confirmation, the key events of the whole table, the pace on a fake clock,
   stopping at every step, the reported count; and the printed key table
   against `spec/keymap/us-ascii.json`;
+- the pure `TargetStorage.swift` probe (with `Support.swift`, whose errors it
+  throws): which device each of the four options for a peer target's further
+  disks makes, their order, and every refusal with its exit code; and the same
+  refusals through the built helper, with nothing left in the state directory;
 - a source assertion confines screen, activation
   and normal-app-policy calls to the open path's `presentOnScreen`;
 - `codesign --verify` and the virtualization entitlement;
@@ -922,7 +966,21 @@ teardown, and the K9 guest tooling. The M1-2d checks add the host-enforced
 combinations, and the tightened 0.4.1 runner with a second station VM on the
 same bridge (DNS/active-connect/cross-VM isolation). The suite adds 125
 checks; the full run on the 0.4.1 image was
-`291 passed, 0 failed, 0 skipped`. It never runs in CI:
+`291 passed, 0 failed, 0 skipped`.
+
+Two more cases, not in that count, run a peer target. D1 gives it two data
+disks, a disc and two sticks and looks from inside the guest at the names, the
+order, what is read-only and what a write does, then at the files on the host;
+it also checks that `save_restore` is the framework's answer. D2 is `shutdown`:
+refused while paused, otherwise answered at once, the guest powers off and the
+helper exits 0. The target boots the distribution's arm64 cloud image that the
+peer target checks of `tools/e2e` use, with a root login on the serial port put
+in by a workspace. It is taken from the file `SYSEMBLE_VM_TARGET_IMAGE` names (a
+raw image) or from `target/e2e-cache/mp/`, where those checks keep it;
+otherwise a workspace fetches it, a few hundred MB, at every run.
+`SYSEMBLE_VM_CONTROL_ONLY=D1,D2` runs these two alone.
+
+The suite never runs in CI:
 
 ```bash
 bash engine/vm/macos/tests/vm_test.sh --control

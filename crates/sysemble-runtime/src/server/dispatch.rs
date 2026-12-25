@@ -59,7 +59,7 @@ impl RequestContext<'_> {
     }
 
     /// Parse the already-validated params into the method's typed struct.
-    pub(super) fn parse_params<T: MethodParams>(&self) -> Result<T, ApiError> {
+    pub(crate) fn parse_params<T: MethodParams>(&self) -> Result<T, ApiError> {
         serde_json::from_value(self.params.clone()).map_err(|error| {
             ApiError::internal(format!(
                 "params passed validation but did not deserialize: {error}"
@@ -139,6 +139,20 @@ fn select_handler(name: &'static str) -> Handler {
         "baseline.list" => handle_baseline_list,
         "baseline.show" => handle_baseline_show,
         "baseline.result" => handle_baseline_result,
+        "install.start" => super::installs::handle_start,
+        "install.list" => super::installs::handle_list,
+        "install.window" => super::installs::handle_window,
+        "install.stop" => super::installs::handle_stop,
+        "install.resume" => super::installs::handle_resume,
+        "install.attach" => super::installs::handle_attach,
+        "install.detach" => super::installs::handle_detach,
+        "install.grow" => super::installs::handle_grow,
+        "install.finish" => super::installs::handle_finish,
+        "install.abandon" => super::installs::handle_abandon,
+        "image.list" => super::installs::handle_image_list,
+        "image.rm" => super::installs::handle_image_rm,
+        "image.grow" => super::installs::handle_image_grow,
+        "env.grow" => super::installs::handle_env_grow,
         // Never reached: the waiver gate always holds it (design 0019 §4).
         "baseline.waive" => handle_baseline_waive,
         "review.diff" => handle_review_diff,
@@ -778,13 +792,20 @@ fn handle_doctor(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     encode(crate::doctor::run(
         context.runtime.home(),
         supervisor,
-        crate::doctor::DoctorOptions::default(),
+        crate::doctor::DoctorOptions {
+            for_the_user: context.by_the_user(),
+            ..Default::default()
+        },
     ))
 }
 
 fn handle_gc(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
     let params: GcParams = context.parse_params()?;
-    encode(crate::gc::run(context.runtime, params)?)
+    encode(crate::gc::run(
+        context.runtime,
+        params,
+        context.by_the_user(),
+    )?)
 }
 
 fn handle_unimplemented(context: &mut RequestContext<'_>) -> Result<Value, ApiError> {
@@ -864,6 +885,9 @@ fn control_targets(
 }
 
 fn record_target(spec: Option<&MethodSpec>, params: &Value) -> String {
+    if let Some(target) = spec.and_then(|spec| super::installs::target(spec.name, params)) {
+        return target;
+    }
     let from_spec = spec.and_then(|spec| control_target(spec, params));
     let from_unknown = if spec.is_none() {
         params
@@ -895,6 +919,9 @@ fn record_target(spec: Option<&MethodSpec>, params: &Value) -> String {
 /// A one-line, non-sensitive summary. Command output is never included and
 /// script content is never included. Truncated to 200 characters (K11).
 pub(crate) fn summarize(method: &str, params: &Value) -> String {
+    if let Some(sentence) = super::installs::sentence(method, params) {
+        return sentence.chars().take(200).collect();
+    }
     let short = method.rsplit('.').next().unwrap_or(method);
     let detail = match method {
         "env.up" => params
@@ -1212,6 +1239,8 @@ pub(crate) fn dispatch_request(
                 None => value["format"].as_str().unwrap_or("").to_string(),
             };
             summary = format!("{summary} -> {what}");
+        } else if let Some(more) = super::installs::outcome(&request.method, value) {
+            summary = format!("{summary}{more}");
         } else if let Some(checkpoint) = value.get("checkpoint").and_then(Value::as_str) {
             summary = format!("{summary} -> {checkpoint}");
         } else if let Some(forward) = value.get("forward") {
