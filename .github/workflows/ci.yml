@@ -412,6 +412,33 @@ jobs:
       - name: Static helper tests (never boots a VM)
         run: bash engine/vm/macos/tests/vm_test.sh
 
+  linux-vm-helper:
+    name: Linux VM helper (build + contract)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: engine/vm/linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      # QEMU, virtiofsd and passt are pretend ones: no KVM and no VM image needed.
+      - name: Contract tests
+        run: |
+          cargo build --locked
+          python3 tests/fake/selftest.py
+          python3 tests/contract_test.py
+
   tui-install-smoke:
     name: TUI install smoke
     runs-on: ubuntu-latest
