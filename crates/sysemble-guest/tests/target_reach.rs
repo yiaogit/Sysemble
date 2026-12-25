@@ -223,7 +223,6 @@ fn environment_names(env: &[String]) -> Vec<&str> {
     let mut names: Vec<&str> = env
         .iter()
         .filter_map(|line| line.split_once('=').map(|(name, _)| name))
-        .filter(|name| *name != "PWD")
         .collect();
     names.sort_unstable();
     names.dedup();

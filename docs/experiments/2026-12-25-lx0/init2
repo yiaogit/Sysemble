@@ -1,0 +1,46 @@
+#!/usr/bin/bash
+export PATH=/usr/bin HOME=/root
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/shm; mount -t devpts devpts /dev/pts; mount -t tmpfs tmpfs /dev/shm
+arg() { sed -n "s/.*\b$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
+echo "root:x:0:0::/root:/usr/bin/bash
+dev:x:1000:1000::/home/dev:/usr/bin/bash
+other:x:1234:1234::/tmp:/usr/bin/bash
+sshd:x:74:74::/var/empty:/usr/bin/nologin
+nobody:x:65534:65534::/:/usr/bin/nologin" > /etc/passwd
+echo "root:x:0:
+dev:x:1000:
+other:x:1234:
+sshd:x:74:
+nobody:x:65534:" > /etc/group
+echo "passwd: files
+group: files
+hosts: files dns" > /etc/nsswitch.conf
+echo "nameserver $(arg lx.dns)" > /etc/resolv.conf
+echo "127.0.0.1 localhost guest" > /etc/hosts
+chown 1000:1000 /home/dev; chmod 1777 /tmp
+modprobe virtio_net; modprobe virtio-rng; [ -n "$(arg lx.gpu)" ] && { modprobe virtio-gpu; modprobe bochs; }
+ip link set lo up
+for i in $(seq 50); do n=$(ls /sys/class/net | grep -v '^lo$' | head -1); [ -n "$n" ] && break; sleep 0.05; done
+[ -n "$n" ] && ip link set "$n" up && ip addr add 192.168.64.200/24 dev "$n" && ip route add default via 192.168.64.1
+mount -t virtiofs sysemble-control /run && echo "LX: control ok"
+mount -t virtiofs $( [ "$(arg lx.repo)" = ro ] && echo -o ro ) sysemble-repo /work && echo "LX: repo ok"
+[ -b /dev/vda ] && mount /dev/vda /data && echo "LX: data ok"
+cp /run/hostkey /etc/ssh/hostkey; chown 0:0 /etc/ssh/hostkey; chmod 600 /etc/ssh/hostkey
+cp /run/authorized_keys /etc/ssh/authorized_keys; chown 0:0 /etc/ssh/authorized_keys
+echo "HostKey /etc/ssh/hostkey
+AuthorizedKeysFile /etc/ssh/authorized_keys
+StrictModes no
+UsePAM no
+PasswordAuthentication no
+PermitRootLogin yes
+Subsystem sftp internal-sftp" > /etc/ssh/sshd_config
+mkdir -p /usr/share/empty.sshd 2>/dev/null
+/usr/bin/sshd -f /etc/ssh/sshd_config -E /tmp/sshd.log
+echo ready > /run/ready; echo "LX: ready $(cut -d' ' -f1 /proc/uptime)"
+# Power button: the first input event from the ACPI button device means "shut down".
+for e in /sys/class/input/event*; do
+  [ "$(cat $e/device/name)" = "Power Button" ] && { dd if=/dev/input/${e##*/} bs=24 count=1 of=/dev/null 2>/dev/null
+    echo "LX: power button"; sync; umount /data 2>/dev/null; echo o > /proc/sysrq-trigger; sleep 5; }
+done
+while :; do sleep 60; done

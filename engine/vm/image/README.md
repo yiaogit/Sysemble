@@ -41,7 +41,8 @@ engine-in-VM path.
 ```
 engine/vm/image/build/
   disk.img          raw ext4, 12 GiB sparse, label sysemble-engine, guest root
-  vmlinuz           guest kernel (arm64 Image, Debian trixie linux-image-arm64)
+  vmlinuz           guest kernel (arm64 Image, Debian trixie linux-image-arm64;
+                    on x86_64 Linux a bzImage from linux-image-amd64)
   initrd.img        guest initramfs
   sysemble-vm.json  manifest (schema 1; v3 dev/env + 0.4.0 tools/runner)
 ```
@@ -499,11 +500,21 @@ points the artifact checks somewhere else. `--smoke` is separate so `--docker`
 keeps working on hosts where the image was built elsewhere (no Docker daemon
 needed).
 
-## arm64-only limitation
+## The image has the host's architecture
 
-Virtualization.framework on Apple Silicon can only boot arm64 guests, so this
-image is arm64-only: the build refuses a non-arm64 host, and the manifest hard
-codes `"arch": "arm64"`. The guest can still *produce* x86_64 artifacts: with
+Virtualization.framework on Apple Silicon can only boot arm64 guests, so on
+macOS the image is arm64-only: the build refuses any other Mac, and `--verify`
+there refuses an image whose manifest does not say `"arch": "arm64"`.
+
+On an x86_64 Linux machine the same command builds an amd64 image, natively,
+with the same package list apart from the kernel, and the manifest says
+`"arch": "amd64"`. It is for the Linux host that is being developed
+([design 0037](../../../docs/design/0037-linux-host.md)); nothing in the runtime
+uses it yet. Podman without root is enough when its `docker` command
+(podman-docker) is installed. `tools/build-guest.sh --arch x86_64` builds the
+matching guest tool.
+
+The arm64 guest can still *produce* x86_64 artifacts: with
 `--rosetta` (and the v2+ image) the amd64 engine image runs under Rosetta and
 `artifact.json` records `"arch": "x86_64"`. It cannot boot a foreign-arch
 guest, and this heredoc does not build the x86_64 ISO/GPT pipeline on the host;
@@ -528,10 +539,10 @@ current trixie packages and `created` is the build time. Pin the image and
 
 ## Troubleshooting
 
-- **`docker daemon is not reachable`** — start Docker Desktop; or on Linux arm64
+- **`docker daemon is not reachable`** — start Docker Desktop; or on Linux
   use `--engine native` with sudo.
-- **`the VM image is arm64-only`** — the host reports an x86_64 machine; use an
-  Apple Silicon Mac or an arm64 Linux runner.
+- **`the VM image is arm64-only on Darwin`** — the Mac reports an x86_64
+  machine; use an Apple Silicon Mac, or build on Linux.
 - **`diskcheck failed`** — the ext4 image does not contain the guest files; read
   the preceding `systemctl --root`/`install` output in `build-image.log`.
 - **`no /boot/vmlinuz-*`** — `linux-image-arm64` did not finish installing;

@@ -438,7 +438,14 @@ fn clone_into(source: &File, dir: &Path, name: &str) -> bool {
     unsafe { libc::fclonefileat(source.as_raw_fd(), dir.as_raw_fd(), name.as_ptr(), 0) == 0 }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn clone_into(source: &File, dir: &Path, name: &str) -> bool {
+    // As on macOS, a real failure too leads to the copy, which looks at the
+    // free space first and says what is missing.
+    crate::reflink::clone_to(source, &dir.join(name)).unwrap_or(false)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn clone_into(_source: &File, _dir: &Path, _name: &str) -> bool {
     false
 }

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""A pretend passt: checks its arguments, really listens on the ports it is
+asked to forward, and passes what comes in to the pretend QEMU over their
+stream socket, in its own framing (`mux.py`)."""
+
+import json
+import os
+import re
+import selectors
+import signal
+import socket
+import sys
+
+sys.dont_write_bytecode = True
+import fakelib  # noqa: E402
+import mux  # noqa: E402
+
+VALUES = {
+    "-l": "--log-file", "--log-size": "", "--runas": "", "-s": "--socket",
+    "-F": "--fd", "-p": "--pcap", "-P": "--pid", "-m": "--mtu", "-a": "--address",
+    "-n": "--netmask", "-M": "--mac-addr", "-g": "--gateway", "-i": "--interface",
+    "-o": "--outbound", "--outbound-if4": "", "--outbound-if6": "", "-D": "--dns",
+    "-S": "--search", "--dns-forward": "", "--dns-host": "", "-H": "--hostname",
+    "--fqdn": "", "--map-host-loopback": "", "--map-guest-addr": "", "--stats": "",
+    "-t": "--tcp-ports", "-u": "--udp-ports", "-c": "--conf-path",
+    "--socket-path": "--socket", "--dhcp-boot": "", "--dhcp-opt": "", "--dhcpv6-opt": "", "--repair-path": "",
+}
+FLAGS = {
+    "-d": "--debug", "--trace": "", "-q": "--quiet", "-f": "--foreground",
+    "-e": "--stderr", "--no-dhcp-dns": "", "--no-dhcp-search": "", "--no-tcp": "",
+    "--no-udp": "", "--no-icmp": "", "--no-dhcp": "", "--no-ndp": "",
+    "--no-dhcpv6": "", "--no-ra": "", "--no-map-gw": "", "--freebind": "",
+    "-4": "--ipv4-only", "-6": "--ipv6-only", "-1": "--one-off", "--vhost-user": "",
+    "--chroot-fallback": "", "--migrate-exit": "", "--migrate-no-linger": "", "--print-capabilities": "",
+}
+
+
+def die(message, code=1):
+    sys.stderr.write(message + "\n")
+    sys.stderr.flush()
+    sys.exit(code)
+
+
+def parse(arguments):
+    """Everything under its long name; -t, -u, -a and so on may be repeated."""
+    long_values = {long or short for short, long in VALUES.items()} | set(VALUES)
+    long_flags = {long or short for short, long in FLAGS.items()} | set(FLAGS)
+    options = {}
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        index += 1
+        name, separator, value = word.partition("=") if word.startswith("--") else (word, "", "")
+        if name in long_flags and not separator:
+            options[FLAGS.get(name) or name] = True
+        elif name in long_values:
+            if not separator:
+                if index == len(arguments):
+                    die("passt: option requires an argument -- '%s'" % name)
+                value = arguments[index]
+                index += 1
+            options.setdefault(VALUES.get(name) or name, []).append(value)
+        elif re.fullmatch(r"-[46def1q]{2,}", word):
+            arguments[index:index] = ["-" + letter for letter in word[1:]]
+        elif word.startswith("-"):
+            die("passt: unrecognized option '%s'\nUsage: passt [OPTION]..." % word)
+        else:
+            die("Extra non-option argument: %s" % word)
+    return options
+
+
+def forwards(options):
+    """[(host address, host port, guest port)] of -t."""
+    found = []
+    for value in options.get("--tcp-ports", []):
+        if value == "none":
+            continue
+        match = re.fullmatch(r"(?:([0-9.]+)/)?(\d+)(?::(\d+))?", value)
+        if not match or not 0 < int(match[2]) < 65536:
+            die("Invalid port specifier %s" % value)
+        found.append((match[1] or "0.0.0.0", int(match[2]), int(match[3] or match[2])))
+    return found
+
+
+def listen(address, port, play, taken):
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        if fakelib.first_times("port-taken", taken):
+            raise OSError
+        listener.bind((address, port))
+        listener.listen()
+        return listener
+    except OSError:
+        if play.get("old_messages"):
+            die("Failed to bind port %d (Address already in use) for option '-t %s/%d:22', exiting"
+                % (port, address, port))
+        die("Listen failed for HOST TCP port %s/%d: Address already in use\n"
+            "Couldn't listen on requested ports" % (address, port))
+
+
+def main():
+    arguments = sys.argv[1:]
+    if arguments == ["--version"]:
+        print("passt 2026_12_04.a39d958\nCopyright Red Hat")
+        return 0
+    if arguments in (["--help"], ["-h"]):
+        print("Usage: passt [OPTION]...\n")
+        for short, long in sorted({**VALUES, **FLAGS}.items()):
+            print("  " + (short + ", " + long if long else short))
+        return 0
+    record = fakelib.Record("passt")
+    fakelib.limit_lifetime()
+    scenario = fakelib.scenario()
+    play = scenario.get("passt", {})
+    options = parse(list(arguments))
+    if play.get("error"):
+        die(play["error"])
+    ports = forwards(options)
+    listeners = [(listen(host, port, play, scenario.get("ports_taken", 0)), guest)
+                 for host, port, guest in ports]
+    path = None
+    if "--fd" in options:
+        qemu = socket.socket(fileno=int(options["--fd"][0]))
+        listener = None
+    else:
+        path = options.get("--socket", ["/tmp/passt_1.socket"])[0]
+        listener = socket.socket(socket.AF_UNIX)
+        try:
+            if os.path.lexists(path):
+                os.unlink(path)
+            listener.bind(path)
+        except OSError as error:
+            die("UNIX socket bind: %s" % error)
+        listener.listen()
+    if "--foreground" not in options and os.fork():
+        os._exit(0)  # the daemon the real one becomes, out of its parent's reach
+    record.save(forwards=ports, options=options, socket=path, daemon="--foreground" not in options)
+    # Like the real one, only now: whoever waits for this file may count on the ports.
+    for name in options.get("--pid", []):
+        try:
+            with open(name, "w", encoding="ascii") as handle:
+                handle.write("%d\n" % os.getpid())
+        except OSError as error:
+            die("PID file open: %s" % os.strerror(error.errno))
+    if play.get("exit_ms") is not None:
+        signal.setitimer(signal.ITIMER_REAL, play["exit_ms"] / 1000)
+    while True:
+        if listener:
+            qemu, _ = listener.accept()
+        serve(qemu, listeners, options)
+        if listener is None or "--one-off" in options:
+            break
+    record.event("ended")
+    return 0
+
+
+def serve(qemu, listeners, options):
+    link = mux.Link(qemu)
+    link.send(mux.HELLO, 0, json.dumps({
+        "address": options.get("--address", [None])[0],
+        "gateway": options.get("--gateway", [None])[0],
+        "dhcp": "--no-dhcp" not in options,
+    }).encode())
+    events = selectors.DefaultSelector()
+    events.register(qemu, selectors.EVENT_READ)
+    for listener, guest_port in listeners:
+        events.register(listener, selectors.EVENT_READ, guest_port)
+    connections = {}
+    count = 0
+    while True:
+        for key, _ in events.select():
+            if key.fileobj is qemu:
+                frame = link.receive()
+                if frame is None:
+                    return
+                kind, number, data = frame
+                connection = connections.get(number)
+                if connection is None:
+                    continue
+                try:
+                    if kind == mux.DATA:
+                        connection.sendall(data)
+                    elif kind == mux.END:
+                        connection.shutdown(socket.SHUT_WR)
+                except OSError:
+                    kind = mux.CLOSE
+                if kind == mux.CLOSE:
+                    connections.pop(number)
+                    if connection in events.get_map():
+                        events.unregister(connection)
+                    connection.close()
+            elif isinstance(key.data, int):
+                connection, _ = key.fileobj.accept()
+                count += 1
+                connections[count] = connection
+                events.register(connection, selectors.EVENT_READ, ("from", count))
+                link.send(mux.OPEN, count, b"%d" % key.data)
+            else:
+                number = key.data[1]
+                try:
+                    data = key.fileobj.recv(32768)
+                except OSError:
+                    data = b""
+                if data:
+                    link.send(mux.DATA, number, data)
+                else:
+                    events.unregister(key.fileobj)
+                    link.send(mux.END, number)
+
+
+sys.exit(main())

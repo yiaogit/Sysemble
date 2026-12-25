@@ -6,13 +6,16 @@
 #   build-image.sh [--ref <name>] [--out <dir>] [--engine auto|docker|native]
 #                  [--no-cache] [--verify <dir>] [--help]
 #
-# Builds the arm64 engine VM image and writes <out>/{disk.img,vmlinuz,initrd.img,
-# sysemble-vm.json}:
+# Builds the engine VM image and writes <out>/{disk.img,vmlinuz,initrd.img,
+# sysemble-vm.json}. The guest has the architecture of the host, so nothing is
+# emulated:
 #
-#   - macOS: Docker Desktop runs the privileged debian:trixie container with
-#     --platform linux/arm64 (native arm64, no emulation).
-#   - Linux arm64: docker when the daemon is available, otherwise the same
-#     in-container script directly as root/sudo (native).
+#   - macOS: arm64. Docker Desktop runs the privileged debian:trixie container
+#     with --platform linux/arm64.
+#   - Linux arm64: arm64. docker when the daemon is available, otherwise the
+#     same in-container script directly as root/sudo (native).
+#   - Linux x86_64: amd64, in the same two ways (design 0037). `docker` may be
+#     podman's stand-in (podman-docker); then no root is needed.
 #
 # The heavy lifting lives in in-container-build.sh, which runs apt-get,
 # mmdebstrap, systemctl --root, mke2fs and the manifest collector. This script
@@ -50,6 +53,7 @@ VERIFY_DIR=""
 VERSION=""
 HOST_OS=""
 HOST_ARCH=""
+IMAGE_ARCH=""
 NATIVE_PREFIX=""
 START_SECONDS=$SECONDS
 
@@ -94,7 +98,9 @@ usage() {
   cat <<EOF
 Usage: engine/vm/image/build-image.sh [options]
 
-Build the Sysemble arm64 engine VM image and write <out>/$MANIFEST_NAME.
+Build the Sysemble engine VM image and write <out>/$MANIFEST_NAME. The image has
+the architecture of this host: arm64 on Apple Silicon and arm64 Linux, amd64 on
+x86_64 Linux.
 --verify checks an existing image directory instead of building.
 
 Options:
@@ -102,7 +108,7 @@ Options:
                       sysemble-vm:$help_version)
   --out <dir>         output directory (default: engine/vm/image/build)
   --engine <name>     auto | docker | native (default: auto)
-                      auto: macOS -> docker; Linux arm64 -> docker when the
+                      auto: macOS -> docker; Linux -> docker when the
                       daemon is reachable, otherwise native (sudo/root)
   --no-cache          docker: pull the base image again (--pull=always);
                       native: accepted and ignored
@@ -196,9 +202,16 @@ host_arch_is_arm64() {
   esac
 }
 
-require_arm64_host() {
-  host_arch_is_arm64 ||
-    die "the VM image is arm64-only: Virtualization.framework on Apple Silicon cannot boot another guest arch (host reports '$HOST_ARCH' on $HOST_OS)"
+# The image is built for, and booted by, the host's own architecture. amd64 is
+# for x86_64 Linux hosts only (design 0037).
+resolve_image_arch() {
+  if host_arch_is_arm64; then
+    IMAGE_ARCH=arm64
+  elif [ "$HOST_OS" = "Linux" ] && [ "$HOST_ARCH" = "x86_64" ]; then
+    IMAGE_ARCH=amd64
+  else
+    die "the VM image is arm64-only on $HOST_OS: Virtualization.framework on Apple Silicon cannot boot another guest arch (host reports '$HOST_ARCH'); amd64 images are built on x86_64 Linux"
+  fi
 }
 
 require_python() {
@@ -206,22 +219,28 @@ require_python() {
     die "python3 is required to verify $MANIFEST_NAME on the host (jq is not required on the host)"
 }
 
+# True when `docker` can run containers: a reachable Docker daemon, or podman's
+# stand-in, which has no daemon and names its version differently.
+container_engine_answers() {
+  docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 ||
+    docker info --format '{{.Version.Version}}' >/dev/null 2>&1
+}
+
 docker_daemon_available() {
   command -v docker >/dev/null 2>&1 || return 1
-  docker info --format '{{.ServerVersion}}' >/dev/null 2>&1
+  container_engine_answers
 }
 
 require_docker() {
   command -v docker >/dev/null 2>&1 ||
     die "docker CLI not found on PATH; start Docker Desktop (or install docker) and retry"
-  docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 ||
-    die "docker daemon is not reachable; start Docker Desktop and retry (Linux arm64 can also use --engine native with sudo)"
+  container_engine_answers ||
+    die "docker daemon is not reachable; start Docker Desktop and retry (Linux can also use --engine native with sudo)"
 }
 
 prepare_native() {
   [ "$HOST_OS" = "Linux" ] ||
-    die "--engine native requires Linux arm64: mmdebstrap cannot bootstrap Debian as root on $HOST_OS (use --engine docker on macOS)"
-  require_arm64_host
+    die "--engine native requires Linux: mmdebstrap cannot bootstrap Debian as root on $HOST_OS (use --engine docker on macOS)"
 
   if [ "$(id -u)" -eq 0 ]; then
     NATIVE_PREFIX=""
@@ -234,6 +253,7 @@ prepare_native() {
 }
 
 resolve_engine() {
+  resolve_image_arch
   case "$ENGINE" in
     auto)
       if [ "$HOST_OS" = "Darwin" ]; then
@@ -245,21 +265,20 @@ resolve_engine() {
           ENGINE=native
         fi
       else
-        die "unsupported host OS '$HOST_OS': use a macOS Apple Silicon host or an arm64 Linux host"
+        die "unsupported host OS '$HOST_OS': use a macOS Apple Silicon host or a Linux host"
       fi
       ;;
   esac
 
   case "$ENGINE" in
     docker)
-      require_arm64_host
       require_docker
       ;;
     native)
       prepare_native
       ;;
   esac
-  note "engine: $ENGINE (host $HOST_OS/$HOST_ARCH)"
+  note "engine: $ENGINE (host $HOST_OS/$HOST_ARCH, image $IMAGE_ARCH)"
 }
 
 # ---------------------------------------------------------------------------
@@ -267,7 +286,13 @@ resolve_engine() {
 # ---------------------------------------------------------------------------
 
 run_docker() {
-  local docker_args=(docker run --rm --privileged --platform linux/arm64)
+  local docker_args=(docker run --rm --privileged)
+
+  case "$IMAGE_ARCH" in
+    arm64) docker_args+=(--platform linux/arm64) ;;
+    amd64) docker_args+=(--platform linux/amd64) ;;
+    *) die "internal error: no container platform for '$IMAGE_ARCH'" ;;
+  esac
 
   if [ "$NO_CACHE" -eq 1 ]; then
     docker_args+=(--pull=always)
@@ -281,7 +306,7 @@ run_docker() {
     --ref "$REF"
   )
 
-  note "docker: ${BUILD_IMAGE_REF} (platform linux/arm64, --privileged)"
+  note "docker: ${BUILD_IMAGE_REF} (platform linux/$IMAGE_ARCH, --privileged)"
   note "repo:   $REPO_ROOT (read-only at /src)"
   note "out:    $OUT (bind mount at /out)"
   # The pipeline's exit status is docker's (pipefail), not tee's.
@@ -329,7 +354,7 @@ build_image() {
   done
 
   note "verifying the manifest on the host"
-  verify_manifest "$OUT"
+  verify_manifest "$OUT" "$IMAGE_ARCH"
 }
 
 summary() {
@@ -348,21 +373,23 @@ summary() {
 # Verify (host side, python3)
 # ---------------------------------------------------------------------------
 
+# verify_manifest <dir> [<arch>] -- with <arch> the image must be exactly that.
 verify_manifest() {
   local dir=$1
+  local expected_arch=${2:-}
   local manifest="$dir/$MANIFEST_NAME"
 
   [ -f "$manifest" ] ||
     die "verify: manifest not found: $manifest (run build-image.sh first)"
 
-  python3 - "$dir" "$MANIFEST_NAME" "$VERSION" <<'PY'
+  python3 - "$dir" "$MANIFEST_NAME" "$VERSION" "$expected_arch" <<'PY'
 import hashlib
 import json
 import os
 import re
 import sys
 
-directory, manifest_name, expected_version = sys.argv[1:4]
+directory, manifest_name, expected_version, expected_arch = sys.argv[1:5]
 manifest_path = os.path.join(directory, manifest_name)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -421,8 +448,11 @@ if manifest.get("name") != "sysemble-vm":
 if manifest.get("version") != expected_version:
     fail("manifest version must be '%s', got %r"
          % (expected_version, manifest.get("version")))
-if manifest.get("arch") != "arm64":
-    fail("manifest arch must be 'arm64', got %r" % (manifest.get("arch"),))
+arch = manifest.get("arch")
+if expected_arch and arch != expected_arch:
+    fail("manifest arch must be '%s', got %r" % (expected_arch, arch))
+if arch not in ("arm64", "amd64"):
+    fail("manifest arch must be 'arm64' or 'amd64', got %r" % (arch,))
 
 kernel, kernel_path = require_file(manifest.get("kernel"), "kernel", "kernel")
 initrd, initrd_path = require_file(manifest.get("initrd"), "initrd", "initrd")
@@ -521,16 +551,16 @@ firmware = tools.get("firmware")
 if not isinstance(firmware, dict):
     fail("manifest tools.firmware is not an object")
 firmware_paths = {}
-for arch in ("x86_64", "aarch64"):
-    entry = firmware.get(arch)
+for target in ("x86_64", "aarch64"):
+    entry = firmware.get(target)
     if not isinstance(entry, dict):
-        fail("manifest tools.firmware.%s is not an object" % arch)
+        fail("manifest tools.firmware.%s is not an object" % target)
     for key in ("code", "vars"):
         path = entry.get(key)
         if not isinstance(path, str) or not path.startswith("/"):
             fail("manifest tools.firmware.%s.%s must be an absolute guest path, got %r"
-                 % (arch, key, path))
-        firmware_paths["%s.%s" % (arch, key)] = path
+                 % (target, key, path))
+        firmware_paths["%s.%s" % (target, key)] = path
 
 packages = manifest.get("packages")
 if not isinstance(packages, int) or isinstance(packages, bool) or packages <= 0:
@@ -540,7 +570,7 @@ if not isinstance(manifest.get("mmdebstrap"), str) or not manifest.get("mmdebstr
 if not isinstance(manifest.get("created"), str) or not manifest.get("created"):
     fail("manifest created is empty")
 
-print("verify: OK  schema=1 name=sysemble-vm version=%s arch=arm64" % expected_version)
+print("verify: OK  schema=1 name=sysemble-vm version=%s arch=%s" % (expected_version, arch))
 print("verify: OK  kernel=%s release=%s sha256=%s" % (kernel["path"], release, kernel["sha256"]))
 print("verify: OK  initrd=%s sha256=%s" % (initrd["path"], initrd["sha256"]))
 print("verify: OK  disk=%s size_bytes=%d sha256=%s" % (disk["path"], size_bytes, disk["sha256"]))
@@ -573,7 +603,12 @@ main() {
     VERIFY_DIR=$(cd "$VERIFY_DIR" 2>/dev/null && pwd -P) ||
       die "verify: manifest directory not found: $verify_dir_arg"
     require_python
-    verify_manifest "$VERIFY_DIR"
+    # A Mac can only boot arm64; elsewhere an image of either kind may be checked.
+    if [ "$HOST_OS" = "Darwin" ]; then
+      verify_manifest "$VERIFY_DIR" arm64
+    else
+      verify_manifest "$VERIFY_DIR"
+    fi
     exit 0
   fi
 

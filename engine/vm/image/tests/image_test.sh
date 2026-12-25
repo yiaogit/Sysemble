@@ -35,6 +35,8 @@
 #   - engine-build.sh (v2 engine-in-VM) validates Rosetta/binfmt, loads the
 #     archive, runs the frozen amd64 container command, asserts x86_64 and the
 #     qcow2 sha, cleans up, and prints VM-ENGINE-BUILD: complete
+#   - the amd64 image of an x86_64 Linux host (design 0037): platform, kernel
+#     package, --verify accepts arm64 and amd64 and refuses anything else
 #   - build-image.sh --help, unknown arguments (exit 2), bad --engine (exit 2),
 #     and --verify failures (exit 1 with a readable message)
 #   - in-container-build.sh builds the rootfs outside --out, mke2fs -d, sparse
@@ -55,7 +57,8 @@
 #     dev.toolchain; manifest tools: QEMU versions + UEFI firmware paths
 #   - sha256 of kernel/initrd/disk match the manifest and the actual file sizes
 #   - disk.img is ext4 with label sysemble-engine and is sparse
-#   - vmlinuz has the arm64 Image magic and file(1) recognises it
+#   - manifest arch, vmlinuz's magic and file(1) agree with this host: an arm64
+#     Image, or an x86 bzImage on x86_64 Linux
 #   - initrd.img is a compressed cpio (gzip/zstd/xz)
 #   - the guest files are in the disk: debugfs when available (or a debugfs
 #     container when Docker answers), otherwise the diskcheck lines from
@@ -118,6 +121,13 @@ if [ -f "$VERSION_FILE" ]; then
   VERSION=$(tr -d '[:space:]' <"$VERSION_FILE" 2>/dev/null || true)
   [ -n "$VERSION" ] || VERSION="0.5.0"
 fi
+
+# The architecture a built image must have on this host (--docker): amd64 on
+# x86_64 Linux (design 0037), arm64 everywhere else.
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) IMAGE_ARCH=amd64 ;;
+  *) IMAGE_ARCH=arm64 ;;
+esac
 BUILD_DIR="$IMAGE_DIR/build"
 MANIFEST="$BUILD_DIR/$MANIFEST_NAME"
 
@@ -874,13 +884,13 @@ static_engine_build() {
 # A manifest for the three small files already in <dir>, shaped like the one
 # in-container-build.sh writes.
 write_verify_fixture() {
-  python3 - "$1" "$2" "$3" "$MANIFEST_NAME" <<'PY'
+  python3 - "$1" "$2" "$3" "$MANIFEST_NAME" "${4:-arm64}" <<'PY'
 import hashlib
 import json
 import os
 import sys
 
-directory, version, leave_out, name = sys.argv[1:5]
+directory, version, leave_out, name, arch = sys.argv[1:6]
 
 
 def digest(path):
@@ -910,8 +920,8 @@ manifest = {
     "name": "sysemble-vm",
     "version": version,
     "ref": "sysemble-vm:" + version,
-    "arch": "arm64",
-    "kernel": {"path": "vmlinuz", "release": "6.12.0-arm64", "sha256": digest("vmlinuz")},
+    "arch": arch,
+    "kernel": {"path": "vmlinuz", "release": "6.12.0-" + arch, "sha256": digest("vmlinuz")},
     "initrd": {"path": "initrd.img", "sha256": digest("initrd.img")},
     "disk": {
         "path": "disk.img",
@@ -1007,6 +1017,26 @@ static_build_cli() {
             "exit $verify_rc: $(printf '%s' "$verify_output" | tail -n 2 | tr '\n' ' ')"
         fi
       done
+      # Design 0037: amd64 is the image of an x86_64 Linux host. A Mac cannot
+      # boot it, so --verify refuses it there.
+      write_verify_fixture "$fixture" "$VERSION" "" amd64
+      verify_output=$("$BUILD_IMAGE" --verify "$fixture" 2>&1)
+      verify_rc=$?
+      if [ "$(uname -s)" = "Darwin" ]; then
+        if [ "$verify_rc" -ne 0 ] && printf '%s' "$verify_output" | grep -Fq "manifest arch must be 'arm64'"; then
+          pass "build-image.sh --verify refuses an amd64 image on macOS"
+        else
+          fail "build-image.sh --verify refuses an amd64 image on macOS" "exit $verify_rc"
+        fi
+      else
+        check_eq "build-image.sh --verify accepts an amd64 image on Linux" "0" "$verify_rc"
+        check_contains "build-image.sh --verify reports the amd64 arch" "arch=amd64" "$verify_output"
+      fi
+      write_verify_fixture "$fixture" "$VERSION" "" riscv64
+      verify_output=$("$BUILD_IMAGE" --verify "$fixture" 2>&1)
+      verify_rc=$?
+      check_eq "build-image.sh --verify refuses another arch" "1" "$verify_rc"
+      check_contains "build-image.sh --verify names the wrong arch" "manifest arch must be" "$verify_output"
     else
       fail "build-image.sh --verify accepts a complete stand-in manifest" \
         "exit $verify_rc: $(printf '%s' "$verify_output" | tail -n 3 | tr '\n' ' ')"
@@ -1023,6 +1053,10 @@ static_build_cli() {
   check_file_contains "build-image.sh mounts the repo read-only at /src" ":/src:ro" "$BUILD_IMAGE"
   check_file_contains "build-image.sh mounts the output at /out" ":/out" "$BUILD_IMAGE"
   check_file_contains "build-image.sh enforces the arm64 host" "arm64-only" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh builds amd64 on x86_64 Linux" \
+    "--platform linux/amd64" "$BUILD_IMAGE"
+  check_file_contains "build-image.sh recognises podman's docker command" \
+    "{{.Version.Version}}" "$BUILD_IMAGE"
   check_file_contains "build-image.sh selects native on Linux without docker" \
     "ENGINE=native" "$BUILD_IMAGE"
   # M0-1 C2: --verify checks the new dev contract.
@@ -1089,6 +1123,8 @@ static_in_container() {
     "refusing --rootfs-dir" "$IN_CONTAINER"
   check_file_contains "in-container requires root" "must run as root" "$IN_CONTAINER"
   check_file_contains "in-container rejects non-arm64 hosts" "arm64-only" "$IN_CONTAINER"
+  check_file_contains "in-container installs the amd64 kernel on x86_64" \
+    'GUEST_INCLUDE=${GUEST_INCLUDE/linux-image-arm64/linux-image-amd64}' "$IN_CONTAINER"
 
   # P2-a1 v3: env-mode install and configuration.
   check_file_contains "in-container installs the env bootstrap binary" \
@@ -1600,7 +1636,7 @@ EOF
   check_eq "manifest schema is 1" "1" "$schema"
   check_eq "manifest name is sysemble-vm" "sysemble-vm" "$name"
   check_eq "manifest version matches the version file" "$VERSION" "$version"
-  check_eq "manifest arch is arm64" "arm64" "$arch"
+  check_eq "manifest arch is $IMAGE_ARCH" "$IMAGE_ARCH" "$arch"
   if [ -n "$kernel_release" ]; then
     pass "manifest kernel.release is non-empty ($kernel_release)"
   else
@@ -1749,6 +1785,8 @@ with open(disk_path, "rb") as handle:
 with open(kernel_path, "rb") as handle:
     handle.seek(0x38)
     kernel_magic = handle.read(4).hex()
+    handle.seek(0x202)
+    bzimage_magic = handle.read(4).hex()
 
 with open(initrd_path, "rb") as handle:
     initrd_magic = handle.read(4).hex()
@@ -1756,16 +1794,18 @@ with open(initrd_path, "rb") as handle:
 print("disk_magic=%s" % disk_magic)
 print("disk_label=%s" % label)
 print("kernel_magic=%s" % kernel_magic)
+print("bzimage_magic=%s" % bzimage_magic)
 print("initrd_magic=%s" % initrd_magic)
 PY
 )
-  local disk_magic="" disk_label="" kernel_magic="" initrd_magic=""
+  local disk_magic="" disk_label="" kernel_magic="" bzimage_magic="" initrd_magic=""
   local key="" value=""
   while IFS='=' read -r key value; do
     case "$key" in
       disk_magic) disk_magic=$value ;;
       disk_label) disk_label=$value ;;
       kernel_magic) kernel_magic=$value ;;
+      bzimage_magic) bzimage_magic=$value ;;
       initrd_magic) initrd_magic=$value ;;
     esac
   done <<EOF
@@ -1774,8 +1814,13 @@ EOF
 
   check_eq "disk.img has the ext4 superblock magic (0x53ef)" "53ef" "$disk_magic"
   check_eq "disk.img is labelled sysemble-engine" "sysemble-engine" "$disk_label"
-  # arm64 Image magic 0x644d5241 at offset 0x38, little-endian -> "ARMd".
-  check_eq "vmlinuz has the arm64 Image magic (ARMd)" "41524d64" "$kernel_magic"
+  if [ "$IMAGE_ARCH" = "arm64" ]; then
+    # arm64 Image magic 0x644d5241 at offset 0x38, little-endian -> "ARMd".
+    check_eq "vmlinuz has the arm64 Image magic (ARMd)" "41524d64" "$kernel_magic"
+  else
+    # The x86 boot protocol's header magic at offset 0x202.
+    check_eq "vmlinuz has the x86 boot header magic (HdrS)" "48647253" "$bzimage_magic"
+  fi
   case "$initrd_magic" in
     1f8b | 28b52ffd | fd377a58 | 04224d18)
       pass "initrd.img starts with a compressed cpio stream ($initrd_magic)" ;;
@@ -1795,10 +1840,11 @@ EOF
   if command -v file >/dev/null 2>&1; then
     local kernel_type=""
     kernel_type=$(file -b "$BUILD_DIR/vmlinuz" 2>/dev/null || true)
-    case "$kernel_type" in
-      *ARM64* | *aarch64* | *arm64*) pass "file(1) identifies the kernel as arm64 ($kernel_type)" ;;
-      "") skip "file(1) kernel identification (empty output)" ;;
-      *) fail "file(1) identifies the kernel as arm64" "file says [$kernel_type]" ;;
+    case "$IMAGE_ARCH:$kernel_type" in
+      arm64:*ARM64* | arm64:*aarch64* | arm64:*arm64* | amd64:*x86*bzImage*)
+        pass "file(1) identifies the kernel as $IMAGE_ARCH ($kernel_type)" ;;
+      *:) skip "file(1) kernel identification (empty output)" ;;
+      *) fail "file(1) identifies the kernel as $IMAGE_ARCH" "file says [$kernel_type]" ;;
     esac
   else
     skip "file(1) kernel identification (file not installed)"
@@ -1980,7 +2026,7 @@ run_disk_probe() {
     # debian:trixie has no debugfs; e2fsprogs is one small apt install. When the
     # network is unavailable this fails and the caller falls back to the build
     # log's diskcheck lines.
-    output=$(docker run --rm --platform linux/arm64 \
+    output=$(docker run --rm --platform "linux/$IMAGE_ARCH" \
       -v "$BUILD_DIR":/out:ro \
       -v "$probe_script":/probe.sh:ro \
       debian:trixie sh -c \

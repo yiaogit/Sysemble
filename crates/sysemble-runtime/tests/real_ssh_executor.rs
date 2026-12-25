@@ -32,6 +32,7 @@ impl RealSsh {
         let access = WorkspaceAccess {
             name: "docker".to_string(),
             address: env("R9_SSH_ADDRESS"),
+            connector: None,
             user: env("R9_SSH_USER"),
             port: env("R9_SSH_PORT").parse().unwrap(),
             key: PathBuf::from(env("R9_SSH_KEY")),
@@ -351,6 +352,7 @@ fn real_sshd_what_listens_on_localhost_is_reached() {
     let access = WorkspaceAccess {
         name: "loopback".to_string(),
         address: "127.0.0.1".to_string(),
+        connector: None,
         user: user.trim().to_string(),
         port,
         key: dir.join("id"),

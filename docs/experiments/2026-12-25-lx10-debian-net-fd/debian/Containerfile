@@ -1,0 +1,8 @@
+# Debian stable with the programs the Linux VM helper starts, and what
+# control_test.py needs. Nothing of it is part of the product.
+FROM docker.io/library/debian:trixie
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      qemu-system-x86 virtiofsd passt openssh-client python3 procps iproute2 \
+ && rm -rf /var/lib/apt/lists/*
+RUN useradd --uid 1000 --create-home tester

@@ -227,10 +227,18 @@ pub fn place(image: &OpenedImage, dir: &Path, force_copy: bool) -> io::Result<Pl
             )))
         }
     });
-    if copied.is_err() {
-        let _ = std::fs::remove_file(&target);
+    if let Err(error) = &copied {
+        clear_away(&target, error);
     }
     copied
+}
+
+/// Remove what a failed copy left behind, unless it failed because `target`
+/// was there already: that is somebody else's file.
+fn clear_away(target: &Path, error: &io::Error) {
+    if error.kind() != io::ErrorKind::AlreadyExists {
+        let _ = std::fs::remove_file(target);
+    }
 }
 
 /// Why a verdict's disk could not be put in place.
@@ -297,13 +305,14 @@ pub fn place_verdict(
             Err(VerdictPlaceError::Stopped)
         }
         Err(error) => {
-            let _ = std::fs::remove_file(&target);
+            clear_away(&target, &error);
             Err(VerdictPlaceError::Failed(error.to_string()))
         }
     }
 }
 
-/// Copy `file` into `target` keeping holes, at most `length` bytes. Asks
+/// Copy `file` into `target` keeping holes, at most `length` bytes, and say
+/// how many the file had: fewer when it was cut short meanwhile. Asks
 /// `keep_going` before work starts and after every 64 MiB; `None` when it
 /// said no.
 fn sparse_copy(
@@ -352,13 +361,18 @@ fn sparse_copy(
         let mut at = done;
         while at < stop {
             let want = (stop - at).min(CHUNK) as usize;
-            let read = file.read_at(&mut buffer[..want], at)?;
+            let read = match file.read_at(&mut buffer[..want], at) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
             if read == 0 {
                 out.set_len(at)?;
                 out.sync_all()?;
                 return Ok(Some(at));
             }
-            out.write_at(&buffer[..read], at)?;
+            // All of it: on a disk that fills up, one write takes a part and
+            // says so, and only the next one fails.
+            out.write_all_at(&buffer[..read], at)?;
             at += read as u64;
             if at - checked >= CHECK {
                 if !keep_going() {
@@ -369,14 +383,17 @@ fn sparse_copy(
         }
         done = stop;
     }
-    out.set_len(length)?;
+    // A file cut short in a hole has no more data either, and nothing was
+    // read that could have shown it.
+    let end = file.metadata()?.len().min(length);
+    out.set_len(end)?;
     out.sync_all()?;
-    Ok(Some(length))
+    Ok(Some(end))
 }
 
 /// The next stretch with data at or after `from`: `None` when the file
 /// system cannot say, so the caller reads everything.
-fn next_data(file: &File, from: u64, end: u64) -> Option<Option<(u64, u64)>> {
+pub(crate) fn next_data(file: &File, from: u64, end: u64) -> Option<Option<(u64, u64)>> {
     let data = unsafe { libc::lseek(file.as_raw_fd(), from as libc::off_t, libc::SEEK_DATA) };
     if data < 0 {
         return (io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO)).then_some(None);
@@ -408,12 +425,25 @@ fn clone_from(file: &File, dir: &Path) -> io::Result<bool> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn clone_from(file: &File, dir: &Path) -> io::Result<bool> {
+    crate::reflink::clone_to(file, &dir.join(DISK_NAME))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn clone_from(_file: &File, _dir: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
 /// The number of bytes copied: `bytes`, or fewer when the file ended first.
+/// The holes stay holes.
+#[cfg(target_os = "linux")]
+fn copy_from(file: &File, target: &Path, bytes: u64) -> io::Result<u64> {
+    crate::reflink::copy_to(file, target, bytes)
+}
+
+/// The number of bytes copied: `bytes`, or fewer when the file ended first.
+#[cfg(not(target_os = "linux"))]
 fn copy_from(file: &File, target: &Path, bytes: u64) -> io::Result<u64> {
     let mut out = std::fs::OpenOptions::new()
         .write(true)
@@ -472,6 +502,16 @@ mod tests {
         vec![fill; bytes]
     }
 
+    /// What an image put in `dir` comes to on a host that is not a Mac.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    fn elsewhere(dir: &Path, bytes: u64) -> Placed {
+        #[cfg(target_os = "linux")]
+        if crate::reflink::tests::can_clone(dir) {
+            return Placed::Cloned;
+        }
+        Placed::Copied(bytes)
+    }
+
     fn refused(root: &Path, path: &str) -> String {
         open_image(root, path).unwrap_err().0
     }
@@ -489,7 +529,7 @@ mod tests {
             // Either is right: it depends on the file system under /tmp.
             assert!(matches!(placed, Placed::Cloned | Placed::Copied(4096)));
         } else {
-            assert_eq!(placed, Placed::Copied(4096));
+            assert_eq!(placed, elsewhere(&out.0, 4096));
         }
         let clone = out.0.join(DISK_NAME);
         assert_eq!(fs::read(&clone).unwrap(), disk(4096, 7));
@@ -502,6 +542,62 @@ mod tests {
         let again = Dir::new("again");
         assert_eq!(place(&image, &again.0, true).unwrap(), Placed::Copied(4096));
         assert_eq!(fs::read(again.0.join(DISK_NAME)).unwrap(), disk(4096, 7));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_with_holes_has_them_after_it_was_put_in_place_in_any_way() {
+        use crate::reflink::tests::{assert_same_disk, sparse_disk};
+        let repo = Dir::new("holes");
+        let disk = repo.0.join("a.img");
+        sparse_disk(&disk);
+        let image = open_image(&repo.0, "a.img").unwrap();
+        for force_copy in [false, true] {
+            let out = Dir::new("holes-out");
+            let placed = place(&image, &out.0, force_copy).unwrap();
+            assert_same_disk(&disk, &out.0.join(DISK_NAME));
+            let out = Dir::new("holes-verdict");
+            let on_disk = image.file.metadata().unwrap().blocks() * 512;
+            let verdict = place_verdict(
+                &image.file,
+                image.bytes,
+                on_disk,
+                &out.0,
+                &|| true,
+                force_copy,
+                None,
+            );
+            assert_eq!(verdict, Ok(placed));
+            assert_same_disk(&disk, &out.0.join(DISK_NAME));
+            let mode = fs::metadata(out.0.join(DISK_NAME)).unwrap().permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn a_disk_that_is_in_place_already_is_neither_replaced_nor_removed() {
+        let repo = Dir::new("in-place");
+        let out = Dir::new("in-place-out");
+        fs::write(repo.0.join("a.img"), disk(4096, 7)).unwrap();
+        let image = open_image(&repo.0, "a.img").unwrap();
+        let there = out.0.join(DISK_NAME);
+        fs::write(&there, b"another's").unwrap();
+        for force_copy in [false, true] {
+            let error = place(&image, &out.0, force_copy).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&there).unwrap(), b"another's");
+            place_verdict(
+                &image.file,
+                image.bytes,
+                4096,
+                &out.0,
+                &|| true,
+                force_copy,
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(fs::read(&there).unwrap(), b"another's");
+        }
     }
 
     #[test]
@@ -559,6 +655,72 @@ mod tests {
                 );
                 assert!(!grown_out.0.join(DISK_NAME).exists());
             }
+        }
+    }
+
+    #[test]
+    fn a_file_cut_short_in_a_hole_is_noticed_too() {
+        const MIB: u64 = 1024 * 1024;
+        let repo = Dir::new("hole-cut");
+        let out = Dir::new("hole-cut-out");
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(repo.0.join("a.img"))
+            .unwrap();
+        file.write_all_at(&disk(4096, 5), 0).unwrap();
+        // It was 8 MiB when it was checked, most of it a hole.
+        file.set_len(3 * MIB).unwrap();
+        let placed = place_verdict(&file, 8 * MIB, 4096, &out.0, &|| true, true, None);
+        let Err(VerdictPlaceError::Failed(why)) = placed else {
+            panic!("{placed:?}");
+        };
+        assert!(why.contains("3145728 when copied"), "{why}");
+        assert!(!out.0.join(DISK_NAME).exists());
+    }
+
+    /// The copy fails here, on a file system of 2.5 MiB: what counts is that
+    /// it says so. One write that finds less room than it needs takes a part.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_that_the_disk_has_no_room_for_does_not_pass_for_one() {
+        const SMALL: &str = "SYSEMBLE_TEST_SMALL_DISK";
+        let bytes = 3 * 1024 * 1024;
+        if let Some(small) = std::env::var_os(SMALL) {
+            let small = Path::new(&small);
+            let file = File::open(small.with_extension("source")).unwrap();
+            let copied = sparse_copy(&file, &small.join("copy"), bytes, &|| true, None);
+            let error = copied.expect_err("there was no room for all of it");
+            assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+            return;
+        }
+        let dir = Dir::new("small-disk");
+        let small = dir.0.join("small");
+        fs::create_dir(&small).unwrap();
+        fs::write(small.with_extension("source"), disk(bytes as usize, 6)).unwrap();
+        let name = module_path!().split_once("::").unwrap().1;
+        let run = std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg("mount -t tmpfs -o size=2560k small \"$1\" || exit 77; shift; exec \"$@\"")
+            .arg("sh")
+            .arg(&small)
+            .arg(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!(
+                "{name}::a_copy_that_the_disk_has_no_room_for_does_not_pass_for_one"
+            ))
+            .env(SMALL, &small)
+            .output();
+        match run {
+            Ok(run) if run.status.success() => {
+                let said = String::from_utf8_lossy(&run.stdout);
+                assert!(said.contains("1 passed"), "{said}");
+            }
+            Ok(run) if run.status.code() == Some(101) => {
+                panic!("{}", String::from_utf8_lossy(&run.stdout));
+            }
+            other => eprintln!("skipping: this host lets nobody mount a small disk: {other:?}"),
         }
     }
 

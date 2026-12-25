@@ -21,6 +21,10 @@ use crate::server::event::EventSink;
 pub struct WorkspaceAccess {
     pub name: String,
     pub address: String,
+    /// What carries a connection when `address` is a socket file: the helper,
+    /// whose `connect <socket>` joins its standard streams to it. Without one
+    /// it is `nc -U`, which macOS has and a Linux host need not have.
+    pub connector: Option<PathBuf>,
     pub user: String,
     pub port: u16,
     pub key: PathBuf,
@@ -38,7 +42,8 @@ impl WorkspaceAccess {
 
     /// The socket file the machine is reached through, when `address` is
     /// one: a sealed machine made from a checkpoint has no address on any
-    /// network of the host's (MC contract item 3).
+    /// network of the host's (MC contract item 3), and on a Linux host no
+    /// machine has one (design 0037 §4.2).
     pub fn socket(&self) -> Option<&str> {
         self.address
             .starts_with('/')

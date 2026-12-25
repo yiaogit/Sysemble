@@ -1,0 +1,741 @@
+# 2026-12-25 02:08 UTC; kernel 7.4.0-3-cachyos; QEMU emulator version 11.2.0; virtiofsd 1.15.0; passt 2026_12_04.a39d958
+##### lx1
+LX1 {
+ "ready_s": 0.89,
+ "ssh": [
+  0,
+  "hello\n192.168.64.1 40295 192.168.64.200 22",
+  ""
+ ],
+ "ssh_dev": [
+  0,
+  "dev",
+  ""
+ ],
+ "ssh_ms_each": 57,
+ "guest_reaches": {
+  "gateway:loopback": "no connect: ConnectionRefusedError",
+  "lan_ip:loopback_port": "no connect: ConnectionRefusedError",
+  "lan_ip:5355": "no connect: ConnectionRefusedError",
+  "github:443": "no connect: ConnectionRefusedError",
+  "dns_tcp": "no connect: ConnectionRefusedError"
+ },
+ "ping_gw": "1 packets transmitted, 1 received, 0% packet loss, time 0ms",
+ "dns_udp": "rc=124",
+ "listen": [
+  "0",
+  "/run/user/1000/sysemble-lx0/qmp.sock",
+  "/run/user/1000/sysemble-lx0/ssh.sock"
+ ],
+ "sock_mode": "0o140755",
+ "up_MBps_18MB": 99,
+ "down_MBps_300MB": 328
+}
+##### lx1 exit=0
+##### lx1b
+LX1b {
+ "ssh": [
+  0,
+  "192.168.64.1 43156 192.168.64.200 22",
+  ""
+ ],
+ "listener": [
+  "127.0.0.1:55177"
+ ],
+ "guest": {
+  "gateway loopback port": "no connect: ConnectionRefusedError",
+  "gateway:3080": "no connect: ConnectionRefusedError",
+  "lan:5355": "no connect: ConnectionRefusedError",
+  "github": "no connect: ConnectionRefusedError"
+ }
+}
+##### lx1b exit=0
+##### lx2
+LX2 {
+ "gateway:loopback": "CONNECTED + 208 bytes back",
+ "lan_ip:loopback_port": "no connect: ConnectionRefusedError",
+ "lan_ip:5355": "CONNECTED, then TimeoutError",
+ "github:443": "CONNECTED + 0 bytes back"
+}
+##### lx2 exit=0
+##### lx3
+LX3 no loopback mapping {
+ "args": [
+  "--map-host-loopback",
+  "none"
+ ],
+ "ready_s": 0.9,
+ "passt_log": "",
+ "ssh": [
+  0,
+  "192.168.64.1 38848 192.168.64.200 22",
+  ""
+ ],
+ "guest_reaches": {
+  "gateway:loopback": "no connect: TimeoutError",
+  "lan_ip:loopback_port": "no connect: ConnectionRefusedError",
+  ".254:loopback": "no connect: TimeoutError",
+  "127.0.0.1": "no connect: ConnectionRefusedError",
+  "gateway:3080": "no connect: TimeoutError",
+  "lan_ip:5355": "CONNECTED, then TimeoutError",
+  "github:443": "CONNECTED + 0 bytes back"
+ },
+ "dns": "74.161.79.192   github.com\nrc=0",
+ "dns_blocked_host_53": "nameserver 192.168.64.1",
+ "listen_on_forward_port": [
+  "127.0.0.1:57001"
+ ],
+ "down_MBps_300MB": 310
+}
+##### lx3 exit=0
+##### lx3b
+LX3 no-map-gw {
+ "args": [
+  "--no-map-gw"
+ ],
+ "ready_s": 0.89,
+ "passt_log": "",
+ "ssh": [
+  0,
+  "192.168.64.1 57426 192.168.64.200 22",
+  ""
+ ],
+ "guest_reaches": {
+  "gateway:loopback": "no connect: TimeoutError",
+  "lan_ip:loopback_port": "no connect: ConnectionRefusedError",
+  ".254:loopback": "no connect: TimeoutError",
+  "127.0.0.1": "no connect: ConnectionRefusedError",
+  "gateway:3080": "no connect: TimeoutError",
+  "lan_ip:5355": "CONNECTED, then TimeoutError",
+  "github:443": "CONNECTED + 0 bytes back"
+ },
+ "dns": "74.161.79.192   github.com\nrc=0",
+ "dns_blocked_host_53": "nameserver 192.168.64.1",
+ "listen_on_forward_port": [
+  "127.0.0.1:55417"
+ ],
+ "down_MBps_300MB": 326
+}
+##### lx3b exit=0
+##### lx3c
+LX3 loopback as .254 {
+ "args": [
+  "--map-host-loopback",
+  "192.168.64.254"
+ ],
+ "ready_s": 0.91,
+ "passt_log": "",
+ "ssh": [
+  0,
+  "192.168.64.254 51490 192.168.64.200 22",
+  ""
+ ],
+ "guest_reaches": {
+  "gateway:loopback": "no connect: TimeoutError",
+  "lan_ip:loopback_port": "no connect: ConnectionRefusedError",
+  ".254:loopback": "CONNECTED + 208 bytes back",
+  "127.0.0.1": "no connect: ConnectionRefusedError",
+  "gateway:3080": "no connect: TimeoutError",
+  "lan_ip:5355": "CONNECTED, then TimeoutError",
+  "github:443": "CONNECTED + 0 bytes back"
+ },
+ "dns": "74.161.79.192   github.com\nrc=0",
+ "dns_blocked_host_53": "nameserver 192.168.64.1",
+ "listen_on_forward_port": [
+  "127.0.0.1:49781"
+ ],
+ "down_MBps_300MB": 329
+}
+##### lx3c exit=0
+##### lx3probe
+PROBE user-restrict {
+ "gateway, loopback-only port": "no connect: ConnectionRefusedError",
+ "gateway:3080": "no connect: ConnectionRefusedError",
+ "host LAN address, loopback-only port": "no connect: ConnectionRefusedError",
+ "host LAN address:5355 (0.0.0.0 listener)": "no connect: ConnectionRefusedError",
+ "gateway:53": "no connect: ConnectionRefusedError",
+ "github:443": "no connect: ConnectionRefusedError"
+}
+PROBE user-open {
+ "gateway, loopback-only port": "CONNECTED + 208 bytes back",
+ "gateway:3080": "CONNECTED + 116 bytes back",
+ "host LAN address, loopback-only port": "no connect: ConnectionRefusedError",
+ "host LAN address:5355 (0.0.0.0 listener)": "CONNECTED, then TimeoutError",
+ "gateway:53": "CONNECTED, then TimeoutError",
+ "github:443": "CONNECTED + 0 bytes back"
+}
+PROBE passt {
+ "gateway, loopback-only port": "no connect: TimeoutError",
+ "gateway:3080": "no connect: TimeoutError",
+ "host LAN address, loopback-only port": "no connect: ConnectionRefusedError",
+ "host LAN address:5355 (0.0.0.0 listener)": "CONNECTED, then TimeoutError",
+ "gateway:53": "CONNECTED, then TimeoutError",
+ "github:443": "CONNECTED + 0 bytes back",
+ "forward listener": [
+  "127.0.0.1:47535"
+ ]
+}
+##### lx3probe exit=0
+##### lx4a
+==== LX4 none-squash: sandbox=none --translate-uid squash-guest:0:1000:4294967295 --translate-gid squash-guest:0:1000:4294967295
+seen_host_file 1000:1000 644 top 1000:1000 755
+dev_create rc=0 
+dev_mkdir rc=0 
+dev_edit_host rc=0 
+dev_links rc=0 
+dev_grpdir rc=0 
+root_create rc=0 
+root_mkdir rc=0 
+root_edit_host rc=0 
+root_0400 rc=0 [x]
+root_chown_dev rc=0 
+root_chown_root rc=0 
+root_chown_oth rc=0 
+root_install rc=0 
+root_untar rc=0 
+root_cp_a rc=0 
+dev_untar rc=0 
+other_create rc=0 
+other_edit_600 rc=1 [bash: line 1: /work/private.txt: Permission denied]
+dev_git rc=0 
+root_git rc=128 [	git config --global --add safe.directory /work/g]
+dev_gcc rc=0 
+dev_sqlite rc=0 [('ok',)]
+dev_mmap rc=0 [b'abc']
+root_xattr rc=1 [OSError: [Errno 95] Operation not supported: '/work/root.txt']
+root_mknod rc=1 [mknod: /work/nod: Operation not permitted]
+root_suid rc=0 [4755]
+dotdot rc=1 [head: cannot open '/work/out/hostname' for reading: No such file or directory]
+3000 small files: 269 ms
+6000000
+read back: 194 ms
+512 MiB write: 536 ms
+guest view:
+  /work/dev.txt 1000:1000 755
+  /work/root.txt 1000:1000 644
+  /work/root0400 1000:1000 400
+  /work/c0 1000:1000 644
+  /work/c1 1000:1000 644
+  /work/c2 1000:1000 644
+  /work/inst 1000:1000 755
+  /work/unt/a 1000:1000 644
+  /work/unt/b 1000:1000 644
+  /work/cpa/b 1000:1000 644
+  /work/unt2/b 1000:1000 644
+  /work/open/other 1000:1000 644
+  /work/grpdir/dev 1000:1000 644
+  /work/sgdir/dev 1000:982 644 
+host view:
+  dev.txt 1000:1000 0755
+  root.txt 1000:1000 0644
+  root0400 1000:1000 0400
+  c0 1000:1000 0644
+  c1 1000:1000 0644
+  c2 1000:1000 0644
+  inst 1000:1000 0755
+  unt/a 1000:1000 0644
+  unt/b 1000:1000 0644
+  cpa/b 1000:1000 0644
+  unt2/b 1000:1000 0644
+  open/other 1000:1000 0644
+  grpdir/dev 1000:1000 0644
+  sgdir/dev 1000:982 0644
+  su 1000:1000 4755
+  nod FileNotFoundError
+virtiofsd log: [2026-12-25T02:10:05Z WARN  virtiofsd::passthrough] Failed to open file handle for the root node: Operation not permitted (os error 1)
+[2026-12-25T02:10:05Z WARN  virtiofsd::passthrough] File handles do not appear safe to use, disabling file handles altogether
+
+##### lx4a exit=0
+##### lx4b
+==== LX4 none-plain: sandbox=none 
+seen_host_file 1000:1000 644 top 1000:1000 755
+dev_create rc=0 
+dev_mkdir rc=0 
+dev_edit_host rc=0 
+dev_links rc=0 
+dev_grpdir rc=0 
+root_create rc=0 
+root_mkdir rc=0 
+root_edit_host rc=0 
+root_0400 rc=0 [x]
+root_chown_dev rc=0 
+root_chown_root rc=1 [chown: changing ownership of '/work/c0': Operation not permitted]
+root_chown_oth rc=1 [chown: changing ownership of '/work/c2': Operation not permitted]
+root_install rc=1 [install: cannot change ownership of '/work/inst': Operation not permitted]
+root_untar rc=2 [tar: Exiting with failure status due to previous errors]
+root_cp_a rc=1 [cp: failed to preserve ownership for '/work/cpa': Operation not permitted]
+dev_untar rc=0 
+other_create rc=1 [bash: line 1: /work/open/other: Operation not permitted]
+other_edit_600 rc=1 [bash: line 1: /work/private.txt: Permission denied]
+dev_git rc=0 
+root_git rc=128 [	git config --global --add safe.directory /work/g]
+dev_gcc rc=0 
+dev_sqlite rc=0 [('ok',)]
+dev_mmap rc=0 [b'abc']
+root_xattr rc=1 [OSError: [Errno 95] Operation not supported: '/work/root.txt']
+root_mknod rc=1 [mknod: /work/nod: Operation not permitted]
+root_suid rc=0 [4755]
+dotdot rc=1 [head: cannot open '/work/out/hostname' for reading: No such file or directory]
+3000 small files: 322 ms
+6000000
+read back: 175 ms
+512 MiB write: 515 ms
+guest view:
+  /work/dev.txt 1000:1000 755
+  /work/root.txt 1000:1000 644
+  /work/root0400 1000:1000 400
+  /work/c0 1000:1000 644
+  /work/c1 1000:1000 644
+  /work/c2 1000:1000 644
+  /work/inst 1000:1000 600
+  /work/unt/a 1000:1000 644
+  /work/unt/b 1000:1000 644
+  /work/cpa/b 1000:1000 600
+  /work/unt2/b 1000:1000 644
+stat: cannot statx '/work/open/other': No such file or directory
+  /work/grpdir/dev 1000:1000 644
+  /work/sgdir/dev 1000:982 644 
+host view:
+  dev.txt 1000:1000 0755
+  root.txt 1000:1000 0644
+  root0400 1000:1000 0400
+  c0 1000:1000 0644
+  c1 1000:1000 0644
+  c2 1000:1000 0644
+  inst 1000:1000 0600
+  unt/a 1000:1000 0644
+  unt/b 1000:1000 0644
+  cpa/b 1000:1000 0600
+  unt2/b 1000:1000 0644
+  open/other FileNotFoundError
+  grpdir/dev 1000:1000 0644
+  sgdir/dev 1000:982 0644
+  su 1000:1000 4755
+  nod FileNotFoundError
+virtiofsd log: [2026-12-25T02:10:07Z WARN  virtiofsd::passthrough] Failed to open file handle for the root node: Operation not permitted (os error 1)
+[2026-12-25T02:10:07Z WARN  virtiofsd::passthrough] File handles do not appear safe to use, disabling file handles altogether
+
+##### lx4b exit=0
+##### lx4c
+==== LX4 ns-plain: sandbox=namespace 
+seen_host_file 1000:1000 644 top 1000:1000 755
+dev_create rc=0 
+dev_mkdir rc=0 
+dev_edit_host rc=0 
+dev_links rc=0 
+dev_grpdir rc=0 
+root_create rc=0 
+root_mkdir rc=0 
+root_edit_host rc=0 
+root_0400 rc=0 [x]
+root_chown_dev rc=0 
+root_chown_root rc=1 [chown: changing ownership of '/work/c0': Invalid argument]
+root_chown_oth rc=1 [chown: changing ownership of '/work/c2': Invalid argument]
+root_install rc=1 [install: cannot change ownership of '/work/inst': Invalid argument]
+root_untar rc=2 [tar: Exiting with failure status due to previous errors]
+root_cp_a rc=1 [cp: failed to preserve ownership for '/work/cpa': Invalid argument]
+dev_untar rc=0 
+other_create rc=1 [bash: line 1: /work/open/other: Invalid argument]
+other_edit_600 rc=1 [bash: line 1: /work/private.txt: Permission denied]
+dev_git rc=0 
+root_git rc=128 [	git config --global --add safe.directory /work/g]
+dev_gcc rc=0 
+dev_sqlite rc=0 [('ok',)]
+dev_mmap rc=0 [b'abc']
+root_xattr rc=1 [OSError: [Errno 95] Operation not supported: '/work/root.txt']
+root_mknod rc=1 [mknod: /work/nod: Operation not permitted]
+root_suid rc=0 [4755]
+dotdot rc=1 [head: cannot open '/work/out/hostname' for reading: No such file or directory]
+3000 small files: 293 ms
+6000000
+read back: 216 ms
+512 MiB write: 588 ms
+guest view:
+  /work/dev.txt 1000:1000 755
+  /work/root.txt 1000:1000 644
+  /work/root0400 1000:1000 400
+  /work/c0 1000:1000 644
+  /work/c1 1000:1000 644
+  /work/c2 1000:1000 644
+  /work/inst 1000:1000 600
+  /work/unt/a 1000:1000 644
+  /work/unt/b 1000:1000 644
+  /work/cpa/b 1000:1000 600
+  /work/unt2/b 1000:1000 644
+stat: cannot statx '/work/open/other': No such file or directory
+  /work/grpdir/dev 1000:1000 644
+  /work/sgdir/dev 1000:65534 644 
+host view:
+  dev.txt 1000:1000 0755
+  root.txt 1000:1000 0644
+  root0400 1000:1000 0400
+  c0 1000:1000 0644
+  c1 1000:1000 0644
+  c2 1000:1000 0644
+  inst 1000:1000 0600
+  unt/a 1000:1000 0644
+  unt/b 1000:1000 0644
+  cpa/b 1000:1000 0600
+  unt2/b 1000:1000 0644
+  open/other FileNotFoundError
+  grpdir/dev 1000:1000 0644
+  sgdir/dev 1000:982 0644
+  su 1000:1000 4755
+  nod FileNotFoundError
+virtiofsd log: sandbox] Couldn't set the process uid as root: -1
+[2026-12-25T02:10:10Z WARN  virtiofsd::sandbox] Couldn't set the process gid as root: -1
+[2026-12-25T02:10:10Z WARN  virtiofsd::passthrough] Failed to open file handle for the root node: Operation not permitted (os error 1)
+[2026-12-25T02:10:10Z WARN  virtiofsd::passthrough] File handles do not appear safe to use, disabling file handles altogether
+
+##### lx4c exit=0
+##### lx4d
+==== LX4 ns-squash: sandbox=namespace --translate-uid squash-guest:0:1000:4294967295 --translate-gid squash-guest:0:1000:4294967295
+seen_host_file 1000:1000 644 top 1000:1000 755
+dev_create rc=0 
+dev_mkdir rc=0 
+dev_edit_host rc=0 
+dev_links rc=0 
+dev_grpdir rc=0 
+root_create rc=0 
+root_mkdir rc=0 
+root_edit_host rc=0 
+root_0400 rc=0 [x]
+root_chown_dev rc=0 
+root_chown_root rc=0 
+root_chown_oth rc=0 
+root_install rc=0 
+root_untar rc=0 
+root_cp_a rc=0 
+dev_untar rc=0 
+other_create rc=0 
+other_edit_600 rc=1 [bash: line 1: /work/private.txt: Permission denied]
+dev_git rc=0 
+root_git rc=128 [	git config --global --add safe.directory /work/g]
+dev_gcc rc=0 
+dev_sqlite rc=0 [('ok',)]
+dev_mmap rc=0 [b'abc']
+root_xattr rc=1 [OSError: [Errno 95] Operation not supported: '/work/root.txt']
+root_mknod rc=1 [mknod: /work/nod: Operation not permitted]
+root_suid rc=0 [4755]
+dotdot rc=1 [head: cannot open '/work/out/hostname' for reading: No such file or directory]
+3000 small files: 306 ms
+6000000
+read back: 189 ms
+512 MiB write: 598 ms
+guest view:
+  /work/dev.txt 1000:1000 755
+  /work/root.txt 1000:1000 644
+  /work/root0400 1000:1000 400
+  /work/c0 1000:1000 644
+  /work/c1 1000:1000 644
+  /work/c2 1000:1000 644
+  /work/inst 1000:1000 755
+  /work/unt/a 1000:1000 644
+  /work/unt/b 1000:1000 644
+  /work/cpa/b 1000:1000 644
+  /work/unt2/b 1000:1000 644
+  /work/open/other 1000:1000 644
+  /work/grpdir/dev 1000:1000 644
+  /work/sgdir/dev 1000:65534 644 
+host view:
+  dev.txt 1000:1000 0755
+  root.txt 1000:1000 0644
+  root0400 1000:1000 0400
+  c0 1000:1000 0644
+  c1 1000:1000 0644
+  c2 1000:1000 0644
+  inst 1000:1000 0755
+  unt/a 1000:1000 0644
+  unt/b 1000:1000 0644
+  cpa/b 1000:1000 0644
+  unt2/b 1000:1000 0644
+  open/other 1000:1000 0644
+  grpdir/dev 1000:1000 0644
+  sgdir/dev 1000:982 0644
+  su 1000:1000 4755
+  nod FileNotFoundError
+virtiofsd log: sandbox] Couldn't set the process uid as root: -1
+[2026-12-25T02:10:12Z WARN  virtiofsd::sandbox] Couldn't set the process gid as root: -1
+[2026-12-25T02:10:12Z WARN  virtiofsd::passthrough] Failed to open file handle for the root node: Operation not permitted (os error 1)
+[2026-12-25T02:10:12Z WARN  virtiofsd::passthrough] File handles do not appear safe to use, disabling file handles altogether
+
+##### lx4d exit=0
+##### lx4ro
+LX4 read-only [
+ 0,
+ "h\nsysemble-repo /work virtiofs rw,relatime 0 0\nhost.txt",
+ "touch: cannot touch '/work/a': Read-only file system\ntouch: cannot touch '/work/b': Read-only file system\nbash: line 1: /work/host.txt: Read-only file system\nrm: cannot remove '/work/host.txt': Read-only file system\ntouch: cannot touch '/tmp/m/c': Read-only file system"
+]
+host after [
+ "host.txt"
+]
+##### lx4ro exit=0
+##### lx5
+LX5 {
+ "pause_ms": [
+  4.15,
+  9.2
+ ],
+ "resume_ms": [
+  5.1,
+  7.0
+ ],
+ "ssh_after_resume": "ok",
+ "ssh_after_resume_ms": 68.6,
+ "guest_clock_behind_s_after_~9s_paused": 9.36,
+ "powerdown_to_SHUTDOWN_ms": 77.3,
+ "qemu_gone_ms": 190.9,
+ "others": {
+  "fs-hostusr": 0,
+  "fs-sysemble-control": 0,
+  "fs-sysemble-repo": 0,
+  "qemu": 0
+ },
+ "serial_tail": "[    6.179660] sysrq: Power Off",
+ "quit_while_paused_ms": 63.7
+}
+##### lx5 exit=0
+##### lx6
+LX6 {"freeze": true, "freeze_ms": 91.9, "stop_ms": 3.6, "clone_ms": 1.1, "cont_ms": 1.6, "total_ms": 154.6, "needs_recovery": false, "e2fsck_rc": 0, "e2fsck": "<repo>/target/lx0/state/clone0.img: 212/262144 \u6587\u4ef6\uff080.0% \u4e0d\u8fde\u7eed\uff09\uff0c46977/1048576 \u5757"}
+LX6 {"freeze": true, "freeze_ms": 88.0, "stop_ms": 1.9, "clone_ms": 1.7, "cont_ms": 0.9, "total_ms": 148.1, "needs_recovery": false, "e2fsck_rc": 0, "e2fsck": "<repo>/target/lx0/state/clone1.img: 212/262144 \u6587\u4ef6\uff080.0% \u4e0d\u8fde\u7eed\uff09\uff0c46998/1048576 \u5757"}
+LX6 {"freeze": true, "freeze_ms": 99.0, "stop_ms": 3.7, "clone_ms": 2.9, "cont_ms": 1.4, "total_ms": 166.9, "needs_recovery": false, "e2fsck_rc": 0, "e2fsck": "<repo>/target/lx0/state/clone2.img: 212/262144 \u6587\u4ef6\uff080.0% \u4e0d\u8fde\u7eed\uff09\uff0c46949/1048576 \u5757"}
+LX6 {"freeze": true, "freeze_ms": 88.1, "stop_ms": 5.8, "clone_ms": 3.3, "cont_ms": 1.6, "total_ms": 161.5, "needs_recovery": false, "e2fsck_rc": 0, "e2fsck": "<repo>/target/lx0/state/clone3.img: 212/262144 \u6587\u4ef6\uff080.0% \u4e0d\u8fde\u7eed\uff09\uff0c46985/1048576 \u5757"}
+LX6 {"freeze": true, "freeze_ms": 113.9, "stop_ms": 2.7, "clone_ms": 4.9, "cont_ms": 1.7, "total_ms": 185.6, "needs_recovery": false, "e2fsck_rc": 0, "e2fsck": "<repo>/target/lx0/state/clone4.img: 212/262144 \u6587\u4ef6\uff080.0% \u4e0d\u8fde\u7eed\uff09\uff0c46998/1048576 \u5757"}
+LX6 {"freeze": false, "freeze_ms": 0.0, "stop_ms": 6.1, "clone_ms": 4.2, "cont_ms": 1.6, "total_ms": 12.0, "needs_recovery": true, "e2fsck_rc": 0, "e2fsck": "<repo>/target/lx0/state/clone5.img: 212/262144 \u6587\u4ef6\uff080.0% \u4e0d\u8fde\u7eed\uff09\uff0c46998/1048576 \u5757"}
+LX6 {"freeze": false, "freeze_ms": 0.0, "stop_ms": 3.7, "clone_ms": 5.5, "cont_ms": 1.7, "total_ms": 11.0, "needs_recovery": true, "e2fsck_rc": 0, "e2fsck": "<repo>/target/lx0/state/clone6.img: 212/262144 \u6587\u4ef6\uff080.0% \u4e0d\u8fde\u7eed\uff09\uff0c46998/1048576 \u5757"}
+##### lx6 exit=0
+##### lx6b
+LX6b {"written_MB_since_last": 122, "marker_in_clone": "marker-0", "needs_recovery": false}
+LX6b {"written_MB_since_last": 134, "marker_in_clone": "marker-1", "needs_recovery": false}
+LX6b {"written_MB_since_last": 139, "marker_in_clone": "marker-2", "needs_recovery": false}
+LX6b {"written_MB_since_last": 141, "marker_in_clone": "marker-3", "needs_recovery": false}
+LX6b {"written_MB_since_last": 140, "marker_in_clone": "marker-4", "needs_recovery": false}
+##### lx6b exit=0
+##### lx7
+LX7 kill helper, with parent-death signal {
+ "gone_ms": {
+  "fs-hostusr": 2.5,
+  "fs-sysemble-control": 2.5,
+  "fs-sysemble-repo": 2.5,
+  "passt": 2.5,
+  "qemu": 50.7
+ },
+ "left": []
+}
+LX7 kill qemu, with parent-death signal {
+ "gone_ms": {
+  "qemu": 0.3,
+  "passt": 15.5,
+  "fs-sysemble-control": 39.1,
+  "fs-sysemble-repo": 39.1,
+  "fs-hostusr": 53.9
+ },
+ "left": []
+}
+LX7 kill helper, exit-with-parent only {
+ "gone_ms": {
+  "passt": 5.2,
+  "fs-hostusr": 7.3,
+  "fs-sysemble-control": 7.3,
+  "fs-sysemble-repo": 7.3,
+  "qemu": 45.2
+ },
+ "left": []
+}
+LX7 kill qemu, exit-with-parent only {
+ "gone_ms": {
+  "qemu": 0.3,
+  "passt": 17.5,
+  "fs-sysemble-control": 34.8,
+  "fs-sysemble-repo": 34.8,
+  "fs-hostusr": 45.2
+ },
+ "left": []
+}
+##### lx7 exit=0
+##### lx7b
+LX7b kill helper while paused {
+ "gone_ms": {
+  "fs-sysemble-repo": 4.9,
+  "passt": 5.0,
+  "qemu": 5.0,
+  "fs-hostusr": 7.1,
+  "fs-sysemble-control": 7.1
+ },
+ "left": []
+}
+##### lx7b exit=0
+##### lx7c
+LX7c {
+ "gone_ms": {
+  "fs-sysemble-control": 2.4,
+  "fs-sysemble-repo": 2.4,
+  "fs-hostusr": 4.6,
+  "passt": 4.6,
+  "qemu": 49.0
+ },
+ "left": []
+}
+##### lx7c exit=0
+##### lx8
+LX8 bochs-display [
+ {
+  "0-start": {
+   "ms": 6.5,
+   "size": [
+    640,
+    480
+   ],
+   "sha": "40d5f8145004",
+   "bytes": 1558
+  }
+ },
+ {
+  "1-early": {
+   "ms": 20.7,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "dac778952318",
+   "bytes": 1985
+  }
+ },
+ "/dev/fb0\n/dev/tty1\n\n/dev/dri:\ncard0\nconnected\n1024x640\n1920x1440\n2560x1080",
+ {
+  "2-ready": {
+   "ms": 18.1,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "dac778952318",
+   "bytes": 1985
+  }
+ },
+ {
+  "3-again": {
+   "ms": 10.7,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "dac778952318",
+   "bytes": 1985
+  }
+ },
+ {
+  "4-text": {
+   "ms": 15.5,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "340811613f8d",
+   "bytes": 2332
+  }
+ },
+ {
+  "5-again": {
+   "ms": 9.7,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "340811613f8d",
+   "bytes": 2332
+  }
+ },
+ {
+  "6-paused": {
+   "ms": 8.8,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "340811613f8d",
+   "bytes": 2332
+  }
+ }
+]
+LX8 VGA [
+ {
+  "0-start": {
+   "ms": 6.7,
+   "size": [
+    640,
+    480
+   ],
+   "sha": "40d5f8145004",
+   "bytes": 1558
+  }
+ },
+ {
+  "1-early": {
+   "ms": 7.5,
+   "size": [
+    720,
+    400
+   ],
+   "sha": "82f1cd4911db",
+   "bytes": 2234
+  }
+ },
+ "/dev/fb0\n/dev/tty1\n\n/dev/dri:\ncard0\nconnected\n1024x640\n1920x1440\n2560x1080",
+ {
+  "2-ready": {
+   "ms": 14.4,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "b5303aee7ab6",
+   "bytes": 3261
+  }
+ },
+ {
+  "3-again": {
+   "ms": 8.2,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "b5303aee7ab6",
+   "bytes": 3261
+  }
+ },
+ {
+  "4-text": {
+   "ms": 14.4,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "340811613f8d",
+   "bytes": 2332
+  }
+ },
+ {
+  "5-again": {
+   "ms": 9.1,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "340811613f8d",
+   "bytes": 2332
+  }
+ },
+ {
+  "6-paused": {
+   "ms": 12.5,
+   "size": [
+    1024,
+    640
+   ],
+   "sha": "340811613f8d",
+   "bytes": 2332
+  }
+ }
+]
+##### lx8 exit=0

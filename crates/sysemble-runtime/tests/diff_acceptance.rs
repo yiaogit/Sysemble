@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use support::{Client, Fixture};
+use support::{Client, Fixture, MarkingExecutor, ScriptedHelper};
 use sysemble_runtime::supervisor::Supervisor;
 use sysemble_runtime::RuntimeHandle;
 use val_support::{Behavior, CompareMode, ValExecutor};
@@ -342,6 +342,82 @@ fn stopped_workspace_diff_clones_without_freezing() {
     );
     assert_clean(&fixture);
     drop(runtime);
+}
+
+/// Whether the file system of the fixture's home lets two files share blocks,
+/// asked of `cp`, not of what is tested here.
+fn can_share_blocks(fixture: &Fixture) -> bool {
+    let (from, to) = (
+        fixture.home.path().join("share-a"),
+        fixture.home.path().join("share-b"),
+    );
+    fs::write(&from, vec![1u8; 65536]).unwrap();
+    let mut cp = std::process::Command::new("cp");
+    if cfg!(target_os = "macos") {
+        cp.arg("-c");
+    } else {
+        cp.arg("--reflink=always");
+    }
+    let shared = cp.arg(&from).arg(&to).output().unwrap().status.success();
+    let _ = fs::remove_file(from);
+    let _ = fs::remove_file(to);
+    // Apple's `cp -c` copies without a word where it cannot clone; the
+    // temporary directory of a Mac is on APFS, which can.
+    shared
+}
+
+/// What the workspace's helper was told and when its file systems were
+/// frozen, in order.
+fn freezes_and_pauses(helpers: &ScriptedHelper) -> Vec<String> {
+    helpers
+        .timeline()
+        .iter()
+        .filter_map(|line| {
+            if line["freeze"] == "started" {
+                return Some("freeze".to_string());
+            }
+            let command = line["got"]["cmd"].as_str()?;
+            matches!(command, "pause" | "resume").then(|| command.to_string())
+        })
+        .collect()
+}
+
+// A copy may take longer than the guest's tool keeps the file systems frozen.
+#[test]
+fn the_machine_stands_still_while_its_disk_is_copied_and_only_then() {
+    for pause_fails in [false, true] {
+        let fixture = Fixture::new("diff-paused");
+        let shares = can_share_blocks(&fixture);
+        val_support::write_runtime_key(fixture.home.path());
+        let helpers = ScriptedHelper::install(fixture.home.path());
+        let mut config = fixture.config().with_helper(helpers.program());
+        config.executor =
+            MarkingExecutor::over(ValExecutor::new(&val_support::sample_diff_json()), &helpers);
+        let runtime = fixture.start_with(config, true, false, None);
+        let client = Client::new(runtime.socket_path());
+        up(&client, &fixture);
+        write_disk(&fixture, &[5u8; 65536]);
+        if pause_fails {
+            helpers.rule("dev", json!({"cmd": "pause", "error": "not now"}));
+        }
+        let (_, waited) = diff(&client, json!({"env": "dev"}));
+        if shares {
+            assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+            assert_eq!(freezes_and_pauses(&helpers), ["freeze"]);
+        } else {
+            // It goes on in any case: a helper that says it did not pause
+            // may have done so all the same.
+            assert_eq!(freezes_and_pauses(&helpers), ["freeze", "pause", "resume"]);
+            let state = if pause_fails { "failed" } else { "succeeded" };
+            assert_eq!(waited["result"]["state"], state, "{waited}");
+            assert_eq!(waited.to_string().contains("not now"), pause_fails);
+        }
+        let status = client.call("env.status", json!({"env": "dev"}));
+        assert_eq!(status["result"]["state"], "ready", "{status}");
+        assert_eq!(status["result"]["helper"]["paused"], false, "{status}");
+        assert_clean(&fixture);
+        drop(runtime);
+    }
 }
 
 #[test]

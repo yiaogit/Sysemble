@@ -470,19 +470,23 @@ impl SystemProbe {
 
 impl DoctorProbe for SystemProbe {
     fn system(&self) -> Check {
-        let ok = cfg!(target_os = "macos") && cfg!(target_arch = "aarch64");
+        let ok = cfg!(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        ));
+        let said = match (std::env::consts::OS, ok) {
+            ("linux", true) => "x86_64 Linux",
+            ("linux", false) => "on Linux only x86_64 is supported",
+            (_, true) => "Apple Silicon macOS",
+            (_, false) => "M1 supports Apple Silicon macOS only",
+        };
         Check::new(
             "system",
             ok,
             format!(
-                "{} {} ({})",
+                "{} {} ({said})",
                 std::env::consts::OS,
-                std::env::consts::ARCH,
-                if ok {
-                    "Apple Silicon macOS"
-                } else {
-                    "M1 supports Apple Silicon macOS only"
-                }
+                std::env::consts::ARCH
             ),
         )
     }
@@ -540,6 +544,25 @@ impl DoctorProbe for SystemProbe {
             .get("reason")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        // The Linux helper's reason names what is missing; entitlements are a
+        // macOS matter.
+        if cfg!(target_os = "linux") {
+            let said = match reason {
+                "" if supported_ok => "supported",
+                "" => "this host is not supported",
+                reason => reason,
+            };
+            let origin = if development_override {
+                " (using the SYSEMBLE_VM_HELPER development override)"
+            } else {
+                ""
+            };
+            return Check::new(
+                "helper",
+                supported_ok,
+                format!("{}: {said}{origin}", path.display()),
+            );
+        }
         Check::new(
             "helper",
             entitled && supported_ok,
@@ -576,6 +599,15 @@ impl DoctorProbe for SystemProbe {
                     format!("{}{note}", resolved.image.dir.display()),
                 )
             }
+            Err(error) if cfg!(target_os = "linux") => Check::new(
+                "base-image",
+                false,
+                format!(
+                    "cannot resolve the base image: {}; place it under \
+                     $SYSEMBLE_HOME/images/<name>-<version>/",
+                    error.message
+                ),
+            ),
             Err(error) => Check::new(
                 "base-image",
                 false,
@@ -1114,6 +1146,22 @@ mod tests {
         assert_eq!(value["ok"], true);
         assert!(value.get("error").is_none());
         assert_eq!(doctor_exit(true), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linux_host_is_supported_on_x86_64_and_its_image_hint_names_no_bundle() {
+        let nowhere = PathBuf::from("/nonexistent/sysemble-doctor");
+        let probe = SystemProbe {
+            home: nowhere.clone(),
+            socket: nowhere.join("run/api.sock"),
+            hello: Err(CliError::new(ErrorCode::SysembleInternal, "no answer")),
+        };
+        let system = probe.system();
+        assert_eq!(system.ok, cfg!(target_arch = "x86_64"), "{system:?}");
+        assert!(!system.detail.contains("macOS"), "{system:?}");
+        let image = probe.base_image();
+        assert!(!image.detail.contains("Sysemble.app"), "{image:?}");
     }
 
     #[test]

@@ -1003,6 +1003,71 @@ fn behavior_21_oplog_target_job_summary_and_verify() {
     assert_eq!(verify["result"]["ok"], true);
 }
 
+// Design 0037: what the helper has to say about a start that worked reaches
+// the user word for word, and belongs to that start alone.
+#[test]
+fn what_the_helper_warns_of_is_in_the_status_until_the_next_start() {
+    let fixture = Fixture::new("helper-warns");
+    fixture.set_mode("warn");
+    let runtime = fixture.start();
+    let client = Client::new(runtime.socket_path());
+    let said = json!(["no sandbox here", "the disk was copied"]);
+    assert_eq!(up_status(&client, "dev", &fixture.repo)["warnings"], said);
+    let status = client.call("env.status", json!({"env":"dev"}));
+    assert_eq!(status["result"]["warnings"], said, "{status}");
+
+    fixture.set_mode("ok");
+    client.call("env.down", json!({"env":"dev"}));
+    let status = up_status(&client, "dev", &fixture.repo);
+    assert_eq!(status["warnings"], json!([]), "{status}");
+}
+
+// Design 0037 §4.2: on a Linux host the guest's address leads nowhere, and the
+// way in is a socket that the helper names. The address is still what the
+// workspace is known by.
+#[test]
+fn a_workspace_behind_a_socket_keeps_its_address_and_shows_a_command_that_works() {
+    let fixture = Fixture::new("behind-socket");
+    fixture.set_mode("socket");
+    let runtime = fixture.start();
+    let client = Client::new(runtime.socket_path());
+    let status = up_status(&client, "dev", &fixture.repo);
+    let address = status["address"].as_str().unwrap();
+    assert!(address.starts_with("192.168.64."), "{status}");
+    assert_eq!(status["ssh"]["host"], address);
+    let command = status["ssh"]["command"].as_str().unwrap();
+    assert!(
+        command.contains("ProxyCommand=")
+            && command.contains("fake-helper.sh")
+            && command.contains(" connect ")
+            && command.contains("/run/user/1000/sysemble/ab.ssh")
+            && command.ends_with(&format!(" dev@{address}")),
+        "{command}"
+    );
+    let known = fs::read_to_string(status["ssh"]["known_hosts"].as_str().unwrap()).unwrap();
+    assert!(
+        known.starts_with(&format!("{address},sysemble-sealed ssh-ed25519 ")),
+        "{known}"
+    );
+    assert_eq!(known.lines().count(), 1);
+    let record: Value = serde_json::from_slice(
+        &fs::read(fixture.home.path().join("workspaces/dev/workspace.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record["address"], address);
+    assert_eq!(
+        record["ssh"]["via"]["socket"],
+        "/run/user/1000/sysemble/ab.ssh"
+    );
+
+    // A helper that names no socket, like the macOS one, leaves no trace of it.
+    fixture.set_mode("ok");
+    client.call("env.down", json!({"env":"dev"}));
+    let status = up_status(&client, "dev", &fixture.repo);
+    let command = status["ssh"]["command"].as_str().unwrap();
+    assert!(!command.contains("ProxyCommand"), "{command}");
+}
+
 // K16: status/list must notice a dead helper before answering.
 #[test]
 fn k16_status_and_list_report_a_dead_helper() {

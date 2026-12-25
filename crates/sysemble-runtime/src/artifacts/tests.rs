@@ -95,16 +95,24 @@ fn where_the_filesystem_can_the_copy_is_a_clone() {
     assert_eq!(taken.sha256, sha256(&vec![5u8; 3 * 1024 * 1024]));
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[test]
-fn elsewhere_the_copy_is_a_copy() {
+fn on_linux_the_copy_is_a_clone_exactly_where_the_filesystem_shares_blocks() {
     let dirs = Dirs::new("copy");
-    dirs.write("disk.img", b"x");
+    let content = vec![5u8; 3 * 1024 * 1024];
+    dirs.write("disk.img", &content);
     let taken = dirs
         .store()
         .take(&dirs.share(), "disk.img", None, &|| true)
         .unwrap();
-    assert_eq!(taken.how, How::Copied);
+    let expected = if crate::reflink::tests::can_clone(&dirs.root) {
+        How::Cloned
+    } else {
+        How::Copied
+    };
+    assert_eq!(taken.how, expected);
+    assert_eq!(taken.sha256, sha256(&content));
+    assert!(dirs.incoming_is_empty());
     assert_eq!(How::Copied.as_str(), "copied");
     assert_eq!(How::Cloned.as_str(), "cloned");
 }

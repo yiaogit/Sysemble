@@ -62,6 +62,9 @@ pub trait SystemProbe: Send + Sync {
     fn network(&self) -> Result<String, String>;
     /// Free bytes on the volume that holds `path`.
     fn free_bytes(&self, path: &Path) -> Result<u64, String>;
+    /// Whether files in the directory `path` can share their blocks.
+    #[cfg(target_os = "linux")]
+    fn shares_blocks(&self, path: &Path) -> Result<bool, String>;
     /// Whether the current user may write to `path`.
     fn writable(&self, path: &Path) -> bool;
 }
@@ -126,8 +129,14 @@ pub fn run(
         let home = home.clone();
         plans.push(Plan::new(
             "runtime-helper",
-            "install the `sysemble-vm` helper or set SYSEMBLE_VM_HELPER; sign it with the \
-             virtualization entitlement (engine/vm/macos/build.sh)",
+            if cfg!(target_os = "linux") {
+                "install the programs and allow the access named here; build a missing helper \
+                 with `cargo build --release --manifest-path engine/vm/linux/Cargo.toml` and set \
+                 SYSEMBLE_VM_HELPER to it"
+            } else {
+                "install the `sysemble-vm` helper or set SYSEMBLE_VM_HELPER; sign it with the \
+                 virtualization entitlement (engine/vm/macos/build.sh)"
+            },
             Box::new(move || helper_check(&home, &options)),
         ));
     }
@@ -146,8 +155,13 @@ pub fn run(
         let options = options.clone();
         plans.push(Plan::new(
             "runtime-guest-tool",
-            "build the guest tool with tools/build-guest.sh (checkpoints and diffs are \
-             unavailable without it)",
+            if cfg!(target_arch = "x86_64") {
+                "build the guest tool with tools/build-guest.sh --arch x86_64 (checkpoints and \
+                 diffs are unavailable without it)"
+            } else {
+                "build the guest tool with tools/build-guest.sh (checkpoints and diffs are \
+                 unavailable without it)"
+            },
             Box::new(move || guest_tool_check(&options)),
         ));
     }
@@ -181,7 +195,11 @@ pub fn run(
         let options = options.clone();
         plans.push(Plan::new(
             "runtime-host-programs",
-            "install the missing programs (OpenSSH client/tools; `caffeinate` ships with macOS)",
+            if cfg!(target_os = "linux") {
+                "install the missing programs (the OpenSSH client and its tools)"
+            } else {
+                "install the missing programs (OpenSSH client/tools; `caffeinate` ships with macOS)"
+            },
             Box::new(move || programs_check(&options)),
         ));
     }
@@ -189,8 +207,12 @@ pub fn run(
         let options = options.clone();
         plans.push(Plan::new(
             "runtime-host-network",
-            "make sure the Virtualization.framework bridge exists and `ifconfig` is available; \
-             without it the runtime falls back to 192.168.64.0/24",
+            if cfg!(target_os = "linux") {
+                "nothing to set up on the host: every VM has a network of its own"
+            } else {
+                "make sure the Virtualization.framework bridge exists and `ifconfig` is available; \
+                 without it the runtime falls back to 192.168.64.0/24"
+            },
             Box::new(move || network_check(&options)),
         ));
     }
@@ -376,7 +398,28 @@ fn helper_check(home: &Path, options: &DoctorOptions) -> (bool, String) {
             return (false, format!("{} is not executable", helper.display()));
         }
     }
-    match options.helper_probe.probe(&helper) {
+    let probed = options.helper_probe.probe(&helper);
+    // The Linux helper checks KVM and the programs it needs, and its reason
+    // names what is missing, also what only some workspaces need (passt).
+    // Entitlements are a macOS matter.
+    #[cfg(target_os = "linux")]
+    if let Ok(report) = &probed {
+        let said = match report.reason.as_str() {
+            "" if report.supported => "supported",
+            "" => "this host is not supported",
+            reason => reason,
+        };
+        let origin = if options.helper_from_development_override {
+            " (using the SYSEMBLE_VM_HELPER development override)"
+        } else {
+            ""
+        };
+        return (
+            report.supported,
+            format!("{}: {said}{origin}", helper.display()),
+        );
+    }
+    match probed {
         Ok(report) if report.entitled && report.supported => (
             true,
             format!(
@@ -677,7 +720,7 @@ fn guest_tool_candidates(options: &DoctorOptions) -> Vec<PathBuf> {
     candidates.push(
         std::env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
-            .join("target/guest/aarch64/sysemble-guest"),
+            .join(crate::supervisor::built_guest_tool()),
     );
     candidates
 }
@@ -700,6 +743,24 @@ fn root_check(home: &Path, options: &DoctorOptions) -> (bool, String) {
 }
 
 fn disk_check(home: &Path, options: &DoctorOptions) -> (bool, String) {
+    let (ok, detail) = free_space_check(home, options);
+    // Whether a checkpoint costs a whole disk depends on the file system here.
+    #[cfg(target_os = "linux")]
+    let detail = match options.system.shares_blocks(home) {
+        Ok(true) => format!("{detail}; a checkpoint shares its blocks with the workspace's disk"),
+        Ok(false) => format!(
+            "{detail}; this file system cannot share blocks between files, so every checkpoint \
+             is a full copy of the workspace's disk (Btrfs, and XFS with reflink, can)"
+        ),
+        Err(error) => format!(
+            "{detail}; cannot tell whether a checkpoint shares its blocks with the workspace's \
+             disk or is a full copy: {error}"
+        ),
+    };
+    (ok, detail)
+}
+
+fn free_space_check(home: &Path, options: &DoctorOptions) -> (bool, String) {
     match options.system.free_bytes(home) {
         Ok(bytes) => {
             let gib = bytes as f64 / 1024.0 / 1024.0 / 1024.0;
@@ -807,11 +868,21 @@ fn programs_check(options: &DoctorOptions) -> (bool, String) {
         .copied()
         .filter(|program| !options.system.program(program))
         .collect();
-    if missing.is_empty() {
+    let (ok, detail) = if missing.is_empty() {
         (true, format!("found {}", required.join(", ")))
     } else {
         (false, format!("missing: {}", missing.join(", ")))
+    };
+    if cfg!(target_os = "linux") && !options.system.program("systemd-inhibit") {
+        return (
+            ok,
+            format!(
+                "{detail}; systemd-inhibit was not found, so the host may go to sleep while \
+                 commands or jobs are running"
+            ),
+        );
     }
+    (ok, detail)
 }
 
 fn network_check(options: &DoctorOptions) -> (bool, String) {
@@ -1132,6 +1203,9 @@ impl SystemProbe for RealSystemProbe {
     }
 
     fn network(&self) -> Result<String, String> {
+        if cfg!(target_os = "linux") {
+            return Ok(sysemble_env::DEFAULT_GUEST_NETWORK.to_string());
+        }
         let output = std::process::Command::new("ifconfig")
             .output()
             .map_err(|error| format!("cannot run ifconfig: {error}"))?;
@@ -1146,6 +1220,11 @@ impl SystemProbe for RealSystemProbe {
 
     fn free_bytes(&self, path: &Path) -> Result<u64, String> {
         free_bytes(path).map_err(|error| error.to_string())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn shares_blocks(&self, path: &Path) -> Result<bool, String> {
+        shares_blocks(path).map_err(|error| error.to_string())
     }
 
     fn writable(&self, path: &Path) -> bool {
@@ -1181,6 +1260,33 @@ fn writable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn writable(_path: &Path) -> bool {
     false
+}
+
+/// Try `FICLONE` between two files that never get a name, so nothing is left
+/// behind. They stay empty: a file system refuses the request before it looks
+/// at the length if it cannot do it, and there is nothing to write out first.
+#[cfg(target_os = "linux")]
+fn shares_blocks(directory: &Path) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let unnamed = || {
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_TMPFILE)
+            .mode(0o600)
+            .open(directory)
+    };
+    let (source, clone) = (unnamed()?, unnamed()?);
+    // SAFETY: both descriptors are open; the argument is a descriptor.
+    if unsafe { libc::ioctl(clone.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) } == 0 {
+        return Ok(true);
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::EOPNOTSUPP | libc::EXDEV | libc::EINVAL | libc::ENOTTY) => Ok(false),
+        _ => Err(error),
+    }
 }
 
 #[cfg(unix)]
@@ -1266,6 +1372,8 @@ mod tests {
         network: Option<String>,
         free: u64,
         writable: bool,
+        #[cfg(target_os = "linux")]
+        shares_blocks: Option<bool>,
     }
 
     impl SystemProbe for FakeSystem {
@@ -1282,6 +1390,11 @@ mod tests {
         }
         fn writable(&self, _path: &Path) -> bool {
             self.writable
+        }
+        #[cfg(target_os = "linux")]
+        fn shares_blocks(&self, _path: &Path) -> Result<bool, String> {
+            self.shares_blocks
+                .ok_or_else(|| "it could not be tried".to_string())
         }
     }
 
@@ -1357,7 +1470,7 @@ mod tests {
 
     fn healthy_system() -> FakeSystem {
         let mut programs = BTreeMap::new();
-        for name in ["ssh", "ssh-keygen", "caffeinate"] {
+        for name in ["ssh", "ssh-keygen", "caffeinate", "systemd-inhibit"] {
             programs.insert(name.to_string(), true);
         }
         FakeSystem {
@@ -1365,6 +1478,8 @@ mod tests {
             network: Some("192.168.64.0/24".to_string()),
             free: 20 * 1024 * 1024 * 1024,
             writable: true,
+            #[cfg(target_os = "linux")]
+            shares_blocks: Some(true),
         }
     }
 
@@ -1566,6 +1681,29 @@ mod tests {
     }
 
     #[test]
+    fn the_guest_tool_is_looked_for_where_the_script_builds_it_for_this_host() {
+        let looked = guest_tool_candidates(&DoctorOptions::default());
+        let built = looked.last().expect("a development path");
+        assert!(
+            built.ends_with(crate::supervisor::built_guest_tool()),
+            "{looked:?}"
+        );
+        assert!(built.is_absolute(), "{looked:?}");
+
+        let base = baseline();
+        let mut opts = options(&base);
+        opts.guest_tool = Some(base.home.path().join("missing-guest"));
+        let result = run(base.home.path(), None, opts);
+        let tool = check(&result, "runtime-guest-tool");
+        assert!(
+            tool.detail.contains(crate::supervisor::BUILD_GUEST_TOOL),
+            "{}",
+            tool.detail
+        );
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
     fn helper_detail_mentions_entitlement_and_support() {
         let base = baseline();
         let mut opts = options(&base);
@@ -1587,6 +1725,147 @@ mod tests {
         );
         assert!(helper.detail.contains("no entitlement"));
         assert!(helper.detail.contains("fix:"));
+    }
+
+    /// `runtime-helper` when the Linux helper answers this.
+    #[cfg(target_os = "linux")]
+    fn helper_says(supported: bool, reason: &str) -> DoctorCheck {
+        let base = baseline();
+        let mut opts = options(&base);
+        opts.helper_probe = Arc::new(FakeHelper {
+            report: Ok(HelperProbeReport {
+                entitled: true,
+                supported,
+                reason: reason.to_string(),
+            }),
+            delay: Duration::ZERO,
+        });
+        check(&run(base.home.path(), None, opts), "runtime-helper").clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_the_linux_helper_misses_is_said_in_its_own_words() {
+        let missing = "cannot open /dev/kvm: Permission denied (os error 13); this user needs \
+                       access to it. virtiofsd was not found.";
+        let helper = helper_says(false, missing);
+        assert!(!helper.ok);
+        assert!(helper.detail.contains(missing), "{}", helper.detail);
+        assert!(
+            helper.detail.contains("fix: install the programs"),
+            "{}",
+            helper.detail
+        );
+        let silent = helper_says(false, "");
+        assert!(!silent.ok);
+        assert!(silent.detail.contains("not supported"), "{}", silent.detail);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_passt_is_said_but_is_no_failure() {
+        let reason = "ok: KVM, QEMU and virtiofsd are usable. passt was not found. Only \
+                      workspaces that may reach the network need it.";
+        let helper = helper_says(true, reason);
+        assert!(helper.ok, "{}", helper.detail);
+        assert!(helper.detail.ends_with(reason), "{}", helper.detail);
+        assert!(helper_says(true, "").ok);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn whether_checkpoints_are_full_copies_is_said_and_is_no_failure() {
+        for (shares, said) in [
+            (Some(true), "shares its blocks"),
+            (Some(false), "every checkpoint is a full copy"),
+            (None, "cannot tell whether"),
+        ] {
+            let base = baseline();
+            let mut opts = options(&base);
+            let mut system = healthy_system();
+            system.shares_blocks = shares;
+            opts.system = Arc::new(system.clone());
+            let result = run(base.home.path(), None, opts);
+            let disk = check(&result, "runtime-disk-space");
+            assert!(disk.ok, "{}", disk.detail);
+            assert!(disk.detail.contains("GiB free"), "{}", disk.detail);
+            assert!(disk.detail.contains(said), "{}", disk.detail);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_systemd_inhibit_is_a_note() {
+        let base = baseline();
+        let mut opts = options(&base);
+        let mut system = healthy_system();
+        system.programs.insert("systemd-inhibit".to_string(), false);
+        opts.system = Arc::new(system.clone());
+        let result = run(base.home.path(), None, opts.clone());
+        let programs = check(&result, "runtime-host-programs");
+        assert!(programs.ok, "{}", programs.detail);
+        assert!(
+            programs.detail.contains("systemd-inhibit was not found"),
+            "{}",
+            programs.detail
+        );
+
+        // It does not hide what is needed.
+        system.programs.insert("ssh".to_string(), false);
+        opts.system = Arc::new(system);
+        let result = run(base.home.path(), None, opts);
+        let programs = check(&result, "runtime-host-programs");
+        assert!(!programs.ok);
+        assert!(
+            programs.detail.contains("missing: ssh;"),
+            "{}",
+            programs.detail
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linux_host_is_told_nothing_about_macos() {
+        let base = baseline();
+        let mut opts = options(&base);
+        // Every check answers too late, so every one shows its hint.
+        opts.check_timeout = Duration::ZERO;
+        for check in run(base.home.path(), None, opts).checks {
+            for word in [
+                "macOS",
+                "macos",
+                "caffeinate",
+                "entitle",
+                "Virtualization",
+                "ifconfig",
+            ] {
+                assert!(!check.detail.contains(word), "{check:?}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn asking_the_real_host_leaves_nothing_in_the_home() {
+        let base = baseline();
+        let changed = |path: &Path| fs::metadata(path).unwrap().modified().unwrap();
+        let before = (snapshot(base.home.path()), changed(base.home.path()));
+        let mut opts = options(&base);
+        opts.system = Arc::new(RealSystemProbe);
+        let result = run(base.home.path(), None, opts);
+        let disk = check(&result, "runtime-disk-space");
+        // Which of the two depends on where the tests keep their files.
+        assert!(
+            disk.detail.contains("shares its blocks") || disk.detail.contains("full copy"),
+            "{}",
+            disk.detail
+        );
+        let network = check(&result, "runtime-host-network");
+        assert_eq!(network.detail, "guest subnet 192.168.64.0/24");
+        let after = (snapshot(base.home.path()), changed(base.home.path()));
+        assert_eq!(before, after, "doctor must be read-only");
+
+        assert!(shares_blocks(&base.home.path().join("missing")).is_err());
     }
 
     #[test]

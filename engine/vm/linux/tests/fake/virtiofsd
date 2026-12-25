@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""A pretend virtiofsd 1.15: checks its arguments, listens like the real one,
+and tells the pretend QEMU which directory it shares. It ends when QEMU goes,
+and leaves its socket and pid file behind, as the real one does."""
+
+import fcntl
+import json
+import os
+import re
+import signal
+import socket
+import struct
+import sys
+import time
+
+sys.dont_write_bytecode = True
+import fakelib  # noqa: E402
+
+VALUES = {
+    "--shared-dir", "--tag", "--socket", "--socket-path", "--socket-group",
+    "--fd", "--thread-pool-size", "--posix-acl", "--xattrmap", "--sandbox",
+    "--seccomp", "--inode-file-handles", "--cache", "--modcaps", "--log-level",
+    "--rlimit-nofile", "--security-label", "--uid-map", "--gid-map",
+    "--translate-uid", "--translate-gid", "--migration-mode",
+    "--migration-on-error", "-o",
+}
+FLAGS = {
+    "--xattr", "--readonly", "--announce-submounts", "--no-announce-submounts",
+    "--allow-mmap", "--no-readdirplus", "--writeback", "--allow-direct-io",
+    "--print-capabilities", "--syslog", "--no-killpriv-v2", "--killpriv-v2",
+    "--preserve-noatime", "--migration-verify-handles",
+    "--migration-confirm-paths", "-f", "-d",
+}
+CHOICES = {
+    "--sandbox": {"namespace", "chroot", "none"},
+    "--cache": {"auto", "always", "never", "metadata"},
+    "--seccomp": {"none", "kill", "log", "trap"},
+    "--log-level": {"error", "warn", "info", "debug", "trace", "off"},
+    "--inode-file-handles": {"never", "prefer", "fallback", "mandatory"},
+}
+REPEATED = {"--uid-map", "--gid-map", "--translate-uid", "--translate-gid", "-o"}
+
+
+def refuse(message):
+    sys.stderr.write("error: %s\n\nFor more information, try '--help'.\n" % message)
+    sys.exit(2)
+
+
+def log(level, message):
+    sys.stderr.write("[%s %-5s virtiofsd] %s\n"
+                     % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), level, message))
+    sys.stderr.flush()
+
+
+def parse(arguments):
+    options = {}
+    index = 0
+    while index < len(arguments):
+        name, separator, value = arguments[index].partition("=")
+        index += 1
+        if name in FLAGS and not separator:
+            options[name] = True
+            continue
+        if name not in VALUES:
+            refuse("unexpected argument '%s' found" % arguments[index - 1])
+        if not separator:
+            if index == len(arguments):
+                refuse("a value is required for '%s' but none was supplied" % name)
+            value = arguments[index]
+            index += 1
+        if value.lower() not in CHOICES.get(name, {value.lower()}):
+            refuse("invalid value '%s' for '%s'" % (value, name))
+        if name.startswith("--translate-") and not re.fullmatch(
+                r"(guest|host|squash-guest|squash-host|map):\d+:\d+:\d+|forbid-guest:\d+:\d+",
+                value):
+            refuse("invalid value '%s' for '%s <TRANSLATE>'" % (value, name))
+        if name in REPEATED:
+            options.setdefault(name, []).append(value)
+        elif name in options:
+            refuse("the argument '%s' cannot be used multiple times" % name)
+        else:
+            options[name] = value
+    return options
+
+
+def main():
+    arguments = sys.argv[1:]
+    if arguments == ["--version"]:
+        print("virtiofsd 1.15.0")
+        return 0
+    if arguments == ["--help"]:
+        print("Usage: virtiofsd --shared-dir <SHARED_DIR> --socket-path <SOCKET_PATH> [OPTIONS]\n")
+        print("\n".join("      " + option for option in sorted(VALUES | FLAGS)))
+        return 0
+    record = fakelib.Record("virtiofsd")
+    fakelib.limit_lifetime()
+    play = fakelib.scenario().get("virtiofsd", {})
+    options = parse(arguments)
+    path = options.get("--socket-path", options.get("--socket"))
+    if (path is None) == (options.get("--fd") is None):
+        refuse("the following required arguments were not provided:\n  --socket-path <SOCKET_PATH>")
+    directory = options.get("--shared-dir")
+    if directory is None:
+        refuse("the following required arguments were not provided:\n  --shared-dir <SHARED_DIR>")
+    if not os.path.isdir(directory):
+        log("ERROR", "%s does not exist" % directory)
+        return 1
+    if play.get("error"):
+        log("ERROR", play["error"])
+        return 1
+    if path is not None:
+        lock = open(path + ".pid", "w", encoding="ascii")
+        try:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            log("ERROR", "Error creating pid file '%s.pid': %s" % (path, error))
+            return 1
+        lock.write("%d\n" % os.getpid())
+        lock.flush()
+        if os.path.lexists(path):
+            os.unlink(path)
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(path)
+        listener.listen()
+    else:
+        listener = socket.socket(fileno=int(options["--fd"]))
+        if not listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN):
+            log("ERROR", "Error creating listener: the socket does not listen")
+            return 1
+    sandbox = options.get("--sandbox", "namespace").lower()
+    # Not for a user without root, whatever the socket says so far: the real
+    # one listens before it enters the sandbox.
+    if sandbox == "chroot" or (sandbox == "namespace" and play.get("no_user_namespaces")):
+        time.sleep(0.05)
+        log("ERROR", "Error entering sandbox: Unshare(Os { code: 1, kind: PermissionDenied, "
+                     "message: \"Operation not permitted\" })")
+        return 1
+    record.save(shared_dir=os.path.realpath(directory), sandbox=sandbox,
+                read_only=bool(options.get("--readonly")), socket=path,
+                translate_uid=options.get("--translate-uid", []),
+                translate_gid=options.get("--translate-gid", []))
+    log("INFO", "Waiting for vhost-user socket connection...")
+    client, _ = listener.accept()
+    log("INFO", "Client connected, servicing requests")
+    if play.get("exit_ms") is not None:
+        signal.setitimer(signal.ITIMER_REAL, play["exit_ms"] / 1000)
+    try:
+        while message := fakelib.vhost_user_message(client):
+            if message[0] == fakelib.GET_FEATURES:
+                fakelib.send_vhost_user(client, message[0], struct.pack("=Q", 1 << 30), reply=True)
+            elif message[0] == fakelib.WHAT_DO_YOU_SHARE:
+                fakelib.send_vhost_user(client, message[0], json.dumps({
+                    "pretend": "virtiofsd", "pid": os.getpid(), "directory": os.path.realpath(directory),
+                    "read_only": bool(options.get("--readonly")),
+                }).encode(), reply=True)
+    except OSError:
+        pass
+    log("INFO", "Client disconnected, shutting down")
+    record.event("ended")
+    return 0
+
+
+sys.exit(main())

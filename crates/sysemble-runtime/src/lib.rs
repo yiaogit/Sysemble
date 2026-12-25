@@ -34,6 +34,8 @@ pub mod names;
 pub mod nodes;
 pub mod offline;
 pub mod oplog;
+#[cfg(target_os = "linux")]
+mod reflink;
 pub mod replay;
 pub mod review;
 pub mod runner;

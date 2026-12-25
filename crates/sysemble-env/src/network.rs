@@ -5,7 +5,9 @@
 //! host's SSH client at an arbitrary address, so the address must be a plain
 //! IPv4 literal inside the host's Virtualization.framework NAT subnet. The
 //! default is `192.168.64.0/24`; when `ifconfig` reports a `bridge*` interface
-//! with an IPv4 address, that subnet is used instead.
+//! with an IPv4 address, that subnet is used instead. On Linux the subnet is
+//! always the default: each VM has a user-mode network of its own, and a bridge
+//! on the host has nothing to do with it.
 
 use std::net::Ipv4Addr;
 use std::str::FromStr;
@@ -131,8 +133,12 @@ fn parse_netmask(value: &str) -> Option<u8> {
     Some(u32::from(address).count_ones() as u8)
 }
 
-/// Detect the VZ NAT subnet from the host bridge, if possible.
+/// Detect the VZ NAT subnet from the host bridge, if possible. There is none
+/// on Linux.
 pub fn detect_guest_network() -> Option<Ipv4Cidr> {
+    if cfg!(target_os = "linux") {
+        return None;
+    }
     let output = std::process::Command::new(IFCONFIG).output().ok()?;
     if !output.status.success() {
         return None;
@@ -228,6 +234,13 @@ bridge100: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
             guest_network_from_ifconfig("en0: flags\n\tinet 10.0.0.1 netmask 0xffffff00\n"),
             None
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_the_guest_network_is_the_default_whatever_bridges_the_host_has() {
+        assert_eq!(detect_guest_network(), None);
+        assert_eq!(guest_network(), default_guest_network());
     }
 
     #[test]

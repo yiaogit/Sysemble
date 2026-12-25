@@ -100,6 +100,9 @@ impl StateMachine {
         let access = WorkspaceAccess {
             name: id,
             address: socket.display().to_string(),
+            // The helper has nothing to do with this socket, but it is a
+            // program that can use one, and there on every Linux host.
+            connector: cfg!(target_os = "linux").then(|| supervisor.settings().helper_program),
             user,
             port,
             key,

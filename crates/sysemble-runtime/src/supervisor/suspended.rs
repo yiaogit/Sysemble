@@ -202,7 +202,7 @@ impl Place {
     /// Give the machine the disk that belongs to its memory. The kept one
     /// stays as it is, so this can be done again.
     pub fn put_disk_in_place(&self) -> io::Result<()> {
-        self.replace(clone_disk)
+        self.replace(|kept, disk| clone_disk(kept, disk).map(drop))
     }
 
     fn replace(&self, bring: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {

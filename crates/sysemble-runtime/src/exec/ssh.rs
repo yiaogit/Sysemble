@@ -122,16 +122,7 @@ impl SshExecutor {
             "-o",
             "ConnectTimeout=10",
         ]);
-        let host = match access.socket() {
-            // The machine is on no network of the host's: the connection
-            // goes through the socket file the runtime forwards to it.
-            Some(socket) => {
-                through(&mut command, socket);
-                SOCKET_HOST
-            }
-            None => &access.address,
-        };
-        command.arg(format!("{}@{host}", access.user));
+        destination(&mut command, access);
         Ok(command)
     }
 
@@ -150,16 +141,36 @@ impl SshExecutor {
 /// `known_hosts` as well.
 pub const SOCKET_HOST: &str = "sysemble-sealed";
 
-/// Carry the connection over the socket file `socket`. OpenSSH expands `%` and
-/// hands the rest to the user's shell, with an `exec` of its own in front: a
-/// second one zsh accepts, and sh, bash and fish close the connection.
-fn through(command: &mut Command, socket: &str) {
-    let option = format!(
-        "ProxyCommand=nc -U {}",
-        shell_quote(socket).replace('%', "%%")
-    );
-    // Which quotes what is a matter of the shell, too.
-    command.args(["-o", &option]).env("SHELL", "/bin/sh");
+/// Where the connection goes: the last of ssh's options, and the host.
+fn destination(command: &mut Command, access: &WorkspaceAccess) {
+    let host = match access.socket() {
+        // The machine is on no network of the host's: the connection
+        // goes through the socket file the runtime forwards to it.
+        Some(socket) => {
+            command.args(["-o", &proxy_option(socket, access.connector.as_deref())]);
+            // The user's own shell may read the quotes differently.
+            command.env("SHELL", "/bin/sh");
+            SOCKET_HOST
+        }
+        None => &access.address,
+    };
+    command.arg(format!("{}@{host}", access.user));
+}
+
+/// The option that carries a connection over the socket file `socket`.
+/// OpenSSH expands `%` and hands the rest to the user's shell, with an `exec`
+/// of its own in front: a second one zsh accepts, and sh, bash and fish close
+/// the connection.
+pub fn proxy_option(socket: &str, connector: Option<&Path>) -> String {
+    let words = match connector {
+        Some(helper) => format!(
+            "{} connect {}",
+            shell_quote(&helper.to_string_lossy()),
+            shell_quote(socket)
+        ),
+        None => format!("nc -U {}", shell_quote(socket)),
+    };
+    format!("ProxyCommand={}", words.replace('%', "%%"))
 }
 
 /// How long a forward may take to be listening in the workspace.
@@ -711,8 +722,9 @@ impl Executor for SshExecutor {
         let mut command = self.carrier(access);
         command
             .arg("-R")
-            .arg(format!("{remote}:{}", local.display()))
-            .arg(format!("{}@{}", access.user, access.address))
+            .arg(format!("{remote}:{}", local.display()));
+        destination(&mut command, access);
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -750,23 +762,16 @@ impl Executor for SshExecutor {
         local: &Path,
     ) -> Result<crate::exec::Forward, ExecError> {
         let mut command = self.carrier(access);
-        let host = match access.socket() {
-            Some(socket) => {
-                through(&mut command, socket);
-                SOCKET_HOST
-            }
-            None => &access.address,
-        };
         // The name and not 127.0.0.1: a server told to listen on `localhost`
         // may have taken ::1 alone, and the far end tries both.
         command
             .args(["-o", "StreamLocalBindMask=0177"])
             .arg("-L")
             .arg(format!("{}:localhost:{port}", local.display()))
-            .arg(format!("{}@{host}", access.user))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        destination(&mut command, access);
         let child = command.spawn().map_err(|error| {
             ExecError::Failed(format!(
                 "cannot start the connection for a forward: {error}"
@@ -826,8 +831,8 @@ impl Executor for SshExecutor {
             "-o",
             "ConnectTimeout=10",
         ]);
+        destination(&mut command, access);
         command
-            .arg(format!("{}@{}", access.user, access.address))
             .arg(format!(
                 "exec sudo -n socat STDIO UNIX-CONNECT:{}",
                 shell_quote(guest_path)
@@ -1159,7 +1164,7 @@ pub const REMOTE_WRAPPER: &str = WRAPPER;
 
 #[cfg(test)]
 mod option_tests {
-    use super::{ssh_option_value, SshExecutor, WorkspaceAccess};
+    use super::{destination, ssh_option_value, SshExecutor, WorkspaceAccess};
     use std::path::PathBuf;
 
     #[test]
@@ -1167,6 +1172,7 @@ mod option_tests {
         let mut access = WorkspaceAccess {
             name: "r1-0".to_string(),
             address: "/tmp/a b/50%.net".to_string(),
+            connector: None,
             user: "dev".to_string(),
             port: 22,
             key: PathBuf::from("/k"),
@@ -1189,6 +1195,39 @@ mod option_tests {
         let direct = words(&access);
         assert_eq!(direct.last().unwrap(), "dev@192.168.64.200");
         assert!(!direct.iter().any(|word| word.contains("ProxyCommand")));
+    }
+
+    /// Every way ssh is started, not only the shared connection.
+    #[test]
+    fn on_a_linux_host_the_helper_carries_every_connection() {
+        let access = WorkspaceAccess {
+            name: "dev".to_string(),
+            address: "/run/user/1000/sysemble/ab.ssh".to_string(),
+            connector: Some(PathBuf::from("/仓库/it's 5%/sysemble-vm")),
+            user: "dev".to_string(),
+            port: 22,
+            key: PathBuf::from("/k"),
+            known_hosts: PathBuf::from("/h"),
+            control_dir: PathBuf::from("/c"),
+            logs_dir: PathBuf::from("/l"),
+        };
+        let mut carrier = SshExecutor.carrier(&access);
+        destination(&mut carrier, &access);
+        for command in [SshExecutor.base(&access).unwrap(), carrier] {
+            let words: Vec<_> = command
+                .get_args()
+                .map(|word| word.to_string_lossy().into_owned())
+                .collect();
+            let (host, options) = words.split_last().unwrap();
+            assert_eq!(host, "dev@sysemble-sealed");
+            assert_eq!(
+                options.last().unwrap(),
+                "ProxyCommand='/仓库/it'\\''s 5%%/sysemble-vm' connect \
+                 '/run/user/1000/sysemble/ab.ssh'"
+            );
+            let shell = command.get_envs().find(|(name, _)| *name == "SHELL");
+            assert_eq!(shell.unwrap().1.unwrap(), "/bin/sh");
+        }
     }
 
     #[test]

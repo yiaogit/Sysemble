@@ -1,0 +1,872 @@
+#!/usr/bin/env python3
+"""A pretend QEMU 11.2: refuses arguments the real one would refuse, answers
+QMP, and plays the guest (`guest.py`). What it was asked to build is in its
+record; see fakelib.Record and ../README.md."""
+
+import fcntl
+import json
+import os
+import signal
+import socket
+import stat
+import sys
+import threading
+import time
+
+sys.dont_write_bytecode = True
+import fakelib  # noqa: E402
+from fakelib import Bad, pairs, switch  # noqa: E402
+from guest import Guest  # noqa: E402
+
+NAME = "qemu-system-x86_64"
+
+# Every option of 11.2, from qemu-options.hx.
+WITH_VALUE = set("""machine M cpu accel smp numa add-fd set global boot m mem-path k audio audiodev
+device name uuid fda fdb hda hdb hdc hdd cdrom blockdev drive mtdblock sd fsdev virtfs iscsi
+usbdevice display spice vga g vnc acpitable smbios netdev nic net chardev tpmdev bios pflash kernel
+shim append initrd dtb compat fw_cfg serial parallel monitor qmp qmp-pretty mon debugcon pidfile
+overcommit gdb d D dfilter seed L xen-domid action loadvm option-rom rtc icount watchdog-action echr
+incoming prom-env semihosting-config sandbox readconfig trace plugin qtest qtest-log run-with msg
+dump-vmstate object""".split())
+WITHOUT_VALUE = set("""help h version mem-prealloc snapshot usb nographic full-screen win2k-hack
+no-fd-bootchk preconfig S s enable-kvm xen-attach xen-domid-restrict no-reboot no-shutdown daemonize
+only-migratable nodefaults semihosting no-user-config enable-sync-profile perfmap jitdump""".split())
+
+PCI = set("""id bus addr acpi-index busnr failover_pair_id multifunction rombar romfile romsize
+sriov-pf""".split())
+VIRTIO = PCI | set("""aer any_layout ats event_idx in_order indirect_desc iommu_platform
+modern-pio-notify notify_on_empty packed page-per-vq queue_reset use-disabled-flag use-started
+vectors""".split())
+TRANSITIONAL = VIRTIO | {"disable-legacy", "disable-modern", "ioeventfd"}
+DEVICES = {
+    "virtio-blk-pci": TRANSITIONAL | set("""drive serial bootindex iothread iothread-vq-mapping
+        num-queues queue-size config-wce discard discard_granularity write-zeroes write-cache
+        logical_block_size physical_block_size min_io_size opt_io_size share-rw rerror werror
+        request-merging seg-max-adjust""".split()),
+    "virtio-net-pci": TRANSITIONAL | set("""netdev mac bootindex mq rx_queue_size tx_queue_size
+        host_mtu csum gso status mrg_rxbuf rss hash guest_announce ctrl_vq speed duplex""".split()),
+    "vhost-user-fs-pci": VIRTIO | {"chardev", "tag", "bootindex", "queue-size", "num-request-queues"},
+    "virtio-serial-pci": TRANSITIONAL | {"class", "console-size", "max_ports"},
+    "virtconsole": {"id", "bus", "chardev", "name", "nr"},
+    "virtserialport": {"id", "bus", "chardev", "name", "nr"},
+    "virtio-rng-pci": TRANSITIONAL | {"rng", "max-bytes", "period"},
+    "virtio-balloon-pci": TRANSITIONAL | {"deflate-on-oom", "free-page-reporting", "guest-stats-polling-interval"},
+    "pcie-root-port": PCI | {"chassis", "port", "slot", "hotplug", "speed", "width", "io-reserve", "mem-reserve"},
+    "isa-serial": {"id", "bus", "chardev", "index", "iobase", "irq", "wakeup"},
+}
+BUSES = {"virtio-serial-pci", "pcie-root-port"}
+MEMORY = set("id size share merge dump prealloc prealloc-threads host-nodes policy reserve".split())
+OBJECTS = {
+    "memory-backend-memfd": MEMORY | {"seal", "hugetlb", "hugetlbsize"},
+    "memory-backend-ram": MEMORY,
+    "memory-backend-file": MEMORY | {"mem-path", "align", "discard-data", "offset", "pmem", "readonly", "rom"},
+    "rng-random": {"id", "filename"},
+    "rng-builtin": {"id"},
+    "iothread": {"id", "poll-max-ns", "poll-grow", "poll-shrink", "aio-max-batch"},
+    "monitor-qmp": {"id", "chardev", "pretty", "close-action"},
+    "monitor-hmp": {"id", "chardev", "readline"},
+}
+MACHINE = set("""type accel memory-backend acpi append aux-ram-share boot default-bus-bypass-iommu
+dump-guest-core fd-bootchk graphics hpet i8042 initrd kernel kernel-irqchip kvm-shadow-mem
+max-ram-below-4g mem-merge nvdimm hmat pcspk-audiodev pic pit sata smbus smm usb vmport wdat
+suppress-vmdesc""".split())
+CHARDEV_COMMON = {"id", "mux", "logfile", "logappend", "logtimestamp"}
+CHARDEVS = {
+    "socket": set("""path fd host port to ipv4 ipv6 server wait delay nodelay reconnect-ms telnet
+        tn3270 websocket tls-creds tls-authz tight abstract""".split()),
+    "file": {"path", "append", "input-path"}, "pipe": {"path"}, "serial": {"path"}, "pty": {"path"},
+    "null": set(), "stdio": {"signal"}, "ringbuf": {"size"}, "memory": {"size"},
+}
+NETDEVS = {
+    "user": set("""hostname restrict ipv4 ipv6 ip net host tftp bootfile dhcpstart dns dnssearch
+        domainname ipv6-prefix ipv6-prefixlen ipv6-host ipv6-dns smb smbserver hostfwd guestfwd
+        tftp-server-name""".split()),
+    "stream": {"addr.type", "addr.path", "addr.str", "addr.host", "addr.port", "addr.abstract",
+               "addr.tight", "server", "reconnect-ms"},
+    "dgram": {side + "." + key for side in ("local", "remote")
+              for key in ("type", "path", "str", "host", "port")},
+}
+DRIVE = set("""if id file format cache cache.direct cache.no-flush cache.writeback aio read-only
+auto-read-only discard detect-zeroes media snapshot werror rerror index bus unit locking file.driver
+file.filename file.locking file.aio driver copy-on-read node-name""".split())
+BLOCKDEV = set("""driver node-name read-only auto-read-only discard detect-zeroes force-share file
+filename locking aio cache.direct cache.no-flush file.driver file.filename file.node-name file.locking
+file.aio file.cache.direct file.read-only file.discard size offset""".split())
+
+
+def choice(*allowed):
+    def test(value):
+        if value not in allowed:
+            raise Bad("Parameter does not accept value '%s'" % value)
+    return test
+
+
+SIMPLE = {  # option: (implied key, {key: test or None})
+    "accel": ("accel", dict.fromkeys("accel kernel-irqchip kvm-shadow-mem dirty-ring-size honor-guest-pat "
+                                     "notify-vmexit notify-window thread tb-size igd-passthru".split())),
+    "smp": ("cpus", dict.fromkeys("cpus sockets dies clusters modules cores threads maxcpus drawers books".split())),
+    "m": ("size", dict.fromkeys("size slots maxmem".split())),
+    "name": ("guest", {"guest": None, "process": None, "debug-threads": switch}),
+    "sandbox": ("enable", {"enable": switch, "obsolete": choice("allow", "deny"), "spawn": choice("allow", "deny"),
+                           "elevateprivileges": choice("allow", "deny", "children"),
+                           "resourcecontrol": choice("allow", "deny")}),
+    "run-with": (None, {"async-teardown": switch, "chroot": None, "exit-with-parent": switch, "user": None}),
+    "mon": ("chardev", {"chardev": None, "mode": choice("control", "readline"), "pretty": switch}),
+    "add-fd": (None, dict.fromkeys("fd set opaque".split())),
+    "rtc": (None, dict.fromkeys("base clock driftfix".split())),
+    "boot": ("order", dict.fromkeys("order once menu splash splash-time reboot-timeout strict".split())),
+    "msg": (None, {"timestamp": switch, "guest-name": switch}),
+    "overcommit": (None, {"mem-lock": None, "cpu-pm": switch}),
+    "action": (None, {"panic": choice("pause", "shutdown", "exit-failure", "none"),
+                      "reboot": choice("reset", "shutdown"), "shutdown": choice("poweroff", "pause"),
+                      "watchdog": None}),
+    "global": (None, None),
+}
+
+
+def table(name, text):
+    """The parameters of one of the options above."""
+    implied, known = SIMPLE[name]
+    found = {}
+    for key, value in pairs(text, implied):
+        if known is not None:
+            if key not in known:
+                raise Bad("Invalid parameter '%s'" % key)
+            if known[key]:
+                known[key](value)
+        found[key] = value
+    return found
+
+
+def typed(text, implied, kinds, unknown_kind, unknown_key):
+    """`<kind>,key=value…` where the kind decides which keys there are."""
+    found = pairs(text, implied)
+    kind = dict(found).get(implied, "")
+    if kind not in kinds:
+        raise Bad(unknown_kind % kind)
+    for key, _ in found:
+        base = key.rstrip("0123456789").rstrip(".") if key[-1:].isdigit() else key
+        if key != implied and key not in kinds[kind] and base not in kinds[kind]:
+            raise Bad(unknown_key % ((kind, key) if unknown_key.count("%s") == 2 else key))
+    return kind, found
+
+
+def size_mib(text, default_unit=1):
+    units = {"k": 1 / 1024, "m": 1, "g": 1024, "t": 1024 * 1024}
+    number, unit = (text[:-1], units[text[-1].lower()]) if text[-1:].lower() in units else (text, default_unit)
+    if not number.isdigit():
+        raise Bad("Parameter 'size' expects a non-negative number below 2^64")
+    return int(number) * unit
+
+
+def is_socket(number):
+    try:
+        return stat.S_ISSOCK(os.fstat(number).st_mode)
+    except OSError:
+        return False
+
+
+class Machine:
+    """The machine as the arguments describe it, then as QMP changes it."""
+
+    def __init__(self, play, record):
+        self.play = play
+        self.record = record
+        self.version = play.get("version", "11.2.0")
+        self.flags = []
+        self.options = {}
+        self.monitors = []        # (chardev id, mode)
+        self.chardevs = {}        # id: {backend, ...}
+        self.objects = {}
+        self.netdevs = {}
+        self.drives = {}
+        self.fd_sets = {}
+        self.devices = []
+        self.forwards = {}        # listener: (host, port, guest address, guest port)
+        self.changed = threading.Condition()
+        self.running = False
+        self.status = "prelaunch"
+        self.sessions = []
+        self.guest = None
+
+    # --- arguments -------------------------------------------------------
+
+    def parse(self, arguments):
+        later = []
+        index = 0
+        while index < len(arguments):
+            word = arguments[index]
+            index += 1
+            if not word.startswith("-") or word == "-":
+                self.die("%s: Could not open '%s': No such file or directory" % (word, word))
+            name = word[2:] if word.startswith("--") else word[1:]
+            if name in WITHOUT_VALUE:
+                self.flags.append(name)
+                continue
+            if name not in WITH_VALUE:
+                self.die("%s: invalid option" % word)
+            if index == len(arguments):
+                self.die("%s: requires an argument" % word)
+            later.append((name, word, arguments[index]))
+            index += 1
+        if "version" in self.flags:
+            print("QEMU emulator version %s\nCopyright (c) 2003-2026 Fabrice Bellard and the "
+                  "QEMU Project developers" % self.version)
+            sys.exit(0)
+        if "help" in self.flags or "h" in self.flags:
+            self.usage()
+        # Back ends first and devices last, whatever the order on the command line.
+        rank = {"add-fd": 0, "object": 1, "chardev": 2, "device": 4}
+        for name, word, value in sorted(later, key=lambda item: rank.get(item[0], 3)):
+            try:
+                self.option(name, value)
+            except Bad as error:
+                self.die("%s %s: %s" % (word, value, error))
+        self.settle()
+
+    def die(self, message, code=1):
+        sys.stderr.write("%s: %s\n" % (NAME, message))
+        sys.stderr.flush()
+        self.record.event("refused", message=message)
+        os._exit(code)
+
+    def usage(self):
+        with_parent = ",exit-with-parent=on|off" if self.at_least(10, 2) else ""
+        print("QEMU emulator version %s\nusage: %s [options] [disk_image]\n" % (self.version, NAME))
+        for name in sorted(WITH_VALUE | WITHOUT_VALUE):
+            print("-%s" % name)
+        print("-run-with [async-teardown=on|off][,chroot=dir]\n          [%s][,user=username|uid:gid]" % with_parent)
+        sys.exit(0)
+
+    def at_least(self, *wanted):
+        return tuple(int(part) for part in self.version.split(".")) >= wanted
+
+    def option(self, name, value):
+        if value == "help" or (name in ("device", "object", "machine") and value.endswith(",help")):
+            self.help(name, value)
+        if name in ("machine", "M"):
+            for key, setting in pairs(value, "type"):
+                if key not in MACHINE:
+                    raise Bad("Property 'pc-q35-11.2-machine.%s' not found" % key)
+                self.options.setdefault("machine", {})[key] = setting
+        elif name in SIMPLE:
+            found = table(name, value)
+            if name == "mon":
+                if self.at_least(11, 1):
+                    sys.stderr.write("%s: -mon %s: warning: '-mon' is deprecated.\n" % (NAME, value))
+                self.monitor(found.get("chardev"), found.get("mode", "readline"))
+            elif name == "add-fd":
+                if not found.get("fd", "").isdigit() or not found.get("set", "").isdigit():
+                    raise Bad("fd and set are needed")
+                self.fd_sets.setdefault(found["set"], []).append(int(found["fd"]))
+            elif name == "run-with" and "exit-with-parent" in found and not self.at_least(10, 2):
+                raise Bad("Invalid parameter 'exit-with-parent'")
+            self.options.setdefault(name, {}).update(found)
+        elif name == "object":
+            kinds = {kind: keys for kind, keys in OBJECTS.items()
+                     if self.at_least(11, 1) or not kind.startswith("monitor-")}
+            kind, found = typed(value, "qom-type", kinds, "invalid object type: %s", "Invalid parameter '%s'")
+            found = dict(found)
+            self.unique(self.objects, found, "Parameter 'id' is missing")
+            self.objects[found["id"]] = found
+            if kind.startswith("memory-"):
+                if "size" not in found:
+                    raise Bad("can't create backend with size 0")
+                switch(found.get("share", "off"))
+            if kind.startswith("monitor-"):
+                self.options.setdefault("late monitors", []).append(
+                    (found.get("chardev"), "control" if kind.endswith("qmp") else "readline"))
+        elif name == "chardev":
+            self.chardev(value)
+        elif name in ("qmp", "qmp-pretty", "monitor", "serial", "parallel"):
+            if value.startswith("chardev:"):
+                label = value[8:]
+            elif value.startswith("unix:"):
+                label = "compat_monitor%d" % len(self.chardevs)
+                head, _, rest = value[5:].partition(",")
+                self.chardev("socket,id=%s,path=%s%s" % (label, head, "," + rest if rest else ""))
+            elif value in ("none", "null", "stdio"):
+                label = None
+            else:
+                raise Bad("the pretend QEMU does not play this")
+            if label and not name.startswith(("serial", "parallel")):
+                self.monitor(label, "readline" if name == "monitor" else "control")
+        elif name == "netdev":
+            self.netdev(value)
+        elif name == "drive":
+            found = pairs(value)
+            for key, _ in found:
+                if key not in DRIVE:
+                    raise Bad("Block format 'raw' does not support the option '%s'" % key)
+            found = dict(found)
+            path = found.get("file", found.get("file.filename"))
+            if not path:
+                raise Bad("A block device must be specified for \"file\"")
+            read_only = switch(found.get("read-only", "off"))
+            self.drives[found.get("id", "drive%d" % len(self.drives))] = {
+                "file": self.openable(path, read_only), "read_only": read_only, "options": found,
+                "format": found.get("format", found.get("driver")),
+            }
+        elif name == "blockdev":
+            self.blockdev(value)
+        elif name == "device":
+            self.device(value)
+        elif name in ("kernel", "initrd", "append", "cpu", "display", "vga", "uuid", "pidfile", "D", "d"):
+            if name == "display" and value.split(",")[0] != "none":
+                raise Bad("the pretend QEMU has no display")
+            self.options[name] = value
+        else:
+            # A real option that nobody needed so far: taken, and named in the record.
+            self.options.setdefault("not played", []).append("-%s %s" % (name, value))
+
+    def help(self, name, value):
+        kind = value.split(",")[0]
+        known = {"device": DEVICES, "object": OBJECTS, "netdev": NETDEVS, "chardev": CHARDEVS}.get(name)
+        if known and kind in known:
+            print("%s options:\n%s" % (kind, "\n".join("  %s=<...>" % key for key in sorted(known[kind]))))
+        elif known:
+            print("\n".join(sorted(known)))
+        elif name in ("machine", "M"):
+            print("q35 options:\n" + "\n".join("  %s=<...>" % key for key in sorted(MACHINE)))
+        elif name in SIMPLE and SIMPLE[name][1]:
+            keys = [key for key in SIMPLE[name][1] if key != "exit-with-parent" or self.at_least(10, 2)]
+            print("%s options:\n%s" % (name, "\n".join("  %s=<...>" % key for key in keys)))
+        sys.exit(0)
+
+    @staticmethod
+    def unique(existing, found, missing):
+        if not found.get("id"):
+            raise Bad(missing)
+        if found["id"] in existing:
+            raise Bad("Duplicate ID '%s'" % found["id"])
+
+    def open(self, path, flags):
+        """Also `/dev/fdset/<n>`, which only gives out a descriptor of -add-fd
+        that was opened with the same access mode."""
+        if not path.startswith("/dev/fdset/"):
+            return os.open(path, flags, 0o666)
+        for number in self.fd_sets.get(path[11:], []):
+            if fcntl.fcntl(number, fcntl.F_GETFL) & os.O_ACCMODE == flags & os.O_ACCMODE:
+                return os.dup(number)
+        raise PermissionError(13, "Permission denied")
+
+    def openable(self, path, read_only):
+        """The file behind a disk, after making sure that it opens."""
+        try:
+            number = self.open(path, os.O_RDONLY if read_only else os.O_RDWR)
+        except OSError as error:
+            raise Bad("Could not open '%s': %s" % (path, error.strerror))
+        name = os.readlink("/proc/self/fd/%d" % number) if path.startswith("/dev/fdset/") else path
+        os.close(number)
+        return name
+
+    def monitor(self, label, mode):
+        if label not in self.chardevs:
+            raise Bad("chardev \"%s\" not found" % label)
+        if self.chardevs[label].get("used"):
+            raise Bad("Device '%s' is in use" % label)
+        self.chardevs[label]["used"] = True
+        self.monitors.append((label, mode))
+
+    def chardev(self, text):
+        kind, found = typed(text, "backend", {name: keys | CHARDEV_COMMON for name, keys in CHARDEVS.items()},
+                            "'%s' is not a valid char driver name", "Invalid parameter '%s'")
+        found = dict(found)
+        self.unique(self.chardevs, found, "chardev: no id specified")
+        if kind == "socket":
+            server = switch(found.get("server", "off"))
+            if sum(key in found for key in ("path", "fd", "host")) != 1:
+                raise Bad("one of 'path', 'fd' or 'host' is needed")
+            if "wait" in found and not server:
+                raise Bad("'wait' option is incompatible with socket in client connect mode")
+            if "fd" in found and not (found["fd"].isdigit() and is_socket(int(found["fd"]))):
+                raise Bad("File descriptor '%s' is not a socket" % found["fd"])
+            if not server:
+                found["socket"] = self.connect(found)
+            elif "path" in found:
+                listener = socket.socket(socket.AF_UNIX)
+                try:
+                    if os.path.lexists(found["path"]):
+                        os.unlink(found["path"])
+                    listener.bind(found["path"])
+                except OSError as error:
+                    raise Bad("Failed to bind socket to %s: %s" % (found["path"], error))
+                listener.listen()
+                found["listener"] = listener
+            elif "fd" in found:
+                found["listener"] = socket.socket(fileno=int(found["fd"]))
+            if server and switch(found.get("wait", "on")):
+                found["socket"] = found["listener"].accept()[0]
+        elif kind in ("file", "pipe"):
+            if not found.get("path"):
+                raise Bad("chardev: file: no filename given")
+            try:
+                if kind == "file":
+                    mode = os.O_WRONLY | os.O_CREAT
+                    mode |= os.O_APPEND if switch(found.get("append", "off")) else os.O_TRUNC
+                    found["out"] = self.open(found["path"], mode)
+                    if "input-path" in found:
+                        # Waits for a writer when it is a pipe, like the real one.
+                        found["in"] = self.open(found["input-path"], os.O_RDONLY)
+                else:
+                    found["out"] = found["in"] = os.open(found["path"], os.O_RDWR)
+            except OSError as error:
+                raise Bad("Could not open '%s': %s" % (found["path"], error.strerror))
+        self.chardevs[found["id"]] = found
+
+    @staticmethod
+    def connect(found):
+        if "fd" in found:
+            return socket.socket(fileno=int(found["fd"]))
+        if "path" not in found:
+            raise Bad("the pretend QEMU does not play TCP")
+        client = socket.socket(socket.AF_UNIX)
+        try:
+            client.connect(found["path"])
+        except OSError as error:
+            raise Bad("Failed to connect to '%s': %s" % (found["path"], error.strerror or error))
+        return client
+
+    def netdev(self, text):
+        kind, found = typed(text, "type", {name: keys | {"id"} for name, keys in NETDEVS.items()},
+                            "Parameter 'type' does not accept value '%s'", "Invalid parameter '%s'")
+        rules = [value for key, value in found if key.rstrip(".0123456789") == "hostfwd"
+                 or key.startswith("hostfwd.")]
+        found = dict(found)
+        self.unique(self.netdevs, found, "Parameter 'id' is missing")
+        if kind == "user":
+            for key in ("restrict", "ipv4", "ipv6"):
+                switch(found.get(key, "on"))
+            self.netdevs[found["id"]] = found
+            for rule in rules:
+                self.host_forward(rule)
+        elif kind == "stream":
+            address = {"unix": {"path": found.get("addr.path")}, "fd": {"fd": found.get("addr.str", "")}}
+            if switch(found.get("server", "off")) or found.get("addr.type") not in address:
+                raise Bad("the pretend QEMU does not play this kind of stream")
+            target = address[found["addr.type"]]
+            if "fd" in target and not (target["fd"].isdigit() and is_socket(int(target["fd"]))):
+                raise Bad("File descriptor '%s' is not a socket" % target["fd"])
+            found["socket"] = self.connect(target)
+        else:
+            number = found.get("local.str", "")
+            if found.get("local.type") != "fd" or not number.isdigit():
+                raise Bad("the pretend QEMU plays dgram only with local.type=fd")
+            if not is_socket(int(number)):
+                raise Bad("Unable to query local socket address: Socket operation on non-socket")
+            found["socket"] = socket.socket(fileno=int(number))
+            if found["socket"].type != socket.SOCK_DGRAM:  # the real one would not notice
+                raise Bad("the descriptor is not a datagram socket")
+        self.netdevs[found["id"]] = found
+
+    def host_forward(self, rule):
+        """`tcp:[address]:port-[guest]:port`; the messages are QEMU's."""
+        bad = "Invalid host forwarding rule '%s' (%%s)" % rule
+        protocol, colon, rest = rule.partition(":")
+        if not colon:
+            raise Bad(bad % "No : separators")
+        if protocol not in ("tcp", ""):
+            raise Bad(bad % "the pretend QEMU forwards TCP only")
+        host, _, guest = rest.partition("-")
+        address, _, port = host.rpartition(":")
+        guest_address, _, guest_port = guest.rpartition(":")
+        if not port.isdigit() or int(port) > 65535:
+            raise Bad(bad % "Bad host port")
+        if not guest_port.isdigit() or not 0 < int(guest_port) < 65536:
+            raise Bad(bad % "Bad guest port")
+        listener = socket.socket()
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            if int(port) and fakelib.first_times("port-taken", self.play.get("ports_taken", 0)):
+                raise OSError
+            listener.bind((address or "0.0.0.0", int(port)))
+            listener.listen()
+        except OSError:
+            raise Bad("Could not set up host forwarding rule '%s'" % rule)
+        self.forwards[listener] = (address or "0.0.0.0", listener.getsockname()[1],
+                                   guest_address, int(guest_port))
+        if self.guest:
+            self.guest.forward(listener, *self.forwards[listener])
+            self.describe()
+
+    def blockdev(self, text):
+        found = pairs(text)
+        for key, _ in found:
+            if key not in BLOCKDEV:
+                raise Bad("Parameter '%s' is unexpected" % key)
+        found = dict(found)
+        name = found.get("node-name")
+        if not name or name in self.drives:
+            raise Bad("'node-name' must be specified for the root node, and only once")
+        inner = self.drives.get(found.get("file", ""), {})
+        path = found.get("filename") or found.get("file.filename") or inner.get("file")
+        if not path:
+            raise Bad("Cannot find device='' nor node-name='%s'" % found.get("file"))
+        read_only = switch(found.get("read-only", "off"))
+        self.drives[name] = {"file": self.openable(path, read_only), "format": found.get("driver"), "options": found,
+                             "read_only": read_only}
+
+    def device(self, text):
+        driver, found = typed(text, "driver", DEVICES, "'%s' is not a valid device model name",
+                              "Property '%s.%s' not found")
+        found = dict(found)
+        if found.get("id") and any(found["id"] == other.get("id") for other in self.devices):
+            raise Bad("Duplicate device ID '%s'" % found["id"])
+        if driver in ("virtconsole", "virtserialport") and not any(
+                other["driver"] == "virtio-serial-pci" for other in self.devices):
+            raise Bad("No 'virtio-serial-bus' bus found for device '%s'" % driver)
+        bus = found.get("bus")
+        buses = {"pcie.0"} | {other.get("id") for other in self.devices if other["driver"] in BUSES}
+        if bus and bus not in buses and bus.rsplit(".", 1)[0] not in buses:
+            raise Bad("Bus '%s' not found" % bus)
+        for key, there in (("drive", self.drives), ("netdev", self.netdevs), ("chardev", self.chardevs),
+                           ("rng", self.objects)):
+            if key in found:
+                if found[key] not in there:
+                    raise Bad("Property '%s.%s' can't find value '%s'" % (driver, key, found[key]))
+                if key != "rng" and there[found[key]].get("used"):
+                    raise Bad("Property '%s.%s' can't take value '%s', it's in use" % (driver, key, found[key]))
+                there[found[key]]["used"] = True
+        if driver == "virtio-blk-pci" and "drive" not in found:
+            raise Bad("drive property not set")
+        if driver == "vhost-user-fs-pci":
+            if not found.get("chardev") or not 0 < len(found.get("tag", "").encode()) <= 36:
+                raise Bad("missing chardev, or a tag that is empty or longer than 36 bytes")
+        if driver == "virtio-net-pci" and "mac" in found:
+            parts = found["mac"].split(":")
+            if len(parts) != 6 or int(parts[0], 16) & 1:
+                raise Bad("Property 'virtio-net-pci.mac' doesn't take value '%s'" % found["mac"])
+        self.devices.append(found)
+
+    def settle(self):
+        """What only shows once every argument is known."""
+        try:
+            for label, mode in self.options.pop("late monitors", []):
+                self.monitor(label, mode)
+        except Bad as error:
+            self.die(str(error))
+        for name in ("kernel", "initrd"):
+            path = self.options.get(name)
+            if path is not None and not os.path.isfile(path):
+                self.die("could not open %s file '%s': No such file or directory" % (name, path))
+        memory = size_mib(self.options.get("m", {}).get("size", "128"))
+        backend = self.objects.get(self.options.get("machine", {}).get("memory-backend"), {})
+        if "memory-backend" in self.options.get("machine", {}):
+            if not backend.get("qom-type", "").startswith("memory-"):
+                self.die("Property 'pc-q35-11.2-machine.memory-backend' can't find value '%s'"
+                         % self.options["machine"]["memory-backend"])
+            if size_mib(backend["size"], 1 / 1024 / 1024) != memory:
+                self.die("Machine memory size does not match the size of the memory backend")
+        self.memory = memory
+        self.shared_memory = backend.get("share") == "on"
+        self.shares = {}
+        for device in self.devices:
+            if device["driver"] == "vhost-user-fs-pci":
+                self.shares[device["tag"]] = self.share(device)
+        if switch(self.options.get("run-with", {}).get("exit-with-parent", "off")):
+            # The real one asks for SIGTERM, in place of whatever was set before.
+            fakelib.set_parent_death_signal(signal.SIGTERM)
+        self.describe()
+
+    def share(self, device):
+        """Ask the pretend virtiofsd on the other side what it shares."""
+        back_end = self.chardevs[device["chardev"]]
+        if "socket" not in back_end:
+            self.die("vhost-user-fs-pci: the chardev is not a connected socket")
+        if not self.shared_memory:
+            # The real one starts, and its guest finds the share dead. Sooner is kinder.
+            self.die("Failed initializing vhost-user memory map, consider using -object "
+                     "memory-backend-file share=on")
+        connection = back_end["socket"]
+        connection.settimeout(5)
+        answer = None
+        try:
+            for request in (fakelib.GET_FEATURES, fakelib.WHAT_DO_YOU_SHARE):
+                fakelib.send_vhost_user(connection, request)
+                answer = fakelib.vhost_user_message(connection)
+                if answer is None or answer[0] != request:
+                    raise OSError
+        except OSError:
+            self.die("Failed to read msg header. Read 0 instead of 12.\n%s: "
+                     "vhost_backend_init failed" % NAME)
+        connection.settimeout(None)
+        return json.loads(answer[1])
+
+    def describe(self):
+        options = self.options
+        self.record.save(
+            flags=self.flags, machine=options.get("machine", {}), accel=options.get("accel", {}),
+            append=options.get("append"), kernel=options.get("kernel"), initrd=options.get("initrd"),
+            cpu=options.get("cpu"), smp=options.get("smp", {}), memory_mib=self.memory,
+            shared_memory=self.shared_memory, sandbox=options.get("sandbox", {}),
+            run_with=options.get("run-with", {}), display=options.get("display"),
+            devices=[device["driver"] for device in self.devices],
+            disks=[{"file": self.drives[device["drive"]]["file"],
+                    "format": self.drives[device["drive"]]["format"],
+                    "read_only": self.drives[device["drive"]]["read_only"]}
+                   for device in self.devices if device["driver"] == "virtio-blk-pci"],
+            shares=self.shares,
+            nics=[{"mac": device.get("mac"), "netdev": device.get("netdev")}
+                  for device in self.devices if device["driver"] == "virtio-net-pci"],
+            netdevs={name: {key: value for key, value in found.items() if key not in ("socket", "used")}
+                     for name, found in self.netdevs.items()},
+            forwards=list(self.forwards.values()), not_played=options.get("not played", []))
+
+    # --- running ---------------------------------------------------------
+
+    def start(self):
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGALRM):
+            signal.signal(number, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+        self.guest = Guest(self)
+        for label, mode in self.monitors:
+            back_end = self.chardevs[label]
+            threading.Thread(target=self.serve_monitor, args=(back_end, mode), daemon=True).start()
+        if "S" not in self.flags:
+            self.status = "running"
+            self.running = True
+        self.record.event("running" if self.running else "prelaunch")
+        self.guest.start()
+        while True:
+            received = signal.sigwaitinfo(SIGNALS)
+            if received.si_signo == signal.SIGALRM:
+                self.exit(99)
+            sys.stderr.write("%s: terminating on signal %d from pid %d (?)\n"
+                             % (NAME, received.si_signo, received.si_pid))
+            self.record.event("signal", number=received.si_signo)
+            if not self.play.get("stuck"):
+                self.shut_down(False, "host-signal")
+
+    def exit(self, code):
+        self.record.event("exit", code=code)
+        os._exit(code)
+
+    def emit(self, name, data=None):
+        now = time.time()
+        event = {"timestamp": {"seconds": int(now), "microseconds": int(now % 1 * 1e6)}, "event": name}
+        if data:
+            event["data"] = data
+        self.record.event(name, **(data or {}))
+        for session in list(self.sessions):
+            session.write(event)
+
+    def shut_down(self, guest, reason):
+        """The machine is off. QEMU ends with it, unless told to stay."""
+        self.emit("SHUTDOWN", {"guest": guest, "reason": reason})
+        stay = "no-shutdown" in self.flags or self.options.get("action", {}).get("shutdown") == "pause"
+        if stay and reason not in ("host-qmp-quit", "host-signal"):
+            with self.changed:
+                self.running = False
+                self.status = "shutdown"
+                self.changed.notify_all()
+            self.emit("STOP")
+            return
+        self.exit(0)
+
+    def set_running(self, running):
+        with self.changed:
+            if self.status == "shutdown" or self.running == running:
+                return
+            self.running = running
+            self.status = "running" if running else "paused"
+            self.changed.notify_all()
+        self.emit("RESUME" if running else "STOP")
+
+    # --- monitor ---------------------------------------------------------
+
+    def serve_monitor(self, back_end, mode):
+        if mode != "control":
+            return
+        while True:
+            connection = back_end.pop("socket", None)
+            if connection is None:
+                if "listener" not in back_end:
+                    return  # the helper's end is gone; the machine runs on, as the real one would
+                connection, _ = back_end["listener"].accept()
+            if self.play.get("monitor") == "silent":
+                time.sleep(fakelib.LIFETIME_SECONDS)
+            Session(self, connection).serve()
+
+    def human(self, line):
+        """The two lines of the human monitor a helper may need, and a few more."""
+        words = line.split()
+        try:
+            if words[:2] == ["info", "usernet"]:
+                text = ""
+                for name, netdev in self.netdevs.items():
+                    if netdev["type"] != "user":
+                        continue
+                    text += "Hub -1 (%s):\n  Protocol[State]    FD  Source Address  Port   " \
+                            "Dest. Address  Port RecvQ SendQ\n" % name
+                    for listener, (host, port, guest, guest_port) in reversed(self.forwards.items()):
+                        text += "  %-17s %3d %15s %5d %15s %5d %5d %5d\n" % (
+                            "TCP[HOST_FORWARD]", listener.fileno(), "*" if host == "0.0.0.0" else host,
+                            port, guest or self.guest.lease() or "0.0.0.0", guest_port, 0, 0)
+                return text
+            if words[:1] == ["hostfwd_add"] and len(words) in (2, 3):
+                if len(words) == 3 and self.netdevs.get(words[1], {}).get("type") != "user":
+                    return "unrecognized netdev id '%s'\n" % words[1]
+                self.host_forward(words[-1])
+                return ""
+            if words[:2] == ["info", "status"]:
+                return "VM status: %s\n" % (self.status if self.running else "paused")
+            if words[:2] == ["info", "version"]:
+                return "%s\n" % self.version
+        except Bad as error:
+            return "%s\n" % error
+        return "unknown command: '%s'\n" % line
+
+    def command(self, name, arguments):
+        """(result, what to do after the answer); raises Bad or KeyError."""
+        after = None
+        result = {}
+        if name in self.play.get("refuse", []):
+            raise Bad("the pretend QEMU was told to refuse '%s'" % name)
+        if name == "query-status":
+            result = {"status": self.status, "running": self.running}
+        elif name == "query-version":
+            major, minor, micro = (int(part) for part in self.version.split("."))
+            result = {"qemu": {"micro": micro, "minor": minor, "major": major}, "package": ""}
+        elif name == "query-kvm":
+            result = {"enabled": True, "present": True}
+        elif name == "query-commands":
+            result = [{"name": known} for known in sorted(COMMANDS)]
+        elif name == "query-chardev":
+            result = [{"frontend-open": True, "label": label,
+                       "filename": "unix:" if found["backend"] == "socket" else found["backend"]}
+                      for label, found in self.chardevs.items()]
+        elif name in ("stop", "cont"):
+            delay = self.play.get("stop_event_delay_ms", 0) / 1000
+            if delay:
+                threading.Timer(delay, self.set_running, [name == "cont"]).start()
+            else:
+                self.set_running(name == "cont")
+        elif name == "system_powerdown":
+            self.emit("POWERDOWN")
+            self.guest.power_button()
+        elif name == "system_reset":
+            self.emit("RESET", {"guest": False, "reason": "host-qmp-system-reset"})
+            self.guest.reset()
+        elif name == "quit":
+            self.record.event("quit")
+            if not self.play.get("stuck"):
+                def after():
+                    self.shut_down(False, "host-qmp-quit")
+        elif name == "human-monitor-command":
+            result = self.human(arguments["command-line"]).replace("\n", "\r\n")
+        return result, after
+
+
+SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGALRM}
+COMMANDS = {
+    "qmp_capabilities": {"enable"}, "query-status": set(), "query-version": set(), "query-kvm": set(),
+    "query-commands": set(), "query-chardev": set(), "stop": set(), "cont": set(),
+    "system_powerdown": set(), "system_reset": set(), "quit": set(),
+    "human-monitor-command": {"command-line", "cpu-index"},
+}
+
+
+class Session:
+    """One connection to the monitor."""
+
+    def __init__(self, machine, connection):
+        self.machine = machine
+        self.connection = connection
+        self.lock = threading.Lock()
+        self.negotiated = False
+
+    def write(self, message):
+        try:
+            with self.lock:
+                self.connection.sendall(json.dumps(message).encode() + b"\r\n")
+        except OSError:
+            pass
+
+    def error(self, kind, text, request):
+        answer = {"error": {"class": kind, "desc": text}}
+        if isinstance(request, dict) and "id" in request:
+            answer["id"] = request["id"]
+        self.write(answer)
+
+    def serve(self):
+        major, minor, micro = (int(part) for part in self.machine.version.split("."))
+        self.write({"QMP": {"version": {"qemu": {"micro": micro, "minor": minor, "major": major},
+                                        "package": ""}, "capabilities": ["oob"]}})
+        pending = b""
+        while True:
+            try:
+                data = self.connection.recv(65536)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            pending += data
+            while b"\n" in pending:
+                line, _, pending = pending.partition(b"\n")
+                if line.strip():
+                    self.answer(line)
+        if self in self.machine.sessions:
+            self.machine.sessions.remove(self)
+        self.machine.record.event("monitor closed")
+
+    def answer(self, line):
+        delay = self.machine.play.get("qmp_delay_ms", 0) / 1000
+        if delay:
+            time.sleep(delay)
+        try:
+            request = json.loads(line)
+        except ValueError:
+            return self.error("GenericError", "JSON parse error, invalid keyword", None)
+        if not isinstance(request, dict):
+            return self.error("GenericError", "QMP input must be a JSON object", None)
+        for key in request:
+            if key not in ("execute", "arguments", "id"):
+                return self.error("GenericError", "QMP input member '%s' is unexpected" % key, request)
+        name = request.get("execute")
+        arguments = request.get("arguments", {})
+        if not isinstance(name, str):
+            return self.error("GenericError", "QMP input lacks member 'execute'", request)
+        self.machine.record.event("command", name=name)
+        if (name == "qmp_capabilities") == self.negotiated:
+            text = "Capabilities negotiation is already complete, command ignored" if self.negotiated \
+                else "Expecting capabilities negotiation with 'qmp_capabilities'"
+            return self.error("CommandNotFound", text, request)
+        if name not in COMMANDS:
+            return self.error("CommandNotFound", "The command %s has not been found" % name, request)
+        for key in arguments:
+            if key not in COMMANDS[name]:
+                return self.error("GenericError", "Parameter '%s' is unexpected" % key, request)
+        if name == "human-monitor-command" and "command-line" not in arguments:
+            return self.error("GenericError", "Parameter 'command-line' is missing", request)
+        try:
+            result, after = self.machine.command(name, arguments)
+        except Bad as error:
+            return self.error("GenericError", str(error), request)
+        answer = {"return": result}
+        if "id" in request:
+            answer["id"] = request["id"]
+        self.write(answer)
+        if name == "qmp_capabilities":
+            self.negotiated = True
+            self.machine.sessions.append(self)
+        if after:
+            after()
+
+
+def main():
+    record = fakelib.Record("qemu")
+    fakelib.limit_lifetime()
+    play = fakelib.scenario()
+    machine = Machine(play, record)
+    error = play.get("start_error")
+    if error and not {"-version", "--version", "-help", "--help"} & set(sys.argv):
+        if fakelib.first_times("start-error", error.get("times", 1000)):
+            record.save()
+            sys.stderr.write("%s: %s\n" % (NAME, error["message"]))
+            return error.get("code", 1)
+    machine.parse(sys.argv[1:])
+    machine.start()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

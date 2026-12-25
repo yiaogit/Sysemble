@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sysemble VM image build (P1-e3a) - runs as root inside Linux arm64.
+# Sysemble VM image build (P1-e3a) - runs as root inside Linux, arm64 or x86_64.
+# The image has the architecture of the machine it is built on.
 #
 # Invoked by engine/vm/image/build-image.sh, either inside a privileged
 # debian:trixie container (macOS via Docker Desktop, Linux via docker) or
@@ -7,7 +8,7 @@
 # image directory of docs/plan/P1-e3-workplan.md section 2.1:
 #
 #   <out>/disk.img           raw ext4, 12 GiB sparse, label sysemble-engine
-#   <out>/vmlinuz            guest kernel (arm64 Image)
+#   <out>/vmlinuz            guest kernel (arm64 Image, or bzImage on amd64)
 #   <out>/initrd.img         guest initramfs
 #   <out>/sysemble-vm.json   manifest (schema 1; v3 adds the dev/env section)
 #
@@ -92,6 +93,9 @@ DISK_LABEL="sysemble-engine"
 # `sysemble.display=1` (sysemble-desktop.service).
 DESKTOP_INCLUDE="xserver-xorg-core,xserver-xorg-input-libinput,xserver-xorg-legacy,xinit,dbus-x11,fonts-dejavu-core,xfce4-session,xfwm4,xfdesktop4,xfce4-panel,xfce4-terminal"
 GUEST_INCLUDE="systemd-sysv,systemd,udev,kmod,initramfs-tools,linux-image-arm64,systemd-resolved,ca-certificates,mmdebstrap,debian-archive-keyring,curl,jq,rsync,procps,iproute2,netbase,util-linux,bash,coreutils,tar,gzip,zstd,e2fsprogs,podman,binfmt-support,file,openssh-server,git,sudo,qemu-system-x86,qemu-system-arm,qemu-utils,ovmf,qemu-efi-aarch64,dosfstools,mtools,xfsprogs,btrfs-progs,squashfs-tools,erofs-utils,gdisk,parted,fdisk,kpartx,nftables,iputils-ping,iputils-arping,socat"
+# Debian's name of the guest architecture; resolve_arch() sets it, and on amd64
+# swaps the kernel package. Every other package is the same on both.
+GUEST_ARCH=""
 AGENT_UNIT="sysemble-vm-agent.service"
 BOOTSTRAP_UNIT="sysemble-bootstrap.service"
 BOOTSTRAP_SCRIPT="sysemble-bootstrap"
@@ -142,7 +146,7 @@ usage() {
   cat <<EOF
 Usage: engine/vm/image/in-container-build.sh --out <dir> [options]
 
-Runs as root in Linux arm64 (inside the build container or on an arm64 host)
+Runs as root in Linux (inside the build container or on the host itself)
 and writes the VM image plus its manifest.
 
 Options:
@@ -251,13 +255,19 @@ require_root() {
     die "must run as root (build-image.sh --engine native uses sudo; docker needs --privileged)"
 }
 
-require_arm64() {
+resolve_arch() {
   local machine=""
   machine=$(uname -m)
   case "$machine" in
-    aarch64 | arm64) ;;
-    *) die "the VM image is arm64-only: Virtualization.framework on Apple Silicon cannot boot another guest arch (host reports '$machine')" ;;
+    aarch64 | arm64) GUEST_ARCH=arm64 ;;
+    x86_64)
+      # build-image.sh lets this through on x86_64 Linux hosts only.
+      GUEST_ARCH=amd64
+      GUEST_INCLUDE=${GUEST_INCLUDE/linux-image-arm64/linux-image-amd64}
+      ;;
+    *) die "the VM image is arm64-only on Apple Silicon and amd64 on x86_64 Linux; this machine reports '$machine'" ;;
   esac
+  log "guest architecture: $GUEST_ARCH"
 }
 
 # pick_rootfs_file <candidate>... -- first candidate that exists in the rootfs.
@@ -338,7 +348,7 @@ prepare_rootfs() {
   if ! mmdebstrap --variant=minbase \
     --aptopt='Apt::Install-Recommends "false"' \
     --include="$GUEST_INCLUDE,$DESKTOP_INCLUDE" trixie "$ROOTFS_DIR"; then
-    die "mmdebstrap failed to build the trixie arm64 rootfs"
+    die "mmdebstrap failed to build the trixie $GUEST_ARCH rootfs"
   fi
   [ -f "$ROOTFS_DIR/etc/os-release" ] ||
     die "mmdebstrap reported success but $ROOTFS_DIR/etc/os-release is missing"
@@ -762,7 +772,7 @@ export_kernel() {
     kernel_path=""
   fi
   [ -n "$kernel_path" ] ||
-    die "no /boot/vmlinuz-* in the rootfs: linux-image-arm64 is missing or the kernel postinst failed"
+    die "no /boot/vmlinuz-* in the rootfs: linux-image-$GUEST_ARCH is missing or the kernel postinst failed"
 
   release=${kernel_path##*/vmlinuz-}
   [ -n "$release" ] || die "cannot derive the kernel release from '$kernel_path'"
@@ -783,9 +793,10 @@ export_kernel() {
   chmod 0644 "$OUT/vmlinuz" "$OUT/initrd.img" || die "cannot make the exported kernel and initramfs readable"
 
   kernel_type=$(file -b "$OUT/vmlinuz" || true)
-  case "$kernel_type" in
-    *ARM64* | *aarch64*) log "kernel: $release ($kernel_type)" ;;
-    *) die "the guest kernel is not an arm64 Image (file: $kernel_type)" ;;
+  case "$GUEST_ARCH:$kernel_type" in
+    arm64:*ARM64* | arm64:*aarch64*) log "kernel: $release ($kernel_type)" ;;
+    amd64:*x86*bzImage*) log "kernel: $release ($kernel_type)" ;;
+    *) die "the guest kernel is not a kernel image for $GUEST_ARCH (file: $kernel_type)" ;;
   esac
 
   initrd_type=$(file -b "$OUT/initrd.img" || true)
@@ -896,7 +907,7 @@ write_manifest() {
     "$kernel_sha" "$initrd_sha" "$disk_sha" "$packages" "$mmdebstrap_version" \
     "$epoch" "$qemu_x86_version" "$qemu_arm_version" "$qemu_img_version" \
     "$FIRMWARE_X86_CODE" "$FIRMWARE_X86_VARS" "$FIRMWARE_ARM_CODE" \
-    "$FIRMWARE_ARM_VARS" <<'PY'
+    "$FIRMWARE_ARM_VARS" "$GUEST_ARCH" <<'PY'
 import datetime
 import json
 import os
@@ -906,7 +917,7 @@ import tempfile
 (out, manifest_name, version, ref, kernel_release, kernel_sha, initrd_sha,
  disk_sha, packages, mmdebstrap_version, epoch, qemu_x86_version,
  qemu_arm_version, qemu_img_version, firmware_x86_code, firmware_x86_vars,
- firmware_arm_code, firmware_arm_vars) = sys.argv[1:19]
+ firmware_arm_code, firmware_arm_vars, guest_arch) = sys.argv[1:20]
 
 manifest_path = os.path.join(out, manifest_name)
 disk_size = os.path.getsize(os.path.join(out, "disk.img"))
@@ -926,7 +937,7 @@ manifest = {
     "name": "sysemble-vm",
     "version": version,
     "ref": ref,
-    "arch": "arm64",
+    "arch": guest_arch,
     "kernel": {
         "path": "vmlinuz",
         "release": kernel_release,
@@ -1003,7 +1014,7 @@ finally:
         os.unlink(tmp_path)
 
 print("vm-image: manifest %s" % manifest_path)
-print("vm-image:   version=%s arch=arm64" % version)
+print("vm-image:   version=%s arch=%s" % (version, guest_arch))
 print("vm-image:   kernel=%s (%s)" % (kernel_release, kernel_sha[:12]))
 print("vm-image:   initrd=%s" % initrd_sha[:12])
 print("vm-image:   disk=%s bytes, sha256=%s" % (disk_size, disk_sha[:12]))
@@ -1036,7 +1047,7 @@ main() {
   parse_args "$@"
   validate
   require_root
-  require_arm64
+  resolve_arch
   install_build_deps
   prepare_rootfs
   resolve_firmware

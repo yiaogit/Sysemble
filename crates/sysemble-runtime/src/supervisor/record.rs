@@ -42,6 +42,17 @@ pub struct SshRecord {
     pub key: String,
     pub known_hosts: String,
     pub command: String,
+    /// On a Linux host: the socket file behind which the guest's SSH port is,
+    /// as long as the helper that named it runs (design 0037 §4.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<SocketRoute>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SocketRoute {
+    pub socket: String,
+    /// The helper that made the socket: `<helper> connect <socket>`.
+    pub helper: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

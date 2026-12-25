@@ -95,6 +95,7 @@ use crate::names::resolve_name;
 use crate::nodes::{self, keep::RmPlan, NodeMeta, WorkspaceNodes};
 use crate::oplog::now_timestamp;
 use crate::server::event::EventSink;
+use crate::target::peer::clone::Placed;
 
 pub struct SupervisorConfig {
     pub home: PathBuf,
@@ -228,7 +229,7 @@ impl SupervisorConfig {
             default_image_ref: crate::DEFAULT_IMAGE_REF.to_string(),
             executor: Arc::new(crate::exec::ssh::SshExecutor),
             keys: Arc::new(SshKeygenProvider),
-            probe: Arc::new(TcpAddressProbe::default()),
+            probe: leases::default_probe(),
             network: HostNetwork::from_env(),
             sleep: Arc::new(AwakeState::new(Box::new(PlatformSleepGuard))),
             limits: BudgetLimits::default(),
@@ -384,6 +385,21 @@ fn paste_safe(path: &str) -> String {
     } else {
         crate::exec::wrapper::shell_quote(path)
     }
+}
+
+/// The command to paste into a terminal. Behind a socket the address leads
+/// nowhere; it stays, because it is what the workspace is known by.
+fn shown_ssh_command(ssh: &SshRecord, address: Ipv4Addr) -> String {
+    let route = ssh.via.as_ref().map_or_else(String::new, |via| {
+        let option = crate::exec::ssh::proxy_option(&via.socket, Some(Path::new(&via.helper)));
+        format!("-o {} ", paste_safe(&option))
+    });
+    format!(
+        "ssh -i {} -p {} {route}{}@{address}",
+        paste_safe(&ssh.key),
+        ssh.port,
+        ssh.user,
+    )
 }
 
 /// Whether the user is the one in control: after a takeover, and also when
@@ -2165,7 +2181,11 @@ impl Supervisor {
         frame::clear_files(&self.paths(name));
     }
 
-    fn helper_command(&self, name: &str, command: &str) -> Result<helper::HelperReply, ApiError> {
+    pub(crate) fn helper_command(
+        &self,
+        name: &str,
+        command: &str,
+    ) -> Result<helper::HelperReply, ApiError> {
         let mut helpers = self.helpers.lock().unwrap_or_else(|p| p.into_inner());
         let helper = helpers.get_mut(name).ok_or_else(|| {
             ApiError::new(
@@ -2338,7 +2358,7 @@ impl Supervisor {
         &self,
         origin: &OriginRecord,
         paths: &WorkspacePaths,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Placed, ApiError> {
         // The caller holds the source (`up` takes the hold when it accepts
         // the request), so nothing is reserved here: a second hold on top of
         // the first could be refused for no reason when the source is busy
@@ -2357,7 +2377,7 @@ impl Supervisor {
         let target = paths.helper_disk();
         let temp = target.with_extension("img.from-tmp");
         let _ = fs::remove_file(&temp);
-        checkpoint::clone_disk(&source, &temp).map_err(|error| {
+        let placed = checkpoint::clone_disk(&source, &temp).map_err(|error| {
             let _ = fs::remove_file(&temp);
             ApiError::internal(format!(
                 "cannot clone checkpoint {}:{}: {error}",
@@ -2367,7 +2387,8 @@ impl Supervisor {
         fs::rename(&temp, &target).map_err(|error| {
             let _ = fs::remove_file(&temp);
             ApiError::internal(format!("cannot put the cloned disk in place: {error}"))
-        })
+        })?;
+        Ok(placed)
     }
 
     fn connect_with_retry(
@@ -2810,6 +2831,7 @@ impl Supervisor {
                 key: String::new(),
                 known_hosts: String::new(),
                 command: String::new(),
+                via: None,
             },
             helper: None,
             host_public_key: None,
@@ -3004,13 +3026,7 @@ impl Supervisor {
         };
         record.ssh.key = key.private.display().to_string();
         record.ssh.known_hosts = paths.ssh().join("known_hosts").display().to_string();
-        record.ssh.command = format!(
-            "ssh -i {} -p {} {}@{}",
-            paste_safe(&key.private.display().to_string()),
-            spec.ssh_port,
-            spec.ssh_user,
-            address
-        );
+        record.ssh.command = shown_ssh_command(&record.ssh, address);
         if let Err(error) = self.write_control_inputs(&paths, &record, &key, address) {
             return Err(cleanup(error));
         }
@@ -3020,8 +3036,9 @@ impl Supervisor {
         // disk was there.
         if let Some(origin) = &record.origin {
             if !paths.helper_disk().exists() {
-                if let Err(error) = self.clone_origin_disk(origin, &paths) {
-                    return Err(cleanup(error));
+                match self.clone_origin_disk(origin, &paths) {
+                    Ok(placed) => checkpoint::say_if_copied(&mut record.warnings, placed),
+                    Err(error) => return Err(cleanup(error)),
                 }
             }
         }
@@ -3080,6 +3097,11 @@ impl Supervisor {
             let _ = helper.stop(self.config.helper_shutdown_timeout);
             return Err(cleanup(ApiError::internal("cancelled by job.cancel")));
         }
+        for warning in &ready.warnings {
+            if !record.warnings.contains(warning) {
+                record.warnings.push(warning.clone());
+            }
+        }
         let guest_ip = if ready.guest_ip.is_empty() {
             read_trimmed(&paths.control().join("ip.txt"))
         } else {
@@ -3125,7 +3147,18 @@ impl Supervisor {
             started_at: ready.started_at.clone(),
         });
         record.ssh.known_hosts = paths.ssh().join("known_hosts").display().to_string();
-        let known_hosts = format!("{address} {host_key}\n");
+        let mut known_as = address.to_string();
+        if let Some(socket) = ready.ssh_socket {
+            record.ssh.via = Some(record::SocketRoute {
+                socket,
+                helper: self.config.helper_program.display().to_string(),
+            });
+            record.ssh.command = shown_ssh_command(&record.ssh, address);
+            // The runtime's name for a machine behind a socket; the address
+            // is for whoever runs the command shown.
+            known_as = format!("{known_as},{}", crate::exec::ssh::SOCKET_HOST);
+        }
+        let known_hosts = format!("{known_as} {host_key}\n");
         if let Err(error) =
             write_bytes_atomic(Path::new(&record.ssh.known_hosts), known_hosts.as_bytes())
         {
@@ -3208,16 +3241,7 @@ impl Supervisor {
     }
 
     fn access(&self, record: &WorkspaceRecord) -> WorkspaceAccess {
-        WorkspaceAccess {
-            name: record.name.clone(),
-            address: record.address.clone().unwrap_or_default(),
-            user: record.ssh.user.clone(),
-            port: record.ssh.port,
-            key: PathBuf::from(&record.ssh.key),
-            known_hosts: PathBuf::from(&record.ssh.known_hosts),
-            control_dir: self.paths(&record.name).control(),
-            logs_dir: self.paths(&record.name).logs(),
-        }
+        access_for(&self.config.home, record)
     }
 
     fn ready_access(&self, name: &str) -> Result<(WorkspaceRecord, WorkspaceAccess), ApiError> {
@@ -3462,7 +3486,7 @@ impl Supervisor {
         candidates.push(
             std::env::current_dir()
                 .unwrap_or_else(|_| PathBuf::from("."))
-                .join("target/guest/aarch64/sysemble-guest"),
+                .join(built_guest_tool()),
         );
         candidates.into_iter().find(|candidate| candidate.is_file())
     }
@@ -3478,7 +3502,8 @@ impl Supervisor {
             .map(|path| format!("configured path `{}`; ", path.display()))
             .unwrap_or_default();
         Err(ApiError::internal(format!(
-            "sysemble-guest not found ({configured}looked for $SYSEMBLE_GUEST_TOOL, the app resources, and target/guest/aarch64/sysemble-guest); build it with tools/build-guest.sh"
+            "sysemble-guest not found ({configured}looked for $SYSEMBLE_GUEST_TOOL, the app resources, and {}); build it with {BUILD_GUEST_TOOL}",
+            built_guest_tool()
         )))
     }
 
@@ -3668,14 +3693,14 @@ impl Supervisor {
                 ));
             }
             let clone_started = Instant::now();
-            checkpoint::clone_disk(&paths.helper_disk(), &temp.join("disk.img")).map_err(
-                |error| {
+            let placed = checkpoint::clone_disk(&paths.helper_disk(), &temp.join("disk.img"))
+                .map_err(|error| {
                     ApiError::internal(format!(
                         "checkpoint clone failed from {}: {error}",
                         paths.helper_disk().display()
                     ))
-                },
-            )?;
+                })?;
+            checkpoint::say_if_copied(&mut record.warnings, placed);
             clone_ms = clone_started.elapsed().as_millis() as u64;
             self.trace("clone");
             if self.config.fail_checkpoint_meta {
@@ -3931,12 +3956,12 @@ impl Supervisor {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        if let Err(error) = checkpoint::clone_disk(&source, &temp) {
+        let placed = checkpoint::clone_disk(&source, &temp).map_err(|error| {
             let _ = fs::remove_file(&temp);
-            return Err(ApiError::internal(format!(
+            ApiError::internal(format!(
                 "cannot clone checkpoint disk: {error}; the original vm-disk.img is unchanged"
-            )));
-        }
+            ))
+        })?;
         if let Err(error) = self.drop_kept_memory(&name, None, suspend_methods::Dropped::Restore) {
             let _ = fs::remove_file(&temp);
             return Err(error);
@@ -3952,11 +3977,14 @@ impl Supervisor {
         self.forget_target(&name);
         record.head = Some(params.checkpoint.clone());
         record.host_public_key = None;
+        checkpoint::say_if_copied(&mut record.warnings, placed);
         if was_ready {
             if let Some(hook) = &self.config.restart_disk_replaced {
                 hook();
             }
-            let spec = self.spec_from_record(&record, true)?;
+            let mut spec = self.spec_from_record(&record, true)?;
+            // The start replaces the warnings of the record with these.
+            checkpoint::say_if_copied(&mut spec.warnings, placed);
             self.run_up(spec, None)?;
             record = self.records().get(&name).cloned().unwrap_or(record);
             record.head = Some(params.checkpoint.clone());
@@ -4066,13 +4094,13 @@ impl Supervisor {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        if let Err(error) = checkpoint::clone_disk(&base_disk, &temp) {
+        let placed = checkpoint::clone_disk(&base_disk, &temp).map_err(|error| {
             let _ = fs::remove_file(&temp);
-            return Err(ApiError::internal(format!(
+            ApiError::internal(format!(
                 "cannot clone the base disk {}: {error}",
                 base_disk.display()
-            )));
-        }
+            ))
+        })?;
         if let Err(error) = self.drop_kept_memory(&name, None, suspend_methods::Dropped::Reset) {
             let _ = fs::remove_file(&temp);
             return Err(error);
@@ -4092,11 +4120,14 @@ impl Supervisor {
         write_record(&paths, &record)
             .map_err(|error| ApiError::internal(format!("cannot write workspace.json: {error}")))?;
         self.records().insert(name.clone(), record.clone());
+        checkpoint::say_if_copied(&mut record.warnings, placed);
         if was_ready {
             if let Some(hook) = &self.config.restart_disk_replaced {
                 hook();
             }
-            let spec = self.spec_from_record(&record, true)?;
+            let mut spec = self.spec_from_record(&record, true)?;
+            // The start replaces the warnings of the record with these.
+            checkpoint::say_if_copied(&mut spec.warnings, placed);
             self.run_up(spec, None)?;
             record = self.records().get(&name).cloned().unwrap_or(record);
             record.head = None;
@@ -4333,6 +4364,7 @@ fn load_workspaces(home: &Path) -> BTreeMap<String, WorkspaceRecord> {
                     key: String::new(),
                     known_hosts: String::new(),
                     command: String::new(),
+                    via: None,
                 },
                 helper: if state.pid > 0 {
                     Some(record::HelperIdentity {
@@ -4392,9 +4424,14 @@ fn exec_error(error: ExecError) -> ApiError {
 
 /// Used by the job manager for a workspace's guest access.
 pub(crate) fn access_for(home: &Path, record: &WorkspaceRecord) -> WorkspaceAccess {
+    let (address, connector) = match &record.ssh.via {
+        Some(via) => (via.socket.clone(), Some(PathBuf::from(&via.helper))),
+        None => (record.address.clone().unwrap_or_default(), None),
+    };
     WorkspaceAccess {
         name: record.name.clone(),
-        address: record.address.clone().unwrap_or_default(),
+        address,
+        connector,
         user: record.ssh.user.clone(),
         port: record.ssh.port,
         key: PathBuf::from(&record.ssh.key),
@@ -4559,6 +4596,19 @@ fn resolve_image_with_config(
         .with_next("install the image under $SYSEMBLE_HOME/images/<name>-<version>/ or set SYSEMBLE_VM_IMAGE_DIR"))
 }
 
+/// Where `tools/build-guest.sh` puts the guest tool, from the root of the
+/// repository. A guest has its host's architecture.
+pub(crate) fn built_guest_tool() -> String {
+    format!("target/guest/{}/sysemble-guest", std::env::consts::ARCH)
+}
+
+/// What builds it. The script builds for aarch64 unless it is told otherwise.
+pub(crate) const BUILD_GUEST_TOOL: &str = if cfg!(target_arch = "x86_64") {
+    "tools/build-guest.sh --arch x86_64"
+} else {
+    "tools/build-guest.sh"
+};
+
 fn write_checkpoint_marker(marker: &Path, name: &str) -> std::io::Result<()> {
     let mut temporary = marker.as_os_str().to_os_string();
     temporary.push(".tmp");
@@ -4588,6 +4638,25 @@ mod paste_tests {
         assert_eq!(paste_safe("/tmp/it's"), "'/tmp/it'\\''s'");
         assert_eq!(paste_safe("/tmp/$HOME"), "'/tmp/$HOME'");
         assert_eq!(paste_safe(""), "''");
+    }
+}
+
+#[cfg(test)]
+mod guest_tool_tests {
+    use super::*;
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn the_guest_tool_of_an_aarch64_host_is_built_for_aarch64() {
+        assert_eq!(built_guest_tool(), "target/guest/aarch64/sysemble-guest");
+        assert_eq!(BUILD_GUEST_TOOL, "tools/build-guest.sh");
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_guest_tool_of_an_x86_64_host_is_built_for_x86_64() {
+        assert_eq!(built_guest_tool(), "target/guest/x86_64/sysemble-guest");
+        assert_eq!(BUILD_GUEST_TOOL, "tools/build-guest.sh --arch x86_64");
     }
 }
 

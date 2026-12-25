@@ -56,8 +56,14 @@ pub struct HelperReady {
     pub boot_id: String,
     pub guest_ip: String,
     pub ssh_port: u16,
+    /// The socket file that leads to that port, where the host cannot connect
+    /// to the address itself. Only the Linux helper has one.
+    pub ssh_socket: Option<String>,
     pub started_at: String,
     pub state: String,
+    /// What the user should know about this start though it worked, in the
+    /// helper's words. Only the Linux helper has any (design 0037 §5).
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -700,8 +706,20 @@ impl Helper {
                 boot_id: self.boot_id.clone(),
                 guest_ip: self.guest_ip.clone(),
                 ssh_port: self.ssh_port,
+                ssh_socket: value
+                    .get("ssh_socket")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 started_at: self.started_at.clone(),
                 state: self.state.clone(),
+                warnings: value
+                    .get("warnings")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
             });
         }
         if event == Some("teardown") {

@@ -107,7 +107,9 @@ steps/<n>/sbom/checker-<k>.json     经检验机时，每问一次一份记录�
 
 自动测试：四种包管理器输出的解析（epoch、外来体系结构、多版本、怪名字、坏行）；全文与次序、重复无关；`expect`；查询在本机的外壳里对着一个临时目录里的小系统真跑，另对本机自己的 dpkg 真跑（没有就跳过）；替身被测机上的两条路、几台被测机、重复执行；差、报告三种语言、核对程序。普查与 apk 那条另外手工在只有 busybox 的根目录里跑通过一次。
 
-没有跑过的：真的 rpm、pacman 与 apk 系统（测试里是替身程序）；CycloneDX 的文件没有拿官方的格式定义校验过。真机检查（2026-12-24 通过）是 `tools/e2e/lib/sb_segment.sh` 的 R830–R839（`--only SB`），用 Debian 的镜像，只覆盖 dpkg；`guest` 那条路在 R834、R835、R837 的自测里和 R839 的 `verify.compare`（工位状态）里走。
+真的 rpm、pacman 与 apk 系统在容器里对过：Fedora 43、Arch、Alpine 3.23 与 edge，清单与包管理器用别的问法列出的完全一致（`tests/real_inventory.rs`，平时跳过；[记录](../experiments/2026-12-25-t3-inventory.md)）。
+
+没有跑过的：这几种系统经封闭判定取清单；CycloneDX 的文件没有拿官方的格式定义校验过。真机检查（2026-12-24 通过）是 `tools/e2e/lib/sb_segment.sh` 的 R830–R839（`--only SB`），用 Debian 的镜像，只覆盖 dpkg；`guest` 那条路在 R834、R835、R837 的自测里和 R839 的 `verify.compare`（工位状态）里走。
 
 ## 10. 以后
 

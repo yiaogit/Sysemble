@@ -1,0 +1,31 @@
+# 7.4.0-3-cachyos; QEMU emulator version 11.2.0; podman version 6.2.1
+image 0.5.0 amd64 6.12.122+deb13-amd64 466 packages
+PASS  manifest arch is amd64
+ready after 6.16 s (first boot)
+PASS  ssh as dev  [(0, 'dev\nx86_64\ntrixie\n/home/dev\n192.168.64.1 55516 192.168.64.200 22', '')]
+PASS  ssh source is the gateway
+PASS  reported address
+PASS  sysemble-guest --version runs in the guest  [(0, 'sysemble-guest 0.0.1', '')]
+PASS  sudo and /work  [(0, '0\ndev\ndev', '')]
+PASS  files in /work belong to the host user  [[1000, 1000]]
+PASS  no failed units  [running
+Startup finished in 1.434s (kernel) + 4.502s (userspace) = 5.937s]
+PASS  no firewall in a normal workspace  [(0, '0', '')]
+PASS  network: internet yes, host loopback no  [{'gw': 'no connect: TimeoutError', 'lan': 'CONNECTED, then TimeoutError', 'net': 'CONNECTED + 0 bytes back'}]
+PASS  DNS and HTTP  [(0, '2a04:4e42:1f::644 debian.map.fastlydns.net deb.debian.org\n200', '')]
+info  MemTotal:        2020928 kB | MemAvailable:    1803580 kB | /dev/vda         12G  1.4G  9.8G  13% / | enp0s6 | lo | 0
+PASS  clean power-off within 10 s  [0.75 s]
+PASS  every process exited  [{'fs-sysemble-control': 0, 'fs-sysemble-repo': 0, 'passt': 0, 'qemu': 0}]
+ready after 7.06 s (second boot)
+PASS  second boot of the same disk  [(0, 'kept', '')]
+PASS  host key is kept
+PASS  egress=off reaches nothing  [{'gw': 'no connect: ConnectionRefusedError', 'lan': 'no connect: TimeoutError', 'net': 'no connect: TimeoutError'}]
+PASS  egress=off guest rules are loaded  [(0, '3', '')]
+PASS  still nothing after the guest drops its own rules  [{'gw': 'no connect: ConnectionRefusedError', 'lan': 'no connect: ConnectionRefusedError', 'net': 'no connect: ConnectionRefusedError'}]
+PASS  read-only repository: readable, and not writable even for root  [(0, '2475496\nrc=1\n/work/by-dev', "touch: cannot touch '/work/x': Read-only file system\nrm: cannot remove '/work/by-dev': Read-only file system")]
+PASS  runner: the repository is not mounted  [(0, '32', '')]
+PASS  runner rules are loaded  [15]
+PASS  runner reaches nothing  [{'gw': 'no connect: TimeoutError', 'lan': 'no connect: TimeoutError', 'net': 'no connect: TimeoutError'}]
+PASS  runner without a repository  [6.22]
+SUMMARY all checks passed
+boot rc=0
