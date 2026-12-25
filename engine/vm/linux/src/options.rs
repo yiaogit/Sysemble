@@ -5,6 +5,7 @@ use std::os::fd::RawFd;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::screen::Size;
 use crate::target::TargetOptions;
 
 #[derive(Debug)]
@@ -76,6 +77,8 @@ pub struct ServeOptions {
     pub mac: Option<MacAddress>,
     pub mode: Mode,
     pub egress_off: bool,
+    /// A screen of this size, a keyboard and a pointer; never in a runner.
+    pub display: Option<Size>,
     pub extra_disks: Vec<ExtraDisk>,
     /// The runtime's end of a datagram socket pair, inherited (`--net-fd`,
     /// always with `--mac`). Then the helper makes no network of its own and
@@ -126,6 +129,9 @@ impl ServeOptions {
         if self.mode == Mode::Runner {
             line.push_str(" sysemble.runner=1");
         }
+        if self.display.is_some() {
+            line.push_str(" sysemble.display=1");
+        }
         line
     }
 }
@@ -149,6 +155,7 @@ pub(crate) mod tests {
             mac: None,
             mode: Mode::Env,
             egress_off: false,
+            display: None,
             extra_disks: Vec::new(),
             net_fd: None,
             control_stdin: true,
@@ -178,6 +185,17 @@ pub(crate) mod tests {
         assert_eq!(
             options.kernel_command_line(),
             format!("{BASE} sysemble.norepo=1 sysemble.egress=off")
+        );
+    }
+
+    #[test]
+    fn a_screen_is_told_to_the_guest_last() {
+        let mut options = sample();
+        options.egress_off = true;
+        options.display = Some((1280, 800));
+        assert_eq!(
+            options.kernel_command_line(),
+            format!("{BASE} sysemble.egress=off sysemble.display=1")
         );
     }
 

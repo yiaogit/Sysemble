@@ -1,8 +1,8 @@
 //! `serve --mode target`: a machine under test beside the workspaces (design
 //! 0025, design 0037 §6.1), and one that a system is being installed on
-//! (design 0031). It boots its disk or its disc through UEFI, shares no directory and is not waited for; it has a screen that can be
-//! looked at, a keyboard and a pointer. Commands, answers, events and exit
-//! codes are the macOS helper's (`Target.swift`). What this one does not have
+//! (design 0031). It boots its disk or its disc through UEFI, shares no
+//! directory and is not waited for; it has a screen that can be looked at, a
+//! keyboard and a pointer. Commands, answers, events and exit codes are the macOS helper's (`Target.swift`). What this one does not have
 //! it refuses by name: a window, sound, saving the memory.
 //!
 //! Stopping a target is cutting its power.
@@ -14,7 +14,6 @@ pub mod storage;
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::hash::Hasher;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
@@ -26,6 +25,7 @@ use crate::control::{self, ControlChannel};
 use crate::error::HelperError;
 use crate::machine::MachineState;
 use crate::options::MacAddress;
+use crate::screen::{self, Picture};
 use crate::serve::{wait_for_any, Signals};
 use crate::state;
 use crate::sys::Programs;
@@ -68,11 +68,6 @@ impl TargetOptions {
     /// Which firmware the machine was started with.
     pub fn firmware(&self) -> PathBuf {
         self.state_dir.join("firmware.json")
-    }
-
-    /// Where QEMU puts a picture before it is looked at.
-    fn scratch(&self) -> PathBuf {
-        self.state_dir.join("screen.tmp")
     }
 }
 
@@ -201,19 +196,12 @@ impl<'a, G: Guest> Server<'a, G> {
             "pid": std::process::id(),
             "boot_id": boot_id,
             "started_at": started,
-            "save_restore": save_support(),
-            "window": self.window(),
+            "save_restore": screen::save_support(),
+            "window": screen::window(self.size),
         }));
     }
 
     /// The window there never is, at the size of the screen.
-    fn window(&self) -> Value {
-        json!({
-            "seq": 0, "open": false, "fullscreen": false, "resizes": false,
-            "width": self.size.0, "height": self.size.1,
-        })
-    }
-
     fn execute(mut self, mut signals: Signals) -> i32 {
         let (reason, code) = self.live(&mut signals);
         self.guest.cut();
@@ -356,7 +344,7 @@ impl<'a, G: Guest> Server<'a, G> {
         }
         match command {
             "save" => line["paused"] = json!(self.paused),
-            "window" => line["window"] = self.window(),
+            "window" => line["window"] = screen::window(self.size),
             _ => {}
         }
         self.say(&line);
@@ -395,18 +383,8 @@ impl<'a, G: Guest> Server<'a, G> {
                 "a target's memory cannot be saved on Linux",
             )),
             "window" => {
-                // Closing what is not open is done, as on macOS: the runtime
-                // has every window closed before it saves a workspace.
-                let mut line = if object["action"] == "close" {
-                    json!({"ok": true, "cmd": command, "ms": 0})
-                } else {
-                    control::refusal(command, "a target has no window on Linux")
-                };
-                line["window"] = self.window();
-                if let Some(id) = object["id"].as_i64() {
-                    line["id"] = json!(id);
-                }
-                return self.say(&line);
+                let (id, close) = (object["id"].as_i64(), object["action"] == "close");
+                return self.say(&screen::window_answer(id, close, self.size));
             }
             _ => Err(format!("unknown command: {command}").into()),
         };
@@ -420,13 +398,9 @@ impl<'a, G: Guest> Server<'a, G> {
 
     fn status(&self) -> Map<String, Value> {
         let mut extra = Map::new();
-        let (width, height) = self.size;
-        extra.insert(
-            "display".into(),
-            json!({"width": width, "height": height, "shown": false}),
-        );
-        extra.insert("window".into(), self.window());
-        extra.insert("save_restore".into(), save_support());
+        extra.insert("display".into(), screen::display(self.size));
+        extra.insert("window".into(), screen::window(self.size));
+        extra.insert("save_restore".into(), screen::save_support());
         extra
     }
 
@@ -465,8 +439,8 @@ impl<'a, G: Guest> Server<'a, G> {
     }
 
     /// Look at the screen, and remember its size.
-    fn look(&mut self) -> Result<Option<machine::Picture>, String> {
-        let picture = self.guest.picture(&self.options.scratch())?;
+    fn look(&mut self) -> Result<Option<Picture>, String> {
+        let picture = self.guest.picture()?;
         if let Some(picture) = &picture {
             self.size = (picture.width, picture.height);
         }
@@ -478,71 +452,24 @@ impl<'a, G: Guest> Server<'a, G> {
             .as_str()
             .filter(|path| !path.is_empty())
             .ok_or_else(|| refuse("invalid", "frame needs a string field \"path\""))?;
-        let path = Path::new(path);
-        if !is_directly_in(path, &self.options.state_dir) {
-            return Err(refuse(
-                "invalid",
-                "the path is not a file in the state directory",
-            ));
-        }
-        let picture = self
-            .look()?
-            .ok_or_else(|| refuse("no_picture", "no picture yet"))?;
-        let seed = seed(&picture);
-        let mut extra = Map::new();
-        extra.insert("width".into(), json!(picture.width));
-        extra.insert("height".into(), json!(picture.height));
-        if command["known"].as_str() == Some(&seed) {
-            extra.insert("unchanged".into(), json!(true));
-        } else {
-            crate::state::replace(path, &picture.png)
-                .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-            extra.insert("bytes".into(), json!(picture.png.len()));
-        }
-        extra.insert("seed".into(), json!(seed));
-        Ok(extra)
+        let directory = &self.options.state_dir;
+        let known = command["known"].as_str();
+        let (size, answer) =
+            screen::frame(Path::new(path), known, directory, || self.guest.picture()).map_err(
+                |why| Refusal {
+                    kind: why.kind(),
+                    error: why.into_words(),
+                },
+            )?;
+        self.size = size;
+        Ok(answer)
     }
-}
-
-fn save_support() -> Value {
-    json!({
-        "supported": false,
-        "kind": "system",
-        "system": "Linux",
-        "error": "saving a machine's memory is not available on Linux",
-    })
-}
-
-/// The name of a picture: the same for the same pixels, as long as this helper
-/// lives.
-fn seed(picture: &machine::Picture) -> String {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    hasher.write(&picture.png);
-    format!(
-        "{}x{}-{}-{:016x}",
-        picture.width,
-        picture.height,
-        picture.png.len(),
-        hasher.finish()
-    )
-}
-
-/// A name of its own in that directory, however the directory is spelled.
-fn is_directly_in(path: &Path, directory: &Path) -> bool {
-    let (Some(parent), Some(_)) = (path.parent(), path.file_name()) else {
-        return false;
-    };
-    let same = || Some(parent.canonicalize().ok()? == directory.canonicalize().ok()?);
-    path.is_absolute()
-        && (parent == directory || same().unwrap_or(false))
-        && !std::fs::symlink_metadata(path).is_ok_and(|found| !found.is_file())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sys::tests::TempDir;
-    use machine::Picture;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
     use std::sync::{Arc, Mutex, MutexGuard};
@@ -613,7 +540,7 @@ mod tests {
             script.told.push(text);
             Ok(count)
         }
-        fn picture(&mut self, _: &Path) -> Result<Option<Picture>, String> {
+        fn picture(&mut self) -> Result<Option<Picture>, String> {
             Ok(self.script().picture.clone())
         }
         fn cut(&mut self) {

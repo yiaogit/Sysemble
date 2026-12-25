@@ -151,6 +151,12 @@ class Guest:
             self.say("/bin/sh: 0: can't access tty; job control turned off")
             self.say("# ")
             return
+        display_ms = self.play.get("display_ms", 30)
+        if self.machine.screen() and display_ms is not None:
+            # The kernel's console is on it long before the system is up.
+            self.sleep(display_ms, generation)
+            self.shows = True
+            self.record.event("shows")
         ready_ms = self.play.get("ready_ms", 60)
         if ready_ms is None or "sysemble.mode=env" not in self.words:
             self.sleep(3600 * 1000, generation)

@@ -65,8 +65,13 @@ serve:
   Host inputs: <state-dir>/control/authorized_keys.
   Guest outputs (atomically renamed): ready, failed, ip.txt,
   host_ed25519.pub, bootstrap.log.
+  --display <width>x<height> gives the workspace a screen of that size (even
+  numbers, 640-1920 by 480-1080), a keyboard and a pointer, and ends the kernel
+  command line with sysemble.display=1: an image with a desktop starts it. Not
+  available with --mode runner. There is no window yet; `frame` on the control
+  channel writes the picture as a PNG into the state directory.
   --control-stdin turns stdin into a JSON command channel (pause, resume,
-  stop, status) and stdout into one complete JSON object per line: replies
+  stop, status, frame) and stdout into one complete JSON object per line: replies
   carry \"cmd\", lifecycle events carry \"event\" (ready, teardown). Closing
   stdin starts the teardown. Without this flag stdin is not read.
   Teardown (stdin EOF, `stop`, SIGTERM/SIGINT): resume if paused, press the
@@ -107,7 +112,7 @@ connect:
   runs this as its ProxyCommand.
 
 Not available on Linux (exit 3): run, recognize, and for a workspace
---display, --sound and --restore.
+--sound and --restore.
 
 Exit codes:
   0   success (probe: always unless arguments are invalid; serve: teardown)
@@ -486,8 +491,8 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
             )))
         }
     };
-    let display = display(&given)?.is_some();
-    if display && mode == Mode::Runner {
+    let display = display(&given)?;
+    if display.is_some() && mode == Mode::Runner {
         return Err(HelperError::usage(
             "--display is not available with --mode runner",
         ));
@@ -510,14 +515,12 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
         mac,
         mode,
         egress_off,
+        display,
         extra_disks,
         net_fd,
         control_stdin: given.has("--control-stdin"),
         json: given.has("--json"),
     };
-    if display {
-        return Ok(Command::Unavailable { what: "--display" });
-    }
     if let Some(what) = missing(&given) {
         return Ok(Command::Unavailable { what });
     }
@@ -1130,10 +1133,6 @@ mod tests {
             "run"
         );
         let serve = "serve --image-dir /i --state-dir /s --name dev --repo /r";
-        assert_eq!(
-            unavailable(&format!("{serve} --display 1280x800")),
-            "--display"
-        );
         for option in ["--sound", "--restore"] {
             let value = match option {
                 "--sound" => "",
@@ -1171,6 +1170,21 @@ mod tests {
             refused(&format!("{serve} --display 1280x800 --mode runner")),
             "--display is not available with --mode runner"
         );
+    }
+
+    #[test]
+    fn a_workspace_can_have_a_screen() {
+        let serve = "serve --image-dir /i --state-dir /s --name dev --repo /r";
+        for (line, expected) in [
+            ("", None),
+            ("--display 1280x800", Some((1280, 800))),
+            ("--display 640x480", Some((640, 480))),
+        ] {
+            match parsed(&format!("{serve} {line}")) {
+                Command::Serve(options) => assert_eq!(options.display, expected),
+                other => panic!("{line}: {other:?}"),
+            }
+        }
     }
 
     const TARGET: &str = "serve --mode target --state-dir /s --name t --disk /d --control-stdin";

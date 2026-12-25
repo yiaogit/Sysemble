@@ -23,6 +23,7 @@ use crate::disk::{self, Origin};
 use crate::error::HelperError;
 use crate::machine::{LaunchPlan, Launcher, Machine, MachineState};
 use crate::options::ServeOptions;
+use crate::screen::{self, NoFrame, Size};
 use crate::state::{Ending, Lifecycle, Record};
 
 /// For the processors to stop or to run again; it takes milliseconds.
@@ -146,6 +147,9 @@ struct Server<'a> {
     stop_requested: bool,
     /// From the first step of the end on: the machine is not paused any more.
     ending: bool,
+    /// The size of the guest's picture as it was last seen; `None` for a
+    /// machine without a screen.
+    shown: Option<Size>,
 }
 
 impl<'a> Server<'a> {
@@ -182,6 +186,7 @@ impl<'a> Server<'a> {
             input_ended: false,
             stop_requested: false,
             ending: false,
+            shown: options.display,
         })
     }
 
@@ -438,9 +443,12 @@ impl<'a> Server<'a> {
         } else {
             extras.join(", ")
         };
+        let screen = options.display.map_or_else(String::new, |(width, height)| {
+            format!(", display {width}x{height}")
+        });
         format!(
             "vm: serve {}: {} vCPU, {} MiB, mode {}, repo {repo}, control {}, mac {mac}, \
-             extra disks [{extras}], serial {}",
+             extra disks [{extras}]{screen}, serial {}",
             options.name,
             options.cpus,
             options.memory_mb,
@@ -528,8 +536,12 @@ impl<'a> Server<'a> {
     }
 
     fn announce_ready(&self, address: Ipv4Addr) {
-        let fields = self.record.ready_object(&self.options.name);
+        let mut fields = self.record.ready_object(&self.options.name);
         if self.options.control_stdin {
+            if let Some(size) = self.shown {
+                fields.insert("window".into(), screen::window(size));
+                fields.insert("save_restore".into(), screen::save_support());
+            }
             control::write_line(self.host.output, &control::event("ready", fields));
         } else {
             let text = if self.options.json {
@@ -644,6 +656,7 @@ impl<'a> Server<'a> {
         for line in taken.lines {
             let command = control::parse(&line);
             let reply = match command.action {
+                Ok(Action::Window { id, close }) => Ok(self.about_the_window(id, close)),
                 Ok(action) => self.obey(&command.name, action),
                 Err(error) => Err(error),
             }
@@ -655,19 +668,72 @@ impl<'a> Server<'a> {
 
     fn obey(&mut self, name: &str, action: Action) -> Result<Value, String> {
         let mut millis = 0;
+        let mut extra = Map::new();
         match action {
             Action::Pause => millis = self.switch(true)?,
             Action::Resume => millis = self.switch(false)?,
             Action::Stop => self.stop_requested = true,
-            Action::Status => {}
-            Action::Frame { .. } => return Err("this workspace has no display".into()),
+            Action::Status => extra = self.status(),
+            Action::Frame { path, known } => {
+                let begin = Instant::now();
+                extra = self.frame(Path::new(&path), known.as_deref())?;
+                millis = millis_since(begin);
+            }
+            // Answered before it comes here.
+            Action::Window { .. } => {}
         }
-        let is_status = action == Action::Status;
         let mut reply = control::reply(name, &self.record, millis);
-        if is_status {
-            reply["ready"] = json!(self.record.ready);
+        for (field, value) in extra {
+            reply[field] = value;
         }
         Ok(reply)
+    }
+
+    fn status(&self) -> Map<String, Value> {
+        let mut extra = Map::new();
+        extra.insert("ready".into(), json!(self.record.ready));
+        if let (Some(asked_for), Some(shown)) = (self.options.display, self.shown) {
+            extra.insert("display".into(), screen::display(asked_for));
+            extra.insert("window".into(), screen::window(shown));
+            extra.insert("save_restore".into(), screen::save_support());
+        }
+        extra
+    }
+
+    fn frame(&mut self, path: &Path, known: Option<&str>) -> Result<Map<String, Value>, String> {
+        if self.shown.is_none() {
+            return Err("this workspace has no display".into());
+        }
+        const STOPPED: &str = "the machine has stopped";
+        let machine = &mut self.machine;
+        let ending = self.ending;
+        let (size, answer) = screen::frame(path, known, &self.options.state_dir, || {
+            match machine {
+                Some(machine) => match is_alive(&machine.poll()) {
+                    true => machine.picture(),
+                    false => Err(STOPPED.into()),
+                },
+                // It is being taken down, or its disk is still being made.
+                None if ending => Err(STOPPED.into()),
+                None => Ok(None),
+            }
+        })
+        .map_err(NoFrame::into_words)?;
+        self.shown = Some(size);
+        Ok(answer)
+    }
+
+    fn about_the_window(&self, id: Option<i64>, close: bool) -> Value {
+        match self.shown {
+            Some(size) => screen::window_answer(id, close, size),
+            None => {
+                let mut line = control::refusal("window", "this machine has no display");
+                if let Some(id) = id {
+                    line["id"] = json!(id);
+                }
+                line
+            }
+        }
     }
 
     /// Pause or resume. Doing what is already so succeeds.
@@ -1002,6 +1068,7 @@ impl Signals {
 mod tests {
     use super::*;
     use crate::options::{ExtraDisk, Mode};
+    use crate::screen::Picture;
     use crate::sys::tests::TempDir;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
@@ -1039,6 +1106,7 @@ mod tests {
         serial_input: Option<PathBuf>,
         ssh_socket: Option<PathBuf>,
         warnings: Vec<String>,
+        picture: Result<Option<Picture>, String>,
         /// `None`: a machine without an event descriptor.
         bell: Option<UnixStream>,
     }
@@ -1174,6 +1242,11 @@ mod tests {
             Ok(())
         }
 
+        fn picture(&mut self) -> Result<Option<Picture>, String> {
+            self.world.call("picture");
+            self.world.lock().picture.clone()
+        }
+
         fn ssh_socket(&self) -> Option<&Path> {
             self.ssh_socket.as_deref()
         }
@@ -1231,6 +1304,7 @@ mod tests {
                     serial_input: None,
                     ssh_socket: Some("/run/user/1000/sysemble/ab.ssh".into()),
                     warnings: Vec::new(),
+                    picture: Ok(None),
                     bell: Some(bell),
                 }))),
                 extra_command_line: None,
@@ -1527,6 +1601,130 @@ mod tests {
         );
         run.close_stdin();
         run.torn_down("stdin-eof", true);
+    }
+
+    fn picture(bytes: &[u8], width: u32, height: u32) -> Result<Option<Picture>, String> {
+        Ok(Some(Picture {
+            png: bytes.to_vec(),
+            width,
+            height,
+        }))
+    }
+
+    #[test]
+    fn a_workspace_with_a_screen_shows_it() {
+        let mut bench = Bench::new();
+        bench.options.display = Some((1280, 800));
+        let path = bench.options.state_dir.join("frame.png");
+        let frame = json!({"cmd": "frame", "path": path}).to_string();
+        let mut run = bench.start();
+        let event = run.become_ready();
+        let window = json!({
+            "seq": 0, "open": false, "fullscreen": false, "resizes": false,
+            "width": 1280, "height": 800,
+        });
+        assert_eq!(event["window"], window);
+        assert_eq!(event["save_restore"]["system"], "Linux");
+        let line = run.bench.world.lock().command_line.clone();
+        assert!(line.ends_with(" sysemble.display=1"), "{line}");
+        assert!(run.bench.log().contains(", display 1280x800, serial "));
+
+        run.send(&frame);
+        assert_eq!(
+            run.line().expect("a line").to_string(),
+            r#"{"cmd":"frame","error":"no picture yet","ok":false}"#
+        );
+        run.bench.world.lock().picture = picture(b"small", 1024, 768);
+        run.send(&frame);
+        let reply = run.line().expect("a line");
+        assert_eq!(
+            (&reply["ok"], &reply["cmd"]),
+            (&json!(true), &json!("frame"))
+        );
+        assert_eq!(
+            (&reply["width"], &reply["bytes"]),
+            (&json!(1024), &json!(5))
+        );
+        assert_eq!(
+            (&reply["state"], &reply["paused"]),
+            (&json!("running"), &json!(false))
+        );
+        assert_eq!(std::fs::read(&path).expect("the picture"), b"small");
+
+        // The size that was asked for, and the one there is now.
+        let status = run.ask("status");
+        assert_eq!(
+            status["display"],
+            json!({"width": 1280, "height": 800, "shown": false})
+        );
+        assert_eq!(status["window"]["width"], 1024);
+        assert_eq!(status["save_restore"]["supported"], false);
+
+        // A paused machine can be looked at.
+        run.ask("pause");
+        run.send(&json!({"cmd": "frame", "path": path, "known": reply["seed"]}).to_string());
+        assert_eq!(run.line().expect("a line")["unchanged"], true);
+        run.send(r#"{"cmd":"frame","path":"/tmp/frame.png"}"#);
+        assert_eq!(
+            run.line().expect("a line")["error"],
+            "the path is not a file in the state directory"
+        );
+
+        run.send(r#"{"cmd":"window","id":4,"action":"open","title":"dev","lang":"zh"}"#);
+        let refused = run.line().expect("a line");
+        assert_eq!((&refused["ok"], &refused["id"]), (&json!(false), &json!(4)));
+        assert_eq!(refused["error"], "a machine has no window on Linux");
+        assert_eq!(refused["window"]["open"], false);
+        run.send(r#"{"cmd":"window","id":5,"action":"close"}"#);
+        assert_eq!(run.line().expect("a line")["ok"], true);
+        run.ask("stop");
+        run.torn_down("stop-command", true);
+    }
+
+    #[test]
+    fn before_and_after_the_machine_there_is_no_picture() {
+        let mut bench = Bench::new();
+        bench.options.display = Some((1280, 800));
+        bench.world.lock().picture = picture(b"never", 1280, 800);
+        let frame = json!({"cmd": "frame", "path": bench.options.state_dir.join("f")}).to_string();
+        let asked = |run: &mut Run| {
+            run.send(&frame);
+            run.line().expect("a line")["error"].clone()
+        };
+        // While its disk is made.
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let held = gate.clone();
+        bench.meanwhile("disk", move || {
+            held.wait();
+        });
+        let mut run = bench.start();
+        run.wait_for_call("disk");
+        run.send(&frame);
+        gate.wait();
+        assert_eq!(run.line().expect("a line")["error"], "no picture yet");
+        run.become_ready();
+        // While it shuts down.
+        run.bench.world.lock().power_button = PowerButton::Ignored;
+        run.bench.world.lock().bell = None;
+        run.ask("stop");
+        run.wait_for_call("power-off");
+        assert_eq!(asked(&mut run), "the machine has stopped");
+        run.bench.world.become_state(MachineState::Stopped);
+        run.torn_down("stop-command", true);
+    }
+
+    #[test]
+    fn a_workspace_without_a_screen_says_so_about_its_window() {
+        let mut run = Bench::new().start();
+        let event = run.become_ready();
+        assert!(event.get("window").is_none() && event.get("save_restore").is_none());
+        run.send(r#"{"cmd":"window","id":1,"action":"close"}"#);
+        assert_eq!(
+            run.line().expect("a line").to_string(),
+            r#"{"cmd":"window","error":"this machine has no display","id":1,"ok":false}"#
+        );
+        run.ask("stop");
+        run.torn_down("stop-command", true);
     }
 
     #[test]

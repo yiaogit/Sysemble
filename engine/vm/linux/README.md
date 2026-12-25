@@ -44,7 +44,8 @@ root never include it.
 - The disc of `--disc` is in a CD-ROM drive (SATA, `/dev/sr0` in a Linux guest)
   and not a USB disk. `--data-disk`, `--usb-disk` and `--usb-disk-ro` are as on a
   Mac.
-- `run`, `recognize`, and `--display` for a workspace are refused with exit 3.
+- A workspace with `--display` has its picture (`frame`), a PS/2 keyboard and a pointer, but no window yet: `window` with `open` is refused, `close` is done.
+- `run`, `recognize`, and `--sound` and `--restore` for a workspace are refused with exit 3.
 
 ## The programs it runs
 

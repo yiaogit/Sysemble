@@ -578,7 +578,7 @@ def what_linux_does_not_have_exits_3(box):
     refused(box, "run", ["run", "--image-dir", box.image, "--repo", box.repo, "--out", state, "--plan", "/x"], 3,
             ["linux"])
     refused(box, "recognize", ["recognize", "/x.png"], 3, ["linux"])
-    refused(box, "serve --display", serve + ["--display", "1280x800"], 3, ["display", "linux"])
+    refused(box, "serve --sound", serve + ["--display", "1280x800", "--sound"], 3, ["linux"])
     target = ["serve", "--mode", "target", "--state-dir", state, "--name", "one", "--disk",
               os.path.join(box.image, "disk.img"), "--control-stdin"]
     refused(box, "serve --mode target --sound", target + ["--sound"], 3, ["sound", "linux"])
@@ -1266,6 +1266,64 @@ def the_machine_is_built_as_asked(box):
     other = box.start()
     box.check(box.record()["nics"][0]["mac"] != mac, "without --mac the address is random", mac)
     ended_well(other)
+
+
+def without_screens(box):
+    """The stand-in has none, and says so."""
+    helper = box.serve("--display", "1024x768")
+    helper.close_stdin()
+    code = helper.exit_code()
+    if code == 3 and "no screens" in helper.stderr():
+        box.skip("a workspace's screen", tail(helper.stderr()))
+        return True
+    return False
+
+
+@machine_test
+def a_workspace_shows_its_screen(box):
+    if without_screens(box):
+        return
+    plain = box.start()
+    before = box.record(ppid=plain.pid)
+    ended_well(plain)
+    helper = box.serve("--display", "1024x768", scenario={"display_ms": 300, "ready_ms": 300})
+    until(lambda: [record for record in box.records("qemu") if record.get("ppid") == helper.pid], 5)
+    dark = frame(helper)
+    box.fields("before the guest shows something", dark, {"ok": False, "cmd": "frame", "error": "no picture yet"})
+    event = helper.event("ready")
+    window = {"seq": 0, "open": False, "fullscreen": False, "resizes": False, "width": 1024, "height": 768}
+    box.check(event.get("window") == window and event["save_restore"]["supported"] is False,
+              "the event tells about the window and the memory", event)
+    qemu = box.record(ppid=helper.pid)
+    box.check(qemu["append"] == FROZEN + " sysemble.display=1", "the guest is told", qemu["append"])
+    box.check(qemu["screen"] == [1024, 768] and "usb-tablet" in qemu["devices"], "a card and a pointer", qemu["devices"])
+    box.check(qemu["devices"][:len(before["devices"])] == before["devices"], "behind every other device", qemu["devices"])
+    box.check(not qemu["not_played"], "no option the pretend QEMU does not play", qemu["not_played"])
+    path = os.path.join(helper.state_dir, "frame.png")
+    shown = frame(helper)
+    box.fields("a picture", shown, reply_fields(
+        "frame", width=1024, height=768, seed=lambda value: isinstance(value, str) and value != "",
+        bytes=lambda value: type(value) is int and value > 0))
+    with open(path, "rb") as handle:
+        box.check(handle.read(8) == b"\x89PNG\r\n\x1a\n", "it is a PNG in the state directory")
+    os.unlink(path)
+    helper.ask("pause")
+    same = frame(helper, known=shown["seed"])
+    box.check(same.get("unchanged") is True and same["paused"] and not os.path.exists(path),
+              "the same picture is not written again, also while paused", same)
+    helper.ask("resume")
+    box.fields("nowhere but in the state directory", helper.ask("frame", path=os.path.join(box.work, "elsewhere.png")),
+               {"ok": False, "cmd": "frame", "error": "the path is not a file in the state directory"})
+    box.fields("status", helper.ask("status"), reply_fields(
+        "status", ready=True, display={"width": 1024, "height": 768, "shown": False}, window=window,
+        save_restore=lambda value: value["supported"] is False))
+    opened = helper.ask("window", id=4, action="open", title="one", lang="en", cause="app")
+    box.check(opened["ok"] is False and opened["id"] == 4 and opened["window"] == window, "there is no window", opened)
+    closed = helper.ask("window", id=5, action="close", cause="system")
+    box.check(closed["ok"] is True and closed["id"] == 5, "closing it is done", closed)
+    ended_well(helper)
+    left = [name for name in os.listdir(helper.state_dir) if name.startswith("screen")]
+    box.check(left == [], "nothing of the pictures stays", left)
 
 
 @machine_test

@@ -17,6 +17,7 @@ use crate::machine::{LaunchPlan, Launcher, Machine, MachineState};
 use crate::net::{self, Network, NETDEV_ID};
 use crate::options::{MacAddress, ServeOptions};
 use crate::qmp::Qmp;
+use crate::screen::{self, Camera, Picture};
 use crate::share::{self, Share, CONTROL_TAG, REPO_TAG};
 use crate::sys::{self, os, ManagedChild, Programs};
 
@@ -37,6 +38,9 @@ const START_PATIENCE: Duration = Duration::from_secs(20);
 /// A QEMU whose helper was killed is dying too, but giving back a guest's memory
 /// takes a moment, and until then it holds its disks.
 const DISK_PATIENCE: Duration = Duration::from_secs(3);
+/// A picture takes a hundredth of a second. While it is taken nothing else is
+/// answered, and the runtime waits five seconds.
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(4);
 /// Less than this and the image's kernel and initrd do not fit.
 const MINIMUM_MEMORY_MIB: u64 = 256;
 
@@ -222,6 +226,14 @@ fn arguments(plan: &LaunchPlan<'_>, wiring: Wiring) -> Vec<OsString> {
     line.extend(["-nodefaults", "-no-user-config"].map(os));
     line.extend(wiring.network);
     line.extend(wiring.shares);
+    // Behind everything else, so that no other device changes its place.
+    if let Some(size) = options.display {
+        for (name, value) in screen::qemu_arguments(size) {
+            line.extend([os(name), value]);
+        }
+        // Not running yet: the screen is looked at first.
+        line.push(os("-S"));
+    }
     line
 }
 
@@ -258,6 +270,7 @@ struct Processes {
     qemu: ManagedChild,
     qmp: Qmp,
     shares: Vec<Share>,
+    camera: Option<Camera>,
 }
 
 /// Why QEMU does not run.
@@ -320,11 +333,17 @@ fn start<L: Link>(
             Err(error) => break Err(error),
         }
     };
-    let Processes { qemu, qmp, shares } = running.inspect_err(|_| link.close())?;
+    let Processes {
+        qemu,
+        qmp,
+        shares,
+        camera,
+    } = running.inspect_err(|_| link.close())?;
     let mut machine = QemuMachine {
         qemu: ManuallyDrop::new(qemu),
         qmp,
         shares,
+        camera,
         link,
         paused: false,
         asked_to_pause: false,
@@ -393,9 +412,25 @@ fn run_once(
 
     let running = Qmp::open(ours, left(deadline))
         .map_err(|error| error.to_string())
-        .and_then(|mut qmp| wait_until_running(&mut qmp, deadline).map(|()| qmp));
+        .and_then(|mut qmp| {
+            let camera = options
+                .display
+                .map(|_| {
+                    let camera = Camera::new(&mut qmp, &options.state_dir, left(deadline))?;
+                    qmp.execute("cont", None, left(deadline))?;
+                    Ok::<_, String>(camera)
+                })
+                .transpose()?;
+            wait_until_running(&mut qmp, deadline)?;
+            Ok((qmp, camera))
+        });
     match running {
-        Ok(qmp) => Ok(Processes { qemu, qmp, shares }),
+        Ok((qmp, camera)) => Ok(Processes {
+            qemu,
+            qmp,
+            shares,
+            camera,
+        }),
         Err(why) => match qemu.wait_for(QUIT_GRACE) {
             Some(status) => Err(Trouble::Ended {
                 status,
@@ -500,6 +535,8 @@ struct QemuMachine<L: Link> {
     qemu: ManuallyDrop<ManagedChild>,
     qmp: Qmp,
     shares: Vec<Share>,
+    /// Only a workspace with a screen has one.
+    camera: Option<Camera>,
     link: L,
     paused: bool,
     /// A `STOP` that comes now is the helper's doing.
@@ -754,6 +791,12 @@ impl<L: Link> Machine for QemuMachine<L> {
         ended.map(drop)
     }
 
+    fn picture(&mut self) -> Result<Option<Picture>, String> {
+        self.camera.as_ref().map_or(Ok(None), |camera| {
+            camera.take(&mut self.qmp, PICTURE_TIMEOUT)
+        })
+    }
+
     fn ssh_socket(&self) -> Option<&Path> {
         self.link.ssh_socket()
     }
@@ -852,6 +895,19 @@ mod tests {
 -no-user-config
 -netdev a network
 -chardev a share";
+        assert_eq!(printed(&arguments(&plan(&options), wiring())), expected);
+    }
+
+    #[test]
+    fn a_screen_changes_nothing_before_it() {
+        let mut options = sample();
+        let plain = printed(&arguments(&plan(&options), wiring()));
+        options.display = Some((1024, 768));
+        let expected = plain.replace("sysemble.mode=env", "sysemble.mode=env sysemble.display=1")
+            + "\n-device bochs-display,xres=1024,yres=768\
+               \n-device qemu-xhci,id=usb,p2=8,p3=8\
+               \n-device usb-tablet,bus=usb.0\
+               \n-S";
         assert_eq!(printed(&arguments(&plan(&options), wiring())), expected);
     }
 
@@ -1037,7 +1093,10 @@ mod tests {
             let line = format!("{value}\r\n");
             (&socket).write_all(line.as_bytes()).expect("a reader");
         };
-        let mut running = true;
+        // Started with `-S` it waits to be told.
+        let line = std::env::var(crate::share::tests::PRETEND).unwrap_or_default();
+        let mut running = !line.split_whitespace().any(|word| word == "-S");
+        let mut seen = false;
         let mut full = has("disk-full");
         let mut status = "running";
         say(json!({ "QMP": {} }));
@@ -1055,13 +1114,19 @@ mod tests {
                     say(json!({ "event": "STOP" }));
                 }
                 "cont" => {
-                    (running, status) = (true, "running");
+                    (running, status, seen) = (true, "running", true);
                     say(json!({ "event": "RESUME" }));
                     if full {
                         // Still full, once. The other event is not repeated.
                         (running, status, full) = (false, "io-error", false);
                         say(json!({ "event": "STOP" }));
                     }
+                }
+                "screendump" => {
+                    let name = command["arguments"]["filename"].as_str().expect("a name");
+                    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x04\0\0\0\x03\0".to_vec();
+                    png.push(u8::from(seen && !has("dark")));
+                    std::fs::write(name, png).expect("a picture");
                 }
                 "quit" if has("ignores-quit") => continue,
                 "system_powerdown" if has("closes-its-monitor") => break,
@@ -1371,6 +1436,29 @@ mod tests {
         until(&mut machine, |state| *state == MachineState::Paused);
         assert_eq!(machine.resume(SOON), Ok(()));
         assert_eq!(machine.poll(), MachineState::Running);
+    }
+
+    #[test]
+    fn a_screen_is_looked_at_and_qemus_own_picture_is_none() {
+        let mut host = Host::new("");
+        host.options.display = Some((1024, 768));
+        let mut machine = host.running();
+        assert_eq!(machine.poll(), MachineState::Running);
+        let picture = machine.picture().expect("an answer").expect("a picture");
+        assert_eq!((picture.width, picture.height), (1024, 768));
+        machine.pause(SOON).expect("paused");
+        assert_eq!(machine.picture().expect("an answer"), Some(picture));
+        assert!(!host.options.state_dir.join("screen.tmp").exists());
+        machine.stop(SOON).expect("stopped");
+        assert!(machine.picture().is_err());
+
+        // The guest has not set up its display yet.
+        let mut host = Host::new("dark");
+        host.options.display = Some((1024, 768));
+        let mut machine = host.running();
+        assert_eq!(machine.picture(), Ok(None));
+        machine.stop(SOON).expect("stopped");
+        host.assert_nothing_left();
     }
 
     #[test]

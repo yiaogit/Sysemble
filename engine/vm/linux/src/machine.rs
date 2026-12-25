@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::error::HelperError;
 use crate::options::ServeOptions;
+use crate::screen::Picture;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MachineState {
@@ -62,6 +63,10 @@ pub trait Machine {
     /// remove its socket files. Also the last step after a normal power-off.
     /// Must work whatever state the machine is in, and more than once.
     fn stop(&mut self, timeout: Duration) -> Result<(), String>;
+
+    /// What is on the screen; `None` as long as the guest shows nothing. Asked
+    /// only of a machine that was started with one, and that has not ended.
+    fn picture(&mut self) -> Result<Option<Picture>, String>;
 
     /// Where `sysemble-vm connect` reaches the guest's port 22. `None` when the
     /// runtime brought its own network (`--net-fd`).

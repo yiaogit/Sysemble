@@ -30,6 +30,7 @@ mod options;
 mod probe;
 mod qemu;
 mod qmp;
+mod screen;
 mod serve;
 mod share;
 mod state;

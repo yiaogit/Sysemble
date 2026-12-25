@@ -160,7 +160,7 @@ def serve_options(words):
         "control": "--control-stdin" in values, "json": "--json" in values,
     }
     if "--display" in values:
-        raise Failure(3, "serve --display is not available on Linux")
+        raise Failure(3, "no screens here: serve --display")
     return options
 
 

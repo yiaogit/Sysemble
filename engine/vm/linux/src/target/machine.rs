@@ -17,6 +17,7 @@ use crate::machine::MachineState;
 use crate::net::Outbound;
 use crate::qemu::{check_resources, host_memory_mib, host_processors, wait_until_free, with};
 use crate::qmp::Qmp;
+use crate::screen::{self, Camera, Picture};
 use crate::sys::{os, ManagedChild, Programs};
 use crate::{kvm, state};
 
@@ -29,14 +30,6 @@ const ANSWER: Duration = Duration::from_secs(10);
 /// QEMU closes its monitor a moment before it ends, but only then.
 const SILENT_GRACE: Duration = Duration::from_secs(2);
 const NETDEV: &str = "net0";
-
-/// A picture as it is on the screen, as a PNG.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Picture {
-    pub png: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
-}
 
 pub trait Guest {
     /// The state as of now. Never blocks.
@@ -51,9 +44,8 @@ pub trait Guest {
     fn send(&mut self, events: &[Value]) -> Result<(), String>;
     /// Bytes for the serial port; how many went in. Never blocks.
     fn type_in(&mut self, bytes: &[u8]) -> io::Result<usize>;
-    /// What is on the screen, by way of the file `scratch`; `None` as long as
-    /// the guest shows nothing.
-    fn picture(&mut self, scratch: &Path) -> Result<Option<Picture>, String>;
+    /// What is on the screen; `None` as long as the guest shows nothing.
+    fn picture(&mut self) -> Result<Option<Picture>, String>;
     /// Cut its power. Works in any state, and more than once.
     fn cut(&mut self);
 }
@@ -147,17 +139,9 @@ fn arguments(
         );
         add("-blockdev", with(&prefix, path.as_os_str()));
     }
-    // q35 has a PS/2 keyboard of its own, and it stays: QEMU's USB keyboard
-    // forgets releases when nobody takes its events for a while (LX15).
-    let (width, height) = options.display;
-    add(
-        "-device",
-        os(format!("bochs-display,xres={width},yres={height}")),
-    );
-    // Room for the pointer and four sticks: with too few ports QEMU puts a hub
-    // in between, and a slow one.
-    add("-device", os("qemu-xhci,id=usb,p2=8,p3=8"));
-    add("-device", os("usb-tablet,bus=usb.0"));
+    for (name, value) in screen::qemu_arguments(options.display) {
+        add(name, value);
+    }
     let console = format!(
         "file,id=console,input-path=/proc/self/fd/{},path=",
         wiring.serial_input
@@ -198,8 +182,7 @@ pub struct QemuGuest {
     outbound: Option<Outbound>,
     qmp: Qmp,
     serial: File,
-    /// What QEMU itself draws until the guest has set up its display.
-    blank: Vec<u8>,
+    camera: Camera,
     paused: bool,
     shutdown: Option<String>,
     silent: Option<Instant>,
@@ -269,22 +252,21 @@ pub fn start(
 
     let deadline = Instant::now() + START_PATIENCE;
     let left = || deadline.saturating_duration_since(Instant::now());
-    let scratch = options.scratch();
     let begun = Qmp::open(ours, left())
         .map_err(|error| error.to_string())
         .and_then(|mut qmp| {
-            let blank = dump(&mut qmp, &scratch, left())?;
+            let camera = Camera::new(&mut qmp, &options.state_dir, left())?;
             qmp.execute("cont", None, left())?;
             qmp.wait_event("RESUME", left())?;
-            Ok((qmp, blank))
+            Ok((qmp, camera))
         });
     match begun {
-        Ok((qmp, blank)) => Ok(QemuGuest {
+        Ok((qmp, camera)) => Ok(QemuGuest {
             qemu,
             outbound,
             qmp,
             serial,
-            blank,
+            camera,
             paused: false,
             shutdown: None,
             silent: None,
@@ -332,35 +314,6 @@ fn pipe() -> io::Result<(OwnedFd, File)> {
         }
         Ok((read, write))
     }
-}
-
-/// The screen as it is, as the bytes of a PNG.
-fn dump(qmp: &mut Qmp, scratch: &Path, timeout: Duration) -> Result<Vec<u8>, String> {
-    // Whatever has that name goes first: nothing is written through a link.
-    let _ = std::fs::remove_file(scratch);
-    let name = scratch
-        .to_str()
-        .ok_or("the state directory's name is not text")?;
-    let taken = qmp
-        .execute(
-            "screendump",
-            Some(json!({"filename": name, "format": "png"})),
-            timeout,
-        )
-        .and_then(|_| {
-            std::fs::read(scratch).map_err(|error| format!("cannot read the picture: {error}"))
-        });
-    let _ = std::fs::remove_file(scratch);
-    taken
-}
-
-/// Width and height out of a PNG's first chunk.
-fn png_size(png: &[u8]) -> Option<(u32, u32)> {
-    let number = |at: usize| Some(u32::from_be_bytes(*png.get(at..)?.first_chunk()?));
-    (png.starts_with(b"\x89PNG\r\n\x1a\n") && png.get(12..16) == Some(b"IHDR"))
-        .then(|| Some((number(16)?, number(20)?)))
-        .flatten()
-        .filter(|(width, height)| *width > 0 && *height > 0)
 }
 
 impl QemuGuest {
@@ -470,13 +423,8 @@ impl Guest for QemuGuest {
         }
     }
 
-    fn picture(&mut self, scratch: &Path) -> Result<Option<Picture>, String> {
-        let png = dump(&mut self.qmp, scratch, ANSWER)?;
-        if png == self.blank {
-            return Ok(None);
-        }
-        let (width, height) = png_size(&png).ok_or("QEMU's picture is not a PNG")?;
-        Ok(Some(Picture { png, width, height }))
+    fn picture(&mut self) -> Result<Option<Picture>, String> {
+        self.camera.take(&mut self.qmp, ANSWER)
     }
 
     fn cut(&mut self) {
@@ -615,16 +563,6 @@ mod tests {
         assert_eq!(identity(&path).expect("the same"), first);
         std::fs::write(&path, "nonsense").expect("damage");
         assert_ne!(identity(&path).expect("another"), "nonsense");
-    }
-
-    #[test]
-    fn a_pictures_size_is_in_its_first_chunk() {
-        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-        assert_eq!(png_size(&png), None);
-        png.extend([0, 0, 5, 0, 0, 0, 3, 0x20]);
-        assert_eq!(png_size(&png), Some((1280, 800)));
-        png[0] = b'x';
-        assert_eq!(png_size(&png), None);
     }
 
     #[test]
