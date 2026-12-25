@@ -17,6 +17,10 @@ cp --reflink=auto --sparse=always "$image/disk.img" "$root"
 masked="systemd.mask=sysemble-bootstrap.service systemd.mask=sysemble-vm-agent.service"
 if [ "$kind" = plain ]; then
   options="console=tty0 console=hvc0 $masked"
+  # In a workspace sshd is the bootstrap's to start, and only there.
+  debugfs -w "$root" >/dev/null 2>&1 <<COMMANDS
+rm /etc/systemd/system/ssh.service.d/sysemble-env.conf
+COMMANDS
 else
   # No console=hvc0 and no login there: the serial port belongs to the test
   # program alone.
