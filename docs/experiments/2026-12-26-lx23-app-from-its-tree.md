@@ -57,7 +57,19 @@ python3 docs/experiments/2026-12-26-lx23-app-from-its-tree/run.py /tmp/tree /tmp
 | Ubuntu 26.04（debootstrap 做的最小系统，glibc 2.43，QEMU 10.2.1，virtiofsd 1.13.2），`.deb` | 11 过 0 失败；`run.py` 全过；卸掉以后什么也没留下 |
 | Debian 13、Arch，容器里，`.deb` 与 `.pkg.tar.zst` | 由 CI 的 `Linux package` 跑，都过 |
 
-## 5. 没有试的
+## 5. 带着自己的镜像
+
+前面几节的镜像都是另外放好的。这一节用完整的包：`build-bundle.sh` 做的内容在 `Resources/engine-vm/` 里，用户目录是空的，`real.py` 不给镜像。在 LX16 的那台机器上，`67f77ce`。
+
+| 看什么 | 结果 |
+|---|---|
+| 包有多大 | Arch 的 478 MiB，其中压缩过的盘 423 MiB；引擎镜像不带（只有 macOS 用） |
+| 第一次起 App | 自己把镜像解到用户目录，15 秒；12 GiB 的盘只占 1.4 GiB |
+| 起一台 4 GiB、带画面的工位 | 7 秒；其余与第 3 节相同，全过 |
+
+第一次跑时没有解：App 是在源码目录里起的，运行时最后会到“当前目录下的 `engine/vm/image/build`”找镜像，正好有，就用了，自己带的那份没有动。这个去处是给自己编译的人用的。包里的 App 现在一起来就站到 `/`，与命令行、桌面起它的时候一样；也不再去编译它的那个目录里找东西。
+
+## 6. 没有试的
 
 - 真的桌面：Wayland、真的通知服务、“打开终端”起一个真的终端。要先问用户。
 - 从 App 里打开机器的窗口。
