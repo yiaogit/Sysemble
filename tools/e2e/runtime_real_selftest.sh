@@ -209,8 +209,9 @@ names_on() { # host: the functions and the settings that half defines
 on_mac() { env -i PATH="$TMP/mac:$PATH" bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" "$@"; }
 on_linux() { env -i PATH="$TMP/linux:$PATH" bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" "$@"; }
 # (`stat -c` and `pgrep` inside `env exec` are the guest's.)
-raw=$(grep -nE "stat -f |shasum|pgrep [^|]*(\^/|caffeinate|inhibit)|cp -c|(^|[^_])ssh (-tt )?-i |/sbin/ifconfig|\.build/release|Darwin" "$main" | head -n 3 | tr '\n' ' ')
-[ -z "$raw" ] && pass "host: runtime_real.sh leaves the platform's commands to lib/host.sh" || fail "host: runtime_real.sh names a command of one platform: $raw"
+tried=$(printf "$ROOT/tools/e2e/lib/%s_segment.sh " m2 m3 m4 mh mv)
+raw=$(grep -nE "stat -f |shasum|pgrep [^|]*(\^/|caffeinate|inhibit)|cp -c|(^|[^_])ssh (-tt )?-i |/sbin/ifconfig|\.build/release|Darwin|sips " "$main" $tried | head -n 3 | tr '\n' ' ')
+[ -z "$raw" ] && pass "host: runtime_real.sh and five of its segments leave the platform's commands to lib/host.sh" || fail "host: one of them names a command of one platform: $raw"
 # This host's own half, measured against Python.
 printf '%4096s' x >"$TMP/repo/sized"; chmod 640 "$TMP/repo/sized"
 want=$(python3 -c 'import os,sys; s=os.stat(sys.argv[1]); print(s.st_size, s.st_blocks, s.st_ino, "%o" % (s.st_mode & 0o777), s.st_uid, s.st_gid)' "$TMP/repo/sized")
@@ -268,6 +269,17 @@ got=$(on_mac guest_ssh "$w/ssh/known_hosts" -i key dev@192.168.64.200 true)
 printf '{"ssh":{"command":"ssh -i /k -p 22 dev@192.168.64.200"}}\n' >"$w/workspace.json"
 got=$(on_linux guest_ssh "$w/ssh/known_hosts" -i key dev@192.168.64.200 true 2>/dev/null); rc=$?
 { [ -z "$got" ] && [ "$rc" -eq 255 ]; } && pass "host: on Linux a workspace that is down is not looked for on the user's network" || fail "host: Linux ssh without a way in rc=$rc [$got]"
+
+# And into the machine of a verdict, by what its helper wrote down.
+mkdir -p "$TMP/h/runners/r1"; printf '{"ssh_socket":"/run/a b.sock"}' >"$TMP/h/runners/r1/state.json"
+got=$(HELPER=/x/sysemble-vm; env -i HELPER="$HELPER" PATH="$TMP/linux:$PATH" bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" runner_ssh "$TMP/h/runners/r1" -i key dev@192.168.64.200 true)
+[ "$got" = "<-o><ProxyCommand='/x/sysemble-vm' connect '/run/a b.sock'><-i><key><dev@192.168.64.200><true>" ] \
+  && pass "host: on Linux the machine of a verdict is reached through its helper" || fail "host: Linux runner ssh [$got]"
+got=$(on_mac runner_ssh "$TMP/h/runners/r1" -i key dev@192.168.64.200 true)
+[ "$got" = "<-i><key><dev@192.168.64.200><true>" ] && pass "host: on a Mac by its address" || fail "host: Mac runner ssh [$got]"
+printf 'P6\n2 1\n255\nabcdef' >"$TMP/two.ppm"
+ppm_to_png "$TMP/two.ppm" "$TMP/two.png" && [ "$(head -c 4 "$TMP/two.png" | od -An -tx1 | tr -d ' \n')" = 89504e47 ] \
+  && pass "host: a PPM becomes a PNG" || fail "host: PPM to PNG"
 
 # After R69: everything on a Mac, on Linux what was asked for.
 eval "$(sed -n '/^later_segments() {/,/^}/p' "$main")"

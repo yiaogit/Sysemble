@@ -273,13 +273,13 @@ r406() {
 # The target materials are the M2 segment's: its cloud image from the local
 # cache, its seed and its text definition.  Nothing is fetched here.
 mh_targets_prepare() {
-  local cloud="$ROOT/../.tools/e2e-cache/m2/7830dc4929f42b44d4add48fa23a326c25924669bd9628d42f903de45fbf2008"
+  local cloud="${SYSEMBLE_E2E_CACHE:-$ROOT/../.tools/e2e-cache}/m2/7830dc4929f42b44d4add48fa23a326c25924669bd9628d42f903de45fbf2008"
   local fixtures="$ROOT/tools/e2e/fixtures/m2"
   local tool="$ROOT/tools/e2e/lib/m2_tool.py"
   MH_TARGETS_WHY=""
   if [ ! -f "$cloud" ]; then MH_TARGETS_WHY="the M2 cloud image is not in the local cache"; return 1; fi
   mkdir -p "$MH_REPO/m2" || return 1
-  cp -c "$cloud" "$MH_REPO/m2/cloud.qcow2" 2>/dev/null || cp "$cloud" "$MH_REPO/m2/cloud.qcow2" || { MH_TARGETS_WHY="could not copy the M2 cloud"; return 1; }
+  clone_file "$cloud" "$MH_REPO/m2/cloud.qcow2" || { MH_TARGETS_WHY="could not copy the M2 cloud"; return 1; }
   printf 'h2a issue %s\n' "$suffix" >"$MH_REPO/m2/issue"
   python3 -c 'import secrets; print(secrets.token_hex(8))' >"$MH_DIR/password" || return 1
   python3 "$tool" fill "$fixtures/seed/user-data.in" "$MH_REPO/m2/user-data" PASSWORD="$MH_DIR/password" ISSUE="$MH_REPO/m2/issue" || { MH_TARGETS_WHY="could not fill user-data"; return 1; }
@@ -545,7 +545,7 @@ MH_DISPLAY_SOCKET=""
 MH_DISPLAY_TOKEN=""
 MH_DISPLAY_EXPIRES=""
 MH_R425_TOKEN=""
-MH_PROBE="$ROOT/apps/desktop/src-tauri/target/debug/examples/display_probe"
+MH_PROBE="${SYSEMBLE_E2E_DISPLAY_PROBE:-$ROOT/apps/desktop/src-tauri/target/debug/examples/display_probe}"
 MH_TARGET_STATE_T="/var/tmp/sysemble-target-t"
 MH_TARGET_STATE_G="/var/tmp/sysemble-target-g"
 
@@ -753,9 +753,8 @@ r425() {
   mh_display_open t || { mh_add "R425 second target.display did not open"; mh_done "R425"; return 0; }
   mh_display_probe "$MH_DIR/out/r425-backspace.json" --keys 20 --key Backspace --gap-ms 50
   [ "$?" -eq 0 ] || mh_add "R425 Backspace probe failed: $(mh_show "$MH_DIR/out/r425-backspace.json.err" 300)"
-  local png=""; if command -v sips >/dev/null 2>&1; then
-    sips -s format png "$MH_DIR/out/r425.ppm" --out "$ROOT/target/reports/h2b-e2e-2/r425.png" >/dev/null 2>&1 && png="$ROOT/target/reports/h2b-e2e-2/r425.png"
-  fi
+  local png=""
+  ppm_to_png "$MH_DIR/out/r425.ppm" "$ROOT/target/reports/h2b-e2e-2/r425.png" && png="$ROOT/target/reports/h2b-e2e-2/r425.png"
   [ -n "$png" ] || mh_add "could not convert the PPM to PNG; the PPM is at $MH_DIR/out/r425.ppm"
   mh_done "R425 text ${w}x${h}: answered=$answered connect_ms=$connect first_picture_ms=$first median_ms=$median p95_ms=$p95; probe output saved"
 }

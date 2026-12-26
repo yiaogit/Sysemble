@@ -79,10 +79,10 @@ r100() {
   if [ "$rc" -ne 0 ]; then fail "material: $(m2_show "$TMP/m2-material.err")"; return 0; fi
   if ! m2_begin; then fail "a runtime for the M2 segment did not start: $(tail -n 3 "$HOST_LOG" 2>/dev/null | tr '\n' ' ')"; return 0; fi
 
-  # cp -c: a clone, not a second name. The verdict refuses inputs with two names.
-  cp -c "$cloud" "$M2_REPO/m2/cloud.qcow2" 2>/dev/null || cp "$cloud" "$M2_REPO/m2/cloud.qcow2" || { fail "cannot copy the cloud image"; return 0; }
+  # A clone, not a second name. The verdict refuses inputs with two names.
+  clone_file "$cloud" "$M2_REPO/m2/cloud.qcow2" || { fail "cannot copy the cloud image"; return 0; }
   M2_INSTALLER=$(m2_tool material "$fixtures/manifest.json" installer "$cache" 2>/dev/null) || M2_INSTALLER=""
-  if [ -n "$M2_INSTALLER" ]; then cp -c "$M2_INSTALLER" "$M2_REPO/m2/installer.iso" 2>/dev/null || cp "$M2_INSTALLER" "$M2_REPO/m2/installer.iso"; fi
+  if [ -n "$M2_INSTALLER" ]; then clone_file "$M2_INSTALLER" "$M2_REPO/m2/installer.iso"; fi
 
   ( umask 077; python3 -c 'import secrets; print(secrets.token_hex(8))' >"$M2_DIR/password" )
   cp "$fixtures/issue.txt" "$M2_DIR/issue"
@@ -408,7 +408,7 @@ r111() {
     for i in $(seq 1 60); do
       addr=$(jq -r --arg rid "$rid" '.leases[$rid] | if type == "object" then (.address // .ip // empty) else (. // empty) end' "$SYSEMBLE_HOME/net/leases.json" 2>/dev/null)
       if [ -n "$addr" ] && [ -n "$key" ]; then
-        ssh_out=$(ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 "dev@$addr" true 2>&1)
+        ssh_out=$(runner_ssh "$runners/$rid" -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 "dev@$addr" true 2>&1)
         if [ $? -eq 0 ]; then ssh_seen=accepted; break; fi
         case "$ssh_out" in *"Permission denied"*) ssh_seen=refused; break ;; esac
       fi

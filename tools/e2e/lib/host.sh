@@ -48,6 +48,7 @@ Linux)
   file_uid() { stat -c '%u' "$1"; }
   file_gid() { stat -c '%g' "$1"; }
   clone_file() { cp --reflink=auto --sparse=always "$1" "$2"; }
+  clone_tree() { cp -R --reflink=auto --sparse=always "$1/." "$2/"; } # into a directory that is there
 
   # any_running PID...: whether one of these processes is still there. One that
   # has ended and that its parent has not asked about yet is not: the runtime
@@ -99,6 +100,16 @@ Linux)
     shift
     ssh -o "$route" "$@"
   }
+  # The same into the machine of a verdict: its helper says where.
+  runner_ssh() { # its directory, ssh-argument...
+    local socket
+    socket=$(jq -r '.ssh_socket // empty' "$1/state.json" 2>/dev/null)
+    [ -n "$socket" ] || { printf 'no way into the machine of %s\n' "$1" >&2; return 255; }
+    shift
+    ssh -o "ProxyCommand='$HELPER' connect '$socket'" "$@"
+  }
+
+  ppm_to_png() { python3 "$ROOT/tools/e2e/lib/ppm_to_png.py" "$1" "$2"; }
 
   # There is no bridge on the host: every machine has a network to itself,
   # with the documented addresses (design 0037 4.2).
@@ -161,6 +172,7 @@ Linux)
   file_uid() { stat -f '%u' "$1"; }
   file_gid() { stat -f '%g' "$1"; }
   clone_file() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
+  clone_tree() { cp -cR "$1/." "$2/" 2>/dev/null || cp -R "$1/." "$2/"; }
 
   any_running() { # pid...
     local pid
@@ -186,6 +198,12 @@ Linux)
     shift
     ssh "$@"
   }
+  runner_ssh() { # its directory, ssh-argument...
+    shift
+    ssh "$@"
+  }
+
+  ppm_to_png() { sips -s format png "$1" --out "$2" >/dev/null 2>&1; }
 
   host_bridge() {
     /sbin/ifconfig 2>/dev/null | awk '/^[A-Za-z0-9]+:/{iface=$1} iface ~ /^bridge/ && $1=="inet"{print $2, $4; exit}'

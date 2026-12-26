@@ -140,7 +140,7 @@ r300() {
   [ "$(m4_value "$set" '.result.gates.network // empty')" = true ] || m4_add "gate.set did not tighten: $(m4_show /dev/stdin)" 
   if [ -e "$SYSEMBLE_HOME/policy.json" ]; then
     local ph last
-    ph=$(shasum -a 256 "$SYSEMBLE_HOME/policy.json" | awk '{print $1}')
+    ph=$($SHA256 "$SYSEMBLE_HOME/policy.json" | awk '{print $1}')
     last=$(m4_last_gate_line | jq -r '.params_sha256 // empty')
     [ "$ph" = "$last" ] || m4_add "policy sha256=$ph, last gate.set params_sha256=$last"
   else
@@ -306,7 +306,7 @@ r310() {
   M4_PROBLEMS=""
   M4_TOKEN=$(m4_new_token)
   ssh-keygen -q -t ed25519 -N '' -C m4-e2e-key -f "$M4_DIR/keys/id_ed25519"
-  M4_KEY_SHA=$(shasum -a 256 "$M4_DIR/keys/id_ed25519" | awk '{print $1}')
+  M4_KEY_SHA=$($SHA256 "$M4_DIR/keys/id_ed25519" | awk '{print $1}')
   M4_KEY_PUB="$M4_DIR/keys/id_ed25519.pub"
   M4_KEY_LINE=$(sed -n '4p' "$M4_DIR/keys/id_ed25519")
   local key_value; key_value=$(cat "$M4_DIR/keys/id_ed25519")
@@ -565,8 +565,7 @@ m4_m3_ready() {
 
 m4_copy_m3() {
   mkdir -p "$M4_REPO/out" "$M4_REPO/m3/targets" || return 1
-  cp -cR "$M3_REPO/out/." "$M4_REPO/out/" 2>/dev/null \
-    || cp -R "$M3_REPO/out/." "$M4_REPO/out/" || return 1
+  clone_tree "$M3_REPO/out" "$M4_REPO/out" || return 1
   cp -R "$M3_REPO/tools/e2e/fixtures/m3/targets/." "$M4_REPO/m3/targets/" || return 1
   return 0
 }

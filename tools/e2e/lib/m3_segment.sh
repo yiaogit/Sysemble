@@ -293,7 +293,7 @@ r200() {
   if [ "$rc" -ne 0 ]; then fail "material: $(m3_show "$TMP/m3-material.err")"; return 0; fi
   if ! m3_begin; then fail "a runtime for the M3 segment did not start: $(tail -n 3 "$HOST_LOG" 2>/dev/null | tr '\n' ' ')"; return 0; fi
   cp -R "$ROOT/$M3_FIX" "$M3_REPO/tools/e2e/fixtures/" || { fail "cannot copy the fixtures"; return 0; }
-  cp -c "$M3_CLOUD" "$M3_REPO/cloud.qcow2" 2>/dev/null || cp "$M3_CLOUD" "$M3_REPO/cloud.qcow2" || { fail "cannot copy the cloud image"; return 0; }
+  clone_file "$M3_CLOUD" "$M3_REPO/cloud.qcow2" || { fail "cannot copy the cloud image"; return 0; }
   m3_write_definitions
 
   run_cli_timeout 400 env up --name "$M3_ENV" --repo "$M3_REPO" --cpus 4 --memory-mb 6144 --wait=300 --json
@@ -718,7 +718,7 @@ r222() {
     first=$(sed -n 1p "$M3_DIR/out/commits-$try"); fifth=$(sed -n 5p "$M3_DIR/out/commits-$try")
     sixth=$(sed -n 6p "$M3_DIR/out/commits-$try"); eighth=$(sed -n 8p "$M3_DIR/out/commits-$try")
     [ -n "$eighth" ] || { m3_add "$try: the repository was not made: $(m3_show "$M3_DIR/out/commits-$try")"; continue; }
-    cp -c "$M3_CLOUD" "$repo/cloud.qcow2" 2>/dev/null || cp "$M3_CLOUD" "$repo/cloud.qcow2"
+    clone_file "$M3_CLOUD" "$repo/cloud.qcow2"
     name="m3bis-$try"
     run_cli_timeout 400 env up --name "$name" --repo "$repo" --cpus 2 --memory-mb 2048 --wait=300 --json
     [ "$RC" -eq 0 ] || { m3_add "$try: workspace rc=$RC $(m3_code)"; continue; }
@@ -812,7 +812,7 @@ r225() {
   [ -n "$rid" ] || { m3_add "no new runner directory appeared"; }
   line=""
   for _ in $(seq 1 20); do
-    line=$(pgrep -fl 'sysemble-vm' 2>/dev/null | grep -E -- '--mode[= ]runner' | head -1)
+    line=$(process_lines 'sysemble-vm' | grep -E -- '--mode[= ]runner' | head -1)
     [ -n "$line" ] || line=$(ps -ef 2>/dev/null | grep -E 'sysemble-vm.*serve' | grep -E -- '--mode[= ]runner' | grep -v grep | head -1)
     [ -n "$line" ] && break
     sleep 0.5
@@ -825,7 +825,7 @@ r225() {
     key="$SYSEMBLE_HOME/keys/runtime_ed25519"
     if [ -n "$ip" ] && [ -f "$key" ]; then
       local inside
-      inside=$(ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
+      inside=$(runner_ssh "$runners/$rid" -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 "dev@$ip" \
         "sh -c 'echo cmdline=\$(cat /proc/cmdline); echo xorg=\$(pgrep -x Xorg | wc -l); echo dri=\$([ -e /dev/dri ] && echo yes || echo no); echo fb=\$([ -e /sys/class/graphics/fb0 ] && echo yes || echo no); echo cond=\$(systemctl show sysemble-desktop.service -p ConditionResult 2>/dev/null | cut -d= -f2)'" 2>&1)
       printf '%s' "$inside" | grep -q 'sysemble.display' && m3_add "runner cmdline has sysemble.display: $(printf '%s' "$inside" | head -c 250)"
