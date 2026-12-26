@@ -424,13 +424,20 @@ fn paste_safe(path: &str) -> String {
     }
 }
 
+/// The option that leads an `ssh` to a workspace behind a socket file.
+fn ssh_route(ssh: &SshRecord) -> Option<String> {
+    let via = ssh.via.as_ref()?;
+    Some(crate::exec::ssh::proxy_option(
+        &via.socket,
+        Some(Path::new(&via.helper)),
+    ))
+}
+
 /// The command to paste into a terminal. Behind a socket the address leads
 /// nowhere; it stays, because it is what the workspace is known by.
 fn shown_ssh_command(ssh: &SshRecord, address: Ipv4Addr) -> String {
-    let route = ssh.via.as_ref().map_or_else(String::new, |via| {
-        let option = crate::exec::ssh::proxy_option(&via.socket, Some(Path::new(&via.helper)));
-        format!("-o {} ", paste_safe(&option))
-    });
+    let route =
+        ssh_route(ssh).map_or_else(String::new, |option| format!("-o {} ", paste_safe(&option)));
     format!(
         "ssh -i {} -p {} {route}{}@{address}",
         paste_safe(&ssh.key),
@@ -1222,6 +1229,13 @@ impl Supervisor {
                 Err(error) => return Err(self.annotate_busy(env, error)),
             }
         }
+    }
+
+    /// The option an `ssh` started outside the runtime needs to reach a
+    /// workspace that is behind a socket file; none when its address leads
+    /// there, or when there is no such workspace.
+    pub fn ssh_route(&self, name: &str) -> Option<String> {
+        ssh_route(&self.records().get(name)?.ssh)
     }
 
     pub fn owner_of(&self, name: &str) -> Option<Owner> {
