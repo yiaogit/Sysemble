@@ -349,16 +349,25 @@ r109() {
   M2_PROBLEMS=""
   run_cli_timeout 150 target up "$M2_ENV" --file m2/t-installer.yaml --json
   [ "$RC" -eq 0 ] || { fail "target up on the installer rc=$RC $(m2_code): $(m2_show "$OUT")"; return 0; }
-  run_cli_timeout 150 target wait "$M2_ENV" --text "Install" --timeout 120 --json
-  [ "$RC" -eq 0 ] || m2_add "wait --text Install rc=$RC $(m2_code)"
-  [ "$(jqr '.data.source' "$OUT")" = "ocr" ] || m2_add "the match came from $(jqr '.data.source' "$OUT"), not ocr"
+  local how="wait --text finds \"Install\" by recognition"
+  if [ "$HOST_READS_SCREENS" -eq 1 ]; then
+    run_cli_timeout 150 target wait "$M2_ENV" --text "Install" --timeout 120 --json
+    [ "$RC" -eq 0 ] || m2_add "wait --text Install rc=$RC $(m2_code)"
+    [ "$(jqr '.data.source' "$OUT")" = "ocr" ] || m2_add "the match came from $(jqr '.data.source' "$OUT"), not ocr"
+  else
+    # Nothing here reads a picture: the wait says so when its time is up.
+    how="wait --text says that this host reads no text off a picture"
+    run_cli_timeout 60 target wait "$M2_ENV" --text "Install" --timeout 20 --json
+    [ "$(m2_code)" = "SYSEMBLE_TIMEOUT" ] || m2_add "wait --text Install rc=$RC $(m2_code), expected SYSEMBLE_TIMEOUT"
+    jqr '.error.message' "$OUT" | grep -q "the screen could not be read: " || m2_add "the wait does not say why nothing was read: $(m2_show "$OUT")"
+  fi
   m2_target_down
   run_cli_timeout 420 check run "$M2_ENV" --file m2/menu-text.yaml --wait=400 --json
   [ "$RC" -eq 2 ] || m2_add "check run rc=$RC, expected 2"
   { [ "$(jqr '.data.result.verdict' "$OUT")" = "inconclusive" ] && [ "$(jqr '.data.result.reason' "$OUT")" = "approximate_only" ]; } \
     || m2_add "the assertion on recognised text gave $(jqr '.data.result.verdict' "$OUT") / $(jqr '.data.result.reason' "$OUT")"
   m2_target_down
-  m2_done "the installer menu: wait --text finds \"Install\" by recognition; asserting on it is inconclusive, approximate_only"
+  m2_done "the installer menu: $how; a check that needs the text is inconclusive, approximate_only"
 }
 
 # Speed target: graphics mode, end to end, at most 3 s.

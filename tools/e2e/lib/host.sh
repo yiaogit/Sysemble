@@ -102,8 +102,13 @@ Linux)
   }
   # The same into the machine of a verdict: its helper says where.
   runner_ssh() { # its directory, ssh-argument...
-    local socket
-    socket=$(jq -r '.ssh_socket // empty' "$1/state.json" 2>/dev/null)
+    local socket="" _
+    # The helper writes it down a moment after the guest says its address.
+    for _ in $(seq 1 20); do
+      socket=$(jq -r '.ssh_socket // empty' "$1/state.json" 2>/dev/null)
+      [ -z "$socket" ] && [ -d "$1" ] || break
+      sleep 0.5
+    done
     [ -n "$socket" ] || { printf 'no way into the machine of %s\n' "$1" >&2; return 255; }
     shift
     ssh -o "ProxyCommand='$HELPER' connect '$socket'" "$@"

@@ -275,6 +275,12 @@ mkdir -p "$TMP/h/runners/r1"; printf '{"ssh_socket":"/run/a b.sock"}' >"$TMP/h/r
 got=$(HELPER=/x/sysemble-vm; env -i HELPER="$HELPER" PATH="$TMP/linux:$PATH" bash -c '. "$1"; shift; "$@"' _ "$ROOT/tools/e2e/lib/host.sh" runner_ssh "$TMP/h/runners/r1" -i key dev@192.168.64.200 true)
 [ "$got" = "<-o><ProxyCommand='/x/sysemble-vm' connect '/run/a b.sock'><-i><key><dev@192.168.64.200><true>" ] \
   && pass "host: on Linux the machine of a verdict is reached through its helper" || fail "host: Linux runner ssh [$got]"
+printf '{"ssh_socket":null}' >"$TMP/h/runners/r1/state.json"
+( sleep 1; printf '{"ssh_socket":"/run/late.sock"}' >"$TMP/h/runners/r1/state.json" ) &
+got=$(on_linux runner_ssh "$TMP/h/runners/r1" true); wait
+case "$got" in *"connect '/run/late.sock'>"*) pass "host: and waited for when it is not written down yet" ;; *) fail "host: Linux runner ssh, late [$got]" ;; esac
+got=$(on_linux runner_ssh "$TMP/h/runners/none" true 2>/dev/null); rc=$?
+{ [ -z "$got" ] && [ "$rc" -eq 255 ]; } && pass "host: but not when the machine has gone" || fail "host: Linux runner ssh without a machine rc=$rc [$got]"
 got=$(on_mac runner_ssh "$TMP/h/runners/r1" -i key dev@192.168.64.200 true)
 [ "$got" = "<-i><key><dev@192.168.64.200><true>" ] && pass "host: on a Mac by its address" || fail "host: Mac runner ssh [$got]"
 printf 'P6\n2 1\n255\nabcdef' >"$TMP/two.ppm"
