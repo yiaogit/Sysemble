@@ -207,6 +207,12 @@ impl HostOptions {
         self
     }
 
+    /// Whether this is the app of a Linux package: it has its own resources and
+    /// takes nothing from a repository.
+    pub fn packaged_on_linux(&self) -> bool {
+        cfg!(target_os = "linux") && self.resource_dir.is_some() && self.repo_root.is_none()
+    }
+
     pub fn from_process(background: bool) -> Self {
         let mut options = Self::for_home(home_from_env());
         options.background = background;
@@ -343,6 +349,12 @@ mod tests {
         assert_eq!(tree_for_exe(&link), Some(tree.clone()));
         // What it was built from is no part of it.
         assert_eq!(repo_root_for(Some(&exe)), None);
+        let mut options = HostOptions::for_home(root.join("home"));
+        options.repo_root = compiled_repo_root();
+        assert!(!options.packaged_on_linux());
+        options.resource_dir = resource_dir_for_exe(&exe);
+        options.repo_root = repo_root_for(Some(&exe));
+        assert!(options.packaged_on_linux());
         // `/usr/bin/<name>` is in a `bin` too.
         std::fs::remove_dir(tree.join("Helpers")).unwrap();
         assert_eq!(tree_for_exe(&exe), None);

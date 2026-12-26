@@ -270,6 +270,12 @@ pub fn run() {
     let background =
         host::options::background_intent(std::env::args().skip(1), |key| std::env::var(key).ok());
     let options = host::options::HostOptions::from_process(background);
+    // The last places the runtime looks for an image or a tool are below the
+    // directory it stands in. A packaged app stands nowhere in particular, as
+    // when the command line starts it, and not where a terminal happened to be.
+    if options.packaged_on_linux() && options.home.is_absolute() {
+        let _ = std::env::set_current_dir("/");
+    }
 
     // Test/CI probe: resolve the exact paths this process will use and exit
     // before starting the runtime or Tauri. The smoke scripts set this through
