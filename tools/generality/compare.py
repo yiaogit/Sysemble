@@ -343,7 +343,12 @@ class Comparison:
             # `/rom/` as a whole is the disk's own root.
             if above == "/" or any((row, one) in side for side in (own, its) for one in (above, above + "/")):
                 return "twice"
-            path = above
+            kind = self.why("files", above, what)
+            # Where only the layer is named, the time is known by that name.
+            named = self.changed.get(what.split(" ")[0], 0)
+            if kind == "OTHER" and above not in self.changed and self.started > 0 and named >= self.started:
+                return "new"
+            return kind
         return self.why("files", path, what)
 
     # ---- What the kernel was told.
