@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -72,6 +72,17 @@ impl Qmp {
         arguments: Option<Value>,
         timeout: Duration,
     ) -> Result<Value, String> {
+        self.execute_with(command, arguments, None, timeout)
+    }
+
+    /// `execute`, with a descriptor that QEMU gets a copy of (`getfd`).
+    pub fn execute_with(
+        &mut self,
+        command: &str,
+        arguments: Option<Value>,
+        descriptor: Option<BorrowedFd<'_>>,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let deadline = Instant::now() + timeout;
         self.last += 1;
         let mut request = json!({ "execute": command, "id": self.last });
@@ -83,7 +94,7 @@ impl Qmp {
             Trouble::Late => late(),
             Trouble::Gone(why) => format!("`{command}`: {why}"),
         };
-        self.send(format!("{request}\n").as_bytes(), deadline)
+        self.send(format!("{request}\n").as_bytes(), descriptor, deadline)
             .map_err(said)?;
         loop {
             let mut answer = self.message(deadline).map_err(said)?;
@@ -171,13 +182,26 @@ impl Qmp {
         }
     }
 
-    fn send(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), Trouble> {
+    /// The descriptor goes with the first bytes.
+    fn send(
+        &mut self,
+        mut bytes: &[u8],
+        mut descriptor: Option<BorrowedFd<'_>>,
+        deadline: Instant,
+    ) -> Result<(), Trouble> {
         if let Some(why) = &self.gone {
             return Err(Trouble::Gone(why.clone()));
         }
         while !bytes.is_empty() {
-            match self.socket.write(bytes) {
-                Ok(written) => bytes = &bytes[written..],
+            let written = match descriptor {
+                Some(fd) => crate::sys::write_with(&self.socket, bytes, fd),
+                None => self.socket.write(bytes),
+            };
+            match written {
+                Ok(written) => {
+                    bytes = &bytes[written..];
+                    descriptor = None;
+                }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     if !self.wait(deadline, libc::POLLOUT) {
@@ -359,6 +383,69 @@ mod tests {
         );
         assert_eq!(qmp.execute("cont", None, SOON), Ok(json!({})));
         monitor.join().expect("the monitor's script");
+    }
+
+    #[test]
+    fn a_descriptor_goes_with_its_command_and_not_with_the_next() {
+        // SAFETY: plain calls on descriptors that this test owns; `recvmsg`
+        // gets a message whose parts outlive it.
+        fn receive(socket: &UnixStream) -> (String, Option<OwnedFd>) {
+            use std::os::fd::FromRawFd;
+            let mut bytes = [0_u8; 512];
+            let mut control = [0_u64; 8];
+            let mut content = libc::iovec {
+                iov_base: bytes.as_mut_ptr().cast(),
+                iov_len: bytes.len(),
+            };
+            let (count, passed) = unsafe {
+                let mut message: libc::msghdr = std::mem::zeroed();
+                message.msg_iov = &mut content;
+                message.msg_iovlen = 1;
+                message.msg_control = control.as_mut_ptr().cast();
+                message.msg_controllen = std::mem::size_of_val(&control) as _;
+                let count = libc::recvmsg(socket.as_raw_fd(), &mut message, 0);
+                let header = libc::CMSG_FIRSTHDR(&message);
+                let passed = (!header.is_null()).then(|| {
+                    let fd = libc::CMSG_DATA(header).cast::<RawFd>().read_unaligned();
+                    OwnedFd::from_raw_fd(fd)
+                });
+                (usize::try_from(count).expect("a message"), passed)
+            };
+            (
+                String::from_utf8_lossy(&bytes[..count]).into_owned(),
+                passed,
+            )
+        }
+        let (mut qmp, monitor) = opened(|monitor| {
+            for number in 0..2 {
+                let (line, passed) = receive(monitor.reader.get_ref());
+                let command: Value = serde_json::from_str(&line).expect("JSON");
+                assert_eq!(passed.is_some(), number == 0, "{line}");
+                if let Some(passed) = passed {
+                    assert_eq!(command["arguments"], json!({"fdname": "window"}));
+                    let mut passed = UnixStream::from(passed);
+                    passed.write_all(b"through").expect("the other end");
+                }
+                let id = &command["id"];
+                monitor.say(&format!("{}\r\n", json!({ "return": {}, "id": id })));
+            }
+        });
+        let (ours, theirs) = sys::stream_pair().expect("a pair");
+        let answer = qmp.execute_with(
+            "getfd",
+            Some(json!({"fdname": "window"})),
+            Some(std::os::fd::AsFd::as_fd(&theirs)),
+            SOON,
+        );
+        assert_eq!(answer, Ok(json!({})));
+        drop(theirs);
+        assert_eq!(qmp.execute("cont", None, SOON), Ok(json!({})));
+        monitor.join().expect("the monitor's script");
+        let mut through = String::new();
+        UnixStream::from(ours)
+            .read_to_string(&mut through)
+            .expect("what came through");
+        assert_eq!(through, "through");
     }
 
     #[test]

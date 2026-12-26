@@ -72,6 +72,11 @@ error; add it there when the helper has a reason to use it.
 | `display_ms` | a machine under test sets up its display after so many milliseconds (30); `null`: never |
 | `virtiofsd` | `{"error"}`, `{"no_user_namespaces"}`, `{"exit_ms"}` |
 | `passt` | `{"error"}`, `{"old_messages"}` (another wording for a taken port), `{"exit_ms"}` |
+| `window` | `{"error"}`, `{"slow_ms"}`: the window program comes up so long after it was told to |
+
+`fake/window` stands for the program that draws a machine's window (`--window-program`). It notes what it was started
+with and what it was told; a signal does what a user would do in the window (its first lines say which). The pretend
+QEMU gives it a greeting and nothing more: the real picture is not part of this suite.
 
 ## Real machine
 

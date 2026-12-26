@@ -46,6 +46,9 @@ pub trait Guest {
     fn type_in(&mut self, bytes: &[u8]) -> io::Result<usize>;
     /// What is on the screen; `None` as long as the guest shows nothing.
     fn picture(&mut self) -> Result<Option<Picture>, String>;
+    /// Whoever holds the other end sees the screen and uses the keyboard and
+    /// the pointer.
+    fn watch(&mut self, socket: OwnedFd) -> Result<(), String>;
     /// Cut its power. Works in any state, and more than once.
     fn cut(&mut self);
 }
@@ -171,6 +174,9 @@ fn arguments(
         }
     }
     line.extend(storage::qemu_arguments(&options.storage));
+    if options.window_program.is_some() {
+        line.extend(screen::NO_LISTENER.map(os));
+    }
     // Not running yet: the screen is looked at first.
     line.extend(["-S", "-nodefaults", "-no-user-config"].map(os));
     line
@@ -427,6 +433,10 @@ impl Guest for QemuGuest {
         self.camera.take(&mut self.qmp, ANSWER)
     }
 
+    fn watch(&mut self, socket: OwnedFd) -> Result<(), String> {
+        screen::watch(&mut self.qmp, &socket, ANSWER)
+    }
+
     fn cut(&mut self) {
         self.cut = true;
         self.qemu.end(Duration::ZERO);
@@ -452,6 +462,7 @@ mod tests {
             cpus: 2,
             memory_mb: 1024,
             display: (1280, 800),
+            window_program: None,
             network: Some((3, MacAddress([2, 0, 0, 0, 0, 1]))),
             outbound: None,
             storage: Vec::new(),
@@ -505,6 +516,18 @@ mod tests {
              -netdev dgram,id=net0,local.type=fd,local.str=7 \
              -device virtio-net-pci,netdev=net0,mac=02:00:00:00:00:01,romfile= \
              -S -nodefaults -no-user-config"
+        );
+    }
+
+    #[test]
+    fn a_window_needs_a_remote_display_that_listens_nowhere() {
+        let mut options = options();
+        let plain = line(&options, Some(7));
+        assert!(!plain.contains("-vnc"));
+        options.window_program = Some("/window".into());
+        assert_eq!(
+            line(&options, Some(7)),
+            plain.replace(" -S -nodefaults", " -vnc none -S -nodefaults")
         );
     }
 

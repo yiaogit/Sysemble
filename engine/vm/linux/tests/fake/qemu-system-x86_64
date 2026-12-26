@@ -195,6 +195,7 @@ class Machine:
         self.running = False
         self.status = "prelaunch"
         self.sessions = []
+        self.descriptors = {}  # by the names of getfd
         self.guest = None
 
     # --- arguments -------------------------------------------------------
@@ -322,6 +323,10 @@ class Machine:
         elif name in ("kernel", "initrd", "append", "cpu", "display", "vga", "uuid", "pidfile", "D", "d"):
             if name == "display" and value.split(",")[0] != "none":
                 raise Bad("the pretend QEMU has no display")
+            self.options[name] = value
+        elif name == "vnc":
+            if value != "none":
+                raise Bad("the pretend QEMU's remote display listens nowhere")
             self.options[name] = value
         else:
             # A real option that nobody needed so far: taken, and named in the record.
@@ -611,7 +616,7 @@ class Machine:
             append=options.get("append"), kernel=options.get("kernel"), initrd=options.get("initrd"),
             cpu=options.get("cpu"), smp=options.get("smp", {}), memory_mib=self.memory,
             shared_memory=self.shared_memory, sandbox=options.get("sandbox", {}),
-            run_with=options.get("run-with", {}), display=options.get("display"),
+            run_with=options.get("run-with", {}), display=options.get("display"), vnc=options.get("vnc"),
             devices=[device["driver"] for device in self.devices],
             disks=[{"file": self.drives[device["drive"]]["file"],
                     "format": self.drives[device["drive"]]["format"],
@@ -653,6 +658,17 @@ class Machine:
         rows = (b"\0" + bytes([shade]) * width) * height
         return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
                 + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+    def watch(self, client):
+        """The remote display with one client, until that goes."""
+        self.record.event("watched")
+        try:
+            client.sendall(b"RFB 003.008\n")
+            while client.recv(4096):
+                pass
+        except OSError:
+            pass
+        self.record.event("watched no more")
 
     # --- running ---------------------------------------------------------
 
@@ -758,7 +774,7 @@ class Machine:
             return "%s\n" % error
         return "unknown command: '%s'\n" % line
 
-    def command(self, name, arguments):
+    def command(self, name, arguments, descriptor=None):
         """(result, what to do after the answer); raises Bad or KeyError."""
         after = None
         result = {}
@@ -791,6 +807,21 @@ class Machine:
                     handle.write(self.picture())
             except OSError as error:
                 raise Bad("failed to open file '%s': %s" % (arguments["filename"], error.strerror))
+        elif name == "getfd":
+            if descriptor is None:
+                raise Bad("No file descriptor supplied via SCM_RIGHTS")
+            self.descriptors[arguments["fdname"]] = descriptor
+        elif name == "closefd":
+            if arguments["fdname"] not in self.descriptors:
+                raise Bad("File descriptor named '%s' not found" % arguments["fdname"])
+            os.close(self.descriptors.pop(arguments["fdname"]))
+        elif name == "add_client":
+            if arguments["fdname"] not in self.descriptors:
+                raise Bad("File descriptor named '%s' has not been found" % arguments["fdname"])
+            client = socket.socket(fileno=self.descriptors.pop(arguments["fdname"]))
+            # Without -vnc the real one says yes too, and does nothing.
+            if arguments["protocol"] == "vnc" and arguments.get("skipauth") and self.options.get("vnc"):
+                threading.Thread(target=self.watch, args=(client,), daemon=True).start()
         elif name == "input-send-event":
             if not self.running:
                 raise Bad("VM not running")
@@ -818,6 +849,7 @@ COMMANDS = {
     "system_powerdown": set(), "system_reset": set(), "quit": set(),
     "human-monitor-command": {"command-line", "cpu-index"},
     "screendump": {"filename", "format", "device", "head"}, "input-send-event": {"events", "device", "head"},
+    "getfd": {"fdname"}, "closefd": {"fdname"}, "add_client": {"protocol", "fdname", "skipauth", "tls"},
 }
 
 
@@ -829,6 +861,7 @@ class Session:
         self.connection = connection
         self.lock = threading.Lock()
         self.negotiated = False
+        self.passed = None  # the descriptor that came last
 
     def write(self, message):
         try:
@@ -850,7 +883,8 @@ class Session:
         pending = b""
         while True:
             try:
-                data = self.connection.recv(65536)
+                data, passed, _, _ = socket.recv_fds(self.connection, 65536, 1)
+                self.passed = passed[0] if passed else self.passed
             except OSError:
                 data = b""
             if not data:
@@ -892,11 +926,13 @@ class Session:
             if key not in COMMANDS[name]:
                 return self.error("GenericError", "Parameter '%s' is unexpected" % key, request)
         for command, needed in (("human-monitor-command", "command-line"), ("screendump", "filename"),
-                                ("input-send-event", "events")):
+                                ("input-send-event", "events"), ("getfd", "fdname"), ("closefd", "fdname"),
+                                ("add_client", "protocol"), ("add_client", "fdname")):
             if name == command and needed not in arguments:
                 return self.error("GenericError", "Parameter '%s' is missing" % needed, request)
         try:
-            result, after = self.machine.command(name, arguments)
+            descriptor, self.passed = self.passed, None
+            result, after = self.machine.command(name, arguments, descriptor)
         except Bad as error:
             return self.error("GenericError", str(error), request)
         answer = {"return": result}

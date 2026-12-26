@@ -36,6 +36,7 @@ mod share;
 mod state;
 mod sys;
 mod target;
+mod window;
 
 use error::HelperError;
 use options::Command;

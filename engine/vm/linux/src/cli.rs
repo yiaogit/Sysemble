@@ -22,11 +22,13 @@ Usage:
                 [--cpus 4] [--memory-mb 4096] [--ready-timeout 180]
                 [--mac <addr>] [--net-fd <n>]
                 [--mode env|runner] [--egress on|off]
+                [--display <width>x<height> [--window-program <path>]]
                 [--extra-disk <path>[:ro]]... [--control-stdin]
                 [--shutdown-timeout 10] [--json]
   sysemble-vm serve --mode target --state-dir <dir> --name <target>
                 --disk <raw image> [--cpus 2] [--memory-mb 2048]
-                [--display 1280x800] [--net-fd <n> --mac <addr>]
+                [--display 1280x800] [--window-program <path>]
+                [--net-fd <n> --mac <addr>]
                 [--outbound-mac <addr>] [--data-disk <file>]...
                 [--disc <file>] [--usb-disk <file> | --usb-disk-ro <file>]...
                 --control-stdin
@@ -68,11 +70,15 @@ serve:
   --display <width>x<height> gives the workspace a screen of that size (even
   numbers, 640-1920 by 480-1080), a keyboard and a pointer, and ends the kernel
   command line with sysemble.display=1: an image with a desktop starts it. Not
-  available with --mode runner. There is no window yet; `frame` on the control
-  channel writes the picture as a PNG into the state directory.
+  available with --mode runner. `frame` on the control channel writes the
+  picture as a PNG into the state directory.
+  --window-program <path>, absolute, is what draws the machine's window when
+  the control channel asks for one: `window` starts it with two connected
+  sockets, one of them the machine's picture, keyboard and pointer. Without it
+  `window` is refused. QEMU listens nowhere either way.
   --control-stdin turns stdin into a JSON command channel (pause, resume,
-  stop, status, frame) and stdout into one complete JSON object per line: replies
-  carry \"cmd\", lifecycle events carry \"event\" (ready, teardown). Closing
+  stop, status, frame, window) and stdout into one complete JSON object per line: replies
+  carry \"cmd\", lifecycle events carry \"event\" (ready, window, teardown). Closing
   stdin starts the teardown. Without this flag stdin is not read.
   Teardown (stdin EOF, `stop`, SIGTERM/SIGINT): resume if paused, press the
   power button, wait --shutdown-timeout seconds (default 10), force stop, write
@@ -91,7 +97,8 @@ serve --mode target:
   (/usr/share/qemu/firmware); the machine's variables are kept in
   <state-dir>/efi-vars.fd, its serial console goes to <state-dir>/serial.log.
   <state-dir>/firmware.json names the files it was started with.
-  --display <width>x<height> is the size of its screen (default 1280x800).
+  --display <width>x<height> is the size of its screen (default 1280x800),
+  --window-program <path> what draws its window, as for a workspace.
   --net-fd and --mac give it a network card whose other end the runtime holds;
   without them it has none. --outbound-mac <addr> gives it another one that
   reaches out, through passt; nothing leads in through it.
@@ -102,7 +109,7 @@ serve --mode target:
   must name an existing regular file whose length is a positive multiple of 512
   bytes, and no file may be given twice.
   Commands besides pause, resume, stop and status: frame (the picture as a PNG
-  in the state directory), keys, pointer, serial and shutdown, which presses
+  in the state directory), window, keys, pointer, serial and shutdown, which presses
   the power button and does not wait. Stopping it cuts its power. A guest that
   powers off ends the helper with exit 0.
   --sound and --restore are not available on Linux yet.
@@ -210,6 +217,7 @@ const SERVE: Grammar = Grammar {
         "--mode",
         "--egress",
         "--display",
+        "--window-program",
         "--disk",
         "--net-fd",
         "--outbound-mac",
@@ -497,6 +505,10 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
             "--display is not available with --mode runner",
         ));
     }
+    let window_program = window_program(&given)?;
+    if window_program.is_some() && display.is_none() {
+        return Err(HelperError::usage("--window-program needs --display"));
+    }
     let extra_disks = given
         .all("--extra-disk")
         .map(extra_disk)
@@ -516,6 +528,7 @@ fn serve(arguments: &[OsString]) -> Result<Command, HelperError> {
         mode,
         egress_off,
         display,
+        window_program,
         extra_disks,
         net_fd,
         control_stdin: given.has("--control-stdin"),
@@ -599,6 +612,7 @@ fn target(given: &Given) -> Result<Command, HelperError> {
         cpus: given.cpus(2)?,
         memory_mb: given.positive("--memory-mb", 2048)?,
         display,
+        window_program: window_program(given)?,
         network: network.map(|(mac, fd)| (fd, mac)),
         outbound,
     };
@@ -628,6 +642,19 @@ fn card_address(option: &str, text: &str) -> Result<MacAddress, HelperError> {
             "{option} must be six two-digit hexadecimal groups, got '{text}'"
         ))
     })
+}
+
+/// The program that draws the machine's window. Whether it is there and can be
+/// started is seen when a window is asked for: the machine runs without it.
+fn window_program(given: &Given) -> Result<Option<PathBuf>, HelperError> {
+    let program = given.value("--window-program").map(PathBuf::from);
+    match program {
+        Some(path) if !path.is_absolute() => Err(HelperError::usage(format!(
+            "--window-program must be an absolute path, got '{}'",
+            path.display()
+        ))),
+        program => Ok(program),
+    }
 }
 
 /// The display that was asked for, in a size the macOS helper accepts.

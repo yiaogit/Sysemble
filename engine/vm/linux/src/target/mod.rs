@@ -2,8 +2,10 @@
 //! 0025, design 0037 §6.1), and one that a system is being installed on
 //! (design 0031). It boots its disk or its disc through UEFI, shares no
 //! directory and is not waited for; it has a screen that can be looked at, a
-//! keyboard and a pointer. Commands, answers, events and exit codes are the macOS helper's (`Target.swift`). What this one does not have
-//! it refuses by name: a window, sound, saving the memory.
+//! keyboard and a pointer, and a window when there is a program that draws one
+//! (`window.rs`). Commands, answers, events and exit codes are the macOS
+//! helper's (`Target.swift`). What this one does not have it refuses by name:
+//! sound, saving the memory.
 //!
 //! Stopping a target is cutting its power.
 
@@ -15,7 +17,7 @@ pub mod storage;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -29,6 +31,7 @@ use crate::screen::{self, Picture};
 use crate::serve::{wait_for_any, Signals};
 use crate::state;
 use crate::sys::Programs;
+use crate::window::Window;
 use input::{Act, Plan, Step};
 use machine::Guest;
 
@@ -48,6 +51,8 @@ pub struct TargetOptions {
     pub cpus: u32,
     pub memory_mb: u64,
     pub display: (u32, u32),
+    /// What draws the machine's window.
+    pub window_program: Option<PathBuf>,
     /// The runtime's end of a datagram socket pair, and the card's address.
     pub network: Option<(RawFd, MacAddress)>,
     /// The address of a second card that reaches out.
@@ -145,8 +150,7 @@ struct Server<'a, G> {
     paused: bool,
     stop_requested: bool,
     input_ended: bool,
-    /// The size of the screen when it was last looked at.
-    size: (u32, u32),
+    window: Window,
 }
 
 /// Why a command was not carried out, and the kind the runtime goes by.
@@ -180,7 +184,11 @@ impl<'a, G: Guest> Server<'a, G> {
             paused: false,
             stop_requested: false,
             input_ended: false,
-            size: options.display,
+            window: Window::new(
+                options.display,
+                options.window_program.clone(),
+                options.state_dir.join("window.log"),
+            ),
         }
     }
 
@@ -197,11 +205,10 @@ impl<'a, G: Guest> Server<'a, G> {
             "boot_id": boot_id,
             "started_at": started,
             "save_restore": screen::save_support(),
-            "window": screen::window(self.size),
+            "window": self.window.state(),
         }));
     }
 
-    /// The window there never is, at the size of the screen.
     fn execute(mut self, mut signals: Signals) -> i32 {
         let (reason, code) = self.live(&mut signals);
         self.guest.cut();
@@ -209,12 +216,19 @@ impl<'a, G: Guest> Server<'a, G> {
             "event": "teardown", "reason": reason, "state": "stopped", "paused": false,
         }));
         crate::sys::write_stderr(&format!("sysemble-vm: teardown: {reason}"));
+        // In a verdict's evidence, too: nobody looked on.
+        let shown = match self.window.was_ever_open() {
+            true => "was shown",
+            false => "never shown",
+        };
+        crate::sys::write_stderr(&format!("sysemble-vm: display: {shown}"));
         code
     }
 
     fn live(&mut self, signals: &mut Signals) -> (&'static str, i32) {
         loop {
             self.take_commands();
+            self.tend_the_window();
             if let Some(signal) = signals.take() {
                 let sigint = signal == libc::SIGINT;
                 return (if sigint { "sigint" } else { "sigterm" }, 0);
@@ -248,9 +262,19 @@ impl<'a, G: Guest> Server<'a, G> {
                     Some(signals.as_raw_fd()),
                     Some(self.control.as_raw_fd()),
                     self.guest.event_fd(),
+                    self.window.fd(),
                 ],
-                rest.min(TICK),
+                rest.min(self.window.rest().unwrap_or(TICK)).min(TICK),
             );
+        }
+    }
+
+    /// A window comes and goes while other commands are answered.
+    fn tend_the_window(&mut self) {
+        let guest = &mut self.guest;
+        let mut watch = |socket: OwnedFd| guest.watch(socket);
+        for line in self.window.go_on(&mut watch) {
+            self.say(&line);
         }
     }
 
@@ -342,10 +366,8 @@ impl<'a, G: Guest> Server<'a, G> {
         if let Some(kind) = refusal.kind {
             line["kind"] = json!(kind);
         }
-        match command {
-            "save" => line["paused"] = json!(self.paused),
-            "window" => line["window"] = screen::window(self.size),
-            _ => {}
+        if command == "save" {
+            line["paused"] = json!(self.paused);
         }
         self.say(&line);
     }
@@ -372,7 +394,8 @@ impl<'a, G: Guest> Server<'a, G> {
                 .look()
                 .map_err(Refusal::from)
                 .and_then(|_| {
-                    input::pointer(&object, self.size).map_err(|error| refuse("invalid", error))
+                    input::pointer(&object, self.window.size())
+                        .map_err(|error| refuse("invalid", error))
                 })
                 .and_then(|plan| self.begin(command, plan)),
             "serial" => input::serial(&object)
@@ -382,10 +405,8 @@ impl<'a, G: Guest> Server<'a, G> {
                 "unsupported",
                 "a target's memory cannot be saved on Linux",
             )),
-            "window" => {
-                let (id, close) = (object["id"].as_i64(), object["action"] == "close");
-                return self.say(&screen::window_answer(id, close, self.size));
-            }
+            // The window has its own turn, and its own answers.
+            "window" => return self.window.ask(&object),
             _ => Err(format!("unknown command: {command}").into()),
         };
         match done {
@@ -398,8 +419,9 @@ impl<'a, G: Guest> Server<'a, G> {
 
     fn status(&self) -> Map<String, Value> {
         let mut extra = Map::new();
-        extra.insert("display".into(), screen::display(self.size));
-        extra.insert("window".into(), screen::window(self.size));
+        let shown = self.window.is_open();
+        extra.insert("display".into(), screen::display(self.window.size(), shown));
+        extra.insert("window".into(), self.window.state());
         extra.insert("save_restore".into(), screen::save_support());
         extra
     }
@@ -442,7 +464,7 @@ impl<'a, G: Guest> Server<'a, G> {
     fn look(&mut self) -> Result<Option<Picture>, String> {
         let picture = self.guest.picture()?;
         if let Some(picture) = &picture {
-            self.size = (picture.width, picture.height);
+            self.window.saw((picture.width, picture.height), true);
         }
         Ok(picture)
     }
@@ -461,7 +483,7 @@ impl<'a, G: Guest> Server<'a, G> {
                     error: why.into_words(),
                 },
             )?;
-        self.size = size;
+        self.window.saw(size, true);
         Ok(answer)
     }
 }
@@ -543,6 +565,10 @@ mod tests {
         fn picture(&mut self) -> Result<Option<Picture>, String> {
             Ok(self.script().picture.clone())
         }
+        fn watch(&mut self, _: OwnedFd) -> Result<(), String> {
+            self.script().told.push("watched".into());
+            Ok(())
+        }
         fn cut(&mut self) {
             self.script().cut = true;
         }
@@ -576,6 +602,7 @@ mod tests {
                 cpus: 1,
                 memory_mb: 512,
                 display: (1280, 800),
+                window_program: None,
                 network: None,
                 outbound: None,
                 storage: Vec::new(),
@@ -744,6 +771,11 @@ mod tests {
         );
         assert_eq!(first["bytes"], 3);
         assert_eq!(std::fs::read(&path).expect("a picture"), b"one");
+        let event = bench.line();
+        assert_eq!(
+            (&event["event"], &event["kind"], &event["window"]["width"]),
+            (&json!("window"), &json!("resize"), &json!(1024))
+        );
 
         std::fs::remove_file(&path).expect("it");
         let same = ask(Some(&first["seed"]));

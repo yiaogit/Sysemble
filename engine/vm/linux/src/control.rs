@@ -28,11 +28,8 @@ pub enum Action {
         path: String,
         known: Option<String>,
     },
-    /// `window`: there is none yet; the caller's number goes into the answer.
-    Window {
-        id: Option<i64>,
-        close: bool,
-    },
+    /// `window`, as it came: `window.rs` reads it, and answers.
+    Window(Value),
 }
 
 /// One line from the parent. The name goes into the reply, also when the
@@ -67,10 +64,7 @@ pub fn parse(line: &str) -> Command {
             }),
             _ => Err("frame needs a string field \"path\"".to_owned()),
         },
-        "window" => Ok(Action::Window {
-            id: object.get("id").and_then(Value::as_i64),
-            close: text("action") == Some("close"),
-        }),
+        "window" => Ok(Action::Window(Value::Object(object.clone()))),
         _ => Err(format!("unknown command: {name}")),
     };
     Command {
@@ -258,17 +252,13 @@ mod tests {
             ),
             (
                 r#"{"cmd":"window","id":3,"action":"open","title":"dev","lang":"zh"}"#,
-                Action::Window {
-                    id: Some(3),
-                    close: false,
-                },
+                Action::Window(json!({
+                    "cmd": "window", "id": 3, "action": "open", "title": "dev", "lang": "zh",
+                })),
             ),
             (
                 r#"{"cmd":"window","action":"close","cause":"app"}"#,
-                Action::Window {
-                    id: None,
-                    close: true,
-                },
+                Action::Window(json!({"cmd": "window", "action": "close", "cause": "app"})),
             ),
         ] {
             assert_eq!(parse(line).action, Ok(action), "{line}");

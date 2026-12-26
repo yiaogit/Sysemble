@@ -1,7 +1,7 @@
 //! What `serve` needs from a virtual machine, and nothing about how it is run.
 //! `qemu` implements it; tests of `serve` use a pretend one.
 
-use std::os::fd::RawFd;
+use std::os::fd::{OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -67,6 +67,11 @@ pub trait Machine {
     /// What is on the screen; `None` as long as the guest shows nothing. Asked
     /// only of a machine that was started with one, and that has not ended.
     fn picture(&mut self) -> Result<Option<Picture>, String>;
+
+    /// Whoever holds the other end of `socket` sees the screen and has the
+    /// keyboard and the pointer, until that end is closed. Asked only of a
+    /// machine that was started for a window.
+    fn watch(&mut self, socket: OwnedFd) -> Result<(), String>;
 
     /// Where `sysemble-vm connect` reaches the guest's port 22. `None` when the
     /// runtime brought its own network (`--net-fd`).

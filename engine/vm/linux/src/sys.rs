@@ -3,8 +3,9 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -159,6 +160,35 @@ pub fn stream_pair() -> io::Result<(OwnedFd, OwnedFd)> {
         }
         Ok((OwnedFd::from_raw_fd(pair[0]), OwnedFd::from_raw_fd(pair[1])))
     }
+}
+
+/// Write to a socket and hand a descriptor over with it.
+pub fn write_with(socket: &UnixStream, bytes: &[u8], passed: BorrowedFd<'_>) -> io::Result<usize> {
+    const LENGTH: libc::c_uint = std::mem::size_of::<RawFd>() as libc::c_uint;
+    let mut content = libc::iovec {
+        iov_base: bytes.as_ptr().cast_mut().cast(),
+        iov_len: bytes.len(),
+    };
+    // Aligned, and more than the one header and descriptor need.
+    let mut control = [0_u64; 8];
+    // SAFETY: the message points to `content` and `control`, which outlive the
+    // call; `sendmsg` only reads them. The header lies inside `control`.
+    let written = unsafe {
+        let mut message: libc::msghdr = std::mem::zeroed();
+        message.msg_iov = &mut content;
+        message.msg_iovlen = 1;
+        message.msg_control = control.as_mut_ptr().cast();
+        message.msg_controllen = libc::CMSG_SPACE(LENGTH) as _;
+        let header = libc::CMSG_FIRSTHDR(&message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(LENGTH) as _;
+        libc::CMSG_DATA(header)
+            .cast::<RawFd>()
+            .write_unaligned(passed.as_raw_fd());
+        libc::sendmsg(socket.as_raw_fd(), &message, libc::MSG_NOSIGNAL)
+    };
+    usize::try_from(written).map_err(|_| io::Error::last_os_error())
 }
 
 /// A child that cannot outlive the helper, and whose output goes to a log file.

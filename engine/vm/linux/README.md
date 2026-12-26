@@ -38,13 +38,19 @@ root never include it.
 - When the host's disk is full, the machine stops by itself and loses nothing;
   `resume` tries the write again.
 - `serve --mode target` has a PS/2 keyboard, not a USB one: QEMU's USB keyboard
-  loses releases when the guest does not take its events for a while. It has no
-  window (`window` is refused), and its memory cannot be saved. `--sound` and
-  `--restore` are refused with exit 3.
+  loses releases when the guest does not take its events for a while. Its memory
+  cannot be saved. `--sound` and `--restore` are refused with exit 3.
 - The disc of `--disc` is in a CD-ROM drive (SATA, `/dev/sr0` in a Linux guest)
   and not a USB disk. `--data-disk`, `--usb-disk` and `--usb-disk-ro` are as on a
   Mac.
-- A workspace with `--display` has its picture (`frame`), a PS/2 keyboard and a pointer, but no window yet: `window` with `open` is refused, `close` is done.
+- A workspace with `--display` has a PS/2 keyboard, too.
+- The helper draws no window itself. With `--window-program <path>` the `window`
+  command starts that program, with one end of two socket pairs: the machine's
+  picture, keyboard and pointer, straight from QEMU, and a line to the helper
+  (`src/window.rs` says what goes over it). Nothing listens anywhere. Commands,
+  answers and events are the macOS helper's, but for one thing: when the program
+  ends without anybody having closed the window, the `close` event has no
+  `cause`. Without the option `window` is refused, and closing is done.
 - `run`, `recognize`, and `--sound` and `--restore` for a workspace are refused with exit 3.
 
 ## The programs it runs

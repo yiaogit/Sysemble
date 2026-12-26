@@ -23,8 +23,9 @@ use crate::disk::{self, Origin};
 use crate::error::HelperError;
 use crate::machine::{LaunchPlan, Launcher, Machine, MachineState};
 use crate::options::ServeOptions;
-use crate::screen::{self, NoFrame, Size};
+use crate::screen::{self, NoFrame};
 use crate::state::{Ending, Lifecycle, Record};
+use crate::window::{self, Window};
 
 /// For the processors to stop or to run again; it takes milliseconds.
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -128,6 +129,9 @@ fn failed(error: HelperError, state: Lifecycle, logs: Logs) -> End {
     End::Failed { error, state, logs }
 }
 
+/// The runtime knows these words.
+const STOPPED: &str = "the machine has stopped";
+
 /// How the machine itself went.
 struct Halt {
     graceful: bool,
@@ -147,9 +151,8 @@ struct Server<'a> {
     stop_requested: bool,
     /// From the first step of the end on: the machine is not paused any more.
     ending: bool,
-    /// The size of the guest's picture as it was last seen; `None` for a
-    /// machine without a screen.
-    shown: Option<Size>,
+    /// `None` for a machine without a screen.
+    window: Option<Window>,
 }
 
 impl<'a> Server<'a> {
@@ -186,7 +189,10 @@ impl<'a> Server<'a> {
             input_ended: false,
             stop_requested: false,
             ending: false,
-            shown: options.display,
+            window: options.display.map(|size| {
+                let program = options.window_program.clone();
+                Window::new(size, program, options.logs_dir().join("window.log"))
+            }),
         })
     }
 
@@ -538,8 +544,8 @@ impl<'a> Server<'a> {
     fn announce_ready(&self, address: Ipv4Addr) {
         let mut fields = self.record.ready_object(&self.options.name);
         if self.options.control_stdin {
-            if let Some(size) = self.shown {
-                fields.insert("window".into(), screen::window(size));
+            if let Some(window) = &self.window {
+                fields.insert("window".into(), window.state());
                 fields.insert("save_restore".into(), screen::save_support());
             }
             control::write_line(self.host.output, &control::event("ready", fields));
@@ -637,13 +643,16 @@ impl<'a> Server<'a> {
 
     /// Sleep until something happens, but no longer than `timeout`.
     fn sleep(&self, timeout: Duration) {
+        let window = self.window.as_ref();
+        let rest = window.and_then(Window::rest).unwrap_or(timeout);
         wait_for_any(
             [
                 Some(self.signals.as_raw_fd()),
                 self.control.as_ref().map(AsRawFd::as_raw_fd),
                 self.machine.as_ref().and_then(|machine| machine.event_fd()),
+                window.and_then(Window::fd),
             ],
-            timeout,
+            timeout.min(rest),
         );
     }
 
@@ -656,7 +665,14 @@ impl<'a> Server<'a> {
         for line in taken.lines {
             let command = control::parse(&line);
             let reply = match command.action {
-                Ok(Action::Window { id, close }) => Ok(self.about_the_window(id, close)),
+                Ok(Action::Window(command)) => match &mut self.window {
+                    // It has its own turn, and its own answers.
+                    Some(window) => {
+                        window.ask(&command);
+                        continue;
+                    }
+                    None => Ok(window::no_display(&command)),
+                },
                 Ok(action) => self.obey(&command.name, action),
                 Err(error) => Err(error),
             }
@@ -664,6 +680,25 @@ impl<'a> Server<'a> {
             control::write_line(self.host.output, &reply);
         }
         self.input_ended = taken.ended;
+        self.tend_the_window();
+    }
+
+    /// A window comes and goes while other commands are answered.
+    fn tend_the_window(&mut self) {
+        let Some(window) = &mut self.window else {
+            return;
+        };
+        let machine = &mut self.machine;
+        let mut watch = |socket: OwnedFd| match machine {
+            Some(machine) => match is_alive(&machine.poll()) {
+                true => machine.watch(socket),
+                false => Err(STOPPED.into()),
+            },
+            None => Err(STOPPED.into()),
+        };
+        for line in window.go_on(&mut watch) {
+            control::write_line(self.host.output, &line);
+        }
     }
 
     fn obey(&mut self, name: &str, action: Action) -> Result<Value, String> {
@@ -680,7 +715,7 @@ impl<'a> Server<'a> {
                 millis = millis_since(begin);
             }
             // Answered before it comes here.
-            Action::Window { .. } => {}
+            Action::Window(_) => {}
         }
         let mut reply = control::reply(name, &self.record, millis);
         for (field, value) in extra {
@@ -692,19 +727,18 @@ impl<'a> Server<'a> {
     fn status(&self) -> Map<String, Value> {
         let mut extra = Map::new();
         extra.insert("ready".into(), json!(self.record.ready));
-        if let (Some(asked_for), Some(shown)) = (self.options.display, self.shown) {
-            extra.insert("display".into(), screen::display(asked_for));
-            extra.insert("window".into(), screen::window(shown));
+        if let (Some(size), Some(window)) = (self.options.display, &self.window) {
+            extra.insert("display".into(), screen::display(size, window.is_open()));
+            extra.insert("window".into(), window.state());
             extra.insert("save_restore".into(), screen::save_support());
         }
         extra
     }
 
     fn frame(&mut self, path: &Path, known: Option<&str>) -> Result<Map<String, Value>, String> {
-        if self.shown.is_none() {
+        let Some(window) = &mut self.window else {
             return Err("this workspace has no display".into());
-        }
-        const STOPPED: &str = "the machine has stopped";
+        };
         let machine = &mut self.machine;
         let ending = self.ending;
         let (size, answer) = screen::frame(path, known, &self.options.state_dir, || {
@@ -719,21 +753,8 @@ impl<'a> Server<'a> {
             }
         })
         .map_err(NoFrame::into_words)?;
-        self.shown = Some(size);
+        window.saw(size, self.record.ready);
         Ok(answer)
-    }
-
-    fn about_the_window(&self, id: Option<i64>, close: bool) -> Value {
-        match self.shown {
-            Some(size) => screen::window_answer(id, close, size),
-            None => {
-                let mut line = control::refusal("window", "this machine has no display");
-                if let Some(id) = id {
-                    line["id"] = json!(id);
-                }
-                line
-            }
-        }
     }
 
     /// Pause or resume. Doing what is already so succeeds.
@@ -860,7 +881,7 @@ impl<'a> Server<'a> {
                             [
                                 self.control.as_ref().map(AsRawFd::as_raw_fd),
                                 machine.event_fd(),
-                                None,
+                                self.window.as_ref().and_then(Window::fd),
                             ],
                             STOP_TICK.min(deadline.saturating_duration_since(Instant::now())),
                         );
@@ -1005,7 +1026,7 @@ fn read_guest_file(path: &Path) -> Option<String> {
 }
 
 /// Sleep until one of the descriptors is readable or the time is up.
-pub(crate) fn wait_for_any(descriptors: [Option<RawFd>; 3], timeout: Duration) {
+pub(crate) fn wait_for_any<const N: usize>(descriptors: [Option<RawFd>; N], timeout: Duration) {
     let mut entries = descriptors.map(|fd| libc::pollfd {
         // poll skips negative descriptors.
         fd: fd.unwrap_or(-1),
@@ -1245,6 +1266,11 @@ mod tests {
         fn picture(&mut self) -> Result<Option<Picture>, String> {
             self.world.call("picture");
             self.world.lock().picture.clone()
+        }
+
+        fn watch(&mut self, _socket: OwnedFd) -> Result<(), String> {
+            self.world.call("watch");
+            Ok(())
         }
 
         fn ssh_socket(&self) -> Option<&Path> {
@@ -1650,6 +1676,12 @@ mod tests {
             (&json!("running"), &json!(false))
         );
         assert_eq!(std::fs::read(&path).expect("the picture"), b"small");
+        let event = run.line().expect("a line");
+        assert_eq!(
+            (&event["event"], &event["kind"]),
+            (&json!("window"), &json!("resize"))
+        );
+        assert_eq!(event["window"]["seq"], 1);
 
         // The size that was asked for, and the one there is now.
         let status = run.ask("status");
@@ -1670,12 +1702,14 @@ mod tests {
             "the path is not a file in the state directory"
         );
 
-        run.send(r#"{"cmd":"window","id":4,"action":"open","title":"dev","lang":"zh"}"#);
+        run.send(
+            r#"{"cmd":"window","id":4,"action":"open","cause":"app","title":"dev","lang":"zh"}"#,
+        );
         let refused = run.line().expect("a line");
         assert_eq!((&refused["ok"], &refused["id"]), (&json!(false), &json!(4)));
         assert_eq!(refused["error"], "a machine has no window on Linux");
         assert_eq!(refused["window"]["open"], false);
-        run.send(r#"{"cmd":"window","id":5,"action":"close"}"#);
+        run.send(r#"{"cmd":"window","id":5,"action":"close","cause":"system"}"#);
         assert_eq!(run.line().expect("a line")["ok"], true);
         run.ask("stop");
         run.torn_down("stop-command", true);

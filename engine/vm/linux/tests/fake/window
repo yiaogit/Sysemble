@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""A pretend window program (`src/window.rs` says what is spoken): it checks how
+it was started, waits for the greeting of QEMU's remote display, and answers
+the helper. What a user would do in the window comes by signal: SIGUSR1 closes
+it, SIGUSR2 goes in or out of full screen, SIGHUP is a crash."""
+
+import json
+import os
+import signal
+import socket
+import stat
+import sys
+import threading
+import time
+
+sys.dont_write_bytecode = True
+import fakelib  # noqa: E402
+
+
+def main():
+    arguments = sys.argv[1:]
+    record = fakelib.Record("window")
+    fakelib.limit_lifetime()
+    play = fakelib.scenario().get("window", {})
+    if len(arguments) != 3 or arguments[0] != "--machine-window":
+        sys.exit("usage: window --machine-window <line> <picture>")
+    numbers = [int(word) for word in arguments[1:]]
+    if not all(stat.S_ISSOCK(os.fstat(number).st_mode) for number in numbers):
+        sys.exit("these are not two sockets")
+    line, picture = (socket.socket(fileno=number) for number in numbers)
+    record.save(display=os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
+    if play.get("error"):
+        sys.exit(play["error"])
+
+    lock = threading.Lock()
+    full = [False]
+
+    def say(**what):
+        with lock:
+            line.sendall(json.dumps(what).encode() + b"\n")
+
+    def fill(on):
+        full[0] = on
+        say(said="fullscreen", on=on)
+
+    def user(number, _):
+        if number == signal.SIGUSR1:
+            say(said="leave")
+            os._exit(0)
+        if number == signal.SIGUSR2:
+            fill(not full[0])
+        else:
+            sys.stderr.write("the pretend window crashed\n")
+            os._exit(1)
+
+    for number in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGHUP):
+        signal.signal(number, user)
+
+    def watch():
+        """The machine's end of the picture: its greeting, and its end."""
+        greeting = picture.recv(12)
+        record.save(greeting=greeting.decode())
+        picture.sendall(b"hello")
+        while picture.recv(4096):
+            pass
+        record.event("picture ended")
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
+
+    for words in line.makefile("r", encoding="utf-8"):
+        told = json.loads(words)
+        record.event("told", **told)
+        if told["do"] == "close":
+            os._exit(0)
+        time.sleep(play.get("slow_ms", 0) / 1000)
+        say(said="shown")
+        if told.get("fullscreen") not in (None, full[0]):
+            fill(told["fullscreen"])
+    record.event("line ended")
+
+
+if __name__ == "__main__":
+    main()

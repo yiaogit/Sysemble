@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::mem::ManuallyDrop;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::process::ExitStatus;
@@ -230,6 +230,9 @@ fn arguments(plan: &LaunchPlan<'_>, wiring: Wiring) -> Vec<OsString> {
     if let Some(size) = options.display {
         for (name, value) in screen::qemu_arguments(size) {
             line.extend([os(name), value]);
+        }
+        if options.window_program.is_some() {
+            line.extend(screen::NO_LISTENER.map(os));
         }
         // Not running yet: the screen is looked at first.
         line.push(os("-S"));
@@ -797,6 +800,10 @@ impl<L: Link> Machine for QemuMachine<L> {
         })
     }
 
+    fn watch(&mut self, socket: OwnedFd) -> Result<(), String> {
+        screen::watch(&mut self.qmp, &socket, PICTURE_TIMEOUT)
+    }
+
     fn ssh_socket(&self) -> Option<&Path> {
         self.link.ssh_socket()
     }
@@ -909,6 +916,11 @@ mod tests {
                \n-device usb-tablet,bus=usb.0\
                \n-S";
         assert_eq!(printed(&arguments(&plan(&options), wiring())), expected);
+        options.window_program = Some("/window".into());
+        assert_eq!(
+            printed(&arguments(&plan(&options), wiring())),
+            expected.replace("\n-S", "\n-vnc none\n-S")
+        );
     }
 
     #[test]

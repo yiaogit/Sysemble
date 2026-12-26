@@ -79,6 +79,8 @@ pub struct ServeOptions {
     pub egress_off: bool,
     /// A screen of this size, a keyboard and a pointer; never in a runner.
     pub display: Option<Size>,
+    /// What draws the window of that screen; never without one.
+    pub window_program: Option<PathBuf>,
     pub extra_disks: Vec<ExtraDisk>,
     /// The runtime's end of a datagram socket pair, inherited (`--net-fd`,
     /// always with `--mac`). Then the helper makes no network of its own and
@@ -156,6 +158,7 @@ pub(crate) mod tests {
             mode: Mode::Env,
             egress_off: false,
             display: None,
+            window_program: None,
             extra_disks: Vec::new(),
             net_fd: None,
             control_stdin: true,

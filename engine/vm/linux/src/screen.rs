@@ -1,15 +1,15 @@
 //! The screen of a machine, a workspace's (design 0024, design 0037 §6.2) or a
 //! target's (§6.1): the devices QEMU gives it, a picture of it, and how the
-//! control channel hands one over. There is no window yet.
+//! control channel hands one over. The window is in `window.rs`.
 
 use std::ffi::OsString;
 use std::hash::Hasher;
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use crate::control;
 use crate::qmp::Qmp;
 use crate::sys::os;
 
@@ -179,40 +179,28 @@ fn is_directly_in(path: &Path, directory: &Path) -> bool {
         && !std::fs::symlink_metadata(path).is_ok_and(|found| !found.is_file())
 }
 
-/// `display` in an answer to `status`: the size that was asked for.
-pub fn display((width, height): Size) -> Value {
-    json!({"width": width, "height": height, "shown": false})
+/// `display` in an answer to `status`: the size that was asked for, and whether
+/// the window is on the screen right now.
+pub fn display((width, height): Size, shown: bool) -> Value {
+    json!({"width": width, "height": height, "shown": shown})
 }
 
-/// The window's state: there is none, and the guest's picture is this large.
-pub fn window((width, height): Size) -> Value {
-    json!({
-        "seq": 0,
-        "open": false,
-        "fullscreen": false,
-        "resizes": false,
-        "width": width,
-        "height": height,
-    })
-}
+/// QEMU's own server for a remote display, which `watch` gives its clients: it
+/// listens nowhere.
+pub const NO_LISTENER: [&str; 2] = ["-vnc", "none"];
 
-/// The answer to a `window` command. Closing what is not open is done, as on
-/// macOS: the runtime has every window closed before it saves a workspace.
-pub fn window_answer(id: Option<i64>, close: bool, size: Size) -> Value {
-    let mut line = if close {
-        json!({"ok": true, "cmd": "window", "ms": 0})
-    } else {
-        control::refusal("window", NO_WINDOW)
-    };
-    line["window"] = window(size);
-    if let Some(id) = id {
-        line["id"] = json!(id);
-    }
-    line
+/// Let whoever holds the other end of `socket` see the screen and use the
+/// keyboard and the pointer. Closing that end is all it takes to stop it.
+pub fn watch(qmp: &mut Qmp, socket: &OwnedFd, timeout: Duration) -> Result<(), String> {
+    const NAME: &str = "window";
+    let name = || Some(json!({"fdname": NAME}));
+    qmp.execute_with("getfd", name(), Some(socket.as_fd()), timeout)?;
+    let client = json!({"protocol": "vnc", "fdname": NAME, "skipauth": true});
+    qmp.execute("add_client", Some(client), timeout)
+        .map(drop)
+        // Refused, it is still QEMU's to close.
+        .inspect_err(|_| drop(qmp.execute("closefd", name(), timeout)))
 }
-
-/// The runtime knows these words and says what they mean for the user.
-const NO_WINDOW: &str = "a machine has no window on Linux";
 
 /// `save_restore` in `status` and in the `ready` event.
 pub fn save_support() -> Value {

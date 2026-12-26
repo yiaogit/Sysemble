@@ -319,6 +319,34 @@ def the_other_network():
         check(child.wait(5) == 0 and passt.wait(5) == 0, "quit, and passt --one-off leaves with QEMU")
 
 
+def the_remote_display():
+    """A descriptor goes over the monitor and becomes a client's connection."""
+    with Bench() as bench:
+        for more, wanted in (((), b""), (("-vnc", "none"), b"RFB 003.008\n")):
+            child, monitor = bench.qemu("-machine", "q35", "-S", *more)
+            monitor.line()
+            monitor.ask("qmp_capabilities")
+            check("SCM_RIGHTS" in str(monitor.ask("getfd", fdname="window")), "getfd without a descriptor")
+            ours, theirs = socket.socketpair()
+            request = json.dumps({"execute": "getfd", "arguments": {"fdname": "window"}}).encode() + b"\n"
+            socket.send_fds(monitor.connection, [request], [theirs.fileno()])
+            theirs.close()
+            answers = [monitor.answer(), monitor.ask("add_client", protocol="vnc", fdname="window", skipauth=True)]
+            check(all("return" in answer for answer in answers), "both commands succeed", answers)
+            ours.settimeout(5 if wanted else 0.3)
+            try:
+                greeting = ours.recv(12)
+            except TimeoutError:
+                greeting = b""
+            check(greeting == wanted, "a greeting" if wanted else "without -vnc nothing comes, as with the real one", greeting)
+            check("not been found" in str(monitor.ask("add_client", protocol="vnc", fdname="window")), "it is used up")
+            ours.close()
+            monitor.ask("quit")
+            child.wait(5)
+    code, _, error = Bench().run("qemu-system-x86_64", "-vnc", ":0")
+    check(code == 1 and "listens nowhere" in error, "a display that listens is refused", error)
+
+
 def how_it_can_go_wrong():
     def started(*more, **scenario):
         bench = Bench(**scenario)
@@ -404,7 +432,7 @@ def who_their_parent_is():
 
 
 def main():
-    for part in (refused_arguments, a_whole_life, the_other_network, how_it_can_go_wrong, who_their_parent_is):
+    for part in (refused_arguments, a_whole_life, the_other_network, the_remote_display, how_it_can_go_wrong, who_their_parent_is):
         try:
             part()
         except Exception as error:  # noqa: BLE001 - the other parts still say something

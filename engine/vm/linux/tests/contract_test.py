@@ -533,13 +533,15 @@ def usage_errors_exit_2_and_touch_nothing(box):
         "an extra disk that is only :ro": serve("--extra-disk", ":ro"),
         "--disk outside target mode": serve("--disk", os.path.join(box.image, "disk.img")),
         "--net-fd without --mac": serve("--net-fd", "3"),
+        "--window-program without a screen": serve("--window-program", "/window"),
+        "--window-program by a relative path": serve("--display", "1024x768", "--window-program", "window"),
     }
     for name in ("--image-dir", "--state-dir", "--name"):
         cases["no " + name] = serve(without=(name,))
     for name in ("--data-disk", "--disc", "--usb-disk", "--usb-disk-ro"):
         cases[name + " outside target mode"] = serve(name, os.path.join(box.image, "disk.img"))
     for name in ("--image-dir", "--repo", "--state-dir", "--name", "--cpus", "--memory-mb", "--ready-timeout", "--mac",
-                 "--shutdown-timeout", "--mode", "--egress", "--extra-disk", "--net-fd", "--display", "--disk"):
+                 "--shutdown-timeout", "--mode", "--egress", "--extra-disk", "--net-fd", "--display", "--window-program", "--disk"):
         cases["%s without a value" % name] = serve(name, without=(name,))
         cases["%s with an empty value" % name] = serve(name, "", without=(name,))
         cases["%s= with an empty value" % name] = serve(name + "=", without=(name,))
@@ -1318,12 +1320,121 @@ def a_workspace_shows_its_screen(box):
         "status", ready=True, display={"width": 1024, "height": 768, "shown": False}, window=window,
         save_restore=lambda value: value["supported"] is False))
     opened = helper.ask("window", id=4, action="open", title="one", lang="en", cause="app")
-    box.check(opened["ok"] is False and opened["id"] == 4 and opened["window"] == window, "there is no window", opened)
+    box.check(opened["ok"] is False and opened["id"] == 4 and opened["window"] == window
+              and opened["error"] == "a machine has no window on Linux", "without a program there is no window", opened)
     closed = helper.ask("window", id=5, action="close", cause="system")
     box.check(closed["ok"] is True and closed["id"] == 5, "closing it is done", closed)
     ended_well(helper)
     left = [name for name in os.listdir(helper.state_dir) if name.startswith("screen")]
     box.check(left == [], "nothing of the pictures stays", left)
+
+
+WINDOW = os.path.join(FAKE, "window")
+
+
+def change(box, helper, what, kind, cause, **window):
+    """One event of the window's, and the state it leaves."""
+    event = helper.event("window")
+    box.check(event.get("kind") == kind and event.get("cause") == cause
+              and all(event["window"][key] == value for key, value in window.items())
+              and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["at"]) is not None, what, event)
+    return event
+
+
+def a_window(box, helper, name):
+    """What is the same for a workspace and a target."""
+    qemu = lambda: box.record(ppid=helper.pid)  # noqa: E731
+    box.check(qemu()["vnc"] == "none", "QEMU is ready for a client, and listens nowhere", qemu()["vnc"])
+    show = {"action": "open", "title": name, "lang": "zh", "cause": "app"}
+    helper.write(json.dumps({"cmd": "window", "id": 1, **show}).encode() + b"\n")
+    change(box, helper, "it opens", "open", "app", seq=1, open=True, fullscreen=False)
+    answer = helper.next("the answer")[1]
+    box.fields("and the answer follows", answer, {
+        "ok": True, "cmd": "window", "id": 1, "ms": lambda value: type(value) is int,
+        "window": lambda value: value["seq"] == 1 and value["open"] is True})
+    program = box.record("window")
+    box.check(program["ppid"] == helper.pid and program["argv"][0] == "--machine-window"
+              and sorted(program["fds"]) == sorted(["0", "1", "2", *program["argv"][1:]])
+              and program["death_signal"] == signal.SIGKILL and program["display"] == "wayland-9",
+              "the program gets two sockets and nothing else, and ends with the helper", program)
+    box.check(until(lambda: box.record("window").get("greeting") == "RFB 003.008\n", 5), "it has QEMU's remote display")
+    status = helper.ask("status")
+    box.check(status["display"]["shown"] is True and status["window"]["open"] is True, "status knows", status)
+
+    os.kill(program["pid"], signal.SIGUSR2)
+    change(box, helper, "the user fills the screen", "fullscreen_enter", "window", seq=2, fullscreen=True)
+    again = helper.ask("window", id=2, fullscreen=True, **show)
+    box.check(again["ok"] and again["window"]["seq"] == 2, "what is so already changes nothing", again)
+    helper.write(json.dumps({"cmd": "window", "id": 3, "action": "close", "cause": "system"}).encode() + b"\n")
+    change(box, helper, "closing leaves full screen first", "fullscreen_exit", "system", seq=3, open=True, fullscreen=False)
+    change(box, helper, "and then the window", "close", "system", seq=4, open=False)
+    box.check(helper.next("the answer")[1].get("id") == 3, "and the answer follows")
+    box.check(until(lambda: any(event["what"] == "watched no more" for event in qemu()["events"]), 5)
+              and program["pid"] not in box.processes(), "the program has gone, and QEMU's client with it")
+
+    for number, what, cause in ((signal.SIGUSR1, "the user closes it", "window"), (signal.SIGHUP, "the program crashes", None)):
+        helper.write(json.dumps({"cmd": "window", "id": 9, **show}).encode() + b"\n")
+        helper.event("window")
+        helper.next("the answer")
+        os.kill(box.record("window")["pid"], number)
+        change(box, helper, what, "close", cause, open=False)
+    box.check("ended by itself: the pretend window crashed" in helper.stderr(), "a crash is in the log", tail(helper.stderr()))
+    helper.write(json.dumps({"cmd": "window", "id": 10, **show}).encode() + b"\n")
+    helper.event("window")
+    helper.next("the answer")
+
+
+@machine_test
+def a_window_is_drawn_by_a_program_of_its_own(box):
+    if without_screens(box) or without_targets(box):
+        return
+    session = {"WAYLAND_DISPLAY": "wayland-9", "DISPLAY": None}
+    helper = box.serve("--display", "1024x768", "--window-program", WINDOW, **session)
+    helper.event("ready")
+    a_window(box, helper, "one")
+    # Still open: it goes with the machine.
+    ended_well(helper)
+    box.nothing_left()
+
+    helper = target(box, "--window-program", WINDOW, **session)
+    helper.event("ready")
+    a_window(box, helper, "one / web")
+    helper.ask("stop")
+    helper.ends_with("stop-command", 0, "stop")
+    box.check("display: was shown" in helper.stderr(), "the log says that it was seen", tail(helper.stderr()))
+    box.nothing_left()
+
+
+@machine_test
+def a_window_that_does_not_come_up(box):
+    if without_screens(box):
+        return
+    show = {"id": 1, "action": "open", "title": "one", "lang": "zh", "cause": "app"}
+    helper = box.start("--display", "1024x768", "--window-program", WINDOW, WAYLAND_DISPLAY=None, DISPLAY="")
+    nowhere = helper.ask("window", **show)
+    box.check(nowhere["ok"] is False and nowhere["error"] == "no screen" and not box.records("window"),
+              "nobody is logged in who could see it", nowhere)
+    ended_well(helper)
+    helper = box.start("--display", "1024x768", "--window-program", WINDOW, DISPLAY=":9",
+                       scenario={"window": {"error": "cannot open display"}})
+    broken = helper.ask("window", **show)
+    box.check(broken["ok"] is False and broken["error"].endswith("cannot open display") and broken["window"]["seq"] == 0,
+              "the program's own words", broken)
+    ended_well(helper)
+    helper = box.start("--display", "1024x768", "--window-program", WINDOW, DISPLAY=":9", scenario={"refuse": ["add_client"]})
+    refused = helper.ask("window", **show)
+    commands = [event["name"] for event in box.record(ppid=helper.pid)["events"] if event["what"] == "command"]
+    box.check(refused["ok"] is False and "add_client" in refused["error"] and commands[-1] == "closefd",
+              "QEMU does not want a client", (refused, commands))
+    ended_well(helper)
+    helper = box.start("--display", "1024x768", "--window-program", WINDOW, DISPLAY=":9",
+                       scenario={"window": {"slow_ms": 700}})
+    helper.write(json.dumps({"cmd": "window", **show}).encode() + b"\n" + b'{"cmd":"status"}\n')
+    status = helper.next("the answer to 'status'")[1]
+    box.check(status.get("cmd") == "status" and status["window"]["open"] is False, "others are answered meanwhile", status)
+    helper.event("window")
+    box.check(helper.next("the answer")[1]["ok"] is True, "and then it is there")
+    ended_well(helper)
 
 
 @machine_test
@@ -1700,14 +1811,14 @@ def firmware(box, *features):
     return directory
 
 
-def target(box, *extra, scenario=None, state=None, config=None, pass_fds=()):
+def target(box, *extra, scenario=None, state=None, config=None, pass_fds=(), **environment):
     state = state or box.make("状态/target-%d" % len(box.helpers))
     disk = os.path.join(state, "disk.img")
     if not os.path.exists(disk):
         shutil.copy(os.path.join(box.image, "disk.img"), disk)
     arguments = ["serve", "--mode", "target", "--state-dir", state, "--name", "web", "--disk", disk, "--cpus", "2",
                  "--memory-mb", "512", "--display", "1024x768", "--control-stdin", *extra]
-    helper = Target(box, state, arguments, box.environment(scenario, XDG_CONFIG_HOME=config or firmware(box)), pass_fds)
+    helper = Target(box, state, arguments, box.environment(scenario, XDG_CONFIG_HOME=config or firmware(box), **environment), pass_fds)
     box.helpers.append(helper)
     return helper
 
@@ -1832,12 +1943,13 @@ def a_target_shows_its_screen_and_takes_input(box):
                        ("dance", {})):
         answer = helper.ask(what, **more)
         box.check(answer["ok"] is False and isinstance(answer["error"], str), "%s is refused by name" % what, answer)
-    closed = helper.ask("window", id=5, action="close")
+    closed = helper.ask("window", id=5, action="close", cause="system")
     box.check(closed["ok"] is True and closed["id"] == 5 and closed["window"]["open"] is False,
               "closing the window it does not have is done", closed)
     helper.ask("stop")
     helper.ends_with("stop-command", 0, "stop")
     box.check("system_powerdown" not in str(box.record()["events"]), "nobody pressed its power button")
+    box.check("display: never shown" in helper.stderr(), "the log says that nobody looked on", tail(helper.stderr()))
 
 
 @machine_test
