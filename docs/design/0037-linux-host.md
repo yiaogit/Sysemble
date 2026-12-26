@@ -331,7 +331,7 @@ App 的代码在 Linux 上早就能编译、能跑测试，但凡是要问系统
 - 树由 `engine/vm/bundle/package-linux.sh` 做，两种包由 `pack-linux.sh` 从树里做。包里只多两样：许可证，和要系统装的东西的名字。同一棵树做两次，包逐字节相同。
 - 程序要的 C 库不能比用户的旧。`.deb` 里的程序在 Ubuntu 24.04 上编译，要 glibc 2.39；而 virtiofsd 要 1.13 以上，所以能装的是 Debian 13 和 Ubuntu 26.04 起，Ubuntu 24.04、Debian 12 不行。
 - `makepkg` 会把打包那台机器上装了什么写进包里，所以给别人的包要在干净的系统里打。
-- 镜像（`Resources/engine-vm/`）还没有进包：`build-bundle.sh` 要的引擎镜像 `engine-image.tar` 这台机器上没有。没有它的包装得上，但要自己另放镜像，只能自己试用。
+- 镜像（`Resources/engine-vm/`）照 macOS 的办法进包，由 `build-bundle.sh` 做，第一次打开 App 时解到用户目录。少一个文件：`engine-image.tar`（约 114 MiB）只给“在虚拟机里构建”那个模式用，Linux 上没有这个模式（§1），所以给 amd64 镜像做的内容里没有它，也不许有；arm64 的照旧必须有。不带镜像的包也打得出来，装得上，但要自己另放镜像，只给开发用。
 
 **每一步都能单独验：** ① 目录树、找东西的代码、命令行起 App，在虚拟屏幕上从树里起 App，起一台工位（已做，LX23）；② 两种包，在干净的系统里装、从里面起 App、卸（已做，`linux_package_test.sh`，CI 每次都跑）；③ 通知、终端（已做）；④ 用户的桌面上装好试一遍（装包要他自己来）；⑤ 本人确认（已做，LX24；桌面上的对话框随 ④ 一起试）。
 

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Build and verify the Sysemble macOS VM payload bundle (P1-e5c).
+# Build and verify the Sysemble VM payload bundle (P1-e5c).
 #
 # The bundle is the read-only payload that ships in
-# Sysemble.app/Contents/Resources/engine-vm/:
+# Sysemble.app/Contents/Resources/engine-vm/, and in the package for x86_64
+# Linux at /usr/lib/sysemble/Resources/engine-vm/:
 #
 #   sysemble-vm.json    image v2 manifest (copied from the image build dir)
 #   disk.img.zst        the 12 GiB sparse root disk, compressed with zstd -19
-#   vmlinuz             arm64 kernel
+#   vmlinuz             kernel
 #   initrd.img          initramfs
-#   engine-image.tar    amd64 engine OCI archive (docker save)
+#   engine-image.tar    amd64 engine OCI archive (docker save); only with an
+#                       arm64 image, for a Mac's builds in the machine
 #   bundle.json         frozen integrity/version manifest
 #
 # The compressed disk is produced with a single zstd worker so the bytes (and
@@ -55,7 +57,9 @@ Options:
   --verify DIR           verify an existing bundle instead of building one
   -h, --help             show this help and exit 0
 
-Build writes six files to --out: $EXPECTED_FILES and bundle.json. bundle.json
+Build writes to --out: $EXPECTED_FILES and bundle.json; without
+engine-image.tar where the image is for amd64: that archive is for the builds
+in the machine, which Linux has none of. bundle.json
 freezes the schema, image version, app minimum version, installed disk
 size/sha256, and every file's sha256/size. When the engine archive's sibling
 engine-image.json exists, its ref/sha256 are recorded and cross-checked.
@@ -194,6 +198,7 @@ print(disk.get("sha256", ""))
 print(disk.get("size_bytes", ""))
 print(kernel.get("sha256", ""))
 print(initrd.get("sha256", ""))
+print(manifest.get("arch", ""))
 PY
 }
 
@@ -286,11 +291,12 @@ document["files"] = {
         "sha256": initrd_sha256,
         "size_bytes": int(initrd_size),
     },
-    "engine-image.tar": {
+}
+if engine_sha256:
+    document["files"]["engine-image.tar"] = {
         "sha256": engine_sha256,
         "size_bytes": int(engine_size),
-    },
-}
+    }
 
 with open(out_path, "w", encoding="utf-8") as handle:
     json.dump(document, handle, indent=2)
@@ -412,6 +418,10 @@ manifest = load_json(
 if manifest is None:
     manifest = {}
 
+# There are no builds in the machine on Linux, which an amd64 image is for.
+if manifest.get("arch") == "amd64":
+    expected_files.remove("engine-image.tar")
+
 manifest_disk = manifest.get("disk") or {}
 manifest_disk_size = manifest_disk.get("size_bytes")
 manifest_disk_sha = manifest_disk.get("sha256")
@@ -515,7 +525,9 @@ for field, filename in (("kernel", "vmlinuz"), ("initrd", "initrd.img")):
         )
 
 engine_manifest_sha = (files.get("engine-image.tar") or {}).get("sha256")
-if os.path.isfile(engine_manifest_path):
+if "engine-image.tar" not in expected_files:
+    pass
+elif os.path.isfile(engine_manifest_path):
     engine_manifest = load_json(engine_manifest_path, "engine-image.json")
     if engine_manifest is not None:
         source_sha = engine_manifest.get("sha256")
@@ -581,7 +593,6 @@ build_bundle() {
   [ -f "$IMAGE_DIR/disk.img" ] || die "missing $IMAGE_DIR/disk.img"
   [ -f "$IMAGE_DIR/vmlinuz" ] || die "missing $IMAGE_DIR/vmlinuz"
   [ -f "$IMAGE_DIR/initrd.img" ] || die "missing $IMAGE_DIR/initrd.img"
-  [ -f "$ENGINE_IMAGE" ] || die "missing engine archive: $ENGINE_IMAGE"
 
   manifest_info=$(read_manifest "$IMAGE_DIR/$MANIFEST_NAME") ||
     die "failed to parse $IMAGE_DIR/$MANIFEST_NAME"
@@ -593,6 +604,10 @@ build_bundle() {
   DISK_SIZE_BYTES=$(printf '%s\n' "$manifest_info" | sed -n '6p')
   KERNEL_SHA256=$(printf '%s\n' "$manifest_info" | sed -n '7p')
   INITRD_SHA256=$(printf '%s\n' "$manifest_info" | sed -n '8p')
+  WITH_ENGINE=1
+  [ "$(printf '%s\n' "$manifest_info" | sed -n '9p')" != amd64 ] || WITH_ENGINE=0
+  [ "$WITH_ENGINE" -eq 0 ] || [ -f "$ENGINE_IMAGE" ] ||
+    die "missing engine archive: $ENGINE_IMAGE"
 
   [ "$VM_SCHEMA" = "1" ] || die "unsupported VM manifest schema: $VM_SCHEMA"
   [ -n "$VM_VERSION" ] || die "VM manifest has no version"
@@ -624,7 +639,9 @@ build_bundle() {
   ENGINE_MANIFEST_SHA256=""
   ENGINE_MANIFEST_SIZE=""
   engine_manifest=$(engine_manifest_path)
-  if [ -f "$engine_manifest" ]; then
+  if [ "$WITH_ENGINE" -eq 0 ]; then
+    :
+  elif [ -f "$engine_manifest" ]; then
     engine_info=$(read_engine_manifest "$engine_manifest") ||
       die "failed to parse $engine_manifest"
     ENGINE_REF=$(printf '%s\n' "$engine_info" | sed -n '1p')
@@ -637,8 +654,10 @@ build_bundle() {
       "$engine_manifest" >&2
   fi
 
-  actual_engine_sha=$(sha256_file "$ENGINE_IMAGE")
-  actual_engine_size=$(file_size "$ENGINE_IMAGE")
+  if [ "$WITH_ENGINE" -eq 1 ]; then
+    actual_engine_sha=$(sha256_file "$ENGINE_IMAGE")
+    actual_engine_size=$(file_size "$ENGINE_IMAGE")
+  fi
   if [ -n "$ENGINE_MANIFEST_SHA256" ]; then
     [ "$actual_engine_sha" = "$ENGINE_MANIFEST_SHA256" ] ||
       die "engine archive sha256 does not match $engine_manifest (run engine/image/export-image.sh)"
@@ -665,11 +684,15 @@ build_bundle() {
   printf 'bundle: %s\n' "$OUT_DIR"
   printf 'image:  %s (v%s, disk %s)\n' "$IMAGE_DIR" "$VM_VERSION" \
     "$(human_size "$DISK_SIZE_BYTES")"
-  printf 'copying manifest, kernel, initrd, engine archive...\n'
+  printf 'copying the manifest, the kernel and what else comes along...\n'
   cp -f "$IMAGE_DIR/$MANIFEST_NAME" "$OUT_DIR/$MANIFEST_NAME"
   cp -f "$IMAGE_DIR/vmlinuz" "$OUT_DIR/vmlinuz"
   cp -f "$IMAGE_DIR/initrd.img" "$OUT_DIR/initrd.img"
-  cp -f "$ENGINE_IMAGE" "$OUT_DIR/engine-image.tar"
+  if [ "$WITH_ENGINE" -eq 1 ]; then
+    cp -f "$ENGINE_IMAGE" "$OUT_DIR/engine-image.tar"
+  else
+    rm -f "$OUT_DIR/engine-image.tar"
+  fi
 
   printf 'compressing disk.img -> disk.img.zst (zstd -19, this takes 1-3 minutes)...\n'
   start=$(date +%s)
@@ -682,14 +705,16 @@ build_bundle() {
   SYS_SIZE=$(file_size "$OUT_DIR/$MANIFEST_NAME")
   KERNEL_SIZE=$(file_size "$OUT_DIR/vmlinuz")
   INITRD_SIZE=$(file_size "$OUT_DIR/initrd.img")
-  ENGINE_SIZE=$(file_size "$OUT_DIR/engine-image.tar")
+  ENGINE_SIZE=0
+  [ "$WITH_ENGINE" -eq 0 ] || ENGINE_SIZE=$(file_size "$OUT_DIR/engine-image.tar")
   ZST_SIZE=$(file_size "$OUT_DIR/disk.img.zst")
 
   SYS_SHA256=$(sha256_file "$OUT_DIR/$MANIFEST_NAME")
   ZST_SHA256=$(sha256_file "$OUT_DIR/disk.img.zst")
   KERNEL_SHA256=$(sha256_file "$OUT_DIR/vmlinuz")
   INITRD_SHA256=$(sha256_file "$OUT_DIR/initrd.img")
-  ENGINE_SHA256=$(sha256_file "$OUT_DIR/engine-image.tar")
+  ENGINE_SHA256=""
+  [ "$WITH_ENGINE" -eq 0 ] || ENGINE_SHA256=$(sha256_file "$OUT_DIR/engine-image.tar")
 
   write_bundle_json
   mv -f "$tmp_json" "$OUT_DIR/bundle.json"
@@ -707,7 +732,8 @@ build_bundle() {
     "$(awk -v c="$ZST_SIZE" -v u="$DISK_SIZE_BYTES" 'BEGIN { printf 100 * c / u }')"
   printf '  %-20s %12s  (%s)\n' "vmlinuz" "$KERNEL_SIZE" "$(human_size "$KERNEL_SIZE")"
   printf '  %-20s %12s  (%s)\n' "initrd.img" "$INITRD_SIZE" "$(human_size "$INITRD_SIZE")"
-  printf '  %-20s %12s  (%s)\n' "engine-image.tar" "$ENGINE_SIZE" "$(human_size "$ENGINE_SIZE")"
+  [ "$WITH_ENGINE" -eq 0 ] ||
+    printf '  %-20s %12s  (%s)\n' "engine-image.tar" "$ENGINE_SIZE" "$(human_size "$ENGINE_SIZE")"
   printf '  %-20s %12s  (%s)\n' "bundle.json" "$bundle_meta_size" "$(human_size "$bundle_meta_size")"
   printf '  %-20s %12s  (%s)\n' "total" "$total_size" "$(human_size "$total_size")"
   printf '\nvm_version: %s\n' "$VM_VERSION"

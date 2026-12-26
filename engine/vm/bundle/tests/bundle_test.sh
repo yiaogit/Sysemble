@@ -314,6 +314,42 @@ else
   fail "package-macos.sh signs with runtime/entitlements and never --deep"
 fi
 
+# Which files a payload has goes by what its image is for: the engine archive is
+# for the builds in the machine, which only a Mac has. On stand-in images.
+if command -v zstd >/dev/null 2>&1; then
+  for arch in amd64 arm64; do
+    mkdir -p "$TMP/image-$arch"
+    printf 'kernel\n' >"$TMP/image-$arch/vmlinuz"
+    printf 'initrd\n' >"$TMP/image-$arch/initrd.img"
+    dd if=/dev/zero of="$TMP/image-$arch/disk.img" bs=4096 count=1 2>/dev/null
+    printf '{"schema":1,"name":"sysemble-vm","version":"0.0.0","ref":"sysemble-vm:0.0.0","arch":"%s","kernel":{"sha256":"%s"},"initrd":{"sha256":"%s"},"disk":{"sha256":"%s","size_bytes":4096}}\n' \
+      "$arch" "$(sha256_file "$TMP/image-$arch/vmlinuz")" "$(sha256_file "$TMP/image-$arch/initrd.img")" \
+      "$(sha256_file "$TMP/image-$arch/disk.img")" >"$TMP/image-$arch/sysemble-vm.json"
+  done
+  printf 'engine\n' >"$TMP/engine-image.tar"
+  expect_exit "an amd64 payload is made without the engine archive" 0 \
+    bash "$BUILD" --image-dir "$TMP/image-amd64" --engine-image "$TMP/no-archive.tar" --out "$TMP/payload-amd64"
+  expect_exit "and is whole without it" 0 bash "$BUILD" --verify "$TMP/payload-amd64"
+  if [ ! -e "$TMP/payload-amd64/engine-image.tar" ] && ! grep -q engine "$TMP/payload-amd64/bundle.json"; then
+    pass "nothing in it speaks of the engine"
+  else
+    fail "nothing in it speaks of the engine" "$(cat "$TMP/payload-amd64/bundle.json")"
+  fi
+  cp "$TMP/engine-image.tar" "$TMP/payload-amd64/"
+  expect_exit "one that lies there all the same is refused" 1 bash "$BUILD" --verify "$TMP/payload-amd64"
+  expect_exit "an arm64 payload is not made without it" 1 \
+    bash "$BUILD" --image-dir "$TMP/image-arm64" --engine-image "$TMP/no-archive.tar" --out "$TMP/payload-arm64"
+  expect_exit "an arm64 payload is made with it" 0 \
+    bash "$BUILD" --image-dir "$TMP/image-arm64" --engine-image "$TMP/engine-image.tar" --out "$TMP/payload-arm64"
+  expect_exit "and is whole with it" 0 \
+    bash "$BUILD" --engine-image "$TMP/engine-image.tar" --verify "$TMP/payload-arm64"
+  rm -f "$TMP/payload-arm64/engine-image.tar"
+  expect_exit "and not without it" 1 \
+    bash "$BUILD" --engine-image "$TMP/engine-image.tar" --verify "$TMP/payload-arm64"
+else
+  skip "payloads of stand-in images (no zstd)"
+fi
+
 echo
 echo "== real bundle =="
 
@@ -350,6 +386,9 @@ if [ -f "$BUNDLE/bundle.json" ]; then
   fi
 
   expected_set="bundle.json disk.img.zst engine-image.tar initrd.img sysemble-vm.json vmlinuz"
+  if grep -q '"arch": *"amd64"' "$BUNDLE/sysemble-vm.json"; then
+    expected_set="bundle.json disk.img.zst initrd.img sysemble-vm.json vmlinuz"
+  fi
   actual_set=$(
     cd "$BUNDLE" &&
       find . -maxdepth 1 -type f ! -name '.*' -print |
@@ -381,6 +420,8 @@ expected = [
     "initrd.img",
     "engine-image.tar",
 ]
+if manifest.get("arch") == "amd64":
+    expected.remove("engine-image.tar")
 sha_re = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -407,7 +448,7 @@ for name in expected:
     path = os.path.join(bundle_dir, name)
     assert os.path.getsize(path) == meta["size_bytes"], f"{name} size"
     assert sha256(path) == meta["sha256"], f"{name} sha"
-if os.path.isfile(engine_json_path):
+if "engine-image.tar" in expected and os.path.isfile(engine_json_path):
     with open(engine_json_path, "r", encoding="utf-8") as handle:
         engine = json.load(handle)
     assert bundle.get("engine_image_ref") == engine.get("ref"), "engine_image_ref"
