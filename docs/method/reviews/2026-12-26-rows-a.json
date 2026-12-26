@@ -1,0 +1,3268 @@
+[
+ {
+  "name": "CONFIG_STRICT_KERNEL_RWX",
+  "verdict": "not_always",
+  "when_not": [
+   "内核直接在 NOR 闪存里跑（XIP）：代码不在内存里，这个选项也不能选。只有 32 位 ARM 和 6.12 及以前的 RISC-V 有，少见。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_XIP_KERNEL=y`。"
+  ],
+  "not_reported": [
+   "选项开着，可是命令行上有 `rodata=off`：代码照样可以写。",
+   "ARM64 上有 `rodata=noalias`（旧内核是 `rodata=on`）：直接映射里还有一份可以写的。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm/Kconfig#L1505",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm/Kconfig#L29",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L1596",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/init/main.c#L1589",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L6801"
+  ]
+ },
+ {
+  "name": "CONFIG_STRICT_MODULE_RWX",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着，可是命令行上有 `rodata=off`：模块的代码也不再写保护。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L1612",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/module/strict_rwx.c#L55"
+  ]
+ },
+ {
+  "name": "CONFIG_DEBUG_WX",
+  "verdict": "not_always",
+  "when_not": [
+   "新内核（6.12 之后，7.4 里已经是这样）把这个选项改名为 CONFIG_CHECK_WX，而且默认打开。配置里再也没有 CONFIG_DEBUG_WX，规则会报，其实检查是开着的。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_CHECK_WX=y`。"
+  ],
+  "not_reported": [
+   "这个检查只在开机时做一次，并且只写一行，不停下来。以后才出现的看不到。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L1498",
+   "https://github.com/torvalds/linux/blob/v6.12/mm/Kconfig.debug#L186",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/ptdump.h#L36"
+  ]
+ },
+ {
+  "name": "CONFIG_VMAP_STACK",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L1537"
+  ]
+ },
+ {
+  "name": "CONFIG_SCHED_STACK_END_CHECK",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "只开 CONFIG_SCHED_STACK_END_CHECK、没有 VMAP_STACK 时，内核要到下一次换任务才看，而且只看栈尾那一个字。跳过那个字的写看不到。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L838",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L1537"
+  ]
+ },
+ {
+  "name": "CONFIG_STACKPROTECTOR_STRONG",
+  "verdict": "not_always",
+  "when_not": [
+   "普通的一档开着：有 8 字节以上字符数组的函数已经有保护，最常见的“抄得太长”会被看到。",
+   "内核 4.16 和 4.17 默认是 CONFIG_CC_STACKPROTECTOR_AUTO：编译器会的话就用最强的一档，可是配置里没有 …_STRONG。",
+   "ARM64、RISC-V 开着 CONFIG_SHADOW_CALL_STACK：返回地址另存一处，改栈改不到它。",
+   "ARM64 开着 CONFIG_ARM64_PTR_AUTH_KERNEL，并且处理器会指针认证：返回地址带签名。内核自己的帮助说，这时关掉栈保护损失很小。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_STACKPROTECTOR=y`（旧名 `CONFIG_CC_STACKPROTECTOR_REGULAR=y`）。",
+   "内核配置里有 `CONFIG_CC_STACKPROTECTOR_AUTO=y`。",
+   "内核配置里有 `CONFIG_SHADOW_CALL_STACK=y` 或 `CONFIG_ARM64_PTR_AUTH_KERNEL=y`；处理器会不会指针认证，盘上看不出。"
+  ],
+  "not_reported": [],
+  "better": "In functions without a large array of characters, a copy that is too long can change where they return to.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L716",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L740",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L769",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm64/Kconfig#L2107",
+   "https://raw.githubusercontent.com/torvalds/linux/v4.16/arch/Kconfig"
+  ]
+ },
+ {
+  "name": "CONFIG_FORTIFY_SOURCE",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L214"
+  ]
+ },
+ {
+  "name": "CONFIG_HARDENED_USERCOPY",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "命令行上有 `hardened_usercopy=off`：编译进来了，可是不查。",
+   "新内核另有 CONFIG_HARDENED_USERCOPY_DEFAULT_ON。它没有打开，命令行上也没有 `hardened_usercopy=on`，就不查。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L221",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L233",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/usercopy.c#L265"
+  ]
+ },
+ {
+  "name": "CONFIG_HARDENED_USERCOPY_FALLBACK",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上关掉了它：不在白名单里的抄写就会被拦下。",
+   "这一项只放过“在这块内存里、但不在白名单里”的抄写。超出这块内存的，开着它也照样拦。所以“放它过去”只说对了一半。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `slab_common.usercopy_fallback=N`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。"
+  ],
+  "not_reported": [],
+  "better": "A copy that takes a part of a piece of memory it should not touch is written down and goes through. Only copies past its end are stopped.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/v5.10/security/Kconfig#L166",
+   "https://github.com/torvalds/linux/blob/v5.4/mm/slub.c#L3907",
+   "https://github.com/torvalds/linux/blob/v5.4/mm/slab_common.c#L39"
+  ]
+ },
+ {
+  "name": "CONFIG_INIT_ON_ALLOC_DEFAULT_ON",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上打开了它。",
+   "另一项已经管住：INIT_ON_FREE 打开时，内存收回来就清空，发出去时也是空的，内核因此跳过这一次清空。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `init_on_alloc=1` 或 `init_on_free=1`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "内核配置里有 `CONFIG_INIT_ON_FREE_DEFAULT_ON=y`。"
+  ],
+  "not_reported": [
+   "选项开着，可是命令行上有 `init_on_alloc=0`。",
+   "命令行上有 `page_poison=1`，并且有 CONFIG_PAGE_POISONING：它压过 init_on_alloc 和 init_on_free，两样都不再起作用。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L159",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/mm_init.c#L2438",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/page_alloc.c#L1847",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/mm_init.c#L2486"
+  ]
+ },
+ {
+  "name": "CONFIG_INIT_ON_FREE_DEFAULT_ON",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上打开了它。",
+   "命令行上有 `page_poison=1`，并且内核有 CONFIG_PAGE_POISONING：收回来的整页会被写满固定的字节，里面的钥匙没有了。只管整页，不管 slab 里的小块；小块要 `slub_debug=P`。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `init_on_free=1` 或 `page_poison=1`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "第二种还要内核配置里有 `CONFIG_PAGE_POISONING=y`。"
+  ],
+  "not_reported": [
+   "选项开着，可是命令行上有 `init_on_free=0`。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L172",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/mm_init.c#L2446",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/page_poison.c#L20"
+  ]
+ },
+ {
+  "name": "CONFIG_INIT_STACK_ALL_ZERO",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "只开 CONFIG_GCC_PLUGIN_STRUCTLEAK_BYREF_ALL 时算作做到了，可是它只管按地址交出去的变量，不是全部。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L22",
+   "https://github.com/torvalds/linux/blob/v6.12/security/Kconfig.hardening#L94"
+  ]
+ },
+ {
+  "name": "CONFIG_KSTACK_ERASE",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "开着 CONFIG_KSTACK_ERASE_RUNTIME_DISABLE（旧名 CONFIG_STACKLEAK_RUNTIME_DISABLE），并且 sysctl 里有 `kernel.stack_erasing = 0`：清栈被关掉了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L88",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L151",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/kstack_erase.c#L50"
+  ]
+ },
+ {
+  "name": "CONFIG_ZERO_CALL_USED_REGS",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L194"
+  ]
+ },
+ {
+  "name": "CONFIG_RANDSTRUCT",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着，可是种子随内核头文件一起发出来（scripts/basic/randstruct.seed，或 …/build/ 下面同名的文件）：谁都能算出布局。发行版的内核只有一种布局，大家都一样。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L280",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L300",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/kbuild/reproducible-builds.rst#L108"
+  ]
+ },
+ {
+  "name": "CONFIG_GCC_PLUGIN_LATENT_ENTROPY",
+  "verdict": "not_always",
+  "when_not": [
+   "内核 5.4 起，要随机数的程序等得太久时，内核自己用时钟的抖动凑够，再发出去；getrandom() 在凑够以前不给。造钥匙的程序不会拿到没有凑够的，只是多等一会儿。",
+   "内核相信处理器的随机数指令：6.12 起默认相信，以前看 CONFIG_RANDOM_TRUST_CPU。有 RDRAND 的 x86 一开机就够了。",
+   "开机程序交来种子（systemd-boot 的 random-seed、UEFI 的 RNG、设备树里的 rng-seed），内核相信它。",
+   "用 Clang 编译的内核根本不能有这个 GCC 插件，另有上面几样。"
+  ],
+  "how_to_see": [
+   "内核的版本是 5.4 或更新（/usr/lib/modules/ 下面的目录名）。",
+   "内核配置里有 `CONFIG_RANDOM_TRUST_CPU=y`，或命令行上有 `random.trust_cpu=1`。",
+   "有 /boot/efi/loader/random-seed 或 /boot/loader/random-seed。",
+   "内核配置里有 `CONFIG_CC_IS_CLANG=y`。"
+  ],
+  "not_reported": [],
+  "better": "On kernels before 5.4, a small system can have little of it at its first start, when it makes its keys.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/scripts/gcc-plugins/Kconfig#L22",
+   "https://github.com/torvalds/linux/blob/v5.4/drivers/char/random.c#L1757",
+   "https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c#L821",
+   "https://github.com/torvalds/linux/blob/v6.1/drivers/char/random.c#L739"
+  ]
+ },
+ {
+  "name": "CONFIG_REFCOUNT_FULL",
+  "verdict": "not_always",
+  "when_not": [
+   "x86 的内核 4.14 到 5.4 都选了 ARCH_HAS_REFCOUNT：它用另一种写法，计数到头就停住，不会从零再来。没有 REFCOUNT_FULL 只少了“从零往上加”之类的检查。发行版的 x86 内核多半是这样。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_ARCH_HAS_REFCOUNT=y`。"
+  ],
+  "not_reported": [],
+  "better": "A counter that is already at zero can be raised again, and memory that is free is used once more.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/v5.4/arch/Kconfig#L895",
+   "https://github.com/torvalds/linux/blob/v5.4/arch/x86/Kconfig#L76",
+   "https://github.com/torvalds/linux/blob/v4.19/arch/x86/Kconfig#L64",
+   "https://github.com/torvalds/linux/blob/v5.4/arch/x86/include/asm/refcount.h#L4"
+  ]
+ },
+ {
+  "name": "CONFIG_SLAB_FREELIST_RANDOM",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L193"
+  ]
+ },
+ {
+  "name": "CONFIG_SLAB_FREELIST_HARDENED",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L200"
+  ]
+ },
+ {
+  "name": "CONFIG_SLAB_MERGE_DEFAULT",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上关掉了合并。做加固的发行版常常这样做，内核自己的帮助也这样教。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `slab_nomerge` 或 `slub_nomerge`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。"
+  ],
+  "not_reported": [
+   "选项没有打开，可是命令行上有 `slab_merge`。",
+   "4.13 以前的内核没有这一项，总是合并，规则不会报。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L179",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/slab_common.c#L65"
+  ]
+ },
+ {
+  "name": "CONFIG_SLUB_DEBUG",
+  "verdict": "not_always",
+  "when_not": [
+   "开着 KFENCE（5.15 里已经有）：它抽查越界的写，可以在开机时或开机以后打开。只是抽查，不能代替全部。",
+   "6.7 及以前可以选另一个分配器 CONFIG_SLAB。它没有这一项，另有 CONFIG_DEBUG_SLAB，编译进来就一直查。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_KFENCE=y`。",
+   "内核配置里有 `CONFIG_SLAB=y` 和 `CONFIG_DEBUG_SLAB=y`。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig.debug#L48",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.kfence#L6",
+   "https://github.com/torvalds/linux/blob/v5.4/lib/Kconfig.debug#L517"
+  ]
+ },
+ {
+  "name": "CONFIG_RANDOM_KMALLOC_CACHES",
+  "verdict": "not_always",
+  "when_not": [
+   "新内核（7.4 里已经是这样）改名为 CONFIG_KMALLOC_PARTITION_CACHES，下面再选 CONFIG_KMALLOC_PARTITION_RANDOM（随机选一处）或 CONFIG_KMALLOC_PARTITION_TYPED（按类型分）。旧名字只在读旧配置时用，不会写进新的配置，规则就会报，其实已经做到了。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_KMALLOC_PARTITION_CACHES=y`。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L300",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L237",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/kbuild/kconfig-language.rst#L256",
+   "https://github.com/torvalds/linux/blob/v6.12/mm/Kconfig#L330"
+  ]
+ },
+ {
+  "name": "CONFIG_SHUFFLE_PAGE_ALLOCATOR",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着，命令行上却没有 `page_alloc.shuffle=1`：编译进来了，默认并不打乱。几乎所有开着这一项的系统都是这样。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L308",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/shuffle.c#L31"
+  ]
+ },
+ {
+  "name": "CONFIG_COMPAT_BRK",
+  "verdict": "not_always",
+  "when_not": [
+   "有一个 sysctl 文件把 `kernel.randomize_va_space` 写成 2，开机后就改回来了。",
+   "程序是 PIE（现在的发行版几乎都是）：堆跟在程序后面，可是程序自己每次在别的地址，堆也就每次在别的地址。那句话里“跟在程序后面”是对的，要求却已经做到了。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.randomize_va_space = 2`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "第二种：/usr/bin 里的程序是 `ELF … DYN`（readelf -h 看 Type）。"
+  ],
+  "not_reported": [
+   "命令行上有 `norandmaps`：什么都不打乱。"
+  ],
+  "better": "For programs that are not built to run at any address, it begins at the same address each time.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L331",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/memory.c#L121",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/binfmt_elf.c#L1347",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/memory.c#L163"
+  ]
+ },
+ {
+  "name": "CONFIG_DEFAULT_MMAP_MIN_ADDR",
+  "verdict": "not_always",
+  "when_not": [
+   "有一个 sysctl 文件把 `vm.mmap_min_addr` 写大了。",
+   "内核带 SELinux，并且 CONFIG_LSM_MMAP_MIN_ADDR 是 65536（默认）：内核取两个数里大的一个来安排地址；程序硬要用低地址时，SELinux 开着才会按它的规则拒绝。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `vm.mmap_min_addr = 65536`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "内核配置里有 `CONFIG_SECURITY_SELINUX=y` 和 `CONFIG_LSM_MMAP_MIN_ADDR=65536`，并且 /etc/selinux/config 里是 `SELINUX=enforcing`。"
+  ],
+  "not_reported": [
+   "配置里是 65536，可是一个 sysctl 文件把它改成 0 或 4096（为了 DOS 模拟器一类的程序）。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L727",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig#L169",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/min_addr.c#L17",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/selinux/hooks.c#L4262"
+  ]
+ },
+ {
+  "name": "CONFIG_RANDOMIZE_BASE",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着，可是命令行上有 `nokaslr`。",
+   "ARM64：开机程序没有交来 /chosen/kaslr-seed，UEFI 也没有随机数，内核就还在老地方。没有 UEFI 的小板子常常这样。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L1997",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm64/Kconfig#L2484",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/boot/compressed/kaslr.c#L872"
+  ]
+ },
+ {
+  "name": "CONFIG_RANDOMIZE_MEMORY",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着，可是命令行上有 `nokaslr`：这一项也跟着关掉。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2065",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/mm/kaslr.c#L102"
+  ]
+ },
+ {
+  "name": "CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上打开了它。",
+   "开着 CONFIG_KSTACK_ERASE（旧名 CONFIG_GCC_PLUGIN_STACKLEAK）：每次调用以后栈已经清空，没有东西留给下一次去找。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `randomize_kstack_offset=on`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。 还要有 `CONFIG_RANDOMIZE_KSTACK_OFFSET=y`（5.15 里还没有这一项）。",
+   "内核配置里有 `CONFIG_KSTACK_ERASE=y` 或 `CONFIG_GCC_PLUGIN_STACKLEAK=y`。"
+  ],
+  "not_reported": [
+   "选项开着，可是命令行上有 `randomize_kstack_offset=off`。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L1579",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/init/main.c#L894",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L88"
+  ]
+ },
+ {
+  "name": "CONFIG_LEGACY_VSYSCALL_NONE",
+  "verdict": "not_always",
+  "when_not": [
+   "整个功能没有编译进来：没有 CONFIG_X86_VSYSCALL_EMULATION 时，那一页根本不存在。可是配置里照样写着 CONFIG_LEGACY_VSYSCALL_XONLY=y，规则会报。",
+   "命令行上关掉了它。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `# CONFIG_X86_VSYSCALL_EMULATION is not set`。",
+   "内核命令行里有 `vsyscall=none`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。"
+  ],
+  "not_reported": [
+   "选了 NONE，可是命令行上有 `vsyscall=emulate` 或 `vsyscall=xonly`。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L1259",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2159",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/entry/vsyscall/vsyscall_64.c#L75",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/entry/vsyscall/Makefile#L5"
+  ]
+ },
+ {
+  "name": "CONFIG_X86_VSYSCALL_EMULATION",
+  "verdict": "not_always",
+  "when_not": [
+   "内核选的是 XONLY 或 EMULATE（默认就是）：那一页不用命令行上的什么词就在那里。“带回来”说得太轻。",
+   "命令行改不了：内核配置里有 CONFIG_CMDLINE_OVERRIDE=y，或整个命令行在签了名的 UKI 里。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_LEGACY_VSYSCALL_XONLY=y` 或 `CONFIG_LEGACY_VSYSCALL_EMULATE=y`。",
+   "内核配置里有 `CONFIG_CMDLINE_OVERRIDE=y`；或 /boot/efi/EFI/Linux/*.efi 里有 .cmdline 一段。"
+  ],
+  "not_reported": [],
+  "better": "The page is there, or a start with `vsyscall=` brings it back.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L1259",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2159",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2214"
+  ]
+ },
+ {
+  "name": "CONFIG_COMPAT_VDSO",
+  "verdict": "wrong",
+  "when_not": [
+   "4.19 到现在的内核都是另一种做法：打开它，32 位程序就干脆得不到这一页（vdso32 的默认值从 1 变成 0）。没有什么放在固定的地址。64 位程序不受影响，那一页照样每次在别的地址。",
+   "所以要求没有被破坏。真正的代价是 32 位程序慢一些。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_COMPAT_VDSO=y`；命令行上的 `vdso32=0` 或 `vdso32=1` 会盖过它。"
+  ],
+  "not_reported": [],
+  "better": "32-bit programs get no such page at all, for the sake of old C libraries, and run slower.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2113",
+   "https://github.com/torvalds/linux/blob/v4.19/arch/x86/Kconfig#L2265",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/entry/vdso/vdso32-setup.c#L19"
+  ]
+ },
+ {
+  "name": "CONFIG_ARM64_SW_TTBR0_PAN",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm64/Kconfig#L1854"
+  ]
+ },
+ {
+  "name": "CONFIG_MITIGATION_PAGE_TABLE_ISOLATION",
+  "verdict": "not_always",
+  "when_not": [
+   "这个系统是 Xen 的 PV 客户机：内核自己不做，由 Xen 来做。少见。"
+  ],
+  "how_to_see": [
+   "盘上看不出是在哪一种虚拟机里跑。"
+  ],
+  "not_reported": [
+   "选项开着，可是命令行上有 `pti=off`、`nopti` 或 `mitigations=off`。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2380",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/mm/pti.c#L85",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/kernel/cpu/bugs.c#L3637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/mm/pti.c#L135"
+  ]
+ },
+ {
+  "name": "CONFIG_UNMAP_KERNEL_AT_EL0",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着，可是命令行上有 `kpti=0`，或 `mitigations=off`。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm64/Kconfig#L1833",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm64/kernel/cpufeature.c#L1843"
+  ]
+ },
+ {
+  "name": "CONFIG_MITIGATION_RETPOLINE",
+  "verdict": "not_always",
+  "when_not": [
+   "处理器有“增强的 IBRS”（近几年的 Intel 和 AMD 都有；从哪一年起没有把握）：内核自动用它，不用 retpoline。有没有编译进来都一样，内核的文档也这样说。",
+   "有毛病的 Intel 处理器上开着 CONFIG_MITIGATION_IBRS_ENTRY，内核可以改用 IBRS。"
+  ],
+  "how_to_see": [
+   "处理器是哪一种，盘上看不出。",
+   "内核配置里有 `CONFIG_MITIGATION_IBRS_ENTRY=y`（旧名 `CONFIG_CPU_IBRS_ENTRY=y`），或命令行上有 `spectre_v2=eibrs` 或 `spectre_v2=ibrs`。"
+  ],
+  "not_reported": [
+   "选项开着，可是命令行上有 `spectre_v2=off`、`nospectre_v2` 或 `mitigations=off`。"
+  ],
+  "better": "On processors with that fault and no measure of their own, a program can have code of the kernel tried out, and read what that leaves.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2391",
+   "https://github.com/torvalds/linux/blob/v6.6/arch/x86/kernel/cpu/bugs.c#L1564",
+   "https://github.com/torvalds/linux/blob/v6.6/arch/x86/kernel/cpu/bugs.c#L1442",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2457",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/hw-vuln/spectre.rst#L221"
+  ]
+ },
+ {
+  "name": "CONFIG_CPU_MITIGATIONS",
+  "verdict": "not_always",
+  "when_not": [
+   "旧名 CONFIG_SPECULATION_MITIGATIONS 的内核（6.2 到 6.8）：关掉它只去掉挂在它下面的几样（页表隔离、retpoline、返回跳板等）。对 MDS、L1TF、SSB、TAA 等的措施一直编译在里面，默认也开着。那时“一样也没有”不对。改名以后（6.12 已经是这样）才是真的一样也没有。"
+  ],
+  "how_to_see": [
+   "内核配置里是 `# CONFIG_SPECULATION_MITIGATIONS is not set`，而不是 `# CONFIG_CPU_MITIGATIONS is not set`。"
+  ],
+  "not_reported": [
+   "选项开着，可是命令行上有 `mitigations=off`。这比不编译进来常见得多。",
+   "选项其实在 6.1 以前就有了（6.1 里有），规则从 6.2 才问。"
+  ],
+  "better": "With CONFIG_SPECULATION_MITIGATIONS off: Some of the measures against them are not built in.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2364",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/cpu.c#L3344",
+   "https://github.com/torvalds/linux/blob/v6.6/arch/x86/Kconfig#L2437",
+   "https://github.com/torvalds/linux/blob/v6.6/arch/x86/kernel/cpu/bugs.c#L235",
+   "https://github.com/torvalds/linux/blob/v6.6/kernel/cpu.c#L3194",
+   "https://github.com/torvalds/linux/blob/v6.1/arch/x86/Kconfig#L2446"
+  ]
+ },
+ {
+  "name": "CONFIG_BUG",
+  "verdict": "wrong",
+  "when_not": [
+   "没有这一项时，BUG() 并不是什么都不做。x86 和 ARM64 照样执行那条非法指令，内核照样停下手里的事。别的处理器上，BUG() 变成一个永远的循环：那个处理器核就卡在那里。两种都不会“拿着坏数据往下走”。",
+   "少掉的是说明：是哪个文件、哪一行。WARN() 则什么都不写了。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `# CONFIG_BUG is not set`（要先有 `CONFIG_EXPERT=y`）。"
+  ],
+  "not_reported": [],
+  "better": "It hangs, or stops without a word about where, and its warnings are not written down.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/init/Kconfig#L1668",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/asm-generic/bug.h#L191",
+   "https://github.com/torvalds/linux/blob/v5.10/include/asm-generic/bug.h#L177",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm64/include/asm/bug.h#L17",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/include/asm/bug.h#L113"
+  ]
+ },
+ {
+  "name": "CONFIG_BUG_ON_DATA_CORRUPTION",
+  "verdict": "not_always",
+  "when_not": [
+   "CONFIG_LIST_HARDENED 和 CONFIG_DEBUG_LIST 也都没有开：内核根本不查，一行也不写。那句话说得太轻。没有开这一项的内核多半是这样，因为开它就会带上检查。",
+   "sysctl 或命令行上有 `panic_on_warn=1`：那一行一写，内核就停。",
+   "内核写下一行以后，并不做那一次改动，跳过去再往下走。"
+  ],
+  "how_to_see": [
+   "内核配置里 `CONFIG_LIST_HARDENED` 和 `CONFIG_DEBUG_LIST` 都是 not set。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.panic_on_warn = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。 或命令行上有 `panic_on_warn=1`。"
+  ],
+  "not_reported": [],
+  "better": "It goes on, and writes a line about it only where CONFIG_LIST_HARDENED or CONFIG_DEBUG_LIST is on.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L264",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/bug.h#L95",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/list.h#L89",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/panic.c#L1220"
+  ]
+ },
+ {
+  "name": "CONFIG_LIST_HARDENED",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig.hardening#L245",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L1789"
+  ]
+ },
+ {
+  "name": "CONFIG_DEBUG_CREDENTIALS",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着时，内核只看记录里的一个固定的数对不对。只改 uid 那几个字节的写，它看不到。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/v6.6/lib/Kconfig.debug#L1733",
+   "https://github.com/torvalds/linux/blob/v6.6/kernel/cred.c#L48"
+  ]
+ },
+ {
+  "name": "CONFIG_DEBUG_NOTIFIERS",
+  "verdict": "not_always",
+  "when_not": [
+   "内核用 kCFI 编译：每次按指针调用以前都查对方是不是同一类函数，对不上就停。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_CFI=y` 或 `CONFIG_CFI_CLANG=y`，并且没有 `CONFIG_CFI_PERMISSIVE=y`；命令行上没有 `cfi=off`。"
+  ],
+  "not_reported": [
+   "选项开着时，内核只看那个地址是不是内核里的代码。改成内核里的另一个函数，它就放过去。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L1823",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/notifier.c#L78",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L952"
+  ]
+ },
+ {
+  "name": "CONFIG_DEBUG_SG",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L1813",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/scatterlist.h#L138"
+  ]
+ },
+ {
+  "name": "CONFIG_PANIC_ON_OOPS",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上或 sysctl 文件里打开了它。",
+   "装了 kdump-tools（Debian、Ubuntu）：它装好备用内核以后，自己把 panic_on_oops 设成 1。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `oops=panic`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.panic_on_oops = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "/etc/default/kdump-tools 里有 `USE_KDUMP=1`，并且命令行上有 `crashkernel=`。"
+  ],
+  "not_reported": [
+   "选项开着，可是一个 sysctl 文件写了 `kernel.panic_on_oops = 0`。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L1064",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/panic.c#L1244",
+   "https://manpages.debian.org/buster/kdump-tools/kdump-tools.5.en.html",
+   "https://manpages.ubuntu.com/manpages/lunar/man5/kdump-tools.5.html"
+  ]
+ },
+ {
+  "name": "CONFIG_PANIC_TIMEOUT",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上或 sysctl 文件里另写了秒数。",
+   "有 kdump：内核停下时跳到备用内核，存好内存就重新开机。装了 RHEL 一类的服务器常常这样。",
+   "数大于 600 时，机器不会一直等人来，只是等得久。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `panic=10` 或 `panic=-1`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.panic = 10`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "命令行上有 `crashkernel=`，并且 kdump 的服务是打开的（/etc/systemd/system/*.wants/kdump.service 或 kdump-tools.service）。",
+   "内核配置里的 `CONFIG_PANIC_TIMEOUT` 是 0 还是大于 600 的数。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L1077",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/panic.c#L1218",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/panic.c#L674",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kdump/kdump.rst#L212"
+  ]
+ },
+ {
+  "name": "CONFIG_SECCOMP_FILTER",
+  "verdict": "not_always",
+  "when_not": [
+   "服务还可以用别的办法关起来：AppArmor、SELinux、名字空间、能力。那些管文件和权限，不管哪一个系统调用。所以“关不起来”说得太重，后半句对。"
+  ],
+  "how_to_see": [
+   "/etc/apparmor.d/ 里有这个服务的规则，或 /etc/selinux/config 里是 `SELINUX=enforcing`。",
+   "服务的 .service 文件里有 `ProtectSystem=`、`CapabilityBoundingSet=` 一类的行。"
+  ],
+  "not_reported": [],
+  "better": "No service can be kept from calls it does not need: a hole in one reaches all of the kernel.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/Kconfig#L679",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig#L73",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/systemd.exec.xml#L889"
+  ]
+ },
+ {
+  "name": "CONFIG_SECURITY",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着，可是没有一个模块真的在用：命令行上有 `selinux=0`、`apparmor=0`，或 /etc/selinux/config 里是 `SELINUX=disabled` 或 `permissive`。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig#L73",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig#L268",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/lsm_init.c#L84"
+  ]
+ },
+ {
+  "name": "CONFIG_SECURITY_WRITABLE_HOOKS",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/v6.1/security/Kconfig#L35"
+  ]
+ },
+ {
+  "name": "CONFIG_SECURITY_YAMA",
+  "verdict": "not_always",
+  "when_not": [
+   "SELinux 打开了 deny_ptrace 这个开关（Fedora、RHEL 有，默认关着）：谁也不能看别的程序，同一个账号的也不能。",
+   "程序自己说不许看（PR_SET_DUMPABLE 设为 0，ssh-agent 一类的程序这样做）：同一个账号的别的程序也看不到它。"
+  ],
+  "how_to_see": [
+   "/var/lib/selinux/targeted/active/booleans.local（旧的在 /etc/selinux/targeted/ 下面）里有 `deny_ptrace=1`。在哪一处没有把握。",
+   "第二种在程序里，盘上看不出。"
+  ],
+  "not_reported": [
+   "编译进来了，可是没有启用：它不在 CONFIG_LSM 或命令行的 `lsm=` 里。",
+   "sysctl 里有 `kernel.yama.ptrace_scope = 0`：编译进来了，可是什么也不管。Fedora 44 及以前装着 elfutils-libs 就是这样。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/yama/Kconfig#L2",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/LSM/Yama.rst#L31",
+   "https://docs.redhat.com/en/documentation/Red_Hat_Enterprise_Linux/7/html/SELinux_Users_and_Administrators_Guide/sect-Security-Enhanced_Linux-Working_with_SELinux-Disable_ptrace.html",
+   "https://fedoraproject.org/wiki/Changes/Restrict_ptrace_by_default"
+  ]
+ },
+ {
+  "name": "CONFIG_SECURITY_LANDLOCK",
+  "verdict": "not_always",
+  "when_not": [
+   "程序可以不靠 Landlock 而把自己关起来：普通账号能开用户名字空间时，它换一个自己的目录树（bubblewrap、浏览器都这样做）；AppArmor 的程序可以换到更窄的规则。所以“不能”说得太重。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_USER_NS=y`，并且 sysctl 里没有 `user.max_user_namespaces = 0`。Debian、Ubuntu 还各有自己的开关，没有查到文档，没有把握。"
+  ],
+  "not_reported": [
+   "编译进来了，可是没有启用：它不在 CONFIG_LSM 或命令行的 `lsm=` 里。"
+  ],
+  "better": "A program that wants to give up rights to files has no simple way to do it by itself.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/landlock/Kconfig#L3",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/userspace-api/landlock.rst#L21",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/init/Kconfig#L1245",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/user.rst#L74"
+  ]
+ },
+ {
+  "name": "CONFIG_SECURITY_LOCKDOWN_LSM",
+  "verdict": "not_always",
+  "when_not": [
+   "每一扇门都另外关上了：不许再装模块（kernel.modules_disabled=1）、不许 kexec（kernel.kexec_load_disabled=1）、没有 /dev/mem、/proc/kcore 和 debugfs。要全部有才算，少见。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.kexec_load_disabled = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。 并且内核配置里 `CONFIG_DEVMEM`、`CONFIG_PROC_KCORE` 是 not set。"
+  ],
+  "not_reported": [
+   "编译进来了，可是没有打开：默认是 `CONFIG_LOCK_DOWN_KERNEL_FORCE_NONE=y`，命令行上没有 `lockdown=`，机器也没有开 Secure Boot。root 照样得到内核。这种很常见。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/lockdown/Kconfig#L1",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/lockdown/Kconfig#L27",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/lockdown/lockdown.c#L53",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637"
+  ]
+ },
+ {
+  "name": "CONFIG_SECURITY_DMESG_RESTRICT",
+  "verdict": "not_always",
+  "when_not": [
+   "sysctl 文件里打开了它。这是最常见的做法。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.dmesg_restrict = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。"
+  ],
+  "not_reported": [
+   "只管 dmesg 和 /dev/kmsg。syslog 写的 /var/log/kern.log、/var/log/dmesg 若是人人可读，那些话照样看得到。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig#L10",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L253"
+  ]
+ },
+ {
+  "name": "CONFIG_BPF_UNPRIV_DEFAULT_OFF",
+  "verdict": "not_always",
+  "when_not": [
+   "内核没有 CONFIG_BPF_SYSCALL：bpf() 根本不在，这一项也就不会出现在配置里，规则会报。",
+   "sysctl 文件里关掉了普通账号的 bpf()。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `# CONFIG_BPF_SYSCALL is not set`。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.unprivileged_bpf_disabled = 1` 或 `kernel.unprivileged_bpf_disabled = 2`；内核 5.8 起也可以是命令行上的 `sysctl.…`。"
+  ],
+  "not_reported": [
+   "5.13 到 5.15 的内核已经有这一项（5.15 里有，默认不开），规则从 5.16 才问。",
+   "就算关了，每个程序仍然可以交旧式的小程序（socket 过滤、seccomp）。要求里“只有 root”没有完全做到。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/bpf/Kconfig#L87",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L1661",
+   "https://github.com/torvalds/linux/blob/v5.15/kernel/bpf/Kconfig#L65",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/net.rst#L76"
+  ]
+ },
+ {
+  "name": "CONFIG_BPF_JIT_ALWAYS_ON",
+  "verdict": "not_always",
+  "when_not": [
+   "处理器没有这个毛病：内核自己的名单写明 Cortex-A35、A53、A55 等小核不受影响，解释器就读不出什么。树莓派 3 和许多小板子用的就是它们。"
+  ],
+  "how_to_see": [
+   "盘上看不出处理器；树莓派可以看 /boot/*.dtb 和 /boot/config.txt 猜。"
+  ],
+  "not_reported": [],
+  "better": "On processors with that fault, the interpreter can be made to read any memory.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/bpf/Kconfig#L69",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/arm64/kernel/proton-pack.c#L152"
+  ]
+ },
+ {
+  "name": "CONFIG_LDISC_AUTOLOAD",
+  "verdict": "not_always",
+  "when_not": [
+   "sysctl 文件里关掉了它。",
+   "盘上没有这样的模块，或 modprobe.d 挡住了 tty-ldisc-* 这些名字：没有什么可以装。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `dev.tty.ldisc_autoload = 0`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "/usr/lib/modules/<版本>/modules.alias 里没有 tty-ldisc- 开头的名字，或 /etc/modprobe.d/*.conf 里有 `install n_hdlc /bin/false` 一类的行。"
+  ],
+  "not_reported": [
+   "5.1 以前的内核没有这一项，谁都可以让它装，规则不会报。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/tty/Kconfig#L169",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/tty/tty_ldisc.c#L153",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/tty/tty_io.c#L3629"
+  ]
+ },
+ {
+  "name": "CONFIG_LEGACY_PTYS",
+  "verdict": "not_always",
+  "when_not": [
+   "一个也没有造出来：数目是 0，内核就不登记它们。Ubuntu 在 20.04 以前就是“选项开着、数目为 0”。",
+   "那些设备文件只有 root 能开：内核给的权限是 0600，systemd 的 udev 规则里没有它们。“任何程序都能全占”不成立。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_LEGACY_PTY_COUNT=0`，或命令行上有 `pty.legacy_count=0`。",
+   "/usr/lib/udev/rules.d/50-udev-default.rules 里没有 `KERNEL==\"pty` 的行，/etc/udev/rules.d 也没有给它们写 MODE。"
+  ],
+  "not_reported": [],
+  "better": "Their number is fixed, and a program that may open them can take all of them.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/tty/Kconfig#L134",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/tty/pty.c#L526",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/tty/tty_io.c#L3525",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/base/devtmpfs.c#L195",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/rules.d/50-udev-default.rules.in#L45",
+   "https://lists.ubuntu.com/archives/kernel-team/2020-January/107003.html"
+  ]
+ },
+ {
+  "name": "CONFIG_MODIFY_LDT_SYSCALL",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L2224"
+  ]
+ },
+ {
+  "name": "CONFIG_IA32_EMULATION",
+  "verdict": "not_always",
+  "when_not": [
+   "编译进来了，可是关着：32 位程序装不进来，第二套调用也叫不到。openSUSE Leap 16 和 SLE 16 默认就是这样。6.6 里还没有，6.12 里已经有。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_IA32_EMULATION_DEFAULT_DISABLED=y`，并且命令行上没有 `ia32_emulation=1`。",
+   "内核命令行里有 `ia32_emulation=0`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。"
+  ],
+  "not_reported": [
+   "这一项关着，可是 CONFIG_X86_X32_ABI 开着：另有一套 x32 的调用。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L3047",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/entry/syscall_32.c#L69",
+   "https://src.opensuse.org/pool/grub2-compat-ia32",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L3056"
+  ]
+ },
+ {
+  "name": "CONFIG_BINFMT_MISC",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），而 modprobe.d 把它挡住，或盘上没有这个模块文件：没有地方可写。"
+  ],
+  "how_to_see": [
+   "内核配置里是 `CONFIG_BINFMT_MISC=m`，并且 /etc/modprobe.d/*.conf 里有 `install binfmt_misc /bin/false`；或 /usr/lib/modules/<版本>/ 下面没有 binfmt_misc.ko*。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/Kconfig.binfmt#L145",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/binfmt-misc.rst#L14"
+  ]
+ },
+ {
+  "name": "CONFIG_STRICT_DEVMEM",
+  "verdict": "not_always",
+  "when_not": [
+   "lockdown 开着：/dev/mem 打不开，root 也不行。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `lockdown=integrity` 或 `lockdown=confidentiality`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y` 或 `CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`（发行版的补丁），并且机器开着 Secure Boot；后一半盘上看不出，只能从 /boot/efi/EFI/*/shim*.efi 猜。"
+  ],
+  "not_reported": [
+   "选项开着，可是没有 CONFIG_IO_STRICT_DEVMEM，或命令行上有 `iomem=relaxed`：设备的寄存器还是可以经 /dev/mem 读写。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L1942",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L1962",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/char-mem.c#L608",
+   "https://man7.org/linux/man-pages/man7/kernel_lockdown.7.html",
+   "https://sources.debian.org/src/linux/6.18.9-1/security/lockdown/Kconfig"
+  ]
+ },
+ {
+  "name": "CONFIG_DEVKMEM",
+  "verdict": "not_always",
+  "when_not": [
+   "lockdown 开着：/dev/kmem 和 /dev/mem 走同一道门，打不开。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `lockdown=integrity` 或 `lockdown=confidentiality`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y` 或 `CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`（发行版的补丁），并且机器开着 Secure Boot；后一半盘上看不出，只能从 /boot/efi/EFI/*/shim*.efi 猜。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/v5.10/drivers/char/Kconfig#L337",
+   "https://github.com/torvalds/linux/blob/v5.10/drivers/char/mem.c#L882",
+   "https://github.com/torvalds/linux/blob/v5.10/drivers/char/mem.c#L905",
+   "https://man7.org/linux/man-pages/man7/kernel_lockdown.7.html"
+  ]
+ },
+ {
+  "name": "CONFIG_PROC_KCORE",
+  "verdict": "not_always",
+  "when_not": [
+   "lockdown 开到 confidentiality 一档。只有 integrity 一档不够：它不管读。Secure Boot 自动打开的是 integrity，所以多半救不了这一条。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `lockdown=confidentiality`，或内核配置里有 `CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y`。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/proc/Kconfig#L32",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/proc/kcore.c#L640",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/security.h#L153"
+  ]
+ },
+ {
+  "name": "CONFIG_ACPI_CUSTOM_METHOD",
+  "verdict": "not_always",
+  "when_not": [
+   "lockdown 开着：它不让写。",
+   "debugfs 关着：那个文件就在 debugfs 里，没有 debugfs 就没有它。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `lockdown=integrity` 或 `lockdown=confidentiality`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y` 或 `CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`（发行版的补丁），并且机器开着 Secure Boot；后一半盘上看不出，只能从 /boot/efi/EFI/*/shim*.efi 猜。",
+   "命令行上有 `debugfs=off`，或内核配置里有 `CONFIG_DEBUG_FS_ALLOW_NONE=y`。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/v5.15/drivers/acpi/Kconfig#L446",
+   "https://github.com/torvalds/linux/blob/v6.1/drivers/acpi/custom_method.c#L33",
+   "https://github.com/torvalds/linux/blob/v6.1/drivers/acpi/custom_method.c#L92"
+  ]
+ },
+ {
+  "name": "CONFIG_DEBUG_FS",
+  "verdict": "not_always",
+  "when_not": [
+   "编译进来了，可是不许用：驱动建不了文件，也没有这个文件系统可挂。5.10 里已经有。",
+   "lockdown 开着：能写的文件打不开，只剩人人可读的。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_DEBUG_FS_ALLOW_NONE=y`，并且命令行上没有 `debugfs=on`。",
+   "内核命令行里有 `debugfs=off`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "内核命令行里有 `lockdown=integrity` 或 `lockdown=confidentiality`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y` 或 `CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`（发行版的补丁），并且机器开着 Secure Boot；后一半盘上看不出，只能从 /boot/efi/EFI/*/shim*.efi 猜。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/Kconfig.debug#L732",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/debugfs/inode.c#L911",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/debugfs/file.c#L280",
+   "https://github.com/torvalds/linux/blob/v5.10/lib/Kconfig.debug#L511"
+  ]
+ },
+ {
+  "name": "CONFIG_KEXEC",
+  "verdict": "not_always",
+  "when_not": [
+   "lockdown 开着：没有签名的内核装不进来。kexec_load() 整个不许用。",
+   "sysctl 文件里关掉了 kexec。关了就不能再开。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `lockdown=integrity` 或 `lockdown=confidentiality`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y` 或 `CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`（发行版的补丁），并且机器开着 Secure Boot；后一半盘上看不出，只能从 /boot/efi/EFI/*/shim*.efi 猜。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.kexec_load_disabled = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。"
+  ],
+  "not_reported": [
+   "这一项关着，可是 CONFIG_KEXEC_FILE=y，而且没有 CONFIG_KEXEC_SIG_FORCE：root 用 kexec_file_load() 照样装得进没有签名的内核。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/Kconfig.kexec#L30",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/Kconfig.kexec#L71",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/kexec.c#L222",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L535",
+   "https://man7.org/linux/man-pages/man7/kernel_lockdown.7.html"
+  ]
+ },
+ {
+  "name": "CONFIG_HIBERNATION",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上关掉了它。",
+   "lockdown 开着：不许休眠到盘上。",
+   "没有可写的交换区，或只有内存里的 zram：没有地方可写。服务器和云上的系统多半是这样。",
+   "交换区是加密的：写到盘上的别人读不懂，也改不出有用的东西。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `nohibernate`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "内核命令行里有 `lockdown=integrity` 或 `lockdown=confidentiality`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y` 或 `CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`（发行版的补丁），并且机器开着 Secure Boot；后一半盘上看不出，只能从 /boot/efi/EFI/*/shim*.efi 猜。",
+   "/etc/fstab 里没有 swap 一行，也没有 *.swap 单元；或只有 /etc/systemd/zram-generator.conf。",
+   "/etc/crypttab 里有交换区用的那个名字。"
+  ],
+  "not_reported": [],
+  "better": "Where there is a place to swap to, keys and passwords can be written to the disk, and what is read back can be changed there.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/power/Kconfig#L38",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/power/hibernate.c#L127",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/power/hibernate.c#L1539",
+   "https://man7.org/linux/man-pages/man7/kernel_lockdown.7.html"
+  ]
+ },
+ {
+  "name": "CONFIG_MODULE_SIG",
+  "verdict": "not_always",
+  "when_not": [
+   "开机以后不许再装模块。",
+   "LoadPin 开着：模块只能从第一次用的那个文件系统来；那个文件系统只读时，外来的装不进。",
+   "IMA 的规则要求模块有签名：没有好签名的装不进。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "内核配置里有 `CONFIG_SECURITY_LOADPIN=y` 和 `CONFIG_SECURITY_LOADPIN_ENFORCE=y`，命令行上没有 `loadpin.enforce=0`。",
+   "/etc/ima/ima-policy 里有 `appraise func=MODULE_CHECK`，或命令行上有 `ima_policy=secure_boot`。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/module/Kconfig#L252",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/LSM/LoadPin.rst#L12",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/ABI/testing/ima_policy#L35"
+  ]
+ },
+ {
+  "name": "CONFIG_MODULE_SIG_ALL",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/module/Kconfig#L283"
+  ]
+ },
+ {
+  "name": "CONFIG_MODULE_SIG_FORCE",
+  "verdict": "not_always",
+  "when_not": [
+   "命令行上打开了它。",
+   "lockdown 开着：没有好签名的模块装不进。开着 Secure Boot 的 Debian、Ubuntu、Fedora、RHEL 都是这样，这很常见。",
+   "开机以后不许再装模块。",
+   "内核配置里有 IMA 的 CONFIG_IMA_ARCH_POLICY，并且开着 Secure Boot：它自己把强制打开。"
+  ],
+  "how_to_see": [
+   "内核命令行里有 `module.sig_enforce=1`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "内核命令行里有 `lockdown=integrity` 或 `lockdown=confidentiality`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y` 或 `CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y`。",
+   "内核配置里有 `CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y`（发行版的补丁），并且机器开着 Secure Boot；后一半盘上看不出，只能从 /boot/efi/EFI/*/shim*.efi 猜。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "内核配置里有 `CONFIG_IMA_ARCH_POLICY=y`。"
+  ],
+  "not_reported": [],
+  "better": "A module without one is loaded all the same, unless the machine starts with Secure Boot and the kernel locks itself down then.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/module/Kconfig#L274",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/module/signing.c#L23",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/module/signing.c#L124",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/integrity/ima/ima_efi.c#L30",
+   "https://man7.org/linux/man-pages/man7/kernel_lockdown.7.html",
+   "https://sources.debian.org/src/linux/6.18.9-1/security/lockdown/Kconfig"
+  ]
+ },
+ {
+  "name": "CONFIG_MODULE_SIG_HASH",
+  "verdict": "not_always",
+  "when_not": [
+   "值是 \"sha224\"（6.6 及以前可以选）：规则也报，可是它不是 SHA-1，还没有人能造出两个一样的。",
+   "造两个 SHA-1 一样的模块，要能让签名的人签其中一个。只用自己编译、自己签名的模块时，别人插不进手。"
+  ],
+  "how_to_see": [
+   "内核配置里是 `CONFIG_MODULE_SIG_HASH=\"sha224\"`。",
+   "内核配置里有 `CONFIG_MODULE_SIG_ALL=y`，并且 /usr/lib/modules/<版本>/ 里没有别人签的模块。"
+  ],
+  "not_reported": [],
+  "better": "Two modules with the same SHA-1 hash can be made, and a signature for one fits the other.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/module/Kconfig#L329",
+   "https://github.com/torvalds/linux/blob/v6.6/kernel/module/Kconfig#L244"
+  ]
+ },
+ {
+  "name": "CONFIG_SYN_COOKIES",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "选项开着，可是 sysctl 里有 `net.ipv4.tcp_syncookies = 0`。（另有一行管它。）"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/ipv4/Kconfig#L268",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L988"
+  ]
+ },
+ {
+  "name": "PermitEmptyPasswords",
+  "verdict": "not_always",
+  "when_not": [
+   "不收密码：PasswordAuthentication 和 KbdInteractiveAuthentication 都是 no，或 AuthenticationMethods 里没有密码。这一项就没有用处。",
+   "UsePAM 开着，而 pam_unix 那一行没有 nullok：PAM 不让空密码过。",
+   "AllowUsers、AllowGroups、DenyUsers 把那个账号挡在外面；或它是 root，而 PermitRootLogin 不是 yes。",
+   "没有一个账号的密码是空的：眼下没有什么开着门。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `PasswordAuthentication no` 和 `KbdInteractiveAuthentication no`。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AuthenticationMethods publickey`（每一组里都没有 password 和 keyboard-interactive 也算）。",
+   "/etc/pam.d/sshd 和它带上的 /etc/pam.d/common-auth、system-auth、password-auth 里，pam_unix.so 那一行没有 `nullok`。",
+   "/etc/shadow 里没有一行的第二栏是空的。"
+  ],
+  "not_reported": [
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。",
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。"
+  ],
+  "better": "An account without a password is open to everybody on the network, if the server takes passwords and PAM lets empty ones pass.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1497",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth-passwd.c#L96",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth-pam.c#L494",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth.c#L98"
+  ]
+ },
+ {
+  "name": "PasswordAuthentication",
+  "verdict": "not_always",
+  "when_not": [
+   "root 不在里面：PermitRootLogin 默认是 prohibit-password，root 的密码对了也不让进。所以“所有有密码的账号”几乎总是说多了。",
+   "AuthenticationMethods 要求先有钥匙：没有钥匙的人连密码都试不了。",
+   "AllowUsers、AllowGroups、DenyUsers、DenyGroups 只放几个人进来：别的账号的密码猜对了也没有用。",
+   "账号的登录 shell 不存在：sshd 不让它进（/usr/sbin/nologin 存在，所以不算）。",
+   "OpenSSH 9.8 起默认会冷落猜错的地址几秒到十分钟（PerSourcePenalties）；还能猜，只是慢。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里没有 `PermitRootLogin yes`。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AuthenticationMethods publickey`（每一组里都没有 password 和 keyboard-interactive 也算）。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AllowUsers`、`AllowGroups`、`DenyUsers` 或 `DenyGroups`。",
+   "/etc/passwd 最后一栏写的程序不存在。"
+  ],
+  "not_reported": [
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。",
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。",
+   "这一项是 no，可是 KbdInteractiveAuthentication 是 yes 而且 UsePAM 是 yes：密码照样可以猜。（另有一行管它。）"
+  ],
+  "better": "Whoever reaches the server can guess at the passwords of the accounts it lets in with one.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1493",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1589",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L217",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth-passwd.c#L93",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth.c#L98",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1694"
+  ]
+ },
+ {
+  "name": "KbdInteractiveAuthentication",
+  "verdict": "not_always",
+  "when_not": [
+   "UsePAM 是 no（OpenSSH 自己的默认；Debian、RHEL 的设置文件里写 yes）：Linux 上就没有东西来问，这一项开着也没有用。",
+   "PAM 里问的不是密码，而是一次性的号码。",
+   "root 和 AllowUsers 等挡住的账号不在里面，AuthenticationMethods 也可以把它关掉，同上一行。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里没有 `UsePAM yes`。",
+   "/etc/pam.d/sshd 里没有 pam_unix.so（连同它带上的文件），只有 pam_google_authenticator.so、pam_oath.so 一类。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AuthenticationMethods publickey`（每一组里都没有 password 和 keyboard-interactive 也算）。"
+  ],
+  "not_reported": [
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。",
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。",
+   "旧名 ChallengeResponseAuthentication 写了 yes，是同一项。"
+  ],
+  "better": "Whoever reaches the server can guess at the passwords of the accounts it lets in with one.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1060",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L2184",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth2-chall.c#L113",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/servconf.h#L268"
+  ]
+ },
+ {
+  "name": "PermitRootLogin",
+  "verdict": "not_always",
+  "when_not": [
+   "AllowUsers 里没有 root，或 DenyUsers 里有 root：root 根本进不来。AllowGroups 里没有 root 所在的组也一样。",
+   "值是 forced-commands-only：进来的人只能做钥匙上写明的那一条命令，不是“什么都有”。",
+   "值是 prohibit-password（默认），而 root 没有 authorized_keys，也没有 AuthorizedKeysCommand、TrustedUserCAKeys：没有办法进来。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AllowUsers`、`AllowGroups`、`DenyUsers` 或 `DenyGroups`。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `PermitRootLogin forced-commands-only`。",
+   "没有 /root/.ssh/authorized_keys（或 AuthorizedKeysFile 指的那个文件），设置里也没有 `AuthorizedKeysCommand`、`TrustedUserCAKeys`。"
+  ],
+  "not_reported": [
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。",
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。",
+   "root 进不来，可是有一个账号不要密码就能用 sudo（/etc/sudoers 里的 NOPASSWD）：从它进来以后一样。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1589",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth.c#L98",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth.c#L350"
+  ]
+ },
+ {
+  "name": "HostbasedAuthentication",
+  "verdict": "not_always",
+  "when_not": [
+   "没有一台机器被信任：没有 /etc/ssh/shosts.equiv、/etc/hosts.equiv，IgnoreRhosts 又是默认的 yes。这一项开着也没有人能靠它进来。对方的机器钥匙也要在 ssh_known_hosts 里。"
+  ],
+  "how_to_see": [
+   "盘上没有 /etc/ssh/shosts.equiv 和 /etc/hosts.equiv，也没有 /etc/ssh/ssh_known_hosts；/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里没有 `IgnoreRhosts no`。"
+  ],
+  "not_reported": [
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。",
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。"
+  ],
+  "better": "Whoever takes over a machine that this one trusts is in here, too, once one is listed in /etc/ssh/shosts.equiv or /etc/hosts.equiv.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L863",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth-rhosts.c#L205"
+  ]
+ },
+ {
+  "name": "IgnoreRhosts",
+  "verdict": "not_always",
+  "when_not": [
+   "HostbasedAuthentication 是 no，这是默认的：那些文件只在那种登录里才看，平时没有人看它们。绝大多数系统是这样，那时这句话不成立。",
+   "就算开着，对方的机器钥匙也要先在 ssh_known_hosts 里，光有一个文件不够。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里没有 `HostbasedAuthentication yes`。",
+   "没有 /etc/ssh/ssh_known_hosts，并且有 `IgnoreUserKnownHosts yes`。"
+  ],
+  "not_reported": [
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。"
+  ],
+  "better": "Together with HostbasedAuthentication, a file in somebody's home lets others in without a password.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L968",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L863",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth-rhosts.c#L308"
+  ]
+ },
+ {
+  "name": "StrictModes",
+  "verdict": "not_always",
+  "when_not": [
+   "PubkeyAuthentication 是 no，或 AuthorizedKeysFile 是 none：不看任何人的钥匙文件。",
+   "AuthorizedKeysFile 指到 /etc/ssh/ 下面、只有 root 能写的地方：别人本来就改不了。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `PubkeyAuthentication no` 或 `AuthorizedKeysFile none`。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AuthorizedKeysFile /etc/ssh/…`，并且那个目录是 root 的 0755。"
+  ],
+  "not_reported": [
+   "开着也只看属主和权限位里“组”和“别人”能不能写，不看访问控制表（ACL 的 mask 会显在组的位上，多半能看到）。没有把握。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L2049",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L308",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/misc.c#L2400"
+  ]
+ },
+ {
+  "name": "PermitUserEnvironment",
+  "verdict": "not_always",
+  "when_not": [
+   "值不是 yes，而是一张名单，例如 LANG,LC_*（7.8 起可以）：只收名单上的变量，它们改不了程序怎样跑。规则只认 no，名单也会报。",
+   "那个人写不了自己家里的 ~/.ssh/environment，authorized_keys 也归别人管：他带不进变量。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `PermitUserEnvironment LANG,LC_*` 一类的行，名单里没有 LD_*、PATH、BASH_ENV。",
+   "AuthorizedKeysFile 指到别处，并且那些人的家归 root（sftp 的 chroot 常这样）。"
+  ],
+  "not_reported": [
+   "AcceptEnv 写得太宽（例如 `AcceptEnv *`）：对方带来的变量一样能改程序怎样跑，这里不会报。"
+  ],
+  "better": "Whoever may start only one program here, but can write in his home, can make it run other code with such a variable.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1649",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/session.c#L1067",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L63"
+  ]
+ },
+ {
+  "name": "GSSAPIAuthentication",
+  "verdict": "not_always",
+  "when_not": [
+   "AuthenticationMethods 里没有 gssapi-with-mic：sshd 先看这一种许不许用，不许就不进那段程序。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AuthenticationMethods publickey`（每一组里都没有 password 和 keyboard-interactive 也算）。"
+  ],
+  "not_reported": [
+   "Debian、RHEL 的补丁另有 GSSAPIKeyExchange：它在登录以前就用到同样的程序，要另外关。没有查到文档，没有把握。",
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。",
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L787",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth2.c#L486",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L217"
+  ]
+ },
+ {
+  "name": "Protocol",
+  "verdict": "not_always",
+  "when_not": [
+   "OpenSSH 7.4 起服务器不会第一版了，这个词写了也不看。`Protocol 1` 或 `Protocol 2,1` 留在旧文件里，没有任何作用。现在的系统几乎都是这样。",
+   "7.0 到 7.3 默认编译时也不带第一版；发行版可以自己打开。"
+  ],
+  "how_to_see": [
+   "装的 openssh-server 是 7.4 或更新：/var/lib/dpkg/status、rpm 的数据库、/lib/apk/db/installed 里的版本号。"
+  ],
+  "not_reported": [],
+  "better": "What is sent with the first one can be read and changed on the way. Servers since OpenSSH 7.4 no longer speak it, whatever this line says.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/servconf.h#L261",
+   "https://www.openssh.org/txt/release-7.4",
+   "https://www.openssh.org/txt/release-7.0"
+  ]
+ },
+ {
+  "name": "Ciphers",
+  "verdict": "not_always",
+  "when_not": [
+   "那一行以减号开头，例如 `Ciphers -3des-cbc,*-cbc`：意思是从默认的名单里去掉它们，不是加上。照字面找就会弄反。7.5 起有。",
+   "RHEL、Fedora 一类：名单由整个系统的加密规则定，在 /etc/crypto-policies/back-ends/opensshserver.config 里。sshd_config 里没有写，不等于用的是 OpenSSH 自己的名单。",
+   "弱的是 CBC 时，光听不够：那种攻击要在线上改包，看服务器怎样答；OpenSSH 早有对策，坏包一律读到一样长才断。“听得够久”只对 arcfour 和 3des 说得通。",
+   "名单里写了这一版早已去掉的名字（arcfour、blowfish、cast128）：sshd 不认，起不来，也就谈不上收下它。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里 `Ciphers` 后面第一个字符是 `-`。",
+   "/etc/ssh/sshd_config.d/50-redhat.conf 里有 `Include /etc/crypto-policies/back-ends/opensshserver.config`；RHEL 8 是 sshd.service 从 /etc/crypto-policies/back-ends/opensshserver.config 取 CRYPTO_POLICY。要看那个文件里的那一行。",
+   "`Ciphers` 里只有 *-cbc 一类，没有 3des 和 arcfour。",
+   "装的版本新，而名单里有这些旧名字。"
+  ],
+  "not_reported": [
+   "名单里可以写通配符：`Ciphers aes*` 就带上了 aes128-cbc，字面上却没有 cbc。",
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。"
+  ],
+  "better": "Parts of what is sent with one can be worked out by whoever listens long enough, or changes it on the way.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/kex-names.c#L278",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L438",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/packet.c#L209",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/packet.c#L458",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/servconf.c#L1809",
+   "https://docs.redhat.com/zh-cn/documentation/Red_Hat_Enterprise_Linux/10/html/automating_system_administration_by_using_rhel_system_roles/overriding-the-system-wide-cryptographic-policy-on-an-ssh-server-by-using-the-sshd-rhel-system-role",
+   "https://bugzilla.redhat.com/show_bug.cgi?id=1812854"
+  ]
+ },
+ {
+  "name": "MACs",
+  "verdict": "not_always",
+  "when_not": [
+   "加密方法自带校验：chacha20-poly1305 和 aes-gcm 不用 MACs 里的任何一个。它们排在默认名单的最前面，几乎所有连接都用它们。那时这份名单里有什么都一样。",
+   "Ciphers 里只有这两类：这份名单一次也用不上，话就不成立。",
+   "那一行以减号开头，例如 `MACs -*sha1*,umac-64*`：意思是从默认的名单里去掉它们，不是加上。照字面找就会弄反。7.5 起有。",
+   "RHEL、Fedora 一类：名单由整个系统的加密规则定，在 /etc/crypto-policies/back-ends/opensshserver.config 里。sshd_config 里没有写，不等于用的是 OpenSSH 自己的名单。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里的 `Ciphers` 只有 chacha20-poly1305@openssh.com、aes*-gcm@openssh.com。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里 `MACs` 后面第一个字符是 `-`。",
+   "/etc/ssh/sshd_config.d/50-redhat.conf 里有 `Include /etc/crypto-policies/back-ends/opensshserver.config`；RHEL 8 是 sshd.service 从 /etc/crypto-policies/back-ends/opensshserver.config 取 CRYPTO_POLICY。要看那个文件里的那一行。"
+  ],
+  "not_reported": [
+   "名单里可以写通配符：`MACs hmac-*` 带上了 hmac-sha1。",
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。"
+  ],
+  "better": "With ciphers that need a separate check, one with SHA-1, MD5 or only 64 bits is weaker than the rest of the connection.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/kex.c#L1061",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/myproposal.h#L71",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/myproposal.h#L78",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/kex-names.c#L278",
+   "https://docs.redhat.com/zh-cn/documentation/Red_Hat_Enterprise_Linux/10/html/automating_system_administration_by_using_rhel_system_roles/overriding-the-system-wide-cryptographic-policy-on-an-ssh-server-by-using-the-sshd-rhel-system-role",
+   "https://bugzilla.redhat.com/show_bug.cgi?id=1812854"
+  ]
+ },
+ {
+  "name": "KexAlgorithms",
+  "verdict": "not_always",
+  "when_not": [
+   "那一行以减号开头，例如 `KexAlgorithms -diffie-hellman-group14-sha1`：意思是从默认的名单里去掉它们，不是加上。照字面找就会弄反。7.5 起有。",
+   "RHEL、Fedora 一类：名单由整个系统的加密规则定，在 /etc/crypto-policies/back-ends/opensshserver.config 里。sshd_config 里没有写，不等于用的是 OpenSSH 自己的名单。",
+   "弱的是 …group14-sha1 或 …group-exchange-sha1 时，SHA-1 管的是签名和钥匙怎样算出来；录下来的东西要解开，得破掉 2048 位的 DH，不是破掉 SHA-1。只有 group1（1024 位）这句话说得实在。没有把握。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里 `KexAlgorithms` 后面第一个字符是 `-`。",
+   "/etc/ssh/sshd_config.d/50-redhat.conf 里有 `Include /etc/crypto-policies/back-ends/opensshserver.config`；RHEL 8 是 sshd.service 从 /etc/crypto-policies/back-ends/opensshserver.config 取 CRYPTO_POLICY。要看那个文件里的那一行。"
+  ],
+  "not_reported": [
+   "录下来、以后再解开，对 curve25519、ecdh、diffie-hellman 全都成立，等到有了够大的量子计算机。名单里没有 mlkem768x25519 或 sntrup761x25519 时，规则不会报。新版的 sshd（手边的源码是 10.6）自己会为这种连接写警告。",
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1098",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/kex-names.c#L278",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L2213",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/myproposal.h#L27",
+   "https://docs.redhat.com/zh-cn/documentation/Red_Hat_Enterprise_Linux/10/html/automating_system_administration_by_using_rhel_system_roles/overriding-the-system-wide-cryptographic-policy-on-an-ssh-server-by-using-the-sshd-rhel-system-role",
+   "https://bugzilla.redhat.com/show_bug.cgi?id=1812854"
+  ]
+ },
+ {
+  "name": "MaxAuthTries",
+  "verdict": "not_always",
+  "when_not": [
+   "“记得更少”对密码不对：猜错密码的每一次都用 INFO 记下来，跟这个数无关。只有钥匙和 PAM 问答的头几次不记（到一半才记）。",
+   "不收密码，只收钥匙：没有什么可猜。钥匙多的人反而需要大一点的数。"
+  ],
+  "how_to_see": [
+   "OpenSSH 的源码就是这样，跟盘上的设置无关。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `PasswordAuthentication no` 和 `KbdInteractiveAuthentication no`。"
+  ],
+  "not_reported": [
+   "数小也只管一次连接。换一次连接就从头数；9.8 起 PerSourcePenalties 才管得住来得太多的地址。"
+  ],
+  "better": "More guesses for each connection.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1443",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth.c#L279",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth.c#L280"
+  ]
+ },
+ {
+  "name": "LoginGraceTime",
+  "verdict": "not_always",
+  "when_not": [
+   "PerSourceMaxStartups 设了一个小数（8.5 起可以）：几台机器占不满。",
+   "OpenSSH 9.8 起默认会冷落超时的地址（PerSourcePenalties 的 grace-exceeded）：一台机器占满一次以后，要被拒绝几十秒到十分钟，不能一直占着。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `PerSourceMaxStartups`，不是 none。",
+   "装的 openssh-server 是 9.8 或更新，并且没有 `PerSourcePenalties no`。"
+  ],
+  "not_reported": [
+   "服务启动时另给的选项压过设置文件：/etc/default/ssh 的 SSHD_OPTS（Debian）、/etc/sysconfig/sshd 的 OPTIONS（RHEL 一类）、ssh.service 的 ExecStart 里的 -o。"
+  ],
+  "better": "Before OpenSSH 9.8, a few machines can take up all connections by never logging in.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1217",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1675",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1694",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/servconf.c#L388"
+  ]
+ },
+ {
+  "name": "MaxStartups",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "用 systemd 的 socket 每来一次连接起一个 sshd（sshd.socket 里有 `Accept=yes`）：每个 sshd 只看见自己那一个，MaxStartups 不起作用。真正的上限是 socket 的 MaxConnections，默认 64。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1460",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd.c#L596",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/systemd.socket.xml#L496"
+  ]
+ },
+ {
+  "name": "MaxSessions",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "数小也只管一次连接：一个人可以开许多次连接，每次又有这么多。转发的通道不算在内。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1449",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/session.c#L1683"
+  ]
+ },
+ {
+  "name": "ClientAliveInterval",
+  "verdict": "not_always",
+  "when_not": [
+   "内核自己会问：TCPKeepAlive 默认开着，sysctl 里把 tcp_keepalive_time 改小了，断掉的连接几分钟就没了。默认是两小时，那时这句话对。",
+   "服务器正有东西要发给对方：TCP 重发不成，十几分钟就断（tcp_retries2 默认算出来是 924 秒左右），不用几小时。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `net.ipv4.tcp_keepalive_time = 300`；内核 5.8 起也可以是命令行上的 `sysctl.…`。 并且 /etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里没有 `TCPKeepAlive no`。"
+  ],
+  "not_reported": [
+   "ClientAliveInterval 合格，可是 ClientAliveCountMax 是 0：8.2 起这表示永远不断。另一行会报。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L651",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L2092",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L597",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L853"
+  ]
+ },
+ {
+  "name": "ClientAliveCountMax",
+  "verdict": "not_always",
+  "when_not": [
+   "数大，可是 ClientAliveInterval 小：断开要等的是两个数的乘积。15 秒问一次、问 10 次，两分半钟就断，不算久。",
+   "值是 0，而 OpenSSH 比 8.2 旧（RHEL 8 以前的 8.0 也算，后来补上了新的意思）：第一次问完就断，反而断得最快。那时常用它来赶走不动的人。",
+   "ClientAliveInterval 是 0（默认）：根本不问，这个数大小都一样。久是因为不问，不是因为这个数。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里 `ClientAliveInterval` 乘 `ClientAliveCountMax` 不到 900。",
+   "装的 openssh-server 比 8.2 旧，并且有 `ClientAliveCountMax 0`。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里没有 `ClientAliveInterval`。"
+  ],
+  "not_reported": [],
+  "better": "A connection whose other end is gone stays open for ClientAliveInterval times this number of seconds, or for ever with 0.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L624",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/serverloop.c#L119",
+   "https://answers.launchpad.net/ubuntu/focal/+source/openssh/+changelog",
+   "https://bugzilla.redhat.com/show_bug.cgi?id=2015828"
+  ]
+ },
+ {
+  "name": "X11Forwarding",
+  "verdict": "not_always",
+  "when_not": [
+   "服务器上没有 xauth 这个程序：sshd 就不转发窗口。没有装桌面的服务器常常这样，而 Debian 和 RHEL 的设置文件里写着 yes。",
+   "DisableForwarding 是 yes：它压过这一项。7.4 到 9.9 有毛病，它没有管住 X11，10.0 才改好。"
+  ],
+  "how_to_see": [
+   "没有 /usr/bin/xauth（或 `XAuthLocation` 指的那个文件）。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `DisableForwarding yes`，并且版本是 10.0 或更新。"
+  ],
+  "not_reported": [
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。",
+   "关着也只是 sshd 自己不转发；手册说，进得来的人可以自己装一个来转发。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L2233",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/session.c#L2574",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/session.c#L2568",
+   "https://www.openssh.com/security.html"
+  ]
+ },
+ {
+  "name": "DisableForwarding",
+  "verdict": "not_always",
+  "when_not": [
+   "已经一项一项关了：AllowTcpForwarding no、AllowStreamLocalForwarding no、PermitTunnel no（默认就是 no）。或 PermitOpen none。",
+   "有登录 shell 的人本来就能从这台机器连到别处，用不着转发；这一项只管得住没有 shell 的人。所以“连同没有 shell 的人”才是要紧的，对别人这一项加不了什么。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AllowTcpForwarding no` 和 `AllowStreamLocalForwarding no`；或 `PermitOpen none`。"
+  ],
+  "not_reported": [
+   "7.4 到 9.9 的版本里它没有管住 X11 和 agent 的转发：写了 yes 也没有完全做到。",
+   "有 shell 的人自己装一个转发的程序就行。",
+   "全局的一行是好的，可是一个 Match 段对一部分人或一部分地址又打开了它。"
+  ],
+  "better": "Whoever can log in, even if he may not use a shell, reaches everything the server can reach.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L716",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L176",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/serverloop.c#L1",
+   "https://www.openssh.com/security.html",
+   "https://openssh.com/txt/release-10.0",
+   "https://www.openssh.org/txt/release-7.4"
+  ]
+ },
+ {
+  "name": "AllowUsers",
+  "verdict": "not_always",
+  "when_not": [
+   "有 DenyUsers 或 DenyGroups：那些账号进不来。",
+   "PAM 来管：/etc/pam.d/sshd 里有 pam_access.so、pam_listfile.so 或 pam_succeed_if.so。",
+   "账号的登录 shell 是 nologin 或 false：能证明身份，可是得不到 shell；转发若没有关，还是有用。",
+   "钥匙不从家里取，而从 root 管的一处取（AuthorizedKeysFile /etc/ssh/…），又不收密码：后来的账号自己加不了钥匙。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `DenyUsers` 或 `DenyGroups`。",
+   "/etc/pam.d/sshd 里有没有注释掉的 `pam_access.so`，并且 /etc/security/access.conf 里有规则；还要有 `UsePAM yes`。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `AuthorizedKeysFile /etc/ssh/…` 和 `PasswordAuthentication no`。"
+  ],
+  "not_reported": [
+   "写了 AllowUsers，可是写的是 `*`：等于没有写。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L195",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L695",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth.c#L98",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L2184",
+   "https://man7.org/linux/man-pages/man8/pam_access.8.html"
+  ]
+ },
+ {
+  "name": "LogLevel",
+  "verdict": "not_always",
+  "when_not": [
+   "值是 DEBUG 到 DEBUG3：谁来过、试了几次，它全都写，还多写别的。这句话正好说反。要紧的是它写下了别人的私事。",
+   "值是 QUIET、FATAL 或 ERROR，而 UsePAM 是 yes：PAM 自己还会记下谁登录、谁的密码不对；登录的记录也还在 /var/log/wtmp 和 btmp。sshd 不说，系统别处还说。"
+  ],
+  "how_to_see": [
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `LogLevel DEBUG`、`DEBUG1`、`DEBUG2` 或 `DEBUG3`。",
+   "/etc/ssh/sshd_config 或 /etc/ssh/sshd_config.d/*.conf 里有 `UsePAM yes`，/etc/pam.d/sshd 带上的文件里有 pam_unix.so。"
+  ],
+  "not_reported": [
+   "LogLevel 合格，可是没有东西收下它：没有 rsyslog，journald 又写着 `Storage=none`。"
+  ],
+  "better": "With DEBUG: The server writes down more than who was there, also things that are private.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L1222",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/servconf.h#L157",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/journald.conf.xml#L75"
+  ]
+ },
+ {
+  "name": "addresses",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "命令行上有 `norandmaps`，而没有文件把值写回 2：值是 0。",
+   "值是 2，可是程序不是 PIE：程序自己的代码每次都在同一个地址。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L1209",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/memory.c#L163",
+   "https://www.debian.org/releases/trixie/release-notes/issues.html#etc-sysctl-conf-is-no-longer-honored",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/NEWS#L22602"
+  ]
+ },
+ {
+  "name": "kernel-pointers",
+  "verdict": "not_always",
+  "when_not": [
+   "4.15 起，值是 0 时 %pK 打出来的也是打乱过的数，不是真的地址。只剩 /proc/kallsyms 一类：它在值是 0、并且 perf_event_paranoid 不大于 1 时才给普通账号看。perf_event_paranoid 默认是 2，于是普通账号什么真地址也看不到。发行版的内核大多如此，这时话不成立。",
+   "内核没有 CONFIG_KALLSYMS：没有 /proc/kallsyms。"
+  ],
+  "how_to_see": [
+   "内核的版本是 4.15 或更新，并且 sysctl 文件里没有 `kernel.perf_event_paranoid` 写成 1、0 或 -1。",
+   "内核配置里有 `# CONFIG_KALLSYMS is not set`。"
+  ],
+  "not_reported": [
+   "值合格，可是 dmesg 或日志里的旧话带着地址，而 dmesg 人人可读。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "With perf_event_paranoid at 1 or less: Whoever knows them need not guess in an attack on the kernel.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/ksyms_common.c#L28",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/ksyms_common.c#L14",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/lib/vsprintf.c#L860",
+   "https://github.com/torvalds/linux/blob/v4.19/lib/vsprintf.c#L1943",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L568"
+  ]
+ },
+ {
+  "name": "kernel-messages",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "值是 1，可是 /var/log/kern.log、/var/log/dmesg 或 journal 的文件人人可读：那些话照样看得到。",
+   "没有文件写它，内核也没有把它编译成 1：人人可读，这一行不报。（编译的那一行会报。）"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L253",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig#L10"
+  ]
+ },
+ {
+  "name": "performance-counters",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "值是 2：普通程序仍可以测自己，也就仍碰得到内核的那一部分。要完全关掉得有 Debian（3）、Ubuntu（4）的补丁；上游的内核上写 3 和写 2 一样。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L993",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/events/core.c#L15063"
+  ]
+ },
+ {
+  "name": "other-programs",
+  "verdict": "not_always",
+  "when_not": [
+   "那个程序自己说不许看（PR_SET_DUMPABLE 设为 0，ssh-agent 一类这样做）。",
+   "SELinux 的 deny_ptrace 开着（Fedora、RHEL 有，默认关着）。"
+  ],
+  "how_to_see": [
+   "第一种在程序里，盘上看不出。",
+   "/var/lib/selinux/targeted/active/booleans.local（旧的在 /etc/selinux/targeted/ 下面）里有 `deny_ptrace=1`。在哪一处没有把握。"
+  ],
+  "not_reported": [
+   "Yama 编译进来了，可是不在 CONFIG_LSM 或命令行的 `lsm=` 里：值写成 1 也没有用，连这个文件都没有。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/LSM/Yama.rst#L31",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/yama/yama_lsm.c#L28",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/Kconfig#L268",
+   "https://docs.redhat.com/en/documentation/Red_Hat_Enterprise_Linux/7/html/SELinux_Users_and_Administrators_Guide/sect-Security-Enhanced_Linux-Working_with_SELinux-Disable_ptrace.html",
+   "https://fedoraproject.org/wiki/Changes/Restrict_ptrace_by_default"
+  ]
+ },
+ {
+  "name": "programs-for-the-kernel",
+  "verdict": "not_always",
+  "when_not": [
+   "前面已经写过 1：1 一写就不能再改，后面的文件写 0 会失败，值还是 1。规则若只看最后一个文件，就会报错。"
+  ],
+  "how_to_see": [
+   "按读的次序，前面的 sysctl 文件（或命令行上的 `sysctl.kernel.unprivileged_bpf_disabled=1`）里有 1，后面的文件里才有 0。"
+  ],
+  "not_reported": [
+   "旧式的小程序（socket 过滤、seccomp）不归这一项管，每个程序都能交。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L1661",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L1666"
+  ]
+ },
+ {
+  "name": "translated-programs",
+  "verdict": "not_always",
+  "when_not": [
+   "内核不翻译：`net.core.bpf_jit_enable` 是 0。x86 和 ARM64 在 5.4 及以前，没有 CONFIG_BPF_JIT_ALWAYS_ON 时默认就是 0。",
+   "这个处理器的翻译器是旧式的（MIPS、SPARC 的一部分）：这一项对它不起作用，写 1 也没有用。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `net.core.bpf_jit_enable = 0`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "内核配置里 `CONFIG_BPF_JIT_ALWAYS_ON` 和 `CONFIG_BPF_JIT_DEFAULT_ON` 都没有，并且没有文件把 bpf_jit_enable 写成 1。"
+  ],
+  "not_reported": [
+   "值是 1：只管普通账号交来的程序，root 的不管。这多半是对的，只是说明里要写清。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/net.rst#L96",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/net.rst#L49",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/filter.h#L1809",
+   "https://github.com/torvalds/linux/blob/v5.4/kernel/bpf/core.c#L521",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/kernel/bpf/core.c#L856"
+  ]
+ },
+ {
+  "name": "first-addresses",
+  "verdict": "not_always",
+  "when_not": [
+   "内核带 SELinux，它的规则开着，并且 CONFIG_LSM_MMAP_MIN_ADDR 是 65536：值再小，没有特许的程序也用不了 64 KB 以下。没有被 SELinux 关起来的程序不在内。"
+  ],
+  "how_to_see": [
+   "内核配置里有 `CONFIG_LSM_MMAP_MIN_ADDR=65536`，/etc/selinux/config 里有 `SELINUX=enforcing`。"
+  ],
+  "not_reported": [
+   "32768 就算合格，可是在 x86 和 ARM64 上内核自己的帮助说 65536 才合适。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/selinux/hooks.c#L4262",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/security/min_addr.c#L17",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/mm/Kconfig#L727"
+  ]
+ },
+ {
+  "name": "after-a-mistake",
+  "verdict": "not_always",
+  "when_not": [
+   "装了 kdump-tools（Debian、Ubuntu）而且开着：它装好备用内核以后，把 panic_on_oops 再写成 1，晚于 sysctl 的文件。"
+  ],
+  "how_to_see": [
+   "/etc/default/kdump-tools 里有 `USE_KDUMP=1`，命令行上有 `crashkernel=`。"
+  ],
+  "not_reported": [
+   "没有文件写它，内核也没有编译成 1：内核照样往下走，这一行不报。（编译的那一行会报。）"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L856",
+   "https://manpages.ubuntu.com/manpages/lunar/man5/kdump-tools.5.html"
+  ]
+ },
+ {
+  "name": "emergency-keys",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "命令行上有 `sysrq_always_enabled`：全部打开，写什么值都不看。",
+   "这一项只管键盘和串口。写 /proc/sysrq-trigger 不看它，不过那要 root。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysrq.rst#L84",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L7637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/sysrq.h#L28",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/sysctl.d/50-default.conf#L19"
+  ]
+ },
+ {
+  "name": "links",
+  "verdict": "not_always",
+  "when_not": [
+   "每个账号有自己的 /tmp（pam_namespace）：别人的链接放不进来。服务有 `PrivateTmp=yes` 时，它自己也是这样。 少见；只有 PrivateTmp 常见，可是只管那一个服务。",
+   "只缺 protected_hardlinks，而 /tmp 是另一个文件系统（tmpfs）：硬链接不能跨文件系统，/etc 和 /home 里的文件链不过来。/var/tmp 若在根上还是可以。"
+  ],
+  "how_to_see": [
+   "/etc/security/namespace.conf 里有 /tmp 一行，并且 /etc/pam.d/ 里有 `pam_namespace.so`；或服务的 .service 文件里有 `PrivateTmp=yes`。",
+   "/etc/fstab 里有 /tmp 一行，或 tmp.mount 打开着；sysctl 里只有 `fs.protected_symlinks = 1`。"
+  ],
+  "not_reported": [
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/fs.rst#L229",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/fs.rst#L193",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/sysctl.d/50-default.conf#L61",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/systemd.exec.xml#L788",
+   "https://man7.org/linux/man-pages/man8/pam_namespace.8.html"
+  ]
+ },
+ {
+  "name": "files-of-others",
+  "verdict": "not_always",
+  "when_not": [
+   "每个账号有自己的 /tmp（pam_namespace）：别人的链接放不进来。服务有 `PrivateTmp=yes` 时，它自己也是这样。 少见。"
+  ],
+  "how_to_see": [
+   "/etc/security/namespace.conf 里有 /tmp 一行，并且 /etc/pam.d/ 里有 `pam_namespace.so`；或服务的 .service 文件里有 `PrivateTmp=yes`。"
+  ],
+  "not_reported": [
+   "值是 1：组可写的那种公用目录（粘着位、组可写）不管；要 2 才管。",
+   "4.19 以前的内核没有这两项，写了也没有用。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/fs.rst#L213",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/fs.rst#L175",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/sysctl.d/50-default.conf#L64",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/systemd.exec.xml#L788",
+   "https://man7.org/linux/man-pages/man8/pam_namespace.8.html"
+  ]
+ },
+ {
+  "name": "memory-dumps",
+  "verdict": "not_always",
+  "when_not": [
+   "内存的副本不写成文件：core_pattern 以 | 开头，交给一个程序；那个程序不存（systemd-coredump 的 Storage=none），或是 `|/bin/false`。",
+   "大小的上限是 0（内核给每个程序的默认值），又没有人把它改大，core_pattern 也不是管道：什么也不写。"
+  ],
+  "how_to_see": [
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.core_pattern = |/bin/false`；内核 5.8 起也可以是命令行上的 `sysctl.…`。 或 core_pattern 指 systemd-coredump，并且 /etc/systemd/coredump.conf 里有 `Storage=none`。",
+   "/etc/security/limits.conf、limits.d/ 里没有放开 core，/etc/systemd/system.conf 里没有 `DefaultLimitCORE=`。"
+  ],
+  "not_reported": [
+   "值是 2，副本归 root，可是 core_pattern 指到一个人人可写、早已放好文件的地方。少见。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/fs.rst#L249",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/asm-generic/resource.h#L17",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L144",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/coredump.conf.xml#L75",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/sysctl.d/50-coredump.conf.in#L37"
+  ]
+ },
+ {
+  "name": "redirects",
+  "verdict": "not_always",
+  "when_not": [
+   "ufw 打开着：它开机时读自己的文件，盖过系统的 sysctl 文件。它自带的那一份就把这几项写好了。",
+   "系统转发包（路由器、跑容器的机器）：打开转发时，内核自己把 IPv4 的 all 改成 0，而那时要 all 和网卡两个都是 1 才收，除非后面又有文件把 all 写成 1；IPv6 转发时根本不收。",
+   "IPv6 关着：两项 IPv6 的没有用处。",
+   "防火墙丢掉 ICMP 的这一种（type redirect）。"
+  ],
+  "how_to_see": [
+   "/etc/ufw/ufw.conf 里有 `ENABLED=yes`，并且 /etc/ufw/sysctl.conf 里有 `net/ipv4/conf/all/accept_redirects=0`（用斜线写，没有注释掉）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `net.ipv4.ip_forward = 1` 或 `net.ipv6.conf.all.forwarding = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "命令行上有 `ipv6.disable=1`，或 sysctl 里有 `net.ipv6.conf.all.disable_ipv6 = 1`。",
+   "/etc/nftables.conf 或 /etc/iptables/rules.v4 里有丢掉 redirect 的一行。"
+  ],
+  "not_reported": [
+   "all 和 default 都是 0，可是有一行只给一块网卡写了 1（net.ipv4.conf.eth0.accept_redirects = 1）：不转发时只要有一个是 1 就收。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L1968",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/inetdevice.h#L126",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/ipv4/devinet.c#L2525",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/ipv6/route.c#L4311",
+   "https://manpages.ubuntu.com/manpages/jammy/man8/ufw-framework.8.html",
+   "https://qiita.com/JhonnyBravo/items/f66eef4ccf6de1360454"
+  ]
+ },
+ {
+  "name": "ways-of-the-sender",
+  "verdict": "not_always",
+  "when_not": [
+   "值是 1 的只是 IPv6 的两项：在 Linux 上 0 和 1 一样。内核只看它是不是负数，而且只为移动 IPv6 的那一种（第 2 种）；老的那一种（第 0 种）早就不收。所以那时没有什么变坏，这句话不成立。",
+   "写 1 的是 net.ipv4.conf.all，可是每块网卡都是 0（systemd 自带的文件把 default 和每块网卡都写成 0）：IPv4 要两个都是 1 才收。",
+   "ufw 打开着：它开机时读自己的文件，盖过系统的 sysctl 文件。它自带的那一份就把这几项写好了。"
+  ],
+  "how_to_see": [
+   "值是 1 的只有 `net.ipv6.conf.*.accept_source_route`。",
+   "/usr/lib/sysctl.d/50-default.conf 里有 `net.ipv4.conf.*.accept_source_route = 0`，后面没有文件改它。",
+   "/etc/ufw/ufw.conf 里有 `ENABLED=yes`，并且 /etc/ufw/sysctl.conf 里有 `net/ipv4/conf/all/accept_source_route=0`（用斜线写，没有注释掉）。"
+  ],
+  "not_reported": [
+   "IPv6 写 0 时仍收第 2 种；要完全不收得写 -1。编译时有 CONFIG_IPV6_MIP6 才有它。IPv6 另有分段路由（seg6_enabled、rpl_seg_enabled），这里不看。"
+  ],
+  "better": "With it somebody can get past a firewall, or have answers to an address that is not his. (Only for IPv4: for IPv6, 1 means the same as 0.)",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/ipv6/exthdrs.c#L740",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L2087",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/inetdevice.h#L105",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/sysctl.d/50-default.conf#L30",
+   "https://manpages.ubuntu.com/manpages/jammy/man8/ufw-framework.8.html"
+  ]
+ },
+ {
+  "name": "wrong-senders",
+  "verdict": "not_always",
+  "when_not": [
+   "ufw 打开着：它开机时读自己的文件，盖过系统的 sysctl 文件。它自带的那一份就把这几项写好了。",
+   "防火墙自己查：nftables 的 `fib saddr . iif oif missing drop`，或 iptables 的 rpfilter。",
+   "systemd-networkd 给那块网卡写了 `IPv4ReversePathFilter=strict` 或 `loose`。",
+   "机器只有一块网卡：没有“里面”和“外面”之分，写着自己这个网里地址的包本来就从这块网卡来，内核也分不出。话说的事不会发生。"
+  ],
+  "how_to_see": [
+   "/etc/ufw/ufw.conf 里有 `ENABLED=yes`，并且 /etc/ufw/sysctl.conf 里有 `net/ipv4/conf/all/rp_filter=1`（用斜线写，没有注释掉）。",
+   "/etc/nftables.conf 里有 `fib saddr`，或 /etc/iptables/rules.v4 里有 `-m rpfilter`。",
+   "/etc/systemd/network/*.network 里有 `IPv4ReversePathFilter=`。"
+  ],
+  "not_reported": [
+   "值是 2（宽的一种，systemd 默认写的就是它）：规则算作做到了。可是这句话说的正是“外面的包写着里面的地址”，里面的地址从另一块网卡走得到，宽的一种就放过去。只有 1 才拦得住。",
+   "IPv6 没有这一项：sysctl 管不了，要防火墙来管。",
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L2109",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L2117",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/sysctl.d/50-default.conf#L25",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/systemd.network.xml#L1065",
+   "https://manpages.ubuntu.com/manpages/jammy/man8/ufw-framework.8.html",
+   "https://qiita.com/JhonnyBravo/items/f66eef4ccf6de1360454"
+  ]
+ },
+ {
+  "name": "own-addresses",
+  "verdict": "not_always",
+  "when_not": [
+   "只有 accept_local 是 1，route_localnet 是 0：到 127.0.0.1 的包从外面来还是丢掉。那时可能的是另一件事：包写着这台机器自己的地址当作来处，内核也收。",
+   "route_localnet 是 1，可是防火墙丢掉从外面来、去 127.0.0.0/8 的包（kube-proxy 就是这样补的；没有查到文档，没有把握）。"
+  ],
+  "how_to_see": [
+   "sysctl 里只有 `net.ipv4.conf.all.accept_local = 1`，没有 `route_localnet = 1`。",
+   "/etc/nftables.conf 或 /etc/iptables/rules.v4 里有丢掉 127.0.0.0/8 的一行。"
+  ],
+  "not_reported": [
+   "只给一块网卡写了 1：`net.ipv4.conf.eth0.route_localnet = 1`，或 .network 文件里有 `IPv4RouteLocalnet=yes`。内核把 all 和网卡两个里只要有一个是 1 就算；规则只看 all。"
+  ],
+  "better": "With accept_local alone: The system takes packets from the network that carry its own address as their sender.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L2103",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L2097",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/ipv4/route.c#L2370",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/linux/inetdevice.h#L122",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/systemd.network.xml#L1116"
+  ]
+ },
+ {
+  "name": "questions-to-all",
+  "verdict": "not_always",
+  "when_not": [
+   "值是 0 的只是 icmp_ignore_bogus_error_responses：它只管内核要不要为别人发来的坏答复写一行日志，跟“回答一个网络的问题”没有关系。那时这句话不对。",
+   "另有 icmp_echo_ignore_all = 1：什么问题都不答。",
+   "防火墙丢掉 ICMP 的 echo-request。",
+   "ufw 打开着：它开机时读自己的文件，盖过系统的 sysctl 文件。它自带的那一份就把这几项写好了。"
+  ],
+  "how_to_see": [
+   "sysctl 里只有 `net.ipv4.icmp_ignore_bogus_error_responses = 0`。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `net.ipv4.icmp_echo_ignore_all = 1`；内核 5.8 起也可以是命令行上的 `sysctl.…`。",
+   "/etc/nftables.conf 或 /etc/iptables/rules.v4 里有丢掉 echo-request 的一行。",
+   "/etc/ufw/ufw.conf 里有 `ENABLED=yes`，并且 /etc/ufw/sysctl.conf 里有 `net/ipv4/icmp_echo_ignore_broadcasts=1`（用斜线写，没有注释掉）。"
+  ],
+  "not_reported": [
+   "IPv6 不在内：net.ipv6.icmp.echo_ignore_multicast 默认是 0，发到 ff02::1 的问题照样回答。"
+  ],
+  "better": "With icmp_ignore_bogus_error_responses at 0: Wrong answers from others fill the log.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L1786",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L1849",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L1764",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L3346",
+   "https://manpages.ubuntu.com/manpages/jammy/man8/ufw-framework.8.html"
+  ]
+ },
+ {
+  "name": "floods",
+  "verdict": "not_always",
+  "when_not": [
+   "防火墙用 SYNPROXY 先替服务器回答：它自己算 cookie，不看这一项。少见。"
+  ],
+  "how_to_see": [
+   "/etc/nftables.conf 里有 `synproxy`，或 /etc/iptables/rules.v4 里有 `-j SYNPROXY`。"
+  ],
+  "not_reported": [
+   "写在 /etc/sysctl.conf 里，可是没有人读它：systemd-sysctl 不读这个文件，Debian 13 起也没有了 /etc/sysctl.d/99-sysctl.conf 那个链接。规则若读它，会以为做到了。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/networking/ip-sysctl.rst#L988",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/netfilter/nf_synproxy_core.c#L485"
+  ]
+ },
+ {
+  "name": "atm",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。",
+   "7.4 里 PF_ATMSVC（net-pf-20）已经去掉，只剩 net-pf-8。只挡住 net-pf-8 就够了；规则若两个都要挡，会误报。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 atm.ko。",
+   "内核命令行里有 `module_blacklist=atm` 或 `modprobe.blacklist=atm`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）",
+   "/usr/lib/modules/<版本>/modules.alias 里没有 net-pf-20。"
+  ],
+  "not_reported": [
+   "只写了 `blacklist atm`：别的模块（例如 br2684、网卡的 ATM 驱动）要用它时照样带进来。"
+  ],
+  "better": "",
+  "sources": [
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/atm/common.c#L857",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/atm/pvc.c#L132",
+   "https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/6/html/deployment_guide/blacklisting_a_module"
+  ]
+ },
+ {
+  "name": "can",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。",
+   "这台机器真的接在 CAN 上（车、机器的控制器）：那时要它，不是没有用的驱动。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 can.ko。",
+   "内核命令行里有 `module_blacklist=can` 或 `modprobe.blacklist=can`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）",
+   "/etc/systemd/network/*.network 里有 `[CAN]`，或 /etc/network/interfaces 里有 can0。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/can/af_can.c#L73",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/can/af_can.c#L114",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/systemd.network.xml#L5116"
+  ]
+ },
+ {
+  "name": "dccp",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。",
+   "新内核（6.12 之后，7.4 里已经是这样）把它整个去掉了。那时配置里没有这一项，规则本来也不会报。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 dccp.ko。",
+   "内核命令行里有 `module_blacklist=dccp` 或 `modprobe.blacklist=dccp`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）",
+   "内核配置里没有 CONFIG_IP_DCCP 一行。"
+  ],
+  "not_reported": [
+   "只挡住了 dccp，没有挡 dccp_ipv4、dccp_ipv6：真正的入口是后两个的名字。"
+  ],
+  "better": "",
+  "sources": [
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627",
+   "https://github.com/torvalds/linux/blob/v6.12/net/dccp/Kconfig#L2",
+   "https://github.com/torvalds/linux/blob/v6.12/net/dccp/ipv4.c#L1101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/ipv4/af_inet.c#L307"
+  ]
+ },
+ {
+  "name": "rds",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 rds.ko。",
+   "内核命令行里有 `module_blacklist=rds` 或 `modprobe.blacklist=rds`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）"
+  ],
+  "not_reported": [
+   "Ubuntu 自带的 blacklist-rare-network.conf 里有 `alias net-pf-21 off`：这算挡住了。规则若只找 blacklist 和 install，会误报。"
+  ],
+  "better": "",
+  "sources": [
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/rds/af_rds.c#L1046",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/rds/af_rds.c#L723",
+   "https://bugs.launchpad.net/ubuntu/+source/linux/+bug/1829055/comments/3"
+  ]
+ },
+ {
+  "name": "sctp",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 sctp.ko。",
+   "内核命令行里有 `module_blacklist=sctp` 或 `modprobe.blacklist=sctp`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）"
+  ],
+  "not_reported": [
+   "有一个服务自己要用它（电话网的程序、Kubernetes 的 SCTP 服务），开机时就用 /etc/modules-load.d/ 装上了：挡住别名没有用。"
+  ],
+  "better": "",
+  "sources": [
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/sctp/protocol.c#L1719",
+   "https://access.redhat.com/solutions/6625041"
+  ]
+ },
+ {
+  "name": "tipc",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 tipc.ko。",
+   "内核命令行里有 `module_blacklist=tipc` 或 `modprobe.blacklist=tipc`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/tipc/socket.c#L459",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/tipc/Kconfig#L6"
+  ]
+ },
+ {
+  "name": "cramfs",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 cramfs.ko。",
+   "内核命令行里有 `module_blacklist=cramfs` 或 `modprobe.blacklist=cramfs`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）"
+  ],
+  "not_reported": [
+   "挡住了模块，可是内核把它编译在里面（y）：modprobe.d 管不着。规则应当先看是 y 还是 m。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/cramfs/Kconfig#L2",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/cramfs/inode.c#L989",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/super.c#L876",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "freevxfs",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。",
+   "新内核（6.12 之后，7.4 里已经是这样）把它整个去掉了。那时配置里没有这一项，规则本来也不会报。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 freevxfs.ko。",
+   "内核命令行里有 `module_blacklist=freevxfs` 或 `modprobe.blacklist=freevxfs`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）",
+   "内核配置里没有 CONFIG_VXFS_FS 一行。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/v6.12/fs/freevxfs/Kconfig#L2",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "hfs",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 hfs.ko。",
+   "内核命令行里有 `module_blacklist=hfs` 或 `modprobe.blacklist=hfs`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/hfs/Kconfig#L2",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/hfs/super.c#L486",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/super.c#L876",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "hfsplus",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 hfsplus.ko。",
+   "内核命令行里有 `module_blacklist=hfsplus` 或 `modprobe.blacklist=hfsplus`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/hfsplus/Kconfig#L2",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/hfsplus/super.c#L958",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/super.c#L876",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "jffs2",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。",
+   "它只能从裸的闪存（MTD）上挂，不能从 U 盘或硬盘上挂。普通的电脑和服务器没有这样的闪存，外人带来的盘永远挂不成 JFFS2。",
+   "路由器一类的系统自己的根就是它（OpenWrt 的 rootfs_data）：那时非要它不可。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 jffs2.ko。",
+   "内核命令行里有 `module_blacklist=jffs2` 或 `modprobe.blacklist=jffs2`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）",
+   "内核配置里没有 `CONFIG_MTD=y` 或 m；/etc/fstab 里没有 mtd。",
+   "/etc/fstab 或 /etc/config/fstab、/etc/openwrt_release 说明这是 OpenWrt。"
+  ],
+  "not_reported": [],
+  "better": "Only what lies on a flash chip of the machine itself can be mounted this way: whoever wrote it decides what the driver has to make of it.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/jffs2/Kconfig#L2",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/jffs2/super.c#L295",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "udf",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。",
+   "系统自己要它：看 DVD 的桌面；Azure 上的虚拟机，第一次开机的设置放在一张 UDF 的盘里（没有查到文档，没有把握）。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 udf.ko。",
+   "内核命令行里有 `module_blacklist=udf` 或 `modprobe.blacklist=udf`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）",
+   "/etc/waagent.conf 在，或 /etc/cloud/cloud.cfg.d/ 里说到 Azure。"
+  ],
+  "not_reported": [],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/udf/Kconfig#L2",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/udf/super.c#L142",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/super.c#L876",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "bluetooth",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。",
+   "没有人把那块无线打开：驱动装上以后，内核只让它通电两秒，没有程序接管就关掉。没有装 bluez，或 bluetooth.service 没有打开，就是这样。",
+   "bluetooth.service 开着，可是 /etc/bluetooth/main.conf 里写着 AutoEnable=false（5.65 以前的默认）：要有人去开。",
+   "btusb 被挡住：USB 的适配器用不了，无线那一头就没有了。普通程序开 socket 装上 bluetooth 是另一回事。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 bluetooth.ko。",
+   "内核命令行里有 `module_blacklist=bluetooth` 或 `modprobe.blacklist=bluetooth`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）",
+   "没有 /usr/libexec/bluetooth/bluetoothd，或 /etc/systemd/system/bluetooth.target.wants/ 里没有 bluetooth.service。",
+   "/etc/bluetooth/main.conf 里有 `AutoEnable=false`。",
+   "/etc/modprobe.d/*.conf 里有 `blacklist btusb` 或 `install btusb /bin/false`。"
+  ],
+  "not_reported": [
+   "只写了 `blacklist bluetooth`：插上适配器时 btusb 照样把它带进来。要写 `install bluetooth /bin/false`，或连 btusb 一起挡。"
+  ],
+  "better": "Where the machine has an adapter for it that is switched on, whoever is near enough reaches it by radio.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/net/bluetooth/hci_core.c#L1040",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/include/net/bluetooth/hci.h#L514",
+   "https://lore.kernel.org/all/20220413222425.187199-1-luiz.dentz@gmail.com/",
+   "https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/6/html/deployment_guide/blacklisting_a_module",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "firewire-core",
+  "verdict": "not_always",
+  "when_not": [
+   "插上去的东西默认不能随便读写内存：驱动不打开那个过滤器，参数 remote_dma 默认是关的，4.19 里已经这样。只有对方装成一块盘、firewire-sbp2 去认它时，才给它那一个开。没有 firewire-sbp2 就没有这条路。",
+   "firewire-ohci 被挡住：真正认那块卡的是它，firewire-core 只是跟着它来。只看 firewire-core 会误报。",
+   "机器没有 FireWire 的口：驱动从来不会自己装上。近十年的机器大多没有。",
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。"
+  ],
+  "how_to_see": [
+   "命令行和 /etc/modprobe.d/*.conf 里没有 `firewire_ohci.remote_dma=1`、`options firewire-ohci remote_dma=1`；并且 `CONFIG_FIREWIRE_SBP2` 是 not set，或 modprobe.d 里有 `install firewire-sbp2 /bin/false`。",
+   "/etc/modprobe.d/*.conf 里有 `blacklist firewire-ohci` 或 `install firewire-ohci /bin/false`。",
+   "有没有口，盘上看不出。",
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 firewire-core.ko。",
+   "内核命令行里有 `module_blacklist=firewire-core` 或 `modprobe.blacklist=firewire-core`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）"
+  ],
+  "not_reported": [
+   "只写了 `blacklist firewire-core`：没有用。它没有自己的硬件名字，firewire-ohci 认到卡就把它带进来。"
+  ],
+  "better": "What is plugged in there and says that it is a disk can read and write the memory past the processor, unless the machine keeps devices out of it.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/firewire/ohci.c#L409",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/firewire/ohci.c#L2136",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/firewire/sbp2.c#L1158",
+   "https://github.com/torvalds/linux/blob/v4.19/drivers/firewire/ohci.c#L375",
+   "https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/6/html/deployment_guide/blacklisting_a_module",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "usb-storage",
+  "verdict": "not_always",
+  "when_not": [
+   "USBGuard 开着：不在名单上的 USB 设备都不许用，默认就是挡住。",
+   "USB 设备默认不放行：命令行上有 usbcore.authorized_default=0，或 udev 规则把 authorized 写成 0。",
+   "没有人登录、也没有桌面的机器：插上只多出一块盘，没有人挂它，就没有东西进出。",
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。"
+  ],
+  "how_to_see": [
+   "/etc/systemd/system/*.wants/usbguard.service 在，/etc/usbguard/usbguard-daemon.conf 里不是 `ImplicitPolicyTarget=allow`，/etc/usbguard/rules.conf 不放行存储。",
+   "内核命令行里有 `usbcore.authorized_default=0`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "没有装 udisks2，也没有 /etc/udev/rules.d 里自动挂载的规则。",
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 usb-storage.ko。",
+   "内核命令行里有 `module_blacklist=usb-storage` 或 `modprobe.blacklist=usb-storage`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）"
+  ],
+  "not_reported": [
+   "只写了 `blacklist usb-storage`：新一点的盘走 uas，它要用 usb-storage 里的函数，就把它一起带进来。要写 `install usb-storage /bin/false`，或连 uas 一起挡。",
+   "手机、相机走 MTP，网卡、串口也走 USB：没有 usb-storage 也能搬文件。"
+  ],
+  "better": "Whoever gets to the machine and may mount disks can carry files in and out on a stick.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/usb/storage/Kconfig#L8",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/usb/storage/uas-detect.h#L138",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L8240",
+   "https://manpages.ubuntu.com/manpages/jammy/man5/usbguard-daemon.conf.5.html",
+   "https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/6/html/deployment_guide/blacklisting_a_module",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "uvcvideo",
+  "verdict": "not_always",
+  "when_not": [
+   "编译成模块（m），可是盘上没有这个模块的文件：它在另一个包里，没有装。RHEL 8 起、Fedora 把少用的放进 kernel-modules-extra，默认不装；Ubuntu 有 linux-modules-extra（没有查文档）。配置说有，其实谁也叫不来。",
+   "命令行上挡住了它。",
+   "开机以后不许再装模块，或关掉了自动去装。",
+   "USBGuard 或 usbcore.authorized_default=0 不放行摄像头，同上一行。"
+  ],
+  "how_to_see": [
+   "/usr/lib/modules/<版本>/modules.dep 和 modules.builtin 里都没有 uvcvideo.ko。",
+   "内核命令行里有 `module_blacklist=uvcvideo` 或 `modprobe.blacklist=uvcvideo`（看 grub.cfg 里 linux 开头的行、loader/entries/*.conf 里 options 开头的行、/etc/kernel/cmdline、/boot/cmdline.txt、内核配置里的 CONFIG_CMDLINE）。",
+   "/etc/sysctl.d、/run/sysctl.d、/usr/lib/sysctl.d 里的 *.conf（和有人读的 /etc/sysctl.conf）里有 `kernel.modules_disabled = 1` 或 `kernel.modprobe =`；内核 5.8 起也可以是命令行上的 `sysctl.…`。（后一个是空的。）",
+   "/etc/usbguard/rules.conf 里没有放行 0e:*:* 一类的设备。"
+  ],
+  "not_reported": [
+   "摄像头不是走 UVC 的：新笔记本里接在处理器上的（IPU 一类）、老的 gspca。挡住 uvcvideo，它们照样在。没有把握：没有逐个查。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/drivers/media/usb/uvc/Kconfig#L2",
+   "https://manpages.ubuntu.com/manpages/jammy/man5/usbguard-daemon.conf.5.html",
+   "https://access.redhat.com/articles/3760101",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kernel-parameters.txt#L4286",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L637",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/sysctl/kernel.rst#L627"
+  ]
+ },
+ {
+  "name": "boot",
+  "verdict": "not_always",
+  "when_not": [
+   "/boot 是 FAT（ESP 直接挂在 /boot，systemd-boot 和树莓派这样做）：FAT 里放不下设备文件，也没有 setuid 这一位。缺 nodev、nosuid 没有关系，只有缺 noexec 才算数。",
+   "同一行里有 umask=0077 或 fmask=0077：除了 root，谁也看不见里面的东西，也就启动不了。",
+   "说“只有开机程序读它”不全对：kdump 要读里面的内核，造 initramfs 和造菜单的程序也读里面的 config-* 和内核。它们都不从那里启动程序，要求本身不受影响。"
+  ],
+  "how_to_see": [
+   "/etc/fstab 里 /boot 那一行的第三栏是 `vfat`。",
+   "/etc/fstab 里那一行的第四栏有 `umask=0077`、`fmask=0177` 或 `fmask=0133` 一类（后两个去掉了执行位）。"
+  ],
+  "not_reported": [
+   "/boot 没有自己的一行，就在根上：规则不问，要求也就没有做到。"
+  ],
+  "better": "Nothing there is started once the system runs; anything to be started from it is somebody else's.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/fat/fat.h#L210",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/fat/inode.c#L537",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/Documentation/admin-guide/kdump/kdump.rst#L26"
+  ]
+ },
+ {
+  "name": "boot-efi",
+  "verdict": "not_always",
+  "when_not": [
+   "它是 FAT，几乎每台机器都是：FAT 没有 setuid 这一位，内核给每个文件的权限里也从来不带它。那里不会有“权限更多的程序”，加不加 nosuid 都一样。",
+   "只有放在别的文件系统上时才有意义（例如旧的苹果机器用 HFS+）。没有把握。"
+  ],
+  "how_to_see": [
+   "/etc/fstab 里 /boot/efi 那一行的第三栏是 `vfat`（或 `msdos`）。"
+  ],
+  "not_reported": [],
+  "better": "Its file system keeps no owners and no such rights: this only guards against another file system in its place.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/fat/fat.h#L210",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/fat/inode.c#L537",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/src/shared/dissect-image.c#L2520"
+  ]
+ },
+ {
+  "name": "dev-shm",
+  "verdict": "not_always",
+  "when_not": [
+   "没有文件写它时，systemd 自己挂，已经带着 nosuid 和 nodev，只缺 noexec。若因此说缺了三样，就不对。",
+   "缺的只是 noexec 时，noexec 只挡直接启动。`sh /…/文件`、`python3 /…/文件` 照样跑，因为启动的是 /usr/bin 里的解释器。 这一条说的“放东西来启动”，加了也只少一半。"
+  ],
+  "how_to_see": [
+   "/etc/fstab 里没有 /dev/shm 一行，而盘上有 /usr/lib/systemd/systemd。",
+   "/etc/fstab 里 /dev/shm 那一行已经有 `nosuid,nodev`。"
+  ],
+  "not_reported": [
+   "/etc/fstab 里写着 noexec，可是盘上没有 systemd-remount-fs.service 或别的东西去照着做（例如容器、自己写的 init）。没有把握。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/src/shared/mount-setup.c#L156",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/exec.c#L790"
+  ]
+ },
+ {
+  "name": "home",
+  "verdict": "not_always",
+  "when_not": [
+   "家由 systemd-homed 管：每个家是另挂的一块，默认就带 nodev 和 nosuid。/home 自己那一行缺不缺都一样。少见。",
+   "不用 root 的容器（podman）把整个系统放在家里，里面有 setuid 程序，容器里的 sudo 要用它们。那时“用不着”不对。没有把握（没有查到文档）。"
+  ],
+  "how_to_see": [
+   "/var/lib/systemd/home/ 里有 *.identity。",
+   "/home/<人>/.local/share/containers/storage/ 在。"
+  ],
+  "not_reported": [
+   "/home 没有自己的一行，就在根上：不问，也没有做到。自动挂载（autofs、NFS）的家在 /etc/auto.* 里，不在 fstab 里：缺了也看不到。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/homectl.xml#L1124"
+  ]
+ },
+ {
+  "name": "opt",
+  "verdict": "not_always",
+  "when_not": [
+   "里面本来就有要用的 setuid 程序：Google Chrome 装在 /opt/google/chrome，里面的 chrome-sandbox 归 root、带 setuid。加了 nosuid，它的沙箱就只能靠用户名字空间，那个若也关着，浏览器起不来。同一类用 Electron 做的程序也这样。桌面上常见。"
+  ],
+  "how_to_see": [
+   "/opt/google/chrome/chrome-sandbox 在，权限是 4755；或 /opt/*/chrome-sandbox。"
+  ],
+  "not_reported": [
+   "/opt 没有自己的一行，就在根上：不问。"
+  ],
+  "better": "What is added there later gets no rights the system did not come with. (A browser there may need its sandbox program to be setuid.)",
+  "sources": [
+   "https://chromium.googlesource.com/chromium/src/+show/b4730a0c2773d8f6728946013eb812c6d3975bec/docs/linux_suid_sandbox.md"
+  ]
+ },
+ {
+  "name": "srv",
+  "verdict": "not_always",
+  "when_not": [
+   "里面放着整套系统（chroot）：Debian 的 schroot、sbuild 就用 /srv/chroot/<名字>。里面的 su、sudo、mount 要 setuid 才能用。那时“用不着”不对。"
+  ],
+  "how_to_see": [
+   "/srv/chroot/ 下面有 bin、etc、usr；/etc/schroot/chroot.d/ 里有 `directory=/srv/…`。"
+  ],
+  "not_reported": [
+   "/srv 没有自己的一行，就在根上：不问。"
+  ],
+  "better": "",
+  "sources": [
+   "https://wiki.debian.org/Schroot",
+   "https://lists.debian.org/debian-boot/2019/07/msg00196.html"
+  ]
+ },
+ {
+  "name": "tmp",
+  "verdict": "not_always",
+  "when_not": [
+   "“用不着启动程序”不全对：Debian、Ubuntu 装软件时，debconf 有时把包里的小程序放进 /tmp 再启动。加了 noexec，apt 就报 “Permission denied”（可以用 APT::ExtractTemplates::TempDir 改到别处）。",
+   "缺的只是 noexec 时，noexec 只挡直接启动。`sh /…/文件`、`python3 /…/文件` 照样跑，因为启动的是 /usr/bin 里的解释器。",
+   "每个账号有自己的 /tmp（pam_namespace）：不再是“人人可写”的一处。少见。"
+  ],
+  "how_to_see": [
+   "/etc/apt/apt.conf.d/ 里没有 `APT::ExtractTemplates::TempDir`，而盘是 Debian 或 Ubuntu 的。",
+   "/etc/fstab 或 tmp.mount 里已经有 `nosuid,nodev`。",
+   "/etc/security/namespace.conf 里有 /tmp 一行。"
+  ],
+  "not_reported": [
+   "/tmp 没有自己的一行，tmp.mount 也没有打开：它在根上，不问，要求也就没有做到。"
+  ],
+  "better": "",
+  "sources": [
+   "https://bugs.launchpad.net/bugs/90085",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/units/tmp.mount#L27",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/exec.c#L790",
+   "https://man7.org/linux/man-pages/man8/pam_namespace.8.html"
+  ]
+ },
+ {
+  "name": "var",
+  "verdict": "not_always",
+  "when_not": [
+   "里面放着整套系统：/var/lib/machines（systemd-nspawn）、/var/lib/schroot/chroots、/var/cache/pbuilder、/var/lib/lxc。它们要里面的 setuid 程序，有的还要造设备文件；debootstrap 自己会试着造一个设备文件、跑一个程序，挂着 nodev 或 noexec 就不肯装。",
+   "Docker、podman 的镜像也在 /var/lib/docker、/var/lib/containers，可是容器用的是另挂的 overlay。/var 上的 nosuid 管不到它。没有把握。"
+  ],
+  "how_to_see": [
+   "/var/lib/machines/、/var/lib/schroot/chroots/、/var/cache/pbuilder/ 或 /var/lib/lxc/ 里有东西。"
+  ],
+  "not_reported": [
+   "/var 没有自己的一行，就在根上：不问。"
+  ],
+  "better": "",
+  "sources": [
+   "https://lists.debian.org/debian-boot/2019/07/msg00196.html",
+   "https://discourse.ubuntu.com/t/sbuild-in-a-privledged-lxd-container/37090",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/systemd-nspawn.xml#L2099",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/namespace.c#L6884"
+  ]
+ },
+ {
+  "name": "var-log",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "/var/log 没有自己的一行，在 /var 或根上：不问。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/exec.c#L790"
+  ]
+ },
+ {
+  "name": "var-log-audit",
+  "verdict": "fine",
+  "when_not": [],
+  "how_to_see": [],
+  "not_reported": [
+   "/var/log/audit 没有自己的一行：不问。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/exec.c#L790"
+  ]
+ },
+ {
+  "name": "var-tmp",
+  "verdict": "not_always",
+  "when_not": [
+   "它是 tmpfs，或绑到 /tmp 上而 /tmp 是 tmpfs：重新开机就没有了。“开机以后还在”不成立。",
+   "缺的只是 noexec 时，noexec 只挡直接启动。`sh /…/文件`、`python3 /…/文件` 照样跑，因为启动的是 /usr/bin 里的解释器。"
+  ],
+  "how_to_see": [
+   "/etc/fstab 里有 `tmpfs /var/tmp tmpfs …`，或 `/tmp /var/tmp none bind`。",
+   "/etc/fstab 里 /var/tmp 那一行已经有 `nosuid,nodev`。"
+  ],
+  "not_reported": [
+   "/var/tmp 没有自己的一行：不问。/var 那一行就算有 nodev、nosuid，也没有 noexec，因为 /var 不要求它。"
+  ],
+  "better": "Everybody can write there, and unless it lies in memory, it stays there when the system starts again.",
+  "sources": [
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/docs/TEMPORARY_DIRECTORIES.md#L2",
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/exec.c#L790"
+  ]
+ },
+ {
+  "name": "cron",
+  "verdict": "not_always",
+  "when_not": [
+   "cron 自己先看权限：/etc/crontab、/etc/cron.d 里的文件，只要组或别人能写，或不归 root，它就整个不读，只记一句（cronie 写 BAD FILE MODE，Debian 的手册也这样说）。于是能改的人改了也不会有人替他跑；倒是原来的任务也停了。cron.daily 等目录里的程序 Debian 说也这样查；RHEL 的 run-parts 查不查，没有把握。",
+   "报的是 cron.allow、cron.deny、at.allow、at.deny：改它们的人只能让自己有权用 cron，跑起来还是他自己的身份，不是 root。",
+   "报的是 /var/spool/cron 里某个人自己的那一份：那一份本来就以他的身份跑。Debian 里它归本人，目录是 1730 root:crontab，这是原来就有的样子。",
+   "cron 没有装，或没有打开：没有人去看这些文件（很多包照样把文件放进 /etc/cron.d、/etc/cron.daily）。"
+  ],
+  "how_to_see": [
+   "被报的是哪一个路径、谁能写：普通文件的权限里组或别人有 w，属于第一种；目录可写不属于。",
+   "被报的只有 `*.allow`、`*.deny`。",
+   "被报的只有 /var/spool/cron/ 下面以账号命名的文件，归那个账号。",
+   "没有 /usr/sbin/cron、/usr/sbin/crond、/usr/sbin/anacron；或 /etc/systemd/system/multi-user.target.wants/ 里没有 cron.service、crond.service。"
+  ],
+  "not_reported": [
+   "cron 跑的脚本在别处（/usr/local/bin、/opt、某个人的家里），那里别人能改：这一行不看，坏处一样。",
+   "用 systemd 的 .timer 定时的不在这里，在 startup 那一行。"
+  ],
+  "better": "Whoever can change what cron still reads has his own commands run as root. (A table that others can write to is not read at all.)",
+  "sources": [
+   "https://raw.githubusercontent.com/cronie-crond/cronie/master/src/database.c",
+   "https://manpages.debian.org/wheezy/cron/cron.8.en.html",
+   "https://sources.debian.org/src/cron/3.0pl1-162/cron.8"
+  ]
+ },
+ {
+  "name": "sudo",
+  "verdict": "not_always",
+  "when_not": [
+   "sudo 自己先看：sudoers 不归 root、别人能写、或能写的组不是 root 组，它就不用这个文件，整个 sudo 也常常因此不能用。所以能改的人得不到权限，坏处是谁也用不了 sudo。sudoers.d 里这样的文件被跳过。",
+   "doas（OpenDoas）一样：/etc/doas.conf 组或别人能写，或不归 root，就报错退出。/etc/doas.d 是 Alpine 的补丁，没有查。",
+   "例外要紧：/etc/sudoers.d 这个目录别人能写时，放进去的文件归他自己，不归 root，也会被跳过；可是他能改名、删掉里面 root 的文件。"
+  ],
+  "how_to_see": [
+   "被报的是 /etc/sudoers、/etc/sudoers.d/ 里的文件或 /etc/doas.conf 本身（不是目录），权限里组或别人有 w，或属主不是 root。",
+   "/etc/sudo.conf 里没有给 sudoers_policy 另写 sudoers_uid、sudoers_gid、sudoers_mode。"
+  ],
+  "not_reported": [
+   "权限都好，可是 sudoers 里点名的那个程序，别人能改：一样能做 root。这一行不看。"
+  ],
+  "better": "Sudo and doas do not use such a file, so nobody gets more rights by it, but nobody can become root with them either until that is put right.",
+  "sources": [
+   "https://raw.githubusercontent.com/sudo-project/sudo/main/lib/util/secure_path.c",
+   "https://sudo.ws/pipermail/sudo-users/2024-April/006594.html",
+   "https://docs.cloud.google.com/compute/docs/troubleshooting/troubleshooting-sudoers-file",
+   "https://raw.githubusercontent.com/Duncaen/OpenDoas/master/doas.c"
+  ]
+ },
+ {
+  "name": "polkit",
+  "verdict": "not_always",
+  "when_not": [
+   "报的是 localauthority（/var/lib/polkit-1/localauthority、/etc/polkit-1/localauthority）：polkit 0.106 起不读 .pkla，只读 rules.d 里的 .rules。没有装 polkit-pkla-compat / polkitd-pkla 时，改了没有用。Debian 13 已经没有这个包。",
+   "polkit 没有装，或没有 polkitd：没有人读它们。别的包照样会把 .rules 放进 /usr/share/polkit-1/rules.d。"
+  ],
+  "how_to_see": [
+   "被报的路径里有 `localauthority`，而盘上没有 /etc/polkit-1/rules.d/49-polkit-pkla-compat.rules（或 /usr/share/polkit-1/rules.d/ 下的同名文件）。",
+   "没有 /usr/lib/polkit-1/polkitd、/usr/libexec/polkitd。"
+  ],
+  "not_reported": [
+   "没有列 /usr/share/polkit-1/actions/ 和 /etc/polkit-1/actions/：能改那里的人可以把一件事的默认改成“许可”。"
+  ],
+  "better": "",
+  "sources": [
+   "https://lists.freedesktop.org/archives/polkit-devel/2012-June/000368.html",
+   "https://sources.debian.org/src/policykit-1/126-2/debian/NEWS",
+   "https://lists.debian.org/debian-efi/2025/03/msg00008.html",
+   "https://manpages.ubuntu.com/manpages/noble/man8/pklocalauthority.8.html"
+  ]
+ },
+ {
+  "name": "startup",
+  "verdict": "not_always",
+  "when_not": [
+   "报的是这个系统开机时并不看的文件：systemd 260 起不再看 /etc/init.d、/etc/rc?.d、/etc/rc.local；用 systemd 的盘上 /etc/inittab、/etc/conf.d、/etc/runlevels、/etc/local.d 从来没有人看；/etc/network/ 只有装了 ifupdown 才看。它们常常是旧包或旧版本留下的。",
+   "260 以前，/etc/rc.local 没有执行位时 systemd 也不跑它。",
+   "报的是 /etc/default/* 或 /etc/sysconfig/* 里没有服务会读的一个，或那个服务没有打开。",
+   "报的是 /etc/systemd/*.conf 里只管别的事的文件（journald.conf、timesyncd.conf）：改了能让它不记账，可是不能让它做“他要的任何事”。/etc/systemd/user/ 里的东西以各人自己的身份跑（root 登录时也算）。",
+   "反过来，systemd 看见单元文件人人可写只写一句警告，照样用。所以对真正的单元文件，这句话是对的。"
+  ],
+  "how_to_see": [
+   "有没有 /usr/lib/systemd/systemd，它的包是哪一版（/var/lib/dpkg/status、rpm 的数据库）；有没有 /sbin/openrc、/sbin/ifup。",
+   "`ls -l /etc/rc.local` 有没有 x。",
+   "/etc/systemd/system/*.wants/ 里有没有那个服务；它的 .service 里有没有 `EnvironmentFile=-/etc/default/…`。"
+  ],
+  "not_reported": [
+   "没有列 /usr/lib/systemd/、/usr/lib/udev/（归 programs 那一行管），也没有列服务自己要跑的、放在别处的脚本。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/NEWS#L3190",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/NEWS#L3184",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/src/basic/fs-util.c#L473"
+  ]
+ },
+ {
+  "name": "login-shells",
+  "verdict": "not_always",
+  "when_not": [
+   "报的是没有人用的那种 shell 的文件：/etc/zsh/、/etc/zshrc、/etc/fish/、/etc/csh.* 只有装了那种 shell、又有人拿它登录时才看。",
+   "报的是 /etc/environment、/etc/environment.d/：里面只能写变量，不能写命令。要用 LD_PRELOAD、PATH 一类绕一下才行，还要那个程序肯收。没有把握：没有逐个查。",
+   "同一样东西只在登录时、或只在开终端时看；用 ssh 直接跑一条命令时，多半不看 /etc/profile。"
+  ],
+  "how_to_see": [
+   "/etc/shells 和 /etc/passwd 最后一栏里没有 zsh、fish、csh；/usr/bin 里没有它们。",
+   "被报的只有 /etc/environment 或 /etc/environment.d/ 里的文件。"
+  ],
+  "not_reported": [
+   "没有列 /etc/skel/：能改那里的人，等下一个新账号登录就行。",
+   "没有列 /etc/inputrc、/etc/security/pam_env.conf、/etc/X11/Xsession.d/、/etc/xdg/autostart/：桌面登录时也看。没有把握。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/environment.d.xml#L35"
+  ]
+ },
+ {
+  "name": "library-settings",
+  "verdict": "not_always",
+  "when_not": [
+   "用 musl 的系统（Alpine、OpenWrt）：/etc/ld.so.preload、/etc/ld.so.conf 没有人看，只看 /etc/ld-musl-*.path。",
+   "报的是 ld.so.conf 或 ld.so.conf.d：它们要等 root 下一次跑 ldconfig 才写进 /etc/ld.so.cache，这以前不起作用。装任何一个带库的包都会跑，所以只是晚一点。",
+   "静态的程序不装库，一个也不受影响。"
+  ],
+  "how_to_see": [
+   "有 /lib/ld-musl-*.so.1，没有 /lib64/ld-linux-x86-64.so.2 或 /lib/ld-linux-*.so.*。",
+   "被报的只有 ld.so.conf 那几个；/etc/ld.so.cache 的时间在后。"
+  ],
+  "not_reported": [
+   "没有列 /etc/ld.so.cache：程序真正看的就是它，能改它的人不用等 ldconfig。"
+  ],
+  "better": "",
+  "sources": [
+   "https://man7.org/linux/man-pages/man8/ld.so.8.html",
+   "https://openwall.com/lists/musl/2013/05/18/6",
+   "https://wiki.musl-libc.org/faq"
+  ]
+ },
+ {
+  "name": "name-lookup",
+  "verdict": "not_always",
+  "when_not": [
+   "报的是 /etc/gai.conf：它只管几个地址里先用哪一个，造不出新的地址。",
+   "报的是 /etc/host.conf：它只管 /etc/hosts 里的几个地址给不给全、怎样排，也不能把名字指到别处。",
+   "用 musl 的系统不看 nsswitch.conf 以外的这两个文件，也不看 nsswitch.conf。",
+   "报的是 /etc/resolv.conf，而它是一个链接：链接自己的权限总是 777，不算数，要看它指的文件和那个目录。",
+   "连上以后还要对证书、对 SSH 的机器钥匙：引到别的机器去也骗不过它们。只有不查的程序（明文的 HTTP、邮件、NFS）才上当。这句话本身只说“引过去”，没有错。"
+  ],
+  "how_to_see": [
+   "被报的只有 /etc/gai.conf 或 /etc/host.conf。",
+   "有 /lib/ld-musl-*.so.1。",
+   "`/etc/resolv.conf -> ../run/systemd/resolve/stub-resolv.conf`。"
+  ],
+  "not_reported": [
+   "没有列 /etc/systemd/resolved.conf、/etc/NetworkManager/、/etc/dnsmasq.conf：真正定用哪个服务器的多半在那里。前一个在 startup 那一行里。"
+  ],
+  "better": "",
+  "sources": [
+   "https://man7.org/linux/man-pages/man5/gai.conf.5.html",
+   "https://man7.org/linux/man-pages/man5/host.conf.5.html",
+   "https://openwall.com/lists/musl/2013/05/18/6"
+  ]
+ },
+ {
+  "name": "boot-loader",
+  "verdict": "not_always",
+  "when_not": [
+   "报的是这个机器不用的开机程序的文件：用 systemd-boot 或 UKI 的盘上留着旧的 /boot/grub；/boot/extlinux 在 UEFI 的机器上。",
+   "文件在 FAT 上（/boot/efi、树莓派的 /boot）：FAT 不存权限，看见的权限是挂载时的 umask、fmask 定的。盘没有开机时直接读出来的权限不算数，要看 fstab 那一行。",
+   "“试密码”只对写着密码的那个文件成立。RHEL 一类把它放在 user.cfg 里，只有 root 能读；grub.cfg 里只有 ${GRUB2_PASSWORD} 这个名字，人人可读也不要紧。grubenv 里也没有密码。"
+  ],
+  "how_to_see": [
+   "有 /boot/efi/EFI/systemd/ 或 /boot/efi/EFI/Linux/*.efi，而 /boot/efi/EFI/ 里没有 grub*.efi。",
+   "/etc/fstab 里那一行是 `vfat`，第四栏有 `umask=0077`。",
+   "grub.cfg 里是 `password_pbkdf2 root ${GRUB2_PASSWORD}`，没有 `grub.pbkdf2.` 开头的串。"
+  ],
+  "not_reported": [
+   "没有列 /etc/grub.d/、/etc/default/grub（后一个在 startup 那一行）、/etc/kernel/cmdline：能改它们的人，等下一次生成菜单就行。",
+   "没有列内核和 initramfs 自己（/boot/vmlinuz-*、/boot/initrd*）：能改它们的人更不用改设置。",
+   "ESP 上别的 .efi 程序也没有列。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/fs/fat/fat.h#L210",
+   "https://git.almalinux.org/rpms/grub2/blame/commit/f29388d27ac1c733697d8f64d703a00ac60a4c89/0035-Add-friendly-grub2-password-config-tool-985962.patch",
+   "https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/8/html/managing_monitoring_and_updating_the_kernel/assembly_protecting-grub-with-a-password_managing-monitoring-and-updating-the-kernel"
+  ]
+ },
+ {
+  "name": "ssh-settings",
+  "verdict": "not_always",
+  "when_not": [
+   "报的只是 /etc/ssh/*_key.pub：sshd 拿它跟私钥对，对不上就写一句错，改用从私钥算出来的。改它的人既进不来，也换不了服务器。只有人从这个文件抄指纹时才会上当。",
+   "报的是 /etc/hosts.equiv、/etc/ssh/shosts.equiv：只在 HostbasedAuthentication yes 时才看，默认是 no。",
+   "报的是 dropbear 的文件，而盘上用的是 OpenSSH（或反过来）。"
+  ],
+  "how_to_see": [
+   "被报的只有 `*_key.pub`。",
+   "/etc/ssh/sshd_config 和 sshd_config.d/ 里没有 `HostbasedAuthentication yes`。",
+   "没有 /usr/sbin/dropbear；或没有 /usr/sbin/sshd。"
+  ],
+  "not_reported": [
+   "没有列 AuthorizedKeysFile 指到 /etc/ssh/ 下面的钥匙目录、TrustedUserCAKeys、AuthorizedKeysCommand 指的程序：能改它们的人直接进得来。",
+   "没有列 /etc/ssh/ssh_known_hosts、/etc/ssh/ssh_config：改它们，人会连到假的机器而不知道。"
+  ],
+  "better": "",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd.c#L1696",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/auth-rhosts.c#L205",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L863",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L2119"
+  ]
+ },
+ {
+  "name": "ssh-host-keys",
+  "verdict": "not_always",
+  "when_not": [
+   "OpenSSH 的服务器自己不肯用这样的钥匙：归 root 而组或别人能读，它说 “This private key will be ignored”。那把钥匙这时没有人用。可是以前连过的人还记着它，拿到的人对他们仍然装得像。所以这句话只弱了，没有全错。",
+   "钥匙不在用：sshd_config 的 HostKey 没有点它的名（旧的 ssh_host_dsa_key，10.0 起连 DSA 都不会了）。",
+   "报的是 dropbear 的钥匙，而盘上没有 dropbear。"
+  ],
+  "how_to_see": [
+   "`ls -l /etc/ssh/*_key`：归 root，权限里组或别人有 r。",
+   "/etc/ssh/sshd_config 里的 `HostKey` 行没有它；没有这种行时，默认只有 rsa、ecdsa、ed25519（新版另有 mldsa 两种）。",
+   "没有 /usr/sbin/dropbear。"
+  ],
+  "not_reported": [
+   "HostKey 指到别处（/etc/ssh/keys/、/run/…、/usr/lib/ssh/）：这里只看 /etc/ssh/*_key。",
+   "拿着同一张镜像装出来的许多机器，钥匙都一样：每个有镜像的人都有它。权限再好也没有用。"
+  ],
+  "better": "Whoever has one can pretend to be this machine. OpenSSH does not use a key that others can read.",
+  "sources": [
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/authfile.c#L103",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/servconf.c#L330",
+   "https://openssh.com/txt/release-10.0"
+  ]
+ },
+ {
+  "name": "service-secrets",
+  "verdict": "not_always",
+  "when_not": [
+   "外面的目录已经关着：/etc/ssl/private 在 Debian 是 0710 root:ssl-cert 或 0700 root，别人进不去，里面的文件是 0644 也读不到。/etc/ppp、/etc/NetworkManager/system-connections 也可能是这样。",
+   "文件里没有秘密：包带来的 /etc/chrony.keys、/etc/ppp/chap-secrets、/etc/ipsec.secrets 常常只有注释；/etc/hostapd/*.conf 也可能是没有密码的网。",
+   "/etc/ssl/private 里放的是证书或 DH 参数，不是钥匙。",
+   "NetworkManager 的一份连接，密码不写在里面，而在各人自己的钥匙串里（psk-flags=1）。"
+  ],
+  "how_to_see": [
+   "一层层看上面的目录：有一层对别人没有 x，就读不到。",
+   "文件去掉 # 开头的行以后是空的。",
+   "文件里没有 `PRIVATE KEY` 一行。",
+   "文件里有 `psk-flags=1`，没有 `psk=`。"
+  ],
+  "not_reported": [
+   "服务的密码常常放在这张单子以外：/etc/<服务>/ 里自己的文件、.service 文件里的 `Environment=`、/etc/fstab 里的 `password=`、/root 和各人家里、/opt、/srv。"
+  ],
+  "better": "Any program on the system can read them, unless a directory above keeps it out.",
+  "sources": [
+   "https://sources.debian.org/src/openssl/3.5.2-1/debian/openssl.lintian-overrides",
+   "https://lists.debian.org/debian-apache/2015/03/msg00016.html",
+   "https://lists.debian.org/debian-devel/2015/08/msg00006.html"
+  ]
+ },
+ {
+  "name": "package-sources",
+  "verdict": "not_always",
+  "when_not": [
+   "报的文件不管从哪里装：/etc/apt/ 里的 listchanges.conf、apt.conf.d 里只管显示的几行（不过 apt.conf.d 里别的行可以写命令，那时比这句话还坏）。",
+   "报的钥匙没有人用：/usr/share/keyrings/ 里的一把，没有一个源用 signed-by 点它（没有写 signed-by 的源只看 /etc/apt/trusted.gpg.d/）；/etc/pki/rpm-gpg/ 里的一把，没有一个 gpgkey= 指它。",
+   "系统不用包来更新（整个镜像一起换，/usr 只读）：改源没有用。少见。"
+  ],
+  "how_to_see": [
+   "被报的是哪一个路径。",
+   "`grep -r signed-by /etc/apt/` 和 `grep -r gpgkey= /etc/yum.repos.d/` 里没有它。",
+   "/usr 在 /etc/fstab 里是 `ro`，根是 erofs 或 squashfs。"
+  ],
+  "not_reported": [
+   "没有列 openSUSE 的 /etc/zypp/、Arch 的 /etc/pacman.conf 和 /etc/pacman.d/、Flatpak 的 /var/lib/flatpak/repo/config、Snap、pip、npm：这些系统上什么也不报，其实没有看。没有查文档，没有把握的只是名字全不全。"
+  ],
+  "better": "Whoever can has a say in what the next update installs, or in the commands that run with it.",
+  "sources": [
+   "https://manpages.debian.org/trixie/apt/apt-secure.8.en.html",
+   "https://documentation.ubuntu.com/security/software-integrity/archive-verification/",
+   "https://bugs.launchpad.net/bugs/90085"
+  ]
+ },
+ {
+  "name": "protections",
+  "verdict": "not_always",
+  "when_not": [
+   "报的是没有人读的文件：/etc/sysctl.conf（systemd-sysctl 不读它，见上面的 sysctl 各行）；/etc/hosts.allow、/etc/hosts.deny 只有用 tcp_wrappers 的程序才看，systemd 早就去掉了，OpenSSH 自己也没有了（Debian 另打补丁）。",
+   "报的是没有打开的那一种保护：装着 firewalld 而用的是 nftables.service，/etc/iptables/ 就没有人看；没有 strongSwan 时 /etc/ipsec.conf 也一样。",
+   "报的是 /etc/apparmor.d/ 里的 abstractions、tunables 时，改它会放宽规则，这句话对。"
+  ],
+  "how_to_see": [
+   "有没有 /etc/sysctl.d/99-sysctl.conf 这个链接，或 procps 自己的服务。",
+   "/etc/systemd/system/*.wants/ 里有没有 firewalld.service、nftables.service、netfilter-persistent.service。"
+  ],
+  "not_reported": [
+   "这一行的单子末尾被截断，后面还有什么看不出（多半是 /etc/security/、/etc/pam.d/、/etc/audit/ 一类），所以漏了什么没有把握。"
+  ],
+  "better": "Whoever can switches them off for the next start, where the system reads the file.",
+  "sources": [
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/NEWS#L22602",
+   "https://www.debian.org/releases/trixie/release-notes/issues.html#etc-sysctl-conf-is-no-longer-honored",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/NEWS#L21723"
+  ]
+ },
+ {
+  "name": "login-messages",
+  "verdict": "not_always",
+  "when_not": [
+   "报的是 /etc/update-motd.d/（Ubuntu、Debian）：里面是程序，每次有人登录，pam_motd 就以 root 的身份跑一遍。能改它的人不只是骗人，他直接有了 root。这句话说得太轻，应当另外报，而且排在前面。",
+   "报的是 /etc/issue.net，而 sshd_config 里没有 `Banner`、也没有 telnet：没有人看见它。",
+   "报的是 /etc/motd，而它是一个指到 /run 的链接。"
+  ],
+  "how_to_see": [
+   "被报的路径在 /etc/update-motd.d/ 下面，并且 /etc/pam.d/sshd 或 /etc/pam.d/login 里有 `pam_motd.so`，没有 `noupdate`。",
+   "/etc/ssh/sshd_config 里没有 `Banner /etc/issue.net`。",
+   "`ls -l /etc/motd`。"
+  ],
+  "not_reported": [],
+  "better": "People believe what they read there, also when it asks them for something. What lies in /etc/update-motd.d is run as root at every login.",
+  "sources": [
+   "https://manpages.ubuntu.com/manpages/jammy/man5/update-motd.5.html",
+   "https://ubuntu.com/server/docs/reference/other-tools/pam-motd/",
+   "https://github.com/openssh/openssh-portable/blob/be00e0e67f40230d5d3e3f66a9b4e03d058cfc84/sshd_config.5#L409"
+  ]
+ },
+ {
+  "name": "kernel-addresses",
+  "verdict": "not_always",
+  "when_not": [
+   "发行版的内核：同一个包谁都可以下载，里面的 System.map 一模一样。关上这个文件，什么也没有藏住。只有自己编译的内核，这句话才真的有用。",
+   "旁边的 /boot/vmlinuz-* 人人可读：同样的名字和地址都在里面，有现成的办法拿出来。"
+  ],
+  "how_to_see": [
+   "Debian 的那个文件只有一行，说真的在另一个包里：规则看得出这一种（SecretIf）。",
+   "/boot/vmlinuz-<版本> 归一个包（/var/lib/dpkg/info/linux-image-*.list、rpm 的数据库）。",
+   "`ls -l /boot/vmlinuz-*`：别人有 r。"
+  ],
+  "not_reported": [
+   "/boot/vmlinuz-*、/usr/lib/modules/*/vmlinuz、/usr/lib/debug/ 里的 vmlinux 人人可读：地址照样拿得到，这一行不报。没有把握：没有查到各发行版现在的权限。"
+  ],
+  "better": "On a kernel that was built for this machine alone, an attack reads there how far apart the parts of the kernel lie, and where each one is when the kernel lies at the same place at every start.",
+  "sources": [
+   "https://github.com/torvalds/linux/blob/a79543c10b2022bbe6bc557a4c2f945f3b959e9e/arch/x86/Kconfig#L1997",
+   "https://lists.debian.org/debian-user/2025/10/msg00193.html"
+  ]
+ },
+ {
+  "name": "programs",
+  "verdict": "not_always",
+  "when_not": [
+   "Debian 的 /usr/local 归 root:staff，2775，是老规矩（有 /etc/staff-group-for-usr-local 时就这样）。staff 组默认没有人：谁也改不了。",
+   "能写的那个组里一个人也没有，也没有账号拿它当主组。",
+   "/usr 是只读的（ostree、镜像式的系统、dm-verity）：root 以外的人有没有 w 都写不了。"
+  ],
+  "how_to_see": [
+   "有 /etc/staff-group-for-usr-local；/etc/group 里 `staff:x:50:` 后面是空的；/etc/passwd 第四栏没有 50。",
+   "/etc/group 里那个组最后一栏是空的，/etc/passwd 第四栏里也没有它的号。",
+   "/etc/fstab 里 /usr 那一行有 `ro`，或有 /ostree/，或根是 erofs、squashfs。"
+  ],
+  "not_reported": [
+   "没有列 /opt/ 和各人家里的 ~/.local/bin：root 的定时任务若用到那里的程序，一样。",
+   "属主不是 root 的文件（装坏了的包留下的某个 uid）：标题只说组和访问控制表，属主这一条看不出有没有查。没有把握。"
+  ],
+  "better": "Whoever is in that group puts his own code into what others start, also root.",
+  "sources": [
+   "https://www.debian.org/doc/debian-policy/ch-opersys",
+   "https://lists.debian.org/debian-ctte/2008/06/msg00008.html"
+  ]
+ },
+ {
+  "name": "homes",
+  "verdict": "not_always",
+  "when_not": [
+   "外面的门开着，要紧的里门关着：家是 0755，可是 ~/.ssh 是 0700，私钥、.bash_history、.gnupg 都是 0600。别人看得见文件名，读不到钥匙和密码。ssh、gpg、bash 自己就这样建文件。Debian 11 和 Ubuntu 20.10 及以前默认都是 0755，所以这种最常见。",
+   "不是人的家：服务的账号（/var/www、/var/lib/postgresql、/run/…、/nonexistent、/）写在 /etc/passwd 里，可是没有人在里面打字。",
+   "家由 systemd-homed 或别的办法加密，没有登录时没有挂上：看见的只是一个空目录。"
+  ],
+  "how_to_see": [
+   "~/.ssh 和里面的 id_*、~/.bash_history、~/.gnupg 的权限里别人没有 r。",
+   "/etc/passwd 第三栏小于 1000 或是 65534，最后一栏是 nologin 或 false。",
+   "/var/lib/systemd/home/ 里有 *.identity，或 /home/.ecryptfs 在。"
+  ],
+  "not_reported": [
+   "家关得好好的，可是 umask 是 0022，东西又放在外面（/srv、/tmp、共享目录）：不看。",
+   "组可读（0750）而那个组是大家共用的（users）：别人还是看得见。"
+  ],
+  "better": "What people leave open there can be read by everybody: keys and passwords, too, unless the program that wrote them shut them away.",
+  "sources": [
+   "https://discourse.ubuntu.com/t/private-home-directories-for-ubuntu-21-04-onwards/19533",
+   "https://lists.ubuntu.com/archives/ubuntu-devel/2022-November/042342.html",
+   "https://dyn.manpages.debian.org/bookworm/adduser/adduser.conf.5.en.html",
+   "https://github.com/systemd/systemd/blob/d9cc51212dcbba007b1f55ce5c64c6694bca7767/man/homectl.xml#L1124"
+  ]
+ }
+]
