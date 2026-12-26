@@ -357,6 +357,7 @@ mod tests {
     use std::net::TcpListener;
     use std::os::fd::IntoRawFd;
     use std::os::unix::net::{UnixDatagram, UnixStream};
+    use std::time::Instant;
 
     fn options(directory: &TempDir) -> ServeOptions {
         let mut options = sample();
@@ -574,8 +575,13 @@ mod tests {
         network
             .attach_with(|_| panic!("there is nothing to ask"))
             .expect("nothing to do");
-        // Only QEMU would hold it now.
-        assert!(ours.send(b"a frame").is_err());
+        // Only QEMU would hold it now, and what other tests started while it
+        // could be inherited, until that ends.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while ours.send(b"a frame").is_ok() {
+            assert!(Instant::now() < deadline, "somebody holds the other end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(network.ssh_socket(), None);
         assert_eq!(network.failure(), None);
         network.close();
