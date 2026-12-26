@@ -549,7 +549,20 @@ MH_PROBE="${SYSEMBLE_E2E_DISPLAY_PROBE:-$ROOT/apps/desktop/src-tauri/target/debu
 MH_TARGET_STATE_T="/var/tmp/sysemble-target-t"
 MH_TARGET_STATE_G="/var/tmp/sysemble-target-g"
 
-mh_display_sockets() { find "$SYSEMBLE_HOME/run" -maxdepth 1 -name 'display-*.sock' -print 2>/dev/null; }
+# Where this home's display sockets are made (design 0023 §3): `run/display-`,
+# or the short form when that and the last part would be 100 bytes or more.
+mh_display_stem() {
+  python3 - "$SYSEMBLE_HOME" "$(id -u)" <<'PY'
+import hashlib,os,sys
+normal=sys.argv[1]+'/run/display-'
+if len(os.fsencode(normal))+len('0123456789abcdef.sock')<100: print(normal)
+else: print('/tmp/sysemble-%s/display-%s-' % (sys.argv[2], hashlib.sha256(os.fsencode(os.path.realpath(sys.argv[1]))).hexdigest()[:8]))
+PY
+}
+mh_display_sockets() {
+  local stem; stem=$(mh_display_stem)
+  find "$SYSEMBLE_HOME/run" "${stem%/*}" -maxdepth 1 \( -path "$SYSEMBLE_HOME/run/display-*.sock" -o -path "$stem*.sock" \) -print 2>/dev/null | sort -u
+}
 mh_display_open() { # target-name
   local resp
   resp=$(mh_user target.display "{\"env\":\"$MH_ENV\",\"name\":\"$1\"}")
@@ -569,13 +582,15 @@ mh_connect_no_token() { # socket
 import socket,sys,time
 try:
     s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3); s.connect(sys.argv[1])
-    start=time.time(); data=b''
+    start=time.time(); data=b''; closed=False
     while time.time()-start < 3:
         try: x=s.recv(4096)
         except socket.timeout: break
-        if not x: break
+        # What Linux says of a peer that closed without reading everything.
+        except ConnectionResetError: x=b''
+        if not x: closed=True; break
         data+=x
-    print('bytes=%d elapsed=%.3f closed=%s' % (len(data), time.time()-start, not data))
+    print('bytes=%d elapsed=%.3f closed=%s' % (len(data), time.time()-start, closed))
 except Exception as e:
     print('error=%s' % e)
 PY
@@ -585,13 +600,15 @@ mh_connect_data() { # socket data
 import socket,sys,time
 try:
     s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3); s.connect(sys.argv[1])
-    s.sendall(sys.argv[2].encode('latin1')); start=time.time(); data=b''
+    s.sendall(sys.argv[2].encode('latin1')); start=time.time(); data=b''; closed=False
     while time.time()-start < 3:
         try: x=s.recv(4096)
         except socket.timeout: break
-        if not x: break
+        # What Linux says of a peer that closed without reading everything.
+        except ConnectionResetError: x=b''
+        if not x: closed=True; break
         data+=x
-    print('bytes=%d elapsed=%.3f closed=%s' % (len(data), time.time()-start, not data))
+    print('bytes=%d elapsed=%.3f closed=%s' % (len(data), time.time()-start, closed))
 except Exception as e:
     print('error=%s' % e)
 PY
@@ -661,7 +678,8 @@ r422() {
   mh_display_open t || { fail "R422 target.display did not open: $(printf '%s' "${MH_DISPLAY_RESP:-}" | head -c 300)"; return 0; }
   [ "$MH_DISPLAY_EXPIRES" = 10 ] || mh_add "expires_s=$MH_DISPLAY_EXPIRES, expected 10"
   printf '%s' "$MH_DISPLAY_TOKEN" | grep -Eq '^[0-9a-f]{64}$' || mh_add "token is not 64 hex characters"
-  case "$MH_DISPLAY_SOCKET" in "$SYSEMBLE_HOME/run/"*) ;; *) mh_add "socket=$MH_DISPLAY_SOCKET is not under $SYSEMBLE_HOME/run" ;; esac
+  local stem; stem=$(mh_display_stem)
+  case "$MH_DISPLAY_SOCKET" in "$stem"*) ;; *) mh_add "socket=$MH_DISPLAY_SOCKET does not begin with $stem" ;; esac
   [ "$(file_mode "$MH_DISPLAY_SOCKET" 2>/dev/null)" = 600 ] || mh_add "socket mode is not 600"
   local res; res=$(mh_connect_no_token "$MH_DISPLAY_SOCKET")
   printf '%s' "$res" | grep -q 'bytes=0' || mh_add "no-token connection read bytes/err: $res"
