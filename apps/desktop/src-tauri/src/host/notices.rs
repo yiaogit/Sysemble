@@ -104,6 +104,13 @@ pub enum Tongue {
     En,
 }
 
+/// The machine the app runs on, as its user calls it.
+const HOST: (&str, &str) = if cfg!(target_os = "macos") {
+    ("这台 Mac ", "this Mac")
+} else {
+    ("这台电脑", "this computer")
+};
+
 /// The one sentence a notice says. Workspace names are the only words that
 /// come from outside, and they are names the runtime accepted.
 pub fn sentence(notice: &Notice, tongue: Tongue) -> String {
@@ -147,12 +154,14 @@ pub fn sentence(notice: &Notice, tongue: Tongue) -> String {
                 "An evidence bundle is waiting for your approval to be signed".to_string()
             }
             (Gate::Forward, true) => format!(
-                "agent 想把 {} 的一个端口开到这台 Mac 上，等你批准",
-                place(env)
+                "agent 想把 {} 的一个端口开到{}上，等你批准",
+                place(env),
+                HOST.0
             ),
             (Gate::Forward, false) => format!(
-                "The agent wants to open a port of {} on this Mac; waiting for your approval",
-                place(env)
+                "The agent wants to open a port of {} on {}; waiting for your approval",
+                place(env),
+                HOST.1
             ),
         },
         Notice::Outbound { env } if zh => {
@@ -364,6 +373,21 @@ mod tests {
         approvals: true,
         failures: true,
     };
+
+    #[test]
+    fn a_port_is_opened_on_the_machine_the_user_has() {
+        let notice = Notice::Approval {
+            gate: Gate::Forward,
+            env: Some("dev".to_string()),
+        };
+        let (zh, en) = if cfg!(target_os = "macos") {
+            ("开到这台 Mac 上，", "on this Mac;")
+        } else {
+            ("开到这台电脑上，", "on this computer;")
+        };
+        assert!(sentence(&notice, Tongue::Zh).contains(zh));
+        assert!(sentence(&notice, Tongue::En).contains(en));
+    }
 
     #[test]
     fn what_is_there_at_start_is_not_announced() {

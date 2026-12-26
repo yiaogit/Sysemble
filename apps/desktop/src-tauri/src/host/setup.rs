@@ -205,7 +205,12 @@ impl SetupState {
                 .unwrap_or_else(|| "no base image".to_string());
             self.publish_image(ImageInstallView::unavailable(format!(
                 "{reason}; no installer payload is available (set SYSEMBLE_BUNDLE_DIR or ship \
-                 Contents/Resources/engine-vm)"
+                 {}/engine-vm)",
+                if cfg!(target_os = "macos") {
+                    "Contents/Resources"
+                } else {
+                    "Resources"
+                }
             )));
             return;
         };
