@@ -1376,7 +1376,7 @@ def a_window(box, helper, name):
     box.check(until(lambda: any(event["what"] == "watched no more" for event in qemu()["events"]), 5)
               and program["pid"] not in box.processes(), "the program has gone, and QEMU's client with it")
 
-    for number, what, cause in ((signal.SIGUSR1, "the user closes it", "window"), (signal.SIGHUP, "the program crashes", None)):
+    for number, what, cause in ((signal.SIGUSR1, "the user closes it", "window"), (signal.SIGHUP, "the program crashes", "program")):
         helper.write(json.dumps({"cmd": "window", "id": 9, **show}).encode() + b"\n")
         helper.event("window")
         helper.next("the answer")
@@ -1407,6 +1407,19 @@ def a_window_is_drawn_by_a_program_of_its_own(box):
     helper.ends_with("stop-command", 0, "stop")
     box.check("display: was shown" in helper.stderr(), "the log says that it was seen", tail(helper.stderr()))
     box.nothing_left()
+
+    # The program goes because its picture has ended: it did not end the window.
+    show = {"id": 1, "action": "open", "title": "one", "lang": "zh", "cause": "app"}
+    for what, end, reason, code in (
+            ("the guest powers off under an open window", lambda _: helper.ask("shutdown"), "guest-stopped", 0),
+            ("QEMU dies under an open window", lambda qemu: os.kill(qemu["pid"], signal.SIGKILL), "error", 1)):
+        helper = target(box, "--window-program", WINDOW, scenario={"button_before_ready": "kept"}, **session)
+        helper.event("ready")
+        helper.write(json.dumps({"cmd": "window", **show}).encode() + b"\n")
+        helper.event("window")
+        helper.next("the answer")
+        end(box.record(ppid=helper.pid))
+        helper.ends_with(reason, code, what)
 
 
 @machine_test

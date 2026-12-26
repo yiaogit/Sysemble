@@ -48,6 +48,9 @@ const SETTLING: Duration = Duration::from_secs(5);
 const LEAVING: Duration = Duration::from_secs(2);
 /// For a program that has closed its line to be gone altogether.
 const GOING: Duration = Duration::from_millis(500);
+/// A program loses its picture, and ends, when the machine ends. Whether that
+/// is why it has gone shows within this time.
+const MACHINE_FIRST: Duration = Duration::from_millis(300);
 /// More than this in one line is no line of the program's.
 const LONGEST_LINE: usize = 64 * 1024;
 
@@ -128,6 +131,8 @@ struct Painter {
     partial: Vec<u8>,
     /// It said that the user closed the window.
     leaving: bool,
+    /// It has gone and nobody asked it to; until then it may be the machine.
+    gone: Option<Instant>,
 }
 
 impl Window {
@@ -215,14 +220,16 @@ impl Window {
     pub fn fd(&self) -> Option<RawFd> {
         self.painter
             .as_ref()
+            .filter(|painter| painter.gone.is_none())
             .map(|painter| painter.line.as_raw_fd())
     }
 
     /// How long nothing needs to be done unless the program speaks.
     pub fn rest(&self) -> Option<Duration> {
-        self.doing
-            .as_ref()
-            .map(|doing| doing.until.saturating_duration_since(Instant::now()))
+        let gone = self.painter.as_ref().and_then(|painter| painter.gone);
+        let doing = self.doing.as_ref().map(|doing| doing.until);
+        gone.or(doing)
+            .map(|until| until.saturating_duration_since(Instant::now()))
     }
 
     /// Do what can be done without waiting, and return what is to be said.
@@ -317,6 +324,7 @@ impl Window {
             line,
             partial: Vec::new(),
             leaving: false,
+            gone: None,
         })
     }
 
@@ -329,9 +337,19 @@ impl Window {
         for line in said {
             self.heard(&line);
         }
-        if over {
-            self.painter_is_gone();
+        let Some(painter) = self.painter.as_mut().filter(|_| over) else {
+            return;
+        };
+        // Whoever asks for something now, or did before, is not kept waiting.
+        if !painter.leaving && self.doing.is_none() && self.waiting.is_empty() {
+            let until = painter
+                .gone
+                .get_or_insert_with(|| Instant::now() + MACHINE_FIRST);
+            if *until > Instant::now() {
+                return;
+            }
         }
+        self.painter_is_gone();
     }
 
     fn heard(&mut self, said: &Value) {
@@ -424,16 +442,15 @@ impl Window {
         if unasked {
             sys::write_stderr(&format!("sysemble-vm: warning: {why}"));
         }
-        // Without a cause when nobody asked for it: the history names whoever
-        // closed a window, and here nobody did.
         let cause = told_to.or(by_the_user);
+        let cause = cause.as_deref().unwrap_or("program");
         if self.open {
             if self.fullscreen {
                 self.fullscreen = false;
-                self.changed("fullscreen_exit", cause.as_deref());
+                self.changed("fullscreen_exit", Some(cause));
             }
             self.open = false;
-            self.changed("close", cause.as_deref());
+            self.changed("close", Some(cause));
         }
         match doing {
             Some(doing) if doing.stage == Stage::Leaving => self.finish(&doing, Ok(())),
@@ -927,14 +944,40 @@ mod tests {
         let mut bench = Bench::new("");
         bench.answer(open(1, Some(true)));
         bench.there("end");
-        // Nobody closed it, and the event names nobody.
+        // Nobody closed it, and the events say so.
         assert_eq!(
             short(&bench.next()),
-            ["fullscreen_exit - 3 true false", "close - 4 false false"]
+            [
+                "fullscreen_exit program 3 true false",
+                "close program 4 false false"
+            ]
         );
         assert_eq!(
             short(&bench.answer(open(2, None))),
             ["open app 5 true false", "#2 true 5 true false"]
+        );
+    }
+
+    #[test]
+    fn a_program_that_has_gone_may_have_gone_with_the_machine() {
+        let mut bench = Bench::new("");
+        bench.answer(open(1, None));
+        bench.there("end");
+        bench.assert_picture_is_gone();
+        // Nothing yet: if the machine has ended too, nothing is to be said.
+        while bench.window.fd().is_some() {
+            assert!(bench.window.go_on(&mut |_| Ok(())).is_empty());
+        }
+        assert!(bench.window.is_open());
+        assert!(bench.window.rest().expect("a time to look again") <= MACHINE_FIRST);
+        // But whoever asks is answered at once, and first told what happened.
+        assert_eq!(
+            short(&bench.answer(open(2, None))),
+            [
+                "close program 2 false false",
+                "open app 3 true false",
+                "#2 true 3 true false"
+            ]
         );
     }
 
