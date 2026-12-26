@@ -48,6 +48,9 @@ pub struct VerifyCompareParams {
     /// 动手之后的检查点；省略时现在打一个。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    /// `base` 那一边也重新判，不用以前的判定。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh: bool,
 }
 
 impl MethodParams for VerifyCompareParams {
@@ -69,6 +72,9 @@ pub struct VerdictSide {
     /// 证据的编号。
     pub evidence: String,
     pub result: Verdict,
+    /// 用的是以前的判定时，那一次是什么时候判的；这一次判的没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judged_at: Option<String>,
 }
 
 /// What the same check on two states says about the work between them.

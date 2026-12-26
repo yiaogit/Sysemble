@@ -515,6 +515,23 @@ impl HelperProbe for RealHelperProbe {
     }
 }
 
+/// The programs of the host that the helper starts machines with, as it says
+/// itself. A helper that needs none (macOS) names none; `None` when it does
+/// not answer.
+pub(crate) fn host_programs(helper: &Path) -> Option<Vec<PathBuf>> {
+    let mut command = Command::new(helper);
+    command.args(["probe", "--json"]);
+    let output = run_command_with_timeout(command, HELPER_PROBE_TIMEOUT).ok()?;
+    let value: Value = serde_json::from_slice(&output.stdout).ok()?;
+    let path = |name: &str| Some(PathBuf::from(value.get(name)?.get("path")?.as_str()?));
+    Some(
+        ["qemu", "virtiofsd", "passt"]
+            .into_iter()
+            .filter_map(path)
+            .collect(),
+    )
+}
+
 fn run_command_with_timeout(
     mut command: Command,
     timeout: Duration,

@@ -1881,6 +1881,19 @@ const CLI_VERIFY_COMPARE: &[CliArg] = &[
         choices: &[],
         help: "动手之后的检查点；省略时现在打一个",
     },
+    CliArg {
+        field: "fresh",
+        option: Some("--fresh"),
+        value_name: None,
+        kind: CliValueKind::Bool,
+        required: false,
+        repeatable: false,
+        trailing: false,
+        key_value: false,
+        default: None,
+        choices: &[],
+        help: "动手之前的状态也重新判，不用以前的判定",
+    },
 ];
 
 const CLI_VERIFY_PROBE: &[CliArg] = &[
@@ -4309,7 +4322,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "verify.compare",
         cli: Some("verify compare"),
         summary: "对照：同一份检验，在动手之前与之后的状态上各判一次。",
-        description: "判的是工位自己的状态：检验的被测机定义必须写 `backend: workspace`（`image: checkpoint`、`arch: aarch64`）。`base` 是动手之前的检查点，必须是 `head` 的祖先；`head` 省略时现在打一个。检验内容只读一次，两边用同一份；两台封闭的机器一前一后，各留一份普通的证据，另有一条记录把这一对连起来。`effect`：之前不过、之后过是 `caused`；两边都过是 `already_true`；之前过、之后不过是 `regressed`；两边都不过是 `refuted`；任一边没有结论是 `inconclusive`。这样的检验只能有 `boot`、`wait stage`、送进去的 `copy`、`assert exec`、`assert file_sha256` 与带 `after_s` 的 `fault power_cut`。耗时操作，返回任务号；任务的退出码是 0（`caused`、`already_true`）、1（`refuted`、`regressed`）、2（`inconclusive`）。",
+        description: "判的是工位自己的状态：检验的被测机定义必须写 `backend: workspace`（`image: checkpoint`、`arch: aarch64`）。`base` 是动手之前的检查点，必须是 `head` 的祖先；`head` 省略时现在打一个。检验内容只读一次，两边用同一份；两台封闭的机器一前一后，各留一份普通的证据，另有一条记录把这一对连起来。`base` 那一边以前对照时判过，而且盘的摘要、检验与它用到的文件的摘要、检验机都没有变，就用那一次的判定，不再起机器，`base` 里的 `judged_at` 说是什么时候判的；`fresh` 要求重判。`effect`：之前不过、之后过是 `caused`；两边都过是 `already_true`；之前过、之后不过是 `regressed`；两边都不过是 `refuted`；任一边没有结论是 `inconclusive`。这样的检验只能有 `boot`、`wait stage`、送进去的 `copy`、`assert exec`、`assert file_sha256` 与带 `after_s` 的 `fault power_cut`。耗时操作，返回任务号；任务的退出码是 0（`caused`、`already_true`）、1（`refuted`、`regressed`）、2（`inconclusive`）。",
         streaming: false,
         long_running: true,
         read_only: false,

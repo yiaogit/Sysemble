@@ -22,7 +22,7 @@ use sysemble_api::{
     EvidenceOrigin, InputFile, InputSink, MachineDevices, MachineDisplay, MachineHelper,
     MachineRecord, Outcome, Protection, Reason, Sealed, StepKind, TargetBackend, TargetCopyResult,
     TargetDefinition, TargetExecResult, TargetState, TargetStatusResult, TargetUiResult,
-    TargetWaitResult, TextSource, EXEC_OUTPUT_MAX_BYTES,
+    TargetWaitResult, TextSource, Verdict, VerdictSide, EXEC_OUTPUT_MAX_BYTES,
 };
 use sysemble_env::ResolvedImage;
 
@@ -438,6 +438,107 @@ impl Supervisor {
             mac: record.mac.clone(),
         };
         self.judge_disk(plan, &judged, one, job)
+    }
+
+    /// The verdict of an earlier comparison on the state that `checkpoint`
+    /// holds, where one would come out the same: the disk, the check with
+    /// every file it uses and the machine that judges are what they were.
+    /// `None` when there is none, or when any of it cannot be told.
+    pub(super) fn judged_before(
+        &self,
+        plan: &StatePlan,
+        checkpoint: &str,
+        inputs: &[InputFile],
+        job: &HostJobContext,
+    ) -> Option<VerdictSide> {
+        let record = self.record(&plan.workspace)?;
+        let disk = self.checkpoint_disk_path(&plan.workspace, checkpoint)?;
+        let image = self.resolve_image(Some(&record.image.reference)).ok()?;
+        let helper = std::fs::read(&self.config.helper_program).ok()?;
+        let machine =
+            self.state_machine_record(plan, &image.reference, &hex(Sha256::digest(&helper)));
+        let target_sha256 = hex(Sha256::digest(&plan.target_text));
+        let runs = self.runs_of(&plan.workspace).ok()?;
+        // Of comparisons only: a probe judges the same check with a defect
+        // in the machine, and its evidence looks much the same.
+        let before = runs
+            .runs
+            .iter()
+            .rev()
+            .filter(|run| run.kind == super::compare::COMPARE)
+            .filter(|run| run.check_sha256 == plan.check_sha256)
+            .filter_map(|run| Some((run, run.compare.as_ref()?)))
+            .flat_map(|(run, pair)| [(run, pair.base.as_ref()), (run, pair.head.as_ref())])
+            .filter_map(|(run, side)| Some((run, side?)))
+            .filter(|(_, side)| side.judged_at.is_none() && side.result != Verdict::Inconclusive);
+        let mut digest = None;
+        for (run, side) in before {
+            let Some(manifest) = self.evidence().manifest_of(&side.evidence) else {
+                continue;
+            };
+            let Some(mut judge) = manifest.machine.clone() else {
+                continue;
+            };
+            let judged_disk = judge.checkpoint_sha256.take();
+            let alike = manifest.job == run.job
+                && manifest.verdict == side.result
+                && judge == machine
+                && manifest.inputs.check_sha256 == plan.check_sha256
+                && manifest.inputs.target_sha256 == target_sha256
+                && manifest.inputs.files == inputs
+                && manifest.inputs.runtime_version == env!("CARGO_PKG_VERSION")
+                && manifest.inputs.base_image_sha256.as_ref() == Some(&record.image.disk_sha256)
+                && manifest.runs.len() == plan.repeat as usize;
+            if !alike || judged_disk.is_none() {
+                continue;
+            }
+            // Read through once at most, and only when the rest is alike.
+            let now = match &digest {
+                Some(now) => now,
+                None => {
+                    let (now, _) = self
+                        .carried
+                        .digests
+                        .of(&disk, &|| !job.cancelled())
+                        .ok()??;
+                    digest.insert(now)
+                }
+            };
+            if judged_disk.as_ref() != Some(now) || !self.same_programs_since(&run.at) {
+                continue;
+            }
+            // It still is what was registered.
+            let intact = self
+                .oplog()
+                .and_then(|oplog| self.evidence().verify(oplog, Some(&side.evidence)))
+                .is_ok_and(|verified| verified.checked == [side.evidence.clone()]);
+            if intact {
+                return Some(VerdictSide {
+                    checkpoint: Some(checkpoint.to_string()),
+                    evidence: side.evidence.clone(),
+                    result: side.result,
+                    judged_at: Some(manifest.created_at),
+                });
+            }
+        }
+        None
+    }
+
+    /// Whether the host's programs that make a machine are those of `at`.
+    /// The evidence does not name them; on macOS there are none.
+    fn same_programs_since(&self, at: &str) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Some(at) = crate::oplog::parse_timestamp(at) else {
+            return false;
+        };
+        crate::doctor::host_programs(&self.config.helper_program).is_some_and(|programs| {
+            programs.iter().all(|program| {
+                // By when the file was put there: its own time is the
+                // packager's.
+                std::fs::metadata(program)
+                    .is_ok_and(|found| found.ctime() * 1000 + found.ctime_nsec() / 1_000_000 < at)
+            })
+        })
     }
 
     /// One sealed verdict on a copy of `judged`, with its evidence.

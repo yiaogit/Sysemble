@@ -3077,6 +3077,8 @@
         { class: "side-box" },
         h("div", { class: "sub", text: label }),
         side && side.evidence ? h("div", { class: "marks" }, side.result ? mark(side.result) : null, evidenceLink(side.evidence)) : h("div", { class: "sub", text: t("pair.none") }),
+        // Nothing had changed since, so it was not judged once more.
+        side && side.judged_at ? h("div", { class: "sub", text: t("pair.judged", { when: I.relative(side.judged_at) }) }) : null,
       );
     return h("div", { class: "sides" }, box(t(kind === "probe" ? "pair.control" : "pair.before"), base), box(t(kind === "probe" ? "pair.defect" : "pair.after"), head));
   }

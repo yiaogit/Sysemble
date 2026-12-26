@@ -1979,12 +1979,18 @@ fn job_wait(data: &Value) -> Vec<String> {
 /// One side of a comparison: its evidence, what it came to, on which state.
 fn verdict_side(side: Option<&Value>) -> String {
     match side.filter(|side| side.is_object()) {
-        Some(side) => format!(
-            "{} {} {}",
-            text(side, "checkpoint"),
-            text(side, "result"),
-            text(side, "evidence")
-        ),
+        Some(side) => {
+            let judged = match side.get("judged_at").and_then(Value::as_str) {
+                Some(at) => format!(" (judged {at})"),
+                None => String::new(),
+            };
+            format!(
+                "{} {} {}{judged}",
+                text(side, "checkpoint"),
+                text(side, "result"),
+                text(side, "evidence")
+            )
+        }
         None => "-".to_string(),
     }
 }
