@@ -2,8 +2,10 @@
 """The app of the Linux package from its tree, with a real workspace. The app
 stays in the background: no window is opened and no notice is posted.
 
-  real.py TREE STATE IMAGE     STATE: a new directory, on a file system that
-                               clones files; IMAGE: a base image's directory
+  real.py TREE STATE [IMAGE]   STATE: a new directory, on a file system that
+                               clones files; IMAGE: a base image's directory.
+                               Without it the app has to put the one of the
+                               tree's payload in place itself
 """
 
 import json
@@ -43,11 +45,13 @@ def command_lines(word):
     return found
 
 
-def main(tree, state, image):
+def main(tree, state, image=None):
     tree, state = os.path.realpath(tree), os.path.realpath(state)
     app, cli = os.path.join(tree, "usr/lib/sysemble/bin/Sysemble"), os.path.join(tree, "usr/bin/sysemble")
     os.makedirs(os.path.join(state, "images"))
-    os.symlink(os.path.realpath(image), os.path.join(state, "images/sysemble-vm-0.5.0"))
+    installed = os.path.join(state, "images/sysemble-vm-0.5.0")
+    if image:
+        os.symlink(os.path.realpath(image), installed)
     home = os.path.join(state, "home")
     repo = os.path.join(state, "repo")
     os.makedirs(os.path.join(home, ".claude"))
@@ -59,12 +63,19 @@ def main(tree, state, image):
     def run(*command, timeout=300):
         return subprocess.run(command, env=environment, capture_output=True, text=True, timeout=timeout)
 
+    begun = time.monotonic()
     process = subprocess.Popen([app, "--background"], env=environment, stdin=subprocess.DEVNULL,
                                stdout=open(os.path.join(state, "app.out"), "w"), stderr=subprocess.STDOUT, start_new_session=True)
     try:
         # Not asked before it is there: the command line would start another.
         until(lambda: os.path.exists(os.path.join(state, "run/api.sock")))
         check(run(cli, "env", "list").returncode == 0 and process.poll() is None, "the app answers")
+        if not image:
+            check(until(lambda: os.path.exists(os.path.join(installed, "installed.json")), 600),
+                  "the app puts the image of the package in place by itself", "%.0f s" % (time.monotonic() - begun))
+            disk = os.stat(os.path.join(installed, "disk.img"))
+            check(disk.st_blocks * 512 < disk.st_size / 2, "and leaves its holes empty", "%.1f of %.1f GiB" % (disk.st_blocks * 512 / 2**30, disk.st_size / 2**30))
+            check(sorted(os.listdir(installed)) == ["disk.img", "initrd.img", "installed.json", "sysemble-vm.json", "vmlinuz"], "whole, and nothing else", sorted(os.listdir(installed)))
         doctor = json.loads(run(cli, "doctor", "--json").stdout)
         checks = doctor["data"]["checks"]
         bad = [one for one in checks if one["ok"] is not True]
