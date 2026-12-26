@@ -1,0 +1,35 @@
+building sysemble-cli and sysemble-testhost ...
+runtime real E2E: image=<repo>/engine/vm/image/build ref=sysemble-vm:0.5.0
+home=<repo>/target/l3/e2e/t/l5-31/home repo=<repo>/target/l3/e2e/t/l5-31/repo
+
+PASS R01 host ready at <repo>/target/l3/e2e/t/l5-31/home/run/api.sock
+PASS R02 version sees the running runtime: runtime: 0.0.1 (ready)
+PASS R03 doctor: runtime half returned ok
+PASS R04 env up ready in 6039 ms (address=192.168.64.200 mac=02:19:31:62:c7:ca pid=3189075)
+FAIL R71 starting again problems: up-rc:64:{"error":{"code":"SYSEMBLE_INVALID_ARGUMENT","message":"/params/memory_mb: expected a value >= 2048","next":"sysemble env up [--name <N>] [--repo <DIR>] [--file <env.yaml>] [--cpus <N>] [--memory-mb <MB>] [--repo-mode <MODE>] [--network <MODE>] [--from <工位:检查点>] [--display] [--sound] [--wa not-as-it-was:{"state":"ready","repo":{"access":"rw","guest":"/work","host":"<repo>/target/l3/e2e/t/l5-31/repo","host_gid":1000,"host_uid":1000},"cpus":4,"memory_mb":4096} another-directory-in-/work not-as-asked:{"state":"ready","repo":{"access":"rw","guest":"/work","host":"<repo>/target/l3/e2e/t/l5-31/repo","host_gid":1000,"host_uid":1000},"cpus":4,"memory_mb":2048}
+
+--- CL segment (claims, verdicts with a control) ---
+PASS R760 R760 cl-f181a1: state c1 kept, then a firewall rule that is loaded at every boot
+PASS R772 R772 the state before the work is judged once: 13 s, then 6 s, and 13 s with --fresh
+     R772 took 33 s
+
+SUMMARY 6 passed, 1 failed, 0 skipped
+FAILED: R71
+
+kept: <repo>/target/l3/e2e/t/l5-31
+END rc=1
+
+building sysemble-cli and sysemble-testhost ...
+runtime real E2E: image=<repo>/engine/vm/image/build ref=sysemble-vm:0.5.0
+home=<repo>/target/l3/e2e/t/l5-32/home repo=<repo>/target/l3/e2e/t/l5-32/repo
+
+PASS R01 host ready at <repo>/target/l3/e2e/t/l5-32/home/run/api.sock
+PASS R02 version sees the running runtime: runtime: 0.0.1 (ready)
+PASS R03 doctor: runtime half returned ok
+PASS R04 env up ready in 6239 ms (address=192.168.64.200 mac=02:45:16:4a:44:ca pid=3191831)
+PASS R71 started by name alone it is as it was (directory, ro, 1 CPU, 2048 MiB); 3072 MiB asked for is taken and said; the home directory is refused
+
+SUMMARY 5 passed, 0 failed, 0 skipped
+
+kept: <repo>/target/l3/e2e/t/l5-32
+END rc=0
