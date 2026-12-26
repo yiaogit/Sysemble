@@ -38,8 +38,14 @@ pub fn compiled_repo_root() -> Option<PathBuf> {
     }
 }
 
-/// `Contents/Resources` when `exe` is `<bundle>.app/Contents/MacOS/<name>`.
+/// `Contents/Resources` when `exe` is `<bundle>.app/Contents/MacOS/<name>`;
+/// on Linux also `Resources` of the package's tree.
 pub fn resource_dir_for_exe(exe: &std::path::Path) -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        if let Some(root) = tree_for_exe(exe) {
+            return Some(root.join("Resources"));
+        }
+    }
     let macos = exe.parent()?;
     if macos.file_name().and_then(|name| name.to_str()) != Some("MacOS") {
         return None;
@@ -49,6 +55,16 @@ pub fn resource_dir_for_exe(exe: &std::path::Path) -> Option<PathBuf> {
         return None;
     }
     Some(contents.join("Resources"))
+}
+
+/// The tree of a Linux package (design 0037 §6.4) when `exe` is its
+/// `bin/Sysemble`: the program's real place decides, wherever the tree is.
+pub fn tree_for_exe(exe: &std::path::Path) -> Option<PathBuf> {
+    let exe = std::fs::canonicalize(exe).ok()?;
+    let bin = exe.parent().filter(|dir| dir.ends_with("bin"))?;
+    let root = bin.parent()?;
+    let whole = root.join("Helpers").is_dir() && root.join("Resources").is_dir();
+    whole.then(|| root.to_path_buf())
 }
 
 fn flag(value: Option<String>) -> bool {
@@ -63,7 +79,8 @@ pub struct HostOptions {
     pub home: PathBuf,
     /// Directory standing in for `$HOME` for the CLI link and entry skills.
     pub user_home: PathBuf,
-    /// Bundle `Contents/Resources`, when running from a `.app`.
+    /// Bundle `Contents/Resources`, when running from a `.app`; `Resources` of
+    /// a Linux package's tree.
     pub resource_dir: Option<PathBuf>,
     /// Frozen installer payload (`bundle.json` + files), when one is shipped
     /// or explicitly configured.
@@ -231,6 +248,19 @@ impl HostOptions {
 
 fn provision_options_from_process(options: &HostOptions) -> Option<ProvisionOptions> {
     let exe = std::env::current_exe().ok()?;
+    if cfg!(target_os = "linux") {
+        // The package puts the command line in place itself, where every user
+        // has it; what is left is the skill in the user's own directory.
+        let tree = tree_for_exe(&exe)?;
+        return Some(ProvisionOptions {
+            user_home: options.user_home.clone(),
+            cli_path: tree.join("Helpers/sysemble"),
+            install_link: false,
+            skill_source: tree.join("Resources/skills/sysemble/SKILL.md"),
+            app_bundle: tree,
+            app_version: options.app_version.clone(),
+        });
+    }
     // Only a packaged `.app` installs the link/skill; a `cargo run` binary is
     // not a bundle and must not create entries pointing at a build product.
     let app_bundle = exe
@@ -263,6 +293,7 @@ fn provision_options_from_process(options: &HostOptions) -> Option<ProvisionOpti
         user_home: options.user_home.clone(),
         app_bundle,
         cli_path: cli,
+        install_link: true,
         skill_source,
         app_version: options.app_version.clone(),
     })
@@ -283,6 +314,29 @@ pub fn background_intent(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linux_package_is_known_by_where_its_program_really_is() {
+        let root = std::env::temp_dir().join(format!("sysemble-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exe = root.join("a tree/bin/Sysemble");
+        for dir in ["bin", "Helpers", "Resources"] {
+            std::fs::create_dir_all(root.join("a tree").join(dir)).unwrap();
+        }
+        std::fs::write(&exe, b"").unwrap();
+        let tree = std::fs::canonicalize(root.join("a tree")).unwrap();
+        assert_eq!(tree_for_exe(&exe), Some(tree.clone()));
+        assert_eq!(resource_dir_for_exe(&exe), Some(tree.join("Resources")));
+        let link = root.join("started-as");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        assert_eq!(tree_for_exe(&link), Some(tree.clone()));
+        // `/usr/bin/<name>` is in a `bin` too.
+        std::fs::remove_dir(tree.join("Helpers")).unwrap();
+        assert_eq!(tree_for_exe(&exe), None);
+        assert_eq!(resource_dir_for_exe(&exe), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn background_flag_and_environment_are_both_accepted() {

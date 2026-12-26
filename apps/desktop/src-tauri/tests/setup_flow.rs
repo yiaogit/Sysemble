@@ -160,6 +160,7 @@ fn provisioning_runs_during_startup() {
         user_home: user_home.clone(),
         app_bundle: app,
         cli_path: cli.clone(),
+        install_link: true,
         skill_source,
         app_version: "0.0.1".to_string(),
     };

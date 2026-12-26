@@ -32,10 +32,28 @@ pub const GUEST_TOOL_ENV: &str = "SYSEMBLE_GUEST_TOOL";
 
 const DEFAULT_IMAGE_REF: &str = sysemble_runtime::DEFAULT_IMAGE_REF;
 const DEFAULT_IMAGE_NAME: &str = "sysemble-vm";
-const DEV_HELPER_RELEASE: &str = "engine/vm/macos/.build/release/sysemble-vm";
-const DEV_HELPER_DEBUG: &str = "engine/vm/macos/.build/debug/sysemble-vm";
+const DEV_HELPER_RELEASE: &str = if cfg!(target_os = "linux") {
+    "engine/vm/linux/target/release/sysemble-vm"
+} else {
+    "engine/vm/macos/.build/release/sysemble-vm"
+};
+const DEV_HELPER_DEBUG: &str = if cfg!(target_os = "linux") {
+    "engine/vm/linux/target/debug/sysemble-vm"
+} else {
+    "engine/vm/macos/.build/debug/sysemble-vm"
+};
+/// How a developer makes the helper.
+const DEV_HELPER_BUILD: &str = if cfg!(target_os = "linux") {
+    "cargo build --release --manifest-path engine/vm/linux/Cargo.toml"
+} else {
+    "bash engine/vm/macos/build.sh"
+};
 const DEV_IMAGE_DIR: &str = "engine/vm/image/build";
-const DEV_GUEST_TOOL: &str = "target/guest/aarch64/sysemble-guest";
+const DEV_GUEST_TOOL: &str = if cfg!(target_os = "linux") {
+    "target/guest/x86_64/sysemble-guest"
+} else {
+    "target/guest/aarch64/sysemble-guest"
+};
 
 /// Environment/option overrides. An override is authoritative: when it points
 /// at a missing path the component is reported as missing instead of silently
@@ -153,9 +171,10 @@ fn resolve_helper(
             detail: if found {
                 "configured helper".to_string()
             } else if path.exists() {
-                "configured path exists but is not an executable file; build it with \
-                 `bash engine/vm/macos/build.sh`"
-                    .to_string()
+                format!(
+                    "configured path exists but is not an executable file; build it with \
+                     `{DEV_HELPER_BUILD}`"
+                )
             } else {
                 format!("configured path does not exist: {}", path.display())
             },
@@ -206,7 +225,7 @@ fn resolve_helper(
         source: "not found".to_string(),
         detail: format!(
             "sysemble-vm helper not found; looked at {looked}. Build it with \
-             `bash engine/vm/macos/build.sh`, or set {HELPER_ENV}."
+             `{DEV_HELPER_BUILD}`, or set {HELPER_ENV}."
         ),
     }
 }
@@ -509,10 +528,7 @@ mod tests {
         assert!(!components.helper.found);
         assert!(!components.guest_tool.found);
         assert_eq!(components.missing().len(), 2);
-        assert!(components
-            .helper
-            .detail
-            .contains("bash engine/vm/macos/build.sh"));
+        assert!(components.helper.detail.contains(DEV_HELPER_BUILD));
         assert!(components
             .guest_tool
             .detail

@@ -38,6 +38,9 @@ pub struct ProvisionOptions {
     pub user_home: PathBuf,
     pub app_bundle: PathBuf,
     pub cli_path: PathBuf,
+    /// Whether the link to the command line is the app's to make. A Linux
+    /// package has put one in place already.
+    pub install_link: bool,
     pub skill_source: PathBuf,
     pub app_version: String,
 }
@@ -90,7 +93,16 @@ pub struct ProvisionView {
 
 /// Install the CLI link and all skill targets.
 pub fn run(options: &ProvisionOptions) -> ProvisionView {
-    let mut view = ProvisionView::default();
+    let mut view = ProvisionView {
+        skills: SKILL_TARGETS
+            .iter()
+            .map(|target| install_skill(options, target))
+            .collect(),
+        ..ProvisionView::default()
+    };
+    if !options.install_link {
+        return view;
+    }
     match install_cli_link(options) {
         Ok(outcome) => view.cli_link = Some(outcome),
         Err(error) => {
@@ -103,10 +115,6 @@ pub fn run(options: &ProvisionOptions) -> ProvisionView {
             });
         }
     }
-    view.skills = SKILL_TARGETS
-        .iter()
-        .map(|target| install_skill(options, target))
-        .collect();
     view.path_hint = if path_contains(&options.user_home.join(".local/bin")) {
         None
     } else {
@@ -477,6 +485,7 @@ mod tests {
             user_home: temp.path().join("user"),
             app_bundle: app,
             cli_path: cli,
+            install_link: true,
             skill_source,
             app_version: "0.0.1".to_string(),
         }
@@ -513,6 +522,21 @@ mod tests {
             view.path_hint.is_some(),
             "PATH does not contain the test bin"
         );
+    }
+
+    #[test]
+    fn a_link_that_a_package_makes_is_left_to_it() {
+        let temp = TempDir::new("link-package");
+        let mut options = options(&temp);
+        options.install_link = false;
+        make_claude(&options);
+        let view = run(&options);
+        assert_eq!(
+            (view.cli_link, view.path_hint, view.error),
+            (None, None, None)
+        );
+        assert!(!options.user_home.join(".local").exists());
+        assert_eq!(view.skills[0].status, SkillStatus::Installed);
     }
 
     #[test]
