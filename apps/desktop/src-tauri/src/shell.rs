@@ -517,11 +517,21 @@ fn show_main_window(app: &AppHandle, state: &Arc<ShellState>) -> Result<(), Stri
     Ok(())
 }
 
+/// The least size the window asks for. A desktop that tiles its windows gives
+/// one the room there is, whatever it asks for: a window that insists on more
+/// is drawn larger and squeezed into its place, and a click lands beside what
+/// is seen there (experiment LX25). The page goes by the width it gets.
+const LEAST_SIZE: (f64, f64) = if cfg!(target_os = "linux") {
+    (320.0, 240.0)
+} else {
+    (900.0, 640.0)
+};
+
 fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Sysemble")
         .inner_size(1100.0, 860.0)
-        .min_inner_size(900.0, 640.0)
+        .min_inner_size(LEAST_SIZE.0, LEAST_SIZE.1)
         .resizable(true)
         .center()
         .build()
