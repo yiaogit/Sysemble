@@ -4,7 +4,8 @@ the command line, started twice, its window closed and brought back, a notice
 and a click on it, ended. No machine is started; the user's home is an empty
 directory, the session bus and the notification service are the trial's own.
 
-  run.py TREE OUT        TREE as package-linux.sh makes it
+  run.py TREE OUT        TREE as package-linux.sh makes it; `/`: the package
+                         that is installed
 """
 
 import json
@@ -55,8 +56,10 @@ def main(tree, out):
     tree = os.path.realpath(tree)
     # A copy somewhere else, with a space in its name: the place does not count.
     base = tempfile.mkdtemp(prefix="lx23-")
-    place = os.path.join(base, "a place")
-    shutil.copytree(os.path.join(tree, "usr"), os.path.join(place, "usr"), symlinks=True)
+    place = tree
+    if tree != "/":
+        place = os.path.join(base, "a place")
+        shutil.copytree(os.path.join(tree, "usr"), os.path.join(place, "usr"), symlinks=True)
     app, cli = os.path.join(place, "usr/lib/sysemble/bin/Sysemble"), os.path.join(place, "usr/bin/sysemble")
     home = os.path.join(base, "home")
     os.makedirs(os.path.join(home, ".claude"))
