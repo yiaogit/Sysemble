@@ -2420,12 +2420,29 @@ test("install: progress, the memory it takes, and what draws the page again", ()
   assert.equal(used([installing({ state: "stopped" }), installing({ state: "finishing" })]), 2048, "one that does not run takes none");
   assert.equal(used(undefined), 2048);
 
+  assert.equal(L.machineBudget(line, [L.installMachines([], [{ name: "deb", memory_mb: 4096 }])]).used, 2048 + 4096, "one that is only beginning has its share");
+
   const seen = (window, more) => L.installsKey({ list: [installing({ window: { ...installing({}).window, ...window }, ...more })] });
   assert.equal(seen({}), seen({ as_of: "2026-01-01T00:00:09Z" }));
   assert.notEqual(seen({}), seen({ open: true }));
   assert.notEqual(seen({}), seen({}, { state: "running" }));
   assert.notEqual(seen({ known: false }), seen({ known: false, as_of: "2026-01-01T00:00:09Z" }), "shown while it is not confirmed");
   assert.notEqual(L.installsKey(null), L.installsKey({ list: [] }));
+});
+
+test("install: one whose disc is still being read is shown, once, whoever asked for it", () => {
+  const said = (name, more) => ({ name, phase: "reading_disc", since: "2026-01-01T00:00:00Z", cpus: 2, memory_mb: 4096, disk_bytes: 20 * GIB, disc: { path: "/d.iso", file: "d.iso", bytes: 4 * GIB }, progress: { done_bytes: GIB, total_bytes: 4 * GIB }, ...more });
+  assert.deepEqual(L.installsBeginning(undefined, new Map(), undefined), []);
+  // This page has asked and the runtime has not said anything yet.
+  assert.deepEqual(L.installsBeginning([], new Map([["deb", "start"], ["rpm", "stop"], ["image:old", "image_rm"]]), []), [{ name: "deb", said: null }]);
+  assert.deepEqual(L.installsBeginning([said("deb")], new Map([["deb", "start"]]), []), [{ name: "deb", said: said("deb") }]);
+  // Another window has asked, or this one was opened again meanwhile.
+  assert.equal(L.installsBeginning([said("deb")], new Map(), []).length, 1);
+  // It is there now: it has a row of its own.
+  assert.deepEqual(L.installsBeginning([said("deb")], new Map([["deb", "start"]]), [installing({ name: "deb" })]), []);
+  assert.equal(L.installProgress(said("deb")).percent, 25);
+  const types = readFrom("..", "..", "crates", "sysemble-api", "src", "methods", "install.rs");
+  assert.ok(types.includes("ReadingDisc") && types.includes("Starting"));
 });
 
 test("install: what ends, loses or deletes something is asked first, and says so", () => {

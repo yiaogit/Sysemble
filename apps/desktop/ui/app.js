@@ -671,6 +671,10 @@
           h("span", { class: "label", text: install.name }),
         );
       }),
+      ...beginningOf().map((one) => {
+        const said = `${t("place.install", { name: one.name })} · ${beginningWords(one)}`;
+        return h("button", { class: "nav-item nav-machine target", type: "button", title: said, "aria-label": said, onclick: () => openInstall(one.name) }, h("span", { class: "dot" }), h("span", { class: "label", text: one.name }));
+      }),
     ];
   }
 
@@ -683,7 +687,7 @@
 
   // How much of the memory budget is taken, and what still fits.
   function budgetBlock(stations) {
-    const budget = ui.budget && logic.machineBudget(ui.budget.text, [...stations.filter(isLive).map((view) => targetsOf(view.list.name)), logic.installMachines(installsOf())]);
+    const budget = ui.budget && logic.machineBudget(ui.budget.text, [...stations.filter(isLive).map((view) => targetsOf(view.list.name)), logic.installMachines(installsOf(), ui.installs && ui.installs.beginning)]);
     if (!budget) return null;
     const gib = (mb) => (mb / 1024).toFixed(1).replace(/\.0$/, "");
     const used = t("budget.used", { used: gib(budget.used), limit: gib(budget.limit) });
@@ -4384,7 +4388,7 @@
   /* ------------- machines installed from a disc, local images (0031) */
 
   const installsOf = () => list(ui.installs && ui.installs.list);
-  const installOf = (name) => installsOf().find((install) => install.name === name) || null;
+  const beginningOf = () => logic.installsBeginning(ui.installs && ui.installs.beginning, ui.installActs, installsOf());
   const diskWords = (bytes) => memoryWords(Math.round((bytes || 0) / 1024 ** 2));
 
   // Read the installations, on every turn: they are in the sidebar, take
@@ -4399,9 +4403,10 @@
     installsReading = false;
     if (ui.installTurn !== turn) return;
     const before = logic.installsKey(ui.installs);
-    const known = ui.installs || { list: [], images: null, imagesError: null };
+    const known = ui.installs || { list: [], beginning: [], images: null, imagesError: null };
     ui.installs = {
       list: installs.ok ? list(installs.data.installs) : known.list,
+      beginning: installs.ok ? list(installs.data.beginning) : known.beginning,
       error: installs.ok ? null : installs.error || {},
       images: images && images.ok ? list(images.data.images) : known.images,
       imagesError: images ? (images.ok ? null : images.error || {}) : known.imagesError,
@@ -4616,6 +4621,27 @@
     else run();
   }
 
+  // What an installation that is not there yet is at. Until the runtime has
+  // said something of it, what this page has asked for.
+  const beginningWords = (one) => t(one.said ? `installs.phase.${one.said.phase}` : "installs.doing.start");
+
+  function progressLine(progress, label, words) {
+    return h("div", { class: "install-progress-line" }, h("progress", { max: "100", value: String(progress.percent), "aria-label": label }), h("span", { class: "sub small", text: t(words, { done: diskWords(progress.done), total: diskWords(progress.total) }) }));
+  }
+
+  function beginningRow(one) {
+    const { name, said } = one;
+    const progress = logic.installProgress(said);
+    return h(
+      "article",
+      { class: "cred install", id: `install-${name}`, "aria-label": t("place.install", { name }) },
+      h("div", { class: "cred-head" }, h("span", { class: "dot" }), h("h3", { class: "name mono", text: name }), h("span", { class: "grow", role: "status", text: beginningWords(one) })),
+      said ? h("p", { class: "sub", text: [t(said.cpus === 1 ? "installs.cpus.one" : "installs.cpus", { n: said.cpus }), t("installs.memory", { size: memoryWords(said.memory_mb) }), t("installs.disk.new", { size: diskWords(said.disk_bytes) })].join(" · ") }) : null,
+      progress ? progressLine(progress, t("installs.reading.label", { name }), "installs.reading") : null,
+      said ? facts([[t("installs.disc"), h("span", null, h("code", { text: said.disc.file, title: said.disc.path }), ` · ${diskWords(said.disc.bytes)}`)]]) : null,
+    );
+  }
+
   function installRow(install, now) {
     const { name } = install;
     const place = `install:${name}`;
@@ -4654,9 +4680,7 @@
           t("installs.begun", { when: I.relative(install.created_at, now) }),
         ].join(" · "),
       }),
-      progress
-        ? h("div", { class: "install-progress-line" }, h("progress", { max: "100", value: String(progress.percent), "aria-label": t("installs.progress.label", { name }) }), h("span", { class: "sub small", text: t("installs.progress", { done: diskWords(progress.done), total: diskWords(progress.total) }) }))
-        : null,
+      progress ? progressLine(progress, t("installs.progress.label", { name }), "installs.progress") : null,
       can.abandon
         ? h(
             "div",
@@ -4712,8 +4736,7 @@
     const known = ui.installs;
     const installs = installsOf();
     const running = installs.filter((install) => install.state === "running").length;
-    // While its disc is read through an installation is not in the list yet.
-    const beginning = [...ui.installActs].filter(([key, act]) => act === "start" && !installOf(key)).map(([key]) => key);
+    const beginning = beginningOf();
     const nothing = installs.length + beginning.length === 0 && !(known && known.error);
     const loading = h("p", { class: "sub", text: t("evidence.loading") });
     const images = known && known.images;
@@ -4724,7 +4747,7 @@
         null,
         settingPart("installs-under", t("installs.under"), t("installs.under.sub"), [
           known && known.error ? problem(known.error) : null,
-          ...beginning.map((name) => h("article", { class: "cred install" }, h("div", { class: "cred-head" }, h("span", { class: "dot" }), h("h3", { class: "name mono", text: name }), h("span", { class: "grow", role: "status", text: t("installs.doing.start") })))),
+          ...beginning.map(beginningRow),
           ...installs.map((install) => installRow(install, now)),
           known || !invoke ? null : loading,
           nothing && (known || !invoke) ? h("p", { text: t("installs.none") }) : null,

@@ -339,5 +339,9 @@
   "只有 `backend` 是 `peer` 时才有：这台被测机是否挂起着，以及能不能挂起。": "Only when `backend` is `peer`: whether the target is suspended, and whether it can be.",
   "主盘的大小，字节（不是它占用的）；盘文件读不到时没有这一项。": "The size of the main disk in bytes (not what it takes on the host); absent when the disk's file cannot be read.",
   "`base` 那一边也重新判，不用以前的判定。": "Judge the `base` side again as well, not taking an earlier verdict.",
-  "用的是以前的判定时，那一次是什么时候判的；这一次判的没有这一项。": "When the verdict is an earlier one: when that one was judged. Absent for one judged now."
+  "用的是以前的判定时，那一次是什么时候判的；这一次判的没有这一项。": "When the verdict is an earlier one: when that one was judged. Absent for one judged now.",
+  "什么时候要求开始的。": "When it was asked for.",
+  "主盘将有的长度。": "The length the main disk will have.",
+  "安装盘读到哪里。": "How far the disc has been read.",
+  "刚要求开始、还在读安装盘或正在启动的；没有就不写。": "Those only just asked for, whose disc is still being read or whose machine is being started; left out when there are none."
 }

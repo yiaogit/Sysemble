@@ -1137,6 +1137,72 @@ fn a_second_action_is_told_to_wait_and_looking_is_not_held_up() {
     });
 }
 
+/// Reading a whole disc takes a while, and there is nothing on the disk yet:
+/// it is listed all the same, by itself and among the others.
+#[test]
+fn one_whose_disc_is_still_being_read_is_listed_with_how_far_it_has_come() {
+    let bench = Bench::new("inst-reading");
+    bench.start("rpm");
+    let length = 256 * GB;
+    let disc = bench.own("discs/large.iso", b"");
+    fs::File::options()
+        .write(true)
+        .open(&disc)
+        .unwrap()
+        .set_len(length)
+        .unwrap();
+    let start = json!({"name": "deb", "iso": disc, "disk_gb": 2, "cpus": 3, "memory_mb": 512});
+    let runtime = bench.runtime.runtime();
+    std::thread::scope(|scope| {
+        let starting =
+            scope.spawn(|| as_the_user(runtime, "install.start", start.clone(), Lang::En).unwrap());
+        let (mut seen, mut phases) = (Vec::new(), Vec::new());
+        while !starting.is_finished() {
+            let listed = bench.done("install.list", json!({}));
+            let names: Vec<&str> = ["installs", "beginning"]
+                .iter()
+                .flat_map(|list| listed[list].as_array().into_iter().flatten())
+                .map(|one| one["name"].as_str().unwrap())
+                .collect();
+            assert!(names.contains(&"rpm") && names.len() <= 2, "{listed}");
+            let Some(one) = listed["beginning"].get(0) else {
+                assert!(seen.is_empty() || names.len() == 2, "{listed}");
+                continue;
+            };
+            assert_eq!(names, ["rpm", "deb"], "{listed}");
+            assert_eq!(one["disc"]["path"], json!(disc), "{one}");
+            assert_eq!(one["disc"]["file"], "large.iso", "{one}");
+            assert_eq!(one["disc"]["bytes"], length, "{one}");
+            assert_eq!(one["disk_bytes"], 2 * GB, "{one}");
+            assert_eq!(one["cpus"], 3, "{one}");
+            assert_eq!(one["memory_mb"], 512, "{one}");
+            assert_eq!(one["progress"]["total_bytes"], length, "{one}");
+            seen.push(one["progress"]["done_bytes"].as_u64().unwrap());
+            phases.push(one["phase"].as_str().unwrap().to_string());
+            if seen.len() == 1 {
+                // Asked for by its name it is found, too, and nothing else
+                // can be done to it.
+                bench.refused("install.start", start.clone(), "SYSEMBLE_BUSY");
+                if let Ok(named) = bench.ask("install.list", deb()) {
+                    let lists = [&named["installs"], &named["beginning"]];
+                    let count = |list: &Value| list.as_array().map_or(0, Vec::len);
+                    assert_eq!(lists.iter().map(|list| count(list)).sum::<usize>(), 1);
+                }
+            }
+        }
+        assert!(
+            phases.iter().any(|phase| phase == "reading_disc"),
+            "{phases:?}"
+        );
+        assert!(phases.is_sorted(), "back to reading: {phases:?}");
+        assert!(seen.is_sorted(), "{seen:?}");
+        assert_eq!(starting.join().unwrap()["state"], "running");
+    });
+    let listed = bench.done("install.list", json!({}));
+    assert_eq!(bench.installs(), ["deb", "rpm"]);
+    assert!(listed.get("beginning").is_none(), "{listed}");
+}
+
 #[test]
 fn finishing_is_shown_with_how_far_it_has_come() {
     let bench = Bench::with("inst-progress", &|config| config.disk_gb = 64 * GB);

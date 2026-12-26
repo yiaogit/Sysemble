@@ -1083,9 +1083,22 @@
   // of changes with every read and is shown only while it is not confirmed.
   const installsKey = (known) => JSON.stringify(known, (key, value) => (key === "window" && value && value.known ? { ...value, as_of: null } : value));
 
-  // The memory the installations take of the budget, for `machineBudget`.
-  function installMachines(installs) {
-    return (installs || []).map((install) => ({ peer: true, state: install.state, memory_mb: install.memory_mb }));
+  // The memory the installations take of the budget, for `machineBudget`:
+  // one that is only beginning has its share already.
+  function installMachines(installs, beginning) {
+    const taking = (state, memory_mb) => ({ peer: true, state, memory_mb });
+    return [...(installs || []).map((install) => taking(install.state, install.memory_mb)), ...(beginning || []).map((one) => taking("running", one.memory_mb))];
+  }
+
+  // The installations that were asked for and are not there yet: those the
+  // runtime names (`said`), and those this page has just asked for (`acts`)
+  // and the runtime has not named so far (`said` null).
+  function installsBeginning(said, acts, installs) {
+    const there = new Set((installs || []).map((install) => install.name));
+    const named = (said || []).filter((one) => !there.has(one.name)).map((one) => ({ name: one.name, said: one }));
+    for (const one of named) there.add(one.name);
+    const asked = [...(acts || [])].filter(([key, act]) => act === "start" && !there.has(key)).map(([name]) => ({ name, said: null }));
+    return [...named, ...asked];
   }
 
   // Whether "Grow the main disk" is offered for a machine: `{enabled, why}`,
@@ -2667,6 +2680,7 @@
     fieldNamed,
     installsKey,
     installMachines,
+    installsBeginning,
     growOffer,
     mainDiskOf,
     notedCommand,

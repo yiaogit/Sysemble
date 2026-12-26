@@ -24,12 +24,12 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sysemble_api::{
     ApiError, EnvGrowParams, EnvGrowResult, ErrorCode, ImageGrowParams, ImageListResult,
-    InstallAttachParams, InstallDetachParams, InstallDisc, InstallDisk, InstallDiskKind,
-    InstallGrowParams, InstallListParams, InstallListResult, InstallNameParams, InstallNetwork,
-    InstallProgress, InstallRemovedResult, InstallResumeParams, InstallStartParams, InstallState,
-    InstallStatus, InstallStopParams, InstallWindowParams, InstallWindowResult, Lang, LocalImage,
-    LocalImageIso, EXTRA_DISKS_MAX, INSTALL_CPUS_DEFAULT, INSTALL_DISK_GB_MAX,
-    INSTALL_MEMORY_MB_DEFAULT,
+    InstallAttachParams, InstallBeginning, InstallBeginningDisc, InstallDetachParams, InstallDisc,
+    InstallDisk, InstallDiskKind, InstallGrowParams, InstallListParams, InstallListResult,
+    InstallNameParams, InstallNetwork, InstallPhase, InstallProgress, InstallRemovedResult,
+    InstallResumeParams, InstallStartParams, InstallState, InstallStatus, InstallStopParams,
+    InstallWindowParams, InstallWindowResult, Lang, LocalImage, LocalImageIso, EXTRA_DISKS_MAX,
+    INSTALL_CPUS_DEFAULT, INSTALL_DISK_GB_MAX, INSTALL_MEMORY_MB_DEFAULT,
 };
 
 use super::helper::{WindowAction, WindowCause};
@@ -114,25 +114,82 @@ pub(super) struct Installs {
     /// Held from the look at which file is attached where until the record
     /// that attaches one more is written: two installations have two locks.
     attaching: Mutex<()>,
-    finishing: Mutex<HashMap<String, Finishing>>,
+    /// Those being made into an image.
+    finishing: Counts<()>,
+    /// Those that were asked for and are not there yet, with what is known
+    /// of them; its progress is the count's.
+    beginning: Counts<InstallBeginning>,
 }
+
+/// How far a disk or a disc has been read, by the name it is read for, and
+/// what else there is to say of it.
+#[derive(Debug)]
+struct Counts<T>(Mutex<HashMap<String, Count<T>>>);
 
 #[derive(Debug, Clone)]
-struct Finishing {
+struct Count<T> {
     done: Arc<AtomicU64>,
     total: u64,
+    of: T,
 }
 
-/// Says that an installation is being made into an image while it lives.
-struct FinishingMark<'a> {
-    installs: &'a Installs,
+impl<T> Default for Counts<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T: Clone> Counts<T> {
+    fn all(&self) -> MutexGuard<'_, HashMap<String, Count<T>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn get(&self, name: &str) -> Option<Count<T>> {
+        self.all().get(name).cloned()
+    }
+
+    /// Say that `total` bytes are being read for `name`, until the mark goes.
+    fn mark(&self, name: &str, total: u64, of: T) -> CountMark<'_, T> {
+        let done = Arc::new(AtomicU64::new(0));
+        let count = Count {
+            done: Arc::clone(&done),
+            total,
+            of,
+        };
+        self.all().insert(name.to_string(), count);
+        CountMark {
+            counts: self,
+            name: name.to_string(),
+            done,
+        }
+    }
+}
+
+impl<T> Count<T> {
+    fn progress(&self) -> InstallProgress {
+        InstallProgress {
+            done_bytes: self.done.load(Ordering::Relaxed),
+            total_bytes: self.total,
+        }
+    }
+}
+
+/// Says that something is being read for `name` while it lives.
+struct CountMark<'a, T: Clone> {
+    counts: &'a Counts<T>,
     name: String,
     done: Arc<AtomicU64>,
 }
 
-impl Drop for FinishingMark<'_> {
+impl<T: Clone> CountMark<'_, T> {
+    fn at(&self, done: u64) {
+        self.done.store(done, Ordering::Relaxed);
+    }
+}
+
+impl<T: Clone> Drop for CountMark<'_, T> {
     fn drop(&mut self) {
-        self.installs.finishing().remove(&self.name);
+        self.counts.all().remove(&self.name);
     }
 }
 
@@ -153,26 +210,27 @@ impl Installs {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn finishing(&self) -> MutexGuard<'_, HashMap<String, Finishing>> {
-        self.finishing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn mark(&self, name: &str, total: u64) -> FinishingMark<'_> {
-        let done = Arc::new(AtomicU64::new(0));
-        self.finishing().insert(
-            name.to_string(),
-            Finishing {
-                done: Arc::clone(&done),
-                total,
-            },
-        );
-        FinishingMark {
-            installs: self,
-            name: name.to_string(),
-            done,
-        }
+    /// Those that were asked for and are not there yet, by name.
+    fn beginning(&self) -> Vec<InstallBeginning> {
+        let mut beginning: Vec<InstallBeginning> = self
+            .beginning
+            .all()
+            .values()
+            .map(|count| {
+                let progress = count.progress();
+                InstallBeginning {
+                    phase: if progress.done_bytes < progress.total_bytes {
+                        InstallPhase::ReadingDisc
+                    } else {
+                        InstallPhase::Starting
+                    },
+                    progress,
+                    ..count.of.clone()
+                }
+            })
+            .collect();
+        beginning.sort_by(|a, b| a.name.cmp(&b.name));
+        beginning
     }
 }
 
@@ -296,7 +354,7 @@ impl Supervisor {
             }
             Err(error) => return Err(ApiError::internal(error.message)),
         };
-        let finishing = self.installs.finishing().get(&record.name).cloned();
+        let finishing = self.installs.finishing.get(&record.name);
         let state = match (&finishing, status.running) {
             (Some(_), _) => InstallState::Finishing,
             (None, true) => InstallState::Running,
@@ -337,10 +395,7 @@ impl Supervisor {
             started_at: status.started_at,
             stopped_at: status.stopped_at,
             window,
-            progress: finishing.map(|finishing| InstallProgress {
-                done_bytes: finishing.done.load(Ordering::Relaxed),
-                total_bytes: finishing.total,
-            }),
+            progress: finishing.map(|finishing| finishing.progress()),
         })
     }
 
@@ -484,9 +539,34 @@ impl Supervisor {
             let bytes = self.gb(params.disk_gb);
             self.room_for_disk(bytes)?;
             let memory_mb = params.memory_mb.unwrap_or(INSTALL_MEMORY_MB_DEFAULT);
+            let cpus = params.cpus.unwrap_or(INSTALL_CPUS_DEFAULT);
             let _room = self.install_room(&WindowKey::install(name).env, memory_mb)?;
+            // Listed from here on, though there is nothing on the disk: until
+            // the machine runs, or could not be started.
+            let created_at = crate::oplog::now_timestamp();
+            let mark = self.installs.beginning.mark(
+                name,
+                iso.stamp.bytes,
+                InstallBeginning {
+                    name: name.to_string(),
+                    phase: InstallPhase::ReadingDisc,
+                    since: created_at.clone(),
+                    cpus,
+                    memory_mb,
+                    disk_bytes: bytes,
+                    disc: InstallBeginningDisc {
+                        path: iso.path.display().to_string(),
+                        file: file_name(&iso.path),
+                        bytes: iso.stamp.bytes,
+                    },
+                    progress: InstallProgress {
+                        done_bytes: 0,
+                        total_bytes: iso.stamp.bytes,
+                    },
+                },
+            );
             // Read through last: it is what takes time.
-            let sha256 = digest_of(&iso)?;
+            let sha256 = digest_of(&iso, &mut |done| mark.at(done))?;
             // It may have been attached somewhere meanwhile.
             let attaching = self.installs.attaching();
             self.not_shared(name, &iso, true)?;
@@ -494,8 +574,8 @@ impl Supervisor {
                 version: VERSION,
                 name: name.to_string(),
                 instance: Instance::generate(),
-                created_at: crate::oplog::now_timestamp(),
-                cpus: params.cpus.unwrap_or(INSTALL_CPUS_DEFAULT),
+                created_at,
+                cpus,
                 memory_mb,
                 disc: DiscRecord {
                     path: iso.path,
@@ -540,17 +620,29 @@ impl Supervisor {
 
     /// `install.list`.
     pub fn install_list(&self, params: &InstallListParams) -> Result<InstallListResult, ApiError> {
+        // Looked at first: one that gets there meanwhile is in the first look
+        // or the second, and never missing.
+        let mut beginning = self.installs.beginning();
+        if let Some(name) = &params.name {
+            beginning.retain(|one| one.name == *name);
+        }
+        let begins = |name: &str| beginning.iter().any(|one| one.name == name);
         let records = match &params.name {
+            Some(name) if begins(name) => Vec::new(),
             Some(name) => vec![self.load_install(name)?],
             None => self.install_records(),
         };
         let installs = records
             .iter()
+            .filter(|record| !begins(&record.name))
             .map(|record| self.install_status(record))
             // One that went away between the two looks is not listed.
             .filter(|status| status.is_ok() || params.name.is_some())
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(InstallListResult { installs })
+        Ok(InstallListResult {
+            installs,
+            beginning,
+        })
     }
 
     /// `install.window`.
@@ -741,7 +833,7 @@ impl Supervisor {
             ctime_ns: before.stamp.ctime_ns,
             ..now.stamp.clone()
         } == before.stamp;
-        if !unchanged && digest_of(&now)? != before.sha256 {
+        if !unchanged && digest_of(&now, &mut |_| {})? != before.sha256 {
             return Err(ApiError::invalid(fill(
                 "安装盘 `{file}` 的内容和开始安装时不一样了",
                 &[("file", &file_name(&before.path))],
@@ -913,11 +1005,8 @@ impl Supervisor {
             // On the disk before it is read through: the digest is to be true
             // of what a power cut of the host leaves, too.
             file.sync_all().map_err(failed)?;
-            let mark = self.installs.mark(name, metadata.len());
-            let sha256 = disks::sha256_of(&file, &mut |done| {
-                mark.done.store(done, Ordering::Relaxed);
-            })
-            .map_err(failed)?;
+            let mark = self.installs.finishing.mark(name, metadata.len(), ());
+            let sha256 = disks::sha256_of(&file, &mut |done| mark.at(done)).map_err(failed)?;
             let dir = self.install_dir(name);
             let efi = read_efi(&dir.join(PEER_DIR).join(EFI_FILE)).map_err(failed)?;
             let image = NewImage {
@@ -1165,8 +1254,8 @@ fn said(bytes: u64) -> String {
 /// The way out when a machine does not power off.
 const POWER_NEXT: &str = "在窗口里把系统关掉，或者明确要求断电（没落盘的数据会丢）";
 
-fn digest_of(file: &HostFile) -> Result<String, ApiError> {
-    disks::sha256_of(&file.file, &mut |_| {}).map_err(|error| {
+fn digest_of(file: &HostFile, progress: &mut dyn FnMut(u64)) -> Result<String, ApiError> {
+    disks::sha256_of(&file.file, progress).map_err(|error| {
         ApiError::invalid(fill(
             "`{path}` 读不完：{error}",
             &[("path", &file.path.display()), ("error", &error)],

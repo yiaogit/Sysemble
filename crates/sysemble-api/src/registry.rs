@@ -4676,7 +4676,7 @@ pub static METHODS: &[MethodSpec] = &[
         name: "install.list",
         cli: None,
         summary: "列出进行中的安装。",
-        description: "只能由 `actor: user` 调用（App 界面）。每个安装的状态、盘、安装盘与窗口；正在做成镜像的带着进度。运行时重启之后，没做完的安装以停着的样子留在这里。",
+        description: "只能由 `actor: user` 调用（App 界面）。每个安装的状态、盘、安装盘与窗口；正在做成镜像的带着进度。刚要求开始、还在读安装盘的另列在 `beginning` 里，写明读到哪里；它们在盘上还什么都没有，没有起来就什么也不留下。运行时重启之后，没做完的安装以停着的样子留在这里。",
         streaming: false,
         long_running: false,
         read_only: true,
