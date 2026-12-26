@@ -83,6 +83,9 @@ pub struct HostOptions {
     /// be had from the environment: without a window nobody sees what an
     /// installer does.
     pub test_windows: bool,
+    /// What draws the machines' windows where their helpers do not (Linux,
+    /// design 0037 §6.3): this app itself, started once more. Tests have none.
+    pub window_program: Option<PathBuf>,
     /// Test-host parity: `SYSEMBLE_TEST_NO_PROBE=1`.
     pub no_address_probe: bool,
     pub budget_max_count: Option<usize>,
@@ -122,6 +125,7 @@ impl HostOptions {
             helper_shutdown_timeout: 10,
             test_local_exec: false,
             test_windows: false,
+            window_program: None,
             no_address_probe: false,
             budget_max_count: None,
             budget_max_memory_mb: None,
@@ -192,6 +196,10 @@ impl HostOptions {
         options.resource_dir = std::env::current_exe()
             .ok()
             .and_then(|exe| resource_dir_for_exe(&exe));
+        // A helper on a Mac draws them itself.
+        options.window_program = std::env::current_exe()
+            .ok()
+            .filter(|_| cfg!(target_os = "linux"));
         options.bundle_dir = std::env::var_os(BUNDLE_DIR_ENV)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)

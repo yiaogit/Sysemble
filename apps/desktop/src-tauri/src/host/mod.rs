@@ -1487,6 +1487,7 @@ fn supervisor_config(
         config.disk_gb = 1024 * 1024;
         config.install_off_wait = Duration::from_secs(2);
     }
+    config.window_program.clone_from(&options.window_program);
     if options.test_windows {
         config.install_window = true;
     }

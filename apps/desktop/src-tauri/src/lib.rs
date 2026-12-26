@@ -15,6 +15,8 @@ pub mod engine;
 pub mod host;
 pub mod inspect;
 pub mod install;
+#[cfg(target_os = "linux")]
+pub mod machine_window;
 pub mod shell;
 
 use build::{BuildManager, BuildStarted, BuildStatus};

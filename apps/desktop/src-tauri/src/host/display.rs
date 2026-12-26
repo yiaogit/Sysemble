@@ -157,6 +157,16 @@ impl Display {
         stream.set_read_timeout(Some(GREETING))?;
         stream.write_all(format!("{token}\n").as_bytes())?;
         stream.flush()?;
+        Display::greet(stream)
+    }
+
+    /// Start on a connection that is there already (design 0037 §6.3).
+    pub fn over(stream: UnixStream) -> io::Result<Display> {
+        stream.set_read_timeout(Some(GREETING))?;
+        Display::greet(stream)
+    }
+
+    fn greet(stream: UnixStream) -> io::Result<Display> {
         let reader = stream.try_clone()?;
         let closer = stream.try_clone()?;
         let greeted = stream.try_clone()?;
@@ -349,6 +359,26 @@ impl Display {
             }
         }
         Ok(sent)
+    }
+
+    /// A key going down or up, by its position on the keyboard.
+    pub fn press(&self, position: u32, down: bool) -> Result<(), String> {
+        {
+            let picture = self.shared.picture();
+            if let Some(reason) = &picture.closed {
+                return Err(reason.clone());
+            }
+            if !picture.keys_by_position {
+                return Err("this display does not take keys by their position".into());
+            }
+        }
+        self.shared
+            .write(&rfb::key_message(position, down))
+            .map_err(|error| {
+                let reason = format!("the display closed: {error}");
+                self.shared.end(reason.clone());
+                reason
+            })
     }
 
     /// End it. Closing twice is closing once.

@@ -48,6 +48,11 @@ block2 = "0.6"
 # the window stack already builds.
 core-foundation = "0.10"
 
+# A machine's window (design 0037 §6.3) is drawn without a web page; the same
+# version the window stack already builds, so nothing new is fetched.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [profile.dev]
 # Keeping debug symbols out of the WebView stack keeps the first cold build
 # (and the resulting binary) much smaller; P1-a is a shell, not a debugger target.
