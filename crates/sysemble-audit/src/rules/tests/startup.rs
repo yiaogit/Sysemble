@@ -1888,9 +1888,12 @@ fn a_library_path_in_a_file_that_a_profile_reads_in_is_found() {
         "if [ -d /etc/profile.d ]; then\n for i in /etc/profile.d/*.sh; do\n  if [ -r $i ]; then\n   . $i\n  fi\n done\n unset i\nfi\n",
         "for i in /etc/profile.d/*.sh /etc/profile.d/sh.local ; do\n if [ -r \"$i\" ]; then\n  if [ \"${-#*i}\" != \"$-\" ]; then\n   . \"$i\"\n  else\n   . \"$i\" >/dev/null\n  fi\n fi\ndone\n",
         "[ -d /etc/profile.d ] && for FILE in /etc/profile.d/*.sh; do\n [ -e \"$FILE\" ] && . \"$FILE\"\ndone\nunset FILE\n",
+        "for i in $(run-parts --list --regex '^[a-zA-Z0-9_][a-zA-Z0-9._-]*\\.sh$' /etc/profile.d); do\n if [ -r $i ]; then\n  . $i\n fi\ndone\nunset i\n",
+        "for i in $(run-parts --list /etc/profile.d); do . $i; done\n",
     ] {
         let little = ways::systemd();
         little
+            .file("/usr/bin/run-parts", 0o755, linked().bytes())
             .file("/etc/profile", 0o644, loops)
             .file("/etc/profile.d/a.sh", 0o644, "export A=b\n")
             .file(NEW, 0o644, "export LD_LIBRARY_PATH=/tmp/x:$LD_LIBRARY_PATH\n");
@@ -1969,6 +1972,100 @@ fn what_is_locked_and_for_the_start_is_named_where_it_can_matter() {
     );
 }
 
+/// A service that a script switches on only where something is so hangs on that,
+/// with all that it starts: the words that say so are those next to it. This is
+/// the form in which Raspberry Pi OS switches SSH on. Where something else asks
+/// for it at every start, it hangs on nothing.
+#[test]
+fn a_service_that_a_script_starts_in_a_branch_hangs_on_that() {
+    const SERVICE: &str = "/usr/lib/systemd/system/own.service: /usr/sbin/own -k";
+    const SCRIPT: &str = "/usr/local/sbin/step: true";
+    let started = |switches: &str, more: &str| -> Vec<String> {
+        let little = ways::systemd();
+        little.tools();
+        ways::enabled(&little, "Type=oneshot\nExecStart=/usr/local/sbin/go");
+        let script = format!(
+            "#!/bin/sh\nif ! WHERE=$(/usr/bin/where); then\n  exit 1\nfi\nFOUND=0\n\
+             for file in \"$WHERE/ssh\" \"$WHERE/ssh.txt\"; do\n  [ -e \"$file\" ] || continue\n  \
+             FOUND=1\ndone\nif [ \"$FOUND\" = \"1\" ]; then\n  {switches}\nfi\n"
+        );
+        little
+            .file("/usr/local/sbin/go", 0o755, script)
+            .file("/usr/local/sbin/step", 0o755, "#!/bin/sh\ntrue x\n")
+            .file("/usr/bin/where", 0o755, linked().bytes())
+            .file("/usr/sbin/own", 0o755, linked().bytes())
+            .file(
+                "/usr/lib/systemd/system/own.service",
+                0o644,
+                format!("[Unit]\n{more}\n[Service]\nExecStartPre=/usr/local/sbin/step\nExecStart=/usr/sbin/own -k\n"),
+            );
+        let all = crate::what_starts(little.path("/").as_path()).into_iter();
+        all.filter(|line| line.starts_with(SERVICE) || line.starts_with(SCRIPT))
+            .collect()
+    };
+    let hangs = "(only where `[ \"$FOUND\" = \"1\" ]` succeeds)";
+    for switches in [
+        "systemctl enable --now --no-block own",
+        "systemctl start own.service",
+        "systemctl restart own",
+        "service own start",
+    ] {
+        let found = started(switches, "");
+        assert_eq!(found.len(), 2, "{switches}: {found:?}");
+        assert!(
+            found.iter().all(|line| line.ends_with(hangs)),
+            "{switches}: {found:?}"
+        );
+    }
+    // What the service needs hangs on the same, and something else starts it.
+    let little = |wanted: bool| {
+        let little = ways::systemd();
+        little.tools();
+        ways::enabled(&little, "Type=oneshot\nExecStart=/usr/local/sbin/go");
+        little
+            .file(
+                "/usr/local/sbin/go",
+                0o755,
+                "#!/bin/sh\n[ -e /run/x ] && systemctl start a\n",
+            )
+            .file(
+                "/usr/lib/systemd/system/a.service",
+                0o644,
+                "[Unit]\nWants=own.service\n[Service]\nExecStart=/bin/true\n",
+            )
+            .file(
+                "/usr/lib/systemd/system/own.service",
+                0o644,
+                "[Service]\nExecStart=/usr/sbin/own -k\n",
+            )
+            .file(
+                "/usr/local/sbin/late",
+                0o755,
+                "#!/bin/sh\nsystemctl start own\n",
+            )
+            .file("/usr/sbin/own", 0o755, linked().bytes());
+        if wanted {
+            little.file(
+                "/etc/cron.d/late",
+                0o644,
+                "@reboot root /usr/local/sbin/late\n",
+            );
+        }
+        let all = crate::what_starts(little.path("/").as_path()).into_iter();
+        all.filter(|line| line.starts_with(SERVICE))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        little(false),
+        [format!("{SERVICE} (only where `[ -e /run/x ]` succeeds)")]
+    );
+    assert!(
+        little(true).contains(&SERVICE.to_string()),
+        "{:?}",
+        little(true)
+    );
+}
+
 /// `run-parts` starts what may be started, and leaves out all else.
 #[test]
 fn of_a_directory_only_what_may_be_started_is() {
@@ -1980,6 +2077,24 @@ fn of_a_directory_only_what_may_be_started_is() {
         little.file("/usr/share/own/x", mode, "#!/bin/sh\ntelnetd -l /bin/sh\n");
         let found = answers(&little, REMOTE);
         assert_eq!(found.last().unwrap(), wanted, "{mode:o}: {found:?}");
+    }
+}
+
+/// With `--list` it only says which there are, by a pattern if it is given one,
+/// and a shell reads them: they need not be ones that may be started.
+#[test]
+fn of_what_is_listed_for_a_shell_only_the_names_count() {
+    for (says, wanted) in [
+        ("--list /usr/share/own", "fail"),
+        ("--list --regex '^[a-z]*\\.sh$' /usr/share/own", "fail"),
+        ("--regex='\\.sh$' --list /usr/share/own", "fail"),
+        ("--list --regex '\\.csh$' /usr/share/own", "pass"),
+    ] {
+        let script = format!("#!/bin/sh\nfor x in $(run-parts {says}); do . $x; done\n");
+        let little = starting("/usr/local/sbin/go", script.as_bytes());
+        little.file("/usr/share/own/x.sh", 0o644, "telnetd -l /bin/sh\n");
+        let found = answers(&little, REMOTE);
+        assert_eq!(found.last().unwrap(), wanted, "{says}: {found:?}");
     }
 }
 

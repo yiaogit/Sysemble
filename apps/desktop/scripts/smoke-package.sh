@@ -1,7 +1,9 @@
 #!/bin/bash
 # Real-launch smoke for the self-contained Sysemble.app (M1-13 items 1,2,4,5,6,7).
 #
-# Uses the app's REAL helper for `probe --json` only; no virtual machine starts.
+# Uses the app's REAL helper for `probe --json` only; no virtual machine starts,
+# unless `--machines` is given: then a workspace, a sealed verdict and a look at
+# a disk are had from the packaged app alone (about five minutes, 4 GiB).
 # SYSEMBLE_HOME / SYSEMBLE_USER_HOME must be under /tmp or the script refuses.
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
@@ -18,8 +20,13 @@ workspace="$root/with space"
 app="$workspace/Sysemble.app"
 home="$SYSEMBLE_HOME"
 user_home="$SYSEMBLE_USER_HOME"
-keep=0
-for arg in "$@"; do [ "$arg" = "--keep" ] && keep=1; done
+keep=0 machines=0
+for arg in "$@"; do
+    case "$arg" in
+        --keep) keep=1 ;;
+        --machines) machines=1 ;;
+    esac
+done
 
 cleanup() {
     if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
@@ -56,6 +63,7 @@ for pair in \
     "CFFIXED_USER_HOME $chrome_home" \
     "SYSEMBLE_HOME $home" \
     "SYSEMBLE_USER_HOME $user_home" \
+    "SYSEMBLE_NOTICES off" \
     "SYSEMBLE_BACKGROUND 1"; do
     key=${pair%% *}
     value=${pair#* }
@@ -127,7 +135,9 @@ echo "  installer temp dirs: $temp_count"
 echo "== 2. bundled command line, checksum and helper probe"
 "$cli" version | head -3
 "$cli" skill > "$root/skill.txt"
-[ "$(head -n 1 "$root/skill.txt")" = "sysemble skill v0.0.1" ] || fail "skill first line is wrong"
+version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
+[ "$(head -n 1 "$root/skill.txt")" = "sysemble skill v$version" ] || fail "skill first line is wrong"
+"$app/Contents/Helpers/sysemble-verify" --help >/dev/null || fail "the verifier does not run"
 [ "$(tail -n 1 "$root/skill.txt")" = "<!-- sysemble-skill-end -->" ] || fail "skill last line is wrong"
 probe=$("$helper" probe --json)
 printf '%s\n' "$probe" > "$root/probe.json"
@@ -194,6 +204,37 @@ sleep 1
 [ "$(stat -f %m "$skill_dir/SKILL.md")" = "$skill_mtime" ] || fail "the skill was rewritten on the second start"
 [ "$(stat -f %m "$installed/installed.json")" = "$image_mtime" ] || fail "the image was reinstalled on the second start"
 echo "  skill and image record mtimes unchanged"
+
+if [ "$machines" = 1 ]; then
+    echo "== 6a. a workspace, a sealed verdict and a look at a disk, all from the package"
+    # Nothing is there but what the app brought: its home was empty, and the
+    # repository of the workspace has only the example in it.
+    example=checks/examples/new-system
+    repo="$root/repo"
+    mkdir -p "$repo/checks/examples"
+    cp -R "$repo_root/$example" "$repo/checks/examples/"
+    ask() { SYSEMBLE_HOME="$home" SYSEMBLE_NO_AUTOSTART=1 "$cli" "$@"; }
+    # One word of an answer's result, and nothing where there is none.
+    of_result() { python3 -c 'import json,sys; print(((json.load(open(sys.argv[1])).get("data") or {}).get("result") or {}).get(sys.argv[2]) or "")' "$1" "$2"; }
+    ask env up --name smoke --repo "$repo" --cpus 4 --memory-mb 4096 --wait=300 --json >"$root/up.json" ||
+        fail "no workspace: $(head -c 600 "$root/up.json")"
+    echo "  a workspace is there"
+    ask env exec smoke --timeout 900 -- sh /work/$example/build.sh >"$root/build.txt" 2>&1 || fail "the disk was not built: $(tail -3 "$root/build.txt")"
+    ask env exec smoke --timeout 900 -- sh /work/$example/build.sh careless >"$root/build2.txt" 2>&1 || fail "the second disk was not built: $(tail -3 "$root/build2.txt")"
+    ask audit smoke out/fieldbox.raw --system $example/system.yaml --wait=400 --json >"$root/audit.json" || true
+    [ "$(of_result "$root/audit.json" verdict)" = pass ] || fail "the look at the careful disk: $(head -c 900 "$root/audit.json")"
+    ask audit smoke out/fieldbox-careless.raw --system $example/system.yaml --wait=400 --json >"$root/careless.json" || true
+    [ "$(of_result "$root/careless.json" verdict)" = fail ] || fail "the look at the careless disk: $(head -c 900 "$root/careless.json")"
+    echo "  a careful disk passes the look, and a careless one does not"
+    ask verify smoke --file $example/check.yaml --wait=840 --json >"$root/verify.json" || true
+    [ "$(of_result "$root/verify.json" verdict)" = pass ] || fail "the sealed verdict: $(head -c 900 "$root/verify.json")"
+    id=$(of_result "$root/verify.json" evidence)
+    ask evidence export "$id" --out "$root/exported" --json >"$root/export.json" || fail "no export: $(head -c 600 "$root/export.json")"
+    "$app/Contents/Helpers/sysemble-verify" "$root/exported" >"$root/verified.txt" || fail "the verifier: $(tail -3 "$root/verified.txt")"
+    echo "  a sealed verdict passes, and its exported evidence holds"
+    ask env down smoke --json >/dev/null || fail "the workspace did not stop"
+    [ "$(window_count "$pid")" = 0 ] || fail "a window came up"
+fi
 kill -TERM "$pid"
 wait_for 20 "the app process to exit" app_gone
 

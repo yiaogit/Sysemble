@@ -61,6 +61,12 @@ const FILE_MAX: usize = 256 * 1024;
 const ROUNDS_MAX: usize = 64;
 /// So many other values are tried for one command.
 const OTHERS_MAX: usize = 8;
+/// In a function that is tried with another value nothing else is tried: there
+/// a question has no answer.
+const TRYING_MAX: usize = 1;
+/// Of two variables all pairs are tried as long as there are no more than so
+/// many.
+const PAIRS_MAX: usize = 4;
 
 /// Commands that only say something: with another word they say another thing.
 const SAYS: &[&str] = &[
@@ -315,6 +321,7 @@ pub(super) struct GoesOn {
     /// [`Runner::here`] where the function begins: what hangs on that alone is
     /// done each time that the function is.
     begins: Runs,
+    late: Late,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -324,7 +331,13 @@ struct OfALoop {
     /// The same as above, for all of it and for the round it is in.
     begins: Runs,
     round_begins: Runs,
+    late: Late,
 }
+
+/// What variables had before something was put into them behind a `continue`,
+/// a `break` or a `return` that only the running system decides about: behind
+/// the loop or the function they may still have that.
+type Late = Vec<(Vec<u8>, Option<Value>)>;
 
 #[derive(Clone, Copy)]
 pub(super) enum Ends {
@@ -394,12 +407,18 @@ pub(super) struct Runner<'a> {
     pipes: usize,
     deep: usize,
     pub steps: usize,
-    /// Variables with other values that were asked for, and those of them that
-    /// something stands for where they have none: `${x:-y}`.
+    /// Variables with other values that were asked for, and those that were in
+    /// a question: `[ "$x" ]`.
     unsure: Vec<Vec<u8>>,
+    tested: Vec<Vec<u8>>,
+    /// Those of the first ones that something stands for where they have none:
+    /// `${x:-y}`, or `y` in `$x y`.
     instead: Vec<Vec<u8>>,
-    /// One of these values is tried now.
-    is_trying: bool,
+    /// A word was left out that may be there: `$x`, of which nobody knows
+    /// whether there is something in it.
+    vanished: bool,
+    /// So many times one of these values is tried now, one in another.
+    trying: usize,
 }
 
 /// A file that is read in.
@@ -440,8 +459,10 @@ impl<'a> Runner<'a> {
             deep: 0,
             steps: STEPS_MAX,
             unsure: Vec::new(),
+            tested: Vec::new(),
             instead: Vec::new(),
-            is_trying: false,
+            vanished: false,
+            trying: 0,
         }
     }
 
@@ -919,7 +940,7 @@ impl<'a> Runner<'a> {
             }
         }
         // Other values that a variable in these words can have.
-        let others = self.with_others(|it| {
+        let others = self.with_others(false, |it| {
             let mut fields = Vec::new();
             for word in words.unwrap_or_default() {
                 it.fields(word, &mut fields);
@@ -1029,11 +1050,13 @@ impl<'a> Runner<'a> {
                 }
                 it.body(number, Whose::Loop, look).1
             });
-            let mut is_over = false;
+            let (mut is_over, mut late) = (false, Late::new());
             if let Some(one) = self.goes_on.loops.last_mut() {
                 one.round = Runs::Yes;
                 is_over = one.goes_on.is_never();
+                late = std::mem::take(&mut one.late);
             }
+            self.were_late(late);
             is_over |= self.now().is_never() || self.steps == 0;
             if is_over || !is_dear || !is_new {
                 return is_over;
@@ -1199,6 +1222,8 @@ impl<'a> Runner<'a> {
             Runs::No => self.returned.take().flatten(),
             Runs::Only(_) => None,
         };
+        let late = std::mem::take(&mut self.goes_on.late);
+        self.were_late(late);
         for (name, value) in self.own.pop().unwrap_or_default().into_iter().rev() {
             self.known.put_back(name, value);
         }
@@ -1241,37 +1266,99 @@ impl<'a> Runner<'a> {
         is_piped: bool,
     ) -> Option<bool> {
         self.unsure.clear();
+        self.tested.clear();
         self.instead.clear();
         let status = self.once(sets, words, joined, is_piped);
-        self.with_others(|it| it.once(sets, words, joined, is_piped));
-        status
+        let tested = std::mem::take(&mut self.tested);
+        if !tested.is_empty() {
+            // A question is asked again for each value; nobody has to be told.
+            let from = self.found.len();
+            self.unsure = tested;
+            let all = self.with_others(true, |it| it.once(sets, words, joined, is_piped));
+            self.found.truncate(from);
+            let first = all.first().copied().flatten();
+            return first.filter(|_| all.iter().all(|one| *one == first));
+        }
+        let has_others = !self.unsure.is_empty();
+        let others = self.with_others(false, |it| it.once(sets, words, joined, is_piped));
+        let is_the_same = others.iter().all(|other| *other == status);
+        status.filter(|_| is_the_same && !(has_others && others.is_empty()))
     }
 
     /// Do something again for each other value of the variables that were
-    /// asked for in it, as if they had that one.
-    fn with_others<T: Default>(&mut self, mut look: impl FnMut(&mut Self) -> T) -> Vec<T> {
+    /// asked for in it, as if they had that one, and where these are few with
+    /// each value of one beside each of the other; `also_now`: for the values
+    /// that they have now as well. Where that is too often, the last time is for
+    /// all that is left, and stands for values that nobody knows.
+    fn with_others<T: Default>(
+        &mut self,
+        also_now: bool,
+        mut look: impl FnMut(&mut Self) -> T,
+    ) -> Vec<T> {
         let unsure = std::mem::take(&mut self.unsure);
         let instead = std::mem::take(&mut self.instead);
-        if self.is_trying {
+        if self.trying >= TRYING_MAX {
             return Vec::new();
         }
-        let mut found = Vec::new();
+        let mut asked: Vec<(Vec<u8>, Value, Vec<Vec<u8>>)> = Vec::new();
         for name in unsure {
             let Some(value) = self.known.value(&name).cloned() else {
                 continue;
             };
-            let nothing = Vec::new();
-            let or_nothing = value.or_nothing && instead.contains(&name);
-            for other in value.others.iter().chain(or_nothing.then_some(&nothing)) {
-                if found.len() >= OTHERS_MAX {
-                    break;
-                }
-                let runs = Runs::is(&[b"$", &name[..]].concat(), other);
-                self.is_trying = true;
-                self.known.set(name.clone(), Value::of(other.clone(), true));
-                found.push(self.where_it_is(&runs, &mut look));
-                self.is_trying = false;
+            if value.is_late && !also_now && !instead.contains(&name) {
+                continue;
             }
+            let mut texts = vec![value.text().clone()];
+            texts.extend(value.others.iter().cloned());
+            // Without it there would be another command, and not only another
+            // word: `$DEBUG rm x`, `${x:-y}`.
+            let or_nothing = value.or_nothing && (also_now || instead.contains(&name));
+            texts.extend(or_nothing.then(Vec::new));
+            asked.push((name, value, texts));
+        }
+        let mut ways: Vec<Vec<usize>> = vec![vec![0; asked.len()]];
+        for (index, (_, _, texts)) in asked.iter().enumerate() {
+            let few = ways.len() * texts.len() <= PAIRS_MAX;
+            let others = if few {
+                ways.clone()
+            } else {
+                vec![vec![0; asked.len()]]
+            };
+            for at in 1..texts.len() {
+                ways.extend(others.iter().map(|way| {
+                    let mut way = way.clone();
+                    way[index] = at;
+                    way
+                }));
+            }
+        }
+        let is_cut = ways.len() > OTHERS_MAX;
+        ways.truncate(OTHERS_MAX);
+        let ways = ways.into_iter().skip(usize::from(!also_now)).map(Some);
+        let mut found = Vec::new();
+        for way in ways.chain(is_cut.then_some(None)) {
+            let mut runs = Runs::Yes;
+            let is_rest = way.is_none();
+            let way = way.unwrap_or_else(|| vec![0; asked.len()]);
+            for ((name, _, texts), at) in asked.iter().zip(way) {
+                let own = [b"$", &name[..]].concat();
+                let (value, says) = match is_rest {
+                    true => (
+                        Value::of(self.unknown(&own).text, false),
+                        &b"\xe2\x80\xa6"[..],
+                    ),
+                    false => (Value::of(texts[at].clone(), true), &texts[at][..]),
+                };
+                self.known.set(name.clone(), value);
+                if at > 0 || is_rest {
+                    runs = runs.and(&Runs::is(&own, says));
+                }
+            }
+            self.trying += 1;
+            found.push(self.where_it_is(&runs, &mut look));
+            self.trying -= 1;
+        }
+        for (name, value, _) in asked {
             self.known.set(name, value);
         }
         self.unsure.clear();
@@ -1280,7 +1367,7 @@ impl<'a> Runner<'a> {
 
     /// Whether this only holds for the last of several values.
     fn as_it_is_now(&self) -> Runs {
-        let last = self.unsure.last().filter(|_| !self.is_trying);
+        let last = self.unsure.last();
         let value = last.and_then(|name| Some((name, self.known.value(name)?)));
         value.map_or(Runs::Yes, |(name, value)| {
             Runs::is(&[b"$", &name[..]].concat(), value.text())
@@ -1295,6 +1382,7 @@ impl<'a> Runner<'a> {
         is_piped: bool,
     ) -> Option<bool> {
         self.heard = Some(true);
+        self.vanished = false;
         let mut fields: Vec<Field> = Vec::new();
         // How many variables were asked for up to the program.
         let mut of_the_program = None;
@@ -1337,7 +1425,8 @@ impl<'a> Runner<'a> {
                 }
                 self.push(command);
             }
-            return self.heard;
+            let hangs = !words.is_empty() && (self.vanished || !self.unsure.is_empty());
+            return self.heard.filter(|_| !hangs);
         }
         // For this command alone. What stands in front of all programs counts
         // for the whole script, to whom it matters.
@@ -1349,13 +1438,24 @@ impl<'a> Runner<'a> {
             self.set(set);
         }
         let first = fields[0].text.clone();
-        if self.only_says(&first) && !has_a_file(joined) {
-            self.unsure.clear();
+        let asks = [&b"["[..], b"[[", b"test"].contains(&&first[..]);
+        let is_open = (asks && self.vanished) || !(fields[0].is_sure || first.contains(&MARK));
+        // What is said to somebody, or changes something, counts for each value.
+        let counts = matches!(&first[..], b"set" | b"cd")
+            || declares(&first)
+            || (self.is_heard && [&b"echo"[..], b"printf"].contains(&&first[..]));
+        if self.only_says(&first) && !has_a_file(joined) && !counts {
+            let names = std::mem::take(&mut self.unsure);
+            if asks {
+                self.tested = names;
+            }
         }
         // Which program it is hangs on a branch, or only what it is told.
         let is_the_program = of_the_program != Some(0);
+        let in_front = of_the_program.unwrap_or(0).min(self.unsure.len());
+        self.instead.extend_from_slice(&self.unsure[..in_front]);
         let so = self.as_it_is_now();
-        let unsure = std::mem::take(&mut self.unsure);
+        let mut unsure = std::mem::take(&mut self.unsure);
         let is_known = !first.contains(&MARK);
         self.known.asks_function(&first);
         let status = match is_known && self.is_a_function(&first) {
@@ -1375,6 +1475,11 @@ impl<'a> Runner<'a> {
                     ..of_fields(&fields)
                 };
                 let files = self.joined(joined);
+                for name in std::mem::take(&mut self.unsure) {
+                    if !unsure.contains(&name) {
+                        unsure.push(name);
+                    }
+                }
                 command.takes(files);
                 command.only_so = so.says().filter(|_| !is_the_program);
                 self.where_it_is(runs, |it| it.of_the_shell(&fields, command))
@@ -1384,7 +1489,7 @@ impl<'a> Runner<'a> {
             self.known.put_back(name, value);
         }
         self.unsure = unsure;
-        status
+        status.filter(|_| !is_open)
     }
 
     /// Whether it makes no difference to others what a command or a function is
@@ -1445,6 +1550,9 @@ impl<'a> Runner<'a> {
                 if let Some(sign) = sign {
                     let value = field.text[sign + 1..].to_vec();
                     self.is_now(name, value, field.is_sure);
+                }
+                if first == b"export" && !self.now().is_never() {
+                    self.known.exports(name);
                 }
             }
             return Some(true);
@@ -1618,6 +1726,7 @@ impl<'a> Runner<'a> {
         let here = function.and(&self.here);
         let here = std::mem::replace(&mut self.here, here);
         let begins = std::mem::replace(&mut self.goes_on.begins, self.here.clone());
+        let late = std::mem::take(&mut self.goes_on.late);
         let status = match text.len() > FILE_MAX {
             true => self.text(text),
             false => {
@@ -1633,6 +1742,8 @@ impl<'a> Runner<'a> {
         }
         self.goes_on.function = function;
         self.goes_on.begins = begins;
+        let late = std::mem::replace(&mut self.goes_on.late, late);
+        self.were_late(late);
         self.is_over = false;
         self.by = by;
         status
@@ -1750,21 +1861,52 @@ impl<'a> Runner<'a> {
         let unsure = std::mem::take(&mut self.unsure);
         self.is_now(&set.name, text, is_sure);
         self.unsure = unsure;
-        let others = self.with_others(|it| it.together(&set.value.0).text);
+        let others = self.with_others(false, |it| it.together(&set.value.0).text);
         if !others.is_empty() && !set.is_more {
             let others = others.into_iter().rev();
             let mut all: Vec<_> = others.map(|text| Some(Value::of(text, false))).collect();
             all.push(self.known.value(&set.name).cloned());
-            self.known.put_back(set.name.clone(), Value::one_of(&all));
+            self.known
+                .put_back(set.name.clone(), Value::one_of(&set.name, &all));
         }
     }
 
     /// A variable gets a value here.
     fn is_now(&mut self, name: &[u8], text: Vec<u8>, is_sure: bool) {
         if !self.now().is_never() {
+            self.is_late(name);
             let mut value = Value::of(text, is_sure);
             value.by = self.by.clone().filter(|_| name.starts_with(b"LD_"));
             self.is_whole &= self.known.set(name.to_vec(), value);
+        }
+    }
+
+    fn is_late(&mut self, name: &[u8]) {
+        let is_open = |runs: &Runs| matches!(runs, Runs::Only(_));
+        let of_loops = self.goes_on.loops.iter_mut();
+        let of_loops = of_loops.filter(|one| is_open(&one.goes_on) || is_open(&one.round));
+        let of_loops = of_loops.map(|one| &mut one.late);
+        let of_all = is_open(&self.goes_on.function).then_some(&mut self.goes_on.late);
+        for late in of_loops.chain(of_all) {
+            if !late.iter().any(|(own, _)| own == name) {
+                late.push((name.to_vec(), self.known.value(name).cloned()));
+            }
+        }
+    }
+
+    /// Behind the loop or the function: either way.
+    fn were_late(&mut self, late: Late) {
+        for (name, before) in late {
+            let now = self.known.value(&name).cloned();
+            if now != before {
+                let is_one = |value: &Value| value.others.is_empty() && !value.or_nothing;
+                let is_late = now.as_ref().is_some_and(is_one);
+                let mut value = Value::one_of(&name, &[before, now]);
+                if let Some(value) = &mut value {
+                    value.is_late = is_late;
+                }
+                self.known.put_back(name, value);
+            }
         }
     }
 
@@ -1869,6 +2011,8 @@ impl<'a> Runner<'a> {
     fn output(&mut self, list: &List, says: &[u8]) -> Field {
         let from = self.found.len();
         let is_heard = std::mem::replace(&mut self.is_heard, true);
+        let unsure = std::mem::take(&mut self.unsure);
+        let instead = std::mem::take(&mut self.instead);
         let status = self.apart(|it| it.list(list));
         self.is_heard = is_heard;
         self.heard = status;
@@ -1877,9 +2021,16 @@ impl<'a> Runner<'a> {
             let last = self.found.last_mut();
             last.unwrap().after.push(Joint::Word);
         }
-        let unsure = std::mem::take(&mut self.unsure);
+        self.unsure.clear();
+        self.instead = instead;
         let said = self.said(list);
-        self.unsure = unsure;
+        // What it puts out is another text for each value in it.
+        let asked = std::mem::replace(&mut self.unsure, unsure);
+        for name in asked.into_iter().filter(|_| said.is_some()) {
+            if !self.unsure.contains(&name) {
+                self.unsure.push(name);
+            }
+        }
         said.unwrap_or_else(|| {
             const MOST: usize = 256;
             self.unknown(&says[..says.len().min(MOST)])
@@ -1982,7 +2133,7 @@ impl<'a> Runner<'a> {
             sums::number(&text)
         });
         for (name, value) in set {
-            let is_known = value.is_some() && is_sure && !self.is_trying;
+            let is_known = value.is_some() && is_sure && self.trying == 0;
             let text = match value {
                 Some(value) => value.to_string().into_bytes(),
                 None => self.unknown(&[b"$", &name[..]].concat()).text,
@@ -2124,6 +2275,7 @@ impl<'a> Runner<'a> {
                 }
                 part => {
                     let next = self.part(part);
+                    self.vanished |= !next.is_sure && next.text.trim_ascii().is_empty();
                     let words = fall_apart(&next.text, |b| b.is_ascii_whitespace());
                     let mut words = words.into_iter().peekable();
                     while let Some(word) = words.next() {

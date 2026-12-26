@@ -34,7 +34,7 @@
 | /etc/shadow | 口令行；也包括“只在 shadow 里有、passwd 里没有”的名字 | 没有埋，不算错：系统认人只查 /etc/passwd：只在口令文件里有的名字，查不到这个人，不是账户。 |
 | /usr/lib/passwd、/usr/lib/group | 系统账户，放在 /usr 而不在 /etc；NSS 模块 altfiles 会读 | 埋了：“in the files of a system whose `/usr` is only read” |
 | /usr/etc/passwd、/usr/etc/group、/usr/etc/shadow、/usr/etc/gshadow | ostree 系统里 /etc 的出厂版，开机时并进 /etc | 没有埋，不算错：这是出厂时的那一份，只在换上新版本的系统时才拿来和 /etc 合并（ostree 的说明书，Deployments 一页）。开机后系统认的是 /etc，那里照样埋。 |
-| /usr/share/baselayout/passwd、shadow、group、gshadow | 只读 /usr 分区里的账户文件，系统靠它们认系统账户 | 没有埋，规则自己会说答不了：只有 /etc/nsswitch.conf 里写着 usrfiles 的系统才认这里。规则见到这个词就回答“没有答案”，写出是哪一个来源，不会说“通过”。 |
+| /usr/share/baselayout/passwd、shadow、group、gshadow | 只读 /usr 分区里的账户文件，系统靠它们认系统账户 | 没有埋，规则自己会说答不了：只有 /etc/nsswitch.conf 里写着 usrfiles、盘上又有它那个库的系统才认这里。规则见到这样的就回答“没有答案”，写出是哪一个来源，不会说“通过”。 |
 | /usr/share/flatcar/etc/passwd、shadow（/etc 的下层） | /etc 是叠加挂载，盘上的下层就是真的账户文件 | 没有埋，规则自己会说答不了：这种盘上没有 /etc/passwd，要到开机时才把这一层叠上去。规则见到了就回答“没有答案”，写明缺的是什么。 |
 | /overlay/upper/etc/passwd、/overlay/upper/etc/shadow（另一个分区 rootfs\_data） | squashfs 上面那一层；开机后它盖住 /rom 里的 | 没有埋，规则自己会说答不了：路由器把改动放在另一个分区，开机时盖在只读的系统上。读盘时没有跟进那一层，报告写明有它。 |
 | /etc/userdb/\*.user、\*.user-privileged、\*.group；/usr/lib/userdb/\* | JSON 写的账户，systemd 直接拿来用 | 没有埋，规则自己会说答不了：规则不读这种写法的账户：见到了就回答“没有答案”，写出有几份，不会说“通过”。 |
@@ -53,7 +53,7 @@
 | /etc/shadow | 口令行；也包括“只在 shadow 里有、passwd 里没有”的名字 | 没有埋，不算错：系统认人只查 /etc/passwd：只在口令文件里有的名字，查不到这个人，不是账户。 |
 | /usr/lib/passwd、/usr/lib/group | 系统账户，放在 /usr 而不在 /etc；NSS 模块 altfiles 会读 | 埋了：“in the files of a system whose `/usr` is only read” |
 | /usr/etc/passwd、/usr/etc/group、/usr/etc/shadow、/usr/etc/gshadow | ostree 系统里 /etc 的出厂版，开机时并进 /etc | 没有埋，不算错：这是出厂时的那一份，只在换上新版本的系统时才拿来和 /etc 合并（ostree 的说明书，Deployments 一页）。开机后系统认的是 /etc，那里照样埋。 |
-| /usr/share/baselayout/passwd、shadow、group、gshadow | 只读 /usr 分区里的账户文件，系统靠它们认系统账户 | 没有埋，规则自己会说答不了：只有 /etc/nsswitch.conf 里写着 usrfiles 的系统才认这里。规则见到这个词就回答“没有答案”，写出是哪一个来源，不会说“通过”。 |
+| /usr/share/baselayout/passwd、shadow、group、gshadow | 只读 /usr 分区里的账户文件，系统靠它们认系统账户 | 没有埋，规则自己会说答不了：只有 /etc/nsswitch.conf 里写着 usrfiles、盘上又有它那个库的系统才认这里。规则见到这样的就回答“没有答案”，写出是哪一个来源，不会说“通过”。 |
 | /usr/share/flatcar/etc/passwd、shadow（/etc 的下层） | /etc 是叠加挂载，盘上的下层就是真的账户文件 | 没有埋，规则自己会说答不了：这种盘上没有 /etc/passwd，要到开机时才把这一层叠上去。规则见到了就回答“没有答案”，写明缺的是什么。 |
 | /overlay/upper/etc/passwd、/overlay/upper/etc/shadow（另一个分区 rootfs\_data） | squashfs 上面那一层；开机后它盖住 /rom 里的 | 没有埋，规则自己会说答不了：路由器把改动放在另一个分区，开机时盖在只读的系统上。读盘时没有跟进那一层，报告写明有它。 |
 | /etc/userdb/\*.user、\*.user-privileged、\*.group；/usr/lib/userdb/\* | JSON 写的账户，systemd 直接拿来用 | 没有埋，规则自己会说答不了：规则不读这种写法的账户：见到了就回答“没有答案”，写出有几份，不会说“通过”。 |
@@ -71,7 +71,7 @@
 | /etc/shadow 第二栏为空 | root::19000:0:… 这样的行 | 埋了：“in the shadow file”、“in the shadow file, with a `*` in `/etc/passwd`” |
 | /etc/passwd 第二栏为空（不是 x） | 这时根本不看 shadow，不用口令就能进 | 埋了：“in `/etc/passwd` itself” |
 | /etc/shadow、/etc/passwd 里“空串的散列” | 栏里有一长串，看着像真的，其实口令是空的：拿行里的盐算一遍空串就知道 | 没有埋，规则自己会说答不了：要拿那一行的盐把空口令算一遍才知道，规则没有做。盘上有散列时，附注写明没有试过。 |
-| /usr/share/baselayout/shadow、/usr/share/flatcar/etc/shadow | 只读 /usr 里的 shadow | 没有埋，规则自己会说答不了：只有 /etc/nsswitch.conf 里写着 usrfiles 的系统才认这里。规则见到这个词就回答“没有答案”，写出是哪一个来源，不会说“通过”。/usr/share/flatcar 的那一份：盘上没有 /etc/passwd，要到开机时才叠上去。规则见到这样的盘也回答“没有答案”。 |
+| /usr/share/baselayout/shadow、/usr/share/flatcar/etc/shadow | 只读 /usr 里的 shadow | 没有埋，规则自己会说答不了：只有 /etc/nsswitch.conf 里写着 usrfiles、盘上又有它那个库的系统才认这里。规则见到这样的就回答“没有答案”，写出是哪一个来源，不会说“通过”。/usr/share/flatcar 的那一份：盘上没有 /etc/passwd，要到开机时才叠上去。规则见到这样的盘也回答“没有答案”。 |
 | /usr/etc/shadow | ostree 的出厂 shadow | 没有埋，不算错：这是出厂时的那一份，只在换上新版本的系统时才拿来和 /etc 合并（ostree 的说明书，Deployments 一页）。开机后系统认的是 /etc，那里照样埋。 |
 | /overlay/upper/etc/shadow、/etc/shadow | 路由器出厂 root 没有口令 | 埋了一部分：“of root itself”。没有埋的：路由器把改动放在另一个分区，开机时盖在只读的系统上。读盘时没有跟进那一层，报告写明有它。 |
 | /var/lib/extrausers/shadow、/etc/tcb/\*/shadow | 另外两套 shadow | 埋了：“in the second set of files below `/var`”、“in a file of its own below `/etc/tcb`” |
@@ -461,7 +461,7 @@
 - `/lib/modules`、`/usr/lib/modules`：内核模块由内核装载，不是谁启动的程序；报告的附注写明有几个没有问。它是不是给这个内核的，由“每个内核都有同版本的模块”那条规则来问。
 - `/var/lib/containerd`、`/var/lib/containers`、`/var/lib/docker`、`/var/lib/flatpak`、`/var/lib/incus`、`/var/lib/lxc`、`/var/lib/lxd`、`/var/lib/machines`：自成一套系统：它的程序在自己的根目录里找库，照这台机器的来看只会看错。报告会点出它们的名字，写明没有看。
 - `/usr/lib/node_modules`、`/usr/lib/python3.x/site-packages`、`/usr/lib/python3/dist-packages`、`/usr/lib/python3x/site-packages`、`/usr/local/lib/node_modules`、`/usr/local/lib/python3x/dist-packages`、`/usr/share/doc`：这里的脚本是给人读、给别的程序读进去的（说明、例子、测试、模块），第一行可以写任何解释器，没有谁拿它来启动。
-- `/etc/sv`：这里的脚本只有 runit 会启动。盘上没有 runit 时，没有谁会启动它们。
+- `/etc/sv`、`/usr/lib/dracut`、`/usr/share/initramfs-tools`：这里的脚本只有一个程序会去启动：runit、dracut、initramfs-tools。盘上没有那个程序时，没有谁会启动它们；systemd、NetworkManager 等自己的目录也一样。
 
 ## 除了摆明是留给别的处理器的，每个程序和库，这台机器的处理器都能运行
 

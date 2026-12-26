@@ -7,14 +7,17 @@
 #     Info.plist
 #     MacOS/Sysemble                 Tauri desktop binary (CFBundleExecutable)
 #     Helpers/sysemble               command line (release build)
+#     Helpers/sysemble-verify        checks exported evidence, by itself
 #     Helpers/sysemble-vm            VZ helper with the virtualization entitlement
 #     Resources/sysemble-guest       guest tool delivered into workspaces
 #     Resources/skills/sysemble/SKILL.md
 #     Resources/baselines/<name>/    baselines, by name (M4 contract Q8)
 #     Resources/engine-vm/           bundle.json + kernel + initrd + disk.img.zst
 #                                    + sysemble-vm.json + engine-image.tar
+#     Resources/images/<name>-<version>/   the checker and the reader, the two
+#                                    machines of the runtime's own (own-images.sh)
 #
-# Nested code is signed inside-out: the CLI and the helper first (the helper
+# Nested code is signed inside-out: the three programs first (the helper
 # with the virtualization entitlement and hardened runtime), then the app
 # bundle. `--deep` is only used for verification, never for signing.
 #
@@ -37,6 +40,7 @@ TAURI_CONF="$TAURI_DIR/tauri.conf.json"
 CARGO_TOML="$TAURI_DIR/Cargo.toml"
 DESKTOP_BINARY="$TAURI_DIR/target/release/sysemble-desktop"
 CLI_BINARY="$REPO_ROOT/target/release/sysemble"
+VERIFIER="$REPO_ROOT/target/release/sysemble-verify"
 HELPER="$REPO_ROOT/engine/vm/macos/.build/release/sysemble-vm"
 GUEST="$REPO_ROOT/target/guest/aarch64/sysemble-guest"
 ENTITLEMENTS="$REPO_ROOT/engine/vm/macos/sysemble-vm.entitlements"
@@ -62,8 +66,9 @@ usage() {
 Usage: bash engine/vm/bundle/package-macos.sh [options]
 
 Assemble Sysemble.app from the desktop + command-line release binaries, the
-signed sysemble-vm helper, sysemble-guest, the entry skill and the VM payload
-bundle produced by build-bundle.sh.
+signed sysemble-vm helper, sysemble-guest, the entry skill, the VM payload
+bundle produced by build-bundle.sh, and the images of the checker and the
+reader (engine/vm/checker/build-checker.sh, engine/vm/reader/build-reader.sh).
 
 Options:
   --bundle DIR           VM payload bundle (default: engine/vm/bundle/build)
@@ -267,6 +272,8 @@ check_inputs() {
     die "missing desktop binary: $DESKTOP_BINARY (run with --build)"
   [ -x "$CLI_BINARY" ] ||
     die "missing command line: $CLI_BINARY (run with --build, or cargo build --release -p sysemble-cli)"
+  [ -x "$VERIFIER" ] ||
+    die "missing verifier: $VERIFIER (run with --build, or cargo build --release -p sysemble-verify)"
   [ -x "$HELPER" ] ||
     die "missing helper: $HELPER (build it with engine/vm/macos/build.sh)"
   [ -x "$GUEST" ] ||
@@ -316,8 +323,8 @@ build_binaries() {
   ensure_cargo
   note "cargo build --release for the desktop app"
   "$CARGO_BIN" build --release --manifest-path "$CARGO_TOML"
-  note "cargo build --release -p sysemble-cli"
-  "$CARGO_BIN" build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p sysemble-cli
+  note "cargo build --release -p sysemble-cli -p sysemble-verify"
+  "$CARGO_BIN" build --release --manifest-path "$REPO_ROOT/Cargo.toml" -p sysemble-cli -p sysemble-verify
 }
 
 build_app() {
@@ -373,6 +380,10 @@ PY
   cp -f "$CLI_BINARY" "$TMP_DIR/Contents/Helpers/$CLI_EXECUTABLE"
   chmod 755 "$TMP_DIR/Contents/Helpers/$CLI_EXECUTABLE"
 
+  note "verifier: $VERIFIER -> Contents/Helpers/sysemble-verify"
+  cp -f "$VERIFIER" "$TMP_DIR/Contents/Helpers/sysemble-verify"
+  chmod 755 "$TMP_DIR/Contents/Helpers/sysemble-verify"
+
   note "helper: $HELPER -> Contents/Helpers/sysemble-vm"
   cp -f "$HELPER" "$TMP_DIR/Contents/Helpers/sysemble-vm"
   chmod 755 "$TMP_DIR/Contents/Helpers/sysemble-vm"
@@ -390,6 +401,9 @@ PY
 
   note "payload: $BUNDLE_DIR -> Contents/Resources/engine-vm"
   cp -p "$BUNDLE_DIR"/* "$TMP_DIR/Contents/Resources/engine-vm/"
+
+  note "checker and reader: engine/vm/{checker,reader}/build -> Contents/Resources/images"
+  bash "$SCRIPT_DIR/own-images.sh" --put "$TMP_DIR/Contents/Resources" arm64
   write_info_plist "$TMP_DIR/Contents/Info.plist" "$APP_VERSION"
 
   if command -v xattr >/dev/null 2>&1; then
@@ -398,6 +412,8 @@ PY
 
   note "signing command line (identity: $IDENTITY)"
   sign_code "$TMP_DIR/Contents/Helpers/$CLI_EXECUTABLE"
+  note "signing verifier (identity: $IDENTITY)"
+  sign_code "$TMP_DIR/Contents/Helpers/sysemble-verify"
   note "signing helper (identity: $IDENTITY)"
   sign_code "$TMP_DIR/Contents/Helpers/sysemble-vm" --entitlements "$ENTITLEMENTS"
   note "signing app bundle (identity: $IDENTITY)"
@@ -430,6 +446,7 @@ report_app() {
   for component in \
       "Contents/MacOS/$APP_EXECUTABLE" \
       "Contents/Helpers/$CLI_EXECUTABLE" \
+      "Contents/Helpers/sysemble-verify" \
       "Contents/Helpers/sysemble-vm" \
       "Contents/Resources/sysemble-guest" \
       "Contents/Resources/engine-vm/disk.img.zst"; do
@@ -454,6 +471,7 @@ verify_app() {
   for component in \
       "Contents/MacOS/$APP_EXECUTABLE" \
       "Contents/Helpers/$CLI_EXECUTABLE" \
+      "Contents/Helpers/sysemble-verify" \
       "Contents/Helpers/sysemble-vm" \
       "Contents/Resources/sysemble-guest" \
       "Contents/Resources/skills/sysemble/SKILL.md"; do
@@ -461,6 +479,7 @@ verify_app() {
   done
   [ -x "$app/Contents/MacOS/$APP_EXECUTABLE" ] || die "desktop binary is not executable"
   [ -x "$app/Contents/Helpers/$CLI_EXECUTABLE" ] || die "command line is not executable"
+  [ -x "$app/Contents/Helpers/sysemble-verify" ] || die "verifier is not executable"
   [ -x "$app/Contents/Helpers/sysemble-vm" ] || die "helper is not executable"
   [ -x "$app/Contents/Resources/sysemble-guest" ] || die "guest tool is not executable"
 
@@ -502,6 +521,11 @@ verify_app() {
   done
   bash "$SCRIPT_DIR/build-bundle.sh" --verify "$resource_dir"
 
+  printf '\n== checker and reader ==\n'
+  bash "$SCRIPT_DIR/own-images.sh" --verify "$app/Contents/Resources" arm64 ||
+    die "without the checker and the reader no verdict is sealed off and no disk is looked at"
+  printf 'PASS the images of the checker and the reader are the ones this version uses\n'
+
   printf '\n== command line and helper ==\n'
   cli_output=$("$app/Contents/Helpers/$CLI_EXECUTABLE" version 2>&1) ||
     die "bundled command line cannot run"
@@ -520,6 +544,10 @@ verify_app() {
   [ "$last_line" = "<!-- sysemble-skill-end -->" ] ||
     die "skill guide last line is '$last_line'"
   printf 'PASS skill guide markers\n'
+
+  "$app/Contents/Helpers/sysemble-verify" --help >/dev/null 2>&1 ||
+    die "bundled verifier cannot run"
+  printf 'PASS the verifier runs\n'
 
   probe=$("$app/Contents/Helpers/sysemble-vm" probe --json 2>&1) ||
     die "bundled helper probe failed: $probe"

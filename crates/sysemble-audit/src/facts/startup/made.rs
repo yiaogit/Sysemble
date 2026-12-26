@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::earlier::Earlier;
 use super::not_there::{Made, Makes};
+use super::shell::UNKNOWN;
 use super::{hooks, Happens, Startup};
 use crate::facts::start_accounts::MARK;
 use crate::facts::start_files;
@@ -53,7 +54,7 @@ impl What {
     fn known(self, path: &[u8]) -> Option<What> {
         match self {
             What::Text(text) if starts_what_is_not_known(path, &text) => None,
-            What::Text(text) => Some(What::Text(with_names_only(&text))),
+            What::Text(text) => Some(What::Text(with_names_only(path, &text))),
             other => Some(other),
         }
     }
@@ -311,11 +312,16 @@ fn places_of(
 }
 
 /// A text without its marks: a variable as it is written, and one for what a
-/// command puts out, so that there is a word.
-fn with_names_only(text: &[u8]) -> Vec<u8> {
+/// command puts out, so that there is a word. A unit gets that one for all: a
+/// variable of its writer is none that systemd would look for.
+fn with_names_only(path: &[u8], text: &[u8]) -> Vec<u8> {
+    let nobody_knows = [b"$", UNKNOWN].concat();
+    let is_of_a_unit = path.windows(9).any(|part| part == b"/systemd/");
     let parts = text.split(|b| *b == MARK).enumerate();
     let seen = parts.map(|(index, part)| match index % 2 {
-        1 if !part.starts_with(b"$") || part.starts_with(b"$(") => b"$unknown",
+        1 if is_of_a_unit || !part.starts_with(b"$") || part.starts_with(b"$(") => {
+            &nobody_knows[..]
+        }
         _ => part,
     });
     seen.collect::<Vec<_>>().concat()
@@ -354,7 +360,10 @@ mod tests {
     fn a_word_that_is_not_known_stays_one() {
         let text = b"x --autologin \0$(who | tail -1)\0 \0$TERM\0 \0${A}\0";
         let wanted = b"x --autologin $unknown $TERM ${A}";
-        assert_eq!(with_names_only(text), wanted);
+        assert_eq!(with_names_only(b"/etc/inittab", text), wanted);
+        let unit = b"/etc/systemd/system/x.service.d/y.conf";
+        let wanted = b"x --autologin $unknown $unknown $unknown";
+        assert_eq!(with_names_only(unit, text), wanted);
     }
 
     #[test]

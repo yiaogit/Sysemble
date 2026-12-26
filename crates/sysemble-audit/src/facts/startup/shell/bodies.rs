@@ -4,15 +4,17 @@
 //! A script calls its functions over and over, and these call others. Gone
 //! through with everything they are given, small ones take longer than the
 //! system needs to start. So each body may cost only so much, and all of a
-//! script, too. From then on it is gone through in general: its words are not
-//! known, and neither is a variable that has another text by now than the last
-//! time, when it asked for that. What comes of this holds for every other call
+//! script, too. From then on it is gone through in general: with a few of the
+//! word lists that it is given, and then as if nobody knew them, and neither is
+//! a variable known that has another text by now than the last time, when it
+//! asked for that. What comes of this holds for every other call
 //! as long as nothing that it asks for is otherwise, and until then it is not
 //! gone through again. Nothing that a script does is left out by that; which of
 //! its words it is done with is open.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::run::{Ends, Runner, Runs, STEPS_MAX};
 use super::variables::{Asked, Leaves, Value, Words};
@@ -23,12 +25,20 @@ use super::{Command, MARK};
 const OF_ONE: usize = 128 * 1024;
 const OF_ALL: usize = 1024 * 1024;
 const COMMANDS_MAX: usize = 10_000;
+/// With so many lists of words a function is gone through in general before
+/// they are open. Most are called with few, and of a file that is written to a
+/// place that they name nobody could say where it is.
+const LISTS_MAX: usize = 4;
+/// So much of what came of one is kept, the last ones.
+const KEPT_MAX: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Body {
     /// What it cost so far, without the bodies in it.
     cost: usize,
-    general: Option<Rc<General>>,
+    general: Vec<Rc<General>>,
+    /// The words that a function was gone through with in general.
+    lists: Vec<Arc<Words>>,
     /// It is gone through in general right now.
     is_open: bool,
 }
@@ -110,25 +120,29 @@ impl Runner<'_> {
         if body.is_open {
             return (None, false);
         }
-        let before = body.general.clone();
+        let holds = |one: &&Rc<General>| {
+            let may = |name: &Vec<u8>, is_less: bool| match is_less {
+                true => one.unsure.contains(name),
+                false => one.any.contains(name),
+            };
+            (one.is_certain || !is_certain)
+                && (one.asked).is_still(self.known, one.any_words, one.any_place, may)
+        };
+        if let Some(one) = body.general.iter().rev().find(holds).cloned() {
+            return (self.as_before(&one, kind), false);
+        }
         let (mut any, mut unsure) = (BTreeSet::new(), BTreeSet::new());
-        let (mut any_words, mut any_place) = (is_function, false);
-        if let Some(before) = before {
-            let other = before.asked.otherwise(self.known);
-            let is_new = |name: &Vec<u8>| !before.any.contains(name);
-            let values: Vec<Vec<u8>> = other.values.into_iter().filter(is_new).collect();
-            let is_new = |name: &Vec<u8>| !before.unsure.contains(name);
-            let less: Vec<Vec<u8>> = other.less_sure.into_iter().filter(is_new).collect();
-            let words = other.words && !before.any_words;
-            let place = other.went && !before.any_place;
-            let is_the_same = values.is_empty() && less.is_empty() && !words && !place;
-            if is_the_same && !other.others && (before.is_certain || !is_certain) {
-                return (self.as_before(&before, kind), false);
-            }
-            any = before.any.iter().cloned().chain(values).collect();
-            unsure = before.unsure.iter().cloned().chain(less).collect();
-            any_words |= before.any_words || words;
-            any_place |= before.any_place || place;
+        let (mut any_words, mut any_place) = (false, false);
+        if let Some(last) = body.general.last() {
+            let other = last.asked.otherwise(self.known);
+            any = last.any.iter().cloned().chain(other.values).collect();
+            unsure = last.unsure.iter().cloned().chain(other.less_sure).collect();
+            any_words = last.any_words || (other.words && !is_function);
+            any_place = last.any_place || other.went;
+        }
+        if is_function && !any_words && !body.lists.contains(&self.known.words) {
+            any_words = body.lists.len() >= LISTS_MAX;
+            body.lists.push(self.known.words.clone());
         }
         let mut kept: Vec<(Vec<u8>, Option<Value>, Option<Value>)> = Vec::new();
         for name in any.iter().chain(&unsure) {
@@ -193,7 +207,10 @@ impl Runner<'_> {
         self.ends_as(&general);
         let body = self.bodies.entry(number).or_default();
         body.is_open = false;
-        body.general = Some(Rc::new(general));
+        if body.general.len() >= KEPT_MAX {
+            body.general.remove(0);
+        }
+        body.general.push(Rc::new(general));
         (status, true)
     }
 

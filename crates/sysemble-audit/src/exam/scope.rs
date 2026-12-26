@@ -4,7 +4,6 @@
 
 use super::ground::{Directory, Ground};
 use super::lists::*;
-use crate::facts::loader::command;
 use crate::look::Look;
 use crate::text::fits;
 use crate::tree::{join, within, Found, Tree};
@@ -22,6 +21,56 @@ pub(super) enum Kind {
     Other,
 }
 
+/// Places whose scripts are for one program, and where that lies. Packages put
+/// them there also where the system does without it, and nobody starts them
+/// then.
+const FOR_ONE_PROGRAM: &[(&[&str], &[&str])] = &[
+    (
+        &["/etc/sv", "/usr/share/runit"],
+        &[
+            "/usr/bin/runsv",
+            "/usr/sbin/runsv",
+            "/bin/runsv",
+            "/sbin/runsv",
+        ],
+    ),
+    (
+        &["/usr/lib/systemd", "/lib/systemd"],
+        &["/usr/lib/systemd/systemd", "/lib/systemd/systemd"],
+    ),
+    (
+        &["/usr/lib/dracut", "/lib/dracut"],
+        &["/usr/bin/dracut", "/usr/sbin/dracut"],
+    ),
+    (
+        &["/usr/lib/NetworkManager"],
+        &["/usr/sbin/NetworkManager", "/usr/bin/NetworkManager"],
+    ),
+    (
+        &["/usr/lib/kernel/install.d"],
+        &["/usr/bin/kernel-install", "/bin/kernel-install"],
+    ),
+    (
+        &["/usr/lib/networkd-dispatcher"],
+        &["/usr/bin/networkd-dispatcher"],
+    ),
+    (
+        &["/usr/lib/pm-utils"],
+        &["/usr/sbin/pm-suspend", "/usr/bin/pm-suspend"],
+    ),
+    (
+        &["/usr/share/initramfs-tools"],
+        &["/usr/sbin/update-initramfs", "/usr/bin/update-initramfs"],
+    ),
+];
+
+fn for_nobody(tree: &Tree) -> Vec<&'static str> {
+    let is_there = |path: &&str| tree.stat(path.as_bytes()).is_some();
+    let without = |(_, by): &&(&[&str], &[&str])| !by.iter().any(|path| is_there(path));
+    let all = FOR_ONE_PROGRAM.iter().filter(without);
+    all.flat_map(|(places, _)| places.iter().copied()).collect()
+}
+
 /// What a component of the declaration says is its.
 struct Claim {
     parts: Vec<Vec<u8>>,
@@ -34,8 +83,8 @@ pub(super) struct Scope {
     other_systems: Vec<Vec<u8>>,
     /// There is a package database with packages in it.
     pub packages: bool,
-    /// There is what starts the services for `runit`.
-    runit: bool,
+    /// Directories whose scripts nobody on this disk goes through.
+    for_nobody: Vec<&'static str>,
     claims: Vec<Claim>,
 }
 
@@ -60,7 +109,7 @@ impl Scope {
         Scope {
             other_systems: roots.map(|one| one.path.clone()).collect(),
             packages: has_packages(tree),
-            runit: command(tree, b"runsv").is_some(),
+            for_nobody: for_nobody(tree),
             claims: components
                 .flat_map(|one| &one.files)
                 .map(|file| claim(tree, file))
@@ -136,8 +185,8 @@ impl Scope {
             let mut names = TO_BE_READ.iter();
             names.any(|name| name.as_bytes() == part)
         };
-        // Where there is no runit nobody starts the services that are for it.
-        let for_nobody = !self.runit && within(&directory.path, b"/etc/sv");
+        let mut nobodys = self.for_nobody.iter();
+        let for_nobody = nobodys.any(|place| within(&directory.path, place.as_bytes()));
         self.holds_programs(directory, true)
             && !for_nobody
             && !parts(&directory.path).any(to_be_read)

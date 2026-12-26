@@ -295,6 +295,50 @@ else
   fail "none of these runs made an app" "$TMP/no-app exists"
 fi
 
+# The checker and the reader: an app without them works until somebody asks for a
+# sealed verdict or a look at a disk, so a package has to have both, and the ones
+# its runtime uses. With stand-ins that only have what is checked.
+OWN="$BUNDLE_SCRIPT_DIR/own-images.sh"
+stand_in() { # Resources kind arch [more of the manifest]
+  python3 - "$1" "$2" "$3" "${4:-}" "$(tr -d '[:space:]' <"$REPO_ROOT/engine/vm/$2/version")" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+resources, kind, arch, more, version = sys.argv[1:6]
+there = os.path.join(resources, "images", "sysemble-%s-%s" % (kind, version))
+os.makedirs(there, exist_ok=True)
+disk = (b"\0" * 512 + b"EFI PART").ljust(4096, b"\0")
+with open(os.path.join(there, kind + ".img"), "wb") as file:
+    file.write(disk)
+manifest = {
+    "schema": 1, "name": "sysemble-" + kind, "version": version,
+    "protocol": {"checker": 2, "reader": 1}[kind], "arch": arch, "filesystems": ["ext4"],
+    "disk": {"path": kind + ".img", "size_bytes": len(disk), "sha256": hashlib.sha256(disk).hexdigest()},
+}
+manifest.update(json.loads(more or "{}"))
+with open(os.path.join(there, "sysemble-%s.json" % kind), "w") as file:
+    json.dump(manifest, file)
+PY
+}
+expect_exit "own-images.sh without words says how it is used" 2 bash "$OWN"
+expect_exit "own-images.sh refuses a directory that is not there" 1 \
+  bash "$OWN" --verify "$TMP/does-not-exist" arm64
+mkdir -p "$TMP/own"
+stand_in "$TMP/own" checker arm64
+expect_exit "own-images.sh refuses an app without the reader" 1 bash "$OWN" --verify "$TMP/own" arm64
+expect_output "and says which one is missing" "of the reader that this version uses" \
+  bash "$OWN" --verify "$TMP/own" arm64
+stand_in "$TMP/own" reader arm64
+expect_exit "own-images.sh accepts the two of this version" 0 bash "$OWN" --verify "$TMP/own" arm64
+expect_exit "own-images.sh refuses them for another processor" 1 bash "$OWN" --verify "$TMP/own" amd64
+stand_in "$TMP/own" reader arm64 '{"openscap": "1.4.6", "content": {"name": "x", "version": "1"}}'
+expect_output "own-images.sh refuses a reader with OpenSCAP in a package" "packages are made without" \
+  bash "$OWN" --verify "$TMP/own" arm64
+stand_in "$TMP/own" reader arm64 '{"version": "0.0.1"}'
+expect_exit "own-images.sh refuses a reader of another version" 1 bash "$OWN" --verify "$TMP/own" arm64
+
 if grep -q '^/build/$' "$GITIGNORE" 2>/dev/null && grep -q '^/dist/$' "$GITIGNORE" 2>/dev/null; then
   pass ".gitignore ignores bundle build/ and dist/"
 else

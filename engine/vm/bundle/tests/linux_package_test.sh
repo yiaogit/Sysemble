@@ -48,6 +48,18 @@ files | grep -v '/$' | sort > /tmp/linux-package-files
 if [ -s /tmp/linux-package-files ]; then good "$(wc -l < /tmp/linux-package-files) names in it"; else bad "it holds nothing"; fi
 
 if said=$(sysemble --version 2>&1); then good "the command line runs: ${said%%$'\n'*}"; else bad "the command line: $said"; fi
+# The verifier on evidence somebody exported and signed, and on the same with
+# one byte more. It goes by itself: copied out of the package it says the same.
+evidence=$ROOT/docs/experiments/2026-12-25-evidence-exchange/linux-signed
+cp -R "$evidence" /tmp/linux-package-evidence && cp "$(readlink -f /usr/bin/sysemble-verify)" /tmp/verify-alone
+if said=$(sysemble-verify "$evidence" 2>&1) && [ "$(cd / && env -i /tmp/verify-alone --lang en "$evidence" 2>&1 | tail -n 1)" = "Everything holds." ]; then
+  good "the verifier accepts exported evidence, also away from the package"
+else
+  bad "the verifier: $(tail -n 3 <<< "$said")"
+fi
+printf ' ' >> /tmp/linux-package-evidence/verdict.json
+sysemble-verify /tmp/linux-package-evidence >/dev/null 2>&1; code=$?
+if [ "$code" -eq 1 ]; then good "the verifier finds one byte that was added"; else bad "the verifier on changed evidence (exit $code)"; fi
 /usr/lib/sysemble/bin/Sysemble --machine-window >/dev/null 2>/tmp/linux-package-app; code=$?
 if [ "$code" -eq 2 ]; then good "the app finds its libraries"; else bad "the app (exit $code): $(head -n 2 /tmp/linux-package-app)"; fi
 # What the helper needs from the distribution: its own look at the host. There

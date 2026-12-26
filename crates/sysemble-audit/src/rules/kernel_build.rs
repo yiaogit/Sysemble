@@ -328,7 +328,7 @@ pub(crate) const TABLE: &[Build] = &[
         Wanted::On(&["CONFIG_LIST_HARDENED", "CONFIG_DEBUG_LIST"]), (2, 6), All),
     build(row!("CONFIG_DEBUG_CREDENTIALS", Low,
         "The kernel checks the record of who a program runs as",
-        "A record that was written over can make a program run as root.",
+        "A record that is still used after it was given back goes unnoticed, and can make a program run as root.",
         [etsi "MI-PRIV", nist "SI-7", anssi "R16"], ["kernel_config_debug_credentials"]),
         Wanted::On(&["CONFIG_DEBUG_CREDENTIALS"]), (2, 6), All).until((6, 7)),
     build(row!("CONFIG_DEBUG_NOTIFIERS", Low,

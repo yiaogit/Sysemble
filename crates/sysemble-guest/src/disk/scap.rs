@@ -326,9 +326,10 @@ pub fn stand_in(args: Vec<OsString>) -> u8 {
         return exit::USAGE;
     };
     let args: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
-    let lines = args
-        .chunks_exact(3)
-        .map(|line| (line[0].as_str(), line[1].as_str(), line[2].as_str()));
+    let (lines, _) = args.as_chunks::<3>();
+    let lines = lines
+        .iter()
+        .map(|[at, kind, options]| (at.as_str(), kind.as_str(), options.as_str()));
     if let Err(error) = mount::stand_in(&root, lines) {
         eprintln!("sysemble-reader: no stand-in for the system: {error}");
         return exit::IO_ERROR;

@@ -10,11 +10,11 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use super::mounts::real_place;
+use super::mounts::{real_place, upwards};
 use super::startup::first::Init;
 use super::Facts;
 use crate::text::shown;
-use crate::tree::{split, within, Meta};
+use crate::tree::{join, split, within, Meta};
 
 pub(crate) const READ: u16 = 4;
 pub(crate) const WRITE: u16 = 2;
@@ -313,6 +313,11 @@ impl Others {
 /// File systems that are made once: whatever a mode there says, nobody changes
 /// what is in them.
 const MADE_ONCE: &[&str] = &["cramfs", "erofs", "iso9660", "romfs", "squashfs"];
+
+/// Directories that are there for everybody to write in once a system runs,
+/// whatever the disk has in their place: something in memory is mounted there,
+/// or they get their mode at the start.
+const FOR_EVERYBODY: &[&[u8]] = &[b"/tmp", b"/var/tmp", b"/dev/shm"];
 
 /// What a report says of an access list that nobody could read.
 pub(crate) fn unread(path: &[u8], why: &str) -> String {
@@ -665,6 +670,43 @@ impl Facts<'_> {
     pub fn others_can_put_into(&self, directory: &[u8]) -> Others {
         self.others_write_there(directory, |_| true)
             .or(|| self.others_can_replace(directory))
+    }
+
+    /// Who but root can put something into the directory of this name, or make
+    /// it where it is not there: whoever can write to one on the way. And whether
+    /// nobody can as long as nothing else is laid over it.
+    pub fn others_can_put_at(&self, directory: &[u8]) -> (Others, bool) {
+        let from_root = match directory.starts_with(b"/") {
+            true => Cow::Borrowed(directory),
+            false => Cow::Owned(join(b"/", directory)),
+        };
+        let to_be = &real_place(self.tree, &from_root)[..];
+        if let Some(place) = self.for_everybody_then(to_be) {
+            // Only what the start makes there is in the way.
+            let below = upwards(to_be).take_while(|path| path.len() > place.len());
+            let mut below = below.filter(|path| self.at_start.of(path).next().is_some());
+            let who = match below.next() {
+                Some(made) => self.others_can_put_into(made),
+                None => Others::These(Who::plainly(Person::Everybody, "everybody")),
+            };
+            return (who, false);
+        }
+        let there = upwards(to_be).find(|path| self.tree.entry(path).is_ok());
+        let there = there.unwrap_or(b"/");
+        (
+            self.others_can_put_into(there),
+            self.made_once(there).is_some(),
+        )
+    }
+
+    /// Which of these directories a path is in, unless what is mounted there is
+    /// said to be closed.
+    fn for_everybody_then(&self, path: &[u8]) -> Option<&'static [u8]> {
+        let mut places = FOR_EVERYBODY.iter().copied();
+        let place = places.find(|place| within(path, place))?;
+        let mount = self.mounts.over(place).filter(|mount| mount.at == place);
+        let is_open = mount.is_none_or(|mount| self.mounts.is_for_everybody(mount));
+        is_open.then_some(place)
     }
 
     /// Who but root can put something else in the place of an entry: whoever

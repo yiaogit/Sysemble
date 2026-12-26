@@ -80,6 +80,9 @@ pub(crate) struct Accounts {
     /// Those of them that have numbers of their own: whose a number is that no
     /// account here has nobody can say then.
     pub strangers: Vec<String>,
+    /// Those that the C library asks by a library of their own, by the names
+    /// that `/etc/nsswitch.conf` has for them.
+    asked: Vec<String>,
     /// The numbers that somebody may use besides his own, by the files of
     /// `newuidmap` and `newgidmap`: what his containers leave has them.
     lent: (Vec<Lent>, Vec<Lent>),
@@ -296,12 +299,11 @@ impl Accounts {
         let mut groups = reader.groups("/etc/group");
         let mut shadow = reader.hashes("/etc/shadow");
         let (mut second_files, mut elsewhere) = (Vec::new(), Vec::new());
-        let mut strangers = Vec::new();
-        let asked = asked(tree, &mut elsewhere, &mut strangers);
+        let (own, others) = asked(tree, &mut elsewhere);
         // Systems with a read-only /usr keep the fixed accounts there, and
         // Ubuntu's smallest ones those of people elsewhere.
         for (source, place) in SECOND_FILES {
-            if !asked.contains(*source) {
+            if !own.contains(*source) {
                 continue;
             }
             let more = reader.accounts(&format!("{place}/passwd"));
@@ -325,7 +327,6 @@ impl Accounts {
             text.there().map_or_else(Vec::new, |text| lent(text, path))
         };
         let lent = (of_others("/etc/subuid"), of_others("/etc/subgid"));
-        elsewhere.extend(strangers.iter().cloned());
         let mut found = Accounts {
             accounts,
             groups,
@@ -334,7 +335,8 @@ impl Accounts {
             second_files,
             left_out: reader.left_out,
             elsewhere,
-            strangers,
+            strangers: Vec::new(),
+            asked: Vec::new(),
             lent,
             made_later: Default::default(),
             after: Vec::new(),
@@ -345,9 +347,10 @@ impl Accounts {
             members: Default::default(),
             members_later: Default::default(),
         };
-        if asked.contains("compat") {
+        found.asks(others);
+        if own.contains("compat") {
             found.without_a_directory();
-        } else if asked.contains("files") && !reader.musl {
+        } else if own.contains("files") && !reader.musl {
             found.without_signs();
         }
         found.kept_by_systemd(tree);
@@ -419,6 +422,48 @@ impl Accounts {
         self.strangers.push(says);
     }
 
+    fn asks(&mut self, others: Vec<String>) {
+        if let Some(says) = from_others(&others) {
+            self.has_strangers(says);
+        }
+        self.asked = others;
+    }
+
+    /// The C library asks each of the others by a library of its own, and goes
+    /// on to the next where there is none (`nss/nss_module.c`): then nobody has
+    /// an account from there.
+    pub fn go_without(&mut self, is_there: &dyn Fn(&[u8]) -> bool) {
+        let library = |source: &String| format!("libnss_{source}.so.2");
+        let all = std::mem::take(&mut self.asked);
+        if let Some(before) = from_others(&all) {
+            self.elsewhere.retain(|says| *says != before);
+            self.strangers.retain(|says| *says != before);
+        }
+        let all = all.into_iter();
+        let (there, gone): (Vec<String>, Vec<String>) =
+            all.partition(|source| is_there(library(source).as_bytes()));
+        self.asks(there);
+        if !gone.is_empty() {
+            let in_words = |names: Vec<String>| {
+                let names: Vec<String> = names.iter().map(|one| shown(one.as_bytes())).collect();
+                listed(&names, 5)
+            };
+            let libraries = in_words(gone.iter().map(library).collect());
+            self.told.push(format!(
+                "`/etc/nsswitch.conf` also names {} for accounts, and nobody is asked there: {} \
+                 not on this disk",
+                in_words(gone.clone()),
+                match gone.len() {
+                    1 => format!("the library for it, {libraries}, is"),
+                    _ => format!("the libraries for them, {libraries}, are"),
+                }
+            ));
+        }
+        for after in &mut self.after {
+            after.accounts.go_without(is_there);
+        }
+    }
+
     /// Accounts that systemd knows from records of its own. Those it makes up
     /// while a service runs are nobody's to log in with.
     fn kept_by_systemd(&mut self, tree: &Tree) {
@@ -441,7 +486,9 @@ impl Accounts {
     }
 
     /// Accounts of a list that is gone through at the start, `sysusers.d`, and
-    /// that are in no file yet.
+    /// that are in no file yet. The program for that locks their passwords and
+    /// gives none of them a number that somebody has (`sysusers.d(5)`): neither
+    /// comes there another root by it, nor somebody without a password.
     fn made_at_the_start(&mut self, tree: &Tree) {
         // Packages bring such lists also where nothing reads them.
         let reads_them = ["systemd-sysusers", "opensysusers", "sysusers"];
@@ -462,7 +509,10 @@ impl Accounts {
             (one.name.as_str(), members)
         });
         let groups: BTreeMap<&str, BTreeSet<&str>> = groups.collect();
-        let (mut unseen, mut missing) = (Vec::new(), BTreeSet::new());
+        let mut unseen = Vec::new();
+        // Whoever is not there yet, and the groups that somebody gets into.
+        let mut missing: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut without_a_shell = BTreeSet::new();
         let mut later = (BTreeMap::new(), BTreeMap::new());
         for file in tree.first_of_each_name(&places, b".conf") {
             let Some(bytes) = tree.says(&file, FILE_MAX, &mut unseen) else {
@@ -480,24 +530,41 @@ impl Accounts {
                 });
                 let (first, second) = (numbers.next().flatten(), numbers.next().flatten());
                 let called = shown(called);
-                let there = match &kind[..] {
+                match &kind[..] {
                     b"u" | b"u!" => {
                         later.0.insert(called.clone(), first);
                         later.1.insert(called.clone(), second.or(first));
-                        accounts.contains(called.as_str())
+                        if !accounts.contains(called.as_str()) {
+                            // name, number, what it is, home, shell
+                            let shell = rest.get(3).map_or(&b"nologin"[..], |its| name(its));
+                            if matches!(shell, b"nologin" | b"false" | b"-" | b"") {
+                                without_a_shell.insert(called.clone());
+                            }
+                            missing.entry(called).or_default();
+                        }
                     }
                     b"g" => {
-                        later.1.insert(called.clone(), first);
-                        true
+                        later.1.insert(called, first);
                     }
                     // Into a group: of who can do what, that is a part.
-                    b"m" => groups
-                        .get(shown(number).as_str())
-                        .is_some_and(|members| members.contains(called.as_str())),
-                    _ => true,
-                };
-                if !there {
-                    missing.insert(called);
+                    b"m" => {
+                        let group = shown(number);
+                        let members = groups.get(group.as_str());
+                        if !members.is_some_and(|all| all.contains(called.as_str())) {
+                            missing.entry(called).or_default().insert(group);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let missing: Vec<(String, BTreeSet<String>)> = missing.into_iter().collect();
+        for (user, into) in &missing {
+            let numbers = into.iter().filter_map(|group| self.numbers.1.get(group));
+            let numbers: Vec<u32> = numbers.copied().collect();
+            for gid in numbers {
+                if !without_a_shell.contains(user) {
+                    self.joins(gid, user.clone());
                 }
             }
         }
@@ -505,14 +572,22 @@ impl Accounts {
         self.made_later.0 = named(later.0, of_users);
         let of_groups = (&mut self.names.1, &mut self.numbers.1);
         self.made_later.1 = named(later.1, of_groups);
-        let missing: Vec<String> = missing.into_iter().collect();
         if !missing.is_empty() {
-            self.elsewhere.push(format!(
+            let names: Vec<&String> = missing.iter().map(|(user, _)| user).collect();
+            let into = missing.iter().filter(|(_, into)| !into.is_empty());
+            let into = into.take(3).map(|(user, into)| {
+                let into: Vec<&String> = into.iter().collect();
+                let which = if into.len() == 1 { "group" } else { "groups" };
+                format!("; `{user}` gets into the {which} {}", listed(&into, 5))
+            });
+            let says = format!(
                 "{} by a later start, by `sysusers.d`, and not in `/etc/passwd` or its groups yet: \
-                 {}",
+                 {}{}",
                 counted(missing.len(), "account is made", "accounts are made"),
-                listed(&missing, 3)
-            ));
+                listed(&names, 3),
+                into.collect::<String>()
+            );
+            self.has_no_answer(&[Asks::Who], says);
         }
         self.elsewhere.extend(unseen);
     }
@@ -751,16 +826,15 @@ fn kept_for<'a>(all: &'a Found<Secrets>, name: &str) -> impl Iterator<Item = (&'
     of_it.map(|(by, hash)| (by.as_str(), Kept::read(hash)))
 }
 
-/// The sources the C library asks for accounts. Those that are no files read
-/// here go to `strangers`, in words, and to `unseen` that the list of them
-/// cannot be read.
-fn asked(tree: &Tree, unseen: &mut Vec<String>, strangers: &mut Vec<String>) -> BTreeSet<String> {
+/// The sources the C library asks for accounts: the files read here, and after
+/// them those that are none. To `unseen` goes that the list of them cannot be
+/// read.
+fn asked(tree: &Tree, unseen: &mut Vec<String>) -> (BTreeSet<String>, Vec<String>) {
     const READ: &[&str] = &["files", "compat", "systemd", "altfiles", "extrausers"];
     let bytes = tree
         .says(b"/etc/nsswitch.conf", FILE_MAX, unseen)
         .unwrap_or_default();
-    let mut asked = BTreeSet::new();
-    let mut unknown: Vec<String> = Vec::new();
+    let (mut own, mut others) = (BTreeSet::new(), Vec::new());
     for line in String::from_utf8_lossy(&bytes).lines() {
         let line = line.split('#').next().unwrap_or_default();
         let Some((what, sources)) = line.split_once(':') else {
@@ -773,22 +847,26 @@ fn asked(tree: &Tree, unseen: &mut Vec<String>, strangers: &mut Vec<String>) -> 
         let mut a_source = true;
         for word in sources.split_whitespace() {
             a_source &= !word.starts_with('[');
-            if a_source && !READ.contains(&word) && !asked.contains(word) {
-                unknown.push(shown(word.as_bytes()));
-            }
-            if a_source {
-                asked.insert(word.to_string());
+            if a_source && READ.contains(&word) {
+                own.insert(word.to_string());
+            } else if a_source && !others.iter().any(|other| other == word) {
+                others.push(word.to_string());
             }
             a_source |= word.ends_with(']');
         }
     }
-    if !unknown.is_empty() {
-        strangers.push(format!(
+    (own, others)
+}
+
+/// What there is to say of sources that are asked and are not on this disk.
+fn from_others(sources: &[String]) -> Option<String> {
+    let names: Vec<String> = sources.iter().map(|one| shown(one.as_bytes())).collect();
+    (!names.is_empty()).then(|| {
+        format!(
             "`/etc/nsswitch.conf` also takes accounts from {}: who they are is not on this disk",
-            listed(&unknown, 5)
-        ));
-    }
-    asked
+            listed(&names, 5)
+        )
+    })
 }
 
 #[cfg(test)]
@@ -892,7 +970,7 @@ mod tests {
                  group: files systemd\nhosts: files dns\n",
             )
             .file("/etc/userdb/dev.user", 0o644, "{}");
-        let read = Accounts::read(&little.tree);
+        let mut read = Accounts::read(&little.tree);
         assert_eq!((read.all().len(), read.all_groups().len()), (2, 1));
         assert_eq!(read.elsewhere.len(), 2);
         assert!(
@@ -901,5 +979,11 @@ mod tests {
             read.elsewhere
         );
         assert!(read.elsewhere[1].contains("/etc/userdb"));
+        read.go_without(&|library| library == b"libnss_sss.so.2");
+        assert_eq!((read.elsewhere.len(), read.strangers.len()), (2, 2));
+        assert_eq!(read.told, [""; 0]);
+        read.go_without(&|_| false);
+        assert_eq!((read.elsewhere.len(), read.strangers.len()), (1, 1));
+        assert!(read.told[0].contains("`libnss_sss.so.2`, is not on"));
     }
 }

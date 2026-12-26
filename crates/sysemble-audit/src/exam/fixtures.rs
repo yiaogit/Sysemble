@@ -152,6 +152,13 @@ fn on_systemd(ssh: &str) -> Little {
             "[Service]\nExecStart=/usr/bin/apt-get update\n",
         )
         .file(
+            "/etc/apt/apt.conf.d/20auto-upgrades",
+            0o644,
+            "APT::Periodic::Update-Package-Lists \"1\";\n\
+             APT::Periodic::Unattended-Upgrade \"1\";\n",
+        )
+        .file("/usr/bin/unattended-upgrade", 0o755, linked().bytes())
+        .file(
             "/usr/lib/systemd/system/apt-daily.timer",
             0o644,
             "[Timer]\n",
@@ -306,7 +313,11 @@ fn seen_on_its_disk<T>(
 }
 
 /// What this rule is asked here.
-fn asked(little: &Little, system: Option<&SystemDeclaration>, rule: &'static str) -> Questions {
+pub(super) fn asked(
+    little: &Little,
+    system: Option<&SystemDeclaration>,
+    rule: &'static str,
+) -> Questions {
     // With what no rule notices yet.
     little.tree.given.everywhere.store(1, Ordering::Relaxed);
     let ground = Ground::of(&little.tree).unwrap();

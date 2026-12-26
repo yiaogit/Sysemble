@@ -342,7 +342,7 @@ pub struct InstallDisk {
     pub readonly: bool,
 }
 
-/// How far the digest of the disk has come.
+/// How far the digest of a disk or a disc has come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InstallProgress {
@@ -375,11 +375,68 @@ pub struct InstallStatus {
     pub progress: Option<InstallProgress>,
 }
 
+/// What an installation that has only just been asked for is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallPhase {
+    /// The disc is read through for its digest.
+    ReadingDisc,
+    /// The disc has been read; the disk is made and the machine started.
+    Starting,
+}
+
+/// The installer disc of an installation that is only beginning: it has no
+/// digest yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstallBeginningDisc {
+    pub path: String,
+    /// 路径的最后一段。
+    pub file: String,
+    pub bytes: u64,
+}
+
+/// An `install.start` that has not come to an installation yet: there is
+/// nothing on the disk, and should it fail nothing is left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstallBeginning {
+    pub name: String,
+    pub phase: InstallPhase,
+    /// 什么时候要求开始的。
+    pub since: String,
+    pub cpus: u32,
+    pub memory_mb: u64,
+    /// 主盘将有的长度。
+    pub disk_bytes: u64,
+    pub disc: InstallBeginningDisc,
+    /// 安装盘读到哪里。
+    pub progress: InstallProgress,
+}
+
+/// An installation of which nothing can be told because one of its files
+/// cannot be read. It can still be abandoned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstallUnreadable {
+    pub name: String,
+    /// 读不出来的那个文件的绝对路径。
+    pub file: String,
+    /// 为什么读不出来。
+    pub why: String,
+}
+
 /// Result of `install.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InstallListResult {
     pub installs: Vec<InstallStatus>,
+    /// 刚要求开始、还在读安装盘或正在启动的；没有就不写。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beginning: Vec<InstallBeginning>,
+    /// 记录读不出来的；没有就不写。只看一个时，读不出来是一个错误。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<InstallUnreadable>,
 }
 
 /// Result of `install.window`: the same shape as `env.window`'s.
@@ -416,6 +473,9 @@ pub struct LocalImage {
     /// 安装时用的处理器个数与内存。
     pub cpus: u32,
     pub memory_mb: u64,
+    /// 只在正在扩容时有：现在的盘和扩容之后的盘各要读一遍，一共读到哪里。大小与摘要在做完之前还是原来的。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<InstallProgress>,
 }
 
 /// Result of `image.list`.

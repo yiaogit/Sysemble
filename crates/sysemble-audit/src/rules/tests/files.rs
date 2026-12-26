@@ -498,7 +498,9 @@ fn a_number_without_an_account_is_nobody_yet() {
         "{says}"
     );
     // The accounts of a domain are on no disk.
-    little.file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n");
+    little
+        .file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n")
+        .file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
     let says = &told(&little, rule)[0].2;
     assert!(says.contains("whoever has number 1000 can"), "{says}");
     // One of the numbers that somebody may use for his containers.
@@ -735,6 +737,10 @@ fn a_number_can_be_somebodys_who_is_no_account() {
     // A directory service has accounts too, and nobody knows them here.
     let strangers = little.copy();
     strangers.file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n");
+    // They are only asked where the library for that is.
+    let rules = strangers.look(None);
+    assert_eq!(of(&rules, rule).outcome, Outcome::Fail);
+    strangers.file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
     let rules = strangers.look(None);
     assert_eq!(of(&rules, rule).outcome, Outcome::NotAnswered);
     assert!(note(&strangers, rule).contains("`/srv/x`"));
@@ -859,7 +865,7 @@ fn what_every_copy_would_share_is_found() {
         .file("/root/.sh_history", 0o600, "");
     assert_eq!(with(&little, rule), ["pass"]);
     let key = format!(
-        "-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRl\n-----END\n",
+        "-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh\n-----END\n",
         "PRIVATE"
     );
     little
@@ -1001,7 +1007,7 @@ fn what_others_account_for_is_not_said_to_be_nobodys() {
 fn a_key_in_what_is_made_of_a_packaged_file_is_everybodys() {
     let little = good();
     let key = format!(
-        "-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRl\n-----END\n",
+        "-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh\n-----END\n",
         "PRIVATE"
     );
     little
@@ -1041,13 +1047,15 @@ fn a_key_in_what_is_made_of_a_packaged_file_is_everybodys() {
 #[test]
 fn a_key_that_was_made_here_is_not_everybodys() {
     let rule = "no-secrets-on-disk";
-    let below = "MC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJl";
+    let below = "MC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh";
     let with = |kind: &str, below: &str| {
         format!("-----BEGIN {kind} KEY-----\n{below}\n-----END {kind} KEY-----\n")
     };
     let key = |kind: &str| with(kind, below);
     // How the key is locked comes before it.
-    let locked = "MIGbMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAjKK0yyGqZ9EgICCAAw";
+    let how = [&[0x30, 87][..], &[7; 87]].concat();
+    let locked = [&[0x30, 0x81, 155][..], &how, &[4, 64], &[9; 64]].concat();
+    let locked = in_base64(&locked);
     let little = good();
     let database = "Package: all\nStatus: install ok installed\nVersion: 1\n";
     little
@@ -1059,7 +1067,7 @@ fn a_key_that_was_made_here_is_not_everybodys() {
         )
         .file("/etc/x/key.pem", 0o600, key("PRIVATE"))
         .file("/usr/lib/x/key.pem", 0o600, key("PRIVATE"))
-        .file("/srv/locked.pem", 0o600, with("ENCRYPTED PRIVATE", locked));
+        .file("/srv/locked.pem", 0o600, with("ENCRYPTED PRIVATE", &locked));
     let all = told(&little, rule);
     let of = |path: &str| &all.iter().find(|one| one.0 == path).unwrap().2;
     assert!(of("/etc/x/key.pem").ends_with("whoever has a copy of the image has it."));
@@ -1088,7 +1096,7 @@ fn what_somebody_typed_is_found_among_documents_too() {
 }
 
 /// With 64 letters, as settings have files in them.
-fn in_base64(bytes: &[u8]) -> String {
+pub(crate) fn in_base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for three in bytes.chunks(3) {
@@ -1109,7 +1117,7 @@ fn a_private_key_is_found_in_the_settings_that_hold_it() {
     let rule = "no-secrets-on-disk";
     // Put together so that nothing takes this file for a key.
     let pem = |kind: &str| {
-        let below = "MC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJl";
+        let below = "MC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh";
         format!("-----BEGIN {kind} KEY-----\n{below}\n-----END {kind} KEY-----\n")
     };
     let secret = in_base64(pem("PRIVATE").as_bytes());

@@ -19,7 +19,7 @@ const REMOTE: &str = "no-remote-shell-at-boot";
 /// Put together so that nothing takes this file for a key.
 fn key() -> String {
     format!(
-        "-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRl\n-----END\n",
+        "-----BEGIN {} KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh\n-----END\n",
         "PRIVATE"
     )
 }
@@ -644,6 +644,9 @@ fn accounts_from_elsewhere_leave_the_rules_about_them_without_an_answer() {
             0o644,
             format!("passwd: files {source}\nshadow: files\n"),
         );
+        // It is asked by a library of its own, wherever the linker finds that.
+        let library = format!("/usr/lib/aarch64-linux-gnu/libnss_{source}.so.2");
+        little.file(&library, 0o644, "x");
         all(&little, &format!("`{source}`"));
     }
     // A record for systemd.
@@ -669,7 +672,10 @@ fn accounts_from_elsewhere_leave_the_rules_about_them_without_an_answer() {
             "# ours\nu app 770 \"An app\"\ng www -\n",
         )
         .file("/usr/bin/systemd-sysusers", 0o755, linked().bytes());
-    all(&little, "`app`");
+    let who = "accounts-as-declared";
+    let says = note(&little, Some(&declared()), who);
+    assert_eq!(with(&little, who), ["not_answered"]);
+    assert!(says.contains("`app`"), "{says}");
     // It was made already, or nothing on the disk would make it.
     little.file("/usr/lib/sysusers.d/app.conf", 0o644, "u www 990\n");
     assert_eq!(with(&little, "one-root-account"), ["pass"]);
@@ -677,14 +683,18 @@ fn accounts_from_elsewhere_leave_the_rules_about_them_without_an_answer() {
         .file("/usr/lib/sysusers.d/app.conf", 0o644, "u app 770\n")
         .remove("/usr/bin/systemd-sysusers");
     assert_eq!(with(&little, "one-root-account"), ["pass"]);
+    // Somebody else is asked as well where the library for that is.
+    little.file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n");
+    assert_eq!(with(&little, "one-root-account"), ["pass"]);
+    little.file("/usr/lib64/libnss_sss.so.2", 0o755, "x");
+    let says = note(&little, Some(&declared()), "one-root-account");
+    assert!(says.contains("from `sss`"), "{says}");
     // What is wrong already is wrong all the same.
-    little
-        .file("/etc/nsswitch.conf", 0o644, "passwd: files sss\n")
-        .file(
-            "/etc/passwd",
-            0o644,
-            "root:x:0:0:::\nwww:x:990:990:::\ntoor:x:0:0:::\n",
-        );
+    little.file(
+        "/etc/passwd",
+        0o644,
+        "root:x:0:0:::\nwww:x:990:990:::\ntoor:x:0:0:::\n",
+    );
     assert_eq!(with(&little, "one-root-account"), ["toor"]);
 }
 

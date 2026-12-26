@@ -115,7 +115,15 @@ fn passwords_that_the_first_start_switches_off_are_guessed_by_nobody() {
     assert_eq!(fares(&little, "PasswordAuthentication"), "unanswered");
     let note = answer(&little).note.unwrap();
     assert!(note.contains("starts for the first time"), "{note}");
+    // Somebody wrote that line all the same: it counts wherever there is none.
+    let empty = little.copy();
+    empty.file("/etc/ssh/sshd_config", 0o600, "PermitEmptyPasswords yes\n");
+    let why = fares(&empty, "PermitEmptyPasswords");
+    assert!(why.contains("PermitEmptyPasswords yes"), "{why}");
+    assert!(why.contains("only where it finds data"), "{why}");
     let sure = format!("{OFF}datasource_list: [ NoCloud ]\n");
+    empty.file("/etc/cloud/cloud.cfg", 0o644, &sure);
+    assert_eq!(fares(&empty, "PermitEmptyPasswords"), "held");
     little.file("/etc/cloud/cloud.cfg", 0o644, sure);
     assert_eq!(fares(&little, "MaxAuthTries"), "not there");
     assert_eq!(fares(&little, "PasswordAuthentication"), "held");
@@ -528,13 +536,70 @@ fn what_nobody_gives_the_server_is_no_open_question() {
     let some = Some("#OPTIONS=-4\n");
     assert!(!unseen(FILE, some));
     assert!(!unseen("ExecStart=/usr/sbin/sshd -D ${OPTIONS}\n", None));
-    // A file that is not there can be by then, and some names systemd sets.
-    assert!(unseen(FILE, None));
+    // Systemd goes on without a file that is not there, and nothing makes it.
+    assert!(!unseen(FILE, None));
+    assert!(!unseen(
+        "EnvironmentFile=-/etc/sshd.d/*\nExecStart=/usr/sbin/sshd -D $OPTIONS\n",
+        None
+    ));
+    // One can be there by then, and some names systemd sets.
+    for makes in [
+        "ExecStartPre=/bin/sh -c 'echo OPTIONS=-4 >/etc/sysconfig/sshd'\n",
+        "EnvironmentFile=-/run/sshd\n",
+    ] {
+        assert!(unseen(&format!("{makes}{FILE}"), None), "{makes}");
+    }
     assert!(unseen("ExecStart=/usr/sbin/sshd -D $INVOCATION_ID\n", None));
     assert!(unseen(
         "PassEnvironment=OPTIONS\nExecStart=/usr/sbin/sshd -D $OPTIONS\n",
         None
     ));
+}
+
+/// Several options for the server can stand in one variable, wherever a unit gets
+/// that from.
+#[test]
+fn options_in_a_variable_count_from_wherever_it_comes() {
+    const OPTIONS: &str = "OPTIONS=-o PasswordAuthentication=yes -o StrictModes=no";
+    const STARTS: &str = "ExecStart=/usr/sbin/sshd -D $OPTIONS\n";
+    let with = |unit: &str, file: &str, says: &str| {
+        let little = ways::systemd();
+        ways::enabled(&little, unit);
+        little
+            .file("/usr/sbin/sshd", 0o755, server("9.9p1"))
+            .file("/etc/ssh/sshd_config", 0o600, "StrictModes yes\n")
+            .file(file, 0o644, says);
+        fares(&little, "StrictModes")
+    };
+    let quoted = format!("\"{OPTIONS}\"");
+    for (unit, file, says) in [
+        (
+            STARTS.to_string(),
+            "/etc/systemd/system.conf.d/10-env.conf",
+            format!("[Manager]\nDefaultEnvironment=A=b {quoted}\n"),
+        ),
+        (
+            STARTS.to_string(),
+            "/etc/systemd/system.conf",
+            format!("[Manager]\nDefaultEnvironment=\\\n  {quoted}\n"),
+        ),
+        (
+            format!("Environment={quoted}\n{STARTS}"),
+            "/etc/x",
+            String::new(),
+        ),
+        (
+            format!("EnvironmentFile=/etc/default/ssh\n{STARTS}"),
+            "/etc/default/ssh",
+            OPTIONS.replace("OPTIONS=", "OPTIONS='") + "'\n",
+        ),
+    ] {
+        let why = with(&unit, file, &says);
+        assert!(why.contains("StrictModes"), "{unit}{file}: {why}");
+    }
+    // What is taken back is not given.
+    let taken = format!("[Manager]\nDefaultEnvironment={quoted}\nDefaultEnvironment=\n");
+    assert_eq!(with(STARTS, "/etc/systemd/system.conf", &taken), "held");
 }
 
 /// The sentence says so when the server does not run each time, or not for

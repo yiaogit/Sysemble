@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-api"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "schemars",
  "serde",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-audit"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "miniz_oxide 0.9.1",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-env"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "serde",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-guest"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "serde",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-runtime"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "base64",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-testhost"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "sysemble-verify"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha2",

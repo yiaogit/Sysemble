@@ -5,6 +5,11 @@ runnable `Sysemble.app`:
 
 - **`build-bundle.sh`** copies the VM image artifacts, compresses the 12 GiB
   sparse root disk with zstd, and freezes sizes/sha256 in `bundle.json`.
+- **`own-images.sh`** puts the images of the checker and the reader into an app,
+  the two machines that the runtime starts for work of its own: sealed verdicts
+  and the look at a disk. Build them first with
+  `engine/vm/checker/build-checker.sh` and `engine/vm/reader/build-reader.sh`;
+  an app is not packaged without them.
 - **`package-macos.sh`** assembles the app by hand (no `tauri-cli`), signs the
   helper and then the app, and verifies the result.
 
@@ -33,10 +38,13 @@ engine/vm/bundle/
         Info.plist
         MacOS/Sysemble                 # Tauri desktop release binary
         Helpers/sysemble               # command-line release binary
+        Helpers/sysemble-verify        # checks exported evidence, by itself
         Helpers/sysemble-vm            # VZ helper + virtualization entitlement
         Resources/sysemble-guest       # guest tool (target/guest/aarch64)
         Resources/skills/sysemble/SKILL.md
         Resources/engine-vm/           # build/ payload, byte-for-byte
+        Resources/images/              # the checker and the reader, each in a
+                                       # directory with its version
 ```
 
 ## Prerequisites
@@ -144,13 +152,13 @@ Defaults: `--bundle engine/vm/bundle/build`,
 `--identity "$SYSEMBLE_CODESIGN_IDENTITY"` or `-` (ad-hoc).
 
 The script verifies the payload bundle, checks `app_min_version` against the
-app version (`0.0.1` from `apps/desktop/src-tauri/tauri.conf.json`), copies the
+app version (`version` in `apps/desktop/src-tauri/tauri.conf.json`), copies the
 cargo binary to `Contents/MacOS/sysemble`, writes `Info.plist`
 (`tech.sysemble.desktop`, `LSMinimumSystemVersion 14.0`,
 `NSHighResolutionCapable`), copies the payload to
 `Contents/Resources/engine-vm/`, and signs inside-out:
 
-1. `Contents/Helpers/sysemble` (the command line)
+1. `Contents/Helpers/sysemble` (the command line) and `Contents/Helpers/sysemble-verify`
 2. `Contents/Helpers/sysemble-vm` with
    `--entitlements engine/vm/macos/sysemble-vm.entitlements --options runtime --timestamp`
 3. `Sysemble.app` with `--options runtime --timestamp`
@@ -199,6 +207,21 @@ engine/vm/bundle/dist/Sysemble.app/Contents/Helpers/sysemble-vm probe --json
 
 The GUI is deliberately not launched by these scripts; a human should run the
 app from Finder/`open` on a real desktop session.
+
+## The Linux package
+
+```bash
+bash engine/vm/bundle/package-linux.sh --build --out target/linux/tree
+bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux   # or deb
+```
+
+What is in the tree stands at the top of `package-linux.sh`, and why in
+[design 0037 §6.4](../../../docs/design/0037-linux-host.md). Beside the app, the
+command line and the helper the package has `sysemble-verify`, which checks
+exported evidence and needs none of the others:
+[how to use it alone](../../../crates/sysemble-verify/README.md).
+`tests/linux_package_test.sh` installs a package in a clean container, runs what
+is in it and takes it off again; CI does that for Debian 13 and Arch.
 
 ## Tests
 

@@ -9,6 +9,9 @@ use super::{unmarked, MARK};
 
 /// A variable with more in it is left as it was.
 const VALUE_MAX: usize = 64 * 1024;
+/// Stands in a file that a script writes for what only the running system
+/// knows.
+pub(crate) const UNKNOWN: &[u8] = b"unknown";
 /// So many other values of one are remembered that are known.
 const OTHERS_MAX: usize = 4;
 
@@ -25,6 +28,13 @@ pub(super) struct Value {
     pub others: Vec<Vec<u8>>,
     /// Where another one was taken it has nothing in it.
     pub or_nothing: bool,
+    /// All of that only because its script may have ended a function or a round
+    /// before it was set. That is asked for in questions and in the name of a
+    /// program; to do everything else twice for it takes too long.
+    pub is_late: bool,
+    /// Programs that are started get it, too: `export`, or it was given to this
+    /// one in the same way.
+    is_exported: bool,
     /// For those that decide what is loaded: the file that sets it, when that is
     /// one that its script reads in.
     pub by: Option<Arc<[u8]>>,
@@ -59,19 +69,27 @@ impl Value {
         self.text() == other.text()
             && self.others == other.others
             && self.or_nothing == other.or_nothing
+            && self.is_late == other.is_late
+            && self.is_exported == other.is_exported
     }
 
     /// One of these, of which only the running system knows which: `None` where
     /// a branch leaves it without any.
-    pub fn one_of(all: &[Option<Value>]) -> Option<Value> {
+    pub fn one_of(name: &[u8], all: &[Option<Value>]) -> Option<Value> {
         let there: Vec<&Value> = all.iter().flatten().collect();
         let last = *there.last()?;
         let is_the_same = |value: &&&Value| value.is_sure && value.text() == last.text();
+        let is_exported = there.iter().all(|value| value.is_exported);
         if there.iter().filter(is_the_same).count() == all.len() {
-            return Some(last.clone());
+            return Some(Value {
+                is_exported,
+                ..last.clone()
+            });
         }
         let mut one = Value {
             is_sure: false,
+            is_exported,
+            is_late: false,
             others: Vec::new(),
             or_nothing: there.len() < all.len() || there.iter().any(|value| value.or_nothing),
             ..last.clone()
@@ -90,6 +108,9 @@ impl Value {
             };
             if is_new && one.others.len() <= OTHERS_MAX {
                 one.others.push(text);
+            } else if is_new && !one.others.iter().any(is_open) {
+                // One for all that are left.
+                one.others.push([&[MARK][..], b"$", name, &[MARK]].concat());
             }
         }
         Some(one)
@@ -285,6 +306,35 @@ impl Asked {
         other.others |= self.functions.iter().any(is_another);
         other
     }
+
+    /// Whether all of this is still so, but for the words and the place where
+    /// they may be others, and for the variables that `may` be: it is told
+    /// whether one is only less sure. It ends with the first that is not.
+    pub fn is_still(
+        &self,
+        known: &Variables,
+        any_words: bool,
+        any_place: bool,
+        may: impl Fn(&Vec<u8>, bool) -> bool,
+    ) -> bool {
+        let same_words = any_words
+            || !self.has_words
+            || Arc::ptr_eq(&self.words, &known.words)
+            || self.words == known.words;
+        let holds = |(name, value): (&Vec<u8>, &Option<Value>)| {
+            let now = known.values.get(name);
+            if Value::covers(value.as_ref(), now) {
+                return true;
+            }
+            let both = value.as_ref().zip(now);
+            may(name, both.is_some_and(|(own, now)| own.is_like(now)))
+        };
+        same_words
+            && (any_place || self.went == known.went)
+            && self.and_more == (known.are_all, known.and_functions)
+            && self.values.iter().all(holds)
+            && (self.functions.iter()).all(|(name, own)| *own == known.numbers(name))
+    }
 }
 
 impl Default for Variables {
@@ -329,7 +379,22 @@ impl Variables {
     }
 
     pub fn insert(&mut self, name: Vec<u8>, text: Vec<u8>) {
-        self.set(name, Value::of(text, true));
+        let value = Value {
+            is_exported: true,
+            ..Value::of(text, true)
+        };
+        self.set(name, value);
+    }
+
+    /// `export x`
+    pub(super) fn exports(&mut self, name: &[u8]) {
+        if let Some(value) = self.values.get(name).filter(|value| !value.is_exported) {
+            let value = Value {
+                is_exported: true,
+                ..value.clone()
+            };
+            self.set(name.to_vec(), value);
+        }
     }
 
     pub fn remove(&mut self, name: &[u8]) {
@@ -405,11 +470,12 @@ impl Variables {
         self.went.clone()
     }
 
-    /// What another program gets of all this: no functions, and whether it gets
-    /// a variable hangs on `export`.
+    /// What another program gets of all this: no functions, and of what is not
+    /// known to be exported nobody can say whether it gets it.
     pub fn for_another(&self) -> Variables {
         let mut values = self.values.clone();
-        values.values_mut().for_each(|value| value.is_sure = false);
+        let all = values.values_mut();
+        all.for_each(|value| value.is_sure &= value.is_exported);
         Variables {
             values,
             are_all_small: self.are_all_small,
@@ -468,6 +534,7 @@ impl Variables {
             "SYSTEMD_",
         ];
         let is_its_own = ITS_OWN.iter().any(|own| own.as_bytes() == name)
+            || name == UNKNOWN
             || BEGIN.iter().any(|begin| name.starts_with(begin.as_bytes()))
             || name.ends_with(b"_DIRECTORY");
         self.are_all_small && !is_its_own
@@ -503,10 +570,11 @@ impl Variables {
     }
 
     /// Whether there was room for it.
-    pub(super) fn set(&mut self, name: Vec<u8>, value: Value) -> bool {
+    pub(super) fn set(&mut self, name: Vec<u8>, mut value: Value) -> bool {
         if value.text().len() > VALUE_MAX {
             return false;
         }
+        value.is_exported |= self.values.get(&name).is_some_and(|own| own.is_exported);
         let before = self.values.insert(name.clone(), value);
         self.changes(&name, &before);
         if self.open > 0 {
@@ -555,7 +623,7 @@ impl Variables {
             let of = |end: &Changed| end.values.get(name).cloned().unwrap_or(before.clone());
             let mut all: Vec<Option<Value>> = or_none.then(|| before.clone()).into_iter().collect();
             all.extend(ends.iter().map(of));
-            self.put_back(name.clone(), Value::one_of(&all));
+            self.put_back(name.clone(), Value::one_of(name, &all));
         }
         let first = ends.first().and_then(|end| end.words.clone());
         let is_one = !or_none && ends.iter().all(|end| end.words == first);

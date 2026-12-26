@@ -37,18 +37,35 @@ const TO_BE_READ: &[&str] = &[
     "package-hooks",
 ];
 
-/// Each directory there is a service for `runit`, with a script that only that
-/// one starts. Debian's packages bring theirs along to every system.
-const FOR_RUNIT: &[u8] = b"/etc/sv";
+/// Directories with scripts that only one program goes through, and that one.
+/// Packages bring theirs along to every system, whichever of these it has.
+#[rustfmt::skip]
+const GOES_THROUGH: [(&str, &str); 11] = [
+    ("/etc/sv", "runsv"),
+    ("/lib/dracut", "dracut"),
+    ("/lib/systemd", "systemd"),
+    ("/usr/lib/NetworkManager", "NetworkManager"),
+    ("/usr/lib/dracut", "dracut"),
+    ("/usr/lib/kernel/install.d", "kernel-install"),
+    ("/usr/lib/networkd-dispatcher", "networkd-dispatcher"),
+    ("/usr/lib/pm-utils", "pm-suspend"),
+    ("/usr/lib/systemd", "systemd"),
+    ("/usr/share/initramfs-tools", "update-initramfs"),
+    ("/usr/share/runit", "runsv"),
+];
+
+/// systemd itself is no command.
+const SYSTEMD: [&[u8]; 2] = [b"/usr/lib/systemd/systemd", b"/lib/systemd/systemd"];
 
 /// What starts the script of a service, and the program it is a part of.
 /// Packages bring a script for each of several such programs, whichever of them
 /// a system has.
-const START_SERVICES: [(&str, &str); 4] = [
+const START_SERVICES: [(&str, &str); 5] = [
     ("execlineb", "s6-svscan"),
     ("invoke-run", "runsv"),
     ("openrc-run", "openrc"),
     ("runscript", "openrc"),
+    ("with-contenv", "s6-svscan"),
 ];
 
 /// What is left out because it belongs to a system of its own, in words.
@@ -69,6 +86,9 @@ struct LeftOut<'a> {
     to_be_read: BTreeMap<&'static str, usize>,
     /// Scripts that only such a program starts, by its name.
     for_services: BTreeMap<&'static str, usize>,
+    /// And those in such a directory.
+    for_another: BTreeMap<(&'static str, &'static str), usize>,
+    is_there: HashMap<&'static str, bool>,
 }
 
 impl<'a> LeftOut<'a> {
@@ -81,6 +101,8 @@ impl<'a> LeftOut<'a> {
             places: BTreeMap::new(),
             to_be_read: BTreeMap::new(),
             for_services: BTreeMap::new(),
+            for_another: BTreeMap::new(),
+            is_there: HashMap::new(),
         }
     }
 
@@ -109,6 +131,24 @@ impl<'a> LeftOut<'a> {
             *self.for_services.entry(starts).or_default() += 1;
         }
         own.is_some()
+    }
+
+    /// Whether it lies where only a program looks that this system does not
+    /// have.
+    fn is_for_another(&mut self, tree: &Tree, path: &[u8]) -> bool {
+        let mut all = GOES_THROUGH.iter();
+        let own = all.find(|(place, _)| within(path, place.as_bytes()));
+        let Some((place, by)) = own.filter(|_| !self.started.contains(path)) else {
+            return false;
+        };
+        let is_there = self.is_there.entry(by).or_insert_with(|| match *by {
+            "systemd" => SYSTEMD.iter().any(|path| tree.stat(path).is_some()),
+            _ => command(tree, by.as_bytes()).is_some(),
+        });
+        if !*is_there {
+            *self.for_another.entry((place, by)).or_default() += 1;
+        }
+        !*is_there
     }
 
     fn has(&mut self, path: &[u8], elf: Option<&Elf>) -> bool {
@@ -151,7 +191,15 @@ impl<'a> LeftOut<'a> {
                 counted(*count, "script", "scripts")
             )
         });
+        let another = self.for_another.iter().map(|((place, by), count)| {
+            format!(
+                "Not asked: {} in `{place}`, where only `{by}` looks for some, which is not on \
+                 this disk.",
+                counted(*count, "script", "scripts")
+            )
+        });
         let all = foreign.into_iter().chain(to_be_read).chain(services);
+        let all = all.chain(another);
         all.collect::<Vec<String>>().join(" ")
     }
 }
@@ -233,7 +281,6 @@ pub(crate) fn can_start(facts: &Facts) -> Verdict {
     let mut left_out = LeftOut::of(facts);
     let commands = LazyCell::new(|| names_of_commands(facts));
     let scripts = LazyCell::new(|| say_where(facts));
-    let runit = command(facts.tree, b"runsv").is_some();
     let mut findings = Vec::new();
     let mut any = false;
     for (index, content) in &facts.contents.programs {
@@ -284,10 +331,9 @@ pub(crate) fn can_start(facts: &Facts) -> Verdict {
                 if line.starts_with(b"[") || left_out.is_to_be_read(path) {
                     continue;
                 }
-                if !runit && within(path, FOR_RUNIT) && !left_out.started.contains(path) {
-                    continue;
-                }
-                if left_out.is_for_another_start(facts.tree, path, line) {
+                if left_out.is_for_another(facts.tree, path)
+                    || left_out.is_for_another_start(facts.tree, path, line)
+                {
                     continue;
                 }
                 any = true;
@@ -691,15 +737,15 @@ pub(crate) fn library_paths(facts: &Facts) -> Verdict {
     let mut findings = Vec::new();
     let mut any = false;
     // Asked for the same few directories thousands of times.
-    let mut known: HashMap<Vec<u8>, Others> = HashMap::new();
+    let mut known: HashMap<Vec<u8>, (Others, bool)> = HashMap::new();
     let (mut unseen, mut cut) = (Vec::new(), Vec::new());
     let mut unsafe_place = |directory: &[u8]| {
-        let who = known
+        let (who, is_fixed) = known
             .entry(directory.to_vec())
-            .or_insert_with(|| who_can_put(facts, directory));
+            .or_insert_with(|| facts.others_can_put_at(directory));
         match who {
             Others::Nobody => None,
-            Others::These(who) => Some(who.clone()),
+            Others::These(who) => Some((who.clone(), *is_fixed)),
             Others::CannotTell(why) => {
                 tell(&mut unseen, why.clone());
                 None
@@ -708,8 +754,6 @@ pub(crate) fn library_paths(facts: &Facts) -> Verdict {
     };
     let mut musl: Vec<Vec<u8>> = Vec::new();
     let usual = loads_libraries(facts);
-    // Where nobody writes as long as nothing else is laid over it.
-    let is_fixed = |directory: &[u8]| facts.made_once(directory).is_some();
     for (path, meta, elf) in facts.elves() {
         if !is_loaded(elf) || !facts.fits(elf) || !elf.dynamic {
             continue;
@@ -753,9 +797,9 @@ pub(crate) fn library_paths(facts: &Facts) -> Verdict {
                     continue;
                 };
                 // The owner of the program could change the program as well.
-                if let Some(who) = unsafe_place(&directory) {
+                if let Some((who, is_fixed)) = unsafe_place(&directory) {
                     if meta.uid == 0 || who.person != Person::Number(meta.uid) {
-                        fixed += usize::from(is_fixed(&directory));
+                        fixed += usize::from(is_fixed);
                         wrong.push(format!(
                             "in `{}`, where {}",
                             shown(&directory),
@@ -820,7 +864,7 @@ fn loader_settings(
     usual: Loads,
     musl: &[Vec<u8>],
     unread: &mut Vec<String>,
-    unsafe_place: &mut impl FnMut(&[u8]) -> Option<Who>,
+    unsafe_place: &mut impl FnMut(&[u8]) -> Option<(Who, bool)>,
 ) -> Vec<Finding> {
     const OF_LDCONFIG: &[u8] = b"/etc/ld.so.conf";
     let mut findings = Vec::new();
@@ -845,11 +889,10 @@ fn loader_settings(
     type Places = (Vec<String>, bool);
     let mut by_file: Vec<(Vec<u8>, Places)> = Vec::new();
     for (file, directory) in named {
-        let Some(who) = unsafe_place(&directory) else {
+        let Some((who, fixed)) = unsafe_place(&directory) else {
             continue;
         };
         let says = format!("`{}`, where {}", shown(&directory), who.can("put some"));
-        let fixed = facts.made_once(&directory).is_some();
         match by_file.iter_mut().find(|(known, _)| *known == file) {
             Some((_, (all, all_fixed))) => {
                 all.push(says);
@@ -877,11 +920,10 @@ fn loader_settings(
         if real.as_deref() != Some(directory.as_bytes()) {
             continue;
         }
-        if let Some(who) = unsafe_place(directory.as_bytes()) {
+        if let Some((who, is_fixed)) = unsafe_place(directory.as_bytes()) {
             let who = who.can("put some");
             let why = format!("Every program looks for libraries here, and {who}.");
             let mut one = finding(directory, why);
-            let is_fixed = facts.made_once(directory.as_bytes()).is_some();
             one.severity = is_fixed.then_some(Severity::Low);
             findings.push(one);
         }
@@ -893,7 +935,7 @@ fn loader_settings(
 /// first: where somebody else can put them, or change them.
 fn put_in_front(
     facts: &Facts,
-    unsafe_place: &mut impl FnMut(&[u8]) -> Option<Who>,
+    unsafe_place: &mut impl FnMut(&[u8]) -> Option<(Who, bool)>,
 ) -> Vec<Finding> {
     let mut findings: Vec<Finding> = Vec::new();
     let conditional = units_with_conditions(facts);
@@ -919,7 +961,7 @@ fn put_in_front(
                 true => &whole[..],
                 false => split(&whole[..end]).0,
             };
-            if let Some(who) = unsafe_place(directory) {
+            if let Some((who, _)) = unsafe_place(directory) {
                 wrong.push(format!(
                     "`{}`, and {}",
                     shown(&whole),
@@ -957,27 +999,4 @@ fn put_in_front(
         }
     }
     findings
-}
-
-/// Who but root can put a file into a directory, or make the directory when
-/// it is not there: whoever can write to one on the way.
-fn who_can_put(facts: &Facts, directory: &[u8]) -> Others {
-    // The whole path with its links followed, when it is there.
-    if let Ok(real) = facts.tree.resolve(directory) {
-        return facts.others_can_put_into(&real);
-    }
-    let mut here: Vec<u8> = Vec::new();
-    for part in directory.split(|b| *b == b'/') {
-        if part.is_empty() || part == b"." {
-            continue;
-        }
-        match facts.tree.resolve(&[&here[..], b"/", part].concat()) {
-            Ok(real) => here = real,
-            Err(_) => break,
-        }
-    }
-    if here.is_empty() {
-        here.push(b'/');
-    }
-    facts.others_can_put_into(&here)
 }

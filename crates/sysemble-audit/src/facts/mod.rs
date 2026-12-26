@@ -13,6 +13,7 @@ pub(crate) mod loader;
 pub(crate) mod modprobe;
 pub(crate) mod mounts;
 pub(crate) mod network;
+mod new_accounts;
 pub(crate) mod origins;
 pub(crate) mod packages;
 pub(crate) mod processor;
@@ -52,7 +53,7 @@ use crate::look::{Beside, Look};
 use crate::report::System;
 use crate::system::Arch;
 use crate::text::{cut, sentence, shown};
-use crate::tree::{join, split, within, Asked, Found, Later, Meta, Tree, Walk};
+use crate::tree::{join, name, split, within, Asked, Found, Later, Meta, Tree, Walk};
 
 /// Where containers and the like have their systems.
 const KEPT_THERE: &[&str] = &[
@@ -214,6 +215,13 @@ impl<'a> Facts<'a> {
         let mut accounts = Accounts::read(tree);
         start_accounts::follow(tree, &startup.started, &mut accounts);
         start_accounts::by_the_first(&startup, &mut accounts);
+        if !walk.damaged {
+            let is_there = |library: &[u8]| {
+                let mut all = walk.entries.iter();
+                all.any(|entry| name(&entry.path) == library)
+            };
+            accounts.go_without(&is_there);
+        }
         let claims = Claims::read(tree, look.system.map_or(&[], |system| &system.components));
         let declared = look.system.and_then(|system| system.arch);
         let sysctl = Sysctl::read(tree, &startup, &lists);

@@ -26,7 +26,7 @@
 | 方法 | 参数 | 做什么 | 结果 |
 | --- | --- | --- | --- |
 | `install.start` | `name`；`iso`（宿主上的绝对路径）；`disk_gb` 1–64；`cpus` 1–8（默认 2）；`memory_mb` 至少 512（默认 4096） | 检查、算 ISO 的摘要、建空盘、起安装机 | 安装的状态 |
-| `install.list` | `name`（可选） | 列出进行中的安装 | `installs` |
+| `install.list` | `name`（可选） | 列出进行中的安装 | `installs`；刚要求开始、还在读安装盘或正在启动的另列在 `beginning`，带着读到哪里；记录读不出来的另列在 `unreadable`，带着是哪个文件、为什么 |
 | `install.window` | `name`、`action`、`fullscreen` | 开、收窗口，语义与 `target.window` 相同，但不看控制权（没有工位） | 与 `env.window` 相同 |
 | `install.stop` | `name`；`force`（默认假） | 不带 `force`：按一下电源键，等它自己关机；带：断电 | 安装的状态 |
 | `install.resume` | `name`；`disc`（必填） | 再起；`disc: false` 就是“弹出安装盘” | 安装的状态 |
@@ -35,9 +35,9 @@
 | `install.grow` | `name`；`disk_gb` | 主盘扩容 | 安装的状态 |
 | `install.finish` | `name` | 停机，盘成为本机镜像，安装记录删掉 | 镜像 |
 | `install.abandon` | `name` | 断电，全部删掉 | `{name, removed}` |
-| `image.list` | — | 列出本机镜像 | `images` |
+| `image.list` | — | 列出本机镜像 | `images`；正在扩容的带着 `progress` |
 | `image.rm` | `name` | 删一份 | `{name, removed}` |
-| `image.grow` | `name`；`disk_gb` | 扩容并重算摘要 | 镜像 |
+| `image.grow` | `name`；`disk_gb` | 先把现在的盘读一遍、核对摘要，再扩容并重算摘要 | 镜像 |
 | `env.grow` | `env`；`disk_gb` 1–1024 | 停着的工位的主盘扩容（§6.4） | `{env, disk_bytes_before, disk_bytes, note}` |
 
 `*_gb` 都是 2 的 30 次方字节，与定义里的 `disks[].size_gb` 一致。

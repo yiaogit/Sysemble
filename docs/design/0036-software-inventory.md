@@ -77,7 +77,14 @@ steps/<n>/sbom/checker-<k>.json     经检验机时，每问一次一份记录�
 
 **同样的软件包，逐字节相同。** 字段的次序由结构定（不靠 map 的次序），按 purl 的字节排序并去重，没有时间，没有运行时的版本，不写走的哪条路；`serialNumber` 是除它自己之外全文的 SHA-256 做成的 UUID（第 8 版）。测试里有一份全文对照。
 
-用 `serde_json` 自己写，没有加依赖。没有用 CycloneDX 官方的模式文件核对过（离线，没有那份文件）。
+用 `serde_json` 自己写，没有加依赖。
+
+**拿官方的模式核对过（2026-12-26），不用改。** `tools/check-sbom-schema.py` 把清单对着 CycloneDX 1.5 官方的 `bom-1.5.schema.json` 核对，另看模式里只用文字写的两条：`bom-ref` 不重复，`compositions` 指到的东西在文件里。模式下载到临时目录、核对摘要，不进仓库；没有网络时说“跳过”。
+- 真的封闭判定写出来的四份（Debian 13 的虚拟机，324 到 467 个包）：都合。
+- 用同一段代码、照四种包管理器的输出写的样本，加上没有 os-release 和一个包也没有的两种：都合。rpm、pacman、apk 只有样本，没有拿真系统上取的清单核对过。
+- 反过来，类型写错、缺名字、序号不成形、多一个字段、编号重复、指到没有的东西，脚本都说得出来。
+
+CI 每次推送都跑样本那一套。
 
 ## 6. 两份清单的差
 
@@ -109,7 +116,7 @@ steps/<n>/sbom/checker-<k>.json     经检验机时，每问一次一份记录�
 
 真的 rpm、pacman 与 apk 系统在容器里对过：Fedora 43、Arch、Alpine 3.23 与 edge，清单与包管理器用别的问法列出的完全一致（`tests/real_inventory.rs`，平时跳过；[记录](../experiments/2026-12-25-t3-inventory.md)）。
 
-没有跑过的：这几种系统经封闭判定取清单；CycloneDX 的文件没有拿官方的格式定义校验过。真机检查（2026-12-24 通过）是 `tools/e2e/lib/sb_segment.sh` 的 R830–R839（`--only SB`），用 Debian 的镜像，只覆盖 dpkg；`guest` 那条路在 R834、R835、R837 的自测里和 R839 的 `verify.compare`（工位状态）里走。
+没有跑过的：这几种系统经封闭判定取清单。真机检查（2026-12-24 通过）是 `tools/e2e/lib/sb_segment.sh` 的 R830–R839（`--only SB`），用 Debian 的镜像，只覆盖 dpkg；`guest` 那条路在 R834、R835、R837 的自测里和 R839 的 `verify.compare`（工位状态）里走。
 
 ## 10. 以后
 

@@ -789,6 +789,47 @@ fn a_password_of_the_loader_is_one_that_stands_there() {
     }
 }
 
+/// GRUB's manual and the scripts that write its menu show how such a line looks.
+#[test]
+fn an_example_of_a_password_of_the_loader_is_none() {
+    const SCRIPT: &str = "/etc/grub.d/40_custom";
+    let begins = "#!/bin/sh\nexec tail -n +3 $0\n";
+    let hash = "0123456789ABCDEF".repeat(8);
+    for (says, is_one) in [
+        (
+            "#password_pbkdf2 root grub.pbkdf2.sha512.10000.biglongstring",
+            false,
+        ),
+        (
+            "#password_pbkdf2 root grub.pbkdf2.sha512.10000.<salt>.<hash>",
+            false,
+        ),
+        (
+            "# password_pbkdf2 root grub.pbkdf2.sha512.10000.AB.CD",
+            false,
+        ),
+        ("# grub.pbkdf2 and superusers: see the manual", false),
+        ("#password root secret", false),
+        (
+            "password_pbkdf2 root grub.pbkdf2.sha512.10000.${salt}.${hash}",
+            false,
+        ),
+        ("password_pbkdf2 root grub.pbkdf2.sha512.10000.@.@", true),
+        (
+            "  password_pbkdf2 root \"grub.pbkdf2.sha512.10000.@.@\"",
+            true,
+        ),
+        // Somebody took it out of use, and can have it elsewhere still.
+        ("#password_pbkdf2 root grub.pbkdf2.sha512.10000.@.@", true),
+        ("password root secret", true),
+    ] {
+        let little = good();
+        let says = says.replace('@', &hash);
+        little.file(SCRIPT, 0o755, format!("{begins}{says}\n"));
+        assert_eq!(!wrong(&little).is_empty(), is_one, "{says}");
+    }
+}
+
 /// An open door is not yet an open drawer.
 #[test]
 fn what_is_in_an_open_home_may_be_shut_away() {

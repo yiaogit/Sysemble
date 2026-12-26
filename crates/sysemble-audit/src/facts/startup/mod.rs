@@ -205,7 +205,7 @@ const STEPS_MAX: usize = 100_000_000;
 /// it is read once more, for any words. But so many are read at the start
 /// whatever they cost: `x start` does something else than `x remove`.
 const GIVEN_MAX: usize = 16;
-const COST_MAX: usize = 512 * 1024;
+const COST_MAX: usize = 2 * 1024 * 1024;
 const AT_THE_START: usize = 3;
 
 /// Words that start what comes after them.
@@ -852,6 +852,34 @@ enum Text {
     ForAnother,
 }
 
+/// What the names end with that `run-parts --regex '^[a-z0-9._-]*\.sh$'` goes
+/// by: the letters at the end of the pattern.
+fn named_by(words: &[Vec<u8>]) -> &[u8] {
+    let of_it = |(at, word): (usize, &Vec<u8>)| match word.strip_prefix(b"--regex") {
+        Some(b"") => words.get(at + 1).map(Vec::len).map(|_| (at + 1, 0)),
+        Some([b'=', ..]) => Some((at, b"--regex=".len())),
+        _ => None,
+    };
+    let Some((at, from)) = words.iter().enumerate().find_map(of_it) else {
+        return b"";
+    };
+    let Some(pattern) = words[at][from..].strip_suffix(b"$") else {
+        return b"";
+    };
+    let is_plain = |sign: &u8| sign.is_ascii_alphanumeric() || matches!(sign, b'_' | b'-');
+    let letters = pattern
+        .iter()
+        .rev()
+        .take_while(|sign| is_plain(sign))
+        .count();
+    let (before, letters) = pattern.split_at(pattern.len() - letters);
+    match before.ends_with(b"\\.") {
+        true => &pattern[before.len() - 1..],
+        false if before.is_empty() || before.ends_with(b")") => b"",
+        false => letters,
+    }
+}
+
 /// How a script is started.
 struct Told {
     words: Words,
@@ -1257,6 +1285,17 @@ impl<'a> Reader<'a> {
         });
         self.earlier.keep(given, Arc::clone(&done), asked);
         done
+    }
+
+    /// Whether a file that is not on the disk is not there either when the system
+    /// starts, as far as is known by now: what it asks for is asked for again once
+    /// more is known to be made.
+    fn is_never_there(&mut self, path: &[u8]) -> bool {
+        if Makes::is_open(path) || self.tree.unknown_later(path).is_some() {
+            return false;
+        }
+        self.found.asked.0.insert(path.to_vec());
+        !self.makes.can_make(path)
     }
 
     fn not_read(&mut self, path: &[u8], why: &str) {
@@ -1714,16 +1753,21 @@ impl<'a> Reader<'a> {
                         });
                     }
                     let words = Words::of(given.into_iter().map(|word| (word, true, true)));
+                    // `for x in $(run-parts --list --regex '\.sh$' dir); do . $x; done`:
+                    // it only says which there are, for a shell to read them.
+                    let lists = rest.iter().any(|word| word == b"--list" || word == b"-l");
+                    let end = named_by(rest);
                     for path in self.glob(&all) {
                         // It leaves out what may not be started.
                         let meta = self.tree.stat(&path).map(|(_, meta)| meta);
-                        if !meta.is_some_and(|meta| meta.starts()) {
+                        if !meta.is_some_and(|meta| meta.starts() || lists) || !path.ends_with(end)
+                        {
                             continue;
                         }
                         let told = Told {
                             words: words.clone(),
                             went: command.went.clone(),
-                            to_read: false,
+                            to_read: lists,
                             is_a_part: false,
                         };
                         let path = &path[self.root.len()..];
@@ -2197,7 +2241,7 @@ impl<'a> Reader<'a> {
     /// Start a unit that something else than another unit asks for.
     fn ask(&mut self, unit: Vec<u8>, how: How) {
         match how.only_if {
-            None => self.found.units.ask(unit, how.when),
+            None => self.found.units.ask_where(unit, how.when, how.only),
             Some(_) => self.perhaps.push((unit, how)),
         }
     }
@@ -2246,7 +2290,7 @@ impl<'a> Reader<'a> {
         let given = units.given(unit);
         self.in_front_of(unit, &given);
         let mut known = units.variables(&given);
-        if user.is_none() && units.says_all(unit) {
+        if user.is_none() && units.says_all(unit, &mut |path| self.is_never_there(path)) {
             known = known.of_a_service();
         }
         if let Some(image) = unit.image().filter(|_| only_if.is_none()) {
@@ -2272,7 +2316,7 @@ impl<'a> Reader<'a> {
                 as_root: by_root && exec.as_root,
                 when: exec.when,
                 only_if,
-                ..How::default()
+                only: unit.only,
             };
             if how.as_root && only_if.is_none() {
                 self.around(unit);

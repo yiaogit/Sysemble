@@ -29,6 +29,7 @@ use std::sync::Arc;
 use super::accounts::Accounts;
 use super::crypt::Kept;
 use super::mounts;
+use super::new_accounts::{adduser_opens_homes, homes_are_open, makes_homes, NewAccounts, Way};
 use super::start_names::{self, Named};
 pub(super) use super::startup::shell::MARK;
 use super::startup::shell::{unmarked, At, Joint};
@@ -95,7 +96,7 @@ const PROGRAMS: &[Program] = &[
             ("comment", 'c'), ("home", 'd'), ("expiredate", 'e'), ("inactive", 'f'), ("shell", 's'), ("root", 'R'), ("prefix", 'P')] },
     Program { names: &["useradd", "adduser"], valued: "bcdefgGhkKpsuRPZ",
         long: &[("disabled-password", 'D'), ("disabled-login", 'D'), ("uid", 'u'), ("non-unique", 'o'), ("password", 'p'), ("gid", 'g'), ("groups", 'G'), ("ingroup", 'G'), ("system", 'r'), ("home-dir", 'd'), ("home", 'd'), ("shell", 's'),
-            ("comment", 'c'), ("gecos", 'c'), ("base-dir", 'b'), ("expiredate", 'e'), ("inactive", 'f'), ("skel", 'k'), ("key", 'K'), ("conf", 'b'), ("firstuid", 'b'), ("lastuid", 'b'),
+            ("comment", 'c'), ("gecos", 'c'), ("base-dir", 'b'), ("create-home", 'm'), ("no-create-home", 'M'), ("expiredate", 'e'), ("inactive", 'f'), ("skel", 'k'), ("key", 'K'), ("conf", 'b'), ("firstuid", 'b'), ("lastuid", 'b'),
             ("root", 'R'), ("prefix", 'P')] },
     Program { names: &["userdel", "deluser"], valued: "RP",
         long: &[("root", 'R'), ("prefix", 'P'), ("backup-to", 'P')] },
@@ -496,6 +497,8 @@ pub(super) struct Work<'t> {
     /// The numbers of groups that somebody gets into whom only the running
     /// system knows, and what the script calls him.
     somebody: Vec<(u32, String)>,
+    /// Those that `useradd` or `adduser` made, and how.
+    ways: BTreeMap<Vec<u8>, Way>,
     /// The script that is followed now asks somebody.
     asks: bool,
     /// How much of [`WORK_MAX`] and [`NAMES_MAX`] is left.
@@ -570,15 +573,18 @@ pub(super) fn by_the_first(startup: &Startup, accounts: &mut Accounts) {
 fn follow_for(most: usize, tree: &Tree, started: &[Started], accounts: &mut Accounts) {
     let has_branches = started.iter().any(|one| hangs_on(one).is_some());
     let has_others = started.iter().any(|one| !one.when.is_of_the_start());
-    let mut left = most;
+    let (mut left, mut new) = (most, NewAccounts::default());
     for (is_one, which) in [
         (true, Which::IN_ANY_CASE),
         (has_branches, Which::AT_THE_START),
         (has_others, Which::ALL),
     ] {
         if is_one {
-            left = follow_these(which, left, tree, started, accounts);
+            left = follow_these(which, left, tree, started, accounts, &mut new);
         }
+    }
+    for says in new.say() {
+        tell(&mut accounts.told, says);
     }
 }
 
@@ -616,6 +622,7 @@ fn follow_these(
     tree: &Tree,
     started: &[Started],
     accounts: &mut Accounts,
+    new: &mut NewAccounts,
 ) -> usize {
     // Each script of its own is gone through in its order.
     let all_branches = which.all_branches;
@@ -658,7 +665,8 @@ fn follow_these(
         }
         let when = one.when.text().unwrap_or("the system starts");
         let line = cut_name(shown(&one.line()));
-        let mut runs = format!("When {when}, `{}` runs `{line}`", shown(&one.by));
+        let by = format!("When {when}, `{}`", shown(&one.by));
+        let mut runs = format!("{by} runs `{line}`");
         // Of what is certain only this one can be otherwise, and once a branch
         // was taken all that comes behind it.
         let own = hangs_on(one).cloned();
@@ -670,6 +678,8 @@ fn follow_these(
             )),
             _ => {}
         }
+        let but = own.as_ref().map(|only| format!(", but {only}"));
+        let but = but.unwrap_or_default();
         let open = own.or(hangs_on);
         if changed && all_branches {
             decided.clone_from(&open);
@@ -713,6 +723,7 @@ fn follow_these(
         let texts = texts.map(|(path, text)| (path, Some(text))).chain(gone);
         let later = Accounts::with(tree, &texts.collect());
         accounts.also_later(&later);
+        new.after((accounts, &later), (&by, &but), &work.ways);
         accounts.after.push(After {
             by: one.by.clone(),
             says: match open {
@@ -787,6 +798,7 @@ impl Work<'_> {
             hangs_on: RefCell::default(),
             of_a_board: false,
             somebody: Vec::new(),
+            ways: BTreeMap::new(),
             asks: false,
             left: Cell::new(most),
             names: Cell::new(NAMES_MAX),
@@ -1618,7 +1630,40 @@ impl Work<'_> {
             unknown.extend(self.password_for(Some(whose), &hash));
         }
         self.add(whose, &number, hash);
+        self.ways.insert(whose.to_vec(), self.way(program, told));
+        // The first group of `useradd`; to BusyBox's `adduser` the letter means
+        // something else.
+        if let Some(first) = told.value('g').filter(|_| program == b"useradd") {
+            let named = self.group_of_number(first);
+            self.joins(whose, named.as_deref().unwrap_or(first), unknown);
+        }
         self.joins_all(whose, told, unknown);
+    }
+
+    fn way(&self, program: &[u8], told: &Told) -> Way {
+        let for_a_service = ['r', 'S'].iter().any(|letter| told.has(*letter));
+        let shell = told.value('s').map(name);
+        let has_none = shell.is_some_and(|shell| matches!(shell, b"nologin" | b"false"));
+        let is_left_out = ['M', 'H'].iter().any(|letter| told.has(*letter));
+        let has_home = match program {
+            b"useradd" => told.has('m') || (!for_a_service && makes_homes(self.tree)),
+            _ => !for_a_service,
+        };
+        let is_open = || match program {
+            b"useradd" => homes_are_open(self.tree),
+            _ => adduser_opens_homes(self.tree),
+        };
+        Way {
+            for_a_service: for_a_service || has_none,
+            open_home: has_home && !is_left_out && is_open(),
+        }
+    }
+
+    /// What a group is called that is told by its number.
+    fn group_of_number(&self, number: &[u8]) -> Option<Vec<u8>> {
+        let mut all = self.lines(GROUP).into_iter().flatten();
+        all.find(|line| line.get(2).is_some_and(|its| its == number))
+            .and_then(|line| line.into_iter().next())
     }
 
     /// `user_add name number group description home shell`
@@ -1646,21 +1691,44 @@ impl Work<'_> {
             false => hash.clone(),
         };
         let line = [whose, &own, number, number, b"", b"/", b"/bin/sh"].join(&b':');
-        let mut put = |file: &'static str, line: Vec<u8>| {
-            let text = Arc::make_mut(self.files.entry(file).or_default());
-            if !text.is_empty() && !text.ends_with(b"\n") {
-                text.push(b'\n');
-            }
-            text.extend(line);
-            text.push(b'\n');
-        };
-        put(PASSWD, line);
+        self.put_line(PASSWD, line);
         if kept {
-            put(
+            self.put_line(
                 SHADOW,
                 [whose, &hash, b"", b"", b"", b"", b"", b"", b""].join(&b':'),
             );
         }
+    }
+
+    fn put_line(&mut self, file: &'static str, line: Vec<u8>) {
+        let text = Arc::make_mut(self.files.entry(file).or_default());
+        if !text.is_empty() && !text.ends_with(b"\n") {
+            text.push(b'\n');
+        }
+        text.extend(line);
+        text.push(b'\n');
+    }
+
+    /// With the number that it is told, or with one that is free.
+    fn new_group(&mut self, group: &[u8], told: &Told) {
+        let all = self.lines(GROUP).unwrap_or_default();
+        if all.iter().any(|line| line[0] == group) {
+            return;
+        }
+        let taken: BTreeSet<&[u8]> = all
+            .iter()
+            .filter_map(|line| Some(&line.get(2)?[..]))
+            .collect();
+        let is_free = |number: &u32| !taken.contains(number.to_string().as_bytes());
+        let free = match ['r', 'S'].iter().any(|letter| told.has(*letter)) {
+            true => (100..1000).rev().find(is_free),
+            false => (1000..60_000).find(is_free),
+        };
+        let number = match told.value('g').filter(|number| is_known(number)) {
+            Some(number) => number.to_vec(),
+            None => free.unwrap_or(60_000).to_string().into_bytes(),
+        };
+        self.put_line(GROUP, [group, b"x", &number, b""].join(&b':'));
     }
 
     fn userdel(&mut self, told: &Told, unknown: &mut Vec<Unknown>) {
@@ -1689,6 +1757,7 @@ impl Work<'_> {
             // `addgroup user group`
             [user, group] => self.joins(user, group, unknown),
             [group] if is_known(group) => {
+                self.new_group(group, told);
                 let users = told.value('U').unwrap_or_default().split(|b| *b == b',');
                 for user in users.filter(|user| !user.is_empty()) {
                     self.joins(user, group, unknown);

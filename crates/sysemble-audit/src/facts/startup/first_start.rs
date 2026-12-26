@@ -9,9 +9,9 @@ use super::hooks::is_a_way;
 use super::systemd::written;
 use super::yaml::Node;
 use super::{How, Reader};
-use crate::facts::loader::command;
+use crate::facts::new_accounts::{homes_are_open, in_groups};
 use crate::text::{cut_name, listed, shown};
-use crate::tree::{name, Found, Tree};
+use crate::tree::{name, Found};
 
 /// Something that is made at the first start, and the file that says so.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,10 +124,9 @@ impl FirstStart {
                     1 => "one key is",
                     _ => "several keys are",
                 };
-                let groups = match &account.groups[..] {
-                    [] => String::new(),
-                    [one] => format!(", in the group `{one}`,"),
-                    several => format!(", in the groups {},", listed(several, 6)),
+                let groups = match in_groups(&account.groups) {
+                    none if none.is_empty() => none,
+                    some => format!("{some},"),
                 };
                 let home = match account.open_home {
                     true => {
@@ -351,27 +350,6 @@ impl Settings {
         }
         found
     }
-}
-
-/// Whether everybody gets into the homes that `useradd` makes: `HOME_MODE`, or
-/// else what `UMASK` leaves (`useradd(8)`, `login.defs(5)`). Without the file, or
-/// where another program makes them, it is not known.
-fn homes_are_open(tree: &Tree) -> bool {
-    const MOST: u64 = 1 << 20;
-    let Found::There(bytes) = tree.read(b"/etc/login.defs", MOST) else {
-        return false;
-    };
-    let value = |key: &[u8]| {
-        let lines = bytes.split(|b| *b == b'\n').map(<[u8]>::trim_ascii);
-        let mut values = lines.filter_map(|line| {
-            let value = line.strip_prefix(key)?;
-            value.first().filter(|b| b.is_ascii_whitespace())?;
-            u32::from_str_radix(std::str::from_utf8(value.trim_ascii()).ok()?, 8).ok()
-        });
-        values.next_back()
-    };
-    let mode = value(b"HOME_MODE").unwrap_or(0o777 & !value(b"UMASK").unwrap_or(0o022));
-    command(tree, b"useradd").is_some() && mode & 0o005 != 0
 }
 
 impl Reader<'_> {

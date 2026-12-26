@@ -51,8 +51,9 @@ pub(super) struct Row {
     pub on: &'static [GoesOn],
     /// Of each of these one has to be there: a path, a service that the system
     /// starts, `GLIBC` or `MUSL` for what loads libraries, `DISK` for a disk whose
-    /// partitions are known, or `LETTERS` for a partition with a letter in its
-    /// UUID.
+    /// partitions are known, `LETTERS` for a partition with a letter in its UUID
+    /// where it makes a difference how that is written, or `APT_UPDATES` and
+    /// `APT_UPGRADES` for an `apt` that is told to do so by itself.
     pub needs: &'static [&'static [&'static str]],
     /// The last one has the command, and the finding is about that.
     pub files: &'static [File],
@@ -379,14 +380,17 @@ const TABLE: &[Row] = &[
         files: &[("/etc/logrotate.d/NAME", 0o644,
             "/var/log/NAME {\n\tweekly\n\tpostrotate\n\t\tSERVER\n\tendscript\n}\n")],
         links: &[] },
-    Row { says: "in what the package manager does afterwards", on: UNITS, needs: &[&["apt-daily"]],
+    Row { says: "in what the package manager does afterwards", on: UNITS,
+        needs: &[&["apt-daily"], &["APT_UPDATES"]],
         files: &[("/etc/apt/apt.conf.d/99NAME", 0o644, "APT::Update::Post-Invoke { \"SERVER\"; };\n")],
         links: &[] },
     Row { says: "in what the package manager does afterwards", on: UNITS,
-        needs: &[&["apt-daily"], &["/etc/dpkg/dpkg.cfg.d"]],
+        needs: &[&["apt-daily"], &["APT_UPGRADES"], &["/usr/bin/unattended-upgrade"],
+            &["/etc/dpkg/dpkg.cfg.d"]],
         files: &[("/etc/dpkg/dpkg.cfg.d/NAME", 0o644, "post-invoke=SERVER\n")], links: &[] },
     Row { says: "in a script for when a kernel is installed", on: UNITS,
-        needs: &[&["apt-daily"], &["/etc/kernel/postinst.d"]],
+        needs: &[&["apt-daily"], &["APT_UPGRADES"], &["/usr/bin/unattended-upgrade"],
+            &["/etc/kernel/postinst.d"]],
         files: &[("/etc/kernel/postinst.d/NAME", 0o755, SCRIPT)], links: &[] },
     Row { says: "in what the SSH server does at a login", on: ANY, needs: &[&["ssh", "sshd"]],
         files: &[("/etc/ssh/sshrc", 0o644, "SERVER &\n")], links: &[] },
@@ -754,7 +758,9 @@ impl Examiner<'_> {
             "MUSL" => loader.contains("/ld-musl-"),
             "SERVICES" => self.system.services_in.is_some(),
             "DISK" => !self.look.partitions.is_empty() || !self.look.partition_ids.is_empty(),
-            "LETTERS" => self.turned().is_some(),
+            "LETTERS" => self.turned().is_some() && self.minds_the_case(),
+            "APT_UPDATES" => self.apt_does_by_itself("Update-Package-Lists"),
+            "APT_UPGRADES" => self.apt_does_by_itself("Unattended-Upgrade"),
             path if path.starts_with('/') => self.is_there(path.as_bytes()),
             service => self.system.services.contains(service),
         };
@@ -782,6 +788,42 @@ impl Examiner<'_> {
             false => c.to_ascii_lowercase(),
         };
         Some(one.chars().map(turn).collect())
+    }
+
+    /// To systemd such a name is that of a file, and `mount` of util-linux holds
+    /// the letters as they are. BusyBox's does not (`strcasecmp` in
+    /// `util-linux/volume_id/get_devname.c`): there it is no defect.
+    fn minds_the_case(&self) -> bool {
+        let first = self.system.first.as_ref();
+        let by_units = first.is_some_and(|first| first.goes_on == GoesOn::Units);
+        let mut places = ["/bin/mount", "/usr/bin/mount", "/sbin/mount"].iter();
+        let own = places.find_map(|path| self.tree.stat(path.as_bytes()));
+        by_units || !own.is_some_and(|(real, _)| name(&real).starts_with(b"busybox"))
+    }
+
+    /// The unit `apt-daily` runs on every Debian, and does nothing but where a
+    /// setting says every how many days: `/usr/lib/apt/apt.systemd.daily` has 0
+    /// for each that is not there. Of what is said twice the last counts.
+    fn apt_does_by_itself(&self, what: &str) -> bool {
+        let key = format!("APT::Periodic::{what} ");
+        // One with another ending is none of its settings.
+        let mut names = self.tree.list(b"/etc/apt/apt.conf.d");
+        names.retain(|name| !name.contains(&b'.') || name.ends_with(b".conf"));
+        let files = names.iter().map(|name| join(b"/etc/apt/apt.conf.d", name));
+        let files = files.chain([b"/etc/apt/apt.conf".to_vec()]);
+        let mut days = None;
+        for file in files {
+            let Found::There(text) = self.tree.read(&file, 1 << 20) else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&text).into_owned();
+            let said = text
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix(&key));
+            let said = said.map(|value| value.trim_matches([' ', ';', '"']).to_string());
+            days = said.last().or(days);
+        }
+        days.is_some_and(|days| days != "0")
     }
 
     /// The settings of the SSH server, where there are some.

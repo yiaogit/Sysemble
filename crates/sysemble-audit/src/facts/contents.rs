@@ -437,7 +437,7 @@ mod tests {
         let mut bytes = vec![b'x'; behind];
         // Put together so that nothing takes this file for a key.
         bytes.extend(b"\n-----BEGIN PRIVATE");
-        bytes.extend(b" KEY-----\nMC4CAQAwBQYDK2VwBCIEIExampleExampleExample\n-----END\n");
+        bytes.extend(b" KEY-----\nMC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh\n-----END\n");
         bytes
     }
 

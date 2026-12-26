@@ -1072,11 +1072,37 @@ fn a_record_that_cannot_be_read_is_said_and_can_be_abandoned_with_its_machine() 
     bench.start("rpm");
     bench.start("deb");
     let record = bench.home().join("installs/deb/install.json");
+    let whole = fs::read_to_string(&record).unwrap();
+    let mut newer: Value = serde_json::from_str(&whole).unwrap();
+    newer["version"] = json!(9);
+    let machine = bench.peer("deb").join("peer.json");
+    let kept = fs::read(&machine).unwrap();
+    // What is wrong, with which file, and the words for it.
+    let unreadable = |file: &Path, word: &str| {
+        // The others are listed as ever, and this one is not left out.
+        let listed = bench.done("install.list", json!({}));
+        assert_eq!(bench.installs(), ["rpm"], "{listed}");
+        let one = &listed["unreadable"][0];
+        assert_eq!(listed["unreadable"].as_array().unwrap().len(), 1);
+        assert_eq!(one["name"], "deb", "{listed}");
+        assert!(Path::new(one["file"].as_str().unwrap()).ends_with(file));
+        assert!(one["why"].as_str().unwrap().contains(word), "{listed}");
+        // Asked for alone it says the same, and what to do.
+        let error = bench.refused("install.list", deb(), "SYSEMBLE_INTERNAL");
+        assert!(error["next"].as_str().unwrap().contains("放弃"), "{error}");
+    };
+    assert!(bench.done("install.list", json!({}))["unreadable"].is_null());
+    fs::write(&machine, "{").unwrap();
+    unreadable(Path::new("installs/deb/peer/peer.json"), "another machine");
+    fs::write(&machine, kept).unwrap();
+    assert_eq!(bench.installs(), ["deb", "rpm"]);
+    fs::write(&record, newer.to_string()).unwrap();
+    unreadable(Path::new("installs/deb/install.json"), "version 9");
+    // What is no installation is none.
+    fs::write(bench.home().join("installs/.DS_Store"), "x").unwrap();
+    fs::create_dir(bench.home().join("installs/empty")).unwrap();
     fs::write(&record, "{").unwrap();
-    // The others are still listed, and this one says what to do.
-    assert_eq!(bench.installs(), ["rpm"]);
-    let error = bench.refused("install.list", deb(), "SYSEMBLE_INTERNAL");
-    assert!(error["next"].as_str().unwrap().contains("放弃"), "{error}");
+    unreadable(Path::new("installs/deb/install.json"), "line 1");
     bench.refused("install.stop", deb(), "SYSEMBLE_INTERNAL");
     // Its machine does not go on without its disk.
     let pid = helper_pid(&bench, "deb");
@@ -1135,6 +1161,72 @@ fn a_second_action_is_told_to_wait_and_looking_is_not_held_up() {
         bench.helpers.event("install:deb", json!({"exit": 0}));
         assert_eq!(stopping.join().unwrap()["state"], "stopped");
     });
+}
+
+/// Reading a whole disc takes a while, and there is nothing on the disk yet:
+/// it is listed all the same, by itself and among the others.
+#[test]
+fn one_whose_disc_is_still_being_read_is_listed_with_how_far_it_has_come() {
+    let bench = Bench::new("inst-reading");
+    bench.start("rpm");
+    let length = 256 * GB;
+    let disc = bench.own("discs/large.iso", b"");
+    fs::File::options()
+        .write(true)
+        .open(&disc)
+        .unwrap()
+        .set_len(length)
+        .unwrap();
+    let start = json!({"name": "deb", "iso": disc, "disk_gb": 2, "cpus": 3, "memory_mb": 512});
+    let runtime = bench.runtime.runtime();
+    std::thread::scope(|scope| {
+        let starting =
+            scope.spawn(|| as_the_user(runtime, "install.start", start.clone(), Lang::En).unwrap());
+        let (mut seen, mut phases) = (Vec::new(), Vec::new());
+        while !starting.is_finished() {
+            let listed = bench.done("install.list", json!({}));
+            let names: Vec<&str> = ["installs", "beginning"]
+                .iter()
+                .flat_map(|list| listed[list].as_array().into_iter().flatten())
+                .map(|one| one["name"].as_str().unwrap())
+                .collect();
+            assert!(names.contains(&"rpm") && names.len() <= 2, "{listed}");
+            let Some(one) = listed["beginning"].get(0) else {
+                assert!(seen.is_empty() || names.len() == 2, "{listed}");
+                continue;
+            };
+            assert_eq!(names, ["rpm", "deb"], "{listed}");
+            assert_eq!(one["disc"]["path"], json!(disc), "{one}");
+            assert_eq!(one["disc"]["file"], "large.iso", "{one}");
+            assert_eq!(one["disc"]["bytes"], length, "{one}");
+            assert_eq!(one["disk_bytes"], 2 * GB, "{one}");
+            assert_eq!(one["cpus"], 3, "{one}");
+            assert_eq!(one["memory_mb"], 512, "{one}");
+            assert_eq!(one["progress"]["total_bytes"], length, "{one}");
+            seen.push(one["progress"]["done_bytes"].as_u64().unwrap());
+            phases.push(one["phase"].as_str().unwrap().to_string());
+            if seen.len() == 1 {
+                // Asked for by its name it is found, too, and nothing else
+                // can be done to it.
+                bench.refused("install.start", start.clone(), "SYSEMBLE_BUSY");
+                if let Ok(named) = bench.ask("install.list", deb()) {
+                    let lists = [&named["installs"], &named["beginning"]];
+                    let count = |list: &Value| list.as_array().map_or(0, Vec::len);
+                    assert_eq!(lists.iter().map(|list| count(list)).sum::<usize>(), 1);
+                }
+            }
+        }
+        assert!(
+            phases.iter().any(|phase| phase == "reading_disc"),
+            "{phases:?}"
+        );
+        assert!(phases.is_sorted(), "back to reading: {phases:?}");
+        assert!(seen.is_sorted(), "{seen:?}");
+        assert_eq!(starting.join().unwrap()["state"], "running");
+    });
+    let listed = bench.done("install.list", json!({}));
+    assert_eq!(bench.installs(), ["deb", "rpm"]);
+    assert!(listed.get("beginning").is_none(), "{listed}");
 }
 
 #[test]

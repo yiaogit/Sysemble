@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::super::mounts::unit_of;
 use super::shell::{unmarked, At};
-use super::{Command, Goes, Happens, Variables, MARK, RELOADS, STOPS};
+use super::{Command, Goes, Happens, Only, Variables, MARK, RELOADS, STOPS};
 use crate::text::{fits, from_base64, shown};
 use crate::tree::{join, made_later, name, split, tell, Tree};
 
@@ -158,6 +158,8 @@ pub(crate) struct Unit {
     pub of_the_administrator: bool,
     /// What has to happen before it is started; nothing on the way up.
     pub when: Happens,
+    /// The branch of a script in which it is asked for, where nothing else does.
+    pub only: Option<Only>,
     /// Who starts it, and his home.
     whose: Option<Arc<(Vec<u8>, Vec<u8>)>>,
 }
@@ -477,6 +479,13 @@ fn tokens(line: &[u8]) -> Vec<(Vec<u8>, bool)> {
 
 pub(crate) fn words(line: &[u8]) -> Vec<Vec<u8>> {
     tokens(line).into_iter().map(|(word, _)| word).collect()
+}
+
+/// What the settings of systemd itself say to a key of the section `Manager`,
+/// line by line.
+pub(super) fn of_the_manager(bytes: &[u8], key: &str) -> Vec<Vec<u8>> {
+    let key = (b"Manager".to_vec(), key.as_bytes().to_vec());
+    lines(b"", bytes).values.remove(&key).unwrap_or_default()
 }
 
 /// The lines of a unit file: a `\` at the end goes on in the next one.
@@ -883,6 +892,7 @@ impl<'a> Units<'a> {
             lines: vec![main],
             of_the_administrator: *administrators,
             when: Happens::default(),
+            only: None,
             whose: self.whose.clone(),
         };
         // Of those with one name the one that counts most, all of them in the
@@ -1058,8 +1068,7 @@ impl<'a> Units<'a> {
                 }
             }
         }
-        for path in unit.all(section, "EnvironmentFile") {
-            let path = unit.specified(path.strip_prefix(b"-").unwrap_or(path));
+        for path in Units::settings_of(unit) {
             let all = self.settings(&path);
             if found.len() + all.len() > MOST {
                 let says = format!("`{}` has too many settings to be read", shown(&path));
@@ -1072,17 +1081,23 @@ impl<'a> Units<'a> {
         found
     }
 
-    /// Whether that is all it gives: a file that is not on the disk can be there
-    /// by then, and who logs somebody in has settings of his own.
-    pub fn says_all(&self, unit: &Unit) -> bool {
-        let section = unit.section();
-        let is_there = |path: &&[u8]| {
-            let path = unit.specified(path.strip_prefix(b"-").unwrap_or(path));
-            self.tree.stat(&path).is_some()
-        };
+    /// The files with variables that a unit names, or patterns for them.
+    fn settings_of(unit: &Unit) -> Vec<Vec<u8>> {
+        let named = unit.all(unit.section(), "EnvironmentFile").into_iter();
+        let named = named.map(|path| path.strip_prefix(b"-").unwrap_or(path));
+        named.map(|path| unit.specified(path)).collect()
+    }
+
+    /// Whether that is all it gives: who logs somebody in has settings of his
+    /// own, and so has a file that is not on the disk unless `is_never` says that
+    /// it is not there by then either. Systemd goes on without it.
+    pub fn says_all(&self, unit: &Unit, is_never: &mut dyn FnMut(&[u8]) -> bool) -> bool {
         let others = ["PassEnvironment", "PAMName"];
+        let section = unit.section();
+        let is_there = |path: &[u8]| !self.tree.glob(path, &mut Vec::new()).is_empty();
+        let mut files = Units::settings_of(unit).into_iter();
         others.iter().all(|key| unit.all(section, key).is_empty())
-            && unit.all(section, "EnvironmentFile").iter().all(is_there)
+            && files.all(|path| is_there(&path) || is_never(&path))
     }
 
     /// The same without the files, on top of what every unit gets.
@@ -1235,6 +1250,7 @@ pub(super) fn written(name: &[u8], by: &[u8], text: &[u8]) -> Unit {
         lines: vec![Arc::new(lines(by, text))],
         of_the_administrator: false,
         when: Happens::default(),
+        only: None,
         whose: None,
     }
 }
@@ -1246,6 +1262,11 @@ pub(crate) struct Walk {
     ahead: VecDeque<(Vec<u8>, Happens)>,
     /// Looked at when nothing is left that is started on the way up.
     later: VecDeque<(Vec<u8>, Happens)>,
+    /// Asked for in a branch of a script. Looked at when nothing is left that is
+    /// started in any case.
+    perhaps: VecDeque<(Vec<u8>, Happens, Option<Only>)>,
+    /// Those that nothing else has asked for until now.
+    hanging: BTreeSet<Vec<u8>>,
     pub found: BTreeMap<Vec<u8>, Unit>,
     cut: bool,
 }
@@ -1266,11 +1287,28 @@ impl Walk {
         }
     }
 
+    /// The same for one that a script asks for only where something is so.
+    pub fn ask_where(&mut self, unit: Vec<u8>, when: Happens, only: Option<Only>) {
+        match only {
+            None => self.ask(unit, when),
+            Some(_) => self.perhaps.push_back((unit, when, only)),
+        }
+    }
+
     /// Go on until nothing more is asked for. Gives back the units that are
-    /// new, each once, whatever names it was asked for by.
+    /// new, each once, whatever names it was asked for by; and once more where it
+    /// hung on something and now something else starts it in any case.
     pub fn go_on(&mut self, units: &Units) -> Vec<Unit> {
         let mut new = Vec::new();
-        while let Some((unit, when)) = self.ahead.pop_front().or_else(|| self.later.pop_front()) {
+        loop {
+            let next = self.ahead.pop_front().or_else(|| self.later.pop_front());
+            let mut next = next.map(|(unit, when)| (unit, when, None));
+            if next.is_none() && new.is_empty() {
+                next = self.perhaps.pop_front();
+            }
+            let Some((unit, when, only)) = next else {
+                break;
+            };
             if self.seen.len() >= UNITS_MAX {
                 if !std::mem::replace(&mut self.cut, true) {
                     let says = format!("more than {UNITS_MAX} units are started");
@@ -1283,7 +1321,8 @@ impl Walk {
             if template(&own).is_some_and(|(_, instance)| instance.is_empty()) {
                 continue;
             }
-            if !self.seen.insert(own.clone()) {
+            let is_sure_now = only.is_none() && self.hanging.remove(&own);
+            if !self.seen.insert(own.clone()) && !is_sure_now {
                 if let Some(known) = self.found.get(&own).filter(|_| own != unit) {
                     let known = known.clone();
                     self.found.insert(unit, known);
@@ -1294,12 +1333,16 @@ impl Walk {
                 continue;
             };
             loaded.when = when;
+            loaded.only = only;
+            if only.is_some() {
+                self.hanging.insert(own.clone());
+            }
             for other in units.asked_for(&loaded) {
-                self.ask(other, when);
+                self.ask_where(other, when, only);
             }
             for key in ["Wants", "Requires", "BindsTo", "Upholds"] {
                 for other in loaded.named("Unit", key) {
-                    self.ask(loaded.asks_for(&other), when);
+                    self.ask_where(loaded.asks_for(&other), when, only);
                 }
             }
             for (key, happens) in [
@@ -1307,34 +1350,34 @@ impl Walk {
                 ("OnSuccess", "another unit has ended"),
             ] {
                 for other in loaded.named("Unit", key) {
-                    self.ask(loaded.asks_for(&other), when.or(happens));
+                    self.ask_where(loaded.asks_for(&other), when.or(happens), only);
                 }
             }
             for other in loaded.named("Service", "Sockets") {
-                self.ask(other, when);
+                self.ask_where(other, when, only);
             }
             if loaded.last("Service", "Type") == Some(b"dbus") {
-                self.ask(b"dbus.socket".to_vec(), when);
+                self.ask_where(b"dbus.socket".to_vec(), when, only);
             }
             // Everything but targets and mounts asks for the common beginning
             // unless it says that it does not.
             let common = [&b".service"[..], b".socket", b".timer", b".path"];
             let defaults = loaded.last("Unit", "DefaultDependencies");
             if common.contains(&kind(&own)) && defaults.is_none_or(is_yes) {
-                self.ask(b"sysinit.target".to_vec(), when);
+                self.ask_where(b"sysinit.target".to_vec(), when, only);
             }
             // What a service needs to be mounted.
             for key in ["RequiresMountsFor", "WantsMountsFor"] {
                 for path in loaded.named("Unit", key) {
                     let mut above = &path[..];
                     while above.len() > 1 {
-                        self.ask(unit_of(above), when);
+                        self.ask_where(unit_of(above), when, only);
                         above = split(above).0;
                     }
                 }
             }
             if let Some((other, happens)) = Units::answers_with(&loaded) {
-                self.ask(other, when.then(happens));
+                self.ask_where(other, when.then(happens), only);
             }
             // What it asks for is started all the same.
             if units.waits_for_a_word(&loaded) {

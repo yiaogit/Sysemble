@@ -10,7 +10,7 @@ const PRIVILEGED: &str = "privileged-programs-accounted-for";
 fn key(name: &str) -> String {
     format!(
         "-----BEGIN {name}-----\n{}\n-----END {name}-----\n",
-        ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"; 6].join("\n")
+        "MC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh"
     )
 }
 

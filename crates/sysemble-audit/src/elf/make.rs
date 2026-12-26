@@ -28,6 +28,27 @@ pub(crate) struct Make {
     pub offers: Vec<String>,
 }
 
+/// The same file with a table of two sections behind it: none, and one with code.
+/// Of what a debugger wants there is only the name of that, and `is_there` is
+/// false.
+pub(crate) fn with_sections(mut bytes: Vec<u8>, is_there: bool) -> Vec<u8> {
+    let at = bytes.len() as u64;
+    let is_wide = bytes[4] == 2;
+    let (size, places) = match is_wide {
+        true => (64, (40, 58, 60)),
+        false => (40, (32, 46, 48)),
+    };
+    let mut table = vec![0; 2 * size];
+    table[size + 4] = if is_there { 1 } else { 8 };
+    table[size + 8] = 2 | 4;
+    bytes.extend(table);
+    let width = if is_wide { 8 } else { 4 };
+    bytes[places.0..places.0 + width].copy_from_slice(&at.to_le_bytes()[..width]);
+    bytes[places.1] = size as u8;
+    bytes[places.2] = 2;
+    bytes
+}
+
 impl Make {
     /// A static program built with all protections.
     pub fn program(machine: u16) -> Make {

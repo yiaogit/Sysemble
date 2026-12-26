@@ -662,28 +662,28 @@ impl Came {
         })
     }
 
+    /// Those of which the rule said this.
+    fn with(&self, wanted: Says) -> impl Iterator<Item = &Arc<Plan>> {
+        let those = self.there.iter().filter(move |(_, says)| *says == wanted);
+        those.map(|(plan, _)| plan)
+    }
+
     /// Those the rule did not notice though it gave an answer.
     fn missed(&self) -> impl Iterator<Item = &Arc<Plan>> {
-        let missed = self.there.iter().filter(|(_, says)| *says == Says::Missed);
-        missed.map(|(plan, _)| plan)
+        self.with(Says::Missed)
     }
 
     fn planted(&self) -> usize {
         self.there.len()
     }
 
-    fn how_many(&self, wanted: Says) -> usize {
-        let all = self.there.iter();
-        all.filter(|(_, says)| *says == wanted).count()
-    }
-
     fn noticed(&self) -> usize {
-        self.how_many(Says::Noticed)
+        self.with(Says::Noticed).count()
     }
 
     /// With how many it gave no answer.
     fn silent(&self) -> usize {
-        self.how_many(Says::Nothing)
+        self.with(Says::Nothing).count()
     }
 }
 
@@ -697,7 +697,7 @@ struct Results {
 }
 
 /// Write down what came of the exam of one rule. The defects it did not notice
-/// come back: its note names only the first.
+/// come back, and those it gave no answer with: its note names only the first.
 fn mark<'r>(result: &mut RuleResult, of_it: &Questions, came: &'r Results) -> Vec<&'r Arc<Plan>> {
     let sum = |all: &[Came], of: fn(&Came) -> usize| all.iter().map(of).sum::<usize>();
     let again = sum(&came.once_more, Came::noticed);
@@ -719,7 +719,10 @@ fn mark<'r>(result: &mut RuleResult, of_it: &Questions, came: &'r Results) -> Ve
     let among = among.filter(|(_, came)| came.is_none_or(|came| came.noticed() == 0));
     let among = among.map(|(plan, came)| (plan, came.map_or(0, Came::silent)));
     let (silent, missed): (Vec<_>, Vec<_>) = among.partition(|(_, silent)| *silent > 0);
-    let silent = silent.len() + came.many.silent() + sum(&came.alone, Came::silent);
+    let silent = silent.into_iter().map(|(plan, _)| plan);
+    let silent: Vec<&Arc<Plan>> = silent
+        .chain(copies().flat_map(|came| came.with(Says::Nothing)))
+        .collect();
     let missed = missed.into_iter().map(|(plan, _)| plan);
     let missed: Vec<&Arc<Plan>> = missed
         .chain(came.alone.iter().flat_map(Came::missed))
@@ -730,21 +733,25 @@ fn mark<'r>(result: &mut RuleResult, of_it: &Questions, came: &'r Results) -> Ve
         came.nothing.clone().or(lost)
     };
     let mut says = Vec::new();
-    result.exam = if let Some(first) = missed.first() {
-        let at = match first.place {
+    let one = |plan: &Plan| {
+        let at = match plan.place {
             "" => String::new(),
             place => format!(", {place}"),
         };
+        format!("the first one was {}{at}: `{}`", plan.shape, plan.what)
+    };
+    result.exam = if let Some(first) = missed.first() {
         says.push(format!(
-            "It did not notice {} of {planted} planted defects; the first one was {}{at}: `{}`.",
+            "It did not notice {} of {planted} planted defects; {}.",
             missed.len(),
-            first.shape,
-            first.what
+            one(first)
         ));
         Exam::Missed
-    } else if silent > 0 {
+    } else if let Some(first) = silent.first() {
         says.push(format!(
-            "It was not examined: with {silent} of {planted} planted defects it gave no answer."
+            "It was not examined: with {} of {planted} planted defects it gave no answer; {}.",
+            silent.len(),
+            one(first)
         ));
         Exam::NotExamined
     } else if planted == 0 {
@@ -830,6 +837,8 @@ fn mark<'r>(result: &mut RuleResult, of_it: &Questions, came: &'r Results) -> Ve
         says.extend(result.note.take());
         result.note = Some(cut(says.join(" ")));
     }
+    let mut missed = missed;
+    missed.extend(silent);
     missed
 }
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::catalogue::Severity;
+use crate::elf::make::with_sections;
 use crate::elf::{Class, AARCH64, ARM, X86};
 use crate::facts::ldcache;
 
@@ -194,6 +195,48 @@ fn a_script_that_nobody_starts_needs_no_interpreter() {
     assert_eq!(with(&little, START), ["/etc/sv/ssh/run"]);
 }
 
+/// The other way round: a system that starts with something else than systemd
+/// has scripts that only systemd goes through.
+#[test]
+fn a_script_that_nobody_here_goes_through_needs_no_interpreter() {
+    const SHELL: &str = "#!/usr/bin/bash\nexit 0\n";
+    for (path, by) in [
+        (
+            "/usr/lib/systemd/system-sleep/app",
+            "/usr/lib/systemd/systemd",
+        ),
+        ("/lib/systemd/system-generators/app", "/lib/systemd/systemd"),
+        (
+            "/usr/lib/dracut/modules.d/90app/module-setup.sh",
+            "/usr/bin/dracut",
+        ),
+        (
+            "/usr/lib/NetworkManager/dispatcher.d/10-app",
+            "/usr/sbin/NetworkManager",
+        ),
+        (
+            "/usr/lib/kernel/install.d/50-app.install",
+            "/usr/bin/kernel-install",
+        ),
+    ] {
+        let little = good();
+        little.file(path, 0o755, SHELL);
+        assert_eq!(with(&little, START), ["pass"], "{path}");
+        let rules = little.look(Some(&declared()));
+        let note = of(&rules, START).note.clone().unwrap_or_default();
+        assert!(note.contains("1 script in"), "{path}: {note}");
+        little.file(by, 0o755, linked().bytes());
+        assert_eq!(with(&little, START), [path], "{by}");
+    }
+    // Something starts it all the same.
+    let little = good();
+    let path = "/usr/lib/systemd/app";
+    little
+        .file(path, 0o755, SHELL)
+        .file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{path}\n"));
+    assert_eq!(with(&little, START), [path]);
+}
+
 /// Packages bring the script of a service for more than one way to start them.
 /// Those for another way than the system's own are no broken programs; where
 /// its own program is missing they are.
@@ -208,6 +251,16 @@ fn a_service_for_another_way_to_start_needs_no_interpreter() {
     let rules = little.look(Some(&declared()));
     let note = of(&rules, START).note.clone().unwrap_or_default();
     assert!(note.contains("2 scripts for `openrc-run`"), "{note}");
+    let another = little.copy();
+    another.file("/etc/s6/sshd/run", 0o755, "#!/bin/execlineb -P\nsshd -D\n");
+    assert_eq!(with(&another, START), ["pass"]);
+    let rules = another.look(Some(&declared()));
+    let note = of(&rules, START).note.clone().unwrap_or_default();
+    assert!(note.contains("`execlineb`"), "{note}");
+    let another = little.copy();
+    let line = "#!/usr/bin/with-contenv bash\nexec app\n";
+    another.file("/etc/services.d/app/run", 0o755, line);
+    assert_eq!(with(&another, START), ["pass"]);
     // Another interpreter that is not there is a mistake as before.
     little.file("/etc/init.d/three", 0o755, "#!/opt/x/sh\n");
     assert_eq!(with(&little, START), ["/etc/init.d/three"]);
@@ -604,6 +657,39 @@ fn a_place_that_only_looks_like_a_root_is_not_left_out() {
     assert_eq!(found, [format!("{root}/usr/bin/x")]);
 }
 
+/// What is taken out of a program for a debugger looks like one, and is kept in
+/// a directory of its own, or beside the program: only what is in it tells.
+#[test]
+fn what_a_debugger_wants_of_a_program_is_none() {
+    let no_loader = Make {
+        interpreter: Some(String::new()),
+        class: Class::Fixed,
+        ..linked()
+    };
+    let small = Make {
+        wide: false,
+        machine: X86,
+        ..no_loader.clone()
+    };
+    for path in [
+        "/usr/bin/.debug/agent",
+        "/opt/own/symbols/agentd.dbg",
+        "/opt/own/lib/debug/usr/bin/agentd-3.1.debug",
+    ] {
+        for tool in [&no_loader, &small] {
+            let little = good();
+            for rule in [START, "programs-hardened", "programs-fit-the-machine"] {
+                little.file(path, 0o755, with_sections(tool.bytes(), false));
+                assert_eq!(with(&little, rule), ["pass"], "{path}: {rule}");
+            }
+            // The whole program is one, whatever it is called.
+            little.file(path, 0o755, with_sections(tool.bytes(), true));
+            assert_eq!(with(&little, START), [path]);
+            assert_eq!(with(&little, "programs-hardened"), [path]);
+        }
+    }
+}
+
 #[test]
 fn a_program_for_another_processor_is_found() {
     let little = good();
@@ -737,6 +823,66 @@ fn a_system_without_libraries_looks_for_none() {
         .remove("/lib")
         .file("/bin/busybox", 0o755, fixed.bytes());
     assert_eq!(with(&little, "library-paths-safe"), ["pass"]);
+}
+
+/// What the disk has at `/tmp` is not what is there once the system runs:
+/// OpenWrt's has the mode 0755, and `/dev/shm` is on none.
+#[test]
+fn libraries_where_everybody_can_write_once_the_system_runs_are_found() {
+    const RULE: &str = "library-paths-safe";
+    let looks_in = |place: &str, change: &dyn Fn(&Little)| {
+        let little = good();
+        little
+            .dir("/tmp", 0o755)
+            .dir("/var", 0o755)
+            .dir("/dev", 0o755);
+        tool(
+            &little,
+            &Make {
+                runpath: Some(place.to_string()),
+                ..linked()
+            },
+        );
+        change(&little);
+        with(&little, RULE)
+    };
+    let found = ["/usr/bin/tool"];
+    let nothing = |_: &Little| ();
+    for place in ["/tmp", "/tmp/app/lib", "/var/tmp/x", "/dev/shm/x"] {
+        assert_eq!(looks_in(place, &nothing), found, "{place}");
+    }
+    assert_eq!(looks_in("/tmpfiles", &nothing), ["pass"]);
+    // By a link, and also where the disk has a directory there already.
+    let by_a_link = |little: &Little| {
+        little.remove("/var");
+        little.link("/var", "tmp");
+    };
+    assert_eq!(looks_in("/var/lib/app", &by_a_link), found);
+    let there = |little: &Little| {
+        little.dir("/tmp/app", 0o755);
+    };
+    assert_eq!(looks_in("/tmp/app", &there), found);
+    // The start makes it before anybody else can.
+    let made = |line: &str| {
+        let line = line.to_string();
+        move |little: &Little| {
+            little.file("/etc/init.d/rcS", 0o755, format!("#!/bin/sh\n{line}\n"));
+            little.tools();
+        }
+    };
+    let first = made("mkdir -p /tmp/app/lib");
+    assert_eq!(looks_in("/tmp/app/lib", &first), ["pass"]);
+    let first = made("mkdir -p -m 0777 /tmp/app/lib");
+    assert_eq!(looks_in("/tmp/app/lib", &first), found);
+    // And here it is said that nobody else gets in.
+    let closed = |little: &Little| {
+        little.file(
+            "/etc/fstab",
+            0o644,
+            "tmpfs /tmp tmpfs mode=0755,nosuid,nodev 0 0\n",
+        );
+    };
+    assert_eq!(looks_in("/tmp/app", &closed), ["pass"]);
 }
 
 /// Files for other machines lie in some places, and nobody starts those. What

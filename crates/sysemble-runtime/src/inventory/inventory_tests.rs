@@ -276,6 +276,48 @@ fn the_same_packages_give_the_same_bytes() {
     );
 }
 
+/// Writes an inventory for each package manager into the directory named by
+/// `SYSEMBLE_SBOM_SAMPLES`, for `tools/check-sbom-schema.py` to hold against
+/// CycloneDX's own schema.
+#[test]
+#[ignore = "writes files for tools/check-sbom-schema.py"]
+fn samples_for_the_schema() {
+    let place = PathBuf::from(std::env::var_os("SYSEMBLE_SBOM_SAMPLES").expect("a directory"));
+    let write = |name: &str, os: Option<&str>, packages: &[Package]| {
+        let os = os.map(|text| os_release(text.as_bytes()));
+        let (bytes, _) = document(os.as_ref(), packages);
+        fs::write(place.join(format!("{name}.json")), bytes).unwrap();
+    };
+    let debian = dpkg(
+        b"libstdc++6\t12.2.0-14+deb12u1\tarm64\tinstall ok installed\n\
+libc6\t2.36-9\tarmhf\tinstall ok installed\n\
+libc6\t2.36-9\tarm64\thold ok installed\n\
+vim-tiny\t2:9.0.1378-2~bpo+1\tarm64\tinstall ok installed\n\
+tzdata\t2024a-0+deb12u1\tall\tinstall ok triggers-pending\n",
+    )
+    .unwrap()
+    .packages;
+    write("debian", Some(DEBIAN), &debian);
+    write("without-os-release", None, &debian);
+    write("without-packages", Some(DEBIAN), &[]);
+    let fedora = rpm(b"kernel-core\t(none)\t6.8.5-301.fc40\taarch64\n\
+kernel-core\t(none)\t6.9.7-200.fc40\taarch64\n\
+openssl-libs\t1\t3.2.1-2.fc40\taarch64\n\
+fonts\t(none)\t1^20240101gitabc-1\tnoarch\n")
+    .unwrap()
+    .packages;
+    write("fedora", Some("ID=fedora\nVERSION_ID=40\n"), &fedora);
+    let arch = pacman(b"lib32-gcc-libs 14.1.1+r58+gfc9fb69ad62-1\nneovim 1:0.10.0-1\n")
+        .unwrap()
+        .packages;
+    // No version: a rolling release.
+    write("arch", Some("ID=arch\nPRETTY_NAME=\"Arch Linux\"\n"), &arch);
+    let alpine = apk(b"P:musl\nV:1.2.5-r0\nA:aarch64\n\nP:.build-deps\nV:20240601.120000\n")
+        .unwrap()
+        .packages;
+    write("alpine", Some("ID=alpine\nVERSION_ID=3.20.1\n"), &alpine);
+}
+
 #[test]
 fn expectations_are_about_whole_names() {
     let packages = [

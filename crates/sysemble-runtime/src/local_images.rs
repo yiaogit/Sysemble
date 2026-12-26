@@ -81,6 +81,7 @@ impl Manifest {
             iso: self.iso.clone(),
             cpus: self.cpus,
             memory_mb: self.memory_mb,
+            progress: None,
         }
     }
 }
@@ -358,8 +359,9 @@ impl LocalImages {
     /// Give an image's disk a new, larger length and the digest it then
     /// has. The manifest says so first: an interrupted one is undone by
     /// [`sweep`](Self::sweep).
-    /// `progress` is told how far the new digest is. While it is taken the
-    /// image is marked and nobody starts from it ([`look`](Self::look) says
+    /// `progress` is told how many bytes were read: the disk is read as it is
+    /// and as it then is, so in the end that is the sum of the two lengths.
+    /// While the new digest is taken the image is marked and nobody starts from it ([`look`](Self::look) says
     /// why); the other images are free all the while.
     pub fn grow(
         &self,
@@ -379,7 +381,7 @@ impl LocalImages {
         // damaged disk a good digest.
         let file = File::open(&disk)?;
         if file.metadata()?.len() != before.bytes
-            || disks::sha256_of(&file, &mut |_| {})? != before.sha256
+            || disks::sha256_of(&file, progress)? != before.sha256
         {
             return Err(io::Error::other(
                 "its SHA-256 differs from its manifest's; it is damaged",
@@ -400,7 +402,7 @@ impl LocalImages {
             fs::set_permissions(&disk, fs::Permissions::from_mode(0o600))?;
             disks::set_length(&disk, bytes)?;
             let file = File::open(&disk)?;
-            let sha256 = disks::sha256_of(&file, progress)?;
+            let sha256 = disks::sha256_of(&file, &mut |done| progress(before.bytes + done))?;
             protect(&disk)?;
             let after = Manifest {
                 bytes,
@@ -568,7 +570,15 @@ mod tests {
         bench.file("deb");
         bench.file("arch");
         let mut looks = 0;
-        let grown = bench.images.grow("deb", 8192, &mut |_| {
+        let mut told = Vec::new();
+        let grown = bench.images.grow("deb", 8192, &mut |done| {
+            told.push(done);
+            // First what is there is held against its digest: nothing has
+            // changed so far, and whoever wants it can have it.
+            if done <= 4096 {
+                assert!(bench.images.open("deb").is_ok());
+                return;
+            }
             looks += 1;
             assert!(bench.images.changing.try_read().is_ok(), "all are kept out");
             assert!(bench.images.open("arch").is_ok());
@@ -576,6 +586,9 @@ mod tests {
             assert!(refused.message().contains("is being grown"), "{refused:?}");
         });
         assert!(looks > 0);
+        // Both readings are in what is told.
+        assert!(told.is_sorted() && told[0] <= 4096, "{told:?}");
+        assert_eq!(told.last(), Some(&(4096 + 8192)));
         assert_eq!(grown.unwrap().bytes, 8192);
         assert_eq!(bench.images.open("deb").unwrap().image.bytes, 8192);
     }

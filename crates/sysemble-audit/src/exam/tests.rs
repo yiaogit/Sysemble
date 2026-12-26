@@ -1110,6 +1110,35 @@ fn a_script_that_cannot_start_is_no_mistake_among_what_is_to_be_read() {
     assert!(elsewhere > 60 && deeper > 20, "{elsewhere} {deeper}");
 }
 
+/// musl looks nowhere for the directory somebody happens to be in. Where no
+/// program says which loader it wants, the one on the disk tells whose it is.
+#[test]
+fn what_musl_passes_over_is_not_planted() {
+    let is_planted = |loader: &str| {
+        let little = Little::new();
+        little
+            .file("/bin/busybox", 0o755, Make::program(AARCH64).bytes())
+            .link("/bin/sh", "busybox")
+            .link("/sbin/init", "../bin/busybox")
+            .file("/etc/passwd", 0o644, "root:x:0:0:root:/root:/bin/sh\n")
+            .file("/etc/group", 0o644, "root:x:0:\n")
+            .file(loader, 0o755, "x");
+        for number in 0..70 {
+            little.dir(&format!("/srv/d{number}"), 0o755);
+        }
+        let root = little.path("/");
+        let look = look_of(&root, None);
+        let ground = Ground::of(&little.tree).unwrap();
+        let (drawn, before) = (drawn(&ground, &named("0")), Of::default());
+        let examiner = Examiner::of(&little.tree, &look, &ground, &drawn, &before);
+        let of_it = examiner.ask("library-paths-safe");
+        let mut plans = of_it.many.iter().chain(&of_it.alone).flatten();
+        plans.any(|plan| plan.shape == "one that looks where it is started from")
+    };
+    assert!(is_planted("/lib/ld-linux-aarch64.so.1"));
+    assert!(!is_planted("/lib/ld-musl-aarch64.so.1"));
+}
+
 /// The same disk, program and number: the same report, whoever was first.
 /// Another program or number: other places.
 #[test]
@@ -1477,5 +1506,27 @@ fn what_the_start_takes_from_a_disk_is_tried_in_every_way() {
             rule.shapes.iter().any(|its| its == shape),
             "{shape}: {rule:?}"
         );
+    }
+}
+
+/// `awk` leads to one program here and to another one there. One that is all
+/// commands at once is no tool that a mark makes root of somebody: BusyBox gives
+/// the rights back for most of them.
+#[test]
+fn a_program_that_is_all_commands_is_no_marked_tool() {
+    const RULE: &str = "privileged-programs-accounted-for";
+    for (called, is_one) in [("mawk", true), ("gawk", true), ("busybox", false)] {
+        let little = crate::rules::tests::ways::systemd();
+        let path = format!("/usr/bin/{called}");
+        little
+            .file(&path, 0o755, linked().bytes())
+            .link("/usr/bin/awk", called);
+        let asked = super::fixtures::asked(&little, Some(&declared()), RULE);
+        let mut plans = asked.together().chain(&asked.alone).flatten();
+        let is_marked = plans.any(|plan| {
+            plan.shape.starts_with("a tool of the system")
+                && plan.path.as_deref() == Some(path.as_bytes())
+        });
+        assert_eq!(is_marked, is_one, "{called}");
     }
 }

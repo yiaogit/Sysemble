@@ -307,16 +307,40 @@ fn has_addresses(bytes: &[u8]) -> bool {
 
 /// `password_pbkdf2 root grub.pbkdf2.…`, `password root <as it is>`. Red Hat's
 /// has the first without a password: `password_pbkdf2 root ${GRUB2_PASSWORD}`,
-/// for the one that another file may have.
+/// for the one that another file may have. An example in a comment has some word
+/// where the hash would be.
 fn has_a_loaders_password(bytes: &[u8]) -> bool {
-    const HASHED: &[u8] = b"grub.pbkdf2.";
     let plain = |line: &[u8]| {
         let words = line.split(u8::is_ascii_whitespace);
         let words: Vec<&[u8]> = words.filter(|word| !word.is_empty()).collect();
         matches!(words[..], [b"password", _, says, ..] if !says.contains(&b'$'))
     };
-    bytes.windows(HASHED.len()).any(|word| word == HASHED)
-        || bytes.split(|b| *b == b'\n').any(plain)
+    bytes.split(|b| *b == b'\n').any(|line| {
+        // One of its length can be guessed at, wherever it stands.
+        let least = match line.trim_ascii_start().starts_with(b"#") {
+            true => 32,
+            false => 1,
+        };
+        plain(line) || has_a_loaders_hash(line, least)
+    })
+}
+
+/// `grub.pbkdf2.sha512.10000.<salt>.<hash>`: how often it was hashed, and two
+/// numbers of at least so many digits.
+fn has_a_loaders_hash(line: &[u8], least: usize) -> bool {
+    const HASHED: &[u8] = b"grub.pbkdf2.";
+    let mut places = line.windows(HASHED.len()).enumerate();
+    places.any(|(at, word)| {
+        let mut parts = line[at..].split(|b| *b == b'.').skip(3);
+        let mut digits = |is_one: fn(&u8) -> bool| {
+            let part = parts.next().unwrap_or_default();
+            part.iter().take_while(|b| is_one(b)).count()
+        };
+        word == HASHED
+            && digits(u8::is_ascii_digit) > 0
+            && digits(u8::is_ascii_hexdigit) >= least
+            && digits(u8::is_ascii_hexdigit) >= least
+    })
 }
 
 /// A line with a password or a key in it: `password: x`, `wpa-psk x`,

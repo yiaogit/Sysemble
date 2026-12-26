@@ -97,7 +97,7 @@ bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
 sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
 ```
 
-For Debian and Ubuntu, write `deb` instead of `arch` and install with `sudo apt install ./target/linux/sysemble_*_amd64.deb`. Then open Sysemble from the menu, or run `sysemble env up`, which starts the app in the background. The first start unpacks the workspace image (15 s here). `sysemble doctor` names whatever is missing. CI makes both packages on every push, without a workspace image in them; the image was built on the laptop below. The whole list has not been run in one go on a fresh computer.
+For Debian and Ubuntu, write `deb` instead of `arch` and install with `sudo apt install ./target/linux/sysemble_*_amd64.deb`. Then open Sysemble from the menu, or run `sysemble env up`, which starts the app in the background. The first start unpacks the workspace image (15 s here). `sysemble doctor` names whatever is missing. The package also has `sysemble-verify`, which checks exported evidence and [works by itself](crates/sysemble-verify/README.md). CI makes both packages on every push, without a workspace image in them; the image was built on the laptop below. The whole list has not been run in one go on a fresh computer.
 
 **What has been tried.**
 

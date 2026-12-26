@@ -459,7 +459,11 @@ fn empty_passwords(facts: &Facts, ssh: &OpenSsh) -> Answer {
         )),
         Some(true) => row.fails(&row.says(line)),
         Some(false) => Answer::Holds,
-        None => Answer::CannotTell,
+        // The line stands there, and what keeps it from counting may not come.
+        None => row.fails(&format!(
+            "{}; the first start switches passwords off only where it finds data for this machine",
+            row.says(line)
+        )),
     }
 }
 

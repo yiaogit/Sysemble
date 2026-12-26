@@ -435,7 +435,7 @@ impl Examiner<'_> {
         ];
         // musl passes over an empty part of a list, and looks for no library where
         // somebody happens to be.
-        let by_musl = self.c_library().starts_with("libc.musl-");
+        let by_musl = self.has_musls_loader();
         let shapes: Vec<Shape> = shapes
             .into_iter()
             .filter(|shape| !by_musl || shape.says() != WHERE_IT_IS_STARTED)
@@ -460,6 +460,19 @@ impl Examiner<'_> {
         }
         let alone = [self.libraries_of_all(other), self.local_libraries()];
         self.with_ways(questions, alone.into_iter().flatten().collect())
+    }
+
+    /// Whether programs here are loaded by musl: a program says so, and where none
+    /// could be read, the loaders that are on the disk.
+    fn has_musls_loader(&self) -> bool {
+        if self.system.interpreter.is_some() {
+            return self.c_library().starts_with("libc.musl-");
+        }
+        let has = |start: &[u8]| {
+            let mut places = [&b"/lib"[..], b"/lib64"].into_iter();
+            places.any(|at| self.tree.list(at).iter().any(|one| one.starts_with(start)))
+        };
+        has(b"ld-musl-") && !has(b"ld-linux")
     }
 
     /// The directory every program looks in, open to one account by a list.

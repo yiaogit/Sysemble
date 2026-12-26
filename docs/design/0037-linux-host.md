@@ -316,10 +316,12 @@ App 的代码在 Linux 上早就能编译、能跑测试，但凡是要问系统
   bin/Sysemble                    桌面 App；也是画机器窗口的程序
   Helpers/sysemble                命令行
   Helpers/sysemble-vm             辅助进程
+  Helpers/sysemble-verify         核对导出的证据，不靠别的几个；见 crates/sysemble-verify/README.md
   Resources/sysemble-guest        送进工位的工具
   Resources/skills/、baselines/   入口技能、基线
   Resources/engine-vm/            镜像，压缩过的，第一次打开时解到用户目录
 /usr/bin/sysemble                 指向 Helpers/sysemble 的链接
+/usr/bin/sysemble-verify          指向 Helpers/sysemble-verify 的链接
 /usr/share/applications/tech.sysemble.desktop.desktop
 /usr/share/icons/hicolor/…/tech.sysemble.desktop.png
 ```

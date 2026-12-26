@@ -92,6 +92,8 @@ pub(crate) enum Class {
     Fixed,
     /// Loaded anywhere: libraries, and programs built that way.
     Anywhere,
+    /// Nothing that is started: what was in the memory of one, or what only a
+    /// debugger wants of one.
     Other,
 }
 
@@ -230,6 +232,10 @@ impl Elf {
         if matches!(elf.class, Class::Part | Class::Other) {
             return Ok(elf);
         }
+        if reader.is_for_a_debugger(&head) {
+            elf.class = Class::Other;
+            return Ok(elf);
+        }
         let (table, size, count) = if reader.wide {
             (reader.word(&head, 32), 56, reader.number(&head, 56, 2))
         } else {
@@ -293,6 +299,23 @@ impl Elf {
 }
 
 impl<B: Bytes + ?Sized> Reader<'_, B> {
+    /// Whether it is what was taken out of a program for a debugger, and kept
+    /// beside it or in a directory of its own (`objcopy --only-keep-debug`):
+    /// the sections with code are named, and nothing is in them.
+    fn is_for_a_debugger(&self, head: &[u8]) -> bool {
+        const LOADED_AND_RUN: u64 = 2 | 4;
+        const EMPTY: u64 = 8;
+        let (table, size, count) = match self.wide {
+            true => (self.word(head, 40), 64, self.number(head, 60, 2)),
+            false => (self.word(head, 32), 40, self.number(head, 48, 2)),
+        };
+        let table = self.bytes.take(table, size * (count as usize).min(MANY));
+        let table = table.unwrap_or_default();
+        let with_code = |one: &&[u8]| self.word(one, 8) & LOADED_AND_RUN == LOADED_AND_RUN;
+        let mut code = table.chunks_exact(size).filter(with_code).peekable();
+        code.peek().is_some() && code.all(|one| self.number(one, 4, 4) == EMPTY)
+    }
+
     fn segment(&self, entry: &[u8]) -> Segment {
         let (flags, offset, address, length) = if self.wide {
             (4, 8, 16, 32)

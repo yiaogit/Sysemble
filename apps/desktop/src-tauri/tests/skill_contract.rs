@@ -11,7 +11,8 @@ fn the_entry_skill_has_the_required_header_and_instruction() {
     assert!(text.contains("name: sysemble"), "missing name");
     assert!(text.contains("description:"), "missing description");
     assert!(text.contains("metadata:"), "missing metadata");
-    assert!(text.contains("version: \"0.0.1\""), "missing version");
+    let version = format!("version: \"{}\"", env!("CARGO_PKG_VERSION"));
+    assert!(text.contains(&version), "not the version of the app");
     assert!(text.contains("sysemble skill"), "missing the command");
     assert!(
         text.contains("<!-- sysemble-skill-end -->"),

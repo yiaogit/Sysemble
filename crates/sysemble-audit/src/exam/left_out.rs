@@ -184,7 +184,7 @@ const TO_BE_READ: &str = "这里的脚本是给人读、给别的程序读进去
 const ONLY_IN_SHADOW: &str =
     "系统认人只查 /etc/passwd：只在口令文件里有的名字，查不到这个人，不是账户。";
 const FOR_THE_NEXT: &str = "这是出厂时的那一份，只在换上新版本的系统时才拿来和 /etc 合并（ostree 的说明书，Deployments 一页）。开机后系统认的是 /etc，那里照样埋。";
-const BY_ANOTHER_NAME: &str = "只有 /etc/nsswitch.conf 里写着 usrfiles 的系统才认这里。规则见到这个词就回答“没有答案”，写出是哪一个来源，不会说“通过”。";
+const BY_ANOTHER_NAME: &str = "只有 /etc/nsswitch.conf 里写着 usrfiles、盘上又有它那个库的系统才认这里。规则见到这样的就回答“没有答案”，写出是哪一个来源，不会说“通过”。";
 const LAID_UNDER: &str = "这种盘上没有 /etc/passwd，要到开机时才把这一层叠上去。规则见到了就回答“没有答案”，写明缺的是什么。";
 const OF_A_ROUTER: &str =
     "路由器把改动放在另一个分区，开机时盖在只读的系统上。读盘时没有跟进那一层，报告写明有它。";
@@ -750,7 +750,8 @@ pub(crate) const LEFT_OUT: &[LeftOut] = &[
         "/usr/local/lib/python3x/dist-packages",
         "/usr/share/doc",
     ]),
-    row(CAN_START, "", Harmless, "这里的脚本只有 runit 会启动。盘上没有 runit 时，没有谁会启动它们。").kinds(SCRIPTS).only(&["/etc/sv"]),
+    row(CAN_START, "", Harmless, "这里的脚本只有一个程序会去启动：runit、dracut、initramfs-tools。盘上没有那个程序时，没有谁会启动它们；systemd、NetworkManager 等自己的目录也一样。").kinds(SCRIPTS)
+        .only(&["/etc/sv", "/usr/lib/dracut", "/usr/share/initramfs-tools"]),
     row(CAN_START, "靠 RUNPATH、$ORIGIN、LD_LIBRARY_PATH", Unseen, "外面包着一个脚本、由脚本说库在哪里的：要把脚本跑起来才知道，没有埋。").part(),
     row(FIT, "/usr/lib/firmware/**", Harmless, OF_THE_FIRMWARE).only(FIRMWARE),
     row(FIT, "/lib/modules/<版本>/**/*.ko", NotAsked, OF_KERNELS).only(MODULES),
@@ -1372,7 +1373,11 @@ mod tests {
         (
             |little| {
                 let says = "passwd: files usrfiles\nshadow: files usrfiles\n";
-                little.file("/etc/nsswitch.conf", 0o644, says);
+                little.file("/etc/nsswitch.conf", 0o644, says).file(
+                    "/usr/lib64/libnss_usrfiles.so.2",
+                    0o755,
+                    "x",
+                );
             },
             "`usrfiles`",
             &[

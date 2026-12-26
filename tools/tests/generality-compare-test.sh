@@ -10,6 +10,19 @@ trap 'rm -rf "$TMP"' EXIT
 GOOD=0; BAD=0
 good() { GOOD=$((GOOD + 1)); printf 'PASS %s\n' "$*"; }
 bad() { BAD=$((BAD + 1)); printf 'FAIL %s\n' "$*"; }
+# sed changes a file in its place in two ways that do not know each other, and
+# says nothing where it changed nothing.
+change() { # file pattern replacement
+  python3 -I - "$@" <<'P' || bad "nothing to change in $1: $2"
+import re, sys
+path, pattern, new = sys.argv[1:4]
+text = open(path).read()
+after, times = re.subn(pattern, new, text, flags=re.M)
+open(path, "w").write(after)
+sys.exit(times == 0)
+P
+}
+after_the_first() { change "$1" '\A(.*\n)' "\\g<1>$2\\n"; } # file line
 
 # A system both sides agree about.
 make() {
@@ -143,7 +156,7 @@ expect "a rule without an answer from inside is noticed" 1 "no-secrets-on-disk: 
 
 make; echo 'root=LABEL=x init=/bin/sh' >inside/answers/kernel-line
 expect "a kernel that is told something else is noticed" 1 "- OTHER: what the kernel is told"
-make; sed -i 's/"sure":true/"sure":false/' outside/kernel-lines; echo 'root=LABEL=y' >inside/answers/kernel-line
+make; change outside/kernel-lines '"sure":true' '"sure":false'; echo 'root=LABEL=y' >inside/answers/kernel-line
 expect "where it was not certain the report has to say that" 1 "- OTHER: what the kernel is told"
 limit '`x` stands in the line of the kernel, and what the kernel is told is not known.'
 expect "and when it does it is said" 0 "- said: what the kernel is told"
@@ -194,31 +207,31 @@ to_read "and read when the start has given them" "rights of directories and list
 make; limit 'In `/etc` and `/var` only programs were looked at.'; echo 'drwxr-xr-x 0 0 /etc' >>outside/rights; echo 'drwxrwxrwx 20 0 0 4096 Dec 1 00:00 /etc' >>inside/answers/rights
 expect "a sentence about files of a directory excuses no other rights of it" 1 "- OTHER: rights of directories and lists of accounts: /etc"
 make; limit '9 such programs are only registered in the package database (dpkg), and whoever can write to the disk can write there too: `/usr/bin/su`.'
-sed -i 's/ 1 0 0 900/ 1 1000 0 900/' inside/answers/privileged
+change inside/answers/privileged ' 1 0 0 900' ' 1 1000 0 900'
 expect "nor does a list of names excuse another owner" 1 "- OTHER: programs with more rights: /usr/bin/su"
 make; printf -- '-rwsr-xr-x 1 0 0 900 Dec 1 00:00 /usr/bin/more\n' >>inside/answers/privileged
 expect "one more program with more rights is noticed" 1 "- OTHER: programs with more rights: /usr/bin/more"
 
-make; sed -i 's#253:1 / /boot#253:3 / /boot#' inside/answers/mounts
+make; change inside/answers/mounts '253:1 / /boot' '253:3 / /boot'
 expect "another partition at a place is noticed" 1 "- OTHER: where things are mounted: /boot: / of partition 3 inside, outside partition 1"
-make; sed -i '1a 24 20 253:2 /opt/etc /etc rw - ext4 /dev/vda2 rw' inside/answers/mounts
+make; after_the_first inside/answers/mounts '24 20 253:2 /opt/etc /etc rw - ext4 /dev/vda2 rw'
 expect "another directory of the same partition over a place is noticed" 1 "- OTHER: where things are mounted: /etc: /opt/etc of partition 2 inside, outside nothing"
 echo '{"at": "/etc", "source": "/opt/etc", "kind": "none", "options": ["bind"], "by": "/etc/fstab"}' >outside/mounts
 expect "unless the disk says that it is shown there" 0 ", 0 other"
-make; sed -i '1a 24 20 253:2 /etc /etc ro - ext4 /dev/vda2 rw' inside/answers/mounts
+make; after_the_first inside/answers/mounts '24 20 253:2 /etc /etc ro - ext4 /dev/vda2 rw'
 expect "a directory that is only shown at its own place is the same" 0 ", 0 other"
-make; sed -i '1a 24 20 0:44 / /etc rw - tmpfs tmpfs rw' inside/answers/mounts
+make; after_the_first inside/answers/mounts '24 20 0:44 / /etc rw - tmpfs tmpfs rw'
 expect "memory over a place is noticed" 1 "- OTHER: where things are mounted: /etc: tmpfs of tmpfs inside"
-make; sed -i 's#^20 .*#20 1 0:38 /root / rw - btrfs /dev/vda2 rw,subvol=/root#; $a 24 20 0:38 /home /home rw - btrfs /dev/vda2 rw,subvol=/home' inside/answers/mounts
+make; change inside/answers/mounts '^20 .*' '20 1 0:38 /root / rw - btrfs /dev/vda2 rw,subvol=/root'; after_the_first inside/answers/mounts '24 20 0:38 /home /home rw - btrfs /dev/vda2 rw,subvol=/home'
 printf '253:1 1 vda1\n253:2 2 vda2\n' >inside/answers/partitions
-sed -i 's/"root": 2,/"root": 2, "root_subvolume": "root",/' first.json
+change first.json '"root": 2,' '"root": 2, "root_subvolume": "root",'
 echo '{"at": "/home", "source": "UUID=x", "kind": "btrfs", "options": ["subvol=home"], "by": "/etc/fstab"}' >outside/mounts
 expect "parts of a btrfs are where the disk says" 0 ", 0 other"
-sed -i 's#0:38 /home /home#0:38 /old /home#' inside/answers/mounts
+change inside/answers/mounts '0:38 /home /home' '0:38 /old /home'
 expect "and another part there is noticed" 1 "- OTHER: where things are mounted: /home: /old of partition 2 inside"
-make; sed -i '/vda1/d' inside/answers/mounts
+make; change inside/answers/mounts '^.*vda1.*\n' ''
 expect "a partition that is not mounted is noticed" 1 "not mounted inside"
-make; sed -i 's#^21 .*#21 20 0:30 / /boot rw - autofs systemd-1 rw#' inside/answers/mounts
+make; change inside/answers/mounts '^21 .*' '21 20 0:30 / /boot rw - autofs systemd-1 rw'
 expect "one that waits for its first use is not" 0 "- said: where things are mounted: /boot"
 
 # A small device: what is on the disk is only read, and what changes lies over
@@ -236,26 +249,26 @@ expect "what is shown a second time is said to be" 0 "- twice: what the rules sa
 make; layered; finding /rom/etc/site.key
 expect "what is there under its second name alone is noticed" 1 "- OTHER: what the rules say: no-secrets-on-disk: only inside:  /rom/etc/site.key"
 
-make; sed -i 's/protected_symlinks\t1/protected_symlinks\t0/' inside/answers/settings
+make; change inside/answers/settings 'protected_symlinks\t1' 'protected_symlinks\t0'
 expect "a setting that is not what a row held is noticed" 1 "- OTHER: settings of the running kernel: links: good outside, bad inside"
-make; sed -i 's/"links", /"links", "redirects", /' first.json
+make; change first.json '"links", ' '"links", "redirects", '
 printf 'net/ipv4/conf/all/forwarding\t%s\nnet/ipv4/conf/all/accept_redirects\t0\nnet/ipv4/conf/default/accept_redirects\t1\n' 1 >>inside/answers/settings
 expect "whoever passes on packets is told no other way" 0 "settings of the running kernel"
-sed -i 's/forwarding\t1/forwarding\t0/' inside/answers/settings
+change inside/answers/settings 'forwarding\t1' 'forwarding\t0'
 expect "whoever does not is" 1 "- OTHER: settings of the running kernel: redirects: good outside, bad inside"
-make; sed -i 's/kptr_restrict\t0/kptr_restrict\t1/' inside/answers/settings
+make; change inside/answers/settings 'kptr_restrict\t0' 'kptr_restrict\t1'
 expect "and one that a row was wrong to blame" 1 "kernel-pointers: bad outside, good inside"
 make; printf 'kernel/osrelease\t6.12.1\nkernel/perf_event_paranoid\t1\n' >>inside/answers/settings
 expect "whoever may measure the kernel gets its addresses" 0 "settings of the running kernel"
-sed -i 's/paranoid\t1/paranoid\t2/' inside/answers/settings
+change inside/answers/settings 'paranoid\t1' 'paranoid\t2'
 expect "and nobody else does since 4.15" 1 "kernel-pointers: bad outside, good inside"
-sed -i '/paranoid/d' inside/answers/settings
+change inside/answers/settings '^.*paranoid.*\n' ''
 expect "nor where a kernel cannot be measured at all" 1 "kernel-pointers: bad outside, good inside"
-sed -i 's/osrelease\t6.12.1/osrelease\t4.14.9/' inside/answers/settings
+change inside/answers/settings 'osrelease\t6.12.1' 'osrelease\t4.14.9'
 expect "but before that everybody did" 0 "settings of the running kernel"
-make; sed -i 's/^maxauthtries 6/maxauthtries 3/' inside/answers/sshd
+make; change inside/answers/sshd '^maxauthtries 6' 'maxauthtries 3'
 expect "the SSH server says for itself what holds" 1 "- OTHER: settings of the SSH server: MaxAuthTries: bad outside, good inside"
-make; sed -i 's/"StrictModes", /"StrictModes", "PermitEmptyPasswords", /' first.json
+make; change first.json '"StrictModes", ' '"StrictModes", "PermitEmptyPasswords", '
 printf 'permitemptypasswords yes\npasswordauthentication yes\n' >>inside/answers/sshd
 expect "a server that takes empty passwords is noticed" 1 "- OTHER: settings of the SSH server: PermitEmptyPasswords: good outside, bad inside"
 printf 'authenticationmethods publickey\n' >>inside/answers/sshd

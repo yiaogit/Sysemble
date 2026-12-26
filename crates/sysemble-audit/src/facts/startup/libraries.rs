@@ -3,7 +3,7 @@
 //! part in every program that is started so.
 
 use super::shell::{self, Variables};
-use super::systemd::{environment, words, Given, Unit};
+use super::systemd::{environment, of_the_manager, words, Given, Unit};
 use super::Reader;
 
 /// The file the loader reads itself, for every program.
@@ -144,23 +144,26 @@ impl Reader<'_> {
         let places = places.each_ref().map(|place| place.as_bytes());
         files.extend(self.tree.first_of_each_name(&places, b".conf"));
         let mut all = Variables::new();
-        let mut set = |word: &[u8]| {
+        let set = |all: &mut Variables, word: &[u8]| {
             if let Some(sign) = shell::assigned(word) {
                 all.insert(word[..sign].to_vec(), word[sign + 1..].to_vec());
             }
         };
         for path in files {
             let bytes = self.says(&path).unwrap_or_default();
-            for (key, value) in environment(&bytes) {
-                let default = key == b"DefaultEnvironment";
-                if !default && key != b"ManagerEnvironment" {
-                    continue;
+            for value in of_the_manager(&bytes, "ManagerEnvironment") {
+                for word in words(&value) {
+                    self.assigned_in_front(&path, &word, ALL_UNITS, Some(b"/"));
+                }
+            }
+            for value in of_the_manager(&bytes, "DefaultEnvironment") {
+                // An empty one takes back what was said before.
+                if value.is_empty() {
+                    all = Variables::new();
                 }
                 for word in words(&value) {
                     self.assigned_in_front(&path, &word, ALL_UNITS, Some(b"/"));
-                    if default {
-                        set(&word);
-                    }
+                    set(&mut all, &word);
                 }
             }
         }
@@ -172,7 +175,7 @@ impl Reader<'_> {
             .filter(|word| word.sure)
         {
             if let Some(setting) = word.text.strip_prefix("systemd.setenv=") {
-                set(setting.as_bytes());
+                set(&mut all, setting.as_bytes());
             }
         }
         all

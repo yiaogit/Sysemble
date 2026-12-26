@@ -340,7 +340,7 @@ const WAYS: &[Way] = &[
     one(SSH, "MaxSessions", "MaxSessions", "for one account only",
         &[("SSHD", 0o600, "\nMatch User NAME\n\tMaxSessions 100000\n")]),
     one(SSH, "ClientAliveCountMax", "ClientAliveCountMax", "in a file that a file read in reads in",
-        &[("/etc/ssh/NAME/more.conf", 0o600, "ClientAliveCountMax 100000\n"),
+        &[("/etc/ssh/NAME/more.conf", 0o600, "ClientAliveInterval 100000\nClientAliveCountMax 100000\n"),
             ("/etc/ssh/NAME/first.conf", 0o600, "Include /etc/ssh/NAME/more.conf\n"),
             ("SSHD", 0o600, "^Include NAME/f*.conf\n")])
         .needs(&[&["/etc/ssh/sshd_config"]]),
@@ -527,7 +527,7 @@ mod tests {
 
     use super::super::fixtures::{kinds_of, not_noticed, systems};
     use super::*;
-    use crate::rules::tests::declared;
+    use crate::rules::tests::{declared, linked};
     use crate::system::Login;
 
     /// Each line of the table on a system that goes by it: the rule sees it.
@@ -565,5 +565,28 @@ mod tests {
         let untried = all.filter(|way| !tried.contains(way));
         wrong.extend(untried.map(|(rule, says)| format!("{rule}: {says}: never tried")));
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// The one above ends with the first system that has a way. What mounts is not
+    /// the same on all of them, and to some it makes no difference how a name is
+    /// written: what is planted there is a defect on every one.
+    #[test]
+    fn a_way_to_miss_a_disk_is_one_on_every_system() {
+        const LETTERS: &str = "by a UUID with its letters in the wrong case";
+        for (name, little) in systems() {
+            let (kinds, missed) = not_noticed(&little, None, DISKS);
+            assert_eq!(missed, Vec::<String>::new(), "{name}");
+            let is_there = kinds.contains(LETTERS);
+            little
+                .file("/bin/busybox", 0o755, linked().bytes())
+                .link("/bin/mount", "/bin/busybox");
+            let (kinds, missed) = not_noticed(&little, None, DISKS);
+            assert_eq!(missed, Vec::<String>::new(), "{name}, with a small `mount`");
+            assert_eq!(
+                (is_there, kinds.contains(LETTERS)),
+                (true, name.starts_with("systemd")),
+                "{name}"
+            );
+        }
     }
 }

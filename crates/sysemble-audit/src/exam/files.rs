@@ -402,8 +402,10 @@ impl Examiner<'_> {
                 .iter()
                 .find_map(|path| self.tree.stat(path.as_bytes()));
             let (real, meta) = found?;
-            // One file for all of them (BusyBox and the like) is no such tool.
-            let is_it = shown(name(&real)).starts_with(called) || *called == "awk";
+            // One file for all of them (BusyBox and the like) is no such tool. The
+            // one for `awk` is called `gawk` or `mawk`.
+            let own = shown(name(&real));
+            let is_it = own.starts_with(called) || *called == "awk" && own.ends_with(called);
             let is_one = is_it && meta.starts() && meta.links == 1 && meta.mode & 0o7000 == 0;
             is_one.then_some(real)
         });

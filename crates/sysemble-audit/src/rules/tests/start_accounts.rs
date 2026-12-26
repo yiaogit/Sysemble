@@ -11,6 +11,7 @@ const LOGIN: &str = "password-login-as-declared";
 const DECLARED: &str = "accounts-as-declared";
 const PROTECTED: &str = "account-files-protected";
 const SCRIPT: &str = "/etc/init.d/rcS";
+const WITH_STAFF: &str = "root:x:0:\nwww:x:990:\nstaff:x:50:\n";
 
 /// [`good`] with these lines in the script that starts it. Which words that is
 /// given, `$1`, only the running system knows.
@@ -39,6 +40,104 @@ fn answer(little: &Little, rule: &str) -> Vec<String> {
         true => vec![rule.outcome.as_str().to_string()],
         false => rule.findings.iter().map(|one| one.what.clone()).collect(),
     }
+}
+
+/// Whoever reads the report learns of the accounts that people get by the start,
+/// whatever makes them: in which groups they are, and how their homes are.
+#[test]
+fn the_accounts_that_the_start_makes_are_said_with_their_groups() {
+    const HOME: &str = "Everybody gets into the home that is made for it";
+    let made = |lines: &str, settings: &str| {
+        let little = with_lines(lines);
+        little
+            .file("/usr/sbin/useradd", 0o755, linked().bytes())
+            .file("/etc/login.defs", 0o644, settings)
+            .file("/etc/group", 0o644, WITH_STAFF);
+        let mut all = little.limits();
+        all.retain(|says| says.contains("makes the account `late`"));
+        assert!(all.len() < 2, "{all:?}");
+        all.pop().unwrap_or_default()
+    };
+    const CLOSED: &str = "HOME_MODE 0700\n";
+    const OPEN: &str = "UMASK 022\n";
+    let groups = "groupadd docker\n";
+    let of_people = format!("{groups}useradd -m -G docker,staff -s /bin/bash late");
+    let first = made(&of_people, CLOSED);
+    assert!(
+        first.contains(SCRIPT) && first.contains(", in the groups `staff` and `docker`"),
+        "{first}"
+    );
+    assert!(!first.contains(HOME), "{first}");
+    assert!(made(&of_people, OPEN).contains(HOME));
+    // Where the group is made hangs on something, and so does the account.
+    let first = made(
+        "grep -q ^docker: /etc/group || groupadd docker\n\
+         [ -e /run/x ] || useradd -G docker late",
+        CLOSED,
+    );
+    assert!(
+        first.contains(", in the group `docker`, but only"),
+        "{first}"
+    );
+    for (lines, group) in [
+        ("useradd -g staff late", "`staff`"),
+        ("useradd -g 50 late", "`staff`"),
+        ("useradd late; usermod -aG staff late", "`staff`"),
+        ("adduser -D late; addgroup late staff", "`staff`"),
+        ("echo late:x:1005:1005::/:/bin/sh >> /etc/passwd", ""),
+    ] {
+        let first = made(lines, CLOSED);
+        let into = format!(", in the group {group}");
+        assert!(!first.is_empty(), "{lines}");
+        assert_eq!(first.contains(&into), !group.is_empty(), "{lines}: {first}");
+    }
+    // What makes it decides on its home.
+    for (lines, settings, is_open) in [
+        ("useradd late", OPEN, false),
+        ("useradd late", "CREATE_HOME yes\nUMASK 022\n", true),
+        ("useradd -M late", "CREATE_HOME yes\nUMASK 022\n", false),
+        ("useradd --create-home late", OPEN, true),
+        ("adduser -D late", CLOSED, true),
+        ("adduser -D -H late", CLOSED, false),
+    ] {
+        let first = made(lines, settings);
+        assert_eq!(first.contains(HOME), is_open, "{lines}: {first}");
+    }
+    // A service's own is not somebody.
+    for lines in [
+        "useradd -r late",
+        "adduser -S -H late",
+        "useradd -s /usr/sbin/nologin late",
+        "echo late:x:105:105::/:/bin/sh >> /etc/passwd",
+    ] {
+        assert_eq!(made(lines, CLOSED), "", "{lines}");
+    }
+    assert!(!made("useradd -r -G staff late", CLOSED).is_empty());
+}
+
+/// What a list for `systemd-sysusers` makes is somebody with a number that
+/// nobody has, and with a locked password.
+#[test]
+fn accounts_of_a_list_cost_only_the_answer_to_who_there_is() {
+    let little = good();
+    little
+        .file("/usr/bin/systemd-sysusers", 0o755, linked().bytes())
+        .file(
+            "/usr/lib/sysusers.d/late.conf",
+            0o644,
+            "u late 1500 \"Late\" /home/late /bin/bash\nm late staff\nu app -\nm app staff\n",
+        )
+        .file("/etc/group", 0o644, WITH_STAFF);
+    for rule in [ROOT, EMPTY, SLOW, LOGIN] {
+        assert_eq!(answer(&little, rule), ["pass"], "{rule}");
+    }
+    assert_eq!(answer(&little, DECLARED), ["not_answered"]);
+    let rules = little.look(Some(&declared()));
+    let says = of(&rules, DECLARED).note.clone().unwrap_or_default();
+    assert!(
+        says.contains("`app` and `late`; `app` gets into the group `staff`; `late` gets into"),
+        "{says}"
+    );
 }
 
 /// What is known of the accounts afterwards is held against the rules, and the
@@ -623,14 +722,15 @@ fn what_a_unit_gives_to_its_commands_counts() {
         // What a unit gives to nobody is empty, unless it says that more comes
         // from elsewhere.
         (
-            "Environment=A=b\nExecStart=/usr/bin/usermod -p ${HASH} root",
-            EMPTY,
-            "root",
-        ),
-        (
             "EnvironmentFile=-/run/x\nExecStart=/usr/bin/usermod -p ${HASH} root",
             EMPTY,
             "not_answered",
+        ),
+        // Nobody gives it that one: then there is nothing in its place.
+        (
+            "Environment=A=b\nExecStart=/usr/bin/usermod -p ${HASH} root",
+            EMPTY,
+            "root",
         ),
         // The same words, and nothing comes of it.
         (

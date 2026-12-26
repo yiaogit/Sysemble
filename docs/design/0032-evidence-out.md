@@ -113,7 +113,7 @@ security_baseline:
 
 ## 7. 独立的核对程序
 
-`sysemble-verify <目录> [--signers <文件>] [--lang en|zh|es]`，单独一个小包 `crates/sysemble-verify`，只依赖 `serde_json` 与 `sha2`，不依赖运行时与接口包。运行时反过来用它的格式定义与自查。
+`sysemble-verify <目录> [--signers <文件>] [--lang en|zh|es]`，单独一个小包 `crates/sysemble-verify`，只依赖 `serde_json` 与 `sha2`，不依赖运行时与接口包。Linux 的安装包里有它；怎样单独拿它用，见 [crates/sysemble-verify/README.md](../../crates/sysemble-verify/README.md)。运行时反过来用它的格式定义与自查。
 
 | 核对什么 | 不成立的情形 |
 |---|---|

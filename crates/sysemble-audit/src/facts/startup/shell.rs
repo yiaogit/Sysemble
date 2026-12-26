@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use self::run::Runner;
 pub(crate) use self::run::{is_of_the_shell, Disk};
-pub(crate) use self::variables::{Variables, Words};
+pub(crate) use self::variables::{Variables, Words, UNKNOWN};
 use crate::facts::start_names::plain;
 
 /// What stands around a command, for whoever asks where the text goes that it
@@ -710,6 +710,130 @@ mod tests {
         }
         // Not a file with that name.
         assert_eq!(read("a >& 2; a 2>& 1; a >&x"), ["a", "a", "a > x"]);
+    }
+
+    /// Where a variable has one value or another, both ways behind it are open,
+    /// and none of its values is passed over in silence.
+    #[test]
+    fn no_value_that_a_variable_may_have_is_passed_over() {
+        let has = |script: &str, wanted: &str| {
+            let found = goes(script);
+            assert!(
+                found.split("; ").any(|one| one == wanted),
+                "{script}: {found}"
+            );
+        };
+        // Which of the two ways is gone hangs on `a`.
+        for sets in [
+            "a && u=1",
+            "a || u=1",
+            "u=1; a && u=",
+            "if a; then u=1; fi",
+            "u=; for i in 1 2; do a && u=1; done",
+            "for i in 1 2; do a || continue; u=1; done",
+            "for i in 1 2; do a && break; u=1; done",
+            "f() { a || return; u=1; }; f",
+            "while a; do b || continue; u=1; done",
+            "case $z in x) u=1;; esac",
+        ] {
+            for asks in [
+                "[ \"$u\" ]",
+                "[ $u ]",
+                "[ -n \"$u\" ]",
+                "test $u",
+                "[[ $u ]]",
+                "[[ -n $u ]]",
+            ] {
+                has(
+                    &format!("u=; {sets}; {asks} && x"),
+                    &format!("x (only where `{asks}` succeeds)"),
+                );
+                has(
+                    &format!("u=; {sets}; {asks} || x"),
+                    &format!("x (only where `{asks}` fails)"),
+                );
+                let script = format!("u=; {sets}; if {asks}; then x; else y; fi");
+                has(&script, &format!("x (only where `{asks}` succeeds)"));
+                has(&script, &format!("y (only where `{asks}` fails)"));
+            }
+            let empty = "[ -z \"$u\" ]";
+            has(
+                &format!("u=; {sets}; {empty} && x"),
+                &format!("x (only where `{empty}` succeeds)"),
+            );
+        }
+        // It is the same for each of its values.
+        assert_eq!(goes("u=1; a && u=2; [ \"$u\" ] || x; y"), "a; [|2|]; y");
+        let there = goes("u=/etc; a && u=/etc/site.conf; [ -e $u ] && x");
+        assert_eq!(there, "a; [|-e|/etc/site.conf|]; x");
+        for (script, wanted) in [
+            (
+                "u=true; a && u=false; $u && x",
+                "x (only where `$u` succeeds)",
+            ),
+            ("u=true; a && u=false; $u || x", "x (only where `$u` fails)"),
+            (
+                "u=true; a && u=false; if $u; then x; fi",
+                "x (only where `$u` succeeds)",
+            ),
+            // `$D x`, where nothing stands in front of it.
+            ("a && D=b; $D x y", "x|y (only where `$D` is empty)"),
+            ("D=; a && D=b; $D x y", "x|y (only where `$D` is empty)"),
+            ("D=b; a && D=; $D x y", "b|x|y (only where `$D` is `b`)"),
+            // What it has where another branch was taken, too.
+            (
+                "c=x; a && c=y; echo $c | sh",
+                "echo|x (only where `$c` is `x`)",
+            ),
+            (
+                "c=x; a && c=y; echo \"$c z\" | sh",
+                "echo|x z (only where `$c` is `x`)",
+            ),
+            (
+                "c=x; a && c=y; d=$(echo $c); $d",
+                "x (only where `$d` is `x`)",
+            ),
+            (
+                "c=x; a && c=y; $c $(b)",
+                "x|~$(b)~ (only where `$c` is `x`)",
+            ),
+            (
+                "c=x; a && c=y; f() { local d=$c; $d; }; f",
+                "x (only where `$d` is `x`)",
+            ),
+            (
+                "c=/x; a && c=/y; b > $c",
+                "b > /x (only where `$c` is `/x`)",
+            ),
+            (
+                "c=x; a && c=y; d=1; b && d=2; $c $d",
+                "x|1 (only where `$d` is `1`)",
+            ),
+        ] {
+            has(script, wanted);
+        }
+        let last = goes("c=x; a && c=y; set -- $c; $1");
+        assert!(last.ends_with("; ~$1~"), "{last}");
+        let went = super::read(b"c=/x; a && c=/y; cd $c; b", &mut Variables::new(), None).0;
+        assert_eq!(went.last().unwrap().went, None);
+        // More than are kept: then one stands for all others.
+        let many = goes("a && c=1; b && c=2; a && c=3; b && c=4; a && c=5; b && c=6; a && c=7; b && c=8; a && c=9; $c x");
+        assert!(many.contains("9|x (only"), "{many}");
+        assert!(many.contains("~$c~|x (only"), "{many}");
+    }
+
+    /// Behind so many commands all is gone through in general. A function has
+    /// its words even then, as long as it is called with few.
+    #[test]
+    fn a_function_that_is_called_late_has_its_words() {
+        let many = "a\n".repeat(10_001);
+        let calls = "f /p\nf /q\nf /p\nf /r\nf /s\nf /t\nf /u\nf /q\n";
+        let found = goes(&format!("{many}f() {{ b > \"$1/x\"; }}\n{calls}"));
+        let written: Vec<&str> = found.split("; ").filter(|one| *one != "a").collect();
+        assert_eq!(
+            written,
+            ["b > /p/x", "b > /q/x", "b > /r/x", "b > /s/x", "b > ~$1~/x"]
+        );
     }
 
     /// What is counted is known, and so is what gets another value by that.

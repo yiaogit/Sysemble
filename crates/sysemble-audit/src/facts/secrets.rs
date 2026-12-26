@@ -176,21 +176,121 @@ fn pem(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-/// Whether the letters below the heading begin as a key of this kind does. A
-/// page that shows what somebody gets back has the heading as well, and other
-/// letters below it: a certificate, or a key with a word written over it.
-fn is_one(kind: &[u8], below: &[u8], letters: &[u8]) -> bool {
-    let bytes = from_base64(letters);
-    match kind {
-        b"OPENSSH PRIVATE KEY" => bytes.starts_with(b"openssh-key-v1\0"),
-        b"ENCRYPTED PRIVATE KEY" => inside_of(&bytes).is_some_and(|inside| inside[..1] == [0x30]),
+/// No key is longer than this, with all that is written around it.
+const LONG: usize = 24 * 1024;
+
+/// Whether the letters below the heading are a key of this kind: they begin as
+/// one does, and go on as far as it says itself. A page that shows what somebody
+/// gets back has the heading as well, and other letters below it: a certificate,
+/// a key with a word written over it, or the first line of one and `[...]`.
+fn is_one(kind: &[u8], below: &[u8], first: &[u8]) -> bool {
+    let is_locked = is_locked_by_openssl(below);
+    let of_ssh = kind == b"OPENSSH PRIVATE KEY";
+    let begins = from_base64(first);
+    let begins_like_one = match kind {
+        _ if of_ssh => begins.starts_with(SSH_MARK),
+        b"ENCRYPTED PRIVATE KEY" => inside_of(&begins).is_some_and(|its| its[..1] == [0x30]),
         b"PRIVATE KEY" | b"RSA PRIVATE KEY" | b"EC PRIVATE KEY" | b"DSA PRIVATE KEY" => {
-            is_locked_by_openssl(below) || der_key(&bytes)
+            is_locked || der_key(&begins)
         }
-        // Nobody can say how one of these begins.
-        _ => true,
+        // Nobody can say how one of these begins, or where it ends.
+        _ => return true,
+    };
+    if !begins_like_one {
+        return false;
+    }
+    let below = &below[..below.len().min(LONG)];
+    let Some(letters) = letters_to_the_end(below) else {
+        // It can go on where this part of the file ends.
+        return below.len() < LONG;
+    };
+    let bytes = from_base64(&letters);
+    match is_locked {
+        _ if of_ssh => is_all_of_ssh(&bytes),
+        // The smallest one there is has more, and which one it is nobody sees.
+        true => bytes.len() >= 96,
+        false => is_all_of_der(&bytes),
     }
 }
+
+/// The letters of a key up to the end that is written below it, without what
+/// stands between them: line ends, quotes, the signs of a comment, and words that
+/// are too short to be a line of it.
+fn letters_to_the_end(below: &[u8]) -> Option<Vec<u8>> {
+    const SHORT: usize = 16;
+    let mut rest = &below[..position(below, b"-----END")?];
+    let mut all = Vec::new();
+    while !rest.is_empty() {
+        let letters = letters_at(rest);
+        if letters >= SHORT {
+            all.extend_from_slice(&rest[..letters]);
+        }
+        // A line end can be written as two letters.
+        let is_end = rest.starts_with(b"\\n") || rest.starts_with(b"\\r");
+        rest = &rest[letters.max(1 + usize::from(is_end))..];
+    }
+    Some(all)
+}
+
+/// So much can be missing where the last line of a key is a short one.
+const LAST_LINE: usize = 12;
+
+/// What `ssh-keygen` writes says of each part how long it is: the cipher, what
+/// makes a key of a password and how, the public halves, the private ones.
+fn is_all_of_ssh(bytes: &[u8]) -> bool {
+    let long = |at: usize| {
+        let four = bytes.get(at..at.checked_add(4)?)?;
+        Some(u32::from_be_bytes(four.try_into().ok()?) as usize)
+    };
+    let behind = |at: usize| at.checked_add(4)?.checked_add(long(at)?);
+    let whole = || {
+        let at = behind(behind(behind(SSH_MARK.len())?)?)?;
+        let keys = long(at)?.min(1000);
+        (0..=keys).try_fold(at + 4, |at, _| behind(at))
+    };
+    whole().is_some_and(|end| end <= bytes.len() + LAST_LINE)
+}
+
+/// Numbers, texts and lists in a list, one behind the other up to its end: each
+/// says how long it is.
+fn is_all_of_der(bytes: &[u8]) -> bool {
+    /// Where what stands here begins, and where it ends.
+    fn its(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+        let length = usize::from(*bytes.get(at + 1)?);
+        let from = at + 2;
+        if length < 0x80 {
+            return Some((from, from + length));
+        }
+        let more = length & 0x7f;
+        let digits = bytes.get(from..from + more)?;
+        let length = digits
+            .iter()
+            .take(5)
+            .fold(0, |all, digit| all << 8 | usize::from(*digit));
+        (1..=4)
+            .contains(&more)
+            .then_some((from + more, from + more + length))
+    }
+    let Some((mut at, end)) = its(bytes, 0).filter(|_| bytes[0] == 0x30) else {
+        return false;
+    };
+    if end > bytes.len() + LAST_LINE {
+        return false;
+    }
+    while at < end.min(bytes.len()) {
+        let is_known = matches!(bytes[at], 0x02 | 0x04 | 0x30 | 0xa0 | 0xa1 | 0x81);
+        match its(bytes, at) {
+            Some((_, next)) if is_known && next <= end => at = next,
+            // The last few letters are not there.
+            None if is_known => return true,
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// What an SSH key begins with.
+const SSH_MARK: &[u8] = b"openssh-key-v1\0";
 
 /// Whether an SSH key is kept with a cipher: behind its mark, `openssh-key-v1`,
 /// stands how that is called, and `none` for a key that is open to read.
@@ -214,17 +314,20 @@ fn letters_at(rest: &[u8]) -> usize {
     rest.iter().take_while(is_one).count()
 }
 
-/// What stands behind the end of a line and before the next one, also written as
-/// `\n`, in JSON and in source code, with quotes.
+/// What can stand in front of a line of a key: the end of the last one in JSON
+/// and in source code, with quotes, and the signs of a comment. The first one that
+/// fits is the one that it is.
+const BETWEEN: [&[u8]; 10] = [
+    b"\\n", b"\\r", b"\"", b"'", b"\\", b"+", b"#", b"//", b"*", b">",
+];
+
+/// What stands behind the end of a line and what is in front of the next one.
 fn behind_a_line_end(mut rest: &[u8]) -> &[u8] {
     loop {
-        let before = rest.len();
         rest = rest.trim_ascii_start();
-        for between in [&b"\\n"[..], b"\\r", b"\"", b"'", b"\\", b"+"] {
-            rest = rest.strip_prefix(between).unwrap_or(rest);
-        }
-        if rest.len() == before {
-            return rest;
+        match BETWEEN.iter().find_map(|sign| rest.strip_prefix(*sign)) {
+            Some(behind) => rest = behind,
+            None => return rest,
         }
     }
 }
@@ -560,57 +663,73 @@ mod tests {
         private_key(path, bytes, true)
     }
 
+    /// Letters of nobody's key: `AllLettersAreMadeUpHereForATest!`.
+    const KEY: &str = "MC4CAQAwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3Qh";
+
+    /// What `ssh-keygen` writes, with this cipher.
+    fn of_ssh(cipher: &str) -> String {
+        let text = |what: &[u8]| [&(what.len() as u32).to_be_bytes()[..], what].concat();
+        let parts = [
+            SSH_MARK.to_vec(),
+            text(cipher.as_bytes()),
+            text(b"none"),
+            text(b""),
+            1u32.to_be_bytes().to_vec(),
+            text(&[7; 51]),
+            text(&[9; 136]),
+        ];
+        crate::rules::tests::in_base64(&parts.concat())
+    }
+
+    /// A list of numbers, as keys of RSA are.
+    fn of_rsa() -> String {
+        let number = |length: usize| [&[2, 0x81, length as u8][..], &vec![0x5a; length]].concat();
+        let inside = [&[2, 1, 0][..], &number(200), &[2, 3, 1, 0, 1], &number(200)].concat();
+        let head = [&[0x30, 0x82][..], &(inside.len() as u16).to_be_bytes()].concat();
+        crate::rules::tests::in_base64(&[head, inside].concat())
+    }
+
+    /// In lines of 64 letters.
+    fn lines(letters: &str) -> Vec<&str> {
+        let lines = letters.as_bytes().chunks(64);
+        lines
+            .map(|line| std::str::from_utf8(line).unwrap())
+            .collect()
+    }
+
     #[test]
     fn a_key_is_known_by_what_is_below_the_heading() {
-        let key = "MC4CAQAwBQYDK2VwBCIEIExampleExampleExampleExample";
-        let of_ssh = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB";
+        let rsa = lines(&of_rsa()).join("\n");
         for (kind, below, says) in [
-            ("", key.to_string(), "a private key"),
-            ("OPENSSH", of_ssh.to_string(), "a private SSH key"),
+            ("", KEY.to_string(), "a private key"),
+            ("RSA", rsa.clone(), "a private key"),
             (
                 "RSA",
-                format!("Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123\n\n{key}"),
+                format!("Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123\n\n{rsa}"),
                 "a private key behind a password",
             ),
             // What `ssh-keygen` makes without a password, and with one.
+            ("OPENSSH", of_ssh("none"), "a private SSH key"),
             (
                 "OPENSSH",
-                format!("b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ{key}"),
-                "a private SSH key",
-            ),
-            (
-                "OPENSSH",
-                format!("b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAG{key}"),
+                of_ssh("aes256-ctr"),
                 "a private SSH key behind a password",
             ),
         ] {
             assert_eq!(known(b"/x", &pem(kind, &below)), Some(says), "{kind}");
+            // In JSON, and in source code, line by line.
+            for end in ["\\n", "\\n\"\n  \"", "\n# ", "\r\n"] {
+                let written = String::from_utf8(pem(kind, &below)).unwrap();
+                let written = written.replace('\n', end);
+                assert!(known(b"/x", written.as_bytes()).is_some(), "{written}");
+            }
         }
-        let in_json = String::from_utf8(pem("", key))
-            .unwrap()
-            .replace('\n', "\\n");
-        assert!(known(b"/x.json", in_json.as_bytes()).is_some());
         let mut behind = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n".to_vec();
         assert_eq!(known(b"/x.pem", &behind), None);
-        behind.extend(pem("", key));
+        behind.extend(pem("", KEY));
         assert!(known(b"/x.pem", &behind).is_some());
-        // In source code, line by line.
-        let quoted = "\\n\"\n  \"";
-        let in_c = String::from_utf8(pem("RSA", key))
-            .unwrap()
-            .replace('\n', quoted);
-        assert!(known(b"/x.c", in_c.as_bytes()).is_some(), "{in_c}");
-        let with_heads = format!("Proc-Type: 4,ENCRYPTED\\nDEK-Info: AES-128-CBC,01\\n\\n{key}");
+        let with_heads = format!("Proc-Type: 4,ENCRYPTED\\nDEK-Info: AES-128-CBC,01\\n\\n{rsa}");
         assert!(known(b"/x.json", &pem("RSA", &with_heads)).is_some());
-        // One line of a key and three dots are none, nor behind a quote.
-        for dots in ["...", "    ...", "\u{2026}"] {
-            assert_eq!(
-                known(b"/x.yaml", &pem("RSA", &format!("{key}\n{dots}"))),
-                None
-            );
-        }
-        let two_lines = format!("{key}\n{key}\n...");
-        assert_eq!(known(b"/x", &pem("RSA", &two_lines)), None);
         // Below the heading is a certificate, or a word is written over a key.
         for (kind, below) in [
             (
@@ -625,15 +744,47 @@ mod tests {
                 "",
                 "EXAMPLEAAKCAQEAqKvL8xkZEXAMPLEzJt0zL8xkZqKvL8xkZEXAMPLEzJt0zA",
             ),
-            ("OPENSSH", key),
+            ("OPENSSH", KEY),
         ] {
             assert_eq!(known(b"/x.rst", &pem(kind, below)), None, "{kind}: {below}");
         }
         // One that has its public half with it.
-        let both = "MFMCAQEwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlAAAA";
+        let both = "MFMCAQEwBQYDK2VwBCIEIEFsbExldHRlcnNBcmVNYWRlVXBIZXJlRm9yQVRlc3QhoSMDIQBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUA==";
         assert!(known(b"/x", &pem("", both)).is_some());
         // A program that looks for keys is none.
         assert_eq!(known(b"/x.py", &pem("", "\") in text:")), None);
+        // The end of this part of a file can be in the middle of one.
+        let whole = pem("RSA", &rsa);
+        assert!(known(b"/x", &whole[..120]).is_some());
+    }
+
+    /// A page that shows how a key looks has the first line of one, or two, and
+    /// some sign that more would come.
+    #[test]
+    fn the_beginning_of_a_key_is_none() {
+        for (kind, letters) in [
+            ("RSA", of_rsa()),
+            ("", of_rsa()),
+            ("OPENSSH", of_ssh("none")),
+        ] {
+            let lines = lines(&letters);
+            for goes_on in [
+                "...",
+                "    ...",
+                "\u{2026}",
+                "[...]",
+                "<snip>",
+                "x",
+                "(more lines)",
+                "",
+                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            ] {
+                for some in [1, 2] {
+                    let below = format!("{}\n{goes_on}", lines[..some].join("\n"));
+                    assert_eq!(known(b"/x.md", &pem(kind, &below)), None, "{kind}: {below}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -20,6 +20,8 @@ mod start_commands;
 mod startup;
 pub(crate) mod ways;
 
+pub(crate) use files::in_base64;
+
 use serde_json::json;
 
 use crate::catalogue::RULES;

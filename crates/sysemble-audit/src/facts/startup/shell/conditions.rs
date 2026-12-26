@@ -55,7 +55,8 @@ pub(super) fn answer(
                 .step_by(2)
                 .any(|part| !part.is_empty());
             return match has_letters {
-                true => Some(true),
+                // Another value may have none.
+                true => (one.is_sure || one.text.contains(&MARK)).then_some(true),
                 false => is_known(one).then_some(false),
             };
         }
