@@ -113,7 +113,17 @@ case "$system" in
     fi ;;
 esac
 firmware='.partitiontable.partitions[] | select((.type | ascii_upcase) | . == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B" or . == "EF")'
-if [ -n "${DIRECT:-}" ] || ! sfdisk --json "$disk" 2>/dev/null | jq -e "$firmware" >/dev/null; then
+# The firmware also starts from a partition of another type when its file system
+# is a FAT with a boot loader where it looks: OpenWrt's disks for PCs are so.
+# shellcheck disable=SC2016 # BESIDE is for the command, not for here
+has_loader() {
+  sfdisk --json "$disk" 2>/dev/null | jq -e "$firmware" >/dev/null && return 0
+  bash "$here/mounted.sh" "$disk" "$about" bash -c '
+    shopt -s nullglob nocaseglob
+    for one in "$BESIDE"/*/efi/boot/boot*.efi; do exit 0; done
+    exit 1'
+}
+if [ -n "${DIRECT:-}" ] || ! has_loader; then
   [ ! -s "$disk.kernel" ] || cp "$disk.kernel" "$work/kernel"
   # shellcheck disable=SC2016 # ROOT is for the command, not for here
   bash "$here/mounted.sh" "$disk" "$about" bash -c '
