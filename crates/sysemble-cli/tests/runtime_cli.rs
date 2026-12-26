@@ -763,17 +763,20 @@ fn no_autostart_fails_immediately() {
 #[test]
 fn without_the_app_the_next_step_is_one_line_in_both_languages() {
     let home = TempHome::new("app-not-running-next");
-    for (lang, expected) in [
-        (
-            "en",
+    let expected = if cfg!(target_os = "linux") {
+        [
+            "open Sysemble from the desktop (set SYSEMBLE_APP to its path if it is installed \
+             elsewhere), then retry",
+            "先从桌面打开 Sysemble（装在别处时把 SYSEMBLE_APP 设成它的路径），再重试",
+        ]
+    } else {
+        [
             "start the app with `open -a Sysemble` (set SYSEMBLE_APP to its path if it is \
              installed elsewhere), then retry",
-        ),
-        (
-            "zh",
             "先启动 App：`open -a Sysemble`（装在别处时把 SYSEMBLE_APP 设成它的路径），再重试",
-        ),
-    ] {
+        ]
+    };
+    for (lang, expected) in ["en", "zh"].into_iter().zip(expected) {
         let output = run(home.path(), &["--lang", lang, "env", "list"], &[]);
         assert_eq!(exit_code(&output), 65, "{}", stderr(&output));
         let message = stderr(&output);
@@ -1019,6 +1022,69 @@ fn autostart_omits_env_when_sysemble_home_is_unset() {
         lines,
         ["-g", "-a", app.to_str().unwrap(), "--args", "--background"],
         "no --env may be passed when SYSEMBLE_HOME is unset"
+    );
+}
+
+/// The app of a Linux package is a program, started by the command line itself:
+/// with the way into the user's session, and with nothing of the caller's that
+/// says which programs to use.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_app_of_a_linux_package_is_started_as_a_program_of_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = TempHome::new("autostart-program");
+    let app = home.join("Sysemble");
+    let told = home.join("told");
+    std::fs::write(
+        &app,
+        format!(
+            "#!/bin/sh\n{{ echo \"$@\"; pwd; cut -d' ' -f5,6 /proc/$$/stat; echo $$; env; }} > {0}.part\nmv {0}.part {0}\n",
+            told.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |display: &str| {
+        Command::new(common::BIN)
+            .args(["env", "list"])
+            .env("HOME", home.path())
+            .env("SYSEMBLE_HOME", home.path())
+            .env_remove("SYSEMBLE_NO_AUTOSTART")
+            .env_remove("WAYLAND_DISPLAY")
+            .env("DISPLAY", display)
+            .env("SYSEMBLE_APP", &app)
+            .env("SYSEMBLE_CONNECT_TIMEOUT", "2")
+            .env("SYSEMBLE_VM_HELPER", "/tmp/not-the-helper")
+            .env("LD_LIBRARY_PATH", "/tmp/not-the-libraries")
+            .output()
+            .expect("run sysemble")
+    };
+    let output = run("");
+    assert_eq!(exit_code(&output), 65);
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("needs a graphical session"), "{message}");
+    assert!(!told.exists(), "it was started all the same");
+
+    let output = run(":77");
+    assert_eq!(exit_code(&output), 65);
+    let told = std::fs::read_to_string(&told).expect("it was never started");
+    let lines: Vec<&str> = told.lines().collect();
+    assert_eq!(lines[..2], ["--background", "/"]);
+    // It leads a process group and a session of its own.
+    assert_eq!(lines[2], format!("{0} {0}", lines[3]));
+    let environment = &lines[4..];
+    assert!(environment.contains(&"DISPLAY=:77"), "{told}");
+    assert!(
+        environment.contains(&format!("SYSEMBLE_HOME={}", home.path().display()).as_str()),
+        "{told}"
+    );
+    for foreign in ["SYSEMBLE_VM_HELPER", "LD_LIBRARY_PATH", "SYSEMBLE_APP"] {
+        assert!(!told.contains(foreign), "{told}");
+    }
+    let path = environment.iter().find(|line| line.starts_with("PATH="));
+    assert_eq!(
+        path,
+        Some(&"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
     );
 }
 
