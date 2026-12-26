@@ -6,7 +6,7 @@ mod install_support;
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use install_support::*;
@@ -208,6 +208,10 @@ fn a_stopped_workspaces_disk_grows_and_what_is_on_it_stays() {
     assert_eq!(length(&disk), 2 * GB);
     let status = bench.call("env.status", json!({"env": "dev"})).unwrap();
     assert_eq!(status["disk_bytes"], 2 * GB, "{status}");
+    // What was added takes no room on the host until it is written to.
+    let used = status["disk_used_bytes"].as_u64().unwrap();
+    assert!(used > 0 && used < GB, "{status}");
+    assert_eq!(used, fs::metadata(&disk).unwrap().blocks() * 512);
     let row = bench.history("env.grow").pop().unwrap();
     assert_eq!(row["target"], "dev", "{row}");
     assert_eq!(row["actor"], "user", "{row}");

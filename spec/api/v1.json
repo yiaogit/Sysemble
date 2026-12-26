@@ -5619,6 +5619,15 @@
               "null"
             ]
           },
+          "disk_used_bytes": {
+            "description": "主盘的文件在宿主上实际占了多少，字节；没写过的地方不占。与镜像、冻结点共用的块也算在内，所以几份加起来会比真占的多。盘文件读不到时没有这一项。",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "display": {
             "additionalProperties": false,
             "description": "这台工位的显示；没开 `display` 的工位没有这一项。",

@@ -2349,13 +2349,19 @@ test("grow: only larger where the page knows the size, and never past the limit"
   assert.equal(L.growDraft({ disk: "1025" }, null, 1024).problems.length, 1);
 });
 
-const { mainDiskOf } = require("../ui/logic.js");
+const { mainDiskOf, diskUseOf } = require("../ui/logic.js");
 
 test("grow: the size a workspace's disk has now is the runtime's word, or none", () => {
   assert.equal(mainDiskOf({ status: { disk_bytes: 68719476736 } }), 68719476736);
   for (const view of [null, {}, { status: null }, { status: {} }, { status: { disk_bytes: 0 } }]) {
     assert.equal(mainDiskOf(view), null);
+    assert.equal(diskUseOf(view), null);
   }
+  // What the file takes is another number, and one can be known without it.
+  assert.equal(diskUseOf({ status: { disk_bytes: 68719476736 } }), null);
+  assert.equal(diskUseOf({ status: { disk_bytes: 68719476736, disk_used_bytes: 1503238553 } }), 1503238553);
+  assert.equal(diskUseOf({ status: { disk_bytes: 68719476736, disk_used_bytes: 0 } }), 0);
+  assert.equal(diskUseOf({ status: { disk_used_bytes: 5 } }), null);
 });
 
 test("grow: offered for a workspace that is stopped, with the reason where it is not", () => {

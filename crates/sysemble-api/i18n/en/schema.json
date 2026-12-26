@@ -347,5 +347,6 @@
   "读不出来的那个文件的绝对路径。": "The absolute path of the file that cannot be read.",
   "为什么读不出来。": "Why it cannot be read.",
   "记录读不出来的；没有就不写。只看一个时，读不出来是一个错误。": "Those whose record cannot be read; left out when there are none. When one is asked for alone, that is an error instead.",
-  "只在正在扩容时有：现在的盘和扩容之后的盘各要读一遍，一共读到哪里。大小与摘要在做完之前还是原来的。": "Only while it is being grown: the disk is read as it is and once more as it then is; how far that is together. Size and digest are the old ones until it is done."
+  "只在正在扩容时有：现在的盘和扩容之后的盘各要读一遍，一共读到哪里。大小与摘要在做完之前还是原来的。": "Only while it is being grown: the disk is read as it is and once more as it then is; how far that is together. Size and digest are the old ones until it is done.",
+  "主盘的文件在宿主上实际占了多少，字节；没写过的地方不占。与镜像、冻结点共用的块也算在内，所以几份加起来会比真占的多。盘文件读不到时没有这一项。": "What the main disk's file takes on the host, in bytes; what was never written to takes nothing. Blocks it shares with its image and checkpoints are counted too, so several together say more than they take. Left out when the disk file cannot be read."
 }

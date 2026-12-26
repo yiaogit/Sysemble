@@ -259,6 +259,8 @@ fn env_status(data: &Value) -> Vec<String> {
         ("created_at", text(data, "created_at")),
         ("cpus", number(data, "cpus")),
         ("memory_mb", number(data, "memory_mb")),
+        ("disk_bytes", number(data, "disk_bytes")),
+        ("disk_used_bytes", number(data, "disk_used_bytes")),
         ("image", text(data, "image")),
         ("image_dir", text(data, "image_dir")),
         ("mac", text(data, "mac")),
@@ -2700,6 +2702,22 @@ mod tests {
             method_lines("history.query", &json!({"records": []})),
             ["no operation records"]
         );
+    }
+
+    #[test]
+    fn a_workspaces_status_says_how_large_its_disk_is_and_what_it_takes() {
+        let status = json!({"name": "dev", "state": "ready",
+            "disk_bytes": 68_719_476_736_u64, "disk_used_bytes": 1_503_238_553_u64});
+        let lines = method_lines("env.status", &status);
+        let said = |field: &str| {
+            let line = lines
+                .iter()
+                .find(|line| line.trim_start().starts_with(field))
+                .unwrap_or_else(|| panic!("no {field}: {lines:?}"));
+            line.split_whitespace().last().unwrap().to_string()
+        };
+        assert_eq!(said("disk_bytes"), "68719476736");
+        assert_eq!(said("disk_used_bytes"), "1503238553");
     }
 
     #[test]

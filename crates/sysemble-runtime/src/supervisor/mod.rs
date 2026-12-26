@@ -1148,6 +1148,8 @@ impl Supervisor {
             NetworkMode::On
         };
         let address = record.address.clone().unwrap_or_default();
+        // The file on the host; the machine is not asked.
+        let disk = std::fs::metadata(paths.helper_disk()).ok();
         EnvStatusResult {
             name: record.name.clone(),
             id: record.id.clone(),
@@ -1159,9 +1161,11 @@ impl Supervisor {
             created_at: Some(record.created_at.clone()),
             cpus: record.cpus,
             memory_mb: record.memory_mb,
-            disk_bytes: std::fs::metadata(paths.helper_disk())
-                .ok()
-                .map(|disk| disk.len()),
+            disk_bytes: disk.as_ref().map(|disk| disk.len()),
+            // `st_blocks` counts in 512 bytes, whatever the file system does.
+            disk_used_bytes: disk
+                .as_ref()
+                .map(|disk| std::os::unix::fs::MetadataExt::blocks(disk) * 512),
             repo: RepoStatus {
                 host: record.repo.host.clone(),
                 guest: record.repo.guest.clone(),

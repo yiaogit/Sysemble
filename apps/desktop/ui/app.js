@@ -3267,6 +3267,7 @@
         [t("detail.address"), view.list.address || status.address],
         [t("detail.memory"), status.memory_mb || view.list.memory_mb ? t("unit.mib", { n: status.memory_mb || view.list.memory_mb }) : ""],
         [t("detail.cpus"), status.cpus],
+        [t("detail.disk"), diskFact(view)],
         [t("detail.sound"), status.sound ? t("detail.sound.on") : null],
         [t("detail.image"), status.image],
         [t("detail.created"), status.created_at ? I.relative(status.created_at, now) : ""],
@@ -3274,6 +3275,13 @@
         [t("detail.id"), status.id ? copyable(status.id, t("detail.id")) : null],
       ]),
     ];
+  }
+
+  // How large a workspace's disk is, and what that takes here.
+  function diskFact(view) {
+    const [size, used] = [logic.mainDiskOf(view), logic.diskUseOf(view)];
+    if (size === null) return null;
+    return used === null ? diskWords(size) : h("span", { text: t("detail.disk.used", { size: diskWords(size), used: diskWords(used) }), title: t("detail.disk.shared") });
   }
 
   // What a target was given for this start is said only when it was given.

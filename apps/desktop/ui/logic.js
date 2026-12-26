@@ -1117,6 +1117,12 @@
     return Number.isFinite(bytes) && bytes > 0 ? bytes : null;
   }
 
+  // What its file takes on this computer; null where that is not said.
+  function diskUseOf(view) {
+    const bytes = view && view.status && view.status.disk_used_bytes;
+    return mainDiskOf(view) !== null && Number.isFinite(bytes) ? bytes : null;
+  }
+
   // The command in the runtime's note on a grown disk, to copy: what stands
   // between its first two backquotes.
   function notedCommand(note) {
@@ -2683,6 +2689,7 @@
     installsBeginning,
     growOffer,
     mainDiskOf,
+    diskUseOf,
     notedCommand,
     quitSays,
     markedPlace,

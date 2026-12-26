@@ -300,6 +300,9 @@ pub struct EnvStatusResult {
     /// 主盘的大小，字节（不是它占用的）；盘文件读不到时没有这一项。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_bytes: Option<u64>,
+    /// 主盘的文件在宿主上实际占了多少，字节；没写过的地方不占。与镜像、冻结点共用的块也算在内，所以几份加起来会比真占的多。盘文件读不到时没有这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_used_bytes: Option<u64>,
     pub repo: RepoStatus,
     pub channels: Channels,
     pub image: String,

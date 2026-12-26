@@ -28,6 +28,7 @@
         cpus: 2,
         memory_mb: 2048,
         disk_bytes: 64 * 1024 ** 3,
+        disk_used_bytes: Math.round(3.4 * 1024 ** 3),
         image: "sysemble-vm:0.5.0",
         channels: { repo: "rw", network: "off", credentials: "none" },
         repo: { host: "/Users/demo/project", guest: "/work", access: "rw", host_uid: 501, host_gid: 20 },
