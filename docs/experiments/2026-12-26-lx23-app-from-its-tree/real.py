@@ -62,10 +62,13 @@ def main(tree, state, image):
     process = subprocess.Popen([app, "--background"], env=environment, stdin=subprocess.DEVNULL,
                                stdout=open(os.path.join(state, "app.out"), "w"), stderr=subprocess.STDOUT, start_new_session=True)
     try:
-        check(until(lambda: run(cli, "env", "list").returncode == 0), "the app answers")
+        # Not asked before it is there: the command line would start another.
+        until(lambda: os.path.exists(os.path.join(state, "run/api.sock")))
+        check(run(cli, "env", "list").returncode == 0 and process.poll() is None, "the app answers")
         doctor = json.loads(run(cli, "doctor", "--json").stdout)
-        bad = [one for one in doctor["data"].get("checks", []) if one.get("status") not in ("ok", "info", "warning", "warn")]
-        check(not bad, "the doctor finds nothing that stops a workspace", bad)
+        checks = doctor["data"]["checks"]
+        bad = [one for one in checks if one["ok"] is not True]
+        check(checks and not bad, "the doctor finds nothing wrong", bad or "%d checks" % len(checks))
         begun = time.monotonic()
         up = run(cli, "env", "up", "--name", "dev", "--repo", repo, "--network", "off", "--display", "--wait=280", "--json")
         check(up.returncode == 0, "a workspace starts", "%.0f s %s" % (time.monotonic() - begun, up.stdout if up.returncode else ""))
