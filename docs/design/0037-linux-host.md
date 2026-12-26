@@ -273,6 +273,53 @@ Ubuntu 24.04 用 AppArmor 限制用户空间，只给 `/usr/libexec/virtiofsd` �
 
 **分几步，每步单独提交：** ① 6.2 整节，跑通 MH 段；② 辅助进程的 `window` 命令，用一个假的窗口程序测（已做）；③ 运行时的 `--window-program` 与安装机的放行（已做）；④ 窗口程序（已做，虚拟屏幕与真的 Wayland 桌面上都试过，LX21、LX22）。还差的是从桌面 App 里打开它，那要先有 Linux 上的 App 安装包。
 
+### 6.4 桌面 App 的 Linux 包（草稿，等审）
+
+App 的代码在 Linux 上早就能编译、能跑测试，但凡是要问系统的地方都写的是 macOS 的办法，在 Linux 上一律当作“没有”。这一节列全这些地方，逐条定怎么办。标“问”的要主控定（协作板 Q22）。
+
+**先说界限。** 第一版的目标是：装上包，点开 App，起一台工位，打开它的窗口，关掉，再打开还在。凭据、签名钥匙这些要系统保管秘密的，第一版不做，照现在这样明确拒绝。
+
+| App 要做的 | macOS | Linux 的做法 | 状态 |
+|---|---|---|---|
+| 找自己带的东西 | `Sysemble.app/Contents` 下的相对位置 | 一棵相对位置固定的目录树，见下 | 待做 |
+| 命令行起 App | `open -g -a` | 直接起那个程序，脱离终端，`--background`；从命令行自己的位置找它，`SYSEMBLE_APP` 仍可另指 | 待做 |
+| 点第二次 | 系统把已开着的提到前面 | 已有的办法就行：第二个进程发现运行时在，写一个请求文件就退出，第一个把窗口亮出来 | 已有，没有在桌面上试 |
+| 关掉窗口以后 | 留在菜单栏 | 桌面有托盘（`StatusNotifierWatcher`）时放一个托盘图标；没有时照样在后台，再点一次图标窗口就回来，通知里说一声 | 问 |
+| 通知 | 通知中心 | `org.freedesktop.Notifications` | 待做 |
+| 打开终端 | Terminal | 按次序找：`xdg-terminal-exec`、`$TERMINAL`、各桌面自带的几个；都没有就把命令显示出来让人自己抄 | 待做 |
+| 确认是本人 | 触控 ID 或登录口令 | polkit，一条自己的动作，`auth_self`：由桌面自己的对话框问这个用户的口令，App 看不到。策略文件要装进系统目录，所以要系统包。没有 polkit 代理的桌面照旧答“这台机器上没有” | 问 |
+| 保管凭据的值 | 钥匙串：别的程序来取，系统会问人 | Secret Service（GNOME、KDE 都有）**没有这一层**：会话解锁之后，同一个用户的任何程序都能取，包括宿主上的 agent。所以第一版不接，登记凭据照旧被拒绝，并说明原因 | 问 |
+| 界面上写“这台 Mac” | — | 要换成跟着宿主走的说法。文字在 `apps/desktop/ui/`，归主控改 | 问 |
+
+上面几样要走 D-Bus 的，用 `gio`，它跟着 `gtk` 来，不多一个依赖。
+
+**包的样子。** 用系统包，不用 AppImage：
+
+- 缺了 QEMU、virtiofsd、passt、固件，App 起不了工位。系统包能写明依赖，装的时候一起装上；AppImage 做不到，也不该把 QEMU 塞进去。
+- polkit 的策略文件只认系统目录。
+- 代价是装的时候要管理员，每个发行版一种包。先做两种：Arch 的 `.pkg.tar.zst` 和 Debian 的 `.deb`，都从同一棵目录树打出来；树对了，包只是外壳。
+
+目录树照 macOS 的那几个名字，里面的相对位置不变，找东西的代码就只有“根在哪里”不同：
+
+```text
+/usr/lib/sysemble/
+  bin/Sysemble                    桌面 App；也是画机器窗口的程序
+  helpers/sysemble                命令行
+  helpers/sysemble-vm             辅助进程
+  resources/sysemble-guest        送进工位的工具
+  resources/skills/、baselines/   入口技能、基线
+  resources/engine-vm/            镜像，压缩过的，第一次打开时解到用户目录
+/usr/bin/sysemble                 指向 helpers/sysemble 的链接
+/usr/share/applications/tech.sysemble.desktop.desktop
+/usr/share/icons/hicolor/…/tech.sysemble.desktop.png
+```
+
+- 根由程序自己的位置认：真实路径的上一级目录叫 `bin`，旁边有 `resources` 与 `helpers`，才算是装好的包。整棵树挪到别处也能用，不装也能试。
+- 命令行由包放进 `/usr/bin`，所以 App 第一次打开时**不**再往 `~/.local/bin` 里放链接；给各 agent 的入口技能照旧由 App 放。
+- 桌面文件的名字与窗口报的程序名一致，任务栏才认得出窗口是谁的。
+
+**每一步都能单独验：** ① 目录树、找东西的代码、命令行起 App，在虚拟屏幕上从树里起 App，起一台工位；② 两种包，在干净的容器里装、列文件、卸；③ 通知、终端；④ 用户的桌面上装好试一遍（装包要他自己来）；⑤ Q22 答复之后做托盘、本人确认。
+
 ## 7. 运行时里要改的地方
 
 都在 `crates/`。每处单独提交，macOS 的行为不变。
