@@ -1363,6 +1363,10 @@ def a_window(box, helper, name):
 
     os.kill(program["pid"], signal.SIGUSR2)
     change(box, helper, "the user fills the screen", "fullscreen_enter", "window", seq=2, fullscreen=True)
+    helper.ask("pause")
+    helper.ask("resume")
+    told = lambda: [event["running"] for event in box.record("window")["events"] if event.get("do") == "machine"]  # noqa: E731
+    box.check(until(lambda: told() == [False, True], 5), "the program hears of a pause", told())
     again = helper.ask("window", id=2, fullscreen=True, **show)
     box.check(again["ok"] and again["window"]["seq"] == 2, "what is so already changes nothing", again)
     helper.write(json.dumps({"cmd": "window", "id": 3, "action": "close", "cause": "system"}).encode() + b"\n")

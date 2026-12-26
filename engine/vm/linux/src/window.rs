@@ -14,6 +14,7 @@
 //! To the program:
 //! - `{"do":"show","title":T,"lang":"zh"|"en","fullscreen":B}`: come up, or to
 //!   the front; `fullscreen` only when it is to change.
+//! - `{"do":"machine","running":B}`: the machine was paused, or runs again.
 //! - `{"do":"close"}`: let go of every key and leave.
 //!
 //! From the program:
@@ -71,6 +72,8 @@ pub struct Window {
     ever_open: bool,
     fullscreen: bool,
     size: Size,
+    /// The machine is not paused.
+    running: bool,
     waiting: VecDeque<Asked>,
     doing: Option<Doing>,
     painter: Option<Painter>,
@@ -138,6 +141,7 @@ impl Window {
             ever_open: false,
             fullscreen: false,
             size,
+            running: true,
             waiting: VecDeque::new(),
             doing: None,
             painter: None,
@@ -179,6 +183,22 @@ impl Window {
         self.size = size;
         if ready {
             self.changed("resize", None);
+        }
+    }
+
+    /// Whether the machine runs, whoever paused it: nothing is typed into one
+    /// that does not.
+    pub fn machine_runs(&mut self, running: bool) {
+        if self.running != running {
+            self.running = running;
+            self.tell_whether_it_runs();
+        }
+    }
+
+    fn tell_whether_it_runs(&mut self) {
+        let running = self.running;
+        if let Some(painter) = &mut self.painter {
+            painter.tell(&json!({"do": "machine", "running": running}));
         }
     }
 
@@ -251,7 +271,12 @@ impl Window {
             } => {
                 if self.painter.is_none() {
                     match self.start_program(connect) {
-                        Ok(painter) => self.painter = Some(painter),
+                        Ok(painter) => {
+                            self.painter = Some(painter);
+                            if !self.running {
+                                self.tell_whether_it_runs();
+                            }
+                        }
                         Err(why) => return self.finish(&doing, Err(why)),
                     }
                 }
@@ -639,11 +664,10 @@ mod tests {
         for told in BufReader::new(&line).lines().map_while(Result::ok) {
             let told: Value = serde_json::from_str(&told).expect("JSON");
             say(&picture, &told);
-            if told["do"] == "close" {
-                if has("stays") {
-                    continue;
-                }
-                std::process::exit(0);
+            match told["do"].as_str() {
+                Some("show") => {}
+                Some("close") if !has("stays") => std::process::exit(0),
+                _ => continue,
             }
             if !has("mute") {
                 say(&line, &json!({"said": "shown"}));
@@ -877,6 +901,22 @@ mod tests {
         bench.there("{\"said\":\"leave\"}\nend");
         assert_eq!(short(&bench.next()), ["close window 3 false false"]);
         bench.assert_picture_is_gone();
+    }
+
+    #[test]
+    fn the_program_knows_whether_the_machine_runs() {
+        let mut bench = Bench::new("");
+        bench.window.machine_runs(false);
+        bench.answer(open(1, None));
+        let word = |running: bool| json!({"do": "machine", "running": running});
+        assert_eq!(bench.told(), word(false));
+        assert_eq!(bench.told()["do"], "show");
+        bench.window.machine_runs(false);
+        bench.window.machine_runs(true);
+        assert_eq!(bench.told(), word(true));
+        bench.answer(close(2, "app"));
+        assert_eq!(bench.told(), json!({"do": "close"}));
+        bench.window.machine_runs(false);
     }
 
     #[test]

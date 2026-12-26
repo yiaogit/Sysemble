@@ -696,6 +696,7 @@ impl<'a> Server<'a> {
             },
             None => Err(STOPPED.into()),
         };
+        window.machine_runs(!self.record.paused);
         for line in window.go_on(&mut watch) {
             control::write_line(self.host.output, &line);
         }

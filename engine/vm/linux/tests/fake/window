@@ -72,6 +72,8 @@ def main():
         record.event("told", **told)
         if told["do"] == "close":
             os._exit(0)
+        if told["do"] != "show":
+            continue
         time.sleep(play.get("slow_ms", 0) / 1000)
         say(said="shown")
         if told.get("fullscreen") not in (None, full[0]):

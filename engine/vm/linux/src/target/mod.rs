@@ -273,6 +273,7 @@ impl<'a, G: Guest> Server<'a, G> {
     fn tend_the_window(&mut self) {
         let guest = &mut self.guest;
         let mut watch = |socket: OwnedFd| guest.watch(socket);
+        self.window.machine_runs(!self.paused);
         for line in self.window.go_on(&mut watch) {
             self.say(&line);
         }
