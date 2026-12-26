@@ -269,10 +269,6 @@ if [ "$SMOKE" -eq 1 ]; then
 fi
 
 host_supported || exit 0
-if [ "$SMOKE" -eq 1 ] && [ "$HOST_OS" = "Linux" ]; then
-  printf 'SKIP the smoke tier needs a workspace with a display, which a Linux host does not have yet\n'
-  exit 0
-fi
 command -v jq >/dev/null 2>&1 || die "jq is required"
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
 
@@ -2912,9 +2908,9 @@ check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
 # On a Linux host the segments after R69 run only when asked for, but for
-# those that judge a peer target or the workspace itself and the one that
-# installs from a disc: the others need a workspace with a display, or have not
-# been tried there.
+# those that judge a peer target or the workspace itself, the one about a
+# workspace with a display and the one that installs from a disc: the others
+# have not been tried there.
 later_segments() {
   [ "$HOST_OS" = "Linux" ] || return 0
   [ "$((M2_ONLY + M3_ONLY + M4_ONLY))" -eq 0 ] || return 0
@@ -2943,6 +2939,7 @@ if later_segments; then
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then vs_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then in_segment_run; fi
 elif [ "$ONLY_SET" -eq 0 ]; then
+  mh_segment_run
   mp_segment_run
   ev_segment_run
   bl_segment_run
@@ -2953,7 +2950,7 @@ elif [ "$ONLY_SET" -eq 0 ]; then
   nw_segment_run
   in_segment_run
   ID="R100-R869"
-  skip "of the segments after R69 only MP, EV, BL, SB, CL, BLW, PRB, NW and IN run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
+  skip "of the segments after R69 only MH, MP, EV, BL, SB, CL, BLW, PRB, NW and IN run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
 fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"

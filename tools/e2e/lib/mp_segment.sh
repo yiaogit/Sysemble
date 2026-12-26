@@ -717,7 +717,7 @@ r506() {
   run_cli_timeout 90 target down "$MP_ENV" --name "$name" --keep --json
   [ "$RC" -eq 0 ] || mp_add "down --keep rc=$RC $(mp_code)"
   [ -f "$(mp_peer_dir "$name")/disk.img" ] || mp_add "the clone is gone after down --keep"
-  [ "$HOST_WINDOWS" -eq 0 ] || grep -q 'display: never shown' "$(mp_peer_dir "$name")/helper.log" 2>/dev/null \
+  grep -q 'display: never shown' "$(mp_peer_dir "$name")/helper.log" 2>/dev/null \
     || mp_add "the helper's log does not say the window was never shown: $(tail -n 3 "$(mp_peer_dir "$name")/helper.log" 2>/dev/null | tr '\n' ' ')"
   run_cli_timeout 150 target up "$MP_ENV" --name "$name" --json
   [ "$RC" -eq 0 ] || { fail "up again rc=$RC $(mp_code): $(mp_show "$OUT" 300)"; return 0; }
@@ -734,7 +734,7 @@ r506() {
   run_cli_timeout 90 target down "$MP_ENV" --name "$name" --json
   [ "$RC" -eq 0 ] || mp_add "down rc=$RC $(mp_code)"
   [ ! -e "$(mp_peer_dir "$name")" ] || mp_add "the peer directory is still there after down"
-  mp_done "$name: down --keep kept the clone${mark:+ and $mark}, up again, down removed it$([ "$HOST_WINDOWS" -eq 0 ] || printf '; window never shown')"
+  mp_done "$name: down --keep kept the clone${mark:+ and $mark}, up again, down removed it; window never shown"
 }
 
 # The gates after the second package: a bisection and a verdict with a
