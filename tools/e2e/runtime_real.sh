@@ -171,9 +171,9 @@ Usage: bash tools/e2e/runtime_real.sh [options]
 The script uses a fresh mktemp directory as SYSEMBLE_HOME by default. It never
 touches ~/Library/Application Support/Sysemble.
 
-On an x86_64 Linux host R01-R69 run and the segments MP, EV, BL, SB, CL, BLW, PRB,
-NW and IN; the others run only when --only or --m2-only, --m3-only, --m4-only asks for one. The temporary
-directory is made in /var/tmp there. With --tmp, choose a file system that can
+On an x86_64 Linux host the same checks run but for the segments OF and VS,
+which run only when --only asks for them. The temporary directory is made in
+/var/tmp there. With --tmp, choose a file system that can
 clone files (Btrfs, XFS): on another one every checkpoint copies the disk.
 
 Two checks compare against the previous image: R451 (the modules a workspace
@@ -2907,10 +2907,9 @@ check R39 "network off" r39
 check R49 "long SYSEMBLE_HOME" r49
 check R65 "image digest guard" r65
 
-# On a Linux host the segments after R69 run only when asked for, but for
-# those that judge a peer target or the workspace itself, the two about a
-# workspace with a display and the one that installs from a disc: the others
-# have not been tried there.
+# On a Linux host two of the segments after R69 run only when asked for: OF
+# works in a sandbox of macOS, and VS is about keeping a machine's memory,
+# which the helper there does not do.
 later_segments() {
   [ "$HOST_OS" = "Linux" ] || return 0
   [ "$((M2_ONLY + M3_ONLY + M4_ONLY))" -eq 0 ] || return 0
@@ -2939,6 +2938,9 @@ if later_segments; then
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then vs_segment_run; fi
   if [ "$M2_ONLY" -eq 0 ] && [ "$M3_ONLY" -eq 0 ] && [ "$M4_ONLY" -eq 0 ]; then in_segment_run; fi
 elif [ "$ONLY_SET" -eq 0 ]; then
+  if [ "$NO_M2" -eq 0 ]; then m2_segment_run; fi
+  if [ "$NO_M3" -eq 0 ]; then m3_segment_run; fi
+  if [ "$NO_M4" -eq 0 ]; then m4_segment_run; fi
   mh_segment_run
   mp_segment_run
   mv_segment_run
@@ -2950,8 +2952,8 @@ elif [ "$ONLY_SET" -eq 0 ]; then
   prb_segment_run
   nw_segment_run
   in_segment_run
-  ID="R100-R869"
-  skip "of the segments after R69 only MH, MP, MV, EV, BL, SB, CL, BLW, PRB, NW and IN run on a Linux host; --only, --m2-only, --m3-only or --m4-only runs another"
+  ID="OF, VS"
+  skip "not on a Linux host: OF needs a sandbox of macOS, VS a machine whose memory can be kept; --only runs them"
 fi
 
 printf '\nSUMMARY %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
