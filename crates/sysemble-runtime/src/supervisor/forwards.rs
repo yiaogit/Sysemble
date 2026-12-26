@@ -17,7 +17,7 @@ use serde_json::json;
 use sysemble_api::{
     Actor, ApiError, EnvForwardParams, ErrorCode, ForwardAction, ForwardBy, ForwardInfo,
     ForwardListParams, ForwardListResult, ForwardResult, TargetForwardParams, DEFAULT_TARGET_NAME,
-    FORWARDS_PER_MACHINE, FORWARD_HOST,
+    FORWARDS_PER_MACHINE, FORWARD_HOST, THIS_COMPUTER,
 };
 
 use super::relay::{self, GuestStream, OpenError, Relay, Way};
@@ -576,7 +576,7 @@ impl Supervisor {
         Ok(ForwardPlan {
             env,
             already,
-            summary: format!("open {from} on this Mac to port {guest_port} of {machine}"),
+            summary: format!("open {from} on {THIS_COMPUTER} to port {guest_port} of {machine}"),
         })
     }
 

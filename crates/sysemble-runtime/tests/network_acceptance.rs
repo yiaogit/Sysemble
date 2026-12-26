@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use support::*;
-use sysemble_api::Lang;
+use sysemble_api::{Lang, THIS_COMPUTER};
 use sysemble_runtime::supervisor::forwards::ForwardEnd;
 use sysemble_runtime::supervisor::{Supervisor, SupervisorConfig};
 use sysemble_runtime::target::peer::fake::FakePeerHost;
@@ -244,7 +244,7 @@ fn an_agents_forward_waits_for_the_user_and_opens_once_approved() {
     assert_eq!(waiting["env"], "dev");
     assert_eq!(
         waiting["summary"],
-        format!("open 127.0.0.1:{port} on this Mac to port 8000 of workspace dev")
+        format!("open 127.0.0.1:{port} on {THIS_COMPUTER} to port 8000 of workspace dev")
     );
     assert!(waiting["expires_at"].as_str() > waiting["requested_at"].as_str());
 

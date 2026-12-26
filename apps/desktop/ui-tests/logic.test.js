@@ -1973,6 +1973,7 @@ test("forwards: the ports as typed, each wrong one named", () => {
 test("approvals: a forward and a target that reaches out are read from the runtime's own sentence", () => {
   assert.deepEqual(L.forwardAsked("open 127.0.0.1:18000 on this Mac to port 8000 of workspace dev"), { address: "127.0.0.1:18000", guestPort: 8000, target: null, env: "dev" });
   assert.deepEqual(L.forwardAsked("open a free port of 127.0.0.1 on this Mac to port 80 of target main of workspace dev"), { address: null, guestPort: 80, target: "main", env: "dev" });
+  assert.deepEqual(L.forwardAsked("open 127.0.0.1:18000 on this computer to port 8000 of workspace dev"), { address: "127.0.0.1:18000", guestPort: 8000, target: null, env: "dev" });
   assert.deepEqual(L.outboundAsked("start target main of workspace dev with a network card that reaches out"), { target: "main", env: "dev" });
   // Anything else is not taken apart; the page then shows the sentence whole.
   for (const other of ["", null, "open 0.0.0.0:18000 on this Mac to port 8000 of workspace dev", "start workspace dev with its network on"]) {
@@ -1985,7 +1986,7 @@ test("approvals: a forward and a target that reaches out are read from the runti
   }
   // These are the sentences the runtime writes.
   const runtime = (file) => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "crates", "sysemble-runtime", "src", file), "utf8");
-  assert.ok(runtime("supervisor/forwards.rs").includes('"open {from} on this Mac to port {guest_port} of {machine}"'));
+  assert.ok(runtime("supervisor/forwards.rs").includes('"open {from} on {THIS_COMPUTER} to port {guest_port} of {machine}"'));
   assert.ok(runtime("server/approvals.rs").includes('"start target {target} of workspace {env} with a network card that reaches out"'));
 });
 

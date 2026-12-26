@@ -806,7 +806,7 @@
   // system is to choose the port, `target` when it is the workspace's own.
   // Its names have no spaces.
   function forwardAsked(summary) {
-    const asked = /^open (?:(127\.0\.0\.1:[0-9]+)|a free port of 127\.0\.0\.1) on this Mac to port ([0-9]+) of (?:target (\S+) of )?workspace (\S+)$/.exec(String(summary || ""));
+    const asked = /^open (?:(127\.0\.0\.1:[0-9]+)|a free port of 127\.0\.0\.1) on this (?:Mac|computer) to port ([0-9]+) of (?:target (\S+) of )?workspace (\S+)$/.exec(String(summary || ""));
     return asked ? { address: asked[1] || null, guestPort: Number(asked[2]), target: asked[3] || null, env: asked[4] } : null;
   }
 

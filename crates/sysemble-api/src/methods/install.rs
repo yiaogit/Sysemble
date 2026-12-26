@@ -4,7 +4,7 @@
 
 use super::env::window_param_problems;
 use super::*;
-use crate::Actor;
+use crate::{Actor, THIS_COMPUTER};
 use serde::Deserialize;
 
 /// The largest main disk of an installation or a local image, in GiB: what a
@@ -277,7 +277,7 @@ fn absolute_path_problem(params: &Value, field: &str) -> Vec<String> {
     match params.get(field).and_then(Value::as_str) {
         Some(path) if !path.starts_with('/') || path.contains('\0') => {
             vec![format!(
-                "/params/{field}: must be an absolute path on this Mac"
+                "/params/{field}: must be an absolute path on {THIS_COMPUTER}"
             )]
         }
         _ => Vec::new(),
