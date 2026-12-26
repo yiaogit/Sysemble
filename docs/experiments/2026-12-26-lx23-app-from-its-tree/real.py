@@ -70,6 +70,9 @@ def main(tree, state, image=None):
         # Not asked before it is there: the command line would start another.
         until(lambda: os.path.exists(os.path.join(state, "run/api.sock")))
         check(run(cli, "env", "list").returncode == 0 and process.poll() is None, "the app answers")
+        if process.poll() is not None:
+            print(open(os.path.join(state, "app.out")).read()[-600:])  # no display, say
+            return
         if not image:
             check(until(lambda: os.path.exists(os.path.join(installed, "installed.json")), 600),
                   "the app puts the image of the package in place by itself", "%.0f s" % (time.monotonic() - begun))

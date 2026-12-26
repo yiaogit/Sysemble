@@ -1974,24 +1974,24 @@ r71() {
   as_it_was='.data.state == "ready" and .data.repo.host == $path and .data.repo.access == "ro" and .data.cpus == 1'
   mkdir -p "$TMP/again" && printf 'again\n' >"$TMP/again/which"
   local path; path=$(cd "$TMP/again" && pwd -P)
-  run_cli_timeout 330 env up --name again --repo "$TMP/again" --repo-mode ro --cpus 1 --memory-mb 1536 --wait=300 --json
+  run_cli_timeout 330 env up --name again --repo "$TMP/again" --repo-mode ro --cpus 1 --memory-mb 2048 --wait=300 --json
   [ "$RC" -eq 0 ] || problems="$problems up-rc:$RC:$(head -c 300 "$OUT" | tr '\n' ' ')"
   run_cli env down again --json
   run_cli_timeout 330 env up --name again --wait=300 --json
   [ "$RC" -eq 0 ] || problems="$problems again-rc:$RC:$(head -c 300 "$OUT" | tr '\n' ' ')"
   run_cli env status again --json
-  jq -e --arg path "$path" "$as_it_was and .data.memory_mb == 1536" "$OUT" >/dev/null 2>&1 \
+  jq -e --arg path "$path" "$as_it_was and .data.memory_mb == 2048" "$OUT" >/dev/null 2>&1 \
     || problems="$problems not-as-it-was:$(jq -c '.data | {state, repo, cpus, memory_mb}' "$OUT" 2>/dev/null)"
   jqb '[.data.warnings[] | select(startswith("和上次不一样"))] | length == 0' "$OUT" || problems="$problems says-it-changed"
   run_cli env exec again --json -- cat /work/which
   [ "$(jqr '.data.stdout' "$OUT")" = again ] || problems="$problems another-directory-in-/work"
   run_cli env down again --json
-  run_cli_timeout 330 env up --name again --memory-mb 2048 --wait=300 --json
+  run_cli_timeout 330 env up --name again --memory-mb 3072 --wait=300 --json
   [ "$RC" -eq 0 ] || problems="$problems changed-rc:$RC"
   run_cli env status again --json
-  jq -e --arg path "$path" "$as_it_was and .data.memory_mb == 2048" "$OUT" >/dev/null 2>&1 \
+  jq -e --arg path "$path" "$as_it_was and .data.memory_mb == 3072" "$OUT" >/dev/null 2>&1 \
     || problems="$problems not-as-asked:$(jq -c '.data | {state, repo, cpus, memory_mb}' "$OUT" 2>/dev/null)"
-  jqb '[.data.warnings[] | select(startswith("和上次不一样") and contains("2048"))] | length == 1' "$OUT" || problems="$problems says-nothing-of-the-memory"
+  jqb '[.data.warnings[] | select(startswith("和上次不一样") and contains("3072"))] | length == 1' "$OUT" || problems="$problems says-nothing-of-the-memory"
   run_cli env down again --json
   run_cli env rm again --json
   # All of the user's files are never handed over.
@@ -2000,7 +2000,7 @@ r71() {
   run_cli env list --json
   jqb '.data.envs | any(.name == "whole") | not' "$OUT" || problems="$problems a-workspace-of-the-home"
   if [ -z "$problems" ]; then
-    pass "started by name alone it is as it was (directory, ro, 1 CPU, 1536 MiB); 2048 MiB asked for is taken and said; the home directory is refused"
+    pass "started by name alone it is as it was (directory, ro, 1 CPU, 2048 MiB); 3072 MiB asked for is taken and said; the home directory is refused"
   else
     fail "starting again problems:$problems"
   fi
