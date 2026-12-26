@@ -318,6 +318,48 @@ jobs:
       - name: Clippy the desktop crate
         run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 
+  linux-package:
+    name: Linux package (build + install on clean systems)
+    # The programs run where the C library is not older than this one's.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install the libraries and the package tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libssl-dev patchelf \
+            makepkg pacman-package-manager fakeroot libarchive-tools zstd
+
+      - name: Build the guest tool
+        run: |
+          cargo fetch --locked
+          bash tools/build-guest.sh --arch x86_64
+
+      - name: Put the tree together
+        run: bash engine/vm/bundle/package-linux.sh --build --without-bundle --out "$PWD/dist/tree"
+
+      - name: Make the packages
+        run: |
+          bash engine/vm/bundle/pack-linux.sh deb dist/tree dist
+          bash engine/vm/bundle/pack-linux.sh arch dist/tree dist
+
+      # No KVM image: a workspace is not started. The app is, on a virtual screen.
+      - name: The Debian package on a clean Debian 13
+        run: |
+          docker run --rm -v "$PWD:/src:ro" debian:trixie \
+            bash -c 'bash /src/engine/vm/bundle/tests/linux_package_test.sh /src/dist/sysemble_*_amd64.deb'
+
+      - name: The Arch package on a clean Arch Linux
+        if: success() || failure()
+        run: |
+          docker run --rm -v "$PWD:/src:ro" archlinux \
+            bash -c 'bash /src/engine/vm/bundle/tests/linux_package_test.sh /src/dist/sysemble-*-x86_64.pkg.tar.zst'
+
   engine-check:
     name: Engine image (build + boot)
     runs-on: ubuntu-latest
