@@ -60,6 +60,13 @@ done
 reason=$(sed -n 's/^ *reason: *//p' <<< "$said")
 if [[ $reason == *old* ]]; then bad "$reason"; else good "it says of this host: $reason"; fi
 
+# The questions that polkit asks for the app; without the file it asks none.
+if cmp -s "$ROOT/apps/desktop/src-tauri/linux/tech.sysemble.desktop.policy" /usr/share/polkit-1/actions/tech.sysemble.desktop.policy; then
+  good "what the system is to ask is where polkit looks for it"
+else
+  bad "the policy file for polkit"
+fi
+
 if tools; then
   if python3 -B "$ROOT/docs/experiments/2026-12-26-lx23-app-from-its-tree/run.py" / /tmp/linux-package-pictures; then
     good "the app on a virtual screen"

@@ -21,6 +21,8 @@ pub mod notify_linux;
 pub mod notify_mac;
 pub mod offline;
 pub mod options;
+#[cfg(target_os = "linux")]
+pub mod owner_linux;
 #[cfg(target_os = "macos")]
 pub mod owner_mac;
 pub mod provision;
@@ -1079,7 +1081,21 @@ impl DesktopApp {
         draft: self::decisions::CredentialDraft,
     ) -> self::decisions::Decided {
         let name = draft.name.clone();
-        let decided = self::decisions::add_credential(self, self.owner.as_ref(), draft);
+        // Said before the user is asked for a password: there is nowhere to
+        // keep it (see `vault`).
+        let decided = if cfg!(target_os = "linux") {
+            self::decisions::Decided::Refused {
+                error: UiError::from_api(
+                    "credential.add",
+                    ApiError::new(
+                        sysemble_api::ErrorCode::SysembleHostUnsupported,
+                        "credentials are not kept on Linux yet: what the desktop's keyring holds, every program of the user can read",
+                    ),
+                ),
+            }
+        } else {
+            self::decisions::add_credential(self, self.owner.as_ref(), draft)
+        };
         self.trace(&format!(
             "credential.add {name} -> {}",
             decided_word(&decided)
@@ -1365,6 +1381,10 @@ fn owner_check(system: bool) -> Arc<dyn self::decisions::OwnerCheck> {
             return Arc::new(check);
         }
     }
+    #[cfg(target_os = "linux")]
+    if system {
+        return Arc::new(self::owner_linux::SystemOwnerCheck);
+    }
     let _ = system;
     Arc::new(self::decisions::NoOwnerCheck)
 }
@@ -1373,6 +1393,10 @@ fn owner_check(system: bool) -> Arc<dyn self::decisions::OwnerCheck> {
 /// when the app runs for a person (the device-owner check is on), and
 /// nowhere otherwise, so that tests and automated runs never touch it —
 /// without the check, registering is refused anyway.
+///
+/// Nowhere on Linux either (design 0037 §6.4): once the session is unlocked,
+/// the Secret Service hands a value to any program of the user, an agent on
+/// this machine among them, and asks nobody.
 fn vault(system: bool) -> Arc<dyn sysemble_runtime::credential::store::Vault> {
     #[cfg(target_os = "macos")]
     if system {

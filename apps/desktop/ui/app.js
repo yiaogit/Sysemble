@@ -5148,6 +5148,8 @@
     if (!creds || creds.state === "loading") return [h("p", { class: "sub", text: t("evidence.loading") })];
     if (creds.state === "error") return [problem(creds.error || {})];
     const entries = list(creds.list);
+    // Nowhere to keep one that only the user can open (design 0037 §6.4).
+    if (I.host() === "linux" && entries.length === 0) return [h("p", { class: "prose", text: t("cred.linux") })];
     return [
       creds.form
         ? credentialFormBlock()

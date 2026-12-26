@@ -637,6 +637,7 @@
 
     "cred.honest": "挂上之后，那台工位里的 agent 能用它：令牌在被用的那一刻拿得到；私钥拿不到，但能用它签名。工具交出去的文字里原样出现的令牌会被遮住，编码过的认不出。",
     "cred.none": "还没有登记凭据。",
+    "cred.linux": "在 Linux 上还不能登记凭据。桌面的口令库解锁以后，你的任何程序都能把里面的值取走，不会再问你，这台电脑上的 agent 也一样；做到取用之前先问你，才会开放。",
     "cred.kind.token": "访问令牌",
     "cred.kind.ssh": "SSH 私钥",
     "cred.hosts": "用于 {hosts}",
@@ -2211,6 +2212,7 @@
 
     "cred.honest": "Once attached, the agent in that workspace can use it: it can read a token at the moment the token is used; it cannot read a private key, but it can sign with it. A token that appears verbatim in what the tool hands out is masked; an encoded one is not recognised.",
     "cred.none": "No credentials yet.",
+    "cred.linux": "Credentials cannot be registered on Linux yet. Once the desktop's keyring is unlocked, any program of yours can take a value out of it without you being asked, and so can an agent on this computer. This opens when there is a way that asks you first.",
     "cred.kind.token": "Access token",
     "cred.kind.ssh": "SSH key",
     "cred.hosts": "For {hosts}",
@@ -3159,11 +3161,13 @@
   const LINUX = {
     zh: {
       "nav.palette.key": "Ctrl+K",
+      "decide.owner.unavailable": "没法请系统确认是你本人，这类决定现在做不了。需要两样：Sysemble 是用系统包装的，桌面上开着 polkit 的认证代理。",
       "advice.reinstall": "App 不完整。用系统的包管理器把 Sysemble 重新装一遍，再打开。磁盘与检查点不受影响。",
       "installs.disc.needs": "安装盘要是完整的：安装机没有网络，只有联网才能装的那种盘装不成。还要是给这台电脑的处理器做的：x86_64（amd64）的盘。",
     },
     en: {
       "nav.palette.key": "Ctrl+K",
+      "decide.owner.unavailable": "The system cannot be asked to confirm that it is you, so this decision cannot be made now. It takes two things: Sysemble installed from a package, and a polkit authentication agent running on the desktop.",
       "advice.reinstall": "The app is incomplete. Install Sysemble again with the package manager of your system and open it. Disks and checkpoints are not affected.",
       "installs.disc.needs": "The disc has to be a complete installer: the installation machine has no network, so a disc that downloads the system will not do. And it has to be made for the processor of this computer: x86_64 (amd64).",
     },

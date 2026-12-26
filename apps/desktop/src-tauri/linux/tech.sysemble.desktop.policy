@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!--
+  What the system asks the user to confirm for Sysemble (design 0037 §6.4).
+  Each question has an action of its own, because the words of the dialog are
+  these and the app cannot add to them. The password asked for is the user's
+  own, and it is asked for each time. None of these gives the app a right it
+  does not have already.
+-->
+<policyconfig>
+  <vendor>Sysemble</vendor>
+  <vendor_url>https://github.com/yiaogit/Sysemble</vendor_url>
+  <icon_name>tech.sysemble.desktop</icon_name>
+
+  <action id="tech.sysemble.desktop.waiver">
+    <description>Accept a deviation from a baseline</description>
+    <message>Sysemble: confirm that you accept a deviation from a baseline</message>
+    <message xml:lang="zh_CN">Sysemble：豁免一条基线偏离，请确认是你本人</message>
+    <message xml:lang="es">Sysemble: confirme que acepta una desviación de una línea base</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="tech.sysemble.desktop.release">
+    <description>Sign a release</description>
+    <message>Sysemble: confirm that a release may be signed</message>
+    <message xml:lang="zh_CN">Sysemble：签一份发布声明，请确认是你本人</message>
+    <message xml:lang="es">Sysemble: confirme que se puede firmar una publicación</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="tech.sysemble.desktop.evidence">
+    <description>Sign an evidence bundle</description>
+    <message>Sysemble: confirm that an evidence bundle may be signed with your key</message>
+    <message xml:lang="zh_CN">Sysemble：用你的钥匙给一个证据包签名，请确认是你本人</message>
+    <message xml:lang="es">Sysemble: confirme que se puede firmar un paquete de pruebas con su clave</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="tech.sysemble.desktop.request">
+    <description>Approve a request</description>
+    <message>Sysemble: confirm that you approve a request</message>
+    <message xml:lang="zh_CN">Sysemble：批准一个请求，请确认是你本人</message>
+    <message xml:lang="es">Sysemble: confirme que aprueba una solicitud</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="tech.sysemble.desktop.gate-off">
+    <description>Turn an approval gate off</description>
+    <message>Sysemble: confirm that agents may do something without your approval from now on</message>
+    <message xml:lang="zh_CN">Sysemble：以后有一类操作不再等你批准，请确认是你本人</message>
+    <message xml:lang="es">Sysemble: confirme que a partir de ahora los agentes podrán hacer algo sin su aprobación</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="tech.sysemble.desktop.longer">
+    <description>Let requests wait longer for approval</description>
+    <message>Sysemble: confirm that requests may wait longer for your approval</message>
+    <message xml:lang="zh_CN">Sysemble：让请求等你批准的时间更长，请确认是你本人</message>
+    <message xml:lang="es">Sysemble: confirme que las solicitudes pueden esperar más tiempo su aprobación</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

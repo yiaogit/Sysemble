@@ -75,6 +75,7 @@ Maintainer: Sysemble <$HOMEPAGE/issues>
 Homepage: $HOMEPAGE
 Installed-Size: $(du -sk --apparent-size "$root/usr" | cut -f1)
 Depends: libc6 (>= $libc), libgcc-s1, libdbus-1-3, libglib2.0-0t64, libgtk-3-0t64, libwebkit2gtk-4.1-0, openssh-client, qemu-system-x86, qemu-utils, virtiofsd (>= 1.13), passt, ovmf
+Recommends: polkitd
 Description: $WHAT
  Sysemble starts virtual machines for people and for coding agents to build
  Linux systems in and to test them, keeps their states, and shows what was
@@ -99,6 +100,7 @@ arch=(x86_64)
 url=$HOMEPAGE
 license=(MIT)
 depends=(glibc gcc-libs dbus glib2 gtk3 webkit2gtk-4.1 openssh qemu-system-x86 qemu-img 'virtiofsd>=1.13' passt edk2-ovmf)
+optdepends=('polkit: confirm the decisions that need you with your password')
 options=(!strip !debug)
 package() {
   cp -a --reflink=auto '$TREE/usr' "\$pkgdir/usr"
