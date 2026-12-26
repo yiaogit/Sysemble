@@ -48,7 +48,10 @@ VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$R
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$REPO_ROOT" log -1 --format=%ct 2>/dev/null || date +%s)}
 export SOURCE_DATE_EPOCH
 
-WORK=$(mktemp -d "$OUT/.pack-linux.XXXXXX")
+# Always the same place: makepkg writes into the package where it was made (and
+# what is installed there, so a package for others is made on a clean system).
+WORK=/tmp/sysemble-pack
+mkdir -m 700 "$WORK" 2>/dev/null || die "$WORK is there: another one is being made, or was cut off"
 trap 'rm -rf "$WORK"' EXIT
 umask 022
 
