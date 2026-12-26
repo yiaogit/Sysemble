@@ -87,7 +87,8 @@ mh_login() { # shell command
   host=$(mh_value '.data.ssh.host'); user=$(mh_value '.data.ssh.user')
   key=$(mh_value '.data.ssh.key'); port=$(mh_value '.data.ssh.port')
   [ -n "$host" ] && [ -n "$user" ] && [ -n "$key" ] || return 1
-  ssh -i "$key" -p "${port:-22}" -o StrictHostKeyChecking=no \
+  guest_ssh "$SYSEMBLE_HOME/workspaces/$MH_ENV/ssh/known_hosts" \
+    -i "$key" -p "${port:-22}" -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes \
     "$user@$host" "$1"
 }
@@ -661,7 +662,7 @@ r422() {
   [ "$MH_DISPLAY_EXPIRES" = 10 ] || mh_add "expires_s=$MH_DISPLAY_EXPIRES, expected 10"
   printf '%s' "$MH_DISPLAY_TOKEN" | grep -Eq '^[0-9a-f]{64}$' || mh_add "token is not 64 hex characters"
   case "$MH_DISPLAY_SOCKET" in "$SYSEMBLE_HOME/run/"*) ;; *) mh_add "socket=$MH_DISPLAY_SOCKET is not under $SYSEMBLE_HOME/run" ;; esac
-  [ "$(stat -f '%Lp' "$MH_DISPLAY_SOCKET" 2>/dev/null)" = 600 ] || mh_add "socket mode is not 600"
+  [ "$(file_mode "$MH_DISPLAY_SOCKET" 2>/dev/null)" = 600 ] || mh_add "socket mode is not 600"
   local res; res=$(mh_connect_no_token "$MH_DISPLAY_SOCKET")
   printf '%s' "$res" | grep -q 'bytes=0' || mh_add "no-token connection read bytes/err: $res"
   printf '%s' "$res" | grep -q 'closed=True' || mh_add "no-token connection did not close within 3s: $res"
@@ -879,7 +880,7 @@ r430() {
   fi
   local sock=$MH_DISPLAY_SOCKET token=$MH_DISPLAY_TOKEN
   case "$sock" in /tmp/sysemble-$(id -u)/display-*) ;; *) mh_add "deep socket=$sock is not under /tmp/sysemble-$(id -u)/display-" ;; esac
-  [ "$(stat -f '%Lp' "$sock" 2>/dev/null)" = 600 ] || mh_add "deep socket mode is not 600"
+  [ "$(file_mode "$sock" 2>/dev/null)" = 600 ] || mh_add "deep socket mode is not 600"
   [ "${#sock}" -lt 104 ] || mh_add "deep socket path is ${#sock} bytes, expected <104"
   printf '%s\n' "$token" | "$MH_PROBE" "$sock" >"$MH_DIR/out/r430-probe.json" 2>"$MH_DIR/out/r430-probe.err"
   local prc=$?
@@ -909,7 +910,7 @@ r430() {
 # ------------------------------------------------------------- H3a helpers
 
 mh_png_digest() { # file -> SHA-256 of the PNG bytes
-  shasum -a 256 "$1" 2>/dev/null | awk '{print $1}'
+  $SHA256 "$1" 2>/dev/null | awk '{print $1}'
 }
 mh_png_size() { # file -> "WxH"
   python3 - "$1" <<'PY'
@@ -923,7 +924,7 @@ mh_helper_pid() { # env-name
   pgrep -f "sysemble-vm serve.*$1" 2>/dev/null | head -1
 }
 mh_helper_line() {
-  pgrep -fl 'sysemble-vm serve' 2>/dev/null
+  process_lines 'sysemble-vm serve'
 }
 mh_rss() { # pid -> KiB
   local v; v=$(ps -o rss= -p "$1" 2>/dev/null | tr -d ' \n')
@@ -974,7 +975,7 @@ r440() {
   local dw dh wo; dw=$(mh_value '.data.display.width'); dh=$(mh_value '.data.display.height'); wo=$(mh_value '.data.display.window_open')
   [ "$dw" = 1280 ] && [ "$dh" = 800 ] || mh_add "display=${dw}x${dh}, expected 1280x800"
   [ "$wo" = false ] || mh_add "display.window_open=$wo, expected false"
-  local line pid; line=$(pgrep -fl "sysemble-vm serve.*$MH_DISPLAY_ENV" 2>/dev/null | head -1); pid=$(printf '%s\n' "$line" | awk '{print $1}')
+  local line pid; line=$(process_lines "sysemble-vm serve.*$MH_DISPLAY_ENV" | head -1); pid=$(printf '%s\n' "$line" | awk '{print $1}')
   [ -n "$line" ] || mh_add "no helper serve line found for $MH_DISPLAY_ENV"
   printf '%s' "$line" | grep -q -- '--display 1280x800' || mh_add "helper line lacks --display 1280x800: $line"
   MH_DISPLAY_HELPER_PID=$pid
@@ -992,7 +993,7 @@ r441() {
   mh_env_frame "$MH_DISPLAY_ENV" "$ROOT/target/reports/h3a-e2e/r441.png"
   [ "$RC" -eq 0 ] || { fail "R441 env frame failed: $(mh_show "$OUT" 500)"; return 0; }
   local digest size dims
-  digest=$(mh_value '.data.frame.digest'); size=$(stat -f '%z' "$ROOT/target/reports/h3a-e2e/r441.png" 2>/dev/null || echo 0)
+  digest=$(mh_value '.data.frame.digest'); size=$(file_bytes "$ROOT/target/reports/h3a-e2e/r441.png" 2>/dev/null || echo 0)
   dims=$(mh_png_size "$ROOT/target/reports/h3a-e2e/r441.png")
   MH_R441_DIGEST=$digest
   [ -n "$digest" ] || mh_add "frame.digest is empty"
@@ -1123,7 +1124,7 @@ r446() {
   run_cli_timeout 30 env frame "$MH_NODISPLAY_ENV" --out "$MH_DIR/out/r446.png" --json
   [ "$(mh_code)" = SYSEMBLE_INVALID_ARGUMENT ] || mh_add "no-display frame code=$(mh_code), expected SYSEMBLE_INVALID_ARGUMENT"
   printf '%s' "$(mh_value '.error.message')" | grep -q 'has no display' || mh_add "no-display frame message=$(mh_value '.error.message')"
-  local line pid; line=$(pgrep -fl "sysemble-vm serve.*$MH_NODISPLAY_ENV" 2>/dev/null | head -1); pid=$(printf '%s\n' "$line" | awk '{print $1}')
+  local line pid; line=$(process_lines "sysemble-vm serve.*$MH_NODISPLAY_ENV" | head -1); pid=$(printf '%s\n' "$line" | awk '{print $1}')
   [ -n "$line" ] || mh_add "no-display helper line not found"
   printf '%s' "$line" | grep -q -- '--display' && mh_add "no-display helper has --display: $line"
   MH_NO_DISPLAY_RSS=$([ -n "$pid" ] && mh_rss "$pid")

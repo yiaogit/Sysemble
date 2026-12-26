@@ -69,6 +69,8 @@ Linux)
     fi
   }
   dev_helper() { vm_helpers dev; } # the one that runs now
+  # Number and command line of every process that the pattern finds.
+  process_lines() { pgrep -af "$1" 2>/dev/null; } # pattern
   # The machine is not in the helper but in the programs it started, and has
   # gone only when they have.
   vm_processes() { # helper
@@ -175,6 +177,7 @@ Linux)
     fi
   }
   dev_helper() { vm_helpers dev; } # the one that runs now
+  process_lines() { pgrep -fl "$1" 2>/dev/null; } # pattern
   # The machine is in the helper.
   vm_processes() { printf '%s\n' "$1"; } # helper
   machine_outlived() { return 1; }

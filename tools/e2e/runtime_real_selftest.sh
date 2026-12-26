@@ -241,6 +241,9 @@ for h in mac linux; do
   [ "$(on_$h vm_helpers dev-of-the-selftest | sort)" = "$want" ] && [ "$(on_$h vm_helpers dev-of-the-selftest-2)" = "$other" ] \
     && pass "host: ($h) a workspace's helper is not another's whose name begins the same" || fail "host: ($h) helpers by name"
 done
+want=$(printf '%s /x/sysemble-vm serve --name dev-of-the-selftest --cpus 2\n%s /x/sysemble-vm serve --cpus 2 --name dev-of-the-selftest\n' "$one" "$last" | sort)
+got=$(on_"$(uname -s | sed 's/Darwin/mac/; s/Linux/linux/')" process_lines 'x/sysemble-vm serve .*--name dev-of-the-selftest( |$)' | awk '{print $1, $2, $3, $4, $5, $6, $7}' | sort)
+[ "$got" = "$want" ] && pass "host: a process is given with its whole command line" || fail "host: process lines [$got], expected [$want]"
 kill "$one" "$last" "$other"; wait "$one" "$last" "$other" 2>/dev/null
 # Not this script itself: on a Mac pgrep leaves out those it descends from.
 bash -c 'sleep 30 & echo $! >"$1"; wait' _ "$TMP/started" & helper=$!

@@ -148,7 +148,7 @@ mv_judge_rows() { # rows-json method session actor target summary...
 
 # The digest that a window event's history row must have.
 mv_event_digest() { # kind cause
-  printf '{"cause":"%s","kind":"%s"}' "$2" "$1" | shasum -a 256 | awk '{print $1}'
+  printf '{"cause":"%s","kind":"%s"}' "$2" "$1" | $SHA256 | awk '{print $1}'
 }
 
 # What a guest received (hexadecimal) against a text; the Enter key arrives
@@ -367,7 +367,7 @@ r601() {
   [ "$RC" -eq 0 ] || { fail "R601 env up without a display rc=$RC $(mv_code): $(mv_show "$OUT" 400)"; return 0; }
   run_cli_timeout 30 env status "$MV_PLAIN_ENV" --json
   jq -e '.data.display == null' "$OUT" >/dev/null 2>&1 || mv_add "status has a display: $(jq -c '.data.display' "$OUT" 2>/dev/null)"
-  local line; line=$(pgrep -fl "sysemble-vm serve.*$MV_PLAIN_ENV" 2>/dev/null | head -1)
+  local line; line=$(process_lines "sysemble-vm serve.*$MV_PLAIN_ENV" | head -1)
   [ -n "$line" ] || mv_add "no helper line found for $MV_PLAIN_ENV"
   printf '%s' "$line" | grep -q -- '--display' && mv_add "the helper has --display: $line"
   # Row 4a comes before row 5: the agent is in control.
