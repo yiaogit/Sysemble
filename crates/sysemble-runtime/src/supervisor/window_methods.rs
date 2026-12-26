@@ -10,7 +10,7 @@
 //! helpers (for a peer target: its machine) is held only while the command
 //! is written, so the same helper goes on answering everything else.
 
-use std::sync::TryLockError;
+use std::sync::{Arc, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -20,9 +20,10 @@ use sysemble_api::{
 };
 
 use super::helper::{WindowAction, WindowCause};
+use super::record::DisplayRecord;
 use super::window::{
     BeginError, CloseReason, InputGuard, PinGuard, WindowGate, WindowKey, WindowRequest,
-    WindowState,
+    WindowSeat, WindowState,
 };
 use super::window_receipts::{NoReceipt, WindowGone, WindowWaiter};
 use super::{user_controls, Supervisor, WorkspaceRecord};
@@ -61,6 +62,20 @@ impl WindowOrder {
 }
 
 impl Supervisor {
+    /// The place of a workspace's window; none without a display.
+    pub(super) fn workspace_window(
+        &self,
+        name: &str,
+        display: Option<DisplayRecord>,
+    ) -> Option<WindowSeat> {
+        display.map(|display| WindowSeat {
+            ledger: Arc::clone(&self.windows),
+            key: WindowKey::workspace(name),
+            baseline: (display.width, display.height),
+            program: self.config.window_program.clone(),
+        })
+    }
+
     /// `env.window`. Who may ask and the shape of the parameters are decided
     /// before this is reached (the dispatcher's checks, rows 0 to 2).
     /// `lang` is the language the request is answered in; the helper writes
@@ -612,7 +627,7 @@ fn target_stopped() -> ApiError {
 }
 
 /// Row 9: the helper answered `no screen`.
-fn no_graphical_session() -> ApiError {
+pub(super) fn no_graphical_session() -> ApiError {
     refused(
         ErrorCode::SysembleHostUnsupported,
         "宿主没有图形会话，不能打开窗口",

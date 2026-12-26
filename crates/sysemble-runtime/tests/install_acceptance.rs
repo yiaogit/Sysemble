@@ -15,6 +15,7 @@ use install_support::*;
 use serde_json::{json, Value};
 use support::*;
 use sysemble_api::{Lang, METHODS};
+use sysemble_runtime::supervisor::SupervisorConfig;
 
 /// One installation machine in a refusal for want of memory, which an agent
 /// can be given too: not which.
@@ -53,6 +54,38 @@ fn without_a_window_nothing_is_installed_and_what_is_there_stays() {
     assert_eq!(bench.done("image.list", json!({}))["images"], json!([]));
     bench.done("install.abandon", json!({"name": "begun"}));
     assert!(!bench.home().join("installs/begun").exists());
+}
+
+/// Where something else draws the windows it is enough that the user is at a
+/// screen: then the installation starts, and its helper knows what draws.
+#[test]
+fn a_window_program_and_a_screen_are_enough_to_install() {
+    let bench = Bench::new("inst-window-program");
+    let with = |session: bool| {
+        move |config: &mut SupervisorConfig| {
+            config.install_window = false;
+            config.window_program = Some("/opt/app/window".into());
+            config.graphical_session = session;
+        }
+    };
+    let bench = bench.restarted_with(|_| {}, &with(false));
+    let error = bench.refused(
+        "install.start",
+        bench.starting("deb"),
+        "SYSEMBLE_HOST_UNSUPPORTED",
+    );
+    assert!(error.to_string().contains("图形会话"), "{error}");
+    assert!(!bench.home().join("installs/deb").exists());
+    let bench = bench.restarted_with(|_| {}, &with(true));
+    bench.start("deb");
+    let told = fs::read_to_string(bench.peer("deb").join("helper-args.txt")).unwrap();
+    assert!(
+        told.lines()
+            .next()
+            .unwrap()
+            .contains(" --window-program /opt/app/window"),
+        "{told}"
+    );
 }
 
 // ---- Whose it is.

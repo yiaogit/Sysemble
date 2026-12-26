@@ -260,6 +260,7 @@ impl Helper {
             if spec.sound {
                 command.arg("--sound");
             }
+            draw_with(&mut command, spec.window.as_ref());
         }
         if let Some(net) = &net {
             hand_over(&mut command, net);
@@ -318,6 +319,7 @@ impl Helper {
             .arg("--display")
             .arg(format!("{}x{}", spec.display.0, spec.display.1))
             .arg("--control-stdin");
+        draw_with(&mut command, window.as_ref());
         command.args(crate::target::peer::devices::helper_args(
             net.as_ref()
                 .map(|_| (NET_FD, crate::target::peer::net::GUEST_MAC)),
@@ -756,11 +758,20 @@ fn storage_options(
     }))
 }
 
+/// Name the program that draws the machine's window, if there is one.
+fn draw_with(command: &mut Command, window: Option<&WindowSeat>) {
+    if let Some(program) = window.and_then(|seat| seat.program.as_ref()) {
+        command.arg("--window-program").arg(program);
+    }
+}
+
 /// The helpers of peer targets (design 0025): the real `sysemble-vm`.
 pub struct HelperPeerHost {
     pub program: PathBuf,
     /// Where the windows of the targets that have a key are kept.
     pub windows: Arc<WindowLedger>,
+    /// What draws those windows, where the helper does not.
+    pub window_program: Option<PathBuf>,
 }
 
 impl HelperPeerHost {
@@ -770,6 +781,7 @@ impl HelperPeerHost {
             ledger: Arc::clone(&self.windows),
             key,
             baseline: spec.display,
+            program: self.window_program.clone(),
         })
     }
 }
@@ -1033,6 +1045,7 @@ mod tests {
             ledger: Arc::clone(ledger),
             key: WindowKey::workspace("dev"),
             baseline: (1280, 800),
+            program: None,
         }
     }
 
@@ -1292,6 +1305,7 @@ mod tests {
         let host = HelperPeerHost {
             program: fixture(),
             windows: Arc::clone(&ledger),
+            window_program: None,
         };
         let key = WindowKey::target("dev", "t1");
         let mut spec = PeerSpec {

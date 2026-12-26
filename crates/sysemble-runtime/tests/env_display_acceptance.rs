@@ -48,6 +48,29 @@ fn helper_args(fixture: &Fixture, name: &str) -> String {
         .to_string()
 }
 
+/// What draws the windows goes to a helper whose machine has a screen, and to
+/// no other (design 0037 §6.3).
+#[test]
+fn a_window_program_is_passed_on_with_a_display_only() {
+    let fixture = Fixture::new("window-program");
+    image_with_desktop(&fixture, true);
+    let mut config = fixture.config();
+    config.window_program = Some("/opt/app/window".into());
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    up(&client, &fixture, json!({"display": true}));
+    let told = helper_args(&fixture, "dev");
+    assert!(
+        told.ends_with(" --display 1280x800 --window-program /opt/app/window"),
+        "{told}"
+    );
+    let job = client.up("plain", &fixture.repo, json!({}));
+    assert_eq!(job["result"]["state"], "succeeded", "{job}");
+    let told = helper_args(&fixture, "plain");
+    assert!(!told.contains("--window-program"), "{told}");
+    drop(runtime);
+}
+
 fn status(client: &Client, name: &str) -> Value {
     client.call("env.status", json!({"env": name}))["result"].clone()
 }

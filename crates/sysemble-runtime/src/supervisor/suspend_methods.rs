@@ -331,11 +331,7 @@ impl Supervisor {
                 log_path: paths.helper_log(),
                 display: spec.display.map(|display| (display.width, display.height)),
                 sound: record.sound,
-                window: spec.display.map(|display| super::window::WindowSeat {
-                    ledger: std::sync::Arc::clone(&self.windows),
-                    key: WindowKey::workspace(name),
-                    baseline: (display.width, display.height),
-                }),
+                window: self.workspace_window(name, spec.display),
             },
             Some(&place.memory()),
         )

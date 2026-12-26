@@ -458,6 +458,28 @@ fn a_bad_peer_image_or_arch_leaves_nothing() {
 }
 
 #[test]
+fn the_target_helper_is_told_what_draws_its_window() {
+    let fixture = Fixture::new("peer-window-program");
+    let mut config = fixture.config();
+    config.window_program = Some("/opt/app/window".into());
+    let runtime = fixture.start_with(config, true, false, None);
+    let client = Client::new(runtime.socket_path());
+    let waited = client.up("dev", &fixture.repo, json!({}));
+    assert_eq!(waited["result"]["state"], "succeeded", "{waited}");
+    fs::create_dir_all(fixture.repo.join("images")).unwrap();
+    fs::write(fixture.repo.join("images/a.img"), vec![1u8; 8192]).unwrap();
+    fs::write(fixture.repo.join("peer.yaml"), PEER).unwrap();
+    ok(&client.call("target.up", json!({"env":"dev","file":"peer.yaml"})));
+    let peer = fixture.home.path().join("targets/dev/main/peer");
+    let args = fs::read_to_string(peer.join("helper-args.txt")).unwrap();
+    let first = args.lines().next().unwrap();
+    assert!(
+        first.contains(" --control-stdin --window-program /opt/app/window "),
+        "{first}"
+    );
+}
+
+#[test]
 fn the_target_helper_gets_the_peer_command_line() {
     let fixture = Fixture::new("peer-args");
     let config = fixture

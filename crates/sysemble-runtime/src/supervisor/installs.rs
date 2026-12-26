@@ -35,6 +35,7 @@ use sysemble_api::{
 use super::helper::{WindowAction, WindowCause};
 use super::record::read_typed;
 use super::window::{CloseReason, WindowKey};
+use super::window_methods::no_graphical_session;
 use super::window_receipts::{WindowGone, WindowWaiter};
 use super::{write_json_atomic, Supervisor};
 use crate::disks::{self, Stamp};
@@ -715,6 +716,12 @@ impl Supervisor {
     fn install_can_be_seen(&self) -> Result<(), ApiError> {
         if self.config.install_window {
             return Ok(());
+        }
+        if self.config.window_program.is_some() {
+            return match self.config.graphical_session {
+                true => Ok(()),
+                false => Err(no_graphical_session()),
+            };
         }
         Err(ApiError::new(
             ErrorCode::SysembleHostUnsupported,

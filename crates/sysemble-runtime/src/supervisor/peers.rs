@@ -184,6 +184,7 @@ impl Supervisor {
             Arc::new(super::helper::HelperPeerHost {
                 program: self.config.helper_program.clone(),
                 windows: Arc::clone(&self.windows),
+                window_program: self.config.window_program.clone(),
             })
         })
     }

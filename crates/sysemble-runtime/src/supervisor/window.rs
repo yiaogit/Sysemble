@@ -17,6 +17,7 @@
 //!   [`WindowLedger::enter_input`], [`WindowLedger::pin`] and the readers.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -67,13 +68,17 @@ impl WindowKey {
 /// How the history and the ledger mark an installation.
 pub const INSTALL_KEY: &str = "install:";
 
-/// What a helper is launched with so that its reader keeps the ledger.
+/// What a helper is launched with so that its machine can have a window and
+/// its reader keeps the ledger.
 #[derive(Debug, Clone)]
 pub struct WindowSeat {
     pub ledger: Arc<WindowLedger>,
     pub key: WindowKey,
     /// The size the machine's screen starts with.
     pub baseline: (u32, u32),
+    /// What the helper is to draw the window with, where it does not do that
+    /// itself (design 0037 §6.3).
+    pub program: Option<PathBuf>,
 }
 
 /// The state of a window as a helper reports it.
@@ -1546,6 +1551,22 @@ mod tests {
                 "window closed (by the runtime)",
             ]
         );
+    }
+
+    /// A program that drew the window and is gone: nobody closed it, so the
+    /// history names nobody (design 0037 §6.3).
+    #[test]
+    fn a_window_that_went_by_itself_is_closed_and_not_recorded() {
+        let (ledger, ticket) = running(&dev());
+        let records = collect(&ledger);
+        ledger.update(&ticket, &event("open", "app", 1, true));
+        assert!(ledger.snapshot(&dev()).unwrap().state.open);
+        let mut gone = event("close", "", 2, false);
+        gone.as_object_mut().unwrap().remove("cause");
+        ledger.update(&ticket, &gone);
+        assert!(!ledger.snapshot(&dev()).unwrap().state.open);
+        assert!(ledger.enter_input(&dev()).is_ok(), "input may enter again");
+        assert!(written(&ledger, &records).is_empty());
     }
 
     #[test]

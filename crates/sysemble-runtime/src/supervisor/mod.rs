@@ -116,10 +116,17 @@ pub struct SupervisorConfig {
     /// Whether a peer target can have sound (design 0029) here; the helper of
     /// a Linux host has none yet.
     pub target_sound: bool,
-    /// Whether the user can see a system being installed (design 0031), which
-    /// is done in the machine's window. The helper of a Linux host has none
-    /// yet, so nothing is installed there.
+    /// Whether the helper draws a machine's window itself, and so the user can
+    /// see a system being installed (design 0031). The one of a Linux host
+    /// does not: there it takes a `window_program` and a graphical session.
     pub install_window: bool,
+    /// What draws a machine's window for a helper that does not do that
+    /// itself (design 0037 §6.3): the desktop app. Without it a machine has no
+    /// window there. Not for a macOS helper, which does not know it.
+    pub window_program: Option<PathBuf>,
+    /// Whether whoever started the runtime is logged in at a screen; asked
+    /// only where there is a `window_program`.
+    pub graphical_session: bool,
     pub sleep: Arc<AwakeState>,
     pub limits: BudgetLimits,
     pub ready_timeout: Duration,
@@ -254,6 +261,10 @@ impl SupervisorConfig {
             arch: arch::of_this_host(),
             target_sound: !cfg!(target_os = "linux"),
             install_window: !cfg!(target_os = "linux"),
+            window_program: None,
+            graphical_session: ["WAYLAND_DISPLAY", "DISPLAY"]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty())),
             sleep: Arc::new(AwakeState::new(Box::new(PlatformSleepGuard))),
             limits: BudgetLimits::default(),
             ready_timeout: Duration::from_secs(180),
@@ -3098,11 +3109,7 @@ impl Supervisor {
             shutdown_timeout: self.config.helper_shutdown_timeout,
             log_path: paths.helper_log(),
             display: spec.display.map(|display| (display.width, display.height)),
-            window: spec.display.map(|display| window::WindowSeat {
-                ledger: Arc::clone(&self.windows),
-                key: window::WindowKey::workspace(&spec.name),
-                baseline: (display.width, display.height),
-            }),
+            window: self.workspace_window(&spec.name, spec.display),
             sound: spec.sound,
         };
         if job.is_some_and(|job| job.cancelled()) {
