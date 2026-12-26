@@ -98,7 +98,7 @@ bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
 sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
 ```
 
-En Debian y Ubuntu, escribe `deb` en lugar de `arch` e instala con `sudo apt install ./target/linux/sysemble_*_amd64.deb`. Después abre Sysemble desde el menú o ejecuta `sysemble env up`, que inicia la aplicación en segundo plano. El primer inicio desempaqueta la imagen de los puestos (15 s aquí). `sysemble doctor` dice qué falta. La CI hace los dos paquetes en cada push, sin una imagen de puesto dentro; la imagen se construyó en el portátil de la tabla. La lista entera no se ha ejecutado de una vez en un ordenador recién instalado.
+En Debian y Ubuntu, escribe `deb` en lugar de `arch` e instala con `sudo apt install ./target/linux/sysemble_*_amd64.deb`. Después abre Sysemble desde el menú o ejecuta `sysemble env up`, que inicia la aplicación en segundo plano. El primer inicio desempaqueta la imagen de los puestos (15 s aquí). `sysemble doctor` dice qué falta. El paquete incluye también `sysemble-verify`, que comprueba evidencias exportadas y [funciona por sí solo](crates/sysemble-verify/README.md) (en inglés). La CI hace los dos paquetes en cada push, sin una imagen de puesto dentro; la imagen se construyó en el portátil de la tabla. La lista entera no se ha ejecutado de una vez en un ordenador recién instalado.
 
 **Qué se ha probado.**
 

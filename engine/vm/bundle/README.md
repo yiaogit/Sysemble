@@ -200,6 +200,21 @@ engine/vm/bundle/dist/Sysemble.app/Contents/Helpers/sysemble-vm probe --json
 The GUI is deliberately not launched by these scripts; a human should run the
 app from Finder/`open` on a real desktop session.
 
+## The Linux package
+
+```bash
+bash engine/vm/bundle/package-linux.sh --build --out target/linux/tree
+bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux   # or deb
+```
+
+What is in the tree stands at the top of `package-linux.sh`, and why in
+[design 0037 §6.4](../../../docs/design/0037-linux-host.md). Beside the app, the
+command line and the helper the package has `sysemble-verify`, which checks
+exported evidence and needs none of the others:
+[how to use it alone](../../../crates/sysemble-verify/README.md).
+`tests/linux_package_test.sh` installs a package in a clean container, runs what
+is in it and takes it off again; CI does that for Debian 13 and Arch.
+
 ## Tests
 
 ```bash

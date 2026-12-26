@@ -96,7 +96,7 @@ bash engine/vm/bundle/pack-linux.sh arch target/linux/tree target/linux
 sudo pacman -U target/linux/sysemble-*.pkg.tar.zst
 ```
 
-在 Debian 和 Ubuntu 上，把 `arch` 换成 `deb`，用 `sudo apt install ./target/linux/sysemble_*_amd64.deb` 安装。然后从菜单里打开 Sysemble，或者运行 `sysemble env up`，它会在后台启动 App。第一次启动会把工位镜像解开（这里用了 15 秒）。缺了什么，`sysemble doctor` 会说。CI 在每次推送时都会做这两种包，里面不带工位镜像；镜像是在下表那台笔记本电脑上造的。整串命令还没有在一台新装的电脑上从头到尾跑过。
+在 Debian 和 Ubuntu 上，把 `arch` 换成 `deb`，用 `sudo apt install ./target/linux/sysemble_*_amd64.deb` 安装。然后从菜单里打开 Sysemble，或者运行 `sysemble env up`，它会在后台启动 App。第一次启动会把工位镜像解开（这里用了 15 秒）。缺了什么，`sysemble doctor` 会说。包里还有 `sysemble-verify`，它核对导出的证据，[可以单独拿来用](crates/sysemble-verify/README.md)（英文）。CI 在每次推送时都会做这两种包，里面不带工位镜像；镜像是在下表那台笔记本电脑上造的。整串命令还没有在一台新装的电脑上从头到尾跑过。
 
 **试过什么。**
 
