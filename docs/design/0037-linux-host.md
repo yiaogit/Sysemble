@@ -281,8 +281,8 @@ App 的代码在 Linux 上早就能编译、能跑测试，但凡是要问系统
 
 | App 要做的 | macOS | Linux 的做法 | 状态 |
 |---|---|---|---|
-| 找自己带的东西 | `Sysemble.app/Contents` 下的相对位置 | 一棵相对位置固定的目录树，见下 | 待做 |
-| 命令行起 App | `open -g -a` | 直接起那个程序，脱离终端，`--background`；从命令行自己的位置找它，`SYSEMBLE_APP` 仍可另指 | 待做 |
+| 找自己带的东西 | `Sysemble.app/Contents` 下的相对位置 | 一棵相对位置固定的目录树，见下 | 已做 |
+| 命令行起 App | `open -g -a` | 直接起那个程序，自成一个会话，`--background`。先找命令行自己所在的那棵树，再找 `/usr/lib/sysemble`；`SYSEMBLE_APP` 仍可另指。调用的人可能是 agent，所以环境变量只带进得了桌面会话的那些，`PATH` 用系统的，不带任何指定程序或库的 | 已做 |
 | 点第二次 | 系统把已开着的提到前面 | 已有的办法就行：第二个进程发现运行时在，写一个请求文件就退出，第一个把窗口亮出来 | 已有，没有在桌面上试 |
 | 关掉窗口以后 | 留在菜单栏 | 桌面有托盘（`StatusNotifierWatcher`）时放一个托盘图标；没有时照样在后台，再点一次图标窗口就回来，通知里说一声 | 问 |
 | 通知 | 通知中心 | `org.freedesktop.Notifications` | 待做 |
@@ -304,17 +304,17 @@ App 的代码在 Linux 上早就能编译、能跑测试，但凡是要问系统
 ```text
 /usr/lib/sysemble/
   bin/Sysemble                    桌面 App；也是画机器窗口的程序
-  helpers/sysemble                命令行
-  helpers/sysemble-vm             辅助进程
-  resources/sysemble-guest        送进工位的工具
-  resources/skills/、baselines/   入口技能、基线
-  resources/engine-vm/            镜像，压缩过的，第一次打开时解到用户目录
-/usr/bin/sysemble                 指向 helpers/sysemble 的链接
+  Helpers/sysemble                命令行
+  Helpers/sysemble-vm             辅助进程
+  Resources/sysemble-guest        送进工位的工具
+  Resources/skills/、baselines/   入口技能、基线
+  Resources/engine-vm/            镜像，压缩过的，第一次打开时解到用户目录
+/usr/bin/sysemble                 指向 Helpers/sysemble 的链接
 /usr/share/applications/tech.sysemble.desktop.desktop
 /usr/share/icons/hicolor/…/tech.sysemble.desktop.png
 ```
 
-- 根由程序自己的位置认：真实路径的上一级目录叫 `bin`，旁边有 `resources` 与 `helpers`，才算是装好的包。整棵树挪到别处也能用，不装也能试。
+- 根由程序自己的位置认：真实路径的上一级目录叫 `bin`，旁边有 `Resources` 与 `Helpers`，才算是装好的包。整棵树挪到别处也能用，不装也能试。
 - 命令行由包放进 `/usr/bin`，所以 App 第一次打开时**不**再往 `~/.local/bin` 里放链接；给各 agent 的入口技能照旧由 App 放。
 - 桌面文件的名字与窗口报的程序名一致，任务栏才认得出窗口是谁的。
 
