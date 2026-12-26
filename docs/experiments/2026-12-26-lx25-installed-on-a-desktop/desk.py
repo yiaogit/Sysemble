@@ -101,7 +101,7 @@ def shoot(c, name):
 
 def begin():
     os.makedirs(os.path.join(STATE, "repo"))
-    for name in ("home/.claude", "data", "cache"):
+    for name in ("home", "data", "cache"):
         os.makedirs(os.path.join(STATE, name))
     with open(os.path.join(STATE, "repo/word"), "w") as file:
         file.write("from the host\n")
