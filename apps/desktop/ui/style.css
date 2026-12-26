@@ -882,6 +882,10 @@ dialog::backdrop {
   margin-top: 10px;
 }
 
+.sheet > .problem.stale {
+  color: var(--muted);
+}
+
 .check-text.diff-text {
   max-height: 46vh;
   margin: 0;
@@ -1159,11 +1163,6 @@ kbd {
 
 .nav-machine {
   padding-left: 14px;
-}
-
-.nav-installs {
-  gap: 4px;
-  margin-top: 4px;
 }
 
 .nav-machine.target {

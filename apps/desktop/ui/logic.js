@@ -703,7 +703,7 @@
   // confirmed the buttons are the ones that fitted last, all disabled.
   function windowControls({ window, mine, running, sending, busy }) {
     if (!window || !mine || !running) return null;
-    const acts = window.open ? ["close", window.fullscreen ? "leave_fullscreen" : "enter_fullscreen"] : ["open"];
+    const acts = window.open ? ["raise", "close", window.fullscreen ? "leave_fullscreen" : "enter_fullscreen"] : ["open"];
     const disabled = !window.known || Boolean(sending) || Boolean(busy);
     return {
       known: window.known,
@@ -715,7 +715,9 @@
   // What a window button asks of the host.
   function windowRequest(act) {
     switch (act) {
+      // Asked to open one that is open, the helper brings it to the front.
       case "open":
+      case "raise":
         return { action: "open", fullscreen: null };
       case "enter_fullscreen":
         return { action: "open", fullscreen: true };
@@ -882,15 +884,16 @@
   }
 
   // Whether "Suspend" is offered for a machine: `{enabled, reason}`, or null
-  // where it never is: the user is not in control, the machine does not run,
-  // the workspace has no display, the target is emulated. `known` is what
+  // where it never is: the machine does not run, the workspace has no
+  // display, the target is emulated. `takeover`: it is possible once the user
+  // has taken over. `known` is what
   // the target's status said (`targetKnown`). Not known counts as no: only
   // the running helper can say.
   function suspendOffer(view, target, known) {
-    if (!userHas(view) || view.list.state !== "ready") return null;
+    if (!view || !view.list || view.list.state !== "ready") return null;
     if (target ? target.state !== "running" || !known || known.backend !== "peer" : !(view.status && view.status.display)) return null;
     const said = target ? known.suspend : view.status.suspend;
-    if (said && said.supported === true) return { enabled: true, reason: null };
+    if (said && said.supported === true) return userHas(view) ? { enabled: true, reason: null } : { enabled: false, reason: null, takeover: true };
     return { enabled: false, reason: (said && said.reason) || null };
   }
 
@@ -1061,6 +1064,19 @@
     if (!said || !(said.total_bytes > 0)) return null;
     const done = Math.min(said.done_bytes, said.total_bytes);
     return { done, total: said.total_bytes, percent: Math.floor((done / said.total_bytes) * 100) };
+  }
+
+  // A disk's size the way an installer inside the machine gives it, in powers
+  // of ten: "21.5 GB", "737 MB".
+  function decimalSize(bytes) {
+    const size = Number(bytes) || 0;
+    return size < 1e9 ? `${Math.round(size / 1e6)} MB` : `${(size / 1e9).toFixed(1)} GB`;
+  }
+
+  // The runtime begins what it says about a parameter with the parameter's
+  // name. In a form that is the name of the field.
+  function fieldNamed(message, labels) {
+    return String(message || "").replace(/^([a-z][a-z_]*)(?=：|: )/, (name) => (Object.hasOwn(labels || {}, name) ? labels[name] : name));
   }
 
   // The page is drawn again when this changes; when a window was last heard
@@ -1641,7 +1657,7 @@
   // what happened to the machine, not every command that ran in it.
   const TIMELINE_METHODS = new Set([
     "env.takeover", "env.handback", "env.window", "target.window", "env.restore", "env.reset", "env.up", "env.down",
-    "env.suspend", "target.suspend", "env.grow", "credential.attach", "credential.detach", "check.confirm",
+    "env.suspend", "target.suspend", "env.forward", "target.forward", "env.grow", "credential.attach", "credential.detach", "check.confirm",
   ]);
 
   // Which target a row is about: its name, or null when it is about the
@@ -1650,6 +1666,8 @@
     if (!record || !String(record.method).startsWith("target.")) return null;
     const kept = suspendRecord(record);
     if (kept) return kept.target;
+    const forward = forwardRecord(record);
+    if (forward) return forward.target;
     const said = windowRecord(record);
     if (said && said.name) return said.name;
     const lead = said && said.text ? /^([a-z][a-z0-9-]*): /.exec(said.text) : null;
@@ -2642,6 +2660,8 @@
     stickDraft,
     installActions,
     installProgress,
+    decimalSize,
+    fieldNamed,
     installsKey,
     installMachines,
     growOffer,

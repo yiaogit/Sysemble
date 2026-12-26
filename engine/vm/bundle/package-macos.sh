@@ -224,6 +224,8 @@ write_info_plist() {
   <string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key>
   <string>$MIN_MACOS</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Sysemble connects to the virtual machines that it runs on this Mac, to open a port of theirs for you. 用来连接这台 Mac 上由它运行的虚拟机，为你打开它们的端口。</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSPrincipalClass</key>
@@ -471,6 +473,9 @@ verify_app() {
   minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist" 2>/dev/null || true)
   [ "$minimum" = "$MIN_MACOS" ] ||
     die "LSMinimumSystemVersion is '$minimum', expected '$MIN_MACOS'"
+  # macOS asks the user before an app reaches the guests; this is what it says.
+  plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist" >/dev/null 2>&1 ||
+    die "Info.plist does not say why the local network is needed"
   plutil -lint "$app/Contents/Info.plist" >/dev/null || die "Info.plist is not valid"
 
   printf '\n== codesign --verify --deep --strict ==\n'
